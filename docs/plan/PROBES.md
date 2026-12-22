@@ -56,7 +56,7 @@ Counted with regular expressions over the installed server headers (`port`, `com
 
 ## P7. The boundary on Linux, arm64 and x86-64: works
 
-Source: [`probes/boundary/linux.sh`](../../probes/boundary/linux.sh). Debian 13, clang 19, glibc 2.41, in containers: arm64 in a VM, x86-64 on a Zen 2 desktop. Postgres 15.20, 16.16, 17.12 and 18.7 from the PGDG packages, which are release builds.
+Source: [`probes/boundary`](../../probes/boundary/). Debian 13, clang 19, glibc 2.41, in containers: arm64 in a VM, x86-64 on a Zen 2 desktop. Postgres 15.20, 16.16, 17.12 and 18.7 from the PGDG packages, which are release builds.
 
 - **P1's checks pass on all four majors, dev and release,** with identical output on both architectures and on macOS: errors keep their SQLSTATE and location, `defer` runs, a trap becomes an `ERROR`, the backend survives, and 20,000 of each in a loop cause no crash.
 - **A version script hides everything else** (arm64). Only the magic function, the SQL functions and their `pg_finfo_*` symbols are exported. GNU ld and lld both do it. Without one, 19 symbols are exported.

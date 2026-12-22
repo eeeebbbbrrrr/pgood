@@ -15,6 +15,8 @@ probes/run -l                                            # what each probe prove
 
 On Debian and Ubuntu, `PG_BINS` defaults to every server under `/usr/lib/postgresql`. Elsewhere it defaults to the `pg_config` on your `PATH`. `-j N` sets how many run at once (4 by default), and `KEEP=1` keeps the working directory of a failure. Every probe starts its own server on a private socket and stops it.
 
+`probes/linux/run` does the same on Linux, in a container with Blood, clang and the PGDG servers for 15 to 19. It takes the same arguments and needs only Docker.
+
 ## Writing one
 
 A probe is a directory with a `probe.sh`. The runner copies the directory to a temporary place, sources [`lib.sh`](lib.sh), then sources `probe.sh`, once per server and build mode. The comments at the top are read by the runner:
