@@ -194,7 +194,7 @@ Rules:
 ### 2.2 Repository
 
 ```text
-  runtime/pgsys/{common,pg15,pg16,pg17,pg18,pg19}/   generated output, reviewed in diffs (01)
+  runtime/pgsys/                                      hand-written base and API index; bindings are generated per install (01)
   runtime/pgood/                                      safe library
   runtime/c/                                          frame.h, frame.c: the hand-written C
   tool/cli/  tool/project/  tool/bindgen/  tool/schema/
@@ -203,7 +203,7 @@ Rules:
   docs/plan/
 ```
 
-`runtime/` and `tool/` are separate Blood workspaces. The tool never links `pgood`, so it may use Blood's `pg` client package without the name clash in 6.1. Whether generated bindings are committed or produced on the user's machine is 01's decision; the directory contract holds either way.
+`runtime/` and `tool/` are separate Blood workspaces. The tool never links `pgood`, so it may use Blood's `pg` client package without the name clash in 6.1. Bindings are generated on the user's machine for each Postgres install, and never committed or shipped (R15).
 
 ### 2.3 C budget
 

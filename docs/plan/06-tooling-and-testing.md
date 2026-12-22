@@ -12,7 +12,7 @@ This document specifies the `pgood` command, the development environment it mana
 | T2 | A small launcher reads the version in `pgood.toml` and runs that exact release of the tool. | 2.3 |
 | T3 | All shared state is under `~/.pgood`. All project state is under `.pgood/`. `~/.pgrx` is never written. | 3 |
 | T4 | Postgres installs are read-only to PGOOD. Development and tests use a private **image**: a relocated copy of the install that costs 10 to 12 MB. Only `pgood install` writes to a real install. | 5.4 |
-| T5 | Servers listen on Unix sockets only. | 5.5 |
+| T5 | Dev servers listen on `localhost` and a Unix socket. Test servers use a socket only. | 5.5 |
 | T6 | Annotated source is read with Blood's own lexer and parser, linked from the pinned compiler source. | 4.4 |
 | T7 | `pgood test` runs pure tests through `blood test`, which may cache them, and server tests through its own runner, which never caches. | 8 |
 | T8 | Server tests install the same extension SQL that ships. Test functions are created afterwards by a separate script and never belong to the extension. | 8.3 |
@@ -100,6 +100,7 @@ Blood does the same for its own toolchains (`compiler/drive_core/toolchain/dispa
   releases/0.1.0/             bin/pgood, runtime/, templates/, MANIFEST (path, size, BLAKE3)
   blood/0.0.19/               blood, std-store/
   pg/17/17.11/                bin, lib, share, include       built by us
+  bindings/<fingerprint>/     generated `pgsys`, `pgapi` and shims, one per install (01, section 9)
   images/17-<key>/            dev image, one per install (5.4)
   clusters/17/                data/, server.log, server.json
   cache/downloads/            verified archives
@@ -366,10 +367,10 @@ Alternatives: `extension_control_path` with `dynamic_library_path` needs no imag
 | Property | Value |
 |---|---|
 | Data directory | `~/.pgood/clusters/<major>/data` |
-| Listen addresses | none; Unix socket only |
-| Port | 38800 + major. It only names the socket file. Distinct from pgrx's 28800 range. |
+| Listen addresses | `localhost`, plus the Unix socket. `tcp = false` under `[servers]` in `config.toml` turns TCP off. |
+| Port | 38800 + major, for TCP and the socket name. Distinct from pgrx's 28800 range. If another program holds the port, `start` fails and names the setting that changes it. |
 | Socket directory | `~/.pgood/run` if the full path fits 103 bytes, else `/tmp/pgood-<uid>`, mode 0700, owner checked |
-| Authentication | `trust`, safe because only the owner can reach the socket |
+| Authentication | `trust`. Over TCP, any program or user on the machine can connect as superuser. `init` and the documentation say so, and recommend `tcp = false` on shared machines. |
 | Superuser | the OS user, plus a `postgres` role |
 | `fsync` | off, stated in the log and in `status` |
 
@@ -708,7 +709,7 @@ The manifest lists PGOOD, Blood and Postgres versions, CPU level, minimum glibc,
 
 ### 12.4 Shipping PGOOD
 
-A release archive per host holds `bin/pgood`, `runtime/`, `templates/` and `MANIFEST`. It includes generated bindings for all majors, so users never need the bindgen or libclang. Hosts: macOS arm64, Linux x86-64 and arm64. Install by script with a checksum, or from Homebrew. The archive does not contain Blood; `init` fetches the pinned version from its release page and checks a hash stored in the PGOOD release, not one downloaded beside it. We keep a mirror of each pinned Blood archive, because pre-alpha releases can disappear and an old extension must still build.
+A release archive per host holds `bin/pgood`, `runtime/`, `templates/` and `MANIFEST`. It includes the rules and the API index for each major, but no generated bindings: the tool generates those from the headers of each Postgres install (R15). That needs `clang`, which Blood needs already. Hosts: macOS arm64, Linux x86-64 and arm64. Install by script with a checksum, or from Homebrew. The archive does not contain Blood; `init` fetches the pinned version from its release page and checks a hash stored in the PGOOD release, not one downloaded beside it. We keep a mirror of each pinned Blood archive, because pre-alpha releases can disappear and an old extension must still build.
 
 The tool sends no telemetry and checks for updates only when asked.
 
@@ -799,7 +800,7 @@ Open:
 
 | From | Need |
 |---|---|
-| 01 | `runtime/pgsys/pgNN/` as finished files; shims grouped by object with a table of Blood name, C symbol, class (guarded, nothrow, batched) and majors; a compile-time layout check against installed headers; the oldest minor each set supports |
+| 01 | A generator the tool calls per install, writing to `~/.pgood/bindings/<fingerprint>/`; shims grouped by object with a table of Blood name, C symbol, class (guarded, nothrow, batched) and majors; a compile-time layout check against installed headers; the oldest minor each set supports |
 | 02 | `frame.c` with `PGOOD_FAULT_POINT`, the nothrow handler, trap count and frame depth as readable values; the source position in `pgood.Error` |
 | 03 | Generators and equality for each type, for property tests |
 | 04 | `items.json` with spans in the author's file; test and bench entries with the properties in 8.2; `geo_tests.sql` separate from the extension SQL; the glue-to-author span table; the export list; a schema step that runs without a server |
@@ -883,7 +884,7 @@ None is fundamental. Each asks for a small change in 00, except the fifth, which
 
 | Requirement | Here |
 |---|---|
-| R1, R2 | `expand`, `schema`; bindings shipped in the release; layout checks |
+| R1, R2, R15 | `expand`, `schema`; bindings generated per install and cached; layout checks |
 | R3 | 8.4 invariants, 10 fault sweep |
 | R4 | `raw` template, `rawscan` example, link check for direct calls |
 | R5 | context invariants, `contexts` example |
