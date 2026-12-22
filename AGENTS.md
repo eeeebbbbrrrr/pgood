@@ -8,6 +8,7 @@ A framework and toolchain for writing PostgreSQL extensions in the Blood languag
 
 - `README.md`: what PGOOD is, for newcomers.
 - `docs/plan/REQUIREMENTS.md`: what the maintainer asked for. Only the maintainer changes it.
+- `docs/plan/PACKAGES.md`: one-page outline of every part of the project. Start here.
 - `docs/plan/PROBES.md`: what has been compiled and run. `probes/` holds the programs.
 - `docs/plan/`: the design. `PLAN.md` is the entry point once it exists; numbered files are subsystem specs, and `90-review.md` is the review and what was done about each finding.
 
