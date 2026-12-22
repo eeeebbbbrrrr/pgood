@@ -45,4 +45,6 @@ Counted with regular expressions over the installed server headers (`port`, `com
 - 8,748 functions exist in all five majors, and 7,765 of those (89%) have the same declaration in each. 96 moved to another header at least once.
 - Each new major changed the declarations of 145 to 432 functions. 19 also changed 30 callback or hook types.
 - About 2,950 of the 18.6 functions are SQL-callable entry points from `utils/fmgrprotos.h`.
-- **One generated service per header is feasible for the type checker.** A synthetic package with 485 services and 9,963 operations, each converting an error code to a `fails` value, passed `blood check` in 4 to 6 seconds using about 380 MB. The signatures were uniform and simple. Building and linking it were not tried.
+- **One generated service per header is feasible for the type checker.** A synthetic package with 485 services and 9,963 operations, each converting an error code to a `fails` value, passed `blood check` in 4 to 6 seconds using about 380 MB. The signatures were uniform and simple.
+- **Unused operations cost nothing in the finished library.** An extension using 2 of the 9,963 operations linked to about 53 KB, and only the 2 matching C functions survived `-dead_strip`, in dev and release builds.
+- **Unused operations do cost build time.** After a trivial edit to the file holding all of it, a release build took 5.1 seconds and 1.1 GB of memory. Whether an unchanged `pgapi` package is cached when only the author's package changes was not tested, and real signatures and structs will be heavier.

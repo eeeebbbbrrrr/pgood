@@ -65,21 +65,26 @@ Postgres source  ─► analyze ─┼─► bindgen ─► pgsys, pgapi, C shim
 rules/           ─► rules   ─┘
 ```
 
-This runs when PGOOD is developed. Whether extension authors also run it, or receive its output with the release, is open.
+This runs when PGOOD is developed, and its output ships with each release. Authors run it only for a Postgres fork or extra headers.
 
-## Decide next
+## Decided
 
-| # | Question | Leaning |
-|---|---|---|
-| 1 | Are `pgood` and `pgapi` two packages or one? | Two. Generated and hand-written code stay apart, and dependencies stay one-way. |
-| 2 | Is generated code committed? | Yes, so each Postgres release shows up as a reviewable diff. Size is not measured yet. |
-| 3 | Do authors ever run bindgen? | Not by default. They would for a Postgres fork or extra headers. |
-| 4 | Is `bindgen` a separate command or part of `pgood`? | Part of `pgood`. |
-| 5 | Names: `pgsys`, `pgapi`, `pgood`. | Open. `pg` is taken by Blood's own Postgres client. |
+| Question | Decision |
+|---|---|
+| Are `pgood` and `pgapi` one package or two? | Two. Generated and hand-written code stay apart. |
+| Is generated code committed? | Yes. Each Postgres release shows up as a reviewable diff. |
+| Do authors run bindgen? | No, unless they target a Postgres fork or need extra headers. PGOOD ships the generated packages. |
+
+## Still open
+
+| Question | Leaning |
+|---|---|
+| Is `bindgen` a separate command or part of `pgood`? | Part of `pgood`. |
+| Names: `pgsys`, `pgapi`, `pgood`. | Open. `pg` is taken by Blood's own Postgres client. |
 
 ## Not proven yet
 
-- That a release build of the full `pgapi` compiles in reasonable time, and that unused parts drop out of the extension library. Only type checking was measured ([PROBES.md](PROBES.md), P5).
+- Build time with real Postgres signatures and structs, and whether an unchanged `pgapi` is cached between builds. A synthetic one of the same size built in about 5 seconds, and its unused parts dropped out of the library ([PROBES.md](PROBES.md), P5).
 - How the C source analysis is done. It needs a real C parser; driving `clang` is the likely route.
 
 ## Changes from the draft specs
