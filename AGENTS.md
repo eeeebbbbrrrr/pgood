@@ -2,11 +2,13 @@
 
 A framework and toolchain for writing PostgreSQL extensions in the Blood language.
 
-**Status: planning only.** Write design documents. Do not add framework code, build files or CI until the maintainer says the planning phase is over.
+**Status: planning only.** Write design documents and small probes. Do not add framework code, build files or CI until the maintainer says the planning phase is over.
 
 ## Where things are
 
 - `README.md`: what PGOOD is, for newcomers.
+- `docs/plan/REQUIREMENTS.md`: what the maintainer asked for. Only the maintainer changes it.
+- `docs/plan/PROBES.md`: what has been compiled and run. `probes/` holds the programs.
 - `docs/plan/`: the design. `PLAN.md` is the entry point once it exists; numbered files are subsystem specs, and `90-review.md` is the review and what was done about each finding.
 
 Each decision lives in one document. Link to it instead of restating it. When a decision changes, update every document that depends on it in the same commit.
@@ -28,6 +30,8 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
 
 ## Design rules
 
+- No Rust, anywhere. The command-line tool and generators are written in Blood. C only where Postgres needs a C frame or macro, generated where possible.
+- One extension source tree supports several Postgres majors.
 - No Postgres `ERROR` may `longjmp` across a live Blood frame.
 - A Blood trap skips `defer`, so it is a last resort, never ordinary error handling.
 - Extension authors can always reach raw Postgres pointers and functions. Safe APIs add to that access; they do not replace it.
