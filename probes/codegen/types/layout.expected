@@ -1,0 +1,5 @@
+small 3 1
+short 6 2
+word 16 4
+long 32 8
+double 24 8

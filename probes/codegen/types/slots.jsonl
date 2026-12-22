@@ -1,0 +1,6 @@
+{"id":0,"shape":{"sql":"","origin":{"Owned":{"ident":"geo.Point"}},"pass":"Pod","dir":"Both","dims":0,"nullable":false,"elem_nullable":false},"size":16,"align":8}
+{"id":1,"shape":{"sql":"float8","origin":"Builtin","pass":"Bits","dir":"Both","dims":0,"nullable":false,"elem_nullable":false},"size":8,"align":8}
+{"id":2,"shape":{"sql":"","origin":{"Owned":{"ident":"geo.Point"}},"pass":"Pod","dir":"Both","dims":0,"nullable":true,"elem_nullable":false},"size":24,"align":8}
+{"id":3,"shape":{"sql":"int4","origin":"Builtin","pass":"Bits","dir":"Both","dims":1,"nullable":true,"elem_nullable":true},"size":24,"align":8}
+{"id":4,"shape":{"sql":"","origin":{"Owned":{"ident":"geo.Point"}},"pass":"Pod","dir":"Both","dims":1,"nullable":false,"elem_nullable":false},"size":24,"align":8}
+{"id":5,"shape":{"sql":"cell","origin":{"Extension":{"name":"other"}},"pass":"Handle","dir":"Both","dims":0,"nullable":false,"elem_nullable":false},"size":4,"align":4}

@@ -1,0 +1,50 @@
+/// Every annotation position.
+namespace pj
+
+/// Closes on its last argument line.
+@pg.fn(name: "a (b", immutable,
+       parallel_safe)
+pub fn closes_inline(n: i32) -> i32 { n }
+
+/// Closes with a bracket on a line of its own.
+@pg.fn(
+    immutable,
+)
+pub fn closes_alone(n: i32) -> i32 { n }
+
+pub fn parameter(@pg.arg(default: "1") n: i32, @pg.arg(name: "é") m: i32) -> i32 { n + m }
+
+/// Variants and gated fields.
+pub enum Mood {
+    @pg.label("so-so") Fine,
+    @pg.label("best") Great,
+    /// Only new servers know it.
+    @pg.only(min: 17)
+    Fresh,
+}
+pub struct Row {
+    pub a: i32
+    /// Gone in 17.
+    @pg.only(max: 16)
+    pub old: i32
+}
+
+/// Old way.
+@pg.only(max: 16)
+pub fn pick(r: Row) -> i32 {
+    r.a + r.old
+}
+/// New way.
+@pg.only(min: 17)
+pub fn pick(r: Row) -> i32 {
+    r.a
+}
+
+pub fn name(m: Mood) -> str {
+    match m {
+        .Fine => "fine"
+        .Great => "great"
+        @pg.only(min: 17)
+        .Fresh => "fresh"
+    }
+}

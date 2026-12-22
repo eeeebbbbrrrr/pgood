@@ -2,7 +2,7 @@
 
 How an author marks SQL-visible items, what the tool generates from the marks, and how that becomes a control file, an install script and upgrade scripts. Serves R2, R8 and R12, with R9 and R10 as constraints. Builds on [00-architecture.md](00-architecture.md).
 
-**Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. Paths are relative to those repositories. **RAN**: compiled and executed, macOS arm64 only. **VERIFIED**: read at the cited symbol. **ASSUMED**: has a probe in section 16. `C1` and up are short for `CODEGEN-P1` and up.
+**Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. Paths are relative to those repositories. **RAN**: compiled and executed, macOS arm64 only. **VERIFIED**: read at the cited symbol. **ASSUMED**: has a probe in section 16. `C1` and up are short for `CODEGEN-P1` and up; the programs are in [`probes/codegen`](../../probes/codegen/), and `probes/run codegen` runs them all.
 
 No generator exists yet. Where this document says generated code ran, the code was written by hand in the shape the generator will emit.
 
@@ -28,8 +28,8 @@ No generator exists yet. Where this document says generated code ran, the code w
 | Needed | Derive | Evidence |
 |---|---|---|
 | See parameters, types, `fails`, `needs`, docs, export name | yes | `FnSig` in `std/meta.blood`. A deriver printed the export name, arity and doc of an `@export` function (C1, RAN) |
-| Accept options such as `immutable` on a function | **no** | `@dv.X(immutable: true)` above a function is `not_built_yet` (C1, RAN) |
-| Emit an exported function | **no** | see the trace below |
+| Accept options such as `immutable` on a function | **no** | `@dv.X(immutable: true)` above a function is `not_built_yet`, even for an option the deriver declares. The same option is accepted on a parameter or a struct (C1, RAN) |
+| Emit an exported function | **no** | A library with two derived functions had one C symbol, from the only written `@export` (C1, RAN). The trace is below |
 | Emit C, for `PG_FUNCTION_INFO_V1` | **no** | `OutKind` in `compiler/def.blood` is `Impl, Fn, Layer, Enum, Struct, Const` |
 | Emit metadata | partly | a derived function can return a string, as `@derive(abi.C)` does (`pkg/abi/bridge_derive.blood`) |
 
@@ -149,9 +149,9 @@ pub struct Item  {
 }
 ```
 
-The model covers **all majors at once**. A view for major `V` keeps the items whose gate contains `V`. Section 6 needs the whole model: the tool must know in the 17 build that a symbol exists only up to 16.
+The model covers **all majors at once**. A view for major `V` keeps the items whose gate contains `V`. Section 10 needs the whole model, to find two items that claim one SQL identity on the same major.
 
-**Checking the collector.** `blood map --sig --json <package>` prints every signature as the compiler sees it (RAN). `pgood check` compares these with the collector's view of each annotated function. A mismatch is a PGOOD bug and stops the build. If Blood's syntax outgrows the collector, this output is also the fallback source of signatures.
+**Checking the collector.** `blood map --sig --json <package>` prints the signature of every public item as text, with modes and `fails` (C3, RAN). Type names are as written, not resolved, so the comparison is between texts. `pgood check` compares these with the collector's view of each annotated function. A mismatch is a PGOOD bug and stops the build. If Blood's syntax outgrows the collector, this output is also the fallback source of signatures.
 
 **Result context.** A first parameter of type `pgood.Context` is not an SQL argument (00, section 1.2), nor is a `mut out: pgood.Rows<...>` sink or a parameter type that spec 05 lists as supplied by the server. These few types are matched by full path. That is safe because Blood has no plain type aliases (00, section 2.1).
 
@@ -192,7 +192,7 @@ impl<T: SqlType> SqlType for Vec<T> {
 }
 ```
 
-This compiled and ran with three `Pass` values (C4). Identity (`Origin.Owned.ident`) and spelling (`sql`) are separate, which is the lesson of pgrx 0.18's `TYPE_IDENT`. Wrappers keep the inner identity and change only the shape.
+This compiled and ran (C4). Identity (`Origin.Owned.ident`) and spelling (`sql`) are separate, which is the lesson of pgrx 0.18's `TYPE_IDENT`. Wrappers keep the inner identity and change only the shape.
 
 - `pgood` implements `SqlType` for built-in types (03 owns the list).
 - For author types the tool generates the impl. An author may write it by hand to map a type to one that exists already:
@@ -224,15 +224,15 @@ A **slot** is one place where a type matters to SQL: an argument, a result, a ta
 namespace geo_schema
 pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
     let out = ""
-    geo.pgood_slots(mut out)
+    geo.pgood_slot_0(mut out)
+    geo.pgood_slot_1(mut out)
+    geo.pgood_slot_2(mut out)
     std.sys.Stdio.write_out(out)?
 }
 namespace geo
-pub fn pgood_slots(mut out: str) {
-    pgood.slot<Point>(mut out, 0)
-    pgood.slot<f64>(mut out, 1)
-    pgood.slot<Option<Point>>(mut out, 2)
-}
+pub fn pgood_slot_0(mut out: str) { pgood.slot<Point>(mut out, 0) }
+pub fn pgood_slot_1(mut out: str) { pgood.slot<f64>(mut out, 1) }
+pub fn pgood_slot_2(mut out: str) { pgood.slot<Option<Point>>(mut out, 2) }
 ```
 
 `pgood.slot<T: SqlType>` appends one JSON line:
@@ -241,24 +241,24 @@ pub fn pgood_slots(mut out: str) {
 {"id":0,"shape":{"sql":"","origin":{"Owned":{"ident":"geo.Point"}},"pass":"Pod","dir":"Both","dims":0,"nullable":false,"elem_nullable":false},"size":16,"align":8}
 ```
 
-Both blocks are the form that ran (C4), apart from file headers and slot choice. Three properties matter:
+Both blocks are the form that ran (C4). **Each slot is its own function**, because Blood reports only the first missing impl in a function, even with `--all-errors` (C3, RAN); with one function for all slots, an author would see one type error per run. Three properties matter:
 
 1. **Names resolve as the author wrote them.** A file in another package may open `namespace geo`, and a bare `Point` then means `geo.Point` (C3, RAN). One section is generated per author namespace. This also handles sub-namespaces, where a bare parent name is *not* in scope.
-2. **Size and alignment come from the compiler**, so `INTERNALLENGTH` and `ALIGNMENT` cannot disagree with the struct.
+2. **Size and alignment come from the compiler**, so `INTERNALLENGTH` and `ALIGNMENT` cannot disagree with the struct. They are the size and alignment of the Blood type as spelled: 24 bytes for `Option<Point>`, where `Point` has 16. A type's definition therefore uses a slot for the bare type.
 3. **Nothing from Postgres is linked.** `SqlType` is pure, so no layer and no `extern service` is reached, and the program links as an ordinary executable. This held with an author package that declares `ffi` and contains raw code (C5, RAN).
 
 The program is its own package, `<ext>_schema`, with `caps: [.Stdio]`, because the author's `caps: []` must not be widened. It is a second workspace root beside glue. Both roots checked and built in one workspace (C5, RAN).
 
 Row types such as `Rows<(i64, Point)>` expand lexically into one slot per tuple element. A named struct used as a row must be a `@pg.composite`.
 
-**Cost**, one laptop run on a tiny extension: 1.6 s cold, 0.05 s when nothing changed. The tool always runs it and lets Blood's store decide what is stale.
+**Cost** on a laptop, for a tiny extension: 1.2 to 2.5 s with an empty store, 0.02 to 0.04 s when nothing changed. The tool always runs it and lets Blood's store decide what is stale.
 
 ### 4.4 Errors in types
 
-Each slot is on its own line, and the tool writes `slots.map.json` from generated line to author span. A missing impl looks like this (C3, RAN):
+Each slot is on its own line, and the tool writes `slots.map.json` from generated line to author span. The line is what identifies the slot: Blood's column is that of the call, not of the type. A missing impl looks like this (C3, RAN):
 
 ```text
-[check] rejected trait_impl: no impl of `pgood.SqlType` for `geo.Point2` (geo.pgood_missing) at schema/src/main.blood:25:32
+[check] rejected trait_impl: no impl of `pgood.SqlType` for `geo.Point2` (geo.pgood_slot_9) at schema/src/main.blood:25:37 (expr 0)
 ```
 
 The tool rewrites it at the author's parameter:
@@ -272,7 +272,7 @@ error[PG0201]: `Point2` has no SQL type
    = help: add @pg.type to `Point2`, or write `impl pgood.SqlType for geo.Point2`
 ```
 
-`blood check --json` puts each diagnostic in a string, not in fields, so the tool parses `[stage] rejected code: ... at file:line:col`. Name errors come from the `load` stage and hide later stages, so the tool runs `blood check` on the author's package first, then the slots, then glue. It passes `--all-errors`. Any error located in *glue* is reported as an internal PGOOD error with the generated file attached, since the slot pass should have caught every author mistake.
+`blood check --json` puts each diagnostic in a string, not in fields, so the tool parses `[stage] rejected code: ... at file:line:col`. Name errors come from the `load` stage and hide later stages, even with `--all-errors` (C3, RAN), so the tool runs `blood check` on the author's package first, then the slots, then glue. Any error located in *glue* is reported as an internal PGOOD error with the generated file attached, since the slot pass should have caught every author mistake.
 
 A shape with `dir: ArgOnly` in a result slot, or the reverse, is reported the same way.
 
@@ -286,7 +286,7 @@ pgrx 0.18 replaced a two-build pipeline with metadata in a section of the shared
 | Extension compiled | twice, with different configuration | once | once |
 | Needs stand-ins for Postgres symbols | yes | no | no; none is reachable |
 | Can disagree with the library | yes | no | Only through a tool bug: both come from one item model in one run |
-| Works when the target is another platform | awkward | needs an object-file reader | The program runs on the host. Layouts agree on all our targets (C10, ASSUMED) |
+| Works when the target is another platform | awkward | needs an object-file reader | The program runs on the host. Layouts agree on all our targets (C10: RAN on macOS arm64, ASSUMED elsewhere) |
 
 Two facts favor the program. No attribute was found that places Blood data in a named section (a search of `compiler/resolve` and `compiler/syntax`; not proof), and glue generation needs the answers *before* the library exists (G5).
 
@@ -330,7 +330,7 @@ namespace geo
     } }
 ```
 
-This form ran on all five majors (C8), there with a typed pointer for `a`. It is `u64` here because every address that crosses is (01, section 4). Rules:
+This form ran on all five majors, dev and release (C8). `a` is `u64` because every address that crosses is (01, section 4). Rules:
 
 - `@export` works in a section that opens the author's namespace. The *package* is still glue, so architecture rule 2.1.2 holds.
 - Generated names start with `pgood_`. The tool rejects author items with that prefix.
@@ -340,7 +340,7 @@ This form ran on all five majors (C8), there with a typed pointer for `a`. It is
 - Each type in `fails` gets a `catch` arm calling `pgood.ToError` (02).
 - A comment gives the author's file and line, for backtraces and review.
 
-The tool compares `blood build --emit-header` output with the expected prototype for every body. The header listed the ones in C8 as `extern int32_t geo_body_distance(uint64_t fc, const pgsys_NullableDatum *a, uint64_t *out, int32_t *isnull)`; with `u64` the second parameter becomes `uint64_t a`.
+The tool compares `blood build --emit-header` output with the expected prototype for every body. The header listed the ones in C8 as `extern int32_t geo_body_distance(uint64_t fc, uint64_t a, uint64_t *out, int32_t *isnull)`.
 
 ### 5.3 C
 
@@ -361,7 +361,7 @@ PGOOD_TOMBSTONE(geo_old_area, "it was removed in geo 1.0")
 
 `PGOOD_FUNCTION` declares the body, emits `PG_FUNCTION_INFO_V1` and defines a function that calls `pgood_call` in `frame.c` (02). The string has one letter per SQL argument: `r` required, `o` optional. Before entering Blood, `pgood_call`:
 
-1. Raises an error with "Run ALTER EXTENSION ... UPDATE" if `fcinfo->nargs` is **less than** the arity. This catches SQL from an older version calling a newer library, which would otherwise read past the arguments. It must be `<`, not `!=`: Postgres calls every type input function with three arguments, even one declared with `cstring` alone (`InputFunctionCall` in `src/backend/utils/fmgr/fmgr.c`; the `!=` version failed in C8).
+1. Raises an error with "Run ALTER EXTENSION ... UPDATE" if `fcinfo->nargs` is **less than** the arity. This catches SQL from an older version calling a newer library, which would otherwise read past the arguments. It must be `<`, not `!=`: Postgres calls every type input function with three arguments, even one declared with `cstring` alone (`InputFunctionCall` in `src/backend/utils/fmgr/fmgr.c`; the control in C8 uses `!=`, and every cast from text fails).
 2. Raises `22004` for a NULL in an `r` position.
 3. Runs the frame protocol of 00, section 3.5.
 
@@ -375,29 +375,27 @@ PGOOD_TOMBSTONE(geo_old_area, "it was removed in geo 1.0")
 
 ## 6. Tombstones
 
-Postgres looks up a C function's symbol when the function is **created**, not only when it is called. `fmgr_c_validator` in `src/backend/catalog/pg_proc.c` always does so, whatever `check_function_bodies` says, and its comment gives the reason: loading dumps. Three ordinary situations then break if a symbol disappears:
+Postgres looks up a C function's symbol when the function is **created**, not only when it is called. `fmgr_c_validator` in `src/backend/catalog/pg_proc.c` always does so, whatever `check_function_bodies` says, and its comment gives the reason: loading dumps. Two ordinary situations then break if a symbol disappears. Both ran on all five majors (C9):
 
-| Situation | Without the symbol |
-|---|---|
-| `pg_upgrade` from 16 to 17, where a function is gated to 16 | The restore fails. The upgrade stops partway. |
-| Upgrade chain 1.0 to 1.1 to 1.2, where 1.2 removed a function that the 1.0 or 1.1 script creates | `ALTER EXTENSION UPDATE` fails |
-| New library installed, `ALTER EXTENSION UPDATE` not yet run | A call fails with a confusing internal message |
-
-The first was run (C9): `pg_upgrade` from 16.15 to 17.11 failed with `could not find function "geo_old_area" in file ...`. With one tombstone in the new library, it completed.
+| Situation | Without the symbol | With a tombstone |
+|---|---|---|
+| Upgrade chain 1.0 to 1.1 to 1.2, where the 1.1 script creates a function that 1.2 removes | `ALTER EXTENSION UPDATE` fails with `could not find function "geo_old_area" in file ...`, and the database stays at 1.0 | completes |
+| New library installed, `ALTER EXTENSION UPDATE` not yet run | A call fails with that same internal message | The call says that the function was removed |
 
 So for major `V`:
 
 ```text
-tombstones(V) = symbols of any major in the current source
-              + symbols in every released snapshot that is still supported
+tombstones(V) = symbols that a supported released snapshot has for V
               - symbols with a body in V
 ```
 
-A tombstone raises `0A000` and says why: `function "geo_old_area" is not available: it was removed in geo 1.0`, or `it needs PostgreSQL 17 or later`. It costs a few instructions of library space.
+A tombstone raises `0A000` and says why: `function "geo_old_area" is not available: it was removed in geo 1.0`. It costs a few instructions of library space.
 
 `supported_from = "1.0"` in `pgood.toml` drops older snapshots, and with them their tombstones. The tool then also refuses to ship upgrade scripts that start below it.
 
-pgrx has no equivalent that we found. An extension with `#[cfg(feature = "pg16")]` on a `#[pg_extern]` should have the first problem too; we did not run that case.
+pgrx has no equivalent that we found.
+
+**Not covered: `pg_upgrade`.** It is out of scope (REQUIREMENTS.md). A function gated to old majors has the same missing-symbol problem there, and the same mechanism would solve it by adding the symbols of every major to the set. One scratch run from 16.15 to 17.11 failed without a tombstone and completed with one; it is not kept as a probe.
 
 ## 7. What each annotation generates
 
@@ -423,7 +421,7 @@ A `Pod` struct with padding is an error, because Postgres compares and hashes ra
 pub fn distance(a: view Point, b: view Point) -> f64 { ... }
 ```
 
-Options: `commutator`, `negator`, `restrict`, `join` (strings, SQL names), `hashes`, `merges`. A binary operator has two arguments, a prefix operator one. Names are checked against Postgres's lexical rules. A `commutator` or `negator` that no extension operator defines is an error unless written `"schema.op"`: Postgres would create a shell operator and leave it.
+Options: `commutator`, `negator`, `restrict`, `join` (strings, SQL names), `hashes`, `merges`. A binary operator has two arguments, a prefix operator one. Names are checked against Postgres's lexical rules. A `commutator` or `negator` that no extension operator defines is an error unless written `"schema.op"`: Postgres accepts it and leaves a shell operator (C15, RAN).
 
 `@pg.cast(implicit)`, `(assignment)` or `(explicit)`. The source and target come from the slots. `@pg.cast(inout, from: T, to: U)` and `(binary, ...)` need no function.
 
@@ -485,7 +483,7 @@ Schema  TypeShell  TypeDef  Enum  Composite  Domain  Function  Operator  Cast
 OpFamily  OpClass  Aggregate  Custom
 ```
 
-pgrx keeps a type and its I/O functions in a cycle and finds strongly connected components (`tarjan_scc` in `pgrx-sql-entity-graph/src/graph.rs`), then orders inside a component by explicit `requires`. Splitting the type removes the cycle:
+pgrx keeps a type and its I/O functions in a cycle and finds strongly connected components (`tarjan_scc` in `pgrx-sql-entity-graph/src/graph.rs`), then orders inside a component by explicit `requires`. Splitting the type removes the cycle. With the type as one node, the example's graph has a cycle; split, it orders and installs on every major (C8, C15, RAN):
 
 | Node | Depends on |
 |---|---|
@@ -503,7 +501,7 @@ pgrx keeps a type and its I/O functions in a cycle and finds strongly connected 
 
 ### 8.2 Order
 
-Kahn's algorithm with a priority queue ordered by (node kind, schema, SQL name, argument types). The result depends only on the set of nodes, not on file order, so moving a function between files changes nothing but comments. Work is O((n + e) log n).
+Kahn's algorithm with a priority queue ordered by (node kind, schema, SQL name, argument types). The result depends only on the set of nodes, not on file order, so moving a function between files changes nothing but comments. Work is O((n + e) log n). Ten shuffles of the example's nodes gave the same script (C15, RAN). Sorting by kind alone does not work: a type definition would come before its I/O functions.
 
 A cycle is an error that prints the path with author positions:
 
@@ -540,8 +538,8 @@ The tool does not parse custom SQL beyond quotes, comments and statement ends. I
 
 - `@pg.schema("geo_admin")` before `namespace geo.admin` places its items in that SQL schema. The tool emits `CREATE SCHEMA` unless `external: true`.
 - Items in the extension's own schema are written **unqualified**. `CREATE EXTENSION` puts the target schema first in `search_path`. Items in other schemas are always qualified, both where created and where used.
-- Types from a required extension are `@extschema:name@.type` on 16 and later. Version 15 does not substitute that token (`execute_extension_script` in `src/backend/commands/extension.c`), so there the name is unqualified and relies on `search_path`, which includes required extensions' schemas.
-- `@extschema@` is replaced only when the extension is not relocatable (same function). Using it with `relocatable = true` is an error, as is `@pg.schema` with `relocatable = true`.
+- Types from a required extension are `@extschema:name@.type` on 16 and later. Version 15 does not substitute that token (C15, RAN; `execute_extension_script` in `src/backend/commands/extension.c`), so there the name is unqualified and relies on `search_path`, which includes required extensions' schemas.
+- `@extschema@` is replaced only when the extension is not relocatable (same function). Using it with `relocatable = true` is an error, as is `@pg.schema` with `relocatable = true`: such an extension installs, but Postgres then refuses `SET SCHEMA` (C15, RAN).
 - For `security_definer`, the suggested value is `search_path: "@extschema@, pg_temp"`.
 
 ## 9. Control file and libraries
@@ -561,7 +559,7 @@ supported_from = "1.0"
 versioned_library = false
 ```
 
-The generated `geo.control` for each major contains `default_version`, `comment`, `relocatable`, `superuser`, and the rest only when set. `no_relocate` is written on 16 and later only: 15 rejects a control file with a parameter it does not know. The tool checks what Postgres checks at `CREATE EXTENSION`: no `--` in names or versions and no leading or trailing `-`. Like pgrx, it also rejects `trusted` without `superuser`, where it means nothing.
+The generated `geo.control` for each major contains `default_version`, `comment`, `relocatable`, `superuser`, and the rest only when set. `no_relocate` is written on 16 and later only: 15 rejects a control file with a parameter it does not know (C15, RAN). The tool checks what Postgres checks at `CREATE EXTENSION`: no `--` in names or versions and no leading or trailing `-`. Like pgrx, it also rejects `trusted` without `superuser`, where it means nothing.
 
 `module_pathname = '$libdir/geo'`. Hard-coding `$libdir/` is compatible with `dynamic_library_path` on 18, which strips the prefix for simple names (`load_external_function` in `src/backend/utils/fmgr/dfmgr.c`).
 
@@ -575,7 +573,7 @@ The script begins with:
 
 `versioned_library = true` installs `geo-1.1.so`, omits `module_pathname` and writes `'$libdir/geo-1.1'` in SQL. Old and new versions can then coexist on disk.
 
-The catch: `ALTER EXTENSION UPDATE` does not touch functions the script does not mention, and they keep pointing at the old library. The tool therefore appends `CREATE OR REPLACE FUNCTION` for **every** C function to each upgrade script in this mode. That ran on 18.6 with a view depending on one of the functions: the view survived, and only `geo-1.1` remained in `pg_proc.probin` (C7). Tombstones are still needed for chains.
+The catch: `ALTER EXTENSION UPDATE` does not touch functions the script does not mention, and they keep pointing at the old library. The tool therefore appends `CREATE OR REPLACE FUNCTION` for **every** C function to each upgrade script in this mode. That ran on 15 to 19 with a view depending on one of the functions: the view survived, and only `geo-1.1` remained in `pg_proc.probin` (C7). Tombstones are still needed for chains.
 
 **What it cannot be combined with.** Two versions in one backend each run `_PG_init`. The second fails when it defines a setting the first already has (V6, RAN), would install every hook twice and would ask for the same shared memory with another layout. `pgood check` therefore refuses `versioned_library = true` in an extension that has settings, hooks, declared shared memory, workers, a WAL resource manager or `shared_preload_libraries` in its documentation keys. Splitting those into a small unversioned library is possible by hand and is not planned.
 
@@ -595,18 +593,7 @@ Each major gets its own slots, glue, C, SQL and control file, in `.pgood/pg<V>/`
 
 Overlapping gates on one identity are an error, found from the whole model without building every major.
 
-**A gated SQL object is a trap for `pg_upgrade`**, beyond the missing symbol. `pg_upgrade` carries over the extension's objects as they are. After moving from 16 to 17, an object gated `min: 17` does not exist, one gated `max: 16` does, and `extversion` is right for neither. `ALTER EXTENSION UPDATE` sees nothing to do.
-
-`pgood schema --all` compares the surfaces of all majors and warns:
-
-```text
-warning[PG0402]: geo_serialize exists only on PostgreSQL 17 and later
-  --> src/geo.blood:96:1
-   = note: a database moved to 17 with pg_upgrade will not have it
-   = help: keep the function on every major and gate its body, or set `surface_drift = "allow"`
-```
-
-The preferred fix keeps the same SQL everywhere and raises `0A000` from the body where unsupported.
+`pgood schema --all` prints where the surfaces of the majors differ. A gate inside a body keeps the same SQL everywhere, which is easier on users, and the body can raise `0A000` where a feature is missing. `pg_upgrade` does not add or drop gated objects when a database changes major; that is out of scope.
 
 ## 11. Releases and upgrades
 
@@ -678,7 +665,7 @@ ALTER TABLE geo_places ADD COLUMN note text;
 3. Database B: `CREATE EXTENSION geo`.
 4. Compare the extension's members through `pg_depend`: `pg_describe_object`, plus the columns that matter from `pg_proc`, `pg_type`, `pg_operator`, `pg_opclass`, `pg_amop`, `pg_amproc`, `pg_aggregate`, `pg_cast`, `pg_enum`, `pg_attribute` and `pg_constraint`, with OIDs replaced by names.
 
-A prototype covering `pg_proc` and `pg_type` ran on 18.6 (C7): 27 members were identical after an upgrade, and removing `PARALLEL SAFE` from one upgraded function was reported. The check must also fail when it finds **no** members. An early version of the probe compared two empty lists and reported success.
+A prototype covering `pg_proc` and `pg_type` ran on 15 to 19 (C7): all members were identical after an upgrade. Removing `PARALLEL SAFE` from one upgraded function was reported, and so was a missing function. The check must also fail when it finds **no** members, or when its own query fails: two versions of the probe compared two equal lists that held nothing or an error message, and reported success. Compare only within one major: from 17 on, an extension's array types are listed as members too.
 
 This verifies the schema, not migrated data. Authors test data with `@pg.test(upgrade_from: "1.0")` (06).
 
@@ -720,7 +707,7 @@ The script under test is then byte for byte the script that ships. In pgrx, test
 
 ## 14. End to end
 
-The sources and outputs below match what ran on 15, 16, 17, 18 and 19 (C8), with these differences: the run used a bit mask where this shows `"rr"` strings, wrote the comparison bodies with Blood operators instead of `sql_cmp`, and had a simplified frame in place of `frame.c`.
+The sources and outputs below match what ran on 15, 16, 17, 18 and 19, in dev and release builds (C8). The glue and C were written by hand, and a simplified frame stood in for `frame.c`. The author's file went through a small projector with the rules of 00, section 6.3.
 
 ### 14.1 Author
 
@@ -844,14 +831,14 @@ Statement order here is grouped for reading. The tool's order is that of 8.2.
 
 ```text
 select '0,0'::geo_point <-> '3,4', geo_label('1,2', 7), geo_label(null, 8);   5|(1.0,2.0)#7|nowhere#8
-select geo_label('1,2', null);      ERROR:  argument 2 of function 16389 must not be null
+select geo_label('1,2', null);      ERROR:  argument 2 of function geo_label must not be null
 select 'nope'::geo_point;           ERROR:  invalid geo_point: "nope"
 explain ... where p = '3,13';       Index Only Scan using t_p_idx on t
 select geo_centroid(p) from t;      4.5,1000.5
-select geo_old_area('1,1');         ERROR:  function "geo_old_area" is not available: removed in geo 1.0
+select geo_old_area('1,1');         ERROR:  function "geo_old_area" is not available: it was removed in geo 1.0
 ```
 
-A function declared with one argument over the two-argument `geo_distance` gave the "Run ALTER EXTENSION" error instead of a crash. The final `pgood_call` must print the function's name, not its OID.
+A function declared with one argument over the two-argument `geo_distance` gave the "Run ALTER EXTENSION" error instead of a crash. The step function, declared as an ordinary function and called outside an aggregate, was refused. `amvalidate` accepted the operator class, and `DROP EXTENSION` left nothing behind.
 
 ## 15. Interfaces and conflicts
 
@@ -877,36 +864,36 @@ A function declared with one argument over the two-argument `geo_distance` gave 
 | X3 | 2.1: the author's package has only the author's code | `orphan_impl` (C3, RAN) | The projected copy gains one generated file |
 | X4 | 2.1.3: glue is the workspace's one root | The slot program needs `.Stdio`, which glue may not have. Two roots work (C5, RAN) | "Glue is the only root with `ffi`" |
 | X5 | 6.3.1: a blanked annotation line becomes `//` | A lone `)` cannot, and detaches the doc (C2, RAN) | Add the rule in 2.4 |
-| X6 | 6.4.7: the export list is magic, finfo, `_PG_init` and SQL functions | Removed symbols break `pg_upgrade` (C9, RAN) | Add tombstones |
+| X6 | 6.4.7: the export list is magic, finfo, `_PG_init` and SQL functions | Removed symbols break upgrade chains (C9, RAN) | Add tombstones |
 
 `strict` in the architecture's example stays valid: it asserts what is now inferred.
 
 ## 16. Probes
 
-Programs are in local scratch space and move to `probes/` with work item CODEGEN-W1.
+P1 to P9 are in [`probes/codegen`](../../probes/codegen/); the last column names the directory. Each has controls.
 
-| ID | Question | Result |
-|---|---|---|
-| CODEGEN-P1 | What can a deriver see on a function, and can a function take attribute arguments? | RAN: export name, parameters, doc. Arguments refused |
-| CODEGEN-P2 | Which blanked forms does Blood accept? | RAN: `//` lines, blanked parameters and variants pass. A blank line under a doc fails; the demoted doc passes |
-| CODEGEN-P3 | Can another package open the author's namespace and use bare names? Orphan rule? Hidden items? Positions of a missing impl? | RAN: yes; rejected; hidden; exact line and column |
-| CODEGEN-P4 | Does the `SqlType` trait with no `self`, recursing through `Option` and `Vec`, print shape, size and alignment? Does `sql_cmp` order NaN last? | RAN: yes, both |
-| CODEGEN-P5 | Does the slot program link beside raw code with no Postgres symbols, as a second root? | RAN: yes. 1.6 s cold, 0.05 s cached |
-| CODEGEN-P6 | Can a trait method declare `needs`? | RAN: no, `old_syntax` |
-| CODEGEN-P7 | Versioned libraries, repointing, catalog comparison | RAN on 18.6, with a negative control |
-| CODEGEN-P8 | Uniform ABI, type, operators, btree class, aggregate, tombstone, magic, exports | RAN on 15 to 19; same results |
-| CODEGEN-P9 | `pg_upgrade` with a missing symbol | RAN, 16.15 to 17.11: fails without a tombstone, completes with one |
+| ID | Question | Result | Program |
+|---|---|---|---|
+| CODEGEN-P1 | What can a deriver see on a function, and can a function take attribute arguments? | RAN: export name, parameters and their options, `fails`, `needs`, doc. Options on the function refused; nothing derived is exported | `derive` |
+| CODEGEN-P2 | Which blanked forms does Blood accept? | RAN: `//` lines, blanked parameters, variants, fields and match arms pass, for 16 and 17 from one file, with every column kept. A blank line under a doc fails; the demoted doc passes | `projection` |
+| CODEGEN-P3 | Can another package open the author's namespace and use bare names? Orphan rule? Hidden items? Positions of a missing impl? | RAN: yes; rejected; hidden; exact line, column of the call. One missing impl per function is reported | `names` |
+| CODEGEN-P4 | Does the `SqlType` trait with no `self`, recursing through `Option` and `Vec`, print shape, size and alignment? Does `sql_cmp` order NaN last? | RAN: yes, both | `types` |
+| CODEGEN-P5 | Does the slot program link beside raw code with no Postgres symbols, as a second root? | RAN: yes | `types` |
+| CODEGEN-P6 | Can a trait method declare `needs`? | RAN: no, `old_syntax` | `types` |
+| CODEGEN-P7 | Versioned libraries, repointing, catalog comparison | RAN on 15 to 19, with three negative controls | `versioned` |
+| CODEGEN-P8 | Uniform ABI, type, operators, btree class, aggregate, tombstone, magic, exports | RAN on 15 to 19, dev and release; same results | `extension` |
+| CODEGEN-P9 | What happens when a released symbol disappears? | RAN on 15 to 19: an upgrade chain fails without a tombstone, completes with one. The first run used `pg_upgrade`, now out of scope | `missing-symbol` |
 
 Open:
 
 | ID | Question | Smallest program | Expected | Fallback |
 |---|---|---|---|---|
-| CODEGEN-P10 | Are size and alignment of `Pod` types the same on macOS arm64, Linux x86-64 and Linux arm64? | P4 with structs of every scalar on each | identical | `_Static_assert` in `wrappers.c` on the target; refuse cross builds that differ |
+| CODEGEN-P10 | Are size and alignment of `Pod` types the same on macOS arm64, Linux x86-64 and Linux arm64? | In `types`: agrees with C on macOS arm64, and checks fixed values. Run it on Linux | identical | `_Static_assert` in `wrappers.c` on the target; refuse cross builds that differ |
 | CODEGEN-P11 | Do `combine`, `SERIALFUNC` and `DESERIALFUNC` from `bind.Pack` work in a parallel plan? | P8's aggregate with two workers | same result as serial | `parallel_safe` aggregates need `state: "sql"` |
 | CODEGEN-P12 | How do check and build times grow with 1,000 functions in one glue file? | Generated glue, one body edited | near-constant rebuild after an edit | one glue file per author file |
 | CODEGEN-P13 | Do `fails` rows with several error types and `Rows` sinks fit the glue form? | `places` and `grid` from 00, section 1.2 | compile and run | one helper per form in `pgood` |
-| CODEGEN-P14 | Does the export list hide everything else on Linux with tombstones present? | P8 on Linux | as on macOS | same as A11 |
-| CODEGEN-P15 | Does `CREATE EXTENSION` accept a script with every construct in section 7 on 15 to 19? | One example per annotation | yes | gate the construct |
+| CODEGEN-P14 | Does the export list hide everything else on Linux with tombstones present? | `extension` on Linux | as on macOS | same as A11 |
+| CODEGEN-P15 | Does `CREATE EXTENSION` accept a script with every construct in section 7 on 15 to 19? | In `sql`, RAN on 15 to 19: enum, domain, composite, casts, prefix and qualified operators, procedure, moving and combining aggregate, function options, schemas, tokens. Left: binary I/O, typmod, hash and other operator classes, triggers, ordered-set aggregates | yes | gate the construct |
 
 ## 17. Test strategy
 
@@ -916,7 +903,7 @@ Open:
 - **Graph properties**, on random graphs: every edge respected; the order is unchanged by shuffling the input; a cycle is always reported with a real path.
 - **Diff properties.** For random pairs of small schemas, applying the drafted script to the first gives the catalog of the second, or the tool refused. `verify` is the oracle.
 - **`verify` negative controls**: one per compared catalog column, and the empty-member case.
-- **`pg_upgrade`** for each adjacent pair of majors with an extension that uses gates.
+- **Upgrade chains** through a release that creates an object and one that removes it.
 - **Collector against compiler**: `blood map --sig` over all examples.
 - **Opclass checks**: `amvalidate` for each generated class; random values checked for a total order and for equal values hashing equally.
 
@@ -924,7 +911,7 @@ Open:
 
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
-| CODEGEN-W1 | Move P1 to P9 into `probes/` | AR-1 | one command reproduces them |
+| CODEGEN-W1 | Move P1 to P9 into `probes/`. Done, on macOS arm64 | AR-1 | one command reproduces them |
 | CODEGEN-W2 | Annotation parser and error codes | TOOLING-5 | rejection suite for section 2 passes |
 | CODEGEN-W3 | Collector and item model | W2 | agrees with `blood map --sig` on every example |
 | CODEGEN-W4 | `SqlType` in `pgood`, sidecar, slot program, error mapping. Owns the trait; impls come with each type in 03 | W3 | missing impl is reported at the author's column |
@@ -934,7 +921,7 @@ Open:
 | CODEGEN-W8 | The `@pg.aggregate` annotation and SQL, all options. TYPES-W15 owns state and glue helpers | W6, TYPES-W15 | P11 closed; parallel and moving results equal serial ones |
 | CODEGEN-W9 | Enums, composites, domains, triggers | W6, TYPES-W7, TYPES-W12, API-7 | round trips on every major |
 | CODEGEN-W10 | Control file, versioned libraries | W6, TOOLING-6 | P7 with generated files; each refused combination has a test |
-| CODEGEN-W11 | Tombstones and surface comparison | W5, W12 | P9 with generated files, each adjacent pair of majors |
+| CODEGEN-W11 | Tombstones and surface comparison | W5, W12 | P9 with generated files |
 | CODEGEN-W12 | Snapshots and `pgood release` | W6 | an old install script is rebuilt byte for byte |
 | CODEGEN-W13 | Diff and drafted scripts, fragments | W14 | diff properties hold |
 | CODEGEN-W14 | `verify`, and the refusals in 11.2 | W12, TOOLING-4, TYPES-W13 | all negative controls detected |

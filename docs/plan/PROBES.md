@@ -130,7 +130,7 @@ Each spec has the details. "Kept" means that the program is in `probes/`; the ot
 | Bindings for five majors, with 7,000 or so shims: layouts match C, a test extension runs (01) | works | 15 to 19 | BINDINGS-W1 |
 | Frames, `fork` after preload, errors while saving an error, nested subtransactions, cancel, stack limit (02: P1 to P11) | works | 15 to 19 for most | RUNTIME-W1 |
 | Text, arrays, `Pod` views, NULLs, both kinds of set-returning function, 300,000 parked aggregate states (03: P1 to P4, P6) | works | 15 to 19 | TYPES-W1 |
-| Annotation blanking, type resolution by the compiler, generated entry points, aggregates, versioned libraries, `pg_upgrade` with a tombstone (04: P1 to P9) | works | 15 to 19 for the ABI; 18; 16 to 17 | CODEGEN-W1 |
+| One source projected for each major, generated SQL in order, tombstones for removed symbols, `@derive` limits, slot layout (04) | works | 15 to 19, macOS and Linux x86-64 | [`probes/codegen`](../../probes/codegen/) |
 | Chained hook, FDW with state, LWLock guard, worker; 12 wrong programs refused (05: P1 to P5) | works | 15 to 19 | API-1 |
 | CLI in Blood, `pkg/pg` over a socket, relocated image, a server test runner (06: R1 to R11) | works | 15 to 19 for images | TOOLING-1 |
 

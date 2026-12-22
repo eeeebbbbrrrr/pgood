@@ -1,0 +1,45 @@
+/// A deriver that reports what it sees of a function.
+namespace dv
+
+/// Options, checked by the compiler where it allows them.
+pub struct Options { pub immutable: bool = false }
+/// Describes a function.
+@deriver(dv.describe, attrs: dv.Options) pub trait X { fn x(probe: Option<Self>) -> str }
+
+fn describe(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let text = ""
+    match std.meta.def_info(s, s.target).shape {
+        .Fn { sig, doc } => {
+            text.push("name=${sig.name} export=${sig.export_name ?? "none"} doc=${doc} params=")
+            for p in sig.params { text.push("${p.name}:${std.meta.attr_bool(p.attrs, "immutable")?},") }
+            text.push(" fails=${sig.fails.len()} needs=${sig.needs.len()}")
+        }
+        _ => fail std.meta.Refused { field: "", reason: "reached the deriver" }
+    }
+    let b = std.meta.builder(s)
+    let r = std.meta.push_ty(mut b, .Str)
+    let body = std.meta.str_lit(mut b, text)
+    std.meta.define(b, [], r, body)
+}
+
+/// A host service.
+pub extern service Host { fn tick() = "dv_tick"; }
+/// A failure.
+pub struct Bad { pub why: i32 }
+
+/// Adds seven.
+@derive(dv.X) @export("dv_seven")
+pub fn seven(a: i32, @dv.X(immutable: true) b: i32) -> i32 { a + b + 7 }
+
+/// Has effects.
+@derive(dv.X)
+pub fn eight(a: i32) -> i32 needs { Host } fails { Bad } {
+    if a == 0 { fail Bad { why: 1 } }
+    Host.tick()
+    a
+}
+
+/// Prints what the deriver saw.
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("${X_for_seven()}\n${X_for_eight()}\n")?
+}

@@ -1,0 +1,74 @@
+/// Points. The author's file: it goes through project.awk before Blood sees it.
+namespace geo
+
+@pg.type(name: "geo_point", align: "double")
+@pg.ordered
+@repr(C) @derive(Copy)
+pub struct Point { pub x: f64, pub y: f64 }
+
+/// Straight-line distance.
+@pg.fn(name: "geo_distance", immutable, parallel_safe)
+@pg.operator(name: "<->", commutator: "<->")
+pub fn distance(a: view Point, b: view Point) -> f64 {
+    let dx = a.x - b.x
+    let dy = a.y - b.y
+    (dx * dx + dy * dy).sqrt()
+}
+
+@pg.fn(name: "geo_label", immutable)
+pub fn label(p: Option<Point>, @pg.arg(name: "n") n: i32) -> str { if p is .Some(q) { "(${q.x},${q.y})#$n" } else { "nowhere#$n" } }
+
+/// Traps unless `n` is 0 or 1.
+@pg.fn(name: "geo_boom", immutable)
+pub fn boom(n: i32) -> i32 {
+    let v: Vec<i32> = [1, 2]
+    v[n.to_u64()]
+}
+
+/// Which branch this major got.
+@pg.fn(name: "geo_branch", immutable)
+pub fn branch() -> i32 {
+    @pg.only(max: 16)
+    16
+    @pg.only(min: 17)
+    17
+}
+
+@pg.aggregate(name: "geo_centroid", step: centroid_step, finish: centroid_finish, parallel_safe)
+@repr(C) @derive(Copy)
+pub struct Centroid { pub n: i64, pub sx: f64, pub sy: f64 }
+pub fn centroid_step(mut s: Centroid, p: view Point) {
+    s.n += 1
+    s.sx += p.x
+    s.sy += p.y
+}
+pub fn centroid_finish(s: view Centroid) -> Option<Point> {
+    if s.n == 0 { return .None }
+    .Some(Point { x: s.sx / s.n.to_f64(), y: s.sy / s.n.to_f64() })
+}
+
+impl pgood.InOut for Point {
+    fn parse(s: str) -> Point fails { pgood.Error } {
+        let at = s.find(",") catch { NotFound {} => fail bad_point(s) }
+        Point { x: number(s[0..at])?, y: number(s[at + 1..])? }
+    }
+    fn print(p: Point, mut out: str) { out.push("${p.x},${p.y}") }
+}
+priv fn number(s: str) -> f64 fails { pgood.Error } { std.num.parse_f64(s.trim()) catch { std.Malformed { .. } => fail bad_point(s) } }
+priv fn bad_point(s: str) -> pgood.Error { pgood.Error.new(33685634, "invalid geo_point: \"$s\"") }
+
+impl std.Eq for Point { fn eq(a: Point, b: Point) -> bool { a.x == b.x && a.y == b.y } }
+impl std.Ord for Point {
+    fn cmp(a: Point, b: Point) -> std.Ordering {
+        if a.x < b.x || (a.x == b.x && a.y < b.y) { .Less } else if a.x == b.x && a.y == b.y { .Equal } else { .Greater }
+    }
+    fn unordered(a: Point) -> bool { a.x != a.x || a.y != a.y }
+}
+
+/// Raw code beside the types: the slot program must link without it.
+pub fn peek(a: u64) -> i32 needs { pgsys.Raw } { std.ffi.Ptr.from_raw<i32>(a).read() }
+
+namespace geo.inner
+/// In a child namespace.
+@repr(C) @derive(Copy) pub struct Cell { pub n: i32 }
+impl pgood.SqlType for Cell { fn shape() -> pgood.SqlShape { pgood.SqlShape.external("other", "cell", .Handle) } }
