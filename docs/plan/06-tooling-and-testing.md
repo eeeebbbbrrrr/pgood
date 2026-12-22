@@ -12,7 +12,7 @@ This document specifies the `pgood` command, the development environment it mana
 | T2 | A small launcher reads the version in `pgood.toml` and runs that exact release of the tool. | 2.3 |
 | T3 | All shared state is under `~/.pgood`. All project state is under `.pgood/`. `~/.pgrx` is never written. | 3 |
 | T4 | Postgres installs are read-only to PGOOD. Development and tests use a private **image**: a relocated copy of the install that costs 10 to 12 MB. Only `pgood install` writes to a real install. | 5.4 |
-| T5 | Dev servers listen on `localhost` and a Unix socket. Test servers use a socket only. | 5.5 |
+| T5 | Each checkout has its own dev server, data directory, installed files and port per major. Dev servers listen on `localhost` and a Unix socket; test servers use a socket only. | 5.5 |
 | T6 | Annotated source is read with Blood's own lexer and parser, linked from the pinned compiler source. | 4.4 |
 | T7 | `pgood test` runs pure tests through `blood test`, which may cache them, and server tests through its own runner, which never caches. | 8 |
 | T8 | Server tests install the same extension SQL that ships. Test functions are created afterwards by a separate script and never belong to the extension. | 8.3 |
@@ -58,7 +58,8 @@ Common flags: `-C DIR` (project directory), `--member NAME` (workspace member), 
 | `run [SEL] [DB]` | `--release`, `--no-psql`, `--psql CMD`, `--fresh`, `--valgrind` | Builds, installs into the dev image, starts the server, creates the database, then execs `psql`. `--fresh` recreates the database. |
 | `connect [SEL] [DB]` | `--psql CMD` | Starts the server if needed and execs `psql`. Does not build. |
 | `start\|stop\|restart [SEL...]` | `--conf K=V`, `--mode smart\|fast\|immediate` | |
-| `status [SEL...]` | | Installs, dev servers, PIDs, sockets, stale state. |
+| `status [SEL...]` | `--all` | This checkout's servers: PIDs, ports, sockets, stale state. `--all` covers every instance and install. |
+| `env [SEL]` | | Connection variables for this checkout's server, for `eval`. |
 | `test [SEL...] [FILTER...]` | `--release`, `--pure`, `--server`, `--keep`, `-j N`, `-x`, `--list`, `--seed N`, `--timeout SEC`, `--conf K=V`, `--faults`, `--sanitize`, `--valgrind`, `--runas USER`, `--pgdata DIR` | Section 8. |
 | `regress [SEL...] [FILTER...]` | `--accept`, `--add NAME`, `--keep-db`, `--repeat N`, `-j N`, `--valgrind`, `--dry-run` | Section 9.1. |
 | `bench [SEL] [FILTER...]` | `--group NAME`, `--compare NAME`, `--report`, `--wait SEC`, `--list`, `--dev` | Section 11. |
@@ -67,12 +68,12 @@ Common flags: `-C DIR` (project directory), `--member NAME` (workspace member), 
 | `install [SEL]` | `--pg-config PATH`, `--sudo`, `--dev`, `--dry-run` | Release build by default. Writes to the real install. |
 | `package [SEL...]` | `--format dir\|tar\|deb\|rpm`, `--cpu NAME`, `--out DIR`, `--debug-symbols` | Section 12.2. |
 | `upgrade [VERSION]` | `--dry-run` | Edits the pin, installs that release, runs `check --all`, prints migration notes. Restores the old pin on failure unless `--keep`. |
-| `get KEY` | | One resolved setting, for scripts: `version`, `pg_config`, `socket`, `out`. |
+| `get KEY` | | One resolved setting, for scripts: `version`, `pg_config`, `socket`, `port`, `out`. |
 | `info` | | Everything that affects a build: versions, paths, compiler, flags, hashes. Meant for bug reports; home directory shortened to `~`. |
 | `doctor` | `--fix` | Section 5.6. |
 | `lsp` | | Section 7. |
 | `vendor` | `--update` | Copies `runtime/` into the project (00 section 7). |
-| `clean` | `--pg SEL`, `--cache`, `--all` | Removes project output. `--cache` also prunes shared caches. |
+| `clean` | `--pg SEL`, `--cache`, `--orphans`, `--all` | Removes project output. `--cache` also prunes shared caches. |
 | `completions SHELL` | | From `std.cli.complete`. |
 
 Exit status: 0 success; 1 the command ran and found failures; 2 bad usage or configuration; 3 a required tool or install is missing; 4 internal error. `--json` writes one object per event to stdout, each with a format version and an `event` name; human text goes to stderr.
@@ -101,8 +102,7 @@ Blood does the same for its own toolchains (`compiler/drive_core/toolchain/dispa
   blood/0.0.19/               blood, std-store/
   pg/17/17.11/                bin, lib, share, include       built by us
   bindings/<fingerprint>/     generated `pgsys`, `pgapi` and shims, one per install (01, section 9)
-  images/17-<key>/            dev image, one per install (5.4)
-  clusters/17/                data/, server.log, server.json
+  instances/<name>-<id>/17/   image/, data/, server.log, server.json: one per checkout and major (5.5)
   cache/downloads/            verified archives
   cache/initdb/<key>/         template data directories
   cache/shims/<key>/          compiled C shims (6.3)
@@ -128,7 +128,7 @@ Blood does the same for its own toolchains (`compiler/drive_core/toolchain/dispa
     out/dev/  out/release/  out/test/
         geo.so                final library; .dylib on macOS from 16
         geo.dSYM  link.json   exact inputs and commands
-    image/                    test image (5.4)
+    test/<run-id>/image/      this run's test image (5.4)
     test/<run-id>/            cluster and logs of the last failed or kept run
     stamps.json               stage keys (6.2)
     lock
@@ -333,7 +333,7 @@ We do not host prebuilt Postgres. It would make us a Postgres distributor for ev
 
 ### 5.3 Side by side
 
-Every install, image, cluster, workspace, store and socket name contains the major, so all five run at once. `pgood start all` starts them in parallel. Commands that take several majors build in parallel up to `-j`, with one exclusive lock per project and major. Output is grouped by major and printed in version order.
+Every install, image, instance, workspace, store and socket name contains the major, so all five run at once. `pgood start all` starts them in parallel. Commands that take several majors build in parallel up to `-j`, with one exclusive lock per project and major. Output is grouped by major and printed in version order.
 
 ### 5.4 Images
 
@@ -357,7 +357,7 @@ Rules:
 - The relative layout of the original is kept. Debian splits `/usr/lib/postgresql/17` and `/usr/share/postgresql/17`; the image reproduces both below one root (TOOLING-P4).
 - `share/extension` and the library directory are real directories of links, so adding a file never writes through a link.
 - The image key is the install `identity`. A stale image is rebuilt.
-- One dev image per install is shared by all projects, as pgrx users expect, so two extensions can be used together. Each project has its own test image.
+- Each dev instance has its own image (5.5). Each test run has its own too, so a build that finishes during another run cannot change the library under it. To use two extensions together, run both projects with the same `--instance NAME`.
 - Installing into an image writes each file with `AtomicFile` and renames it. A running backend keeps the old library mapped.
 
 Alternatives: `extension_control_path` with `dynamic_library_path` needs no image and works on 18.6 (RAN), but 15 to 17 lack the first setting. A `DESTDIR` copy of the whole install costs 60 MB. Building one Postgres per project costs minutes.
@@ -366,13 +366,20 @@ Alternatives: `extension_control_path` with `dynamic_library_path` needs no imag
 
 | Property | Value |
 |---|---|
-| Data directory | `~/.pgood/clusters/<major>/data` |
+| Instance | One per checkout and major. The id is a hash of the checkout's real path, so two Git worktrees of one extension never share anything. `--instance NAME` picks a named one instead: a second server for one checkout, or one server for several projects. |
+| Data directory | `~/.pgood/instances/<name>-<id>/<major>/data` |
 | Listen addresses | `localhost`, plus the Unix socket. `tcp = false` under `[servers]` in `config.toml` turns TCP off. |
-| Port | 38800 + major, for TCP and the socket name. Distinct from pgrx's 28800 range. If another program holds the port, `start` fails and names the setting that changes it. |
+| Port | Chosen automatically, for TCP and the socket name. See below. |
 | Socket directory | `~/.pgood/run` if the full path fits 103 bytes, else `/tmp/pgood-<uid>`, mode 0700, owner checked |
 | Authentication | `trust`. Over TCP, any program or user on the machine can connect as superuser. `init` and the documentation say so, and recommend `tcp = false` on shared machines. |
 | Superuser | the OS user, plus a `postgres` role |
 | `fsync` | off, stated in the log and in `status` |
+
+**Choosing a port.** Start from a number derived from the instance id and major, in 20000 to 27999. That is below the ranges Linux and macOS use for outgoing connections, and clear of pgrx's. Skip ports recorded by other instances, then test with a bind, and take the first that is free. Record it in `server.json`, so an instance normally keeps its port across restarts. The bind test can race with another program, so if Postgres reports the address in use, move on and retry. A lock in `~/.pgood/locks` covers the choice. `port` under `[servers]` in `config.toml`, or `--port`, fixes it by hand; then a conflict is an error.
+
+**Finding it.** Nobody should need to know the number. `connect`, `run` and `test` find their own server. `pgood env` prints `PGHOST`, `PGPORT` and `PGDATABASE` for scripts and agents, `pgood get port` prints the number, and `pgood status --all` lists every instance with its checkout, port and state.
+
+**Cleaning up.** A checkout that no longer exists leaves an instance behind. `status --all` marks it, and `pgood clean --orphans` stops and removes it after listing what will go. It never removes a named instance.
 
 Start: take the lock; `initdb` if needed; write settings to an included file, never into `postgresql.conf`; start `postgres` detached; poll with a real connection. During crash recovery the server accepts the socket and answers with a FATAL error (RAN), so the poll retries on SQLSTATE `57P03` and not only on a refused socket. Record PID and start time in `server.json`.
 
@@ -549,7 +556,7 @@ pgrx builds test functions into the extension SQL behind a feature, so what is t
 
 ### 8.4 A run
 
-1. Build the test profile for each selected major. Refresh the test image.
+1. Build the test profile for each selected major. Create this run's test image.
 2. Clone a template data directory. The template is made once per image by `initdb` (1.3 s with assertions, RAN), then copied with a file clone where the filesystem supports it.
 3. Start one server per distinct `conf` group, one group at a time, so memory use stays bounded. Default settings: `fsync=off`, `full_page_writes=off`, `max_connections` from `-j`, `log_min_messages=info`, `BLOOD_RT_SCRUB=1` in the server's environment (02 section 10.1), `log_line_prefix` with PID and application name, `restart_after_crash=on`, `max_stack_depth` at its default.
 4. In `template1`-derived database `pgood_test`: create required extensions, the extension, then the test functions.

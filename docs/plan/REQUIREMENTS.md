@@ -19,6 +19,7 @@ Set by the maintainer. Every other document serves these; `PLAN.md` traces each 
 | R13 | **Generated, not hand-maintained.** Bindings and wrappers for Postgres's internal APIs, including hooks and callback tables, are generated from the headers for every supported major. No hand-written Blood that tracks those APIs version by version. |
 | R14 | **Complete coverage up front.** The rules that describe Postgres's internal APIs to the generator cover the whole surface before the first release, not a popular subset: every function, struct, global, hook and callback in the server headers of every supported major. Each has a recorded verdict with evidence. "Raw only, because ..." is a valid verdict; "not looked at" is not, and the build reports any that remain. |
 | R15 | **Bindings are generated on demand** from the headers of the Postgres being built against, not shipped. Developers work against a debug build; packaging uses the server headers of the target distribution. |
+| R16 | **Parallel work.** Several people or agents can develop and test the same extension at the same time on one machine, without sharing ports, servers, data or installed files. |
 
 Scope for now: planning only, no framework code.
 
