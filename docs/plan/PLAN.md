@@ -16,7 +16,7 @@ Read this first. It says what gets built, in what order, what could go wrong, an
 | [05](05-postgres-api.md) | SPI, settings, hooks, workers, shared memory, access methods |
 | [06](06-tooling-and-testing.md) | The `pgood` command, servers, tests, packaging, CI |
 | [07](07-rules-and-pgapi.md) | Rules and the generated API over all of Postgres |
-| [08](08-hstore.md) | The proving ground: an hstore equivalent |
+| [08](08-blood-store.md) | The proving ground: Blood Store, an hstore equivalent |
 | [PROBES.md](PROBES.md), [90](90-review.md) | What has been tested; the adversarial review and what was done about it |
 
 ## 1. What PGOOD is
@@ -168,9 +168,9 @@ What five example extensions need: functions and a custom type with operators; S
 
 Everything pgrx covers, and the server features it reaches only through raw bindings.
 
-**Items:** KV-W1 to KV-W7; TYPES-W8, 9, 10, 11, 16, 17, 18; API-8, 9, 11, 12, 13, 14, 15, 16, 17, 21; RUNTIME-W11, 12, 13, 15; TOOLING-14, 15, 16, 17.
+**Items:** STORE-W1 to STORE-W7; TYPES-W8, 9, 10, 11, 16, 17, 18; API-8, 9, 11, 12, 13, 14, 15, 16, 17, 21; RUNTIME-W11, 12, 13, 15; TOOLING-14, 15, 16, 17.
 
-**Exit:** `kv`, the hstore equivalent of [08](08-hstore.md), agrees with contrib `hstore` on every shared operation and beats it in the two measured cases. Every P1 row of [05, section 14](05-postgres-api.md#14-parity-with-pgrx) has a test. Example FDW, custom scan, index access method, output plugin and parallel scan pass their suites. A page-writing example survives crash recovery. `pgood lsp` and `bench` work.
+**Exit:** Blood Store, the hstore equivalent of [08](08-blood-store.md), agrees with contrib `hstore` on every shared operation and beats it in the two measured cases. Every P1 row of [05, section 14](05-postgres-api.md#14-parity-with-pgrx) has a test. Example FDW, custom scan, index access method, output plugin and parallel scan pass their suites. A page-writing example survives crash recovery. `pgood lsp` and `bench` work.
 
 **Parallel:** wide. Types, shared memory, storage, planner trees and tooling are mostly independent.
 
@@ -275,7 +275,7 @@ Deduplicated from the specs, in the order they should run. "Decides" names the d
 | R15 generated on demand | 01 §9, 06 §6.1, §12.2 | BINDINGS-W11; TOOLING-18 | M3, M7 |
 | R17 interrupts | 00 §3.6, 02 §5.1 | RUNTIME-W6, W9 | M2 |
 | R18 Linux and macOS | 06, PROBES P7 | AR-2, TOOLING-1 | M0, then every milestone |
-| R19 proving ground | 08 | KV-W1 to KV-W7 | M5 |
+| R19 proving ground | 08 | STORE-W1 to STORE-W7 | M5 |
 | R16 parallel work | 06 §3.1, §5.4, §5.5, §8.4 | TOOLING-4, TOOLING-6, TOOLING-11 | M1, M3 |
 
 ## 8. What we would ask Blood for

@@ -67,7 +67,7 @@ Source: [`probes/boundary/linux.sh`](../../probes/boundary/linux.sh). Debian 13,
 
 ## P8. Where contrib `hstore` can be beaten
 
-Postgres 17.12 on the machine of P7, one run each. The numbers and what they stand for are in [08, section 1](08-hstore.md#1-where-hstore-can-be-beaten).
+Postgres 17.12 on the machine of P7, one run each. The numbers and what they stand for are in [08, section 1](08-blood-store.md#1-where-hstore-can-be-beaten).
 
 - Reading one key from 970 kB values: 60 ms for 200 rows, against 5 ms to fetch only the slices needed.
 - `@>` on two keys that share values: hstore's GIN index returned twice the matching rows. An index on `key=value` returned exactly the right ones.

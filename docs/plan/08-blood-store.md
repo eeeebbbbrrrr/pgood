@@ -1,14 +1,14 @@
-# 08. The proving ground: `kv`, an hstore in Blood
+# 08. The proving ground: Blood Store
 
-`kv` is a new SQL type that maps text keys to text values, with its own storage format, functions, operators and indexes. It does what contrib `hstore` does and aims to beat it in two measured places. It serves R19: if PGOOD can express `kv` cleanly, it can express most extensions that add a type.
+Blood Store is an hstore equivalent written in Blood. Its SQL type, `bloodstore`, maps text keys to text values, with its own storage format, functions, operators and indexes. It does what contrib `hstore` does and aims to beat it in two measured places. It serves R19: if PGOOD can express it cleanly, it can express most extensions that add a type.
 
-It is an example extension in `examples/kv/`, not part of the libraries. `kv` is a working name. It must differ from `hstore`, so both can be installed in one database and compared.
+It is an example extension in `examples/bloodstore/`, not part of the libraries. The extension and its type are both named `bloodstore`, so it can be installed beside `hstore` and compared.
 
-**Evidence.** Contrib source: `contrib/hstore` in Postgres 16.9. Measurements: Debian's Postgres 17.12 on Linux arm64 in a VM, one run each, so ratios matter and milliseconds do not. **RAN**, **VERIFIED** and **ASSUMED** mean what they mean in [00](00-architecture.md). No `kv` code exists.
+**Evidence.** Contrib source: `contrib/hstore` in Postgres 16.9. Measurements: Debian's Postgres 17.12 on Linux arm64 in a VM, one run each, so ratios matter and milliseconds do not. **RAN**, **VERIFIED** and **ASSUMED** mean what they mean in [00](00-architecture.md). No Blood Store code exists.
 
 ## 1. Where hstore can be beaten
 
-| | contrib `hstore` | `kv` |
+| | contrib `hstore` | Blood Store |
 |---|---|---|
 | Read one key from a large value | Detoasts the whole value. Keys and values alternate in the string area, so a search needs all of it. | Reads the head, then one value |
 | `@>` through GIN | Always rechecks. The index stores keys and values separately and cannot tell which belong together (VERIFIED, `gin_consistent_hstore`). | Stores pairs. No recheck unless a pair was too long to store. |
@@ -17,10 +17,10 @@ It is an example extension in `examples/kv/`, not part of the libraries. `kv` is
 
 **Measured (RAN):**
 
-- **Large values.** 200 rows of about 970 kB each, 1,000 keys, stored out of line and uncompressed. `h -> 'key500'` took 60 ms and `h ? 'key500'` 45 ms. Fetching a 20 kB head and a 960-byte value with `substr` from `bytea` of the same size took 5 ms. That stands in for `kv`'s access pattern; it does no parsing.
+- **Large values.** 200 rows of about 970 kB each, 1,000 keys, stored out of line and uncompressed. `h -> 'key500'` took 60 ms and `h ? 'key500'` 45 ms. Fetching a 20 kB head and a 960-byte value with `substr` from `bytea` of the same size took 5 ms. That stands in for Blood Store's access pattern; it does no parsing.
 - **False matches.** 300,000 rows where `status` and `prev` share the same three values. For `h @> 'status=>open, prev=>done'` hstore's GIN index returned 66,668 rows, and the recheck threw away half. A GIN index over `key=value` strings returned exactly the 33,334 that match. Total time was 25 ms against 9 ms.
 
-What will not be better: small inline values, where both are a binary search over a few bytes, and index size. Pairs are more distinct than keys and values apart, so the pair index should be larger. KV-P3 measures it.
+What will not be better: small inline values, where both are a binary search over a few bytes, and index size. Pairs are more distinct than keys and values apart, so the pair index should be larger. STORE-P3 measures it.
 
 ## 2. Storage
 
@@ -37,9 +37,9 @@ values              all value bytes, in key order
 - **Keys sort by length, then bytes**, as in hstore. Most steps of a binary search then compare two integers and never touch the key.
 - **Everything a search needs comes first.** For a toasted value, `->` reads a 2 kB slice. If the key area is longer, it reads the rest of that. Then it reads one value. `?` stops after the keys.
 - **Compression.** With `pglz`, Postgres can fetch only enough compressed data to cover a slice. With `lz4` it fetches all of it (VERIFIED, `detoast_attr_slice`). So the gain is largest for uncompressed values, then `pglz`. The README says so and shows `ALTER TABLE .. SET STORAGE EXTERNAL`.
-- **When not to slice.** A function that touches most of the value, such as `kv_out` or `||`, detoasts once. Slicing is only for lookups on toasted values.
+- **When not to slice.** A function that touches most of the value, such as `bloodstore_out` or `||`, detoasts once. Slicing is only for lookups on toasted values.
 - **Duplicate keys:** the first wins. hstore's documentation does not promise which one is kept, so comparisons with it leave duplicates out.
-- `kv_recv` checks everything it reads: order, bounds, UTF-8 or server encoding, and the version. A malformed value is an ERROR, never a trap.
+- `bloodstore_recv` checks everything it reads: order, bounds, UTF-8 or server encoding, and the version. A malformed value is an ERROR, never a trap.
 
 This is a `flat` type (03, section 9.2) with a head and an element array followed by bytes, which is more than `FlatRef<H, T>` describes. **If 03 cannot express it without `pgsys.Raw`, 03 changes.** Finding that out is the point of this example.
 
@@ -48,26 +48,26 @@ This is a `flat` type (03, section 9.2) with a head and an element array followe
 *Illustrative; not compiled.*
 
 ```blood
-namespace kv
+namespace bloodstore
 
-@pg.type(name: "kv", flat, storage: "extended", binary, subscript: subscripts)
-pub struct Kv { .. }
+@pg.type(name: "bloodstore", flat, storage: "extended", binary, subscript: subscripts)
+pub struct Store { .. }
 
 /// Borrows from the argument: no copy of the map, one copy of the value into the result.
-@pg.fn(name: "kv_get", immutable, strict, parallel_safe)
+@pg.fn(name: "bloodstore_get", immutable, strict, parallel_safe)
 @pg.operator(name: "->")
-pub fn get(cx: pgood.Context, m: Kv, key: str) -> Option<pgood.Text> from { cx } fails { pgood.Error } { .. }
+pub fn get(cx: pgood.Context, m: Store, key: str) -> Option<pgood.Text> from { cx } fails { pgood.Error } { .. }
 
-@pg.fn(name: "kv_contains", immutable, strict, parallel_safe)
+@pg.fn(name: "bloodstore_contains", immutable, strict, parallel_safe)
 @pg.operator(name: "@>", commutator: "<@", restrict: "contsel", join: "contjoinsel")
-pub fn contains(a: Kv, b: Kv) -> bool { .. }
+pub fn contains(a: Store, b: Store) -> bool { .. }
 ```
 
 The parsing, search, merge and comparison code works on byte slices and needs no services. It is tested with plain `blood test`, without a server.
 
 ## 4. SQL surface
 
-Names follow hstore with `kv` in place of `hstore`, so a query moves over by changing the type.
+Names follow hstore with `bloodstore` in place of `hstore`, so a query moves over by changing the type.
 
 | Group | Contents |
 |---|---|
@@ -81,17 +81,17 @@ Names follow hstore with `kv` in place of `hstore`, so a query moves over by cha
 
 Left out: hstore's deprecated `@` and `~`, its `exist`/`isexists` style aliases, and `hstore_version_diag`.
 
-One addition: `kv_agg(text, text)`, an aggregate with a combine function, so it runs in parallel. hstore has none (VERIFIED, its install script), and it exercises the aggregate support.
+One addition: `bloodstore_agg(text, text)`, an aggregate with a combine function, so it runs in parallel. hstore has none (VERIFIED, its install script), and it exercises the aggregate support.
 
 ## 5. Indexes
 
 | Index | Class | Supports |
 |---|---|---|
-| GIN, default | `kv_ops` | `@>`, `?`, `?&`, `?|` |
-| GIN | `kv_pair_ops` | `@>` only; smaller |
-| GiST | `kv_gist_ops(siglen)` | the same four, as signatures; always rechecks |
-| btree | `kv_btree_ops` | equality and order |
-| hash | `kv_hash_ops` | equality, with the 64-bit seeded form |
+| GIN, default | `bloodstore_ops` | `@>`, `?`, `?&`, `?|` |
+| GIN | `bloodstore_pair_ops` | `@>` only; smaller |
+| GiST | `bloodstore_gist_ops(siglen)` | the same four, as signatures; always rechecks |
+| btree | `bloodstore_btree_ops` | equality and order |
+| hash | `bloodstore_hash_ops` | equality, with the 64-bit seeded form |
 
 **GIN entries** are `bytea` with a tag byte:
 
@@ -102,11 +102,11 @@ One addition: `kv_agg(text, text)`, an aggregate with a combine function, so it 
 | null value | `n`, key | yes, up to the limit |
 | long | `h`, then a 128-bit hash of the entry above | no: recheck |
 
-The limit is about 64 bytes (KV-P3 sets it). `consistent` asks for a recheck only if the query produced a hashed entry. When it does not, the executor never touches `m`, so a large value is not even detoasted.
+The limit is about 64 bytes (STORE-P3 sets it). `consistent` asks for a recheck only if the query produced a hashed entry. When it does not, the executor never touches `m`, so a large value is not even detoasted.
 
 An empty query map matches every row, so `m @> ''` needs GIN's search mode for all rows. hstore handles this case, and it is easy to forget.
 
-A custom index access method is **not** part of `kv`. GIN and GiST fit this problem. Index access methods are proven by their own example (07, section 5.5).
+A custom index access method is **not** part of Blood Store. GIN and GiST fit this problem. Index access methods are proven by their own example (07, section 5.5).
 
 ## 6. What this example proves
 
@@ -127,7 +127,7 @@ Subscripting is the awkward one. `SubscriptRoutines` has two function pointers, 
 1. **hstore is the oracle.** A test server has both types. Generated maps, including empty ones, nulls, empty strings, quotes, multibyte text and long keys, go through both. Every shared function and operator must agree. This finds more than any hand-written list.
 2. **hstore's own regression file**, with names changed. Postgres's license is the one PGOOD uses. Differences are listed with a reason.
 3. **Index against sequential scan.** For each operator and index, the same rows come back with `enable_seqscan` on and off.
-4. **Malformed binary input** through `kv_recv`, mutated at random: an ERROR or a valid value, never a crash.
+4. **Malformed binary input** through `bloodstore_recv`, mutated at random: an ERROR or a valid value, never a crash.
 5. **Pure tests** for the parser and search, with Blood's property testing.
 6. **Benchmarks** against hstore: the two cases in section 1, small inline values, index build time and index size. Results are published even where hstore wins.
 
@@ -135,21 +135,21 @@ Subscripting is the awkward one. `SubscriptRoutines` has two function pointers, 
 
 | ID | Question | Expected | If not |
 |---|---|---|---|
-| KV-P1 | Can 03's flat types describe a head, two arrays and bytes, read in place? | after a change to `FlatRef` | a hand-written view over `[u8]`, with no `Raw` |
-| KV-P2 | Does the sliced lookup keep its advantage once parsing is included, for `EXTERNAL`, `pglz` and `lz4`? | clearly for the first two | detoast fully under `lz4` |
-| KV-P3 | How large is the pair index, and where should the hash limit be? | up to twice hstore's | make `kv_pair_ops` the recommendation for `@>` |
-| KV-P4 | Can the rules express `SubscriptRoutines`? | yes, with one addition | raw, as in section 6 |
+| STORE-P1 | Can 03's flat types describe a head, two arrays and bytes, read in place? | after a change to `FlatRef` | a hand-written view over `[u8]`, with no `Raw` |
+| STORE-P2 | Does the sliced lookup keep its advantage once parsing is included, for `EXTERNAL`, `pglz` and `lz4`? | clearly for the first two | detoast fully under `lz4` |
+| STORE-P3 | How large is the pair index, and where should the hash limit be? | up to twice hstore's | make `bloodstore_pair_ops` the recommendation for `@>` |
+| STORE-P4 | Can the rules express `SubscriptRoutines`? | yes, with one addition | raw, as in section 6 |
 
 ## 9. Work items
 
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
-| KV-W1 | Format, parser, search and merge as pure Blood | KV-P1 | pure tests pass; malformed input never traps |
-| KV-W2 | Type, I/O, functions, operators, casts | KV-W1, TYPES-W13, CODEGEN-W7 | agrees with hstore on generated input, five majors |
-| KV-W3 | btree and hash classes, `kv_agg` | KV-W2, CODEGEN-W8 | `amcheck` is clean; parallel and serial aggregates agree |
-| KV-W4 | GIN and GiST classes | KV-W2, TYPES-W17 | index and sequential scans agree; no recheck for short pairs |
-| KV-W5 | Sliced lookups | KV-W2, TYPES-W4 | KV-P2's gain holds |
-| KV-W6 | Subscripting | KV-W2, RULES-W7 | hstore's subscript tests pass |
-| KV-W7 | Benchmarks and README | KV-W3 to KV-W6 | results for every case in section 7 |
+| STORE-W1 | Format, parser, search and merge as pure Blood | STORE-P1 | pure tests pass; malformed input never traps |
+| STORE-W2 | Type, I/O, functions, operators, casts | STORE-W1, TYPES-W13, CODEGEN-W7 | agrees with hstore on generated input, five majors |
+| STORE-W3 | btree and hash classes, `bloodstore_agg` | STORE-W2, CODEGEN-W8 | `amcheck` is clean; parallel and serial aggregates agree |
+| STORE-W4 | GIN and GiST classes | STORE-W2, TYPES-W17 | index and sequential scans agree; no recheck for short pairs |
+| STORE-W5 | Sliced lookups | STORE-W2, TYPES-W4 | STORE-P2's gain holds |
+| STORE-W6 | Subscripting | STORE-W2, RULES-W7 | hstore's subscript tests pass |
+| STORE-W7 | Benchmarks and README | STORE-W3 to STORE-W6 | results for every case in section 7 |
 
 pgrx's own examples stay the smaller cases, listed in [05, section 14](05-postgres-api.md#14-parity-with-pgrx).
