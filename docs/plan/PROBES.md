@@ -48,3 +48,8 @@ Counted with regular expressions over the installed server headers (`port`, `com
 - **One generated service per header is feasible for the type checker.** A synthetic package with 485 services and 9,963 operations, each converting an error code to a `fails` value, passed `blood check` in 4 to 6 seconds using about 380 MB. The signatures were uniform and simple.
 - **Unused operations cost nothing in the finished library.** An extension using 2 of the 9,963 operations linked to about 53 KB, and only the 2 matching C functions survived `-dead_strip`, in dev and release builds.
 - **Unused operations do cost build time.** After a trivial edit to the file holding all of it, a release build took 5.1 seconds and 1.1 GB of memory. Whether an unchanged `pgapi` package is cached when only the author's package changes was not tested, and real signatures and structs will be heavier.
+
+## P6. Bindings depend on how Postgres was built
+
+- Postgres 18.6 headers with `USE_ASSERT_CHECKING` on and off give different layouts for 3 of the 1,495 structs compared: `MemoryChunk`, `MemoryContextMethods` and `JumbleState`. Some functions, such as `AssertTransactionIdInAllowableRange`, are declared only with it on. Other flags and platforms change more.
+- Apple clang 17 parsed about 670 server headers together in 0.17 seconds. Writing its JSON syntax tree, 197 MB, took 1.7 seconds. Reading that tree and generating code come on top.

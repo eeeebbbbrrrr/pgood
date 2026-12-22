@@ -1,0 +1,694 @@
+# 00. Architecture contract
+
+This document settles what the subsystem specs share: package boundaries, the error model, lifetimes, effects, versioning, the build pipeline, distribution and toolchain pinning. Specs 01 and up own their interiors. If a spec needs to break a rule here, change the rule here first.
+
+**Evidence.** Blood 0.0.19; compiler and std source cited at commit `ffbc467`; pgrx 0.20.1. Paths are relative to those repositories.
+
+- **RAN**: compiled, and executed unless the text says "checked". macOS arm64 only. Linux is untested throughout.
+- **VERIFIED**: read in source, at the symbol cited.
+- **ASSUMED**: neither. Each has a probe in [section 11](#11-probes).
+
+`P1` to `P4` refer to [PROBES.md](PROBES.md). `A1` and up are this document's probes.
+
+## 0. Decisions at a glance
+
+| # | Decision | Section |
+|---|---|---|
+| D1 | Four Blood packages per build: `pgsys` (raw), `pgood` (safe), the author's, and a generated glue package. | 2 |
+| D2 | The build runs in a generated workspace, one per Postgres major. Blood never compiles the author's tree directly. | 6 |
+| D3 | `@pg.*` annotations are PGOOD's, not Blood's. A position-preserving projection removes them, so diagnostics need only a path change. | 6 |
+| D4 | Every C-to-Blood entry has a C wrapper with a `PgoodFrame`. Every Blood-to-Postgres call that can throw goes through a guarded C shim. | 3 |
+| D5 | A Postgres error caught outside a subtransaction **aborts the frame**: later calls fail with the same error, and swallowing it does not work. | 3.4 |
+| D6 | The wrapper, not Blood, rolls back subtransactions left open by a trap. | 3.5 |
+| D7 | No Blood closure is ever passed to C. A trap inside one ends the backend. | 3.6 |
+| D8 | Memory contexts are `linear` values. Postgres data carries a view of its context, and Blood's checker rejects use after reset or delete. | 4 |
+| D9 | Postgres capabilities are Blood services. `std.Unsafe` stops at PGOOD's layers. | 5 |
+| D10 | PGOOD's Blood packages ship as source with the tool, which copies them into the generated workspace as local members. | 7 |
+| D11 | Each PGOOD release pins exactly one Blood version. | 8 |
+| D12 | Library namespaces are `pgood` and `pgsys`, never `pg`, which Blood's own Postgres client uses. | 6.1 |
+
+## 1. What an extension looks like
+
+### 1.1 Layout
+
+```text
+geo/
+  package.blood        the author's Blood manifest
+  pgood.toml           Postgres versions, extension metadata (spec 06)
+  src/geo.blood
+  sql/                 hand-written and upgrade SQL (spec 04)
+  .pgood/              generated, ignored by git
+```
+
+```blood
+Package {
+    name: "geo"
+    src: "src"
+    caps: []
+    deps: [Dep { name: "pgood", allow_ffi: true }]
+    ffi: Ffi {}
+}
+```
+
+- `ffi: Ffi {}` is needed only for raw access (`needs { pgsys.Raw }`). Without it the compiler refuses `std.Unsafe` anywhere in the package (A2, RAN).
+- `caps: []` means no files, network, processes, clock or threads. The template writes it. The glue package copies the author's `caps`, and Blood rejects a glue root that provides a capability it does not declare (A9, checked). An extension that wants the network says so in its manifest.
+- `allow_ffi: true` on the `pgood` edge is required even when the author's package has no `ffi`. Without it `pgood` itself loses `std.Unsafe` (`pkg_table` in `compiler/drive_core/workspace/authority.blood`; A2, RAN).
+
+### 1.2 Source
+
+After projection for 16 and for 17, this file type-checks and builds against a stub `pgood` with these signatures, and its `test` block passes (A8). The stubs do not prove the features behind them.
+
+```blood
+/// Points, distances and a few server features in one small extension.
+namespace geo
+
+/// Fixed-length, stored as is: Postgres hands us a pointer and we borrow it.
+@pg.type(name: "geo_point", align: "double")
+@repr(C) @derive(Copy, Eq)
+pub struct Point { pub x: f64, pub y: f64 }
+
+impl pgood.InOut for Point {
+    fn parse(s: str) -> Point fails { pgood.Error } {
+        let at = s.find(",") catch { NotFound {} => fail bad_point(s) }
+        Point { x: number(s[0..at])?, y: number(s[at + 1..])? }
+    }
+    fn print(p: Point, mut out: str) { out.push("${p.x},${p.y}") }
+}
+
+priv fn number(s: str) -> f64 fails { pgood.Error } {
+    std.num.parse_f64(s.trim()) catch { std.Malformed { .. } => fail bad_point(s) }
+}
+
+priv fn bad_point(s: str) -> pgood.Error {
+    pgood.Error.new(pgood.INVALID_TEXT, "invalid geo_point: \"$s\"")
+}
+
+/// Settings are a service, so tests can supply their own layer.
+@pg.settings(prefix: "geo")
+pub service Settings {
+    @pg.guc(default: 1000, min: 1, max: 100000, doc: "Most rows geo_grid may return.")
+    fn max_rows() -> i32;
+}
+
+@pg.fn(name: "geo_distance", immutable, strict, parallel_safe)
+pub fn distance(a: view Point, b: view Point) -> f64 {
+    let dx = a.x - b.x
+    let dy = a.y - b.y
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Borrows its argument. The text is built in Blood, then copied once into `cx`.
+@pg.fn(name: "geo_label", immutable, strict)
+pub fn label(cx: pgood.Context, name: pgood.Text) -> pgood.Text from { cx } needs { pgood.Backend } fails { pgood.Error } {
+    let who = name.as_str()?
+    cx.text("place: $who")?
+}
+
+/// SPI. A failed query becomes a `fails` value, then the original Postgres ERROR.
+@pg.fn(name: "geo_places", stable)
+pub fn places() -> i64 needs { pgood.Backend } fails { pgood.Error } {
+    pgood.Spi.get_i64("select count(*) from geo_places")?
+}
+
+/// geo_grid(int) returns table (n int8, p geo_point)
+@pg.fn(name: "geo_grid", strict, returns_table: "n, p")
+pub fn grid(side: i32, mut out: pgood.Rows<(i64, Point)>) needs { pgood.Backend, Settings } fails { pgood.Error } {
+    let n = side.to_i64()
+    if n < 0 || n * n > Settings.max_rows().to_i64() { fail pgood.Error.new(pgood.INVALID_TEXT, "grid too large") }
+    for i in 0..n * n { out.push((i, Point { x: (i % n).to_f64(), y: (i / n).to_f64() }))? }
+}
+
+/// Raw access: `pgsys.Raw` in the signature, `ffi: Ffi {}` in the manifest.
+@pg.fn(name: "geo_refcount", stable, strict)
+pub fn refcount(rel: pgsys.Oid) -> i32 needs { pgsys.Raw } fails { pgood.Error } {
+    let r = pgsys.table_open(rel, 1)?
+    let n = r.read().rd_refcnt
+    pgsys.table_close(r, 1)?
+    n
+}
+
+@pg.only(min: 17)
+priv fn explain_option() -> str { "serialize" }
+@pg.only(max: 16)
+priv fn explain_option() -> str { "settings" }
+
+/// An owned `str` result costs one copy.
+@pg.fn(name: "geo_explain_option", immutable)
+pub fn explain() -> str { explain_option() }
+
+@pg.test
+pub fn test_distance_in_sql() needs { pgood.Backend } fails { pgood.Error } {
+    pgood.check(pgood.Spi.get_i64("select geo_distance('0,0', '3,4')::int8")? == 5, "3-4-5 triangle")?
+}
+
+test "distance is pure Blood" {
+    assert distance(Point { x: 0.0, y: 0.0 }, Point { x: 3.0, y: 4.0 }) == 5.0
+}
+```
+
+What the author can read off a signature:
+
+| Signature | Meaning |
+|---|---|
+| no `needs` | Pure Blood. Runs in `blood test` with no server. |
+| `needs { pgood.Backend }` | Uses the server through safe APIs. |
+| `needs { pgsys.Raw }` | Dereferences raw pointers or calls the C API. |
+| `fails { pgood.Error }` | May raise an `ERROR`. |
+| `cx: pgood.Context`, first parameter | The caller's result context. Glue supplies it; it is not an SQL argument. |
+| `-> pgood.Text from { cx }` | The result lives in `cx`. Returning it copies nothing; spec 03's builder also removes the copy into `cx`. |
+
+`grid` writes to a sink because a Blood closure cannot be stored, so there is no lazy iterator to hold between calls. The default is a tuplestore in materialize mode. Value-per-call SRFs need state that outlives a call and are a spec-level design.
+
+## 2. Packages
+
+### 2.1 Runtime packages
+
+```text
+        geo_glue          generated: @export bodies, provides, settings layers
+        /  |   \
+     geo   |    \         the author's package
+        \  |     \
+        pgood     |       safe API: services, layers, types, errors
+            \     |
+             pgsys        generated per major: types, constants, guarded calls
+```
+
+| Package | Written by | `ffi` | May hold `std.Unsafe` | Contents |
+|---|---|---|---|---|
+| `pgsys` | bindgen (01) | yes | yes | `@repr(C)` types, constants, `extern service Shim`, guarded wrappers, `bundle Raw`, C shims |
+| `pgood` | hand | yes | in layers | services and layers, `Context`, varlena types, `Error`, conversions |
+| author's | author | optional | only with `ffi` | the extension |
+| `<ext>_glue` | generator (04) | yes | yes, at roots | one `@export` per entry, plus the C wrappers beside it |
+
+The structure was compiled, linked and run inside Postgres 16.15 and 18.6 (A1).
+
+Rules:
+
+1. Dependencies point down only. `pgsys` wrappers need the error type, so the `pgsys` *package* declares `pgood.Error` and its constructors in `namespace pgood`. A Blood package may declare names in another namespace, and A1 ran this way. The type has one name everywhere, and Blood has no plain type aliases to give it a second (`type X = Y` needs a `where` rule; RAN).
+2. Only the glue package contains `@export`. Only it writes `provide { std.Unsafe }`.
+3. Glue must be the workspace's one root. Blood grants `ffi` only along `allow_ffi` edges from a root, and a root is a member nobody depends on.
+4. The author may add `extern service`s and C sources for a third-party library under the author's own `ffi`. Postgres symbols go through `pgsys`.
+
+**An honest limit.** "No `ffi`" proves the package never dereferences a raw pointer. It does not prove that it makes no raw calls: a package without `ffi` can still write `needs { pgsys.Shim }` and call an extern with a bad integer (A2, checked). `pgood check` therefore rejects any mention of `pgsys.Shim` outside `pgsys`, `pgood` and glue. That is a lint, not a language guarantee.
+
+### 2.2 Repository
+
+```text
+  runtime/pgsys/{common,pg15,pg16,pg17,pg18,pg19}/   generated output, reviewed in diffs (01)
+  runtime/pgood/                                      safe library
+  runtime/c/                                          frame.h, frame.c: the hand-written C
+  tool/cli/  tool/project/  tool/bindgen/  tool/schema/
+  examples/                                           each a real extension, each in CI
+  probes/                                             the conformance suite (section 8)
+  docs/plan/
+```
+
+`runtime/` and `tool/` are separate Blood workspaces. The tool never links `pgood`, so it may use Blood's `pg` client package without the name clash in 6.1. Whether generated bindings are committed or produced on the user's machine is 01's decision; the directory contract holds either way.
+
+### 2.3 C budget
+
+R10 allows C where Postgres needs a C frame or macro. That is:
+
+- `frame.c`, hand-written, target under 300 lines: `PgoodFrame`, enter, leave, catch.
+- Generated shims: one per guarded Postgres function or macro.
+- Generated wrappers: `PG_FUNCTION_INFO_V1` and the fmgr function, hook and callback entries, GUC variables, module magic, `_PG_init`.
+
+## 3. Errors and control flow
+
+### 3.1 The two hazards
+
+- Postgres raises `ERROR` with `siglongjmp`. Jumping over a Blood frame skips `defer`, leaks owners and leaves Blood's runtime state wrong.
+- Blood traps with `_longjmp` to the nearest `@export` or `@c_fn` wrapper (`compiler/llvm/ffi/cdylib_embed.blood`). It skips `defer` and leaks what the frames owned (P1).
+
+So neither jump may cross the other side's frames. Blood frames are always bracketed: a C wrapper above, a guarded shim below.
+
+### 3.2 Alternatives
+
+| Option | Verdict |
+|---|---|
+| **A. Guard every throwing call; return errors as values.** | **Chosen.** Correct by construction, uses Blood's own `fails`, and preserves the original `ErrorData`. Costs a `sigsetjmp` per call. |
+| B. Let Postgres `longjmp` over Blood frames that hold no owners. | Rejected. Blood has no way to state or check that, and export wrappers keep thread-local records that a foreign jump would bypass. |
+| C. Turn a Postgres error into a Blood trap, as pgrx turns one into a panic. | Rejected. A Rust panic runs destructors; a Blood trap does not. Every caught error would leak and skip `defer`. |
+| D. Run Blood on its own stack or thread and pass errors as messages. | Rejected. The backend is single-threaded, and stack-depth checks and `PG_exception_stack` assume one stack. |
+
+Measured cost of A in P1: about 35 ns per call over the built-in `int4pl` for two wrappers and one guard (one laptop run). Reduce it by classifying functions, not by weakening the rule:
+
+- **guarded**: the default for every bound function.
+- **nothrow**: a reviewed allowlist that cannot reach `ereport(ERROR)`, called without `PG_TRY`. For example `MemoryContextSwitchTo` and the varlena header macros. Each entry records the reason and the majors it was checked on (01).
+- **batched**: a hand-written shim that does many operations inside one guard, such as deforming a tuple.
+
+### 3.3 Frames, step by step
+
+A query calls `geo_places()`; the query inside it fails.
+
+```text
+ 1  Postgres executor
+ 2  C   geo_places              wrapper: frame pushed
+ 3  B   geo_body_places         @export: Blood's trap boundary armed
+ 4  B   geo.places              author code, defers pending
+ 5  C   pgsys_spi_execute       guarded shim: PG_TRY armed
+ 6  Postgres SPI, parser ...    ereport(ERROR)
+```
+
+1. `siglongjmp` unwinds 6 to 5. Only C frames are crossed.
+2. The shim copies the `ErrorData` into the frame's error context, calls `FlushErrorState`, restores `CurrentMemoryContext`, marks the frame aborted and returns 1.
+3. Frame 4 sees `fail pgood.Error`. Its `defer`s run. `?` carries the value to frame 3.
+4. Frame 3 catches it, returns 1, and its trap boundary is disarmed.
+5. Frame 2 is alone. It pops the frame and calls `ReThrowError`. SQLSTATE, context and source location survive (P1, A1).
+
+**Nested callbacks.** If 6 calls a second PGOOD function, frames 2 to 6 repeat above it. The inner wrapper rethrows to the *outer shim's* `PG_TRY`, which returns a value to the outer Blood frame. No jump ever crosses more than one bracket. This also holds between two PGOOD extensions in one backend (A4, RAN).
+
+**Trap.** In frame 4, a bounds check fails. Blood jumps to frame 3's boundary, which returns zero and records a code and message. Frame 2 must check `blood_last_trap_code()` on every return, before it looks at the result, and copy the message before anything else can run Blood code. It then raises `XX000` with the Blood file and line.
+
+**FATAL and PANIC** do not return. Blood frames below are abandoned as the process exits, so Blood state must never be the only record of something that has to be cleaned up at exit.
+
+### 3.4 Aborted frames
+
+Catching a Postgres error does not undo what the failed call left behind: locks, pins, resource owners, a half-changed relcache. Postgres only guarantees that after a (sub)transaction abort. But a `catch` in Blood is ordinary code, and nothing would stop an author from writing:
+
+```blood
+let n = try { pgood.Spi.get_i64(sql)? } catch { _ => 0 }
+```
+
+| Option | Verdict |
+|---|---|
+| Document it as unsafe | Rejected. It reads as normal Blood. |
+| Wrap every guarded call in a subtransaction | Rejected. Costs an XID when it writes, and far too slow per call. |
+| **Abort the frame** | **Chosen.** The same rule users know from a failed transaction block. |
+
+When a shim catches an error it sets `frame->aborted` to the current transaction nest level. From then on:
+
+- Every guarded shim returns the failure at once without calling Postgres.
+- Nothrow shims still work, so `defer`s can switch contexts and delete them.
+- Rolling back a subtransaction at or below that level clears the mark.
+- If Blood returns success while the mark is set, the wrapper raises the saved error anyway.
+
+A3 ran this on 18.6: swallowing `1/0` still raises `22012`; the same query inside `pgood.subxact` is recovered.
+
+The supported way to recover:
+
+```blood
+let n = try { pgood.subxact() { pgood.Spi.get_i64(sql)? }? } catch { _ => 0 }
+```
+
+`subxact` is a Blood function that takes a closure and calls it from Blood, with begin, commit and abort as separate shims. The closure never reaches C, so D7 holds (A1). Soft errors (`ErrorSaveContext`, 16 and later) do not abort the frame, because Postgres promises a clean return; 02 owns that path and the fallback for 15.
+
+### 3.5 The wrapper
+
+```c
+typedef struct PgoodFrame {
+    struct PgoodFrame *prev;
+    MemoryContext entry_cxt;     /* CurrentMemoryContext at entry: the result context */
+    MemoryContext error_cxt;     /* child of entry_cxt, created on first error */
+    ResourceOwner owner;
+    int           nest_level;
+    int           aborted;       /* nest level of an uncontained error, or 0 */
+    ErrorData    *error;
+} PgoodFrame;
+```
+
+`pgood_leave(frame, rc)` runs with no Blood frame live, in this order:
+
+1. Read the trap code. If set, copy the message into `entry_cxt`.
+2. Pop the frame and switch to `entry_cxt`. A trap skips the `defer` that would have switched back.
+3. On a trap, an error or an aborted frame: while the nest level is above `nest_level`, call `RollbackAndReleaseCurrentSubTransaction`; then restore the context and `CurrentResourceOwner`.
+4. Trap: `ereport(ERROR)`. Otherwise error or aborted: `ReThrowError`, or a new `ereport` for an error Blood raised.
+5. Success: delete `error_cxt` if it exists.
+
+**Step 3 is not optional.** A trap inside `pgood.subxact` leaves the subtransaction open. PL/pgSQL's exception handler then rolls back *ours* instead of its own. With step 3 removed, the server crashed on the statement after a three-iteration PL/pgSQL loop. With it, the same script passed, and so did 2,000 iterations (A3).
+
+The error copy goes in `error_cxt`, not the current context, because the current context may be a child that a `defer` deletes while the error is still propagating.
+
+Every C-to-Blood entry uses this wrapper: SQL functions, trigger functions, hooks, `_PG_init`, background worker mains, and transaction, relcache and exit callbacks. Callbacks that Postgres forbids from throwing get a variant that reports at `WARNING`; 02 defines it.
+
+An error Blood raises itself (`pgood.Error.new`) crosses as SQLSTATE plus text. Glue copies those into `error_cxt` before returning. `trait pgood.ToError` maps an author's own error types; glue calls it for every type in a `fails` row.
+
+### 3.6 Rules every spec must follow
+
+- **Never pass a closure to an `extern service`.** Blood allows it, but its callback trampoline clears the trap boundary first (`push_cb_jmp_save` in `compiler/llvm/ffi/trampoline.blood`), so a trap inside exits the process with status 101 (A5, RAN). A backend that exits that way makes the postmaster restart every session. Use a named `@c_fn` with its own C wrapper; its trap stays contained (A5, RAN).
+- **Stack overflow is not a trap.** Deep recursion in a release build died with a segmentation fault (A6, RAN). Wrappers call `check_stack_depth()` before entering Blood. Recursive author code calls `pgood.check_stack()?`. Generated recursive code must do the same.
+- **Long loops call `pgood.check_interrupts()?`.** An interrupt is an ordinary guarded error.
+- **Traps are bugs, not errors.** They leak (P1: about 32 bytes for a three-element vector) and skip `defer`. No PGOOD API may trap on bad user input or a full disk.
+- **No Blood threads.** The template's `caps: []` prevents them. `std.tasks` must never run in the postmaster.
+
+## 4. Memory and lifetimes
+
+### 4.1 Four kinds of memory
+
+| Kind | Allocator | Freed by | Blood type |
+|---|---|---|---|
+| Postgres data | `palloc` | its memory context | `pgood.Text` and other anchored types |
+| Blood-owned | Blood's heap | the owner going out of scope; leaked by a trap | `str`, `Vec<T>` |
+| Blood arena | `std.mem.Arena` | the end of `provide` | slices, `CStr` |
+| Raw | either | whoever knows | `std.ffi.Ptr<T>`, `MutPtr<T>` |
+
+Blood has no pluggable global allocator that we found, so `Vec` and `str` never live in a memory context. They do not show in `pg_backend_memory_contexts` and do not count against any Postgres limit.
+
+### 4.2 Alternatives for lifetimes
+
+| Option | Verdict |
+|---|---|
+| A. `Copy` handles over a `Datum`, valid "until the context goes away". | Rejected as the default. Use after reset compiles. |
+| B. Copy everything into Blood-owned memory. | Rejected. Fails R6. Still available as `.to_owned()`. |
+| C. Closure scopes: `with_text(d) { s => ... }`. | Rejected as the base. It nests badly, and the C-callback version breaks D7. Fine as a convenience in pure Blood. |
+| **D. Linear contexts and anchored values.** | **Chosen.** |
+
+### 4.3 The model
+
+Blood has no lifetime parameters, but its checker tracks where each view came from, a struct may hold a `view` field, a signature may say `from { cx }`, and a `linear` value must be consumed exactly once. Together these are enough:
+
+```blood
+pub linear struct Context { priv p: u64, priv parent: view Anchor }
+pub struct Text { priv d: u64, priv at: view Context }
+
+pub service Mem {
+    fn as_str(t: Text) -> view str from { t } fails { Error };
+    fn text(cx: Context, s: str) -> Text from { cx } fails { Error };
+    fn reset(mut cx: Context);
+    fn delete(move cx: Context);
+}
+```
+
+`at` is the **anchor**. It is never read; it makes the value a borrower of its context. The checker then gives these results (A7):
+
+| Program | Result |
+|---|---|
+| Use a `Text` after `delete(move cx)` | rejected, `live_view` |
+| Use a `view str` after `reset(mut cx)` | rejected, `live_view` |
+| Return a child-context `Text` as if it came from the parent | rejected, `live_view` |
+| Put a `Text` in a `Vec`, delete the context, read the `Vec` | rejected, `live_view` |
+| Forget to delete a child context | rejected, `linear_not_consumed` |
+| Copy from a child into `cx`, delete the child, return the copy | accepted; correct order at run time |
+
+The first five are check results. The last also ran, against a `malloc` stand-in.
+
+Contract:
+
+1. **`cx` is explicit.** An author function that returns Postgres memory takes `cx: pgood.Context` first. Glue binds it to `CurrentMemoryContext` at entry. No safe API allocates into an ambient context.
+2. **Arguments are anchored to the call.** They live as long as `cx`, so a function may return an argument with `from { cx, a }` and `move a`.
+3. **Every borrowed Postgres type has an anchor**: varlena types, arrays, tuples, tuple descriptors, SPI results. The lender is whatever frees it: a context, an SPI connection, a slot, a relation.
+4. **Children borrow their parent.** `cx.child("name")?` returns a linear `Context`. Release it with `defer`.
+5. **Switching is scoped.** `cx.enter { ... }` sets `CurrentMemoryContext` for raw calls that allocate there, and restores it with `defer`. The wrapper restores it after a trap.
+6. **Contexts we do not own** (`TopMemoryContext`, `CacheMemoryContext`, `fn_extra`) are lent as `view Context`, so nobody can delete them. Values stored across calls need raw code or a type from 02.
+
+Holes to state plainly: raw pointers have no anchor; an unrelated Postgres call can free memory behind a live view (`SPI_finish`, a tuple slot being cleared), so each such API must take its lender by `mut` or `move`; and Blood documents its own ownership checker as incomplete.
+
+### 4.4 Turning an address into a view
+
+`std.ffi.Ptr` can read a `Copy` value but offers no slice constructor. The intrinsic std uses, `rt_slice_from_parts`, is closed to user packages. What works in dev and release builds (A5b, RAN):
+
+```blood
+@derive(Copy) @repr(C) pub struct Lent { b: [u8] }
+
+fn as_bytes(t: Text) -> [u8] {
+    std.ffi.Ptr.from_raw<Lent>(pgsys.Shim.slice_of(t.d)).read().b
+}
+```
+
+The shim returns the address of a `{ const void *p; uint64 n; }`. Reading it as a slice gives a borrowed `[u8]` over Postgres memory with no copy, and the `from` row ties it to `t`.
+
+This depends on the layout of a slice inside a `@repr(C)` struct, which Blood does not document. Therefore:
+
+- It appears in exactly one file of `pgood`, for `[u8]`, `[T]` and `view str`.
+- A generated self-test runs it on every build and fails the build if the layout moved.
+- An `extern service` cannot return `Ptr<Lent>` directly: `check` accepts it but `build` refuses it. Return `u64`.
+- The clean fix is upstream: a public `Ptr.view(len)` (U1).
+
+If it breaks, function arguments stay zero-copy, because an `@export` may take `[u8]` as pointer and length. Other reads fall back to one copy.
+
+**A `view str` promises UTF-8.** Mint one only when the server encoding is UTF-8 and the bytes came from a validated type. Otherwise offer `[u8]`, or convert with a copy. 03 owns this rule.
+
+## 5. Effects
+
+### 5.1 Should Postgres capabilities be Blood services?
+
+They have to be. `Ptr.read` needs `std.Unsafe`, a `needs` row spreads to every caller, and only a program root may provide it. A plain safe function over raw memory cannot exist: its signature would say `needs { std.Unsafe }`, and so would every author function above it. A `layer` is the only thing that can hold `std.Unsafe` and offer a service that does not mention it (A1).
+
+What remains is granularity.
+
+| Option | Verdict |
+|---|---|
+| One service, `pgood.Pg` | Rejected. Says nothing, and tests must fake all of it. |
+| One per Postgres subsystem, about 20 | Rejected. Signatures become lists, and small changes ripple through callers. |
+| **A few services and one bundle** | **Chosen.** |
+
+```blood
+pub service Mem   { .. }   // contexts, palloc, detoast, datum reads
+pub service Spi   { .. }   // queries
+pub service Xact  { .. }   // subtransactions, snapshots
+pub service Log   { .. }   // ereport below ERROR
+pub bundle  Backend = { Mem.Live, Spi.Live, Xact.Live, Log.Live }
+```
+
+Authors normally write `needs { pgood.Backend }`. Naming a narrower service documents intent and lets a test provide a fake. 02 to 05 may add a service only when an author would plausibly fake it or a reader needs to see it.
+
+- **Raw access is its own bundle**: `pub bundle Raw = { std.Unsafe, Shim }` in `pgsys`. A function that writes `needs { pgsys.Raw }` can do anything C can, and the word is easy to search for.
+- **Settings are the author's own service.** The generator writes a layer that reads the C variables. A test provides constants instead.
+- **Volatility checks.** A function that needs `Spi` but is declared `immutable` is almost certainly wrong. The generator warns. It does not infer volatility.
+- **Cost.** Layers are resolved at compile time. That a release build inlines them is ASSUMED (A10).
+
+### 5.2 Raw access in full (R4)
+
+The author declares `ffi: Ffi {}` in `package.blood` and `needs { pgsys.Raw }` on the function. Then:
+
+| Want | Write |
+|---|---|
+| Call a Postgres function | `pgsys.table_open(rel, 1)?` |
+| Read a struct field | `r.read().rd_refcnt` |
+| Write a field | `p.write(value)`, `p.write_at(i, value)` |
+| Cast | `std.ffi.Ptr.from_raw<T>(p.raw())` |
+| Read a global | `pgsys.work_mem().read()` |
+| Go from safe to raw | `text.datum()`, `cx.raw()` |
+| Go from raw to safe | `pgood.Text.from_datum(cx, d)`: `needs { std.Unsafe }`, anchored to `cx` |
+
+Bindgen emits each function as a Blood wrapper over a guarded shim. This is the shape that ran in A1:
+
+```blood
+pub fn palloc(cxt: u64, n: u64) -> std.ffi.MutPtr<u8> needs { Raw } fails { Error } {
+    let p: u64 = 0
+    if Shim.palloc(cxt, n, mut p) != 0 { fail Error.caught() }
+    std.ffi.MutPtr.from_raw(p)
+}
+```
+
+So raw calls get correct error handling too. What raw code gives up is lifetime and type checking, not error safety. `r.read()` copies the whole struct; for a large one, use the generated field accessors (01).
+
+## 6. Names, versions and the build
+
+### 6.1 Naming
+
+| Thing | Form |
+|---|---|
+| Safe library | `pgood.*` |
+| Raw bindings | `pgsys.*`, with C spelling kept: `pgsys.table_open`, `pgsys.RelationData` |
+| Annotations | `@pg.fn`, `@pg.type`, `@pg.only`, `@pg.test`, `@pg.guc`, ... |
+| Glue package | `<ext>_glue` |
+| Exported Blood body | `<ext>_body_<fn>`, hidden in the final library |
+| C function Postgres loads | `<ext>_<fn>` |
+| Shims | `pgsys_<function>`, hidden |
+
+`pg` is only a prefix inside annotations, which never reach the compiler. As a namespace it would collide with Blood's client package `pkg/pg`, which declares `pg.Error`, `pg.Date`, `pg.Numeric` and more. Two packages may share a namespace but not a name in it: `duplicate_definition` (RAN).
+
+Every generated file starts with `// @generated by pgood <version> from <source>; do not edit`.
+
+### 6.2 Why projection
+
+Blood offers no conditional compilation (P4) and no way to attach arguments to a function:
+
+- `@pgood.Fn(immutable: true)` above a function is refused, even when the attribute belongs to a trait the function derives (RAN). It works on structs and parameters only.
+- A derive cannot emit an `@export` (P3).
+
+So something has to run before the compiler. The alternatives:
+
+| Option | Verdict |
+|---|---|
+| File selection with `unloaded` | Works (P4), but only for whole files. One renamed struct field forces a copy of the function around it. |
+| Annotations in comments, `//@pg.fn(...)` | Rejected. The raw tree would type-check until the first version gate, then stop. Typos would be silent. |
+| Generate new source from a parsed tree | Rejected. Positions move, so every diagnostic needs a source map. |
+| **Blank out what does not apply, in place** | **Chosen.** Same file name, same line, same column. |
+
+### 6.3 Projection rules
+
+For major `V`, `project(source, V)` yields text with the same number of lines, each the same length:
+
+1. An `@pg.*` annotation on lines of its own becomes `//` padded with spaces. It must be a comment: a blank line would detach the `///` doc above it, and Blood rejects a detached doc (RAN).
+2. An annotation inside a line, as on a parameter, becomes spaces.
+3. `@pg.only(min: N)`, `(max: N)` or both apply to the next complete unit: item, field, variant, service operation, match arm, or statement, including a bare block. If `V` is outside the range, the unit and its docs are blanked too. Before `namespace`, it applies to the whole file.
+4. Anything else is copied byte for byte.
+5. An unknown `@pg.*` name, an empty range or an unterminated unit is an error from PGOOD, at the author's position.
+
+A8 used a small projector with rules 1 and 2 and one-line units: both versions of the example compiled, and an error in projected code reported its original line and column.
+
+The projector needs a lexer and bracket matching, not a full parser: `//` comments, three string forms, character literals and interpolation. 06 decides whether it can reuse Blood's own.
+
+Constants for code that differs only in values come from `pgsys.MAJOR`. It cannot select code, because the dead branch is still checked.
+
+### 6.4 The pipeline
+
+```text
+author tree ── project(V) ──> .pgood/pg17/ws/geo/          same paths, lines, columns
+                   │
+                   └─ annotations ──> item model ──> geo_glue/*.blood, wrappers.c, schema program
+tool release ── copy ───────> .pgood/pg17/ws/{pgood,pgsys}/
+                                     │
+                    blood check / blood build geo_glue --emit staticlib
+                                     │
+ clang wrappers.c frame.c shims.c ───┴──> final link ──> geo.dylib or geo.so
+                    blood run <schema program> ──> geo--1.0.sql, geo.control
+                                     └──> install into that major's pkglibdir and sharedir
+```
+
+1. **Resolve** the Postgres install for `V` from `pgood.toml` and local configuration.
+2. **Project** each source file.
+3. **Collect** annotations into the item model: a syntactic record of each annotated item with its name, parameter and result types *as written*, docs, attributes and position. The generator copies type text into glue and never resolves names itself.
+4. **Generate** glue. Type mistakes surface when Blood checks it: glue calls `pgood.FromDatum` and `pgood.IntoDatum` on the spelled type. 04 must turn "no impl" in glue into an error at the author's parameter.
+5. **Check and build** the glue package as a static library (P2).
+6. **Generate SQL** by running a small Blood program in the same workspace that evaluates `pgood.SqlType` for the spelled types. Blood resolves the types, and nothing has to load the extension or read a section out of it. 04 owns the details and may choose otherwise with evidence.
+7. **Link.** macOS: `-bundle -bundle_loader postgres`, so an unknown symbol fails the link. Linux: `-shared`, with undefined symbols checked against `postgres` by the tool, since the linker will not (ASSUMED, A11). Both export an explicit list only: module magic, `pg_finfo_*`, `_PG_init` and the SQL-callable functions.
+8. **Install** atomically.
+
+The export list matters because Postgres loads libraries with `RTLD_GLOBAL`, and every Blood static library defines the same runtime symbols (`___blood_rt_trap` and about 100 more; RAN). With them hidden, two PGOOD libraries ran nested calls and traps in one macOS backend (A4). Linux is where a leak would bite.
+
+**Caching.** Rewrite a projected file only when its bytes change, and keep each major's Blood store in its own workspace. Editing one version's branch then does not disturb the others.
+
+**Checking.** `pgood check` checks the default major; `pgood check --all` checks every major in `pgood.toml`. CI uses `--all`. Code excluded everywhere is an error.
+
+**Editors.** Plain `blood lsp` rejects `@pg.*`, so `pgood lsp` sits in front. It holds the author's buffers, projects them for the selected major, forwards the text and rewrites only file URIs. Positions pass through unchanged. That `blood lsp` serves a generated workspace from unsaved text is ASSUMED (A12); the fallback is diagnostics on save.
+
+**Tests.** `test` blocks run under `blood test` with no server. `@pg.test` functions become SQL-callable functions, run in a scratch cluster and are left out of installed builds. Gates apply to both.
+
+`pgood` itself uses `@pg.only` and the same projector. There is one mechanism for the library and for authors.
+
+## 7. Distribution
+
+Blood lets `std.Unsafe` be held only by std, the compiler and a **local** package that declares `ffi`. A package fetched under `.blood/pkgs` never qualifies, and no manifest can grant it (`provide_unsafe_pkg_ok` in `compiler/check/provide/policy.blood`). Both `pgood` and an author's raw code need it.
+
+| Option | For | Against | Verdict |
+|---|---|---|---|
+| **Tool-managed local members** | Runs today (A1). No change to Blood. Bindings match the tool exactly. The workspace is generated anyway. | `blood pkg` does not manage PGOOD. | **Default** |
+| Author vendors sources into the repository | Same rule satisfied, fully offline | Thousands of generated lines in every extension; upgrades by hand | Available as `pgood vendor` |
+| All raw access in C, `pgood` as an ordinary dependency | A normal `Dep` with `allow_ffi` | No view can be minted, so R6 fails. A C call per field. Glue callbacks each need naming in `allow_callbacks`. | Rejected |
+| Author's tree is a member of a PGOOD checkout | Simple for us | Inverts ownership; one extension per checkout | Rejected; used for `examples/` |
+| Upstream change: let a root grant `unsafe` to a dependency | The right end state | Not ours to schedule | Ask (U2) |
+| Fork Blood | Full control | We would own a pre-alpha compiler | Rejected |
+
+**This follows the rule; it does not evade it.** Blood's rule is that the owner of the checkout vouches for unsafe code by having it as local source. Running `pgood` does put PGOOD's source in the author's workspace, where it can be read, and the author chose the tool. The documentation must say plainly that installing PGOOD trusts it with raw memory, as with pgrx.
+
+Details:
+
+- The tool's release archive contains `runtime/` with a manifest of hashes. The tool copies it, marks the copies read-only and checks the hashes. An edited copy is an error unless `pgood vendor` was used.
+- `package.blood` names `pgood` with no source. That means "workspace member", which is true in the generated workspace. The PGOOD version is pinned in `pgood.toml`.
+- Ordinary third-party Blood packages work unchanged. They stay external and hold no `std.Unsafe`.
+- **Shared PGOOD libraries**, such as a package of geometric types that uses `pgood`, cannot be ordinary external packages if they use raw access, and whether an external package can depend on a workspace member at all is ASSUMED false (A13). `pgood.toml` lists them with a Git URL and commit; the tool projects them like the author's source and adds them as local members. `unsafe = true` is required for any that declare `ffi`.
+
+If U2 lands, `pgood` and `pgsys` become ordinary dependencies. Projection, glue and the generated workspace stay.
+
+## 8. Blood version policy
+
+Blood promises no compatibility before 1.0, and PGOOD relies on details it does not document. So:
+
+1. **One PGOOD release, one Blood version.** No ranges. The generated `workspace.blood` sets `toolchain: "0.0.19"`, a field Blood already supports (`pkg_toolchain_field` in `compiler/drive_core/workspace/manifest/parse.blood`). The tool installs that toolchain in its own directory and never uses whatever `blood` is on `PATH`.
+2. **Extensions do not choose the Blood version.** They choose a PGOOD version.
+3. **`probes/` is the conformance suite.** Every behavior marked RAN here has a program there. An upgrade is a pull request that changes the pin and passes every probe on each supported OS and major, in dev and release, before any framework code is touched.
+4. **Undocumented dependencies are listed**, each with a probe and a fallback:
+
+| Dependency | Probe | If it breaks |
+|---|---|---|
+| Slice layout in a `@repr(C)` struct | A5b | argument views, else one copy |
+| Trap boundary and `blood_last_trap_*` in static libraries | P1, A3, A5 | no release on that Blood version |
+| `allow_ffi` reachability from the root | A2 | change generated manifests |
+| Anchor fields and `from` rows reject escapes | A7 | document the hole; add closure scopes |
+| `caps: []` holds at glue roots | A9 | drop the claim |
+
+5. **Negative probes count.** A7's rejected programs must stay rejected. An upgrade that accepts one has weakened PGOOD's safety and blocks the release.
+6. **Cadence.** Try each Blood release; adopt one only when it brings a fix or feature we want.
+7. **Bugs go upstream** with the probe as the reproduction. Workarounds name the issue and the condition for removing them.
+
+Wanted upstream, in order:
+
+| ID | Change | Removes |
+|---|---|---|
+| U1 | `Ptr.view(len)` under `std.Unsafe` | the `Lent` layout trick |
+| U2 | A root grant of `std.Unsafe` to a named dependency | tool-managed copies |
+| U3 | Contain traps in closures passed to C | D7 |
+| U4 | Attributes with arguments on functions | most annotation blanking |
+| U5 | Stack-overflow trap in library builds | manual recursion checks |
+
+None is required for the plan.
+
+## 9. What each spec inherits
+
+The scope of 05 is inferred, since its brief was not available to this document.
+
+| Spec | Must use | Decides |
+|---|---|---|
+| 01 bindgen | `pgsys` names, `bundle Raw`, guarded by default, `Shim` returning a status with out-parameters, one output tree per major | parser, layouts, bitfields, nothrow list, whether output is committed |
+| 02 errors and memory | `PgoodFrame`, aborted frames, `Context`, anchors, `subxact` | the fields of `Error`, soft errors, no-throw callbacks, long-lived contexts |
+| 03 types | anchors, the single view-minting file, `from { cx }` results, the UTF-8 rule | copy costs per type, detoast, builders, expanded objects |
+| 04 functions and schema | `@pg.*` syntax, item model with types as written, glue as the only export site | attribute list, `SqlType`, SQL ordering, upgrade SQL |
+| 05 server APIs | the standard wrapper for every entry, no closures to C, lenders for SPI and slots | SPI, SRFs, GUCs, triggers, hooks, workers |
+| 06 tooling | `.pgood/pg<V>/ws`, projection rules, pinned toolchain, export list | commands, configuration, cluster management, LSP proxy, packaging |
+
+## 10. Test strategy for the architecture
+
+- **Boundary suite** on every major and OS: error, trap, nested error, nested trap, trap in a subtransaction, swallowed error, two libraries. Checks SQLSTATE, open subtransactions, `CurrentMemoryContext`, and that the same backend still answers.
+- **Assert-enabled Postgres** in CI, so leaked pins, locks and wrong resource owners fail loudly.
+- **Leak runs**: 300,000 caught errors must not grow backend memory. Trap growth is recorded, not asserted to be zero.
+- **Rejection suite**: programs that must not compile, with the expected code (section 8, rule 5).
+- **Projection properties**: for generated sources and every major, line count and line lengths are unchanged, projecting twice changes nothing, and text outside annotations and excluded units is identical.
+- **Export audit**: the final library exports the list and nothing else.
+
+## 11. Probes
+
+Done, on macOS arm64. The programs are still in local scratch space and must be cleaned up and moved into `probes/` (work item AR-1).
+
+| ID | Question | Result |
+|---|---|---|
+| A1 | Do the four packages, layers over `std.Unsafe`, borrowed text arguments (inline and compressed), palloc results, child contexts, `subxact` and nested SPI work in a server? | RAN on 16.15 and 18.6: yes. 20,000 caught errors left no stray contexts. |
+| A2 | Who may hold `std.Unsafe`? | RAN: `pgood` only with `allow_ffi` on every edge from the root. An author package without `ffi` is refused `pgsys.Raw` and accepted for `pgsys.Shim`. |
+| A3 | Do aborted frames and subtransaction rollback work? | RAN on 18.6: yes. Negative control without rollback crashed the server. |
+| A4 | Can two libraries share a backend? | RAN on 18.6: yes, with nested calls and traps. |
+| A5 | What does a trap in a callback do? | RAN: a closure passed to C exits the process with 101. A named `@c_fn` is contained. |
+| A5b | Can a borrowed slice be made from an address? | RAN: yes, through `Ptr<Lent>`, dev and release. |
+| A6 | What does deep recursion do? | RAN: segmentation fault. |
+| A7 | Does the checker enforce context lifetimes? | RAN: yes, for the programs in 4.3. |
+| A8 | Does the section 1 example compile for two majors after projection? | RAN: yes, against stubs. |
+| A9 | Does `caps: []` block host access? | RAN (checked): glue cannot provide `Fs`. |
+
+Open:
+
+| ID | Question | Smallest program | Expected | Fallback |
+|---|---|---|---|---|
+| A10 | Are layer calls inlined in release builds? | A loop over `Mem.Live` reads; inspect the code | no indirect calls | `@inline` on layer operations; batched shims |
+| A11 | Do the static library, export list and symbol check work on Linux x86-64 and arm64, glibc? | A1 and A4 there | same results | a version script plus `objcopy --localize-hidden` |
+| A12 | Does `blood lsp` serve a generated workspace from unsaved text? | A scripted LSP session | diagnostics at identical positions | check on save |
+| A13 | Can an external package depend on a workspace member? | A Git dependency naming `pgood` | refused | already the design; if allowed, pure-safe libraries can be ordinary packages |
+| A14 | Does Blood's runtime survive `fork` from a preloading postmaster? | Allocate and trap in `_PG_init`, then in two backends | independent, correct | initialize lazily in each backend; no Blood in the postmaster |
+| A15 | Are anchors sound through generics, `Option`, `Map` and enum payloads? | A7's programs through each | all rejected | forbid those holders by lint |
+| A16 | Can a layer in the glue package implement the author's `Settings` and be replaced in a test? | The example with a fixed layer | yes (compiles in A8; replacement untested) | generate a layer in the projected author package |
+
+## 12. Risks
+
+| Risk | Response |
+|---|---|
+| A Blood release breaks the boundary | Pinned version, conformance suite, slow adoption |
+| The ownership checker has holes, so anchors overpromise | Rejection suite; describe anchors as "catches", not "guarantees" |
+| Trap leaks accumulate in pooled backends | No traps on user input; count traps per backend and report them |
+| A wrongly listed nothrow function throws | Small reviewed list; assert builds check `PG_exception_stack`; when unsure, guard |
+| Generated workspaces are large | Share nothing but content; measure disk per major in 06. A small two-major example used 125 MB of Blood store |
+| Projection confuses authors | `pgood expand --pg 17` prints it; positions never move |
+
+## 13. Work items
+
+| ID | Work | Depends on | Accepted when |
+|---|---|---|---|
+| AR-1 | Move A1 to A9 into `probes/` with one runner | none | one command reproduces every RAN claim here, including the negative control |
+| AR-2 | Run P1, P2 and A1 to A9 on Linux x86-64 and arm64, majors 15 to 19 | AR-1 | results recorded; A11 closed |
+| AR-3 | Close A10, A12 to A16 | AR-1 | each has a result, or its fallback is adopted here |
+| AR-4 | `frame.c` and `frame.h` | AR-2 | boundary suite passes on assert builds of every major |
+| AR-5 | Projector library with property tests | none | section 10 properties hold; the example projects for all five majors |
+| AR-6 | `pgood` skeleton: `Context`, `Text`, `Error`, services, layers | AR-4, 01's first binding set | A1 passes with no hand-written glue C beyond `frame.c` |
+| AR-7 | Workspace assembler: copy, hash check, manifests, pinned toolchain | AR-5 | a clean machine builds the example with only the tool installed |
+| AR-8 | Final link and export audit | AR-2, AR-7 | audit passes on all targets |
+| AR-9 | Rejection suite | AR-6 | every row of the 4.3 table is a test |
+| AR-10 | File U1 to U5 upstream with reproductions, if the maintainer agrees | AR-1 | issues linked from section 8 |

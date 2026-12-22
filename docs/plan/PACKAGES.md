@@ -8,10 +8,12 @@ Blood's unit of code is a **package** (a crate, in Rust terms). A **workspace** 
 
 ```text
 runtime/                 linked into every extension
-  pgsys/                 generated   raw Postgres: structs, constants, globals, functions
-  pgood/                 hand        the core: errors, memory contexts, datums, varlena, TOAST, SPI
-  pgapi/                 generated   services, hooks and callback tables for all of Postgres
-  c/                     hand        the few hundred lines of C that catch Postgres errors
+  pgood/                 the core: errors, memory contexts, datums, varlena, TOAST, SPI
+  c/                     the few hundred lines of C that catch Postgres errors
+
+(generated on the developer's machine, never committed)
+  pgsys/                 raw Postgres: structs, constants, globals, functions
+  pgapi/                 services, hooks and callback tables for all of Postgres
 
 rules/                   data        what the headers do not say, with evidence
 
@@ -51,7 +53,7 @@ docs/
 
 `pgapi` sits above `pgood` because its generated signatures use `pgood`'s errors and memory contexts. `pgood` calls the few Postgres functions it needs through `pgsys`.
 
-`pgsys` and `pgapi` have one generated variant per Postgres major. The tool picks the right one, so an author's source names only `pgood`, `pgapi` and `pgsys`.
+`pgsys` and `pgapi` are generated for each Postgres install an extension builds against. The tool picks the right copy, so an author's source names only `pgood`, `pgapi` and `pgsys`.
 
 ## What gets generated for each extension
 
@@ -61,24 +63,30 @@ Building an extension also creates a **glue** package: the C entry points, `_PG_
 
 ```text
 Postgres headers ─► headers ─┐
-Postgres source  ─► analyze ─┼─► bindgen ─► pgsys, pgapi, C shims   (per major)
+Postgres source  ─► analyze ─┼─► bindgen ─► pgsys, pgapi, C shims   (per Postgres install)
 rules/           ─► rules   ─┘
 ```
 
-This runs when PGOOD is developed, and its output ships with each release. Authors run it only for a Postgres fork or extra headers.
+The tool runs this itself, the first time it sees a Postgres install, and caches the result under a fingerprint of everything that can change it: the headers, build flags, target platform, compiler, rules and PGOOD version. A debug server and a distribution's packages therefore never share bindings, and packaging always generates from the target's own headers.
+
+`analyze` is the exception. It needs Postgres source, so it runs when PGOOD is developed, and its findings ship as part of `rules/`.
+
+We do not write a C preprocessor or parser. `clang` reads the headers and `bindgen` reads clang's output. Blood already needs clang, so this adds no dependency.
 
 ## Decided
 
 | Question | Decision |
 |---|---|
 | Are `pgood` and `pgapi` one package or two? | Two. Generated and hand-written code stay apart. |
-| Is generated code committed? | Yes. Each Postgres release shows up as a reviewable diff. |
-| Do authors run bindgen? | No, unless they target a Postgres fork or need extra headers. PGOOD ships the generated packages. |
+| Is generated code committed or shipped? | No. Layouts depend on build flags and platform, so one copy cannot be right for everyone. This reverses an earlier decision. |
+| Do authors run bindgen? | Not by hand. The tool runs it when needed. Forks and extra headers work the same way, through configuration. |
 
 ## Still open
 
 | Question | Leaning |
 |---|---|
+| Is packaging done inside the target distribution, or cross-compiled? | Inside a container or machine for the target first. Cross-compiling later. |
+| Do we commit a compact list of each major's API, for review only? | Yes. It shows what each Postgres release changed without being used in a build. |
 | Is `bindgen` a separate command or part of `pgood`? | Part of `pgood`. |
 | Names: `pgsys`, `pgapi`, `pgood`. | Open. `pg` is taken by Blood's own Postgres client. |
 
