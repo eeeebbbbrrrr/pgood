@@ -1,0 +1,5 @@
+# Local toolchains, Postgres builds and caches
+/.dev/
+/target/
+.blood/
+.DS_Store
