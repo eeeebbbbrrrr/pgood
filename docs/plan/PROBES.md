@@ -31,3 +31,18 @@ Source: [`probes/boundary`](../../probes/boundary/). Identical output on all fiv
 - **File selection works.** Listing `src/compat_pg17.blood` in the manifest's `unloaded` removes it, so two files can define the same function for different versions. Paths are relative to the package root. Loading both is a `duplicate_definition` error.
 
 So version selection has to happen before the compiler runs: by choosing files, by generating a source tree per version, or by both.
+
+## P5. The Postgres surface is large but regular
+
+Counted with regular expressions over the installed server headers (`port`, `common`, `lib`, `libpq`, `snowball` and `fe_utils` excluded), so the figures are approximate.
+
+| | 15.19 | 16.15 | 17.11 | 18.6 | 19rc1 |
+|---|---|---|---|---|---|
+| Functions declared | 9,241 | 9,485 | 9,640 | 9,963 | 10,122 |
+| Headers declaring them | 458 | 463 | 471 | 485 | 492 |
+| Hook types and access method or FDW callbacks | 138 | 138 | 139 | 144 | 149 |
+
+- 8,748 functions exist in all five majors, and 7,765 of those (89%) have the same declaration in each. 96 moved to another header at least once.
+- Each new major changed the declarations of 145 to 432 functions. 19 also changed 30 callback or hook types.
+- About 2,950 of the 18.6 functions are SQL-callable entry points from `utils/fmgrprotos.h`.
+- **One generated service per header is feasible for the type checker.** A synthetic package with 485 services and 9,963 operations, each converting an error code to a `fails` value, passed `blood check` in 4 to 6 seconds using about 380 MB. The signatures were uniform and simple. Building and linking it were not tried.

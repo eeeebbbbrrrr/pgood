@@ -16,6 +16,7 @@ Set by the maintainer. Every other document serves these; `PLAN.md` traces each 
 | R10 | **No Rust in this project.** |
 | R11 | **Extension points.** Proper Blood support for hooks and for tables of callbacks: planner and executor hooks, index access methods, table access methods and the like. Neither one catch-all service nor a general read/write split describes this API surface. |
 | R12 | **Schema descriptions.** Authors can fully describe what they export to SQL: the equivalents of pgrx's `#[pg_extern]`, `#[pg_operator]`, `#[pg_cast]`, `#[pg_aggregate]`, `#[pg_trigger]`, the type and operator class derives, and custom SQL. |
+| R13 | **Generated, not hand-maintained.** Bindings and wrappers for Postgres's internal APIs, including hooks and callback tables, are generated from the headers for every supported major. No hand-written Blood that tracks those APIs version by version. |
 
 Scope for now: planning only, no framework code.
 
