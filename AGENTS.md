@@ -2,7 +2,7 @@
 
 A framework and toolchain for writing PostgreSQL extensions in the Blood language.
 
-**Status: planning only.** Write design documents and small probes. Do not add framework code, build files or CI until the maintainer says the planning phase is over.
+**Status: M0, evidence.** The design in `docs/plan/` is complete, and work follows the milestones in `PLAN.md`, in order. M0 turns the experiments behind the design into a suite that anyone can rerun.
 
 ## Where things are
 
@@ -10,7 +10,7 @@ A framework and toolchain for writing PostgreSQL extensions in the Blood languag
 - `docs/plan/REQUIREMENTS.md`: what the maintainer asked for. Only the maintainer changes it.
 - `docs/plan/PACKAGES.md`: one-page outline of every part of the project. Start here.
 - `docs/plan/PROBES.md`: what has been compiled and run. `probes/` holds the programs.
-- `docs/plan/`: the design. `PLAN.md` is the entry point once it exists; numbered files are subsystem specs, and `90-review.md` is the review and what was done about each finding.
+- `docs/plan/`: the design. `PLAN.md` is the entry point; numbered files are subsystem specs, and `90-review.md` is the review and what was done about each finding.
 
 Each decision lives in one document. Link to it instead of restating it. When a decision changes, update every document that depends on it in the same commit.
 
@@ -28,6 +28,12 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
 - "Verified" from reading source is not the same as run. Say which.
 - Every assumption the design relies on has a probe: an ID, the smallest program that settles it, the expected result, and the fallback if it fails.
 - Never record a probe as passed unless it was compiled and run. Record the Blood version used.
+
+## Probes
+
+- `probes/run` runs all of them. `probes/README.md` says how to write one.
+- A probe shows that something works and, wherever that is possible, has a control that shows the failure it guards against.
+- If a probe contradicts the plan, fix the plan in the same commit.
 
 ## Design rules
 

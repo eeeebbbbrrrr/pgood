@@ -1,48 +1,36 @@
 # Probes
 
-Small programs that test an assumption the design depends on. They are evidence, not framework code, and the C here is a hand-written stand-in for what PGOOD would generate. Results are in [`docs/plan/PROBES.md`](../docs/plan/PROBES.md).
+Small programs that test an assumption the design depends on. They are evidence, not framework code, and the C here is a hand-written stand-in for what PGOOD will generate. What they showed is in [`docs/plan/PROBES.md`](../docs/plan/PROBES.md).
 
-## `boundary`
+## Running them
 
-Needs Blood 0.0.19, clang and a Postgres install. On macOS, from `probes/boundary`:
-
-```sh
-blood build boundary --emit staticlib --release -o /tmp/libboundary.a
-clang -O2 -I"$(pg_config --includedir-server)" -c shim.c -o /tmp/shim.o
-clang -bundle -bundle_loader "$(pg_config --bindir)/postgres" -o /tmp/boundary.dylib /tmp/shim.o /tmp/libboundary.a
-psql -X -v so=/tmp/boundary.dylib -f probe.sql
-```
-
-Two of the statements are meant to fail; the script says which.
-
-On Debian or Ubuntu with PGDG packages, `linux.sh` builds and runs it against every installed server.
-
-## `workspace`
-
-Four packages in the arrangement PGOOD uses: raw bindings, runtime, the author's code, and glue. Borrowed text, child contexts, nested SPI, recovery in a subtransaction, 2,000 traps and 20,000 caught errors.
+You need Blood 0.0.19, clang, and one or more Postgres installs with server headers.
 
 ```sh
-PG_BIN=/path/to/postgres/bin sh probes/workspace/run.sh            # or: run.sh --dev
+PG_BINS="/path/to/17/bin /path/to/18/bin" probes/run     # everything
+probes/run runtime                                       # one area
+probes/run -v runtime/frames                             # one probe, with every check
+probes/run -l                                            # what each probe proves
 ```
 
-The script starts its own server in a temporary directory and stops it. Set `EXTRA_CFLAGS` if the server headers need more include paths, for example ICU's.
+On Debian and Ubuntu, `PG_BINS` defaults to every server under `/usr/lib/postgresql`. Elsewhere it defaults to the `pg_config` on your `PATH`. `-j N` sets how many run at once (4 by default), and `KEEP=1` keeps the working directory of a failure. Every probe starts its own server on a private socket and stops it.
 
-## `fixes`
+## Writing one
 
-A C extension that runs the corrected designs F1 to F6 and F10 next to controls that still fail. The last control ends its session on purpose, so the script finishes with a lost connection.
+A probe is a directory with a `probe.sh`. The runner copies the directory to a temporary place, sources [`lib.sh`](lib.sh), then sources `probe.sh`, once per server and build mode. The comments at the top are read by the runner:
 
 ```sh
-PG_BIN=/path/to/postgres/bin sh probes/fixes/run.sh
+# proves: P4, F2: one line saying what this shows
+# needs: blood pg          pg means "run once per server"; leave it out if no server is needed
+# modes: dev release       default: release. Exposed as $MODE
+# platforms: darwin        default: all
+# servers: 17 18           default: all given
 ```
 
-## `pgapi-shape`
-
-The generated API in miniature, over C stubs; no Postgres needed. `reject/` holds eight programs that must not compile.
-
-```sh
-sh probes/pgapi-shape/run.sh
-```
-
-## `pgapi-names`
-
-Checks that C names can be used unchanged for types, accessors and callback companions. Run `blood test .` in the directory.
+- Each check prints `ok` or `FAIL`. Use the helpers: `is`, `has`, `lacks`, `same`, `runs`, `rejects`, `no_crash`. A probe that checks nothing fails.
+- `must` is for setup steps; the probe stops if one fails.
+- **Include a control** that shows the failure being guarded against, and label it `control: ..`.
+- A program that must not compile goes through `rejects` with the expected error code, so a typo cannot count as a refusal.
+- `$PG_MAJOR`, `$PG_BIN`, `$OS` and `$WORK` are set. Scripts must work with bash 3.2.
+- Print measurements with `note`. They are reported but never decide the result.
+- Compare with an `expected` file only when the whole output matters.
