@@ -24,3 +24,7 @@ The initial targets are Postgres 15 to 19 on macOS arm64 and Linux x86-64 and ar
 Design documents are in [`docs/plan`](docs/plan/). They are drafts and will change.
 
 Blood itself is early pre-alpha, with no backward compatibility before 1.0, so PGOOD will be experimental for as long as Blood is.
+
+## License
+
+[PostgreSQL License](LICENSE).

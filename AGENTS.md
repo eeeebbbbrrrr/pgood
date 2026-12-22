@@ -37,7 +37,7 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
 - Extension authors can always reach raw Postgres pointers and functions. Safe APIs add to that access; they do not replace it.
 - State the copy cost of every type conversion, in each direction.
 - Say what is unsound or unsupported. Do not imply more safety than the design gives.
-- pgrx is prior art, not a template. Where its approach only makes sense in Rust, design for Blood instead. Anything copied from it keeps its MIT notice.
+- pgrx is prior art, not a template. Where its approach only makes sense in Rust, design for Blood instead. PGOOD uses the PostgreSQL License; anything copied from pgrx or Blood keeps its MIT notice.
 
 ## Commits
 
