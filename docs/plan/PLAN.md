@@ -2,7 +2,7 @@
 
 Read this first. It says what gets built, in what order, what could go wrong, and what needs a decision from you. The details are in the specs it links to.
 
-**Evidence so far.** Everything marked RAN in these documents ran on Blood 0.0.19, macOS arm64, against Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. On Linux, only the central error-handling probe has run: it passes on arm64 with Postgres 15 to 18 (P7). x86-64 is untested. No PGOOD code exists: what ran were probes, and some of them were C or stubs standing in for the real thing. [PROBES.md](PROBES.md) says which.
+**Evidence so far.** Everything marked RAN in these documents ran on Blood 0.0.19, macOS arm64, against Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. On Linux, only the central error-handling probe has run: it passes on arm64 and x86-64 with Postgres 15 to 18 (P7). No PGOOD code exists: what ran were probes, and some of them were C or stubs standing in for the real thing. [PROBES.md](PROBES.md) says which.
 
 | Document | Contents |
 |---|---|
@@ -215,7 +215,7 @@ In order of how much they would hurt.
 
 | # | Risk | What we know | Response |
 |---|---|---|---|
-| 1 | **Linux behaves differently**: hiding symbols, dropping unused shims, thread-local state, `fork` | Errors, traps and symbol hiding work on arm64 (P7). The rest is from macOS, and x86-64 is untested. | M0, before anything is built on it. Fallbacks in 00 (A11) and 06 (TOOLING-P1). |
+| 1 | **Linux behaves differently**: hiding symbols, dropping unused shims, thread-local state, `fork` | Errors and traps work on arm64 and x86-64, and symbol hiding on arm64 (P7). The rest is from macOS. | M0, before anything is built on it. Fallbacks in 00 (A11) and 06 (TOOLING-P1). |
 | 2 | **A Blood release breaks us**, or removes a detail we use | It is pre-alpha. Five undocumented dependencies are listed in 00 §8. | One pinned version, a conformance suite, a mirror of each release, adoption only when it pays. |
 | 3 | **The rules are wrong or never finished** | The analyzer works at scale. Draft quality is unmeasured. About 1,600 functions per major return pointers whose ownership someone must state. | Facts veto, `Option` and guards by default, refutation by a second agent, sampling by you. If P3 is bad, you hear it in M0. |
 | 4 | **Blood's checker misses an escape**, so a safe function reads freed memory | Every program we wrote to break it was rejected, once the API was shaped right. One builder API had a hole. Blood calls its checker incomplete. | A rejection suite that blocks upgrades; freed memory is overwritten in our Postgres builds; the docs say "catches", not "guarantees". |
@@ -292,7 +292,7 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 
 ## 9. Gaps, stated plainly
 
-- **Linux is mostly untested**, and x86-64 entirely (P7). So are musl, which Blood does not support, and Intel Macs, for which Blood has no toolchain.
+- **Linux is mostly untested**: only the boundary probe has run there (P7). So are musl, which Blood does not support, and Intel Macs, for which Blood has no toolchain.
 - **The fixes for the review's crash findings ran as C stand-ins**, not as Blood under generated glue. The exit criteria of M1 to M4 repeat them for real.
 - **`pgapi` ran against C stubs only.** RULES-P4 is the first run against a server.
 - **Probe programs for most RAN claims are still in local scratch space.** Until M0 moves them, only `probes/` can be reproduced by someone else.

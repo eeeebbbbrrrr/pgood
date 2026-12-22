@@ -54,16 +54,16 @@ Counted with regular expressions over the installed server headers (`port`, `com
 - Postgres 18.6 headers with `USE_ASSERT_CHECKING` on and off give different layouts for 3 of the 1,495 structs compared: `MemoryChunk`, `MemoryContextMethods` and `JumbleState`. Some functions, such as `AssertTransactionIdInAllowableRange`, are declared only with it on. Other flags and platforms change more.
 - Apple clang 17 parsed about 670 server headers together in 0.17 seconds. Writing its JSON syntax tree, 197 MB, took 1.7 seconds. Reading that tree and generating code come on top.
 
-## P7. The boundary on Linux arm64: works
+## P7. The boundary on Linux, arm64 and x86-64: works
 
-Source: [`probes/boundary/linux.sh`](../../probes/boundary/linux.sh). Debian 13, clang 19, glibc 2.41, in a VM. Postgres 15.20, 16.16, 17.12 and 18.7 from the PGDG packages, which are release builds.
+Source: [`probes/boundary/linux.sh`](../../probes/boundary/linux.sh). Debian 13, clang 19, glibc 2.41, in containers: arm64 in a VM, x86-64 on a Zen 2 desktop. Postgres 15.20, 16.16, 17.12 and 18.7 from the PGDG packages, which are release builds.
 
-- **P1's checks pass on all four majors, dev and release,** with identical output: errors keep their SQLSTATE and location, `defer` runs, a trap becomes an `ERROR`, the backend survives, and 20,000 of each in a loop cause no crash.
-- **A version script hides everything else.** Only the magic function, the SQL functions and their `pg_finfo_*` symbols are exported. GNU ld and lld both do it. Without one, 19 symbols are exported.
+- **P1's checks pass on all four majors, dev and release,** with identical output on both architectures and on macOS: errors keep their SQLSTATE and location, `defer` runs, a trap becomes an `ERROR`, the backend survives, and 20,000 of each in a loop cause no crash.
+- **A version script hides everything else** (arm64). Only the magic function, the SQL functions and their `pg_finfo_*` symbols are exported. GNU ld and lld both do it. Without one, 19 symbols are exported.
 - **A missing symbol links silently.** The tool has to check undefined symbols itself, as 06 section 6.4 plans.
 - Not tested here: 19, thread-local state after `fork`, dropping unused shims at full size, and every other probe in this file.
 
-**Linux x86-64 has not been tested.** Blood 0.0.19 refused to start under emulation (`CPU ISA level is lower than required`): it needs an x86-64-v3 CPU, and QEMU offered v2. It needs real hardware.
+**The compiler and the output have separate CPU requirements on x86-64.** The Blood 0.0.19 compiler itself needs an x86-64-v3 CPU and refused to start under QEMU, which offered v2. Its output uses AVX2 by default: 432 instructions in this small library mention a `ymm` register. With `BLOOD_CPU=generic` there were none.
 
 ## P8. Where contrib `hstore` can be beaten
 
