@@ -20,7 +20,19 @@ Set by the maintainer. Every other document serves these; `PLAN.md` traces each 
 | R14 | **Complete coverage up front.** The rules that describe Postgres's internal APIs to the generator cover the whole surface before the first release, not a popular subset: every function, struct, global, hook and callback in the server headers of every supported major. Each has a recorded verdict with evidence. "Raw only, because ..." is a valid verdict; "not looked at" is not, and the build reports any that remain. |
 | R15 | **Bindings are generated on demand** from the headers of the Postgres being built against, not shipped. Developers work against a debug build; packaging uses the server headers of the target distribution. |
 | R16 | **Parallel work.** Several people or agents can develop and test the same extension at the same time on one machine, without sharing ports, servers, data or installed files. |
+| R17 | **Interrupts.** Postgres's `CHECK_FOR_INTERRUPTS` is supported in Blood code, and catching errors never swallows a query cancel or statement timeout. |
+| R18 | **Linux and macOS** are both proven, not assumed. |
+| R19 | **A real extension as the proving ground:** an equivalent of contrib `hstore`, with its own storage format, functions, operators and index support, better than the original where we can manage it. pgrx's examples serve as smaller cases. |
 
 Scope for now: planning only, no framework code.
+
+## Scope decisions
+
+- **First milestone:** everything in this table, including full API coverage. There is no 1.0 definition yet, for PGOOD or for Blood.
+- **Compile-time features** beyond Postgres version: not now. That is for Blood to provide.
+- **Tracking Blood's changes:** use what Blood 0.0.19 offers. Deal with later versions when they arrive.
+- **Changing the shape of a type already stored in tables** is the extension author's responsibility. PGOOD does not provide migration machinery.
+- **SPI behaves as SPI does.** PGOOD adds no visibility rules of its own and picks the `read_only` flag the way pgrx does.
+- Use judgment: protect against what PGOOD itself introduces, and do not take on what belongs to Postgres or to the extension author.
 
 C is not excluded by R10. Some is unavoidable, because catching a Postgres `ERROR` needs `sigsetjmp` in a C frame. It should be generated where possible and kept small.
