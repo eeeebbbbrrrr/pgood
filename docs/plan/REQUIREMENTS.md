@@ -33,6 +33,7 @@ Scope for now: planning only, no framework code.
 - **Tracking Blood's changes:** use what Blood 0.0.19 offers. Deal with later versions when they arrive.
 - **Changing the shape of a type already stored in tables** is the extension author's responsibility. PGOOD does not provide migration machinery.
 - **SPI behaves as SPI does.** PGOOD adds no visibility rules of its own and picks the `read_only` flag the way pgrx does.
+- **Not considered now:** Windows, `pg_upgrade` and dump testing, contributor and security policies, migration guides. This is development. The aim is a complete first implementation, not a release.
 - Use judgment: protect against what PGOOD itself introduces, and do not take on what belongs to Postgres or to the extension author.
 
 C is not excluded by R10. Some is unavoidable, because catching a Postgres `ERROR` needs `sigsetjmp` in a C frame. It should be generated where possible and kept small.
