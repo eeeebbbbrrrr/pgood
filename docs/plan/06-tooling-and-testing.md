@@ -523,7 +523,7 @@ Pure tests also run once per selected major, since gates change the code. Blood'
 @pg.test
 pub fn finds_places() needs { pgood.Backend } fails { pgood.Error } {
     pgood.Spi.run("insert into geo_places values ('0,0')")?
-    pgood.check(places()? == 1, "one place")?
+    assert places()? == 1
 }
 
 @pg.test(error: "invalid geo_point", sqlstate: "22P02")
@@ -546,7 +546,9 @@ The runner needs these properties from an annotation. 04 owns the spelling.
 | `sessions: N` | The test is a script over several connections (8.6) |
 | `leaks: allow` | Skip the leak check, with a reason |
 
-`pgood.check(cond, message)?` returns an error that carries the source position. An `assert` in a server test would trap, and a trap leaks and skips `defer`, so a lint suggests `pgood.check`. A trap still fails only that test.
+**Tests use plain `assert`.** A failure traps, the wrapper turns the trap into an `ERROR` with the file and line, the transaction rolls back, and only that test fails. The trap skips `defer` and leaks a little, which does not matter in a throwaway server. The runner skips the leak checks of 8.4 for a test that already failed. There is no `pgood.check`.
+
+Outside Blood's own tests, a failed `assert` reports its position but not the two values (RAN). The runner prints the source line with it. Showing the values as well is worth having: Blood's `std.test.Asserts` service records them in its own tests, and test glue may be able to provide it (ASSUMED).
 
 ### 8.3 What is installed
 
@@ -590,9 +592,8 @@ pg17  geo 1.0.0  dev  assert  seed 88213
   server   27 passed, 1 failed, 1 skipped   1.9 s
 
 FAILED  pg17  geo.finds_places   src/geo.blood:141
-  one place
-  sqlstate  P0001
-  context   SQL statement "insert into geo_places ..."
+  assertion failed: assert places()? == 1
+  sqlstate  XX000
   log       .pgood/pg17/test/last/server.log:212
   rerun     pgood test pg17 finds_places --seed 88213
 ```
