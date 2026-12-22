@@ -16,7 +16,7 @@ Read this first. It says what gets built, in what order, what could go wrong, an
 | [05](05-postgres-api.md) | SPI, settings, hooks, workers, shared memory, access methods |
 | [06](06-tooling-and-testing.md) | The `pgood` command, servers, tests, packaging, CI |
 | [07](07-rules-and-pgapi.md) | Rules and the generated API over all of Postgres |
-| [08](08-blood-store.md) | The proving ground: Blood Store, an hstore equivalent |
+| [08](08-bloodstore.md) | The proving ground: `bloodstore`, an hstore equivalent |
 | [PROBES.md](PROBES.md), [90](90-review.md) | What has been tested; the adversarial review and what was done about it |
 
 ## 1. What PGOOD is
@@ -170,7 +170,7 @@ Everything pgrx covers, and the server features it reaches only through raw bind
 
 **Items:** STORE-W1 to STORE-W7; TYPES-W8, 9, 10, 11, 16, 17, 18; API-8, 9, 11, 12, 13, 14, 15, 16, 17, 21; RUNTIME-W11, 12, 13, 15; TOOLING-14, 15, 16, 17.
 
-**Exit:** Blood Store, the hstore equivalent of [08](08-blood-store.md), agrees with contrib `hstore` on every shared operation and beats it in the two measured cases. Every P1 row of [05, section 14](05-postgres-api.md#14-parity-with-pgrx) has a test. Example FDW, custom scan, index access method, output plugin and parallel scan pass their suites. A page-writing example survives crash recovery. `pgood lsp` and `bench` work.
+**Exit:** `bloodstore`, the hstore equivalent of [08](08-bloodstore.md), agrees with contrib `hstore` on every shared operation and beats it in the two measured cases. Every P1 row of [05, section 14](05-postgres-api.md#14-parity-with-pgrx) has a test. Example FDW, custom scan, index access method, output plugin and parallel scan pass their suites. A page-writing example survives crash recovery. `pgood lsp` and `bench` work.
 
 **Parallel:** wide. Types, shared memory, storage, planner trees and tooling are mostly independent.
 

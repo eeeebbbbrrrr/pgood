@@ -1,14 +1,14 @@
-# 08. The proving ground: Blood Store
+# 08. The proving ground: `bloodstore`
 
-Blood Store is an hstore equivalent written in Blood. Its SQL type, `bloodstore`, maps text keys to text values, with its own storage format, functions, operators and indexes. It does what contrib `hstore` does and aims to beat it in two measured places. It serves R19: if PGOOD can express it cleanly, it can express most extensions that add a type.
+`bloodstore` is an hstore equivalent written in Blood. Its SQL type, of the same name, maps text keys to text values, with its own storage format, functions, operators and indexes. It does what contrib `hstore` does and aims to beat it in two measured places. It serves R19: if PGOOD can express it cleanly, it can express most extensions that add a type.
 
-It is an example extension in `examples/bloodstore/`, not part of the libraries. The extension and its type are both named `bloodstore`, so it can be installed beside `hstore` and compared.
+It is an example extension in `examples/bloodstore/`, not part of the libraries. The name differs from `hstore`, so it can be installed beside `hstore` and compared.
 
-**Evidence.** Contrib source: `contrib/hstore` in Postgres 16.9. Measurements: Debian's Postgres 17.12 on Linux arm64 in a VM, one run each, so ratios matter and milliseconds do not. **RAN**, **VERIFIED** and **ASSUMED** mean what they mean in [00](00-architecture.md). No Blood Store code exists.
+**Evidence.** Contrib source: `contrib/hstore` in Postgres 16.9. Measurements: Debian's Postgres 17.12 on Linux arm64 in a VM, one run each, so ratios matter and milliseconds do not. **RAN**, **VERIFIED** and **ASSUMED** mean what they mean in [00](00-architecture.md). No `bloodstore` code exists.
 
 ## 1. Where hstore can be beaten
 
-| | contrib `hstore` | Blood Store |
+| | contrib `hstore` | `bloodstore` |
 |---|---|---|
 | Read one key from a large value | Detoasts the whole value. Keys and values alternate in the string area, so a search needs all of it. | Reads the head, then one value |
 | `@>` through GIN | Always rechecks. The index stores keys and values separately and cannot tell which belong together (VERIFIED, `gin_consistent_hstore`). | Stores pairs. No recheck unless a pair was too long to store. |
@@ -17,7 +17,7 @@ It is an example extension in `examples/bloodstore/`, not part of the libraries.
 
 **Measured (RAN):**
 
-- **Large values.** 200 rows of about 970 kB each, 1,000 keys, stored out of line and uncompressed. `h -> 'key500'` took 60 ms and `h ? 'key500'` 45 ms. Fetching a 20 kB head and a 960-byte value with `substr` from `bytea` of the same size took 5 ms. That stands in for Blood Store's access pattern; it does no parsing.
+- **Large values.** 200 rows of about 970 kB each, 1,000 keys, stored out of line and uncompressed. `h -> 'key500'` took 60 ms and `h ? 'key500'` 45 ms. Fetching a 20 kB head and a 960-byte value with `substr` from `bytea` of the same size took 5 ms. That stands in for `bloodstore`'s access pattern; it does no parsing.
 - **False matches.** 300,000 rows where `status` and `prev` share the same three values. For `h @> 'status=>open, prev=>done'` hstore's GIN index returned 66,668 rows, and the recheck threw away half. A GIN index over `key=value` strings returned exactly the 33,334 that match. Total time was 25 ms against 9 ms.
 
 What will not be better: small inline values, where both are a binary search over a few bytes, and index size. Pairs are more distinct than keys and values apart, so the pair index should be larger. STORE-P3 measures it.
@@ -106,7 +106,7 @@ The limit is about 64 bytes (STORE-P3 sets it). `consistent` asks for a recheck 
 
 An empty query map matches every row, so `m @> ''` needs GIN's search mode for all rows. hstore handles this case, and it is easy to forget.
 
-A custom index access method is **not** part of Blood Store. GIN and GiST fit this problem. Index access methods are proven by their own example (07, section 5.5).
+A custom index access method is **not** part of `bloodstore`. GIN and GiST fit this problem. Index access methods are proven by their own example (07, section 5.5).
 
 ## 6. What this example proves
 
