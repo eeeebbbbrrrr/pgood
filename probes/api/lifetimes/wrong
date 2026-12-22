@@ -1,0 +1,113 @@
+=== live_view: rows read after finish
+pub fn w() -> u64 needs { api.Spi } fails { api.Error } {
+    let c = api.Spi.connect()?
+    let rows = c.query("select 1", [])?
+    api.Spi.finish(move c)
+    rows.len()
+}
+=== live_view: rows returned past finish
+pub fn w(cx: api.Context) -> api.Rows from { cx } needs { api.Spi } fails { api.Error } {
+    let c = api.Spi.connect()?
+    let rows = c.query("select 1", [])?
+    api.Spi.finish(move c)
+    rows
+}
+=== live_view: a batch read after the next fetch
+pub fn w(mut cur: api.Cursor) -> u64 needs { api.Spi } fails { api.Error } {
+    let one = cur.fetch(10)?
+    let two = cur.fetch(10)?
+    one.len() + two.len()
+}
+=== live_view: the connection finished with a cursor open
+pub fn w() needs { api.Spi } fails { api.Error } {
+    let c = api.Spi.connect()?
+    let cur = api.Spi.open(c, "select 1", [])?
+    api.Spi.finish(move c)
+    api.Spi.close(move cur)
+}
+=== linear_not_consumed: finish forgotten
+pub fn w() -> u64 needs { api.Spi } fails { api.Error } {
+    let c = api.Spi.connect()?
+    c.query("select 1", [])?.len()
+}
+=== view_escapes: a row kept after the closure form closed the connection
+pub fn w() -> u64 needs { api.Spi } fails { api.Error } {
+    let keep: Vec<api.Row> = []
+    api.spi() { c => keep.push(c.query("select 1", [])?.row(0)) }?
+    keep.len()
+}
+=== live_view: rows read after a procedure committed
+pub fn w() -> u64 needs { api.Spi, api.ProcXact } fails { api.Error } {
+    let c = api.Spi.connect()?
+    defer api.Spi.finish(move c)
+    let rows = c.query("select 1", [])?
+    api.ProcXact.commit(mut c)?
+    rows.len()
+}
+=== live_view: a slot row read after the next one
+pub fn w(mut s: api.TableScan) -> i64 needs { api.Rels } fails { api.Error } {
+    let .Some(one) = api.Rels.next(mut s)? else { return 0 }
+    let .Some(two) = api.Rels.next(mut s)? else { return 0 }
+    (one.get<i64>(1)? ?? 0) + (two.get<i64>(1)? ?? 0)
+}
+=== live_view: slot rows collected in a Vec
+pub fn w(mut s: api.TableScan) -> u64 needs { api.Rels } fails { api.Error } {
+    let all: Vec<api.SlotRow> = []
+    loop {
+        let .Some(row) = api.Rels.next(mut s)? else { break () }
+        all.push(row)
+    }
+    all.len()
+}
+=== live_view: a relation closed before its scan
+pub fn w(oid: api.Oid) needs { api.Rels } fails { api.Error } {
+    let r = api.Rels.open(oid, .AccessShare)?
+    let s = api.Rels.scan(r)?
+    api.Rels.close(move r)
+    api.Rels.end(move s)
+}
+=== live_view: a descriptor used after close
+priv fn width(d: api.TupleDesc) -> u64 { 1 }
+pub fn w(oid: api.Oid) -> u64 needs { api.Rels } fails { api.Error } {
+    let r = api.Rels.open(oid, .AccessShare)?
+    let d = r.desc()
+    api.Rels.close(move r)
+    width(d)
+}
+=== use_after_move: the rest of the hook chain called twice
+pub fn w(q: u64, move next: api.Next<u64>) needs { api.Chain } fails { api.Error } {
+    next.call(q)?
+    next.call(q)?
+}
+=== linear_not_consumed: a lock never released
+pub fn w(l: api.Locked<api.Stats>) needs { api.Locks } fails { api.Error } {
+    let g = l.exclusive()?
+}
+=== service_wiring: a worker's transaction service used from an entry that lacks it
+@export("w") pub fn w() -> i32 { provide { api.ProcXact.Live } { try { ok.worker_main()?
+    0i32 } catch { api.Error { code } => code } } }
+=== old_syntax: a trait method that uses a service (API-P4)
+pub trait Provider { fn begin(x: Self) -> i64 needs { api.Spi } fails { api.Error }; }
+=== cannot_mutate_immutable_borrow: writing through a slice made from an address (API-P5)
+@repr(C) @derive(Copy) pub struct Lent { pub v: [api.Stats] }
+priv fn bump(mut s: [api.Stats]) { s[1].hits += 1 }
+pub fn w(header: u64) needs { std.Unsafe } {
+    let l = std.ffi.MutPtr.from_raw<Lent>(header).read()
+    bump(mut l.v)
+}
+=== live_view: rows read after a `mut` call whose body writes
+pub fn w() -> u64 needs { api.Spi } fails { api.Error } {
+    let c = api.Spi.connect()?
+    defer api.Spi.finish(move c)
+    let rows = c.query("select 1", [])?
+    let id = c.writes()
+    id + rows.len()
+}
+=== live_view: rows read after a `mut` call that passes the connection to a service
+pub fn w() -> u64 needs { api.Spi, api.ProcXact } fails { api.Error } {
+    let c = api.Spi.connect()?
+    defer api.Spi.finish(move c)
+    let rows = c.query("select 1", [])?
+    c.passes_on()?
+    rows.len()
+}

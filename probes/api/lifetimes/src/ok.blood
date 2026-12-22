@@ -1,0 +1,86 @@
+namespace ok
+pub fn report(cx: api.Context, who: i64) -> Vec<api.Text> from { cx } needs { api.Spi } fails { api.Error } {
+    let c = api.Spi.connect()?
+    defer api.Spi.finish(move c)
+    let rows = c.query("select name, n from t where id = $$1", [api.IntoArg.arg(who)])?
+    let out: Vec<api.Text> = []
+    for i in 0..rows.len() { out.push(rows.row(i).text(1).copy_to(cx)) }
+    out
+}
+pub fn cursor() -> i64 needs { api.Spi } fails { api.Error } {
+    let c = api.Spi.connect()?
+    defer api.Spi.finish(move c)
+    let cur = api.Spi.open(c, "select 1", [])?
+    defer api.Spi.close(move cur)
+    let total: i64 = 0
+    loop {
+        let b = cur.fetch(100)?
+        if b.len() == 0 { break () }
+        total += b.len().to_i64()
+    }
+    total
+}
+pub fn closure(sql: str) -> u64 needs { api.Spi } fails { api.Error } { api.spi() { c => c.query(sql, [])?.len() }? }
+pub fn scan(oid: api.Oid) -> i64 needs { api.Rels } fails { api.Error } {
+    let r = api.Rels.open(oid, .AccessShare)?
+    defer api.Rels.close(move r)
+    let s = api.Rels.scan(r)?
+    defer api.Rels.end(move s)
+    let sum: i64 = 0
+    loop {
+        let .Some(row) = api.Rels.next(mut s)? else { break () }
+        sum += row.get<i64>(1)? ?? 0
+    }
+    sum
+}
+pub fn hook(q: u64, move next: api.Next<u64>) needs { api.Chain } fails { api.Error } {
+    if q == 7 { fail api.Error { code: 1 } }
+    next.call(q)?
+}
+pub fn hits() needs { api.MyShared, api.Locks } fails { api.Error } {
+    api.MyShared.stats().update(api.Stats { hits: 0, misses: 0 }) { mut s => s.hits += 1 }?
+}
+pub struct Count { at: i64, names: Vec<str> }
+pub fn Count.begin(cx: api.Context, rel: api.Rel) -> Count needs { api.Spi } fails { api.Error } { api.spi() { c => Count { at: c.query("select 1", [])?.len().to_i64(), names: ["x"] } }? }
+pub fn Count.next(mut s: Count, mut out: Vec<i64>) -> bool {
+    if s.at == 3 { return false }
+    s.at += 1
+    out.push(s.at)
+    true
+}
+/// what glue does: names the companion functions the generator found
+pub fn glue(cx: api.Context, rel: api.Rel) -> u64 needs { api.Spi } fails { api.Error } {
+    let s = Count.begin(cx, rel)?
+    let out: Vec<i64> = []
+    loop { if !Count.next(mut s, mut out) { break () } }
+    out.len()
+}
+
+/// ---- the right version of programs in `wrong`
+pub fn commit_between() -> u64 needs { api.Spi, api.ProcXact } fails { api.Error } {
+    let c = api.Spi.connect()?
+    defer api.Spi.finish(move c)
+    let n = c.query("select 1", [])?.len()
+    api.ProcXact.commit(mut c)?
+    n + c.query("select 1", [])?.len()
+}
+pub fn guard(l: api.Locked<api.Stats>) needs { api.Locks } fails { api.Error } {
+    let g = l.exclusive()?
+    defer g.release()
+}
+pub fn descriptor(oid: api.Oid) -> u64 needs { api.Rels } fails { api.Error } {
+    let r = api.Rels.open(oid, .AccessShare)?
+    defer api.Rels.close(move r)
+    width(r.desc())
+}
+priv fn width(d: api.TupleDesc) -> u64 { 1 }
+pub fn worker_main() needs { api.TopXact } fails { api.Error } { api.TopXact.begin()? }
+@export("worker_root") pub fn worker_root() -> i32 { provide { api.TopXact.Live } { try { worker_main()?
+    0i32 } catch { api.Error { code } => code } } }
+
+/// ---- a slice made from an address can be read, and one passed `mut` by C can be written
+@repr(C) @derive(Copy) pub struct Lent { pub v: [api.Stats] }
+pub fn read_slice(header: u64) -> u64 needs { std.Unsafe } { let l = std.ffi.MutPtr.from_raw<Lent>(header).read()
+    l.v[1].hits }
+priv fn bump(mut s: [api.Stats]) { s[1].hits += 1 }
+@export("bump_in_place") pub fn bump_in_place(mut s: [api.Stats]) { bump(mut s) }

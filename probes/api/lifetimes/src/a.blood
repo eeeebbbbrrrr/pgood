@@ -1,0 +1,99 @@
+/// The shapes of 05 sections 3, 5, 7 and 8, with services instead of Postgres. Only the checker looks at these.
+namespace api
+pub struct Error { pub code: i32 }
+pub struct Anchor { priv id: u64 }
+pub linear struct Context { priv p: u64, priv parent: view Anchor }
+pub struct Text { priv d: u64, priv at: view Context }
+@derive(Copy, Eq) @repr(transparent) pub struct Oid { pub raw: u32 }
+
+pub trait FromCell { fn from_cell(d: u64) -> Self fails { Error }; }
+impl FromCell for i64 { fn from_cell(d: u64) -> i64 fails { Error } { d.to_i64() } }
+
+/// ---- SPI
+pub linear struct SpiConn { priv id: u64 }
+pub struct Rows { priv t: u64, priv n: u64, priv conn: view SpiConn }
+pub struct Row { priv t: u64, priv i: u64, priv rows: view Rows }
+pub struct TextIn { priv d: u64, priv row: view Row }
+pub linear struct Plan { priv p: u64, priv conn: view SpiConn }
+pub linear struct KeptPlan { priv p: u64 }
+pub linear struct Cursor { priv p: u64, priv conn: view SpiConn }
+pub struct Batch { priv t: u64, priv n: u64, priv cur: view Cursor }
+@derive(Copy) pub struct Arg { priv ty: Oid, priv d: u64, priv null: bool }
+pub trait IntoArg { fn arg(x: Self) -> Arg; }
+impl IntoArg for i64 { fn arg(x: i64) -> Arg { Arg { ty: Oid { raw: 20 }, d: x.to_u64(), null: false } } }
+
+pub service Spi {
+    fn connect() -> SpiConn fails { Error };
+    fn finish(move c: SpiConn);
+    fn query(c: SpiConn, sql: str, args: [Arg]) -> Rows from { c } fails { Error };
+    fn open(c: SpiConn, sql: str, args: [Arg]) -> Cursor from { c } fails { Error };
+    fn fetch(mut c: Cursor, n: i64) -> Batch from { c } fails { Error };
+    fn close(move c: Cursor);
+    fn keep(sql: str, types: [Oid]) -> KeptPlan fails { Error };
+}
+pub fn SpiConn.query(c: SpiConn, sql: str, args: [Arg]) -> Rows from { c } needs { Spi } fails { Error } { Spi.query(c, sql, args)? }
+pub fn Rows.len(r: Rows) -> u64 { r.n }
+pub fn Rows.row(r: Rows, i: u64) -> Row from { r } { Row { t: r.t, i, rows: r } }
+pub fn Row.get<T: FromCell>(r: Row, col: u32) -> Option<T> fails { Error } { .Some(T.from_cell(r.t + col.to_u64())?) }
+pub fn Row.text(r: Row, col: u32) -> TextIn from { r } { TextIn { d: r.t + col.to_u64(), row: r } }
+pub fn TextIn.copy_to(t: TextIn, cx: Context) -> Text from { cx } { Text { d: t.d, at: cx } }
+pub fn Cursor.fetch(mut c: Cursor, n: i64) -> Batch from { c } needs { Spi } fails { Error } { Spi.fetch(mut c, n)? }
+pub fn Batch.len(b: Batch) -> u64 { b.n }
+pub fn spi<T>(body: SpiConn -> T from { body } fails E) -> T needs { Spi } fails { Error, E } {
+    let c = Spi.connect()?
+    defer Spi.finish(move c)
+    body(c)?
+}
+
+/// ---- relations, scans, slots
+@derive(Copy, Eq) pub enum LockMode { AccessShare, RowExclusive, AccessExclusive }
+pub linear struct Rel { priv p: u64 }
+pub struct TupleDesc { priv p: u64, priv rel: view Rel }
+pub linear struct TableScan { priv p: u64, priv slot: u64, priv rel: view Rel }
+pub struct SlotRow { priv s: u64, priv scan: view TableScan }
+pub service Rels {
+    fn open(oid: Oid, mode: LockMode) -> Rel fails { Error };
+    fn close(move r: Rel);
+    fn scan(r: Rel) -> TableScan from { r } fails { Error };
+    fn next(mut s: TableScan) -> Option<SlotRow> from { s } fails { Error };
+    fn end(move s: TableScan);
+}
+pub fn Rel.desc(r: Rel) -> TupleDesc from { r } { TupleDesc { p: r.p, rel: r } }
+pub fn SlotRow.get<T: FromCell>(r: SlotRow, i: u32) -> Option<T> fails { Error } { .Some(T.from_cell(r.s + i.to_u64())?) }
+
+/// ---- hook chain: affine, consumed by call
+pub struct Next<A> { priv f: u64, priv a: Option<A> = .None }
+pub service Chain { fn run(f: u64) fails { Error }; }
+pub fn Next.call<A>(move n: Next<A>, a: A) needs { Chain } fails { Error } { Chain.run(n.f)? }
+
+/// ---- shared memory
+@repr(C) @derive(Copy) pub struct Stats { pub hits: u64, pub misses: u64 }
+@derive(Copy) pub struct Locked<T> { priv lock: u64, priv data: u64, priv x: Option<T> = .None }
+pub linear struct Shared<T> { priv lock: u64, priv data: u64, priv x: Option<T> = .None }
+pub linear struct Exclusive<T> { priv lock: u64, priv data: u64, priv x: Option<T> = .None }
+pub service Locks { fn acquire(l: u64, excl: bool) fails { Error }; fn release(l: u64); }
+pub fn Locked.exclusive<T>(l: Locked<T>) -> Exclusive<T> needs { Locks } fails { Error } { Locks.acquire(l.lock, true)?
+    Exclusive { lock: l.lock, data: l.data } }
+pub fn Exclusive.release<T>(move g: Exclusive<T>) needs { Locks } { let Exclusive { lock, .. } = move g
+    Locks.release(lock) }
+pub fn Locked.update<T: std.Copy>(l: Locked<T>, move zero: T, f: (mut T) -> () from { f }) needs { Locks } fails { Error } {
+    Locks.acquire(l.lock, true)?
+    defer Locks.release(l.lock)
+    let v = move zero
+    f(mut v)
+}
+pub service MyShared { fn stats() -> Locked<Stats>; }
+
+pub fn Locked.at<T>(lock: u64, data: u64) -> Locked<T> { Locked { lock, data } }
+
+/// ---- services that only some entry points provide
+pub service TopXact { fn begin() fails { Error }; }
+pub service ProcXact { fn commit(mut c: SpiConn) fails { Error }; }
+pub layer TopXact.Live: TopXact { fn begin() fails { Error } {} }
+pub layer ProcXact.Live: ProcXact { fn commit(mut c: SpiConn) fails { Error } {} }
+
+/// ---- `mut` ends borrows only when the body writes, or hands the value on to a service operation
+pub fn SpiConn.quiet(mut c: SpiConn) -> u64 { c.id }
+pub fn SpiConn.writes(mut c: SpiConn) -> u64 { c.id += 1
+    c.id }
+pub fn SpiConn.passes_on(mut c: SpiConn) needs { ProcXact } fails { Error } { ProcXact.commit(mut c)? }

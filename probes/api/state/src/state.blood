@@ -1,0 +1,51 @@
+/// A Blood value with owned fields kept behind a C handle, and C memory changed from Blood.
+namespace state
+
+pub struct Bad { pub why: i32 }
+pub struct State { names: Vec<str>, n: i32 }
+/// A box cannot be emptied by moving its value out, so what it holds is a list of zero or one.
+pub struct Slot<T> { v: Vec<T> }
+
+priv fn work(mut s: State, mode: i32) -> i32 fails { Bad } {
+    s.n += 1
+    s.names.push("a text long enough to need the heap: ${s.n}")
+    if mode == 1 { s.n = [1i32][s.n.to_u64() + 7] }
+    if mode == 2 { fail Bad { why: s.n } }
+    s.n
+}
+
+/// The new handle, or 0 when the table is full.
+@export("st_new") pub fn new() -> u64 {
+    match std.hot.try_box_new<Slot<State>>(Slot { v: [State { names: ["a", "b"], n: 1 }] }) { .Ok(h) => h, .Err(_) => 0u64 }
+}
+/// 0 success, 1 the author's failure, 2 the state is gone or busy.
+@export("st_step") pub fn step(h: u64, mode: i32, mut out: i32) -> i32 {
+    let r = std.hot.try_with_box_mut<Slot<State>, Result<i32, Bad>>(h) { mut s => (try work(mut s.v[0], mode)) }
+    match r {
+        .Some(.Ok(v)) => { out = v
+            0i32 }
+        .Some(.Err(e)) => { out = e.why
+            1i32 }
+        .None => 2i32
+    }
+}
+@export("st_drop_plain") pub fn drop_plain(h: u64) -> bool { std.hot.try_box_drop<Slot<State>>(h) }
+/// A trap leaves the box marked as taken. Putting an empty value back makes it droppable.
+@export("st_drop") pub fn drop(h: u64) -> bool {
+    if drop_plain(h) { return true }
+    let _ = std.hot.try_box_put<Slot<State>>(h, Slot { v: [] })
+    drop_plain(h)
+}
+
+/// ---- API-P5: the two ways to change C memory
+@repr(C) @derive(Copy) pub struct Pair { pub hits: u64, pub last: i32 }
+@export("st_by_value") pub fn by_value(addr: u64) { provide { std.Unsafe } {
+    let p = std.ffi.MutPtr.from_raw<Pair>(addr)
+    let v = p.read_at(1)
+    v.hits += 100
+    p.write_at(1, v)
+} }
+@export("st_in_place") pub fn in_place(mut s: [Pair], mut one: Pair) {
+    s[1].hits += 1000
+    one.last += 1
+}

@@ -1,0 +1,118 @@
+/// 05 section 3 over the real SPI. Every row and text borrows the connection it came from.
+namespace spi
+
+@repr(C) @derive(Copy) pub struct Span { p: u64, n: u64 }
+@repr(C) @derive(Copy) pub struct Arg { ty: u32, null: i32, d: u64 }
+@repr(C) @derive(Copy) pub struct LentStr { v: view str }
+
+pub extern service C {
+    fn slot() -> std.ffi.MutPtr<Span> = "sh_slot";
+    fn raise(msg: [u8]) = "sh_raise";
+    fn connect() -> i32 = "sh_connect";
+    fn finish() = "sh_finish";
+    fn exec(sql: [u8], args: [Arg], read_only: bool, mut table: u64, mut n: u64) -> i32 = "sh_exec";
+    fn has_xid(whole_transaction: bool) -> bool = "sh_has_xid";
+    fn mark_written() -> i32 = "sh_mark_written";
+    fn cell(table: u64, row: u64, col: u32, mut out: Span, mut null: bool) -> i32 = "sh_cell";
+    fn word(table: u64, row: u64, col: u32, mut null: bool) -> i64 = "sh_word";
+    fn inside(table: u64, row: u64, p: u64) -> bool = "sh_inside";
+    fn copy(cx: u64, p: u64, n: u64, mut out: u64) -> i32 = "sh_copy";
+    fn cursor(sql: [u8], read_only: bool, mut portal: u64) -> i32 = "sh_cursor";
+    fn fetch(portal: u64, old: u64, count: i64, mut table: u64, mut n: u64) -> i32 = "sh_fetch";
+    fn cursor_close(portal: u64) = "sh_cursor_close";
+    fn sub_begin() -> i32 = "sh_sub_begin";
+    fn sub_commit() -> i32 = "sh_sub_commit";
+}
+pub bundle Raw = { std.Unsafe, C }
+
+pub struct Error { pub msg: str }
+priv fn ck(rc: i32) fails { Error } { if rc != 0 { fail Error { msg: "" } } }
+
+pub struct Context { priv p: u64 }
+pub fn Context.at(p: u64) -> Context { Context { p } }
+pub linear struct Conn { priv writes: u64 }
+pub struct Rows { priv table: u64, priv n: u64, priv conn: view Conn }
+pub struct Row { priv table: u64, priv i: u64, priv rows: view Rows }
+pub struct Text { priv at: Span, priv row: view Row }
+pub struct Kept { priv at: Span, priv cx: view Context }
+pub linear struct Cursor { priv portal: u64, priv last: u64, priv conn: view Conn }
+pub struct Batch { priv table: u64, priv n: u64, priv cur: view Cursor }
+
+pub fn int(x: i64) -> Arg { Arg { ty: 20, null: 0, d: x.to_u64() } }
+
+pub fn connect() -> Conn needs { Raw } fails { Error } { ck(C.connect())?
+    Conn { writes: 0 } }
+pub fn Conn.finish(move c: Conn) needs { Raw } { let Conn { .. } = move c
+    C.finish() }
+
+priv fn exec(c: Conn, sql: str, args: [Arg], read_only: bool) -> Rows from { c } needs { Raw } fails { Error } {
+    let table: u64 = 0
+    let n: u64 = 0
+    ck(C.exec(sql, args, read_only, mut table, mut n))?
+    Rows { table, n, conn: c }
+}
+/// pgrx's rule: read-only until the transaction has an XID.
+pub fn Conn.query(c: Conn, sql: str, args: [Arg]) -> Rows from { c } needs { Raw } fails { Error } { exec(c, sql, args, !C.has_xid(false))? }
+/// The same rule, asking about the whole transaction and not only the current subtransaction.
+pub fn Conn.query_whole(c: Conn, sql: str, args: [Arg]) -> Rows from { c } needs { Raw } fails { Error } { exec(c, sql, args, !C.has_xid(true))? }
+pub fn Conn.query_as_of_start(c: Conn, sql: str, args: [Arg]) -> Rows from { c } needs { Raw } fails { Error } { exec(c, sql, args, true)? }
+/// Counting is not for show: the checker ends borrows of `c` only if this body writes to it (see `lifetimes`).
+pub fn Conn.run(mut c: Conn, sql: str, args: [Arg]) -> Rows from { c } needs { Raw } fails { Error } {
+    ck(C.mark_written())?
+    c.writes += 1
+    exec(c, sql, args, false)?
+}
+
+pub fn Rows.len(r: Rows) -> u64 { r.n }
+pub fn Rows.row(r: Rows, i: u64) -> Row from { r } { Row { table: r.table, i, rows: r } }
+pub fn Row.int(r: Row, col: u32) -> Option<i64> needs { Raw } {
+    let null = false
+    let v = C.word(r.table, r.i, col, mut null)
+    if null { .None } else { .Some(v) }
+}
+pub fn Row.text(r: Row, col: u32) -> Option<Text> from { r } needs { Raw } fails { Error } {
+    let null = false
+    let at = Span { p: 0, n: 0 }
+    ck(C.cell(r.table, r.i, col, mut at, mut null))?
+    if null { .None } else { .Some(Text { at, row: r }) }
+}
+/// True when the text still lies in SPI's own copy of the row.
+pub fn Text.is_borrowed(t: Text) -> bool needs { Raw } { C.inside(t.row.table, t.row.i, t.at.p) }
+pub fn Text.copy_to(t: Text, cx: Context) -> Kept from { cx } needs { Raw } fails { Error } {
+    let p: u64 = 0
+    ck(C.copy(cx.p, t.at.p, t.at.n, mut p))?
+    Kept { at: Span { p, n: t.at.n }, cx }
+}
+priv fn lend<L: ?Discard>(at: L, s: Span) -> view str from { at } needs { Raw } {
+    C.slot().write(s)
+    std.ffi.Ptr.from_raw<LentStr>(C.slot().raw()).read().v
+}
+pub fn Text.get(t: Text) -> view str from { t } needs { Raw } { lend(t, t.at) }
+pub fn Kept.get(t: Kept) -> view str from { t } needs { Raw } { lend(t, t.at) }
+
+pub fn Conn.open(c: Conn, sql: str) -> Cursor from { c } needs { Raw } fails { Error } {
+    let portal: u64 = 0
+    ck(C.cursor(sql, !C.has_xid(false), mut portal))?
+    Cursor { portal, last: 0, conn: c }
+}
+/// Frees the batch before it, which the checker knows nobody still holds.
+pub fn Cursor.fetch(mut c: Cursor, count: i64) -> Batch from { c } needs { Raw } fails { Error } {
+    let table: u64 = 0
+    let n: u64 = 0
+    ck(C.fetch(c.portal, c.last, count, mut table, mut n))?
+    c.last = table
+    Batch { table, n, cur: c }
+}
+pub fn Cursor.close(move c: Cursor) needs { Raw } { let Cursor { portal, .. } = move c
+    C.cursor_close(portal) }
+pub fn Batch.len(b: Batch) -> u64 { b.n }
+pub fn Batch.int(b: Batch, i: u64) -> i64 needs { Raw } { let null = false
+    C.word(b.table, i, 1, mut null) }
+
+/// The closure stays in Blood. Failure is left to the wrapper, which rolls back what is open.
+pub fn subxact<T>(body: () -> T from { body } fails E) -> T needs { Raw } fails { Error, E } {
+    ck(C.sub_begin())?
+    let r = body()?
+    ck(C.sub_commit())?
+    r
+}

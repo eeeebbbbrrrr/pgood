@@ -1,0 +1,11 @@
+success: 0, n=2
+author failure: 1, n=3
+still usable: 0, n=4
+trap: bounds_check
+after a trap: 2, trapped again: 0
+dropped: 1, dropped twice: 0
+clean cycles: 300000
+trapping cycles: 200000
+child: 0, n=3
+parent, untouched by the child: 0, n=2
+C memory changed: 1103 7, neighbours kept: 1 2 4

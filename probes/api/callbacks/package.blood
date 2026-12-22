@@ -1,0 +1,1 @@
+Package { name: "callbacks", src: "src", ffi: Ffi { symbols: ["sh_*", "x_*"] } }

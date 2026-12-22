@@ -44,10 +44,11 @@ Snippets below that call a generated operation use its C name. Where an older fr
 | Finding | Status | Consequence |
 |---|---|---|
 | Traits are "strictly pure": a method cannot declare `needs`. No associated types. No generic service operations. | RAN; `compiler/resolve/items.blood` | Decision 2. Generic helpers are free functions over plain operations. |
-| `std.hot` keeps an owned value behind a `u64` handle, but its table has 65,534 usable slots, and a trap leaves a box *taken* until an empty value is put back. | RAN: 200,000 trap-and-drop cycles | `Held<T>` instead (02, section 6.4). The probes below ran with boxes; the callback protocol is the same. |
+| `std.hot` keeps an owned value behind a `u64` handle, but its table has 65,535 usable slots, and a trap leaves a box *taken* until an empty value is put back. | RAN: 200,000 trap-and-drop cycles | `Held<T>` instead (02, section 6.4). The probes below ran with boxes; the callback protocol is the same. |
+| The checker ends the borrows of a `mut` argument only if the callee writes to it. It reads a function's body, across packages too, and not the word `mut`. A service operation has no visible body, so its `mut` always counts. | RAN (`probes/api/lifetimes`), checked; VERIFIED `check_deferred_mut_acquire` in `compiler/own/check/calls.blood` | A hand-written method that makes earlier results stale must write a field of the handle or pass it `mut` to a service operation. Otherwise stale rows compile. |
 | A stored value may not hold views, slices or closures, nor `linear` fields. | RAN, checked | State keeps raw or kept handles, not `Text` or `Relation`. |
 | A boxed value made before `fork` works in the child and is private to it. | RAN on macOS | Agrees with 02, section 10.1. |
-| `ereport(ERROR)` zeroes `InterruptHoldoffCount` before the jump. `LWLockRelease` then asserts, or in a release build underflows and blocks interrupts. | VERIFIED `errfinish` in `elog.c`; RAN: backend aborts in `lwlock.c` without a fix | The catch path must restore the count. pgrx skips the release instead (`release_unless_elog_unwinding`). |
+| `ereport(ERROR)` zeroes `InterruptHoldoffCount` before the jump. `LWLockRelease` then asserts, or in a release build underflows and blocks interrupts. | VERIFIED `errfinish` in `elog.c`; RAN: an assert-enabled backend aborts in `lwlock.c` without a fix. The release-build half has not run | The catch path must restore the count. pgrx skips the release instead (`release_unless_elog_unwinding`). |
 | Outside a transaction the nest level is 0. | VERIFIED `TopTransactionStateData` in `xact.c` | "Aborted level, or 0" cannot mark such a frame. 02 keeps a separate flag. |
 | `RollbackAndReleaseCurrentSubTransaction` on a top-level transaction is `FATAL`. | RAN on all five majors | A worker that traps inside its own transaction needs a different cleanup. |
 | A function needing a service its root does not provide is refused with `service_wiring`. | RAN, checked | Decision 4. |
@@ -248,12 +249,16 @@ pub fn names(cx: pgood.Context, min_id: i64) -> Vec<pgood.Text> from { cx } need
 | Return or read `SpiRows` after `finish` | `live_view` |
 | Read batch 1 after fetching batch 2 | `live_view` |
 | Finish the connection with a cursor open | `live_view` |
+| Read rows after `ProcXact.commit` | `live_view` |
 | Forget `finish` | `linear_not_consumed` |
 | Push a `Row` into an outer `Vec` from inside `pgood.spi` | `view_escapes` |
 
 Decisions:
 
-- **SPI's `read_only` flag is chosen as pgrx chooses it** (02, section 5.4): read-only until the transaction writes. `run` always passes false. Otherwise SPI's own rules apply, unchanged. `query_as_of_start` asks for the read-only form by name. The generator warns when a function declared `stable` or `immutable` calls `run` in its own body.
+- **SPI's `read_only` flag is chosen as pgrx chooses it** (02, section 5.4): read-only until the transaction writes. `run` always passes false. Otherwise SPI's own rules apply, unchanged. `query_as_of_start` asks for the read-only form by name. The generator warns when a function declared `stable` or `immutable` calls `run` in its own body. RAN on five majors (`probes/api/spi`): a function that inserts a row and counts with `query` gets 1; the same count with `query_as_of_start` gets 0. Three consequences:
+  - **`query` can refuse a write.** `query("insert ..")` fails with `0A000` while the transaction has not written, and works once it has. Authors must use `run` for anything that writes.
+  - **`run` always assigns an XID**, even for a statement that writes nothing, because that is how pgrx marks the transaction. pgrx's `get_one` family goes the same way (`Spi::get_one` in `pgrx/src/spi.rs`, read, not run). `query_one` here uses `query`, so a plain read needs no XID, which a standby could not assign.
+  - **The test is `GetTopTransactionIdIfAny`.** pgrx asks `GetCurrentTransactionIdIfAny`, which looks only at the current subtransaction, so a function that inserts a row and then counts inside a `subxact` gets 0 (RAN, five majors). The top transaction's XID gives 1, which is what pgrx's own comment on `is_xact_still_immutable` describes.
 - **`fetch` frees the previous batch.** That is safe because the type system proves nobody holds it. pgrx keeps every batch until the connection closes.
 - **Arguments carry their type.** `pgood.arg(x)` yields OID, datum and null flag. `pgood.null_of<T>()` gives a typed null.
 - **Copy cost.** A by-value column is a load. `Row.text` borrows from the SPI tuple table with no copy unless the value is toasted or compressed (03). Returning it needs one copy, because SPI frees its memory at `finish`.
@@ -261,7 +266,7 @@ Decisions:
 - **Static plans.** `Plans.by_id()` prepares on first use, calls `SPI_keepplan` and caches the pointer in its C static. This removes pgrx's `OwnedPreparedStatement` in a thread-local.
 - **Static plans follow their types.** Postgres revalidates the query, but not the argument types the caller supplied. After `DROP EXTENSION` and `CREATE EXTENSION` in one session, an extension's type has a new OID and a kept plan would be wrong for good. So the static holds the plan and the resolved argument OIDs. A `TYPEOID` or `PROCOID` invalidation marks it stale; the next use resolves the names again, and frees and prepares it anew if an OID changed. Enum maps and `site.function` lookups (03) use the same check.
 - **Triggers.** `c.with_transition_tables(trigger)?` calls `SPI_register_trigger_data`.
-- **Commit in procedures.** `ProcXact.commit(mut c: SpiConn)` takes the connection `mut`, so rows and cursors from before the commit are rejected.
+- **Commit in procedures.** `ProcXact.commit(mut c: SpiConn)` takes the connection `mut`, so rows and cursors from before the commit are rejected (API-P3). It is a service operation, which is what makes the `mut` count (section 1).
 - **Quoting.** `pgood.quote_ident`, `quote_literal` and `quote_qualified` are Blood functions returning owned `str`, tested against Postgres's own.
 
 ## 4. Settings
@@ -277,7 +282,7 @@ Decisions:
 | `check` | name of a pure function |
 | `doc`, `long_doc` | text |
 
-Types: `bool`, `i32`, `f64`, `str`, and a fieldless enum with `@pg.guc_enum`. Reading a scalar is one load. **A string returns an owned `str`, one copy**, because a nested `SET` can free the C string while a view is alive.
+Types: `bool`, `i32`, `f64`, `str`, and a fieldless enum with `@pg.guc_enum`. Reading a scalar is one load. **A string returns an owned `str`, one copy**, because a nested `SET` can free the C string while a view is alive. RAN on 16 to 19: the second `SET` in a transaction frees the first one's string, while the value from before the transaction is kept for a rollback.
 
 ```blood
 priv fn check_dir(v: str) -> Result<(), pgood.GucReject> {
@@ -285,9 +290,9 @@ priv fn check_dir(v: str) -> Result<(), pgood.GucReject> {
 }
 ```
 
-- Check functions are pure: they run in the postmaster, in parallel worker startup and outside transactions. They become `GUC_check_errmsg` and friends. A trap means "rejected".
+- Check functions are pure: they run in the postmaster, in parallel worker startup and outside transactions. They become `GUC_check_errmsg` and friends. A trap means "rejected". RAN in a session, in the postmaster and in a starting parallel worker (`probes/api/settings`). A bad value in the configuration file is logged, and the default is used.
 - **No assign hooks.** They must not fail and run during abort. Instead the C assign hook bumps a counter, and `pgood.Session` state declared with `depends: "max_rows"` is rebuilt on next use. Authors who need the hook use `@pg.callback` (section 13).
-- **Scoped changes**: `pgood.with_settings([("work_mem", "64MB")]) { .. }?` uses `NewGUCNestLevel` and `AtEOXact_GUC`. `pgood.set_setting(name, value, .Transaction)?` is a guarded `set_config_option`. pgrx has neither.
+- **Scoped changes**: `pgood.with_settings([("work_mem", "64MB")]) { .. }?` uses `NewGUCNestLevel` and `AtEOXact_GUC`. `pgood.set_setting(name, value, .Transaction)?` is a guarded `set_config_option`. pgrx has neither. RAN: the old values are back after success, a Postgres error, a trap and an author failure.
 
 ## 5. Hooks
 
@@ -833,17 +838,17 @@ A15 has partial results: anchors were enforced through `let .Some(x) = .. else`,
 
 ## 17. Probes
 
-Programs are in local scratch space and move to `probes/` in API-1.
+Programs are in [`probes/api`](../../probes/api/); `probes/run api` reproduces P1 to P5 with their controls.
 
 Done, Blood 0.0.19, macOS arm64:
 
 | ID | Question | Result |
 |---|---|---|
-| API-P1 | Can a Blood value with owned fields live behind a C handle, survive failures and traps, and be freed? | RAN, dev and release: yes, with the put-then-drop step. 300,000 clean and 200,000 trapping cycles. 65,534 slots. |
-| API-P2 | Do a chained hook, an FDW with boxed state, an LWLock guard and a worker behave under error, author failure and trap? | RAN on 15.19 to 19rc1, dev and release: yes, identical output. Negative controls: no holdoff restore, backend aborts (18.6); no top-level abort, worker `FATAL` (all majors). |
-| API-P3 | Does the checker enforce the lifetimes in sections 3, 5, 7 and 8? | RAN (checked): 12 of 12 wrong programs rejected, 7 correct ones accepted. |
-| API-P4 | Can a trait method use services? | RAN: no, `old_syntax`, "traits are strictly pure". |
-| API-P5 | Can a mutable slice be minted from an address? | RAN: no, `cannot_mutate_immutable_borrow`. `MutPtr` read and write work, and `mut` export parameters work. |
+| API-P1 | Can a Blood value with owned fields live behind a C handle, survive failures and traps, and be freed? | RAN, dev and release: yes, with the put-then-drop step. 300,000 clean and 200,000 trapping cycles. 65,535 slots. Control: without that step no trapped state can be dropped and the table fills. `state` |
+| API-P2 | Do a chained hook, an FDW with boxed state, an LWLock guard and a worker behave under error, author failure and trap? | RAN on 15.19 to 19rc1, dev and release: yes, identical output. `auto_explain` was loaded on either side of the hook and saw exactly the queries that ran. Negative controls, on all majors: no holdoff restore, backend aborts; no top-level abort, worker `FATAL`; state freed in `EndForeignScan`, one state left after an error. `callbacks`, `spi` |
+| API-P3 | Does the checker enforce the lifetimes in sections 3, 5, 7 and 8? | RAN (checked): all 16 wrong programs over stub services and 5 over a working SPI package rejected with the expected code; the correct ones accepted. One limit found: `mut` alone does not end borrows (section 1). `lifetimes`, `spi` |
+| API-P4 | Can a trait method use services? | RAN: no, `old_syntax`, "traits are strictly pure". `lifetimes` |
+| API-P5 | Can a mutable slice be minted from an address? | RAN: no, `cannot_mutate_immutable_borrow`. `MutPtr` read and write work, and `mut` export parameters work. `lifetimes`, `state` |
 
 Open:
 

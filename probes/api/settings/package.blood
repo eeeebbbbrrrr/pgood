@@ -1,0 +1,1 @@
+Package { name: "settings", src: "src", ffi: Ffi { symbols: ["sh_*", "x_*", "probe_*"] } }

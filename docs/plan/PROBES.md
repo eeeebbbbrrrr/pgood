@@ -131,7 +131,7 @@ Each spec has the details. "Kept" means that the program is in `probes/`; the ot
 | Frames, `fork` after preload, errors while saving an error, nested subtransactions, cancel, stack limit (02: P1 to P11) | works | 15 to 19 for most | RUNTIME-W1 |
 | Text, arrays, `Pod` views, NULLs, both kinds of set-returning function, 300,000 parked aggregate states (03: P1 to P4, P6) | works | 15 to 19 | TYPES-W1 |
 | One source projected for each major, generated SQL in order, tombstones for removed symbols, `@derive` limits, slot layout (04) | works | 15 to 19, macOS and Linux x86-64 | [`probes/codegen`](../../probes/codegen/) |
-| Chained hook, FDW with state, LWLock guard, worker; 12 wrong programs refused (05: P1 to P5) | works | 15 to 19 | API-1 |
+| Chained hook, FDW with state, LWLock guard, worker, SPI's `read_only` rule, settings; 23 wrong programs refused (05) | works | 15 to 19, macOS and Linux x86-64 | [`probes/api`](../../probes/api/) |
 | CLI in Blood, `pkg/pg` over a socket, relocated image, a server test runner (06: R1 to R11) | works | 15 to 19 for images | TOOLING-1 |
 
 ## Hazards found on the way
