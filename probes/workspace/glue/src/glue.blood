@@ -1,0 +1,19 @@
+namespace glue
+@export("pgx_greet") pub fn greet(d: u64, mut out: u64) -> i32 { provide { std.Unsafe, pg.sys.Shim } { provide { pg.Backend } {
+    try { out = ext.greet(pg.Text.of_datum(d))?.datum()
+        0i32 } catch { pg.Error { code } => code } } } }
+@export("pgx_child") pub fn child(d: u64, mut out: u64) -> i32 { provide { std.Unsafe, pg.sys.Shim } { provide { pg.Backend } {
+    try { out = ext.child_sum(pg.Text.of_datum(d))?
+        0i32 } catch { pg.Error { code } => code } } } }
+@export("pgx_guarded") pub fn guarded(d: u64, mut out: u64) -> i32 { provide { std.Unsafe, pg.sys.Shim } { provide { pg.Backend } {
+    try { out = ext.guarded(pg.Text.of_datum(d))?
+        0i32 } catch { pg.Error { code } => code } } } }
+@export("pgx_run") pub fn run(d: u64, mut out: u64) -> i32 { provide { std.Unsafe, pg.sys.Shim } { provide { pg.Backend } {
+    try { out = ext.run(pg.Text.of_datum(d))?
+        0i32 } catch { pg.Error { code } => code } } } }
+@export("pgx_trap") pub fn trap(d: u64, mut out: u64) -> i32 { provide { std.Unsafe, pg.sys.Shim } { provide { pg.Backend } {
+    try { out = ext.trap(d)?
+        0i32 } catch { pg.Error { code } => code } } } }
+@export("pgx_swallow") pub fn swallow(d: u64, mut out: u64) -> i32 { provide { std.Unsafe, pg.sys.Shim } { provide { pg.Backend } {
+    try { out = ext.swallow(pg.Text.of_datum(d))?
+        0i32 } catch { pg.Error { code } => code } } } }

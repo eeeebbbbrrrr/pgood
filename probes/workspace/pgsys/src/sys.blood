@@ -1,0 +1,26 @@
+namespace pg.sys
+@derive(Copy) @repr(C) pub struct Lent { pub b: [u8] }
+pub extern service Shim {
+    fn detoast(d: u64, mut slot: u64) -> i32 = "pgs_detoast";
+    fn palloc(cxt: u64, n: u64, mut p: u64) -> i32 = "pgs_palloc";
+    fn copy(dst: u64, src: [u8]) = "pgs_copy";
+    fn set_varsize(p: u64, n: u64) = "pgs_set_varsize";
+    fn cxt_create(mut out: u64) -> i32 = "pgs_cxt_create";
+    fn cxt_reset(c: u64) -> i32 = "pgs_cxt_reset";
+    fn cxt_delete(c: u64) = "pgs_cxt_delete";
+    fn cxt_switch(c: u64) -> u64 = "pgs_cxt_switch";
+    fn spi_exec(sql: [u8], mut rows: u64) -> i32 = "pgs_spi_exec";
+    fn sub_begin() -> i32 = "pgs_sub_begin";
+    fn sub_commit() -> i32 = "pgs_sub_commit";
+    fn sub_abort() -> i32 = "pgs_sub_abort";
+    fn note() = "pgs_note";
+}
+pub bundle Raw = { std.Unsafe, Shim }
+/// what bindgen would emit for a guarded call
+pub fn palloc(cxt: u64, n: u64) -> std.ffi.MutPtr<u8> needs { Raw } fails { pg.Error } {
+    let p: u64 = 0
+    if Shim.palloc(cxt, n, mut p) != 0 { fail pg.Error { code: 1 } }
+    std.ffi.MutPtr.from_raw(p)
+}
+namespace pg
+pub struct Error { pub code: i32 }

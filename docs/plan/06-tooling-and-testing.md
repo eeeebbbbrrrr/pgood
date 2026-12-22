@@ -1,6 +1,6 @@
 # 06. Tooling and testing
 
-This document specifies the `pgood` command, the development environment it manages, the test framework, CI, packaging and the bootstrap order. It owns R7 and R9, and applies R8 and R10 to tooling. It follows [00-architecture.md](00-architecture.md); differences are in [section 18](#18-conflicts-with-the-architecture).
+This document specifies the `pgood` command, the development environment it manages, the test framework, CI, packaging and the bootstrap order. It owns R7, R9 and R16, and applies R8 and R10 to tooling. It follows [00-architecture.md](00-architecture.md); where they once differed, [section 18](#18-conflicts-with-the-architecture-settled) says how it was settled.
 
 **Evidence.** Blood 0.0.19; compiler, std and packages cited at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. Paths are relative to those repositories. **RAN** means compiled and executed on macOS arm64. **VERIFIED** means read at the symbol cited. **ASSUMED** claims have a probe in [section 16](#16-probes). Linux is untested throughout.
 
@@ -9,7 +9,7 @@ This document specifies the `pgood` command, the development environment it mana
 | # | Decision | Section |
 |---|---|---|
 | T1 | One binary, `pgood`, written in Blood. It drives the pinned `blood`, `clang`, `make`, `curl` and Postgres's own programs, and reimplements none of them. | 2, 4 |
-| T2 | A small launcher reads the version in `pgood.toml` and runs that exact release of the tool. | 2.3 |
+| T2 | A project pins its tool version in `pgood.toml`. At first a mismatch is an error that names the fix; a launcher that runs the pinned release comes later. | 2.3 |
 | T3 | All shared state is under `~/.pgood`. All project state is under `.pgood/`. `~/.pgrx` is never written. | 3 |
 | T4 | Postgres installs are read-only to PGOOD. Development and tests use a private **image**: a relocated copy of the install that costs 10 to 12 MB. Only `pgood install` writes to a real install. | 5.4 |
 | T5 | Each checkout has its own dev server, data directory, installed files and port per major. Dev servers listen on `localhost` and a Unix socket; test servers use a socket only. | 5.5 |
@@ -35,7 +35,7 @@ This document specifies the `pgood` command, the development environment it mana
 | `bench` | `bench` | |
 | `schema` | `schema` | Never loads or inspects a library. |
 | `install`, `sudo-install` | `install`, `install --sudo` | |
-| `package` | `package` | Adds `.deb`, `.rpm` and tar output. |
+| `package` | `package` | Tar output; `.deb` and `.rpm` later. |
 | `upgrade` | `upgrade` | Changes the pinned PGOOD release, then checks every major. |
 | `get`, `info` | same | |
 | features `pg15` to `pg19` | none | The major is an argument. `@pg.only` selects code. |
@@ -82,15 +82,16 @@ Raw `blood` flags are not forwarded wholesale. `[build] blood_flags` in `pgood.t
 
 ### 2.3 Versions of the tool itself
 
-Each release pins one Blood version (D11), so two projects can need two tools. `pgood` on `PATH` is a launcher and a full release in one binary:
+Each release pins one Blood version (D11), so two projects can need two tools. The first release only checks the pin: on a mismatch it stops and prints the command that installs the right release. The key's location and the release directory layout are fixed from that release on, so the launcher below can be added without changing any project. It is TOOLING-8b.
+
+With it, `pgood` on `PATH` is a launcher and a full release in one binary:
 
 1. Find `pgood.toml` in the current directory or above it, and read `pgood = "X.Y.Z"`.
 2. If it names this version, or there is no project, continue in place.
 3. Otherwise look in `~/.pgood/releases/X.Y.Z/`. If missing, offer to download it; with `--offline` or without a terminal, fail and name the command.
 4. Set `PGOOD_DISPATCHED=1` and replace the process with `std.sys.exec_replace`. A dispatched tool never dispatches again.
 
-Blood does the same for its own toolchains (`compiler/drive_core/toolchain/dispatch.blood`, VERIFIED). `exec_replace` RAN. The launcher contract, which is the location of the key and the release directory layout, is frozen from the first public release.
-
+Blood does the same for its own toolchains (`compiler/drive_core/toolchain/dispatch.blood`, VERIFIED). `exec_replace` RAN. 
 ## 3. State on disk
 
 ### 3.1 Shared: `~/.pgood` (override with `PGOOD_HOME`)
@@ -184,6 +185,8 @@ rev = "0123456789abcdef0123456789abcdef01234567"
 unsafe = true
 ```
 
+`[[library]]` comes after the first release (TOOLING-23, [PLAN.md](PLAN.md) M8). Until then the key is refused with that explanation. There is no equivalent of Cargo's features: code is gated by major only. `@pg.only(feature: ..)` is reserved for it, so adding it later breaks nobody.
+
 Unknown keys are errors with a suggestion. The tool edits the file with `pkg/toml`, which keeps comments and layout (RAN: one value changed, a trailing comment survived). `package.blood` stays the author's Blood manifest; the two files share no fields. If `name` is absent, the package name is used.
 
 ## 4. The tool as a Blood program
@@ -216,20 +219,7 @@ Three limits found:
 
 ### 4.2 Packages
 
-```text
-tool/
-  workspace.blood           toolchain: "0.0.19"
-  cli/        app.main      argument types, dispatch, rendering
-  project/                  pgood.toml, paths, locks, stages, workspace assembly
-  source/                   lexer pass, projector, item reader       shared with 04
-  bindgen/                  01
-  schema/                   04
-  postgres/                 installs, images, clusters, sessions
-  link/                     compile, link, export audit
-  testing/                  server test runner, regress, bench, faults
-  lsp/                      proxy
-  vendor/                   Blood packages at the pinned commit
-```
+[PACKAGES.md](PACKAGES.md) lists the packages of `tool/` and what each does. Specs: `headers`, `rules` and `bindgen` in 01 and 07, `analyze` in 07, `source` here (4.4), `schema` in 04, the rest here.
 
 Rules:
 
@@ -402,7 +392,8 @@ Each check prints the fact, the consequence and the command that fixes it: Blood
 | Stage | Key | Output |
 |---|---|---|
 | resolve | `pgood.toml`, registry | build plan |
-| assemble | release manifest hash | `ws/pgood`, `ws/pgsys` read-only |
+| bindings | header identity, flags, target, clang, rules, PGOOD version (01, section 9) | `~/.pgood/bindings/<fingerprint>/` |
+| assemble | release manifest hash, bindings fingerprint | `ws/pgood`, `ws/pgsys`, `ws/pgapi` read-only |
 | project | source bytes, major, projector version | `ws/<member>/...` |
 | collect | source tokens, all majors | `out/items.json` |
 | resolve types | items, slot program | `out/slots.jsonl` |
@@ -412,7 +403,7 @@ Each check prints the fact, the consequence and the command that fixes it: Blood
 | c | C source, header identity, flags | objects, shim archive |
 | link | every input hash, link flags | library, `link.json`, audit result |
 
-Files are rewritten only when their bytes change. In the A1 workspace, a cold `blood build` of the glue took 0.7 s, a comment added to an author file 0.03 s, and a repeat 0.02 s (RAN, tiny program). Full bindings are unmeasured (TOOLING-P9). Compiled shims are cached across projects because they depend on nothing in one.
+Files are rewritten only when their bytes change. In the A1 workspace, a cold `blood build` of the glue took 0.7 s, a comment added to an author file 0.03 s, and a repeat 0.02 s (RAN, tiny program). A generated `pgapi` with 18.6's real signatures checks in 2.3 to 2.8 s, and an extension over it rebuilds in 0.25 s after an edit (F8). Struct types and all shims together are unmeasured (TOOLING-P9). Compiled shims are cached across projects because they depend on nothing in one.
 
 ### 6.2 Profiles
 
@@ -432,7 +423,7 @@ The test profile regenerates the glue package in place instead of using a second
 
 ### 6.3 C
 
-Inputs: `frame.c` and the allocator interposer (02 section 6.6), generated shims (01), wrappers (04), the author's own C. The interposer object goes first on the link line. Sanitizer and Valgrind builds leave it out, because those tools replace `malloc` themselves; `pgood.blood_memory_limit` has no effect there.
+Inputs: `frame.c`, generated shims (01), wrappers (04), the author's own C. The allocator interposer of 02 section 6.6 is deferred. If it is added, its object goes first on the link line, and sanitizer and Valgrind builds leave it out.
 
 - Include path: `pg_config --includedir-server`, plus `--cppflags`. PGOOD does not reuse `--cflags`: a distribution builds with GCC-only flags or sanitizers that do not apply.
 - Shims are compiled one object per small group with `-ffunction-sections` and archived in `~/.pgood/cache/shims/<key>`, where the key is header identity, PGOOD release, compiler and profile. The linker takes only what is used.
@@ -474,7 +465,7 @@ Blood reports paths relative to the workspace. Projection keeps line and column,
 - With several majors, identical errors are merged: `src/geo.blood:35:21 (pg15, pg16)`.
 - An error only in the major the editor is not showing is the common R8 mistake, so `check` on the default major ends with a reminder when `--all` has not passed for the current sources.
 
-PGOOD's own lints: `pgsys.Shim` outside the permitted packages (00 section 2.1); `Spi` in an `immutable` function; code excluded on every configured major; a `test` block that needs `pgood.Backend`, which cannot run without a server; `std.tasks` in an extension.
+PGOOD's own lints: a direct call to any `pgsys` shim service outside the permitted packages (00 section 2.1), checked against the generated list of services and not a name pattern; `Spi` in an `immutable` function; code excluded on every configured major; a `test` block that provides a layer over `pgsys`, which cannot run without a server; `std.tasks` in an extension.
 
 ## 7. Editors
 
@@ -493,7 +484,7 @@ This settles A12: `blood lsp`, started in a three-package generated workspace, t
 
 The status line shows the major. `pgood.selectMajor` switches it by starting a server for the other workspace; servers for two majors may run at once. Optionally a second major is checked on save, so a developer on 18 sees a 15 error early.
 
-The proxy waits on two streams at once with `std.sys.Poll` (TOOLING-P6). Files outside a PGOOD project pass through untouched. Thin extensions for VS Code, Zed and Neovim only start `pgood lsp`; highlighting reuses Blood's TextMate and tree-sitter grammars, which already have general attribute rules (VERIFIED, `editors/tree-sitter/grammar.js`).
+The proxy waits on two streams at once with `std.sys.Poll` (TOOLING-P6). Files outside a PGOOD project pass through untouched. Any editor that can start a language server can use it from the first release. Thin extensions for VS Code, Zed and Neovim come later and only start `pgood lsp`; highlighting reuses Blood's TextMate and tree-sitter grammars, which already have general attribute rules (VERIFIED, `editors/tree-sitter/grammar.js`).
 
 Debug configurations: `pgood run --wait-debugger` prints the backend PID and a ready `lldb -p` or `gdb -p` command.
 
@@ -505,7 +496,7 @@ Debug configurations: `pgood run --wait-debugger` prints the backend PID and a r
 |---|---|---|
 | Written as | `test "name" { ... }` | `@pg.test` on a function |
 | Runs in | `blood test` | a real backend |
-| Can use | anything without `pgood.Backend` or `pgsys.Raw`, and fakes of services | everything |
+| Can use | anything except real Postgres; services through fakes | everything |
 | Cached | by Blood, when sound | never |
 | Gates | `@pg.only` | `@pg.only` |
 
@@ -521,16 +512,18 @@ Pure tests also run once per selected major, since gates change the code. Blood'
 
 ```blood
 @pg.test
-pub fn finds_places() needs { pgood.Backend } fails { pgood.Error } {
+pub fn finds_places() needs { pgood.Spi } fails { pgood.Error } {
     pgood.Spi.run("insert into geo_places values ('0,0')")?
     assert places()? == 1
 }
 
 @pg.test(error: "invalid geo_point", sqlstate: "22P02")
-pub fn rejects_garbage() needs { pgood.Backend } fails { pgood.Error } {
+pub fn rejects_garbage() needs { pgood.Spi } fails { pgood.Error } {
     pgood.Spi.run("select 'abc'::geo_point")?
 }
 ```
+
+The first test inserts and then counts through `Spi.get_i64`. The insert has given the transaction an XID, so the count sees the row (05, section 3).
 
 The runner needs these properties from an annotation. 04 owns the spelling.
 
@@ -628,7 +621,7 @@ In the server: `verify.check` works from a static library, including a body that
 
 ```blood
 @pg.test
-pub fn text_round_trips() needs { pgood.Backend } fails { pgood.Error } {
+pub fn text_round_trips() needs { pgood.Mem, pgood.Xact } fails { pgood.Error } {
     pgood.testing.property(trials: 500) { mut t => round_trip(t.draw<Label>())? }?
 }
 ```
@@ -679,7 +672,7 @@ Two more negative tools:
 
 ```blood
 @pg.bench
-pub fn bench_label(cx: pgood.Context, mut b: pgood.testing.Bench) needs { pgood.Backend } fails { pgood.Error } {
+pub fn bench_label(cx: pgood.Context, mut b: pgood.testing.Bench) needs { pgood.Mem } fails { pgood.Error } {
     while b.next() { pgood.testing.keep(label(cx, name)?) }
 }
 ```
@@ -696,6 +689,10 @@ Release build, then files go to the directories `pg_config` names, each written 
 
 ### 12.2 `package`
 
+Packaging runs on the target distribution, in a container or on a machine with its server development packages. Bindings are generated there from that distribution's headers, so a package never uses a developer's debug layouts (R15). Cross-packaging is not planned for 1.0.
+
+Formats `dir` and `tar` come first; `deb`, `rpm` and PGXN are TOOLING-18b.
+
 Output tree: exactly the files an install would add, below their absolute paths, plus `licenses/` and `manifest.json`.
 
 - **tar**: that tree, sorted, fixed timestamps and owners.
@@ -710,7 +707,7 @@ The manifest lists PGOOD, Blood and Postgres versions, CPU level, minimum glibc,
 
 ### 12.3 Portability
 
-- **CPU.** Blood compiles for `x86-64-v3` by default (`docs/blood-defaults.md`, VERIFIED). A library built that way kills the backend with an illegal instruction on older machines, and the postmaster then restarts everyone. `pgood package` sets `BLOOD_CPU=generic`. With another `--cpu`, the generated `_PG_init` checks the CPU first, in baseline C, and raises an ordinary error. Whether Blood's precompiled std honors `generic` is TOOLING-P5.
+- **CPU.** Blood compiles for `x86-64-v3` by default (`docs/blood-defaults.md`, VERIFIED). A library built that way kills the backend with an illegal instruction on older machines, and the postmaster then restarts everyone. `pgood package` always passes an explicit level, `BLOOD_CPU=generic` unless told otherwise, and never relies on Blood's default. With another `--cpu`, the generated `_PG_init` checks the CPU first, in baseline C, and raises an ordinary error. Whether Blood's precompiled std honors `generic` is TOOLING-P5.
 - **glibc.** Programs link against the build machine's libc, so packages are built in the oldest supported container. The published Blood archive needs glibc 2.27 or later and does not run on musl. Alpine is unsupported.
 - **Postgres minors.** A library built against 17.4 should load in 17.11. The tool builds against the oldest supported minor headers for packages, and CI loads the result in the newest.
 - **macOS.** arm64 only, since Blood has no Intel macOS toolchain. Libraries get an ad hoc signature from the linker. Notarizing is the distributor's step.
@@ -751,6 +748,7 @@ Tutorial, guide by task, reference and a "for pgrx users" page. Every Blood bloc
 | core | every push | boundary, server and rejection suites; majors 15 to 19 on Linux x86-64; oldest and newest on macOS and Linux arm64; dev and release |
 | examples | every push | all examples on 15 and 19; all majors nightly |
 | faults | nightly | full sweep, assertion builds, all majors |
+| rules | every push | every item of every major has a verdict; evidence hashes match; index diff reviewed (07) |
 | memory | nightly | Valgrind on one major by rotation, ASan on two, `debug_discard_caches=1`, long leak runs |
 | packages | nightly, release | Debian, Ubuntu and RHEL-family containers with distribution Postgres; install, load, upgrade, remove; CPU baseline check under an emulated old CPU |
 | postgres-next | nightly | tip of each stable branch and master; failure files a report and does not block |
@@ -800,7 +798,7 @@ Open:
 | TOOLING-P6 | Can one Blood process relay two streams without deadlock on large messages? | Proxy a recorded LSP session with a 5 MB document | identical transcript | two relay threads in the tool |
 | TOOLING-P7 | Does the pinned toolchain work from `~/.pgood` with `HOME` unwritable and an unrelated `blood` on `PATH`? | A build with both conditions | builds; nothing written elsewhere | set `HOME` for the child |
 | TOOLING-P8 | Do several projects and majors building at once corrupt Blood's shared cache? | 10 parallel builds, repeated, killing some | no failures | one `XDG_CACHE_HOME` per project |
-| TOOLING-P9 | How large are a store and a cold build with full bindings for one major? | 01's first complete `pgsys` | under 300 MB, under 30 s | split `pgsys` by header group; assemble only what is used |
+| TOOLING-P9 | How large are a store and a cold build with full bindings for one major? F8 answers it for `pgapi` alone: 127 MB. | 01's first complete `pgsys` with all structs and shims | under 300 MB, under 30 s | split `pgsys` by header group; assemble only what is used |
 
 ## 17. Interfaces and bootstrap
 
@@ -813,11 +811,12 @@ Open:
 | 03 | Generators and equality for each type, for property tests |
 | 04 | `items.json` with spans in the author's file; test and bench entries with the properties in 8.2; `geo_tests.sql` separate from the extension SQL; the glue-to-author span table; the export list; a schema step that runs without a server |
 | 05 | Test helpers for workers, hooks and triggers; which features need preload |
-| 00 | The amendments in section 18 |
 
 This spec gives them: `tool/source` for lexing, projection and items; the `Tools` service; image and cluster functions; the server test runner and the fault sweep.
 
 ### 17.2 Bootstrap order
+
+[PLAN.md](PLAN.md) turns this order into milestones; B0 to B3 are its M1, B4 is M2, B5 and B6 are M3.
 
 PGOOD's tests need PGOOD's tool, which needs PGOOD's libraries. The cycle is broken by building the lower half with plain `blood`, `clang` and a script.
 
@@ -827,7 +826,7 @@ PGOOD's tests need PGOOD's tool, which needs PGOOD's libraries. The cycle is bro
 | B1 | `tool/source`, `tool/postgres`, `tool/link` as plain Blood packages | `blood test`; no PGOOD needed |
 | B2 | `pgood pg install`, `start`, `stop`; images | integration tests written in Blood with `pkg/pg` |
 | B3 | `frame.c`, hand-written shims for about 20 functions, hand-written glue | boundary suite from B0, run by B2 |
-| B4 | bindgen output for one major, then five; generated shims | layout checks; the B3 suite again without hand-written shims |
+| B4 | rule loader, bindgen output for one major, then five; generated shims | layout checks; the B3 suite again without hand-written shims |
 | B5 | projection, item model, glue generator; `check`, `build`, `run` | the `geo` example compared with B3's hand-written glue |
 | B6 | server test runner, `pgood_tests` schema | **PGOOD tests itself from here**: `runtime/pgood` becomes a PGOOD project with `@pg.test` functions |
 | B7 | faults, regress, schema, upgrade, package, bench, lsp | self-hosted suites and the examples |
@@ -836,17 +835,17 @@ The B0 runner and the B3 suite stay forever. If the server test runner breaks, s
 
 The tool is always built with plain `blood build`, never with `pgood`.
 
-## 18. Conflicts with the architecture
+## 18. Conflicts with the architecture, settled
 
-None is fundamental. Each asks for a small change in 00, except the fifth, which is between specs.
+00 adopted items 1 to 4, 6 and 7. The evidence stays here.
 
 1. **Install target (00 section 6.4, step 8).** 00 installs into the major's own `pkglibdir` and `sharedir`. This spec installs development and test builds into an image, and writes to the real install only on `pgood install`. Evidence: TOOLING-R6.
-2. **Non-ASCII text in an inline annotation (00 section 6.3, rules 2 and 3).** "Same length" is ambiguous. `é` is two bytes but one UTF-16 unit, `blood lsp` counts UTF-16 units, and spaces cannot match both. An annotation on its own line has nothing after it, so it is safe. For an annotation or gated unit with code after it on the same line, PGOOD should refuse non-ASCII text and suggest moving it to its own line.
+2. **Non-ASCII text in an inline annotation (00 section 6.3, rules 2 and 3).** "Same length" is ambiguous. `é` is two bytes but one UTF-16 unit, `blood lsp` counts UTF-16 units, and spaces cannot match both. An annotation on its own line has nothing after it, so it is safe. For an annotation or gated unit with code after it on the same line, PGOOD refuses non-ASCII text and suggests moving it to its own line.
 3. **Order inside projection (00 section 6.3).** Gates must be resolved on tokens before parsing, because Blood's parser refuses attributes on statements, match arms and `namespace` (TOOLING-R5). The author syntax in 00 is unaffected.
 4. **Generated manifests need explicit `batches` in the test profile**, or `@pg.test` functions in `*_tests.blood` files do not exist in the build (TOOLING-R9).
-5. **Two sibling specs.** 04 section 3 says that Blood's compiler parser is not a library and plans its own header parser. It can be linked and it reads the annotations (TOOLING-R5), so both specs should use `tool/source`; 04's own parser becomes the fallback. 02 section 6.6 interposes `malloc`, which sanitizers also do; those builds must omit it (6.3).
+5. **Two sibling specs.** 04 planned its own header parser. Blood's can be linked and reads the annotations (TOOLING-R5), so 04 uses `tool/source`. 02's `malloc` interposition is deferred.
 6. **A12 is closed**, with a limit: Blood's server has no completion, so neither do we beyond annotations.
-7. **CPU baseline.** 00 does not mention that Blood targets AVX2 by default. It belongs in 00's list of risks.
+7. **CPU baseline.** 00 does not mention that Blood targets AVX2 by default. It is now in 00's list of risks.
 
 ## 19. Risks
 
@@ -855,7 +854,7 @@ None is fundamental. Each asks for a small change in 00, except the fifth, which
 | Compiler internals used by `tool/source` change | One wrapper file, version pin, own lexer as fallback |
 | Images depend on Postgres relocation rules | Tested on every major and distribution layout; fallback is a full copy |
 | Blood caches grow without bound | Prune per store; `status` shows disk use |
-| Build time with full bindings is unknown | TOOLING-P9 before B5; split `pgsys` if needed |
+| Build time with full bindings is only partly measured (F8) | TOOLING-P9 before B5; split `pgsys` if needed |
 | Several PGOOD releases and Blood versions fill the disk | `pgood clean --cache` removes releases that no known project pins, after listing them |
 | Fault sweep is slow | Sampling, parallel sessions, nightly job |
 | macOS and Linux link models differ | Export audit and symbol check on both; no release from one platform only |
@@ -868,25 +867,29 @@ None is fundamental. Each asks for a small change in 00, except the fifth, which
 | TOOLING-1 | Move R1 to R11 into `probes/` | AR-1 | one runner reproduces each result |
 | TOOLING-2 | Close P1 to P5 on Linux | AR-2 | results recorded, fallbacks adopted where needed |
 | TOOLING-3 | `tool/postgres`: registry, download, build | none | `pg install` works for five majors on three hosts; a killed build leaves nothing registered; a changed byte in the archive is refused |
-| TOOLING-4 | Images and clusters | TOOLING-3 | five servers run at once; a hash of the original install is unchanged after a full test run; stale PID files are handled |
-| TOOLING-5 | `tool/source`: lexer pass, gates, projection, item reader | AR-5 | properties in 00 section 10 hold on the corpus, including gates in every position |
-| TOOLING-6 | Project model: `pgood.toml`, plan, stages, locks, workspace assembly | TOOLING-5, AR-7 | an unchanged build runs no compiler; every stage survives a kill at any point |
-| TOOLING-7 | C compile, link, export audit, symbol check | TOOLING-2, AR-8 | an extra export and a missing function each fail the build with the name |
-| TOOLING-8 | CLI, launcher, output, exit codes, completions | TOOLING-6 | two projects pinned to two releases work from one `pgood`; every command has `--json` tests |
-| TOOLING-9 | `check`, `build`, `run`, `connect`, `expand`, `install` | TOOLING-4, 7, 8; 04's glue | the `geo` example goes from `new` to a query with five commands on a clean machine |
+| TOOLING-4 | Images, instances and clusters | TOOLING-3 | five servers run at once; two worktrees of one extension run, test and rebuild at the same time and share no port, socket, data directory or library; a hash of the original install is unchanged after a full test run; stale PID files are handled |
+| TOOLING-5 | `tool/source`: lexer pass, gates, projection, item reader (replaces AR-5) | none | properties in 00 section 10 hold on the corpus, including gates in every position |
+| TOOLING-6 | Project model: `pgood.toml`, plan, stages, locks, workspace assembly (replaces AR-7) | TOOLING-5 | an unchanged build runs no compiler; every stage survives a kill at any point |
+| TOOLING-7 | C compile, link, export audit, symbol check (replaces AR-8) | AR-2 | an extra export and a missing function each fail the build with the name |
+| TOOLING-8 | CLI, version pin check, output, exit codes, completions | TOOLING-6 | a pin mismatch names the fix; every command has `--json` tests |
+| TOOLING-8b | Launcher, after 1.0 | TOOLING-8, TOOLING-22 | two projects pinned to two releases work from one `pgood` |
+| TOOLING-9 | `check`, `build`, `run`, `connect`, `expand`, `install` | TOOLING-4, TOOLING-7, TOOLING-8, CODEGEN-W5, CODEGEN-W6 | the `geo` example goes from `new` to a query with five commands on a clean machine |
 | TOOLING-10 | Diagnostic mapping | TOOLING-9 | for a corpus of 40 wrong programs, each error names the author's file, line and column |
 | TOOLING-11 | Server test runner | TOOLING-9 | pass, fail, wrong SQLSTATE, crash, hang, trap and leak are each reported correctly, with the right test blamed when 8 run at once |
-| TOOLING-12 | Fault points, sweep, nothrow audit, controls | TOOLING-11, 02 | every control is caught; the sweep passes on `runtime/pgood` for all majors |
-| TOOLING-13 | Regress, isolation, upgrade suites | TOOLING-11, 04 | version-specific expected files resolve; a removed symbol is caught |
-| TOOLING-14 | Property helpers | TOOLING-11, 03 | a planted conversion bug is found and shrunk; the token replays it |
-| TOOLING-15 | Sanitizer and Valgrind modes | TOOLING-2, 11 | planted bugs are reported |
-| TOOLING-16 | `pgood lsp` and editor extensions | TOOLING-6, P6 | recorded sessions pass; switching majors changes diagnostics; excluded code is marked |
+| TOOLING-12 | Fault points, sweep, nothrow audit, controls | TOOLING-11, RUNTIME-W2 | every control is caught; the sweep passes on `runtime/pgood` for all majors |
+| TOOLING-13 | Regress, isolation, upgrade suites | TOOLING-11, CODEGEN-W14 | version-specific expected files resolve; a removed symbol is caught |
+| TOOLING-14 | Property helpers | TOOLING-11, TYPES-W3 | a planted conversion bug is found and shrunk; the token replays it |
+| TOOLING-15 | Sanitizer and Valgrind modes | TOOLING-2, TOOLING-11 | planted bugs are reported |
+| TOOLING-16 | `pgood lsp` | TOOLING-6, TOOLING-P6 | recorded sessions pass; switching majors changes diagnostics; excluded code is marked |
+| TOOLING-16b | Editor extensions, after 1.0 | TOOLING-16 | each starts the server in a new project |
 | TOOLING-17 | Bench | TOOLING-11 | reports overhead against C with intervals |
-| TOOLING-18 | `package`: tar, deb, rpm, symbols, licenses, CPU check | TOOLING-7 | packages install, load, upgrade and remove in containers; no local path in any shipped file; two builds are identical |
-| TOOLING-19 | `doctor`, `info`, `clean`, `vendor`, `upgrade` | TOOLING-8 | each `doctor` check has a test that breaks and detects it |
+| TOOLING-18 | `package`: directory and tar, symbols, licenses, CPU check | TOOLING-7, BINDINGS-W11 | a tar built in each container installs, loads, upgrades and is removed; no local path in any shipped file; two builds are identical |
+| TOOLING-18b | `deb`, `rpm`, PGXN, after 1.0 | TOOLING-18 | packages install, upgrade and remove with the system's own tools |
+| TOOLING-19 | `doctor`, `info`, `clean`, `vendor`, `upgrade` | TOOLING-8 | each `doctor` check has a test that breaks and detects it; a project with a vendored runtime builds offline and reports a modified file |
 | TOOLING-20 | Templates, examples, documentation tests | TOOLING-11 | all build and pass on all majors; every documentation block compiles |
-| TOOLING-21 | CI jobs in section 14 | TOOLING-11, 12 | matrix is green; the clean-machine job passes offline after `init` |
-| TOOLING-22 | Release pipeline and Blood mirror | TOOLING-18, 21 | a release installs on three hosts with only documented prerequisites |
+| TOOLING-21 | CI jobs in section 14 | TOOLING-11, TOOLING-12, RULES-W10 | matrix is green; the clean-machine job passes offline after `init` |
+| TOOLING-22 | Release pipeline and Blood mirror | TOOLING-18, TOOLING-21 | a release installs on three hosts with only documented prerequisites |
+| TOOLING-23 | `[[library]]`, after 1.0 | TOOLING-22 | two libraries that need different versions of a third are refused with both names; a library's entities and tests work in two extensions |
 
 ## 21. Requirements served
 
@@ -900,4 +903,6 @@ None is fundamental. Each asks for a small change in 00, except the fifth, which
 | R7 | all sections |
 | R8 | 5.3, 6.4, 6.5, 7, 9.1, 14 |
 | R9 | 4 |
+| R14 | the `rules` CI job; unreviewed items in the build report |
+| R16 | 3.1 and 5.5: one instance, image and port per checkout and major; 6.1: per-project store and locks; 8.4: one cluster and image per test run; TOOLING-P8 for Blood's shared cache |
 | R10 | No Rust in the tool, runtime, tests or CI. C is limited to `frame.c`, generated shims and wrappers, and the test support file. |

@@ -1,0 +1,1 @@
+Package { name: "glue", src: "src", deps: [Dep { name: "ext", allow_ffi: true }, Dep { name: "pgood", allow_ffi: true }, Dep { name: "pgsys", allow_ffi: true }], ffi: Ffi { symbols: ["pgx_*"] } }

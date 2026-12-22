@@ -1,6 +1,6 @@
 # Probe results
 
-What we have compiled and run, as opposed to read in source. Toolchain: Blood 0.0.19 on macOS arm64 (Apple clang 17). Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. **Linux has not been tested.**
+What we have compiled and run, as opposed to read in source. P1 to P6 came before the specs, F1 to F10 check fixes made after the review, and the last sections collect what each spec ran. [PLAN.md](PLAN.md) lists the probes still open. Toolchain: Blood 0.0.19 on macOS arm64 (Apple clang 17). Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. **Only P7 and P8 ran on Linux.**
 
 ## P1. Errors, traps and globals across the boundary: works
 
@@ -47,9 +47,101 @@ Counted with regular expressions over the installed server headers (`port`, `com
 - About 2,950 of the 18.6 functions are SQL-callable entry points from `utils/fmgrprotos.h`.
 - **One generated service per header is feasible for the type checker.** A synthetic package with 485 services and 9,963 operations, each converting an error code to a `fails` value, passed `blood check` in 4 to 6 seconds using about 380 MB. The signatures were uniform and simple.
 - **Unused operations cost nothing in the finished library.** An extension using 2 of the 9,963 operations linked to about 53 KB, and only the 2 matching C functions survived `-dead_strip`, in dev and release builds.
-- **Unused operations do cost build time.** After a trivial edit to the file holding all of it, a release build took 5.1 seconds and 1.1 GB of memory. Whether an unchanged `pgapi` package is cached when only the author's package changes was not tested, and real signatures and structs will be heavier.
+- **Unused operations do cost build time.** After a trivial edit to the file holding all of it, a release build took 5.1 seconds and 1.1 GB of memory. F8 repeats this with real signatures and a separate package.
 
 ## P6. Bindings depend on how Postgres was built
 
 - Postgres 18.6 headers with `USE_ASSERT_CHECKING` on and off give different layouts for 3 of the 1,495 structs compared: `MemoryChunk`, `MemoryContextMethods` and `JumbleState`. Some functions, such as `AssertTransactionIdInAllowableRange`, are declared only with it on. Other flags and platforms change more.
 - Apple clang 17 parsed about 670 server headers together in 0.17 seconds. Writing its JSON syntax tree, 197 MB, took 1.7 seconds. Reading that tree and generating code come on top.
+
+## P7. The boundary on Linux arm64: works
+
+Source: [`probes/boundary/linux.sh`](../../probes/boundary/linux.sh). Debian 13, clang 19, glibc 2.41, in a VM. Postgres 15.20, 16.16, 17.12 and 18.7 from the PGDG packages, which are release builds.
+
+- **P1's checks pass on all four majors, dev and release,** with identical output: errors keep their SQLSTATE and location, `defer` runs, a trap becomes an `ERROR`, the backend survives, and 20,000 of each in a loop cause no crash.
+- **A version script hides everything else.** Only the magic function, the SQL functions and their `pg_finfo_*` symbols are exported. GNU ld and lld both do it. Without one, 19 symbols are exported.
+- **A missing symbol links silently.** The tool has to check undefined symbols itself, as 06 section 6.4 plans.
+- Not tested here: 19, thread-local state after `fork`, dropping unused shims at full size, and every other probe in this file.
+
+**Linux x86-64 has not been tested.** Blood 0.0.19 refused to start under emulation (`CPU ISA level is lower than required`): it needs an x86-64-v3 CPU, and QEMU offered v2. It needs real hardware.
+
+## P8. Where contrib `hstore` can be beaten
+
+Postgres 17.12 on the machine of P7, one run each. The numbers and what they stand for are in [08, section 1](08-hstore.md#1-where-hstore-can-be-beaten).
+
+- Reading one key from 970 kB values: 60 ms for 200 rows, against 5 ms to fetch only the slices needed.
+- `@>` on two keys that share values: hstore's GIN index returned twice the matching rows. An index on `key=value` returned exactly the right ones.
+
+## F1 to F6, F10. Fixes for the review's findings: work
+
+Source: [`probes/fixes`](../../probes/fixes/), a C extension with the shapes of 02 and 05. Each has a control that shows the failure. Assert builds of all five majors gave the same results; 15 to 17 print two more context lines.
+
+| ID | Question | Result |
+|---|---|---|
+| F1 | Does the original error survive a `finally` body that fails? | Yes: `22012` reached the client after an inner error was caught. V1 had lost it. |
+| F2 | Can a log hook run without touching the message in flight? | Yes, with a fixed buffer and no guarded call. V2 had crashed. |
+| F3 | Can a loop of recovered errors be canceled? | Yes, with the rule that `57014` keeps the frame aborted. Control: the cancel was swallowed. |
+| F4 | Is a session usable after commit, subtransaction and trap in a procedure? | Yes, when rollback always runs to the recorded floor. Control: `FATAL` at the next `ROLLBACK`. |
+| F5 | Does a generation detect a dead `Kept` value? | Yes, after a reset, and after a new context took the same address. |
+| F6 | Does `InterruptHoldoffCount` see page locks and LWLocks? | Yes, both, on every major including 19. It is back to 0 after a failure under a lock. |
+| F10 | Does a nesting counter survive errors? | With `PG_FINALLY`, yes. A plain counter was 3 too high after three nested failures. |
+
+These are C stand-ins. The same behavior through generated Blood is the exit criterion of RUNTIME-W2, RUNTIME-W7, RUNTIME-W9 and API-6.
+
+## F7. The shape of generated `pgapi`: works in miniature
+
+Source: [`probes/pgapi-shape`](../../probes/pgapi-shape/), with C stubs in place of Postgres, and [`probes/pgapi-names`](../../probes/pgapi-names/).
+
+- One service per header, a `linear` handle with its release function, borrowed references, a nullable result, a hook argument and a single-use `Prev` compile, link and run, dev and release.
+- Eight wrong programs are refused, each with the expected code ([07, section 6](07-rules-and-pgapi.md)).
+- In the release build, calls through layers became direct calls to the C stubs.
+- C names work as they are: `pgapi.planner` as a type, `pgapi.Query.commandType(q)` as an accessor, `Places.IterateForeignScan` as a companion.
+- A package without `ffi` may not hold `std.Unsafe` in its layers, so `pgood` and `pgapi` both declare it.
+
+## F8. `pgapi` at full size: fast enough
+
+Generated by a throwaway script from the real signatures of 18.6: 484 services, 7,365 operations, 2.9 MB of source. Struct accessors, callback tables and shims were not included.
+
+| | |
+|---|---|
+| `blood check` of `pgapi` | 2.3 to 2.8 s, about 975 MB |
+| Extension using one operation, release build | 1.4 s cold, 0.10 s unchanged, 0.25 s after an edit |
+| Store | 127 MB |
+| Shim symbols left in the result | 1 |
+
+An unchanged `pgapi` is cached when only the extension changes.
+
+## F9. Analyzing Postgres source with clang: practical
+
+`clang -O1 -emit-llvm` over 871 backend files of 18.6 took 15.8 s on 12 cores. 75 files failed: fragments meant to be included, and optional libraries; not all were diagnosed. Of 23,803 functions, 19,924 can reach an error, and 2,655 cannot and make no indirect call on the way. `bms_is_member` and `LWLockRelease` can raise an error; `MemoryContextSwitchTo` and `list_member_ptr` cannot.
+
+## V1 to V7. Failures the review reproduced
+
+The programs were C extensions on 15.19 and 18.6; [90-review.md, section 5](90-review.md#5-probes-from-this-review) has the table. V1 to V4 are the controls of F1, F2, F5 and F4. V5 (a read-only query cannot see its own function's insert), V6 (two libraries cannot define one setting) and V7 (a parallel worker can load a newer library than its leader) are facts about Postgres that the design now works with.
+
+## Results from the specs
+
+Each spec has the details. "Kept" means that the program is in `probes/`; the others are in local scratch space until the work item named moves them, and nobody has reproduced them from a clean checkout.
+
+| Area | What ran | Majors | Program |
+|---|---|---|---|
+| Four-package workspace, layers over `std.Unsafe`, borrowed text, nested SPI, aborted frames (00: A1, A3) | works; 20,000 caught errors left no stray contexts | 15 to 19, release; 18, dev | Kept: [`probes/workspace`](../../probes/workspace/) |
+| `std.Unsafe` grants, two libraries in one backend, context lifetimes, projection of the example, `caps: []`, editor service (A2, A4, A7 to A9, A12) | works | 18 where a server is involved | AR-1 |
+| Bindings for five majors, with 7,000 or so shims: layouts match C, a test extension runs (01) | works | 15 to 19 | BINDINGS-W1 |
+| Frames, `fork` after preload, errors while saving an error, nested subtransactions, cancel, stack limit (02: P1 to P11) | works | 15 to 19 for most | RUNTIME-W1 |
+| Text, arrays, `Pod` views, NULLs, both kinds of set-returning function, 300,000 parked aggregate states (03: P1 to P4, P6) | works | 15 to 19 | TYPES-W1 |
+| Annotation blanking, type resolution by the compiler, generated entry points, aggregates, versioned libraries, `pg_upgrade` with a tombstone (04: P1 to P9) | works | 15 to 19 for the ABI; 18; 16 to 17 | CODEGEN-W1 |
+| Chained hook, FDW with state, LWLock guard, worker; 12 wrong programs refused (05: P1 to P5) | works | 15 to 19 | API-1 |
+| CLI in Blood, `pkg/pg` over a socket, relocated image, a server test runner (06: R1 to R11) | works | 15 to 19 for images | TOOLING-1 |
+
+## Hazards found on the way
+
+Behavior of Blood 0.0.19 that the design has to respect:
+
+- **A closure passed to C exits the process when it traps**, with status 101. A named `@c_fn` is contained. PGOOD never passes closures to C.
+- **Deep recursion is a segmentation fault**, not a trap. Recursive code calls `check_stack()`.
+- **A null address turned into a typed pointer traps.** Addresses cross as `u64`.
+- **Blood drops a local after its last use**, not at the end of its scope, so an address can outlive its owner within one function.
+- **A trap inside a `std.hot` box leaves the box taken** until an empty value is put back.
+- **Trait methods cannot use services, services cannot have generic operations**, and `split` over a `view str` made in the same body is refused.
+- **x86-64 builds use AVX2 by default**, and kill the backend on an older CPU.

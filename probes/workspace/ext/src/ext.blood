@@ -1,0 +1,25 @@
+namespace ext
+pub fn greet(name: pg.Text) -> pg.Text needs { pg.Backend } fails { pg.Error } {
+    let who = std.text.from_utf8_slice(pg.Mem.text_bytes(name)?) ?? "?"
+    pg.Mem.text_new("hello, $who")?
+}
+pub fn child_sum(name: pg.Text) -> u64 needs { pg.Backend } fails { pg.Error } {
+    pg.with_child() { c =>
+        let a = pg.Mem.alloc_bytes(c, pg.Mem.text_bytes(name)?)?
+        a.len() + a[0].to_u64() * 1000
+    }?
+}
+pub fn guarded(sql: pg.Text) -> u64 needs { pg.Backend } fails { pg.Error } {
+    let s = std.text.from_utf8_slice(pg.Mem.text_bytes(sql)?) ?? ""
+    (try { pg.subxact() { pg.Spi.exec(s)? }? } catch { pg.Error { .. } => 777 })
+}
+pub fn run(sql: pg.Text) -> u64 needs { pg.Backend } fails { pg.Error } {
+    let s = std.text.from_utf8_slice(pg.Mem.text_bytes(sql)?) ?? ""
+    pg.Spi.exec(s)?
+}
+pub fn trap(i: u64) -> u64 needs { pg.Backend } fails { pg.Error } { let v: Vec<u64> = [1, 2, 3]
+    pg.subxact() { v[i] }? }
+pub fn swallow(sql: pg.Text) -> u64 needs { pg.Backend } fails { pg.Error } {
+    let s = std.text.from_utf8_slice(pg.Mem.text_bytes(sql)?) ?? ""
+    (try { pg.Spi.exec(s)? } catch { pg.Error { .. } => 5 })
+}

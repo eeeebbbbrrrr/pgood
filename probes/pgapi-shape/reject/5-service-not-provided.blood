@@ -1,0 +1,6 @@
+// expect: service_wiring
+@export("ext_body_w") pub fn w(rel: u32) -> i32 { provide { std.Unsafe, pgsys.h_executor_executor } { provide { pgapi.chain.Live } {
+    try { let r = pgapi.access_table.table_open(pgsys.Oid { v: rel }, 1)?
+        pgapi.access_table.table_close(move r)
+        0 } catch { pgood.Error { code } => code }
+} } }

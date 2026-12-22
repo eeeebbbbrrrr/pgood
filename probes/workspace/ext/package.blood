@@ -1,0 +1,1 @@
+Package { name: "ext", src: "src", deps: [Dep { name: "pgood", allow_ffi: true }] }

@@ -1,6 +1,6 @@
 # Project outline
 
-**Status: proposal, open for discussion.** One page showing every part of PGOOD and how the parts fit. Where it differs from the draft specs (00 section 2, 06 section 4.2), this page is newer; the differences are listed at the end.
+**Status: current.** One page showing every part of PGOOD and how the parts fit. The specs agree with it. [PLAN.md](PLAN.md) says in what order they get built.
 
 Blood's unit of code is a **package** (a crate, in Rust terms). A **workspace** groups packages. PGOOD has two: `runtime/`, which ends up inside extensions, and `tool/`, which runs on the developer's machine.
 
@@ -24,7 +24,7 @@ tool/                    the `pgood` command
   headers/               read Postgres headers into a model
   analyze/               read Postgres C source: what can raise an error, what calls what
   rules/                 load, check and report on the rules
-  bindgen/               model + rules -> pgsys, pgapi and C shims
+  bindgen/               model + rules -> pgsys, pgapi and C shims; `base/` holds pgsys's few hand-written types
   source/                read the author's Blood source and its @pg annotations
   schema/                annotations -> SQL, upgrade scripts, glue code
   link/                  compile and link the extension library
@@ -78,25 +78,22 @@ We do not write a C preprocessor or parser. `clang` reads the headers and `bindg
 | Question | Decision |
 |---|---|
 | Are `pgood` and `pgapi` one package or two? | Two. Generated and hand-written code stay apart. |
-| Is generated code committed or shipped? | No. Layouts depend on build flags and platform, so one copy cannot be right for everyone. This reverses an earlier decision. |
+| Is generated code committed or shipped? | No. Layouts depend on build flags and platform, so one copy cannot be right for everyone. This reverses an earlier decision (R15). |
 | Do authors run bindgen? | Not by hand. The tool runs it when needed. Forks and extra headers work the same way, through configuration. |
+| Is `bindgen` a separate command? | No, it is part of `pgood`. |
+| Do we commit a list of each major's API? | Yes, `rules/api/pg15.txt` to `pg19.txt`, for review. No build reads it. |
+| Who owns the rules and `pgapi`? | [07-rules-and-pgapi.md](07-rules-and-pgapi.md). |
+| Is packaging done inside the target distribution? | Yes, in a container or on a machine for the target. Cross-packaging later. |
 
 ## Still open
 
 | Question | Leaning |
 |---|---|
-| Is packaging done inside the target distribution, or cross-compiled? | Inside a container or machine for the target first. Cross-compiling later. |
-| Do we commit a compact list of each major's API, for review only? | Yes. It shows what each Postgres release changed without being used in a build. |
-| Is `bindgen` a separate command or part of `pgood`? | Part of `pgood`. |
 | Names: `pgsys`, `pgapi`, `pgood`. | Open. `pg` is taken by Blood's own Postgres client. |
 
 ## Not proven yet
 
-- Build time with real Postgres signatures and structs, and whether an unchanged `pgapi` is cached between builds. A synthetic one of the same size built in about 5 seconds, and its unused parts dropped out of the library ([PROBES.md](PROBES.md), P5).
-- How the C source analysis is done. It needs a real C parser; driving `clang` is the likely route.
-
-## Changes from the draft specs
-
-- `pgapi`, `rules/`, `tool/headers`, `tool/analyze` and `tool/rules` are new (R11, R13, R14).
-- The hand-designed wrappers in spec 05 become output of the generator wherever they can.
-- `pgood.Backend`, the single bundle in 00 section 5, gives way to generated services.
+- Anything on Linux.
+- Build time with all structs, accessors and shims. `pgapi` alone, with 18.6's real signatures, checks in under 3 seconds and is cached when only the extension changes ([PROBES.md](PROBES.md), F8).
+- That rules can be drafted by agents with few enough errors (07, RULES-P3).
+- `pgapi` generated from real rules against a real server. Its shape ran with stand-ins (F7). The source analysis ran over all of 18.6's backend with clang (F9).

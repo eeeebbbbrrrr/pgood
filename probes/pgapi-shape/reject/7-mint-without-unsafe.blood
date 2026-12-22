@@ -1,0 +1,2 @@
+// expect: service_wiring
+pub fn mk(cx: pgood.Context) -> pgood.Ref<u8> from { cx } { pgood.Ref.mint(1, cx.lease()) }

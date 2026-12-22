@@ -1,0 +1,7 @@
+// expect: live_view
+pub fn w(cx: pgood.Context, rel: pgsys.Oid) -> pgood.Ref<pgsys.RelationData> from { cx } needs { pgapi.access_table } fails { pgood.Error } {
+    let r = pgapi.access_table.table_open(rel, 1)?
+    let d = r.get()
+    pgapi.access_table.table_close(move r)
+    d
+}

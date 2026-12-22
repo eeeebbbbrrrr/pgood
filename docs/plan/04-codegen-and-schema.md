@@ -1,6 +1,6 @@
 # 04. Code generation and SQL schema
 
-How an author marks SQL-visible items, what the tool generates from the marks, and how that becomes a control file, an install script and upgrade scripts. Serves R2 and R8, with R9 and R10 as constraints. Builds on [00-architecture.md](00-architecture.md); section 15 lists where that document needs to change.
+How an author marks SQL-visible items, what the tool generates from the marks, and how that becomes a control file, an install script and upgrade scripts. Serves R2, R8 and R12, with R9 and R10 as constraints. Builds on [00-architecture.md](00-architecture.md).
 
 **Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. Paths are relative to those repositories. **RAN**: compiled and executed, macOS arm64 only. **VERIFIED**: read at the cited symbol. **ASSUMED**: has a probe in section 16. `C1` and up are short for `CODEGEN-P1` and up.
 
@@ -18,7 +18,7 @@ No generator exists yet. Where this document says generated code ran, the code w
 | G6 | Every glue body has one C signature. The C wrapper contains no type information. | 5 |
 | G7 | A symbol that any supported SQL may name always exists in the library. If there is no code for it, it is a **tombstone** that raises an error. | 6 |
 | G8 | A type is two graph nodes, shell and definition. The graph is then acyclic, and a cycle is an author error. | 8 |
-| G9 | Each release commits a schema snapshot. Upgrade scripts are drafted from snapshot differences and proved by comparing catalogs. | 11 |
+| G9 | Each release commits a schema snapshot. Upgrade scripts are proved by comparing catalogs. That check is built first; drafting scripts from snapshot differences comes later. | 11 |
 | G10 | Test functions never appear in the install script. | 12 |
 
 ## 1. Can a Blood derive do what `#[pg_extern]` does?
@@ -89,6 +89,11 @@ string     = Blood string, raw string or """ block, WITHOUT interpolation: "$" i
 | `@pg.sql`, `@pg.sql_file` | nothing | custom SQL as a graph node |
 | `@pg.only` | anything | version gate (00, section 6.3) |
 | `@pg.test` | `pub fn` | in-server test (06) |
+| `@pg.series` | a state struct with `next` | set-returning function, one value per call (03, section 10.4) |
+| `@pg.opclass` | nothing | operator class for GiST, GIN, SP-GiST or BRIN over `@pg.fn` functions (03, section 9.4) |
+| `@pg.label`, `@pg.other` | an enum variant | its SQL label; the variant that receives labels the code does not know |
+| `@pg.state`, `@pg.session` | struct, or a function making one | no SQL; state that outlives a call (02, section 6.4) |
+| `@pg.callbacks` | a state struct | a Postgres callback table: FDW, index or table access method, custom scan, output plugin (07, section 5.5) |
 | `@pg.init`, `@pg.settings`, `@pg.guc`, `@pg.hook`, `@pg.worker` | see 05 | no SQL; the tool generates the C entry |
 
 An annotated item must be `pub`: glue lives in another package, and Blood hides `priv` items from it even inside the same namespace (C3, RAN). The tool reports this itself, before Blood does.
@@ -99,7 +104,7 @@ An annotated item must be `pub`: glue lives in another package, and Blood hides 
 |---|---|---|
 | `name: "..."` | the Blood function's name | Over 63 bytes is an error; Postgres would truncate silently. |
 | `schema: "..."` | from `@pg.schema`, else the extension's schema | |
-| `immutable`, `stable`, `volatile` | `volatile` | `immutable` with `needs { pgood.Spi }` or `Backend` that reaches it warns. |
+| `immutable`, `stable`, `volatile` | `volatile` | `immutable` with `needs { pgood.Spi }` warns. The choice also sets SPI's mode (02, section 5.4). |
 | `strict` | inferred | See below. |
 | `parallel_safe`, `parallel_restricted`, `parallel_unsafe` | `parallel_unsafe` | Written out in SQL. |
 | `leakproof`, `window`, `cost: N`, `rows: N` | off | `rows` only with a set result. |
@@ -111,6 +116,7 @@ An annotated item must be `pub`: glue lives in another package, and Blood hides 
 | `requires: [path]` | none | Extra ordering edges. |
 | `symbol: "..."` | derived (section 5.3) | For a changed signature (section 11.3). |
 | `sql: "..."`, `sql: false` | generated | Replaces or omits the statement. The C entry still exists. |
+| `trust_domain` | off | Skips the check of a returned domain value (03, section 7.8). |
 | `raw` | off | The author's function takes the call frame itself. Needs `pgsys.Raw`. |
 
 **NULL.** If a function has SQL arguments and none is `Option<T>`, it is `STRICT`. Writing `strict` asserts this, and it is an error on a function with an `Option` argument. If some arguments are `Option<T>` and others are not, the function is not `STRICT`, and a NULL for a plain argument raises `22004` before Blood runs. pgrx infers `STRICT` the same way.
@@ -125,7 +131,7 @@ That compiles (C2, RAN). The cost is that Blood's own hover text loses the doc i
 
 ## 3. The item model
 
-The collector reads the author's source once. It is a lexer, a bracket matcher and a parser for item headers, not for bodies: it needs parameter lists, result types, `fails`, field and variant lists, and nothing inside `{ }`. It shares the lexer with the projector (06). Blood's compiler parser is not a library, and `pkg/syntax` is only a highlighter (`syntax.lex_line`), so we write this one.
+The collector reads the author's source once. It reads item headers, not bodies: parameter lists, result types, `fails`, field and variant lists. It is part of `tool/source` (06, section 4.4), which links Blood's own lexer and parser as a library. That ran (TOOLING-R5), so an earlier plan to write a parser here is dropped. It stays the fallback if a Blood release closes that door.
 
 ```blood
 pub struct Span  { pub file: u32, pub line: u32, pub col: u32, pub len: u32 }
@@ -157,7 +163,7 @@ The model covers **all majors at once**. A view for major `V` keeps the items wh
 /// Who creates the SQL type.
 @derive(std.Json, Eq) pub enum Origin { Builtin, Extension { name: str }, Owned { ident: str } }
 /// How a value crosses the glue boundary. The set belongs to spec 03.
-@derive(std.Json, Copy, Eq) pub enum Pass { Bits, Pod, Handle }
+@derive(std.Json, Copy, Eq) pub enum Pass { Bits, Pod, Fixed, Str, Bytes, Slice, Handle, Decode, Label, Row }
 @derive(std.Json, Copy, Eq) pub enum Dir { Both, ArgOnly, ReturnOnly }
 
 @derive(std.Json) pub struct SqlShape {
@@ -186,7 +192,7 @@ impl<T: SqlType> SqlType for Vec<T> {
 }
 ```
 
-This compiles and runs (C4). Identity (`Origin.Owned.ident`) and spelling (`sql`) are separate, which is the lesson of pgrx 0.18's `TYPE_IDENT`. Wrappers keep the inner identity and change only the shape.
+This compiled and ran with three `Pass` values (C4). Identity (`Origin.Owned.ident`) and spelling (`sql`) are separate, which is the lesson of pgrx 0.18's `TYPE_IDENT`. Wrappers keep the inner identity and change only the shape.
 
 - `pgood` implements `SqlType` for built-in types (03 owns the list).
 - For author types the tool generates the impl. An author may write it by hand to map a type to one that exists already:
@@ -295,7 +301,7 @@ typedef int32 (*PgoodBody) (FunctionCallInfo fcinfo, const NullableDatum *args,
                             uint64 *out, int32 *isnull);
 ```
 
-Return 0 for success, 1 for a failure recorded in the frame (02). All conversion happens in Blood glue, so C code generation needs no type information, and the only per-function C is a macro call.
+Return 0 for success, 1 for a failure. Glue records *which* error in the frame through `pgood.hand_over` (02, section 3.2), so no parameter carries it. All conversion happens in Blood glue, so C code generation needs no type information, and the only per-function C is a macro call.
 
 **Alternative: a typed C signature per function**, with `PG_GETARG_*` in C. Rejected. It needs the resolved types in C, duplicates 03's conversions there, and saves only one struct read per argument.
 
@@ -309,15 +315,14 @@ So glue calls plain generic functions that may declare `needs`, and the resolved
 |---|---|---|---|
 | `Bits` | `pgood.arg_bits<T>(a, i)` | `pgood.ret_bits(v, mut out)` | `T: pgood.Bits`, a pure trait |
 | `Pod` | `pgood.arg_pod<T>(a, i)` | `pgood.ret_pod(v, mut out)` | `T: Copy`; uses `Ptr.read`, which requires it |
-| `Handle` | per type, from 03 | per type, from 03 | anchored to `cx` |
 
-03 owns the set and the helpers. The table lives in `pgood` as data the tool reads, so adding a `pass` does not change the generator.
+03, section 3.2 owns the full set and the helpers; these two show the form. The table lives in `pgood` as data the tool reads, so adding a `pass` does not change the generator.
 
 ```blood
 // @generated by pgood 0.1.0 from src/geo.blood; do not edit
 namespace geo
 // src/geo.blood:14 geo.distance
-@export("geo_body_distance") pub fn pgood_x_distance(fc: u64, a: std.ffi.Ptr<pgsys.NullableDatum>, mut out: u64, mut isnull: i32) -> i32 {
+@export("geo_body_distance") pub fn pgood_x_distance(fc: u64, a: u64, mut out: u64, mut isnull: i32) -> i32 {
     provide { std.Unsafe, pgsys.Shim } {
         let r = distance(pgood.arg_pod<Point>(a, 0), pgood.arg_pod<Point>(a, 1))
         out = pgood.Bits.to_bits(r)
@@ -325,16 +330,17 @@ namespace geo
     } }
 ```
 
-This form ran on all five majors (C8). Rules:
+This form ran on all five majors (C8), there with a typed pointer for `a`. It is `u64` here because every address that crosses is (01, section 4). Rules:
 
 - `@export` works in a section that opens the author's namespace. The *package* is still glue, so architecture rule 2.1.2 holds.
 - Generated names start with `pgood_`. The tool rejects author items with that prefix.
 - Optional arguments: `if pgood.is_null(a, i) { .None } else { .Some(...) }`.
-- `provide` lists only what the function's `needs` row requires. A pure function gets no `Backend`.
+- `provide` lists every service that is legal at this kind of entry, from the table that 07 section 5.7 generates, so adding a call to the author's function never changes glue. Blood compiles only what is reached. A function with no `needs` gets only what its conversions use.
+- `Ffi.symbols` in the glue package lists every exported body. Blood refuses an `@export` name that is missing there (01, RAN).
 - Each type in `fails` gets a `catch` arm calling `pgood.ToError` (02).
 - A comment gives the author's file and line, for backtraces and review.
 
-The tool compares `blood build --emit-header` output with the expected prototype for every body. The header listed the ones in C8 as `extern int32_t geo_body_distance(uint64_t fc, const pgsys_NullableDatum *a, uint64_t *out, int32_t *isnull)`.
+The tool compares `blood build --emit-header` output with the expected prototype for every body. The header listed the ones in C8 as `extern int32_t geo_body_distance(uint64_t fc, const pgsys_NullableDatum *a, uint64_t *out, int32_t *isnull)`; with `u64` the second parameter becomes `uint64_t a`.
 
 ### 5.3 C
 
@@ -405,6 +411,8 @@ The author implements `pgood.InOut` (03). `binary` adds `RECEIVE` and `SEND`. Th
 
 I/O functions are `IMMUTABLE STRICT PARALLEL SAFE`. The author can override this, for example for input that depends on a setting.
 
+**Changing a stored type's shape is the author's responsibility.** PGOOD warns when a release changes the layout of a type (11.2) and does nothing more.
+
 A `Pod` struct with padding is an error, because Postgres compares and hashes raw bytes in places and padding is not stable. `@repr(C, nopad)` satisfies it.
 
 ### 7.2 Operators and casts
@@ -453,9 +461,10 @@ pub fn centroid_finish(s: view Centroid) -> Option<Point> { ... }
 
 - Aggregate arguments are `step`'s parameters after the state. The result is `finish`'s result, or the state type if there is no `finish`.
 - By default the SQL state is `internal`: one block in the aggregate's memory context, zeroed on first use. Zero must be a valid start; otherwise give `init: path`. Step and final glue refuse calls from outside an aggregate through `AggCheckCallContext`.
-- The state must be `Copy`, since a memory context runs no Blood destructor. State that owns Blood memory needs 02's long-lived context support, and `@pg.aggregate` rejects it until then.
+- A `Copy` `@repr(C)` state is one flat block. Any other struct is parked: `Held<T>` keeps it in the aggregate's context and drops it with the group (02, section 6.4; 03, section 11).
 - `state: "sql"` uses the struct's own SQL type. It then needs `@pg.type`.
-- `combine` with an `internal` state requires `bind.Pack` on the struct. The tool generates `SERIALFUNC` and `DESERIALFUNC` from it.
+- `combine` with an `internal` state requires `bind.Pack` on the struct. The tool generates `SERIALFUNC` and `DESERIALFUNC` from it. The bytes start with the library's build id, because a parallel worker can load a newer file than its leader (V7); a mismatch is an error.
+- `space: N` sets `SSPACE` for a state whose real size is on Blood's heap.
 - Moving aggregates: `inverse:` and `moving_finish:`. Ordered-set and hypothetical: `direct: N`, `hypothetical`. Also `sort_operator:`, `final_modify:`, `final_extra`. `SSPACE` is the slot size.
 
 Glue for step reads the block, calls the function and writes it back. That form ran for step, finish, NULL input and an empty group (C8). `combine` and serialization were not run (C11).
@@ -568,7 +577,9 @@ The script begins with:
 
 The catch: `ALTER EXTENSION UPDATE` does not touch functions the script does not mention, and they keep pointing at the old library. The tool therefore appends `CREATE OR REPLACE FUNCTION` for **every** C function to each upgrade script in this mode. That ran on 18.6 with a view depending on one of the functions: the view survived, and only `geo-1.1` remained in `pg_proc.probin` (C7). Tombstones are still needed for chains.
 
-Default: one unversioned library. Versioned ones suit servers that hold many databases at different extension versions.
+**What it cannot be combined with.** Two versions in one backend each run `_PG_init`. The second fails when it defines a setting the first already has (V6, RAN), would install every hook twice and would ask for the same shared memory with another layout. `pgood check` therefore refuses `versioned_library = true` in an extension that has settings, hooks, declared shared memory, workers, a WAL resource manager or `shared_preload_libraries` in its documentation keys. Splitting those into a small unversioned library is possible by hand and is not planned.
+
+Default: one unversioned library. Versioned ones suit servers that hold many databases at different extension versions, for extensions that are only functions and types.
 
 The library file suffix differs on macOS: 15 looks for `.so`, 16 and later for `.dylib` (C8, RAN). 06 must name the file by asking the installation.
 
@@ -617,6 +628,8 @@ It stores the rendered SQL, so a later tool version can rebuild `geo--1.0.sql` e
 
 ### 11.2 Differences
 
+**Order of work.** `verify` (11.5) and the errors in this table come first: they catch what corrupts data. Until drafting exists, the author writes the upgrade script by hand from the printed difference, and `verify` proves it.
+
 `pgood schema diff [--from 1.0]` compares the last snapshot with the source. `--write` drafts `sql/geo--1.0--1.1.sql`.
 
 | Change | Drafted SQL | Needs review |
@@ -638,7 +651,7 @@ It stores the rendered SQL, so a later tool version can rebuild `geo--1.0.sql` e
 
 Lines that need review carry `-- pgood:review <reason>`. `pgood package` refuses a script that still contains `pgood:review` or `pgood:todo`. Removing the marker is the approval. A diff cannot detect a rename; `renamed_from: "old"` on the item turns a drop and create into `ALTER ... RENAME`.
 
-Changing a base type's *layout* without its size cannot be seen in SQL, so the snapshot also stores the struct's field names, types and offsets, and a change is an error.
+Changing a base type's *layout* without its size cannot be seen in SQL, so the snapshot also stores the struct's field names, types and offsets, and a change is a warning. Values already stored are the author's responsibility.
 
 ### 11.3 A symbol keeps its meaning
 
@@ -746,14 +759,14 @@ The previous release also had `geo_old_area`.
 
 ```blood
 // src/geo.blood:20 geo.label
-@export("geo_body_label") pub fn pgood_x_label(fc: u64, a: std.ffi.Ptr<pgsys.NullableDatum>, mut out: u64, mut isnull: i32) -> i32 {
+@export("geo_body_label") pub fn pgood_x_label(fc: u64, a: u64, mut out: u64, mut isnull: i32) -> i32 {
     provide { std.Unsafe, pgsys.Shim } {
         let p0: Option<Point> = if pgood.is_null(a, 0) { .None } else { .Some(pgood.arg_pod<Point>(a, 0)) }
         pgood.ret_text(label(p0, pgood.arg_bits<i32>(a, 1)), mut out)
     } }
 
 // src/geo.blood:23 geo.Centroid, step
-@export("geo_body_centroid_step") pub fn pgood_x_centroid_step(fc: u64, a: std.ffi.Ptr<pgsys.NullableDatum>, mut out: u64, mut isnull: i32) -> i32 {
+@export("geo_body_centroid_step") pub fn pgood_x_centroid_step(fc: u64, a: u64, mut out: u64, mut isnull: i32) -> i32 {
     provide { std.Unsafe, pgsys.Shim } {
         let cell = pgsys.Shim.agg_state(fc, std.mem.size_of<Centroid>())
         if cell == 0 { return 1 }
@@ -849,10 +862,13 @@ A function declared with one argument over the two-argument `geo_distance` gave 
 | 01 | `pgsys.NullableDatum`; `pgsys.MAJOR`; the reflection of `FunctionCallInfo` for `raw` |
 | 02 | `pgood_call` with the checks in 5.3; how glue records a `fails` value; `ToError`; the aggregate context cell |
 | 03 | `SqlType` impls and the `Pass` set with an argument and a result helper for each; `InOut`, binary I/O; `StableHash`; enum OIDs |
-| 05 | Which parameter types the server supplies; what `_PG_init`, hooks and workers need generated |
+| 05 | Which parameter types the server supplies; what `_PG_init` and workers need generated |
+| 07 | Services legal at each entry; the C wrappers and companion signatures for hooks and callback tables |
 | 06 | The shared lexer and projector; `pgood.toml` keys in section 9; scratch servers for `verify`; the library suffix |
 
-### 15.2 Conflicts with the architecture
+### 15.2 Conflicts with the architecture, settled
+
+00 now says what the last column proposes.
 
 | # | 00 says | Evidence | Proposed change |
 |---|---|---|---|
@@ -909,21 +925,21 @@ Open:
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
 | CODEGEN-W1 | Move P1 to P9 into `probes/` | AR-1 | one command reproduces them |
-| CODEGEN-W2 | Annotation parser and error codes | AR-5 lexer | rejection suite for section 2 passes |
+| CODEGEN-W2 | Annotation parser and error codes | TOOLING-5 | rejection suite for section 2 passes |
 | CODEGEN-W3 | Collector and item model | W2 | agrees with `blood map --sig` on every example |
-| CODEGEN-W4 | `SqlType` in `pgood`, sidecar, slot program, error mapping | W3, 03 | missing impl is reported at the author's column |
-| CODEGEN-W5 | Glue, wrappers, magic, export list | W4, AR-4, 02, 03 | the example in 14 is generated and passes on 15 to 19 |
+| CODEGEN-W4 | `SqlType` in `pgood`, sidecar, slot program, error mapping. Owns the trait; impls come with each type in 03 | W3 | missing impl is reported at the author's column |
+| CODEGEN-W5 | Glue, wrappers, magic, export list, `<ext>_drop_state` | W4, RUNTIME-W4, RUNTIME-W5, TYPES-W3, TOOLING-7 | the example in 14 is generated and passes on 15 to 19 |
 | CODEGEN-W6 | Graph, order, renderer for functions, types, custom SQL, schemas | W4 | graph properties hold; golden SQL installs |
-| CODEGEN-W7 | Operators, casts, ordering, hashing | W5, W6, 03 `StableHash` | `amvalidate` clean |
-| CODEGEN-W8 | Aggregates, all options | W5, W6, P11 | parallel and moving results equal serial ones |
-| CODEGEN-W9 | Enums, composites, domains, triggers | W6, 03, 05 | round trips on every major |
-| CODEGEN-W10 | Control file, versioned libraries | W6, 06 | P7 with generated files |
+| CODEGEN-W7 | Operators, casts, ordering, hashing | W5, W6, TYPES-W13 | `amvalidate` clean |
+| CODEGEN-W8 | The `@pg.aggregate` annotation and SQL, all options. TYPES-W15 owns state and glue helpers | W6, TYPES-W15 | P11 closed; parallel and moving results equal serial ones |
+| CODEGEN-W9 | Enums, composites, domains, triggers | W6, TYPES-W7, TYPES-W12, API-7 | round trips on every major |
+| CODEGEN-W10 | Control file, versioned libraries | W6, TOOLING-6 | P7 with generated files; each refused combination has a test |
 | CODEGEN-W11 | Tombstones and surface comparison | W5, W12 | P9 with generated files, each adjacent pair of majors |
 | CODEGEN-W12 | Snapshots and `pgood release` | W6 | an old install script is rebuilt byte for byte |
-| CODEGEN-W13 | Diff and drafted scripts, fragments | W12 | diff properties hold |
-| CODEGEN-W14 | `verify` | W12, 06 | all negative controls detected |
+| CODEGEN-W13 | Diff and drafted scripts, fragments | W14 | diff properties hold |
+| CODEGEN-W14 | `verify`, and the refusals in 11.2 | W12, TOOLING-4, TYPES-W13 | all negative controls detected |
 | CODEGEN-W15 | `schema`, `expand`, item slices, `--dot` | W6 | a slice replays into a live database |
-| CODEGEN-W16 | Separate test SQL | W6, 06 | install script is identical in test and release builds |
+| CODEGEN-W16 | Separate test SQL | W6, TOOLING-11 | install script is identical in test and release builds |
 | CODEGEN-W17 | Close P10, P12 to P15 | W5 | results recorded, or fallbacks adopted |
 
 ## 19. Risks

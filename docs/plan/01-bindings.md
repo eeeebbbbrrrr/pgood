@@ -1,6 +1,6 @@
 # 01. Bindings generator and the `pgsys` layer
 
-This spec covers R1, R4, R8 (the `pgsys` part), R9 (the generator), R11 (raw hook and callback types) and R13. It follows [00-architecture.md](00-architecture.md). [Section 15](#15-conflicts-with-the-architecture-and-other-specs) lists where it differs.
+This spec covers R1, R4, R8 (the `pgsys` part), R9 (the generator), R11 (raw hook and callback types), R13 and R15. It follows [00-architecture.md](00-architecture.md). The same run of the generator also writes `pgapi`; [07-rules-and-pgapi.md](07-rules-and-pgapi.md) owns its shape and the rules that drive it.
 
 **Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1, all built with assertions, ICU on in 16 to 19. macOS arm64, Apple clang 17. **Nothing here has run on Linux.**
 
@@ -15,14 +15,14 @@ To measure the design at full scale, a throwaway script (not Blood, not to be ke
 | # | Decision | Section |
 |---|---|---|
 | B1 | Extract declarations with `clang -Xclang -ast-dump=json`. Get every number (size, offset, mask, constant) from small C programs compiled by the same clang. | 2, 3 |
-| B2 | The generator runs on the user's machine, once per Postgres install. Its output is cached, not committed. A compact API index per major is committed for review. | 9 |
+| B2 | The generator runs on the user's machine, once per Postgres install (R15). Its output is cached, never committed or shipped. A compact API index per major is committed for review. | 9 |
 | B3 | Only scalars and `u64` addresses cross between Blood and C. Typed pointers exist on the Blood side only. | 4 |
 | B4 | Bind everything. Blood compiles only what an extension reaches, so completeness costs an extension about a second. | 8 |
 | B5 | One `extern service` per header, gathered in a bundle. | 5.1 |
 | B6 | C enums become plain integers. `Oid`, `Datum`, `TransactionId` and a few others become distinct types. | 6.3 |
 | B7 | Whole-struct reads for convenience; generated field pointers for writes and dev builds. Field offsets come from C. | 6.2 |
 | B8 | Function-like macros become C shims. We do not translate macros into Blood. | 7.3 |
-| B9 | Every shim is guarded unless a reviewed policy file says otherwise. A call-graph tool proposes candidates and rejects bad entries. | 7.2 |
+| B9 | Every shim is guarded unless a reviewed rule says otherwise. An analysis tool proposes candidates and rejects bad entries. | 7.2 |
 | B10 | Headers are discovered, not listed. | 3.2 |
 
 ## 1. What is in the headers
@@ -74,7 +74,7 @@ What this says:
 
 ### 1.2 Layout depends on more than the major
 
-The same 18.6 headers with `USE_ASSERT_CHECKING` turned off give different layouts for `JumbleState` (48 bytes, not 56) and `MemoryContextMethods` (72, not 80) (RAN). ICU support changes a union inside `pg_locale_struct`. Development servers are usually assert builds and packaged ones are not. **One set of bindings per major cannot be right for both.** That is the main reason for B2.
+The same 18.6 headers with `USE_ASSERT_CHECKING` turned off give different layouts for `JumbleState` (48 bytes, not 56) and `MemoryContextMethods` (72, not 80) (RAN). ICU support changes a union inside `pg_locale_struct`. Architecture matters too: `slock_t` is `unsigned char` on x86-64 and `int` on arm64 (VERIFIED, `storage/s_lock.h`), and structs embed it. Development servers are usually assert builds and packaged ones are not. **One set of bindings per major cannot be right for both.** That is the main reason for B2.
 
 ## 2. Choosing an extractor
 
@@ -96,21 +96,26 @@ The same 18.6 headers with `USE_ASSERT_CHECKING` turned off give different layou
 
 ### 3.1 Package
 
+Three packages in the tool workspace ([PACKAGES.md](PACKAGES.md)):
+
 ```text
-tool/bindgen/                 a Blood package in the tool workspace
+tool/headers/                 Postgres headers to a model
   src/install.blood           pg_config, flags, SDK, fingerprint
-  src/headers.blood           discovery and per-header trial compiles
+  src/discover.blood          discovery and per-header trial compiles
   src/clang.blood             running clang, reading diagnostics by line
   src/ast.blood               JSON to declarations
   src/ctype.blood             C type text to a type tree
   src/macros.blood            definitions, classification
   src/facts.blood             emit, run and read the fact programs
   src/model.blood             the joined model; everything after this reads only the model
-  src/policy.blood            reads policy/*.toml
-  src/emit_blood.blood  src/emit_c.blood  src/emit_index.blood
+tool/rules/                   load and check rules/ (07)
+tool/bindgen/                 model + rules to pgsys, pgapi and C shims
+  src/emit_sys.blood  src/emit_api.blood (07)  src/emit_c.blood  src/emit_index.blood
   src/verify.blood            witnesses and tests
-  policy/shims.toml  policy/macros.toml  policy/headers.toml
+  base/                       hand-written parts of pgsys: pgood.Error, Shim, base types
 ```
+
+Below, "the policy" means the parts of `rules/` that this spec uses: wrapper classes, macro signatures and header exceptions. 07 section 2 defines the files.
 
 Its needs are met by std and pkg: `std.sys.Process`, `std.sys.Fs`, `std.json.Pull`, `std.crypto` hashes and `pkg/toml` (VERIFIED present; process, file and JSON use RAN).
 
@@ -133,8 +138,8 @@ pub fn bindgen.generate(i: Install, o: Options) -> Report
 | 5 | **Classify macros.** Section 3.5. | kinds |
 | 6 | **Facts.** Emit C that prints sizes, alignments, offsets, bitfield masks and constants; compile; run. | numbers |
 | 7 | **Exports.** Read the symbols `postgres` really exports. | set |
-| 8 | **Join** and apply policy. | `Model` |
-| 9 | **Emit** Blood, C and the index. | files |
+| 8 | **Join** and apply the rules. | `Model` |
+| 9 | **Emit** `pgsys`, `pgapi`, C and the index. | files |
 | 10 | **Verify.** Section 10. | pass or fail |
 
 Pass 7 matters. About 100 declared functions per major are not in the server: compiler builtins, frontend functions, `_PG_init`. A shim for one would fail the final link. pgrx keeps a blocklist for some of these; a symbol check needs no upkeep.
@@ -146,7 +151,7 @@ pgrx keeps a list of about 500 `#include` lines per major. R13 asks for somethin
 1. Walk `includedir-server` (831 headers in 15, 910 in 19).
 2. Skip by pattern: `fe_utils/`, `port/`, `jit/`, `extension/`, `snowball/`, Unicode data tables, Windows headers, `parser/gram.h`. 702 to 770 remain.
 3. Compile each alone after `postgres.h`. 6 to 12 fail, all lists meant for inclusion inside a macro (`parser/kwlist.h`, `tcop/cmdtaglist.h`) or frontend headers. Drop them and record why.
-4. Compile the rest together. The few conflicts came from the regex library's private headers, `catalog/syscache_ids.h` (no include guard, already included by `utils/syscache.h`) and, in 19, one frontend header. `policy/headers.toml` names these.
+4. Compile the rest together. The few conflicts came from the regex library's private headers, `catalog/syscache_ids.h` (no include guard, already included by `utils/syscache.h`) and, in 19, one frontend header. `rules/headers.toml` names these.
 
 This finds every header on pgrx's lists except `jit/jit.h`, `pg_config.h` and two catalog headers my trial pattern wrongly skipped (`pg_foreign_table.h`, `pg_partitioned_table.h`); the real pattern must be narrower. It adds about 200 more.
 
@@ -241,7 +246,7 @@ pub bundle Raw = { std.Unsafe, Shim, Headers, Globals }
 `Shim` stays what the other specs use: the short, hand-written service for `frame.c`, `agg_state` and similar.
 
 - A wrapper names only its own header. An author can write `needs { std.Unsafe, pgsys.h_utils_lsyscache }` for a function that only does lookups, and `needs { pgsys.Raw }` when it does not matter. Both forms ran in one extension on 15, 18 and 19.
-- A function's service is its header in the **newest** major that has it. 96 functions moved between headers across the five majors (PROBES.md P5), and an author's `needs` row should not break because of that.
+- A function's service is its header in the **newest supported** major that has it, for `pgsys` and `pgapi` alike. The committed index supplies it, so a build for 15 knows where 19 put the function. 96 functions moved between headers across the five majors (PROBES.md P5), and an author's `needs` row should not break because of that.
 
 ### 5.2 Functions
 
@@ -441,22 +446,9 @@ pgsys_table_open(Oid a0, int32 a1, uint64 *r)
 
 ### 7.2 Which functions need no guard
 
-`tool/bindgen/policy/shims.toml` lists exceptions to "guarded". It is a list of names and reasons, not code:
+Each function's rule may set `wrapper = "nothrow"` or `"cleanup"`; without one it is guarded (07 section 3.2). A rule is data with a reason and evidence, not code.
 
-```toml
-[nothrow.GetCurrentTransactionNestLevel]
-majors = "15.."
-why = "returns CurrentTransactionState->nestingLevel"
-
-[cleanup.MemoryContextDelete]
-majors = "15.."
-why = "runs reset callbacks, which may throw; must work after an error"
-
-[omit.errstart]
-why = "raise errors through pgood"
-```
-
-**A tool checks the list.** On each major it disassembles the server, builds the call graph and asks whether a function can reach `errstart`, `errfinish`, `pg_re_throw`, `siglongjmp` or an indirect call. RAN:
+**A tool checks them.** The prototype disassembled each server, built the call graph and asked whether a function can reach `errstart`, `errfinish`, `pg_re_throw`, `siglongjmp` or an indirect call. RAN:
 
 | | 15.19 | 18.6 | 19rc1 |
 |---|---|---|---|
@@ -470,6 +462,7 @@ why = "raise errors through pgood"
 - Intuition is unreliable. `bms_is_member`, `BufferGetBlockNumber`, `pg_mblen` and `RelationClose` look harmless, and the audit could prove none of them safe: each reaches a throw or an indirect call.
 - The proof covers one build. An assert build is not a release build, and inline functions need the same check on the compiled shims. So the tool **vetoes and suggests**; a person adds the entry, with a reason. An entry the tool cannot prove needs a stated argument and a second reviewer.
 - 02's assertion-build handler catches what both miss.
+- `tool/analyze` will work from source instead (07 section 4). Clang over the whole 18.6 backend gave the same kind of graph in 16 s (F9), and source also shows null returns, allocation and assertions, which a disassembly does not.
 
 `palloc` and `MemoryContextSwitchTo` show both ends. `palloc` stays guarded, since it can fail. `MemoryContextSwitchTo` is an inline assignment and goes on the list.
 
@@ -494,7 +487,7 @@ pgsys_PageGetItemId(uint64 a0, uint16 a1, uint64 *r)
 The one missing fact is parameter types. Sources, in order:
 
 1. **Borrow them from a newer major.** 258 of 15's function-like macros are functions in a later one, including the whole `VARATT` family and `TupleDescAttr`; 102 of 16's, 101 of 17's, 41 of 18's (RAN). The signature comes from the committed index, and this gives the author one name across majors.
-2. **`policy/macros.toml`**, for the rest worth having: `ItemIdGetOffset = "unsigned (ItemId itemId)"`. If clang rejects the shim, the entry is wrong. CI requires each entry to compile on every major where the macro exists.
+2. **`rules/macros.toml`**, for the rest worth having: `ItemIdGetOffset = "unsigned (ItemId itemId)"`. If clang rejects the shim, the entry is wrong. CI requires each entry to compile on every major where the macro exists.
 3. **The author's own**, in `pgood.toml` under `[bindings] macros`, in the same form.
 
 Thirteen common macros and macro-like calls, including `VARSIZE_ANY`, `GETSTRUCT`, `heap_getattr` and `PG_GETARG_TEXT_PP`, compiled this way from one source on all five majors (RAN). `__auto_type v = (0, MACRO(..))` finds the result type; the comma is needed because a bitfield cannot initialize `__auto_type` directly.
@@ -521,7 +514,7 @@ The question was whether complete bindings are affordable or must be pruned. For
 | Release after dev | 0.2 s | 185 MB | |
 | `blood check` of the **whole workspace**, cold | 6.4 s | 1.4 GB | about 300 MB in the first prototype |
 
-**Blood checks only what is reached.** So bind everything, and never check the whole workspace on a user's machine. `pgood check` must name the author's package and glue. Checking all of `pgsys` belongs in PGOOD's CI.
+**Blood checks only what is reached.** So bind everything, and never check the whole workspace on a user's machine. `pgood check` must name the author's package and glue. Checking all of `pgsys` belongs in PGOOD's CI. The same holds with `pgapi` on top: 484 services and 7,365 operations over the real 18.6 signatures check in 2.3 to 2.8 s, and an extension that uses one of them builds in 1.4 s cold and 0.25 s after an edit (F8, RAN).
 
 One caution: a single generated `test` with 1,522 checks crashed the compiler with a stack overflow. Generated functions are limited to 40 statements.
 
@@ -531,6 +524,7 @@ One caution: a single generated `test` with 1,522 checks crashed the compiler wi
 |---|---|---|---|
 | Commit generated bindings per major and ship them | Reviewable; no generator on the user's machine; same everywhere | **Wrong layouts** for some builds (1.2). About 6.5 MB per major per platform in the repository. Tied to the minor release and options we happened to use. | Rejected |
 | Ship them and refuse on a mismatch | Safe | Refuses assert builds, which are the normal development server | Rejected |
+| Commit names and signatures per major, ship layout facts for common builds, regenerate only the facts on a mismatch | Most of the output is reviewable; clang alone is needed on a mismatch | R15 rules out shipping. Two paths to the same output, and the rarely used one breaks first. Signatures vary by build too (`AssertTransactionIdInAllowableRange` exists only with assertions). | Rejected |
 | **Generate per install, commit an index** | Always matches the server; author headers and macros work the same way; no layout drift | The generator must work on users' machines | **Chosen** |
 
 The generator needs only clang, which Blood needs already. Expect a few seconds, mostly compiling shims, once per install.
@@ -541,12 +535,13 @@ The generator needs only clang, which Blood needs already. Expect a few seconds,
   pgsys/src/<header path>.blood      one file per header: types, constants, functions
   pgsys/src/{services,globals,oid,nodes,call,selftest}.blood
   c/<header path>.c                  shims
+  pgapi/                             package.blood and one file per header (07)
   libpgsys_shims.a
   model.json                         for 04 and 05
   report.txt                         everything not bound, and why
 ```
 
-In the repository, `runtime/pgsys/` holds the hand-written part (`pgood.Error`, `Shim`, base types) and `runtime/pgsys/api/pg15.txt` to `pg19.txt`.
+In the repository, `tool/bindgen/base/` holds the hand-written part (`pgood.Error`, `Shim`, base types) and `rules/api/pg15.txt` to `pg19.txt` the index.
 
 ### 9.1 The index
 
@@ -567,7 +562,7 @@ Sizes and offsets are left out, because they depend on the build. The index has 
 
 ### 9.2 Fingerprint and regeneration
 
-The key is a hash of: `pg_config` output, the contents of every header clang read, the clang version, the generator version, the policy files and the author's `[bindings]` section. For a quick check, store each header's size and modification time and hash only when one changes.
+The key is a hash of: `pg_config` output, the contents of every header clang read, the clang version, the generator version, the rule files and the author's `[bindings]` section. For a quick check, store each header's size and modification time and hash only when one changes.
 
 A change regenerates everything, since extraction takes about 2 s. Then only files whose bytes differ are written and only their shims recompiled. One Blood file per header keeps a change local, and Blood's own store handles the rest.
 
@@ -602,14 +597,14 @@ The witness check is the answer to an unstable JSON schema: the parser's result 
 
 04 and 05 must not parse headers. `model.json` holds, for one install:
 
-- every function-pointer typedef and hook variable with C and Blood parameter types (31 hooks in 18.6)
-- every record with function-pointer fields, in member order, marking which are optional where the policy says so: `IndexAmRoutine`, `TableAmRoutine`, `FdwRoutine`, `TsmRoutine`, `CustomScanMethods`, `OutputPluginCallbacks` and the rest
+- every function-pointer typedef and hook variable with C and Blood parameter types (29, 30, 30, 33 and 37 hook variables in the five majors' server headers)
+- every record with function-pointer fields, in member order, marking which are optional where the rules say so: `IndexAmRoutine`, `TableAmRoutine`, `FdwRoutine`, `TsmRoutine`, `CustomScanMethods`, `OutputPluginCallbacks` and the rest
 - syscache identifiers and catalog struct columns
 - node tags with struct and base
 - shim class of every function
 - `DLSUFFIX`, which is `.so` in 15 and `.dylib` from 16 on macOS (RAN: 15 would not load a `.dylib` by base name)
 
-C does not say whether a callback is required. For 05's "missing required member" error, that fact comes from policy, taken from each routine's documentation.
+C does not say whether a callback is required. For 05's "missing required member" error, that fact comes from the rules (07 section 3.4).
 
 ## 12. Platforms
 
@@ -663,36 +658,36 @@ Open:
 | BINDINGS-W1 | Move the finished probes into `probes/bindings` | none | one command reproduces every RAN claim here |
 | BINDINGS-W2 | `install`, `headers`, `clang`, `ast`, `ctype` | none | all declarations of five majors parsed; P2, P3, P9 closed |
 | BINDINGS-W3 | `macros`, `facts` | W2 | classification counts match section 1 or the difference is explained |
-| BINDINGS-W4 | `model`, export check, `model.json` | W2, W3 | 04 and 05 accept the schema |
+| BINDINGS-W4 | `model`, export check, `model.json` | W2, W3 | holds every item section 11 lists, for five majors |
 | BINDINGS-W5 | Emit types, constants, fields, globals | W4 | layout tests pass on five majors; P4, P8 closed |
-| BINDINGS-W6 | Emit services, wrappers, shims | W4, 02's macros | live test passes on five majors; no unguarded function outside the policy |
+| BINDINGS-W6 | Emit services, wrappers, shims | W4, RUNTIME-W3 | live test passes on five majors; no unguarded function outside the policy |
 | BINDINGS-W7 | Nodes and casting | W5 | every tag with a struct casts; shared tags compare |
-| BINDINGS-W8 | Shim policy and call-graph audit | W6 | CI rejects a deliberately wrong nothrow entry |
+| BINDINGS-W8 | Nothrow audit of the compiled server and shims | W6, RULES-W3 | CI rejects a deliberately wrong nothrow rule |
 | BINDINGS-W9 | Macro shims: borrowed, policy, author-supplied | W6, W10 | the `VARATT` family has one signature on all five majors |
 | BINDINGS-W10 | API index and its diff in CI | W4 | adding a minor release yields a reviewable diff |
-| BINDINGS-W11 | Cache, fingerprint, `[bindings]` | W6, 06 | changing one header recompiles only its shims; switching between assert and release servers never mixes bindings |
+| BINDINGS-W11 | Cache, fingerprint, `[bindings]` | W6, TOOLING-6 | changing one header recompiles only its shims; switching between assert and release servers never mixes bindings |
 | BINDINGS-W12 | Function-pointer callers, `Builtins` | W6 | P5, P6 closed |
 | BINDINGS-W13 | Linux | W6 | P1, P7 closed in CI on both architectures |
 | BINDINGS-W14 | Reference page listing unbound items and reasons | W10 | generated from the index |
 
-## 15. Conflicts with the architecture and other specs
+## 15. Conflicts, settled
 
-| # | Says | Problem | Proposal |
-|---|---|---|---|
-| X1 | 00 sections 2.2 and 7: `runtime/pgsys/pg15` to `pg19` ship in the release. 06 section 12: users never need the bindgen; bindings ship for all majors. | Layout differs between builds of the same version (1.2). A layout check would reject assert builds. | Ship the generator and the index. Generate per install into the cache; the tool copies from there into the workspace. |
-| X2 | 00 sections 2.1 and 5.2: one `Shim` service holds the bound functions | R11; also slower to check | `Shim` stays for the hand-written calls. Generated functions go in per-header services, gathered in `Headers` and in `Raw`. Glue provides `Headers` and `Globals` too, and the lint in 2.1 covers them. |
-| X3 | 00 section 6.4: `pgood check` checks a workspace | Checking all of `pgsys` costs 1.4 GB | Name the author's package and glue |
-| X4 | 00 section 5.2 returns typed pointers from wrappers | Correct, but only if pointers cross as `u64` | Section 4 is a rule for every hand-written shim too (02, 03, 05) |
-| X5 | 05 section on callbacks: `fn on_access() -> pgsys.object_access_hook_type` | Blood has no plain type aliases, so that name cannot be the bare `CFn` type | Glue writes out the `CFn<fn(..)>` type from the model |
+| # | Was | Settled as |
+|---|---|---|
+| X1 | 00 and 06 shipped bindings for every major | Generated per install (R15). 00 sections 2 and 7 and 06 sections 6 and 12 follow this spec. |
+| X2 | 00 put every bound function in one `Shim` service | `Shim` holds only the hand-written calls. Generated functions go in per-header services, gathered in `Headers` and `Raw`. |
+| X3 | `pgood check` checked a whole workspace | It names the author's package and glue. |
+| X4 | Some specs passed typed pointers | Section 4 is a rule for every shim, hand-written ones included: addresses cross as `u64`. |
+| X5 | 05 named a C typedef as a Blood type | Glue writes out the `CFn<fn(..)>` type from the model. |
 
 ### Needed from others
 
 | Spec | Need |
 |---|---|
-| 02 | Final guard macros; the hand-written `Shim` operations; which functions must be in the cleanup class |
+| 02 | Final guard macros (RUNTIME-W3); the hand-written `Shim` operations; which functions must be in the cleanup class |
 | 03 | The varlena operations it wants batched; typed lists |
 | 04 | Its use of `model.json`; `Ffi.symbols` in glue must list exported bodies, because an `@export` name not listed there is refused (RAN) |
-| 05 | Required members of each callback table |
+| 07 | Rules for every item; required members of each callback table |
 | 06 | Cache location, `[bindings]` in `pgood.toml`, link flags, version-gate messages built on the index |
 
 ## 16. Risks

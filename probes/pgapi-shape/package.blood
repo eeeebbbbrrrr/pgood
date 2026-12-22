@@ -1,0 +1,1 @@
+Package { name: "shape", src: "src", ffi: Ffi { symbols: ["sh_*", "ext_body_*"] } }

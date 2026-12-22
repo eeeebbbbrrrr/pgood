@@ -1,6 +1,6 @@
 # 03. Types and calls
 
-How values cross between Postgres and Blood, what each crossing copies, and how functions, set-returning functions, aggregates and triggers receive and return them. Owns R6; serves R3, R4, R5, R8 and R10. Builds on [00-architecture.md](00-architecture.md). Section 17 lists where that document and this one disagree.
+How values cross between Postgres and Blood, what each crossing copies, and how functions, set-returning functions, aggregates and triggers receive and return them. Owns R6; serves R3, R4, R5, R8 and R10. Builds on [00-architecture.md](00-architecture.md). Section 17 records the interface points that were in dispute and how each was settled.
 
 **Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. Paths are relative to those repositories. **RAN**: compiled and executed on macOS arm64. **CHECKED**: accepted or rejected by `blood check`, not executed. **VERIFIED**: read at the cited symbol. **ASSUMED**: has a probe in section 14. Linux is untested throughout. Statements about Postgres internals without a mark come from its headers and documented behavior.
 
@@ -15,12 +15,12 @@ No PGOOD library exists. "RAN" refers to hand-written probes with the shapes des
 | T3 | Text, bytes and array parameters may be plain `str`, `[u8]` and `[T]`. They are zero-copy views, and the author's function needs no effects to read them. | 5 |
 | T4 | A handle type (`Text`, `Array<T>`, ...) is for values you may not read, may read in part, or want to return unchanged. | 5 |
 | T5 | A handle holds the datum as given. Nothing is detoasted until contents are asked for. | 5 |
-| T6 | Results are built in place in the result context when the author wants zero extra copies; returning an owned Blood value costs one. | 6 |
+| T6 | Results are built in place in the result context, by builders and positional writes, when the author wants zero extra copies; returning an owned Blood value costs one. | 6 |
 | T7 | `view str` is minted only from UTF-8. Otherwise the value is converted, with a copy, or read as bytes. | 5.3 |
 | T8 | Postgres dates and times get their own types. Blood's `std.time.Timestamp` cannot represent them all. | 7.2 |
 | T9 | Custom types have three storage classes: fixed, flat and packed. The first two are zero-copy. | 9 |
 | T10 | Set-returning functions materialize by default; value-per-call is available. | 10 |
-| T11 | Aggregate state is a flat block by default. State that owns Blood memory is parked in the aggregate's context, **not** in a `std.hot` box, which has too few slots. | 11 |
+| T11 | Aggregate state is a flat block by default. State that owns Blood memory is parked in the aggregate's context as 02's `Held<T>`. | 11 |
 | T12 | Every borrowed value that a raw datum turns into names its lender in the call. There is no unanchored form in the safe API. | 4 |
 
 ## 2. What the probes established
@@ -264,7 +264,7 @@ The memory is one palloc chunk with a 4-byte header, grown with `repalloc`, so g
 | `TextBuilder` | `text`, `varchar`, `json`, `xml` | `push(str)`, `push_char`, `push_i64`, `push_f64` |
 | `ByteaBuilder` | `bytea` | `push_u8`, `push_u32_be`, ..., `set_at(off, bytes)` for back-patching |
 | `FlatBuilder<H, T>` | flat custom types, section 9.2 | `head(h)`, `push(t)` |
-| `cx.array_of<T>(n) { mut out => ... }` | array of a fixed type, no nulls | writable `[T]`, below |
+| `cx.new_array<T>(n)` | array of a fixed type, no nulls | `out.set(i, v)`, below |
 | `ArrayBuilder<T>` | any array, nulls and dimensions | `push(Option<T>)`; `accumArrayResult`, batched |
 | `TupleBuilder` | composites | section 7.6 |
 
@@ -276,24 +276,24 @@ Blood will not let a slice made from a raw pointer be written: no loan tracks th
 
 **Positional writes.** `out.set(i, v)` calls `MutPtr.write_at` after a bounds check. No undocumented behavior. This is the **default** and backs every builder.
 
-**A borrowed `Vec` header.** An empty `Vec<T>` is `{ ptr, len, cap }`, as Blood's language guide documents. The library aims those three words at the palloc block, lends `view_of_mut()` to the author's closure and resets the words to zero in a `defer` before the `Vec` is dropped.
+**A borrowed `Vec` header. Not in 1.0.** An empty `Vec<T>` is `{ ptr, len, cap }`, as Blood's language guide documents. The library aims those three words at the palloc block, lends `view_of_mut()` to the author's closure and resets the words to zero in a `defer` before the `Vec` is dropped.
 
 ```blood
 pub fn vadd(cx: pgood.Context, a: [f64], b: [f64]) -> pgood.Array<f64> from { cx } needs { pgood.Mem } fails { pgood.Error } {
     if a.len() != b.len() { fail pgood.Error.new(pgood.ARRAY_SUBSCRIPT, "length mismatch") }
     let r = cx.new_array<f64>(a.len())?
-    r.fill() { out => for i in 0..a.len() { out[i] = a[i] + b[i] } }?
+    r.fill() { out => for i in 0..a.len() { out[i] = a[i] + b[i] } }?      // later; in 1.0: for i in .. { r.set(i, a[i] + b[i]) }
     r
 }
 ```
 
-This is the shape that RAN on five majors, except that the probe's functions were specific to `f64`. The author gets an ordinary `mut [T]`, which vectorizes and works with any function that takes one. The closure sees only a slice, so it cannot `push` past the end. It is offered, with these conditions:
+This is the shape that RAN on five majors, except that the probe's functions were specific to `f64`. The author gets an ordinary `mut [T]`, which vectorizes and works with any function that takes one. The closure sees only a slice, so it cannot `push` past the end. It depends on a layout the guide describes but does not promise, so it is deferred until positional writes have been measured in a real loop and found too slow (TYPES-P14). What is known about it:
 
-- A self-test in every build checks the layout. If it fails, `fill` is compiled as a temporary `Vec` plus one copy. Author code does not change.
+- A self-test in every build checks the layout. If it fails, `fill` becomes a temporary `Vec` plus one copy. Author code does not change.
 - A trap inside skips the `defer`. The window then leaks with a foreign pointer in it. Nothing frees it, so this leaks a few dozen bytes and is not a double free (RAN: the backend survived).
-- `new_array` zeroes the memory first, so a partly filled array never shows old contents. (The probe did not.)
+- `new_array` must zero the memory first, for this and for positional writes, so a partly filled array never shows old contents. (The probe did not.)
 
-05 proposes `MutPtr.view_mut(len)` upstream (its U6). With it, the header trick goes away.
+05 proposes `MutPtr.view_mut(len)` upstream (its U6). With it, `fill` needs no trick and can be offered at once.
 
 A one-call form, `cx.f64s(n) { out => ... }`, which allocated and filled and returned, was refused by the build with `BorrowedReturn` when the closure captured borrowed arguments. Hence two steps.
 
@@ -332,7 +332,7 @@ A one-call form, `cx.f64s(n) { out => ... }`, which allocated and filled and ret
 | `jsonb` | `Jsonb` | Handle | **V** 0* | 0 | tree walked in place, 7.5 |
 | `jsonb` | `std.json.Value`, `T: std.Json` | Decode | 1+ | 2 | |
 | `jsonpath`, `tsvector`, `tsquery`, `xml`, `pg_snapshot` | `Opaque<..>` handles | Handle | **V** 0 | 0 | contents through SQL functions or raw code; `TsVector` lexeme iterator is P1 |
-| `T[]`, fixed `T`, no nulls | `[T]` | Slice | **V** 0* | `Vec<T>` 1, `fill` 0 | contiguous and aligned |
+| `T[]`, fixed `T`, no nulls | `[T]` | Slice | **V** 0* | `Vec<T>` 1, `new_array` 0 | contiguous and aligned |
 | `T[]` | `Array<T>` | Handle | **V** 0*; `get` reads one element | 0 | nulls, dimensions, any element type |
 | `T[]` | `Vec<T>`, `Vec<Option<T>>` | Decode | 1 | 1, two if elements are varlena | owned |
 | `T[]` | `Expanded<T>` | Handle | 0 if already expanded, else 1 | 0 | 8.3 |
@@ -456,7 +456,7 @@ Operators (`contains`, `overlaps`) call Postgres and compare with the range's ow
 
 ### 7.8 Enums and domains
 
-**Enums.** SQL enum values are OIDs that differ per database. For `@pg.enum` the library keeps a map between OID and variant index per call site, filled through `ENUMOID` and `ENUMTYPOIDNAME` and invalidated with the syscache. `Labels` is the generated pure trait: `fn labels() -> [str]`, `fn from_index(i: u32) -> Self`, `fn index(x: Self) -> u32`.
+**Enums.** SQL enum values are OIDs that differ per database. For `@pg.enum` the library keeps a map between OID and variant index per call site, filled through `ENUMOID` and `ENUMTYPOIDNAME` and invalidated with the syscache. The map is tied to the resolved type OID, and the OID to a `TYPEOID` invalidation: after `DROP EXTENSION` and `CREATE EXTENSION` in one session the type has a new OID, and the next call resolves the name again. `Labels` is the generated pure trait: `fn labels() -> [str]`, `fn from_index(i: u32) -> Self`, `fn index(x: Self) -> u32`.
 
 - A label in the database with no variant (someone ran `ALTER TYPE ... ADD VALUE`) is an error `22P02` naming the label. An `@pg.other` variant can receive it.
 - A value added in the current transaction cannot be used until commit; Postgres raises that itself.
@@ -523,7 +523,7 @@ Author-defined expanded objects need an `ExpandedObjectMethods` table with two C
 | **flat** | `@pg.type(flat)` on a `@repr(C)` head with an element type | `variable`, `extended` | 0* | builder 0 | vectors, bitmaps, sketches |
 | **packed** | `@pg.type(packed)` on any struct with `@derive(bind.Pack)` | `variable`, `extended` | 1, plus the decoder's allocations | 2: pack, then copy | structs with strings, maps, options |
 
-`packed` corresponds to pgrx's default CBOR storage. It is convenient and costs work on every call; the documentation says to measure before choosing it. That `bind.Pack` writes the same bytes on every platform and Blood version is ASSUMED (TYPES-P10). Because the bytes are on disk, PGOOD writes a one-byte format version before them and freezes the encoding with golden files. If Blood changes `Pack`, we vendor the old codec.
+`packed` corresponds to pgrx's default CBOR storage. It is convenient and costs work on every call; the documentation says to measure before choosing it. That `bind.Pack` writes the same bytes on every platform and Blood version is ASSUMED (TYPES-P10). Because the bytes are on disk, PGOOD writes one format byte before them and freezes the encoding with golden files. If Blood changes `Pack`, we vendor the old codec. Changing the struct after values are stored is the author's responsibility, as with any base type.
 
 ### 9.2 Flat types
 
@@ -559,7 +559,7 @@ pub trait Binary {
 - `parse` reads the `cstring` in place. `print` appends to an owned `str`; glue copies it into a palloc'd `cstring`, one copy.
 - A failure in `parse` is a soft error on 16 and later (02, section 3.2).
 - For a flat type the trait is `FlatInOut`, whose `parse` receives a `FlatBuilder`, so parsing builds in place.
-- `recv` gets the unread part of the `StringInfo` as a view, and glue advances its cursor to the end. Integers are big-endian by convention; a packed type's default is its stored bytes after the version byte.
+- `recv` gets the unread part of the `StringInfo` as a view, and glue advances its cursor to the end. Integers are big-endian by convention; a packed type's default is its stored bytes after the format byte.
 - **Typmod.** `trait Typmod { fn parse(args: [str]) -> i32 fails { Error }; fn print(m: i32) -> str }`. The cast that applies it is an ordinary `@pg.cast` function with an `i32` and a `bool` argument, checked by 04.
 - Without `binary`, the type has no `_send` and `_recv`, and drivers that use binary format fail on it. `pgood check` says so.
 
@@ -644,7 +644,7 @@ The state is parked in `multi_call_memory_ctx` (section 11.2) and dropped by its
 | Arguments | borrowed for the whole run | gone after the first call; copy what you need |
 | Cost per row | one shim | one wrapper entry |
 
-So the default is materialize. The state cannot hold a `Text` argument: the parking function requires `std.Storable`. An author who needs the argument copies it, or keeps it with 05's `Kept<T>` in the multi-call context.
+So the default is materialize. The state cannot hold a `Text` argument: the parking function requires `std.Storable`. An author who needs the argument copies it, or keeps it with 02's `Kept<T>` in the multi-call context.
 
 The two modes are different annotations because the author writes different code. A function that supports only materialize fails in a context that cannot accept a set, with Postgres's standard `0A000`.
 
@@ -661,15 +661,15 @@ Both are `@pg.fn` functions; 04 owns the annotations. Nothing special crosses th
 | Call | Form | Cost |
 |---|---|---|
 | A C function in `pgsys` | `pgsys.fn.numeric_add(..)?` with `Raw` | one guard |
-| A built-in SQL function, typed | `pgood.fns.upper(cx, t, collation)?` (generated for a reviewed list) | one guard |
+| A built-in SQL function, typed | `pgapi.builtins.upper(cx, t, collation)?`: generated by one class rule for every SQL-callable C function (07, section 3.6) | one guard |
 | By OID or name | `site.function("public.f(int4)")?` then `f.call<R>(cx, (a, b))?` | lookup once per call site, then one guard |
 | Anything | SPI (05) | parse and plan |
 
 `f.call`:
 
-1. Resolves with `regprocedurein` once, stores `FmgrInfo` in the call site's context and invalidates it on `PROCOID`.
+1. Resolves with `regprocedurein` once, stores `FmgrInfo` in the call site's context and drops it on a `PROCOID` or `TYPEOID` invalidation. The next call resolves the name again, so a function that was dropped and recreated is found under its new OID.
 2. Compares argument and result type OIDs with the Blood types. Mismatch is `42883` or `42804`.
-3. Checks `EXECUTE` permission. `FunctionCallInvoke` does not, and a safe API must not become a way around `GRANT`.
+3. Checks `EXECUTE` permission by default; `.AsExtension` skips it by name. This is 05's rule 2.9 for conveniences that stand in for SQL. `FunctionCallInvoke` itself checks nothing.
 4. For a `STRICT` function with a NULL argument returns NULL without calling, as the executor does.
 5. Returns `Option<R>`: `FunctionCall1` and friends raise an internal error on NULL, so the library builds the `fcinfo` itself.
 
@@ -692,20 +692,19 @@ It refuses set-returning functions, aggregates and procedures; use SPI. Collatio
 
 ### 11.2 Parking a Blood value
 
-02 stores long-lived state in a `std.hot` box. That is right for scans and caches. It does not work for aggregates: the table has 65,536 slots per process (VERIFIED, `std/hot.blood`), and a hash aggregate holds one state for every group. A query with 100,000 groups would fail.
+02 section 6.4 owns `Held<T>`; it was designed here because aggregates forced it. The obvious home, a `std.hot` box, has 65,536 slots per process (VERIFIED, `std/hot.blood`), and a hash aggregate holds one state for every group. A query with 100,000 groups would fail. All parked state now uses `Held`.
 
 Parking puts the value's own bytes in palloc memory instead. `Held<T>` is one pointer:
 
 ```blood
-@derive(Copy) pub struct Held<T> { priv p: u64 }
 Held.park(cx, move x)? -> Held<T>
-Held.take(h) -> Option<T>       // leaves .None behind
+Held.take(h) -> Option<T>       // leaves .None behind; .None also if the type tag differs
 Held.put(h, move x)
 ```
 
 - The block holds `Option<T>`. `take` swaps its bytes with those of a local `.None`, so at every moment exactly one place owns the value.
 - **A trap between `take` and `put`** leaves `.None`. The value leaks, a later call gets `XX000` "state lost after an earlier failure", and the drop callback finds nothing. No double free. RAN: `bounds_check` inside a step, then the callback ran and the backend answered.
-- The C wrapper registers a `MemoryContextCallback` that calls a generated `<ext>_drop_<type>`. It uses 02's no-throw wrapper.
+- The C wrapper registers a `MemoryContextCallback` that calls `<ext>_drop_state(kind, addr)`, one generated export that switches on the type's number. It uses 02's no-throw wrapper.
 - It needs the address of a value on Blood's side. The code takes it from a `Vec` of one element, inside a function that holds the `Vec` as a parameter (rule in 13.1).
 
 RAN on five majors: 300,000 groups in a hash aggregate, each with a `Map`, two rows per group in a second query. The drop callback ran once for each. A standalone run of 200,000 park, step and drop cycles leaked nothing.
@@ -733,13 +732,13 @@ pub fn seen_finish(s: view Seen) -> i64 { s.words.len().to_i64() }
 | `finish` | **Borrows** the state. Used as a window function, Postgres calls it again after more rows (RAN: running counts were right). `final_modify: "read_write"` allows `mut`, and such an aggregate cannot be a window aggregate with a moving frame. |
 | no rows | `finish` is called with a fresh state, unless the result is `Option`, which gives NULL. |
 | `combine` | Both states are parked or flat in the same context. `other` is consumed. A NULL side returns the other, copied into the right context. |
-| `serialize`, `deserialize` | Generated from `bind.Pack` for `internal` states. Format stability does not matter: both ends are the same library in one query. |
+| `serialize`, `deserialize` | Generated from `bind.Pack` for `internal` states. The bytes start with the library's build id, and a mismatch is error `55000`. Leader and worker are **not** always the same library: a worker loads the file again, and after an upgrade it can be a newer one (V7). Within one build, format stability does not matter. |
 | `inverse`, `moving_finish` | Moving-aggregate mode. `inverse` returns `bool`; `false` makes glue return NULL, which tells Postgres to restart the frame. |
 | ordered-set | `direct: N` arguments go to `finish` after the state. `pgood.Sorted<T>` is a parked wrapper over `tuplesort`, with `push`, `sort` and `each`; the state is shared if `AggStateIsShared`, so it is finished once and rescanned after. |
 | hypothetical-set | As above, plus the flag column that Postgres's own `rank` uses. |
 | memory | Anything a step wants to keep in Postgres memory goes to `agg: pgood.AggContext`, an optional parameter that lends the aggregate context. `cx` is reset per row. |
 
-`agg` is lent as `view`, so a `Text` copied into it may be stored in a flat state only through `Kept<Text>` (05, section 2.4). Storing the anchored handle is refused by the bound on parked state and by `Copy` plus `@repr(C)` checks for flat state.
+`agg` is lent as `view`, so a `Text` copied into it may be stored in a flat state only through `Kept<Text>` (02, section 6.7). Storing the anchored handle is refused by the bound on parked state and by `Copy` plus `@repr(C)` checks for flat state.
 
 Step functions called outside an aggregate fail in the wrapper through `AggCheckCallContext`.
 
@@ -762,7 +761,7 @@ The overhead per call is about 17 ns here, which includes entering and leaving t
 
 ### 13.1 Unsafe code
 
-Everything that forms a view, aims a window or takes an address is in one file, `pgood/src/mint.blood`, about 200 lines: `lend_bytes`, `lend_str`, `lend_slice<T>`, `lend_ref<T>`, `window<T>`, `addr_of<T>`, `Held`. 00 requires one minting file; this is it.
+Everything that forms a view, aims a window or takes an address is in one file, `pgood/src/mint.blood`, about 200 lines: `lend_bytes`, `lend_str`, `lend_slice<T>`, `lend_ref<T>`, `addr_of<T>`. 02's `Held` is in the same file. 00 requires one minting file; this is it.
 
 Rules for that file, each learned from a failure:
 
@@ -859,11 +858,12 @@ Open:
 | TYPES-P11 | Do expanded read-only and read-write arrays pass through `[f64]` and `Expanded<f64>`? | PL/pgSQL loop with 10,000 appends | 0 flattenings, counted | flatten once per call, documented |
 | TYPES-P12 | Do combine, serialize, moving and ordered-set forms work with parked state? | `Seen` with two workers; a moving frame; `percentile` | equal to serial and to built-ins | `flat` or `sql` state only for those |
 | TYPES-P13 | What does Blood do with invalid UTF-8 in a borrowed `str`? | iterate, slice and format bad bytes | wrong text or a trap, no wild read | validate on every read, one scan |
-| TYPES-P14 | Does `fill` work for generic `T`, including a `Pod` struct? | P3 with `i32` and `Point` | runs | one named function per built-in type; positional writes for others |
+| TYPES-P14 | What do positional writes cost against `fill`, and does `fill` work for generic `T`? | `vadd` both ways over 1,000,000 elements; P3 with `i32` and `Point` | within 20 percent, so `fill` is not needed | offer `fill` with its self-test |
 | TYPES-P15 | Do conversions work in `LATIN1` and `SQL_ASCII` databases? | P1's text cases in each | table 5.3 | bytes only outside UTF-8 |
 | TYPES-P16 | Can `Tuple` keep a pinned descriptor and release it at context reset, with no leak warning on an assert build? | a composite argument in 100,000 rows | no warning | copy the descriptor into `cx` once per call site |
 | TYPES-P17 | Is a per-call set's state dropped on early `LIMIT`, a closed cursor and a rescan? | `fib` under each, with a drop counter | one drop per state | `ExprContext` shutdown callback |
 | TYPES-P18 | Can `pgood` supply a deriver for its own trait, usable from an author's package? | `@derive(pgood.StableHash)` on a struct in another package | compiles; hash equals the hand-written one | the generator writes the impl |
+| TYPES-P19 | Do enum maps, `site.function` and static plans survive drop and recreate of the type or function in one session? | call, `DROP EXTENSION`, `CREATE EXTENSION`, call again | right answers; the counter shows one re-resolution | resolve by name on every call, or clear all caches on any `TYPEOID` message |
 
 ## 15. Test strategy
 
@@ -871,6 +871,7 @@ Open:
 - **Copy counts are tests.** The shims count detoasts, allocations and bytes copied in test builds. Each cell of table 7.1 has an assertion. A change that adds a copy fails.
 - **Agreement with C.** For each fixed type, size, alignment and `typbyval` against `pg_type` on each major. `StableHash` against `hash_bytes`. Dates against `j2date` across the whole range.
 - **Rejections.** Each negative program from TYPES-P4 and each row of 4.4's "no" column, with expected codes, in 00's rejection suite.
+- **Cache lifetime.** TYPES-P19 for every cache keyed by an OID.
 - **Alignment.** Composite columns shifted by a leading `bool`, so `uuid`, `timetz` and short varlenas land on odd addresses. Runs with the undefined-behavior sanitizer on the C side.
 - **Corruption.** Random byte changes to flat, packed, `jsonb` and range values must give an error, never a crash.
 - **Limits.** Values at 126, 127, 2,000 and 2,040 bytes, 1 GB minus one, empty arrays, zero-dimension arrays, 6 dimensions, lower bounds other than 1.
@@ -881,23 +882,23 @@ Open:
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
 | TYPES-W1 | Move the probes to `probes/types/` with negative controls | AR-1 | one command reproduces section 14's results |
-| TYPES-W2 | `mint.blood` with layout self-tests | AR-6, 01 | self-tests fail the build when a layout is changed by hand; fallback path passes the same suite |
-| TYPES-W3 | `cell.blood`, `args.blood`, by-value and `Fixed` types | W2, 04 | round trips for every `Bits` and `Fixed` row |
-| TYPES-W4 | `Text`, `Bytea`, encodings, slices | W2, RUNTIME-W6 | copy-count tests; P13 and P15 closed |
-| TYPES-W5 | Builders and `fill` | W4 | P14 closed; zero extra copies asserted |
-| TYPES-W6 | `Array`, `AnyArray`, expanded arrays | W4 | P11 closed; the PL/pgSQL loop is linear |
-| TYPES-W7 | `Tuple`, `TupleBuilder`, `@pg.composite` support | W4, 04 | P16 closed; works with added and dropped columns |
-| TYPES-W8 | Dates and times | W3 | agreement tests over the full range on each major |
-| TYPES-W9 | `Numeric`, `Decimal` | W4 | agrees with `numeric` arithmetic on generated values |
-| TYPES-W10 | `Json`, `Jsonb` reader and writer | W4 | P9 closed |
-| TYPES-W11 | Ranges, multiranges, network, geometric, bit types | W3, W4 | round trips |
-| TYPES-W12 | Enums, domains, `Any` | W3, 05's invalidation | `ADD VALUE` in another session is seen; wrong result types are refused |
-| TYPES-W13 | Custom types: fixed, flat, packed, I/O, `StableHash` | W5, 04 | P5 and P10 closed; dump and restore, and binary `COPY`, round-trip |
-| TYPES-W14 | `Rows`, `@pg.series` | W4, 04 | early `LIMIT` drops the state; a million rows spill without memory growth |
-| TYPES-W15 | Aggregates: `Held`, flat, combine, moving, ordered-set | W3, RUNTIME-W9, 04 | P12 closed; 1,000,000 groups with parked state |
-| TYPES-W16 | `site.function`, generated `pgood.fns` | W3, 01 | refuses without `EXECUTE`; NULL and strictness match the executor |
-| TYPES-W17 | GiST, GIN, SP-GiST, BRIN and sort-support wrappers | W13, 04 | one example index of each kind passes `amcheck` where it applies |
-| TYPES-W18 | Benchmarks for section 12 on a quiet machine, with C equivalents | W4, W14, W15 | recorded per release |
+| TYPES-W2 | `mint.blood` for views and addresses | RUNTIME-W5, BINDINGS-W6 | rules 1 to 5 of 13.1 each have a test |
+| TYPES-W3 | `cell.blood`, `args.blood`, by-value and `Fixed` types | TYPES-W2, CODEGEN-W4 | round trips for every `Bits` and `Fixed` row |
+| TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | copy-count tests; P13 and P15 closed |
+| TYPES-W5 | Builders with positional writes | TYPES-W4 | P14 measured; zero extra copies asserted |
+| TYPES-W6 | `Array`, `AnyArray`, expanded arrays | TYPES-W4 | P11 closed; the PL/pgSQL loop is linear |
+| TYPES-W7 | `Tuple`, `TupleBuilder`, `@pg.composite` support | TYPES-W4, CODEGEN-W5 | P16 closed; works with added and dropped columns |
+| TYPES-W8 | Dates and times | TYPES-W3 | agreement tests over the full range on each major |
+| TYPES-W9 | `Numeric`, `Decimal` | TYPES-W4 | agrees with `numeric` arithmetic on generated values |
+| TYPES-W10 | `Json`, `Jsonb` reader and writer | TYPES-W4 | P9 closed |
+| TYPES-W11 | Ranges, multiranges, network, geometric, bit types | TYPES-W3, TYPES-W4 | round trips |
+| TYPES-W12 | Enums, domains, `Any` | TYPES-W3, API-10 | P19 closed; `ADD VALUE` in another session is seen; wrong result types are refused |
+| TYPES-W13 | Custom types: fixed, flat, packed, I/O, `StableHash` | TYPES-W5, CODEGEN-W5 | P5 and P10 closed; dump and restore, and binary `COPY`, round-trip |
+| TYPES-W14 | `Rows`, `@pg.series` | TYPES-W4, RUNTIME-W7, CODEGEN-W5 | early `LIMIT` drops the state; a million rows spill without memory growth |
+| TYPES-W15 | Aggregates: flat and parked state, combine, moving, ordered-set | TYPES-W3, RUNTIME-W7, RUNTIME-W9, CODEGEN-W5 | P12 closed; 1,000,000 groups with parked state |
+| TYPES-W16 | `site.function`, privilege check and its bypass | TYPES-W3, API-10 | refuses without `EXECUTE`; NULL and strictness match the executor |
+| TYPES-W17 | GiST, GIN, SP-GiST, BRIN and sort-support wrappers | TYPES-W13, CODEGEN-W6 | one example index of each kind passes `amcheck` where it applies |
+| TYPES-W18 | Benchmarks for section 12 on a quiet machine, with C equivalents | TYPES-W4, TYPES-W14, TYPES-W15 | recorded per release |
 
 Order: W1, W2, W3, W4 first. They unblock 04's glue and 05's SPI.
 
@@ -908,32 +909,33 @@ Order: W1, W2, W3, W4 first. They unblock 04's glue and 05's SPI.
 | From | What |
 |---|---|
 | 01 | `NullableDatum`; a generated include header that covers `varatt.h` and `tuplestore.h` per major; `typlen`, `typalign` and OIDs of built-in types as constants; the nothrow class for `pgood_open` and `pgood_swap` |
-| 02 | Adopt `Held<T>` for aggregates (below); the no-throw callback wrapper; `CallSite` with collation, call-site cache and expression types; `Kept<T>` with 05 |
-| 04 | The extended `Pass` set; `@pg.series`, `@pg.type(flat \| packed)`, `trust_domain`, `space:`, `@pg.other`; generated impls of `Labels`, `FromRow` and `IntoRow`; `<ext>_drop_<type>` exports; lift its rule that aggregate state must be `Copy` |
+| 02 | `Held<T>` and `Kept<T>`; the no-throw callback wrapper; `CallSite` with collation, call-site cache and expression types |
+| 04 | The extended `Pass` set; `@pg.series`, `@pg.type(flat \| packed)`, `trust_domain`, `space:`, `@pg.other`; generated impls of `Labels`, `FromRow` and `IntoRow`; the `<ext>_drop_state` export |
 | 05 | Syscache invalidation for enums and functions; SPI rows and slots use `FromCell` and `pgood_deform` |
 | 06 | Copy counters in test builds; databases in three encodings; value generators for every type in 7.1 |
 
-### 17.2 Conflicts with the architecture
+### 17.2 Conflicts with the architecture, all adopted
+
+00 now says what the last column proposes.
 
 | # | 00 says | Evidence | Proposed change |
 |---|---|---|---|
 | Y1 | 4.3: `Text` is not `Copy`, and the contract has authors `move` an argument to return it | Generic holders reject it: `moved_read_param` (TYPES-P4) | Anchored handles are `Copy`; linear types stay linear |
 | Y2 | 6.4.4: glue calls `FromDatum` and `IntoDatum` on the spelled type | Traits are pure. Same as 04's X1 and 05's item 4 | Section 3. The three documents agree on the result |
 | Y3 | 4.3, contract 1: the author function takes `cx` for any returned Postgres memory | `str`, `Vec<T>` and by-value results need no `cx`, and most functions return those | Say `cx` is needed only to return a handle |
-| Y4 | 9: 05 decides set-returning functions | My brief and 05's section 16 both give them to 03 | Change the table |
+| Y4 | 9: 05 decides set-returning functions | 05's section 16 also gives them to 03 | Change the table |
 | Y5 | A15 open: are anchors sound through generics, `Option` and `Map`? | CHECKED for those; not for every enum payload | Mark partly answered |
 
-### 17.3 Conflicts with other specs
+### 17.3 Conflicts with other specs, settled
 
-- **02, sections 6.3 and 6.4**, and **04, section 7.4**: `std.hot` boxes are the home for all Blood state, aggregates included. Its 65,536 slots are fewer than the groups of an ordinary query. Aggregates need `Held<T>`. `Held` could also replace the box for scans and caches, with no limit and no lost slot after a trap, but `std.hot` adds checks of type and generation that `Held` lacks. I propose `Held` for aggregates and per-call sets, and `std.hot` elsewhere.
-- **04, section 4.1**: `Pass` has three values; section 3.2 needs more.
-- **04, section 5.2**: `arg_pod` copies through `Ptr.read`. `view P` can be minted instead with no copy (RAN).
-- **04, section 7.1** accepts any padding-free struct as `Pod`. A hand-written `SqlType` that maps onto `uuid` or `timetz` must be `Fixed` (7.3).
-- **05, section 3**: `Row.text(..) from { r }` and `FromCell` match this document. `FromCell` is defined here. One name clashes: 05 calls SPI's result `Rows`, and 00 gives `Rows<T>` to the set-returning sink. SPI's should be `SpiRows`.
+- **Where Blood state lives** (02, 04): `Held<T>` everywhere, with a type tag and a busy mark added so it keeps the checks that `std.hot` offered. 02 owns it.
+- **`Pass`** (04): the full set of section 3.2, and `view P` is minted with no copy.
+- **`Pod`** (04): a hand-written `SqlType` that maps onto `uuid` or `timetz` must be `Fixed` (7.3).
+- **Names** (05): SPI's result is `SpiRows`; `Rows<T>` is the set-returning sink. `FromCell` is defined here.
 
 ### 17.4 For the upstream list
 
-Added to 00's U1 to U5 and 05's U6 to U8:
+Added to 00's list:
 
 - **U9**: generic operations on services. Removes the gap in 4.4.
 - **U10**: accept `for w in s.split(..)` when `s` is a `view str`. Today it is refused although the same code on a `str` parameter passes.

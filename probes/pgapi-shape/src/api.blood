@@ -1,0 +1,75 @@
+namespace pgood
+pub struct Error { pub code: i32 }
+/// Whatever owns Postgres memory holds one. Whatever is borrowed views it.
+pub struct Anchor { priv id: u64 }
+@derive(Copy) pub struct Ref<T> { priv p: u64, priv at: view Anchor }
+pub fn Ref.mint<T>(p: u64, at: view Anchor) -> Ref<T> from { at } needs { std.Unsafe } { Ref<T> { p, at } }
+pub fn Ref.addr<T>(r: Ref<T>) -> u64 { r.p }
+pub linear struct Context { priv p: u64, priv lease: Anchor }
+pub fn Context.lease(c: Context) -> view Anchor from { c } { c.lease }
+pub service Mem { fn child(c: Context) -> Context fails { Error }; fn delete(move c: Context); }
+pub service Spi { fn run(sql: str) -> u64 fails { Error }; }
+/// Field loads for generated accessors. Off limits to authors by lint.
+pub service Peek { fn i32_at(p: u64) -> i32; fn u64_at(p: u64) -> u64; }
+pub layer Peek.Live: Peek needs { std.Unsafe } {
+    fn i32_at(p: u64) -> i32 { std.ffi.Ptr.from_raw<i32>(p).read() }
+    fn u64_at(p: u64) -> u64 { std.ffi.Ptr.from_raw<u64>(p).read() }
+}
+pub fn new_anchor() -> Anchor needs { std.Unsafe } { Anchor { id: 0 } }
+
+namespace pgsys
+@derive(Copy, Eq) @repr(transparent) pub struct Oid { pub v: u32 }
+@derive(Copy) @repr(C) pub struct RelationData { pub rd_refcnt: i32, pub rd_att: u64 }
+@derive(Copy) @repr(C) pub struct TupleDescData { pub natts: i32 }
+@derive(Copy) @repr(C) pub struct QueryDesc { pub operation: u32 }
+pub extern service h_access_table {
+    fn table_open(relationId: Oid, lockmode: i32, mut ret_: u64) -> i32 = "sh_table_open";
+    fn table_close(relation: u64, lockmode: i32) -> i32 = "sh_table_close";
+}
+pub extern service h_executor_executor { fn standard_ExecutorStart(q: u64, eflags: i32) -> i32 = "sh_exec_start"; }
+pub extern service h_utils_lsyscache { fn get_rel_name(relid: Oid, mut ret_: u64) -> i32 = "sh_get_rel_name"; }
+
+namespace pgapi
+// rule: returns = { owned, release = "table_close" }, requires = "transaction"
+pub linear struct Relation { priv p: u64, priv mode: i32, priv lease: pgood.Anchor }
+pub fn Relation.get(r: Relation) -> pgood.Ref<pgsys.RelationData> from { r } needs { access_table } { access_table.relation_ref(r) }
+pub service access_table {
+    fn table_open(relationId: pgsys.Oid, lockmode: i32) -> Relation fails { pgood.Error };
+    fn table_close(move relation: Relation);
+    fn relation_ref(relation: Relation) -> pgood.Ref<pgsys.RelationData> from { relation };
+}
+pub layer access_table.Live: access_table needs { std.Unsafe, pgsys.h_access_table } {
+    fn table_open(relationId: pgsys.Oid, lockmode: i32) -> Relation fails { pgood.Error } {
+        let ret_: u64 = 0
+        if pgsys.h_access_table.table_open(relationId, lockmode, mut ret_) != 0 { fail pgood.Error { code: 1 } }
+        Relation { p: ret_, mode: lockmode, lease: pgood.new_anchor() }
+    }
+    fn table_close(move relation: Relation) {
+        let Relation { p, mode, .. } = move relation
+        let _ = pgsys.h_access_table.table_close(p, mode)
+    }
+    fn relation_ref(relation: Relation) -> pgood.Ref<pgsys.RelationData> { pgood.Ref.mint(relation.p, relation.lease) }
+}
+// rule: returns = { nullable, copy = "current context" }: a Ref in the context the caller names
+pub service utils_lsyscache { fn get_rel_name(cx: pgood.Context, relid: pgsys.Oid) -> Option<pgood.Ref<u8>> from { cx } fails { pgood.Error }; }
+pub layer utils_lsyscache.Live: utils_lsyscache needs { std.Unsafe, pgsys.h_utils_lsyscache } {
+    fn get_rel_name(cx: pgood.Context, relid: pgsys.Oid) -> Option<pgood.Ref<u8>> fails { pgood.Error } {
+        let ret_: u64 = 0
+        if pgsys.h_utils_lsyscache.get_rel_name(relid, mut ret_) != 0 { fail pgood.Error { code: 1 } }
+        if ret_ == 0 { .None } else { .Some(pgood.Ref.mint(ret_, cx.lease())) }
+    }
+}
+// generated field accessors: loads through Peek, offsets from C
+pub fn rd_refcnt(r: pgood.Ref<pgsys.RelationData>) -> i32 needs { pgood.Peek } { pgood.Peek.i32_at(r.addr()) }
+pub fn natts(r: pgood.Ref<pgsys.TupleDescData>) -> i32 needs { pgood.Peek } { pgood.Peek.i32_at(r.addr()) }
+// hook: one argument struct and one single-use Prev per hook variable
+@derive(Copy) pub struct ExecutorStart { pub queryDesc: pgood.Ref<pgsys.QueryDesc>, pub eflags: i32 }
+pub struct ExecutorStartPrev { priv f: u64 }
+pub service chain { fn ExecutorStart(f: u64, a: ExecutorStart) fails { pgood.Error }; }
+pub layer chain.Live: chain needs { std.Unsafe, pgsys.h_executor_executor } {
+    fn ExecutorStart(f: u64, a: ExecutorStart) fails { pgood.Error } {
+        if pgsys.h_executor_executor.standard_ExecutorStart(a.queryDesc.addr(), a.eflags) != 0 { fail pgood.Error { code: 1 } }
+    }
+}
+pub fn ExecutorStartPrev.call(move p: ExecutorStartPrev, a: ExecutorStart) needs { chain } fails { pgood.Error } { chain.ExecutorStart(p.f, a)? }
+pub fn ExecutorStartPrev.of(f: u64) -> ExecutorStartPrev needs { std.Unsafe } { ExecutorStartPrev { f } }

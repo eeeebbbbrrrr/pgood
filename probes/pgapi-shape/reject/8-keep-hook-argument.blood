@@ -1,0 +1,2 @@
+// expect: convention_mismatch
+pub fn w(mut keep: Vec<pgood.Ref<pgsys.QueryDesc>>, a: pgapi.ExecutorStart) { keep.push(a.queryDesc) }

@@ -1,0 +1,16 @@
+namespace ext
+pub fn refcount(rel: pgsys.Oid) -> i32 needs { pgapi.access_table, pgood.Peek } fails { pgood.Error } {
+    let r = pgapi.access_table.table_open(rel, 1)?
+    defer pgapi.access_table.table_close(move r)
+    pgapi.rd_refcnt(r.get())
+}
+pub fn named(cx: pgood.Context, rel: pgsys.Oid) -> bool needs { pgapi.utils_lsyscache } fails { pgood.Error } {
+    pgapi.utils_lsyscache.get_rel_name(cx, rel)? is .Some(_)
+}
+// @pg.hook(ExecutorStart, around)
+pub fn on_start(a: pgapi.ExecutorStart, move prev: pgapi.ExecutorStartPrev) needs { pgapi.chain } fails { pgood.Error } { prev.call(a)? }
+// @pg.callbacks(ForeignScan state): companions named after C members
+pub struct Places { n: i64, names: Vec<str> }
+pub fn Places.BeginForeignScan(node: pgood.Ref<u8>, eflags: i32) -> Places { Places { n: 0, names: ["x"] } }
+pub fn Places.IterateForeignScan(mut s: Places) -> bool { s.n += 1
+    s.n < 3 }

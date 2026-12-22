@@ -1,0 +1,452 @@
+# 07. Rules and pgapi
+
+How PGOOD covers all of Postgres's internal API with generated Blood instead of hand-written wrappers. It owns R11, R13 and R14, and serves R4 and R8. It defines the rule files, the vocabulary they use, what a tool derives and what a person decides, and the shape of the generated `pgapi`.
+
+[01-bindings.md](01-bindings.md) reads headers and emits `pgsys`. This document takes the same model, adds the rules, and emits `pgapi`. [02](02-runtime-safety.md) owns the wrappers and `Held`; [05](05-postgres-api.md) owns the hand-written parts of the server API.
+
+**Evidence.** Blood 0.0.19; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. **RAN**: compiled and executed, or for a tool, run over real source, on macOS arm64. **CHECKED**: accepted or rejected by `blood check`. **VERIFIED**: read at the symbol cited. **ASSUMED**: has a probe in section 9. F7 to F9 are in [PROBES.md](PROBES.md).
+
+## 1. The problem and the answer
+
+A C prototype says `Relation table_open(Oid relationId, LOCKMODE lockmode)`. It does not say that the result must be closed with `table_close` and the same lock mode, that it is never null, that the call needs a transaction, that it can raise an error, or that it checks no privileges. A good wrapper needs all five.
+
+There are about 9,900 functions in the server headers of 18.6. Writing wrappers by hand for five majors is what R13 forbids. Deriving everything from the headers is not possible, because the facts are not there. So the missing facts are **data**, kept once for all majors, and the code is generated from headers plus data.
+
+The surface is large but not uniform, which is what makes this tractable. Counted by regular expression over 18.6's headers, approximate:
+
+| Group | Functions | What a rule must add |
+|---|---|---|
+| SQL-callable, `Datum f(PG_FUNCTION_ARGS)` | 2,960 | nothing for each: one class rule (3.6) |
+| No pointer or handle in or out | 1,800 | usually only the required state |
+| Pointers in, none returned | 3,500 | nullability, whether an argument is kept or consumed |
+| Returns a pointer or handle | 1,620 | also who owns it and how long it lives |
+
+The five majors share most of it: 8,748 functions exist in all five, and 89% of those have the same declaration in each (P5). A fact about `table_open` is written once.
+
+## 2. Rule files
+
+```text
+rules/
+  headers.toml              header exceptions: order, skip, extra includes (01, section 3.3)
+  macros.toml               signatures for macros worth calling (01, section 7.3)
+  classes.toml              rules that match many items by pattern
+  items/<header>.toml       rules for single items, one file per C header, e.g. items/access_table.toml
+  callbacks/<Struct>.toml   one file per callback table
+  hooks.toml                one entry per hook variable
+  entries.toml              what is legal at each kind of entry (5.7)
+  facts/<major>.jsonl       analyzer output (section 4): generated, committed, never edited
+  api/<major>.txt           the index of each major's API (01, section 9): generated, committed
+```
+
+They are TOML because `pkg/toml` keeps comments and order when a tool edits a file (RAN, 06). They are data, not Blood: nobody compiles them, and a tool can check, rewrite and count them.
+
+```toml
+# rules/items/access_table.toml
+[table_open]
+verdict  = "wrapped"
+returns  = { owned = "table_close", with = ["lockmode"] }
+requires = "transaction"
+wrapper  = "guarded"
+locks    = "relation, held until transaction end unless closed with the mode"
+checks   = "none"
+evidence = [
+  { source = "src/backend/access/table/table.c", symbol = "table_open", note = "errors if missing or not a table; never NULL" },
+]
+reviewed = "agent:draft, human:class"
+
+[try_table_open]
+like     = "table_open"
+returns  = { owned = "table_close", with = ["lockmode"], nullable = true }
+
+[table_openrv_extended]
+like     = "try_table_open"
+params   = { relation = { borrowed = true } }
+```
+
+- **`like`** copies another item's rule; keys given here win.
+- **`majors = "15..18"`** limits an entry. A rule without it covers every major that has the item. When a contract really changed, two entries with adjacent ranges say so. An entry whose range matches no major is an error.
+- **Order of precedence:** item, then class, then analyzer fact, then default. A class rule never overrides an item rule. Two class rules that match one item and disagree are an error.
+- **Parameters are named, with a position check.** Postgres renames parameters now and then. If a rule's name is missing in some major the tool reports it and proposes the new name.
+
+### 2.1 Verdicts
+
+Every function, struct, global, hook, callback and macro in the server headers of every supported major has exactly one:
+
+| Verdict | Meaning |
+|---|---|
+| `wrapped` | Appears in `pgapi` with the shape its rule describes. It is always in `pgsys` too. |
+| `raw` | In `pgsys` only. The reason says why no safe shape is honest, for example "returns a pointer into a buffer whose pin the caller must track". |
+| `omit` | In neither. For things that cannot work from an extension: `*Main` functions, `va_list` variants, frontend declarations, symbols the server does not export. |
+
+`raw` and `omit` need a reason from a fixed list plus a sentence. **`raw` is a respectable answer.** A wrapper that lies is worse than none, and R4 keeps the item reachable. "Not looked at" has no spelling: an item with no verdict is reported by every build, and fails PGOOD's CI (section 7).
+
+### 2.2 Evidence
+
+Each rule cites at least one of:
+
+| Kind | Contents | Goes stale when |
+|---|---|---|
+| `source` | repository path, symbol, short note | the definition's hash changes in any major it covers |
+| `analysis` | the analyzer fact relied on | the fact changes |
+| `test` | a test in the generated suite | the test fails |
+| `doc` | header comment or manual section | the cited comment's hash changes |
+
+The tool stores, for each major, a hash of the cited definition with comments and whitespace removed. A new minor or major that changes it reopens the rule: the item keeps its old verdict but is listed as *stale*, with the diff. That is the mechanism that makes a new Postgres release a review of differences and not a new survey.
+
+A class rule cites evidence for its pattern, and names three or more members that were read in full.
+
+## 3. Vocabulary
+
+A rule can say only these things. A fact that does not fit goes in the note and usually means `raw`.
+
+### 3.1 Results
+
+| `returns` | Generated type | Example |
+|---|---|---|
+| `{ copy = true }` (default for by-value results) | the value | `get_rel_namespace` |
+| `{ owned = "f", with = [..] }` | a `linear` struct; the compiler demands that it is passed to `f` | `table_open`, `SearchSysCache1` |
+| `{ allocated = "current" }` | `Ref<T> from { cx }`; the call gains a `cx` parameter and runs with `cx` current | `get_rel_name`, `list_copy` |
+| `{ borrowed = "param" }` | `Ref<T> from { param }` | `RelationGetDescr` |
+| `{ borrowed = "call" }` | valid until the next call of a named function; `raw` unless the wrapper copies | `format_type_be` static buffers |
+| `{ static = true }` | `Ref<T>` with no lender, for memory that lives as long as the backend | node method tables |
+| `nullable = true` with any | `Option<..>` | `get_rel_name` |
+| `{ status = ".." }` | `bool` or an enum of the C values | `ConditionalLockRelation` |
+
+A nullable result that no rule or fact has marked is the most likely wrong wrapper, so the analyzer looks for it (4) and an unmarked pointer result is never silently treated as non-null: without evidence the generated type is `Option`.
+
+### 3.2 Wrapper class
+
+02 defines the classes and 01 emits the shims. The rule chooses.
+
+| `wrapper` | Use | Needs |
+|---|---|---|
+| `guarded` | the default | nothing |
+| `nothrow` | cannot reach an error on any path, allocation included | an analyzer proof in every major, or a stated argument and a second reviewer |
+| `cleanup` | releases something and must run in `defer`; its own error is reported as a warning and the frame is marked aborted | the release function of some `owned` result |
+| `batched` | called once per element from hand-written C in `pgood`; not in `pgapi` | a named batch shim |
+
+`table_close` and `ReleaseSysCache` are `cleanup`. "Can it raise an error" is never left to intuition: `bms_is_member` can (F9).
+
+### 3.3 Parameters
+
+| Key | Meaning | Generated |
+|---|---|---|
+| `borrowed = true` (default for pointers) | read during the call only | `Ref<T>`, or a view of an owned handle |
+| `consumed = true` | the callee frees or keeps it for good | `move` |
+| `kept = "context"` | stored in memory that lives as long as that context | the argument must be anchored to that context |
+| `nullable = true` | NULL is allowed and means something | `Option<Ref<T>>` |
+| `out = true` | written by the callee | becomes part of the result tuple |
+| `len = "param"` | pointer and length pair | `[T]` or `[u8]` |
+| `mutates = [..]` | names borrowed results that this call makes stale | the handle is taken `mut`, so the checker rejects earlier borrows |
+| `text = true` | a C string | `str`, converted once |
+
+`mutates` is how scans work: `heap_getnext` takes `mut` scan and lends a tuple from it, so holding the previous row across the call is a borrow error.
+
+### 3.4 Callback tables
+
+A callback table is a struct of function pointers that Postgres calls. Its rule says, for the struct:
+
+| Key | Meaning |
+|---|---|
+| `obtained` | how Postgres gets it: a SQL handler function, a registration call, a library symbol |
+| `state` | where the author's state is parked: the C member that points at it, and the context that bounds it |
+| `creates`, `ends` | the member that makes the state and the one after which it is gone. A table whose members work on several states, such as an index build, scan and vacuum, lists each. |
+| `wraps` | hand-written `pgood` types that stand in for C parameters, such as `SlotWriter` and `PluginOut` |
+| `groups` | members that must be given together, such as the four direct-modify callbacks |
+
+and for each member: `required` or `optional`, with evidence; every key of 3.1 and 3.3 with the roles reversed, since here Postgres is the caller; the entry kind (5.7) that fixes which services exist; and `default`, what Postgres does when it is NULL.
+
+C does not mark required members. The evidence is a caller that tests for NULL or does not, or an `Assert` such as those in `GetTableAmRoutine` (VERIFIED, 18.6) and, from 19, `GetIndexAmRoutine` (VERIFIED, 19rc1).
+
+### 3.5 Required state
+
+| `requires` | The function may be called | Service group |
+|---|---|---|
+| `anytime` | in any normal entry, with no transaction | `anytime` |
+| `session` | when attached to a database; may read the syscache in a transaction only | `session` |
+| `transaction` | in a live transaction | `transaction` |
+| `snapshot` | with an active snapshot too | `transaction`, plus an assertion in the shim |
+| `callback_safe` | also while committing, aborting or handling an error | `CallbackSafe`; must be `nothrow` |
+
+One header can hold functions of different groups. Its service is then split by group: `pgapi.miscadmin` and `pgapi.miscadmin_tx`. Most headers need one. Otherwise the unit is the header, which answers R11: neither one catch-all service nor a division by reading and writing.
+
+Two more keys become documentation and a debug assertion, not types: `locks` (what it takes and when it is released) and `checks` (which privileges it checks, usually "none"). Policy on privileges is 05 section 2.9.
+
+### 3.6 Class rules
+
+```toml
+# rules/classes.toml
+[[class]]
+name     = "sql-callable"
+match    = { returns = "Datum", params = "FunctionCallInfo" }
+verdict  = "wrapped"
+shape    = "builtin"            # typed through pg_proc: pgapi.builtins.upper(cx, t, collation)?
+requires = "transaction"
+evidence = [{ source = "src/backend/utils/fmgr/fmgr.c", symbol = "DirectFunctionCall1Coll" }]
+sample   = ["upper", "int4pl", "numeric_add", "jsonb_object_field"]
+
+[[class]]
+name     = "copy-node-field-getters"
+match    = { name = "get_*", header = "utils/lsyscache.h", returns = "char *" }
+returns  = { allocated = "current", nullable = true }
+```
+
+`builtin` takes argument and result types, strictness and collation use from `pg_proc.dat`, joined through `pg_proc.prosrc`. A function whose SQL signature uses `internal`, or which returns a set, gets `raw` with that reason from the same class.
+
+Other classes expected to pay: list functions, `make*` node constructors, `*_internal` functions, I/O functions, `Assert*` helpers, `*ShmemSize` and `*ShmemInit`, resource owner internals, and each header that belongs to one subsystem extensions cannot use.
+
+## 4. What the analyzer derives
+
+`tool/analyze` reads Postgres **source** with clang. It runs when PGOOD is developed, once per major and minor adopted, and its output in `rules/facts/` ships with the tool. A user's machine never runs it and does not need Postgres source.
+
+F9 established that this is practical: `clang -O1 -emit-llvm` over 871 backend files of 18.6 took 15.8 s on 12 cores and gave a call graph of 23,803 functions. 75 files did not compile on their own; most are fragments meant to be included, and the rest are optional libraries. They have not all been diagnosed.
+
+| Fact | How | Strength |
+|---|---|---|
+| Can raise an error | call graph reaches `errfinish`, `pg_re_throw`, `siglongjmp` | F9: 19,924 can; 2,655 cannot, with no indirect call on the way; the other functions reach only an indirect call and count as "can" |
+| Returns NULL on some path | `return NULL`, or a tail call to a function that may | one-sided: finds NULLs, does not prove absence |
+| Allocates its result | the returned value flows from `palloc` and friends | strong when the flow is direct |
+| Asserts on arguments | `Assert(PointerIsValid(x))`, `Assert(IsTransactionState())` | direct evidence for `nullable` and `requires` |
+| Checks privileges | reaches `aclcheck_error`, `object_aclcheck`, `pg_class_aclcheck` | shows where a check exists, not that it suffices |
+| Takes or releases locks | reaches `LockRelation*`, `LWLockAcquire` | documentation |
+| Stores an argument | a pointer parameter is written to memory that is not a local | suggests `kept` or `consumed` |
+| Caller tests a callback for NULL | load of the member followed by a comparison | evidence for `optional` |
+| Assigned release function | naming pairs plus call sites that pass one's result to the other | a suggestion only |
+
+Only the first has run. The rest are ASSUMED to be worth building (RULES-P2).
+
+**Derived facts never decide by themselves, with one exception.** They fill in a draft, contradict a wrong rule, and mark a rule stale. The exception is a fact that makes the wrapper more careful: "can throw" forces a guard, and "may return NULL" forces `Option`, whatever the rule says. To overrule either, a rule must name the fact and give an argument.
+
+What stays with a reviewer: whether a borrowed pointer survives the next call, which context an allocation belongs to when it is not the current one, whether an argument is retained indirectly, and whether the function makes sense to call from an extension at all.
+
+## 5. Generated shapes
+
+`pgapi` is one package, generated per install beside `pgsys` (01, section 9). F7 compiled and ran this shape in miniature, with C stubs in place of Postgres; F8 checked it at full size.
+
+### 5.1 Services
+
+One per header, named after its path: `access/table.h` is `pgapi.access_table`. C names are kept, so the Postgres source and its comments remain the documentation.
+
+```blood
+namespace pgapi
+
+/// Release with `table_close`. Does not check privileges.
+pub linear struct Relation { priv p: u64, priv lockmode: i32, priv lease: pgood.Anchor }
+
+pub service access_table {
+    fn table_open(relationId: pgsys.Oid, lockmode: i32) -> Relation fails { pgood.Error };
+    fn table_close(move relation: Relation);
+    fn relation_ref(relation: Relation) -> pgood.Ref<pgsys.RelationData> from { relation };
+}
+```
+
+```blood
+fn natts(rel: pgsys.Oid) -> i32 needs { pgapi.access_table, pgood.Peek } fails { pgood.Error } {
+    let r = pgapi.access_table.table_open(rel, 1)?
+    defer pgapi.access_table.table_close(move r)
+    pgapi.RelationData.rd_refcnt(r.get())
+}
+```
+
+- `table_close` takes no lock mode: `with = ["lockmode"]` made the handle remember it. Closing while keeping the lock is `table_close_keep_lock`, generated because the rule lists `0` as a meaningful value.
+- **Header moves.** A service is named after the header that declares the function in the newest supported major. 96 functions have moved at least once (P5). In an older major the function still appears under the newest name, so author code does not change.
+- **A function missing in some majors** is missing from that major's service. Author code gates it with `@pg.only`, and the build error in the other majors names the range from the index.
+- **A signature that changed** follows each major by default. A rule may give one shape for all, where an added argument has a value that means "as before", with evidence.
+- `Mem`-class parameters: a function with an `allocated` result gains a leading `cx: pgood.Context`.
+- The layer that implements a service needs `std.Unsafe` and `pgsys`'s shim service. Authors never see either.
+
+### 5.2 Field access
+
+`Ref<T>` is a pointer with a lender. One accessor per field, in a namespace named after the struct:
+
+```blood
+namespace pgapi.Query
+pub fn commandType(r: pgood.Ref<pgsys.Query>) -> pgsys.CmdType needs { pgood.Peek }
+```
+
+CHECKED and run as a test (F7). `pgood.Peek` is a small service of typed loads. `Ref<T>`, `Anchor` and `Peek` are in `pgood` (00, sections 4.4 and 5.1). A pointer field returns `Option<Ref<U>> from { r }` unless a rule says it is never null. An embedded struct returns a `Ref` into it. A `List *` returns `pgood.ListRef<T>` when a rule gives the element type, which for node trees comes from the comments that `gen_node_support.pl` also relies on, reviewed. Writing a field is raw.
+
+Bitfields and flexible arrays use 01's C accessors.
+
+### 5.3 Structs that own
+
+A `linear` handle is generated for each type that some `owned` rule returns. If two functions return the same C type with different release functions (`table_open`, `index_open`), there are two handle types, and both lend `Ref<pgsys.RelationData>`.
+
+### 5.4 Hooks
+
+For every hook variable, from the function-pointer type:
+
+```blood
+@derive(Copy) pub struct ExecutorStart { pub queryDesc: pgood.Ref<pgsys.QueryDesc>, pub eflags: i32 }
+pub struct ExecutorStartPrev { priv f: u64 }
+pub fn ExecutorStartPrev.call(move p: ExecutorStartPrev, a: ExecutorStart) needs { chain } fails { pgood.Error }
+```
+
+- The name is the variable without `_hook`. `planner_hook` gives `pgapi.planner` and `pgapi.plannerPrev`.
+- `Prev` is used once, because `call` takes it by `move`.
+- Each parameter carries the vocabulary of 3.3. A pointer borrowed for the call cannot be stored outside it (F7).
+- The chain calls the previous hook if there was one, else the function in `standard`, such as `standard_ExecutorStart`. A hook with `standard = "none"` does nothing in that case.
+- The rule also gives the entry kind, and the few hooks that cannot use the normal wrapper: `emit_log_hook` is `error_in_flight` (02, section 8.1).
+
+The C side, one wrapper and one saved pointer per hook an extension uses, is emitted by 04. Modes such as `before`, `after` and `depth()` are 05's.
+
+### 5.5 Callback tables
+
+```blood
+@pg.callbacks(FdwRoutine, name: "places_fdw")
+pub struct Places { at: u64, names: Vec<str> }
+
+pub fn Places.BeginForeignScan(cx: pgood.Context, node: pgood.Ref<pgsys.ForeignScanState>, eflags: i32) -> Places ..
+pub fn Places.IterateForeignScan(mut s: Places, node: pgood.Ref<pgsys.ForeignScanState>, mut out: pgood.SlotWriter) -> bool ..
+```
+
+- **Companions are named after C members.** A member whose rule says it uses state takes `mut s` first; the one that `creates` state returns it; planner-side members take no state.
+- **Coverage is every such struct in the headers.** 15 has about 20 and 19 about 25, and they include `FdwRoutine`, `IndexAmRoutine`, `TableAmRoutine`, `TsmRoutine`, the three custom-scan tables, `OutputPluginCallbacks`, `ExtensibleNodeMethods`, `RmgrData` and, in 19, `CopyToRoutine` and `CopyFromRoutine`. Several are internal and get `raw` or `omit` with the reason.
+- The annotation can only be used for a table whose verdict is `wrapped`. For `raw` ones the author builds the struct in C layout with `@pg.callback` functions (05, section 13).
+- Data members of the struct, such as `amstrategies`, are arguments of the annotation or a companion `Places.config() -> pgapi.IndexAmConfig`, a generated struct of the non-pointer members.
+- Missing required members, a misspelled companion, and a wrong signature are errors at the author's line. A member that this major lacks is an error that names the range, unless gated.
+- 04 emits the C wrappers, the filled-in struct and the handler function. State is `Held` in 02's `Bound`.
+
+A row-producing member has a parameter that C does not: `SlotWriter`, from the rule `slot = "ss_ScanTupleSlot"`. The rule says which slot to fill; `pgood` does the filling.
+
+### 5.6 Globals, constants, macros
+
+Globals follow a rule with `reads` and `writes`: most are readable through a generated function in the header's service, volatile ones through a C accessor (01). Writing any global is raw. Constants need no verdict of their own: they have no contract, and a class rule covers them. Macros with a signature in `macros.toml` are functions of their header's service.
+
+### 5.7 The entry table
+
+`rules/entries.toml` gives, for each kind of entry, the wrapper and the services that exist there. Glue provides exactly those (00, section 5.1).
+
+| Entry kind | Wrapper | Groups |
+|---|---|---|
+| `sql_function`, `trigger`, `executor`, `planner`, `utility` | normal | all |
+| `parse` | normal | all |
+| `callback_scan`, `callback_plan`, `callback_am` | normal | all |
+| `decode` | normal | `anytime`, `session`, catalog reads |
+| `authentication` | normal | `anytime` |
+| `init` | normal | `anytime`, settings |
+| `worker` | normal | `anytime`; `session` after connecting; `transaction` inside `pgood.transaction` |
+| `xact_event`, `invalidation`, `exit`, `context_reset` | no-throw | `callback_safe` |
+| `redo` | normal, but an error ends recovery | page access only (05, section 9) |
+| `error_in_flight` | 02, section 8.1 | none, or `callback_safe` for `finally` |
+
+05 section 2.2 describes the same table for readers. This one is what the tool uses, and 05's is checked against it in CI.
+
+## 6. What the generated types must reject
+
+F7 compiled one right program and these eight wrong ones. Each is a test for every generated shape of its kind, in 00's rejection suite (AR-9).
+
+| # | Wrong program | Rejected with |
+|---|---|---|
+| 1 | Read a relation's descriptor after `table_close` | `live_view` |
+| 2 | Open a relation and never close it | `linear_not_consumed` |
+| 3 | Return a pointer borrowed from a relation that the function closes | `live_view` |
+| 4 | Call the previous hook twice | `use_after_move` |
+| 5 | Use a service that the entry does not provide | `service_wiring` |
+| 6 | Use a nullable result as if it were not null | `type_mismatch` |
+| 7 | Make a `Ref` from an integer without `std.Unsafe` | `service_wiring` |
+| 8 | Keep a hook's argument in a `Vec` that outlives the call | `convention_mismatch` |
+
+The limits are those of 00 section 4.3: these are catches by an incomplete checker, not proofs. A trap also skips `table_close`; the abort that follows releases the relation.
+
+## 7. Coverage and reports
+
+`pgood dev rules status`, a command of the repository and not of the shipped tool, prints for each major:
+
+```text
+pg18   functions 9,884   wrapped 0   raw 0   omit 0   unreviewed 9,884   stale 0
+       structs   1,495   ...
+       hooks        33   ...
+       tables       23   members 0 / 0
+```
+
+(Counts are illustrative until RULES-W2 exists.)
+
+- Every extension build reports unreviewed items **that the extension uses**, and `pgood info` gives the totals.
+- PGOOD's CI prints the totals on every change, forbids them to rise, and from M6 requires zero unreviewed and zero stale. No release happens before that (R14).
+- For a user's own headers, a fork, or a minor newer than the rules, items without a verdict exist only in `pgsys`, and the build says which. The user can add a rules file in the project through `[bindings]` in `pgood.toml` (01, section 9). Items it covers appear in `pgapi`.
+- **A stale rule does not break a user's build.** A new minor can change a function's body without changing its contract. The build notes it; CI blocks our release, not theirs.
+
+## 8. How the rules get written
+
+Nobody writes 10,000 rules by hand, and nobody should trust 10,000 rules that no one checked. The work is divided by who is good at what:
+
+1. **The analyzer** produces facts for every item.
+2. **Class rules** are written first. They should cover most of the surface.
+3. **AI agents draft the remaining items**, a header at a time, with the function's source, its callers and its facts at hand. A draft must cite evidence, and may answer `raw`.
+4. **The tool checks** every draft: the cited symbol exists in every major in range; no fact contradicts it; the release function takes the right type; the generated code compiles in all five majors.
+5. **A second agent, given the rule and the source but not the first one's reasoning**, tries to refute it. A disagreement goes to a person.
+6. **The maintainer reviews** class rules, all `nothrow` rules without a proof, all rules that overrule a fact, disagreements, and a random sample of each batch. If the sample shows more than one error in fifty, the batch is redone.
+7. **Generated tests** exercise what can be exercised: call with a missing object, call inside a failing transaction, leak checks after success and failure, on assert builds.
+
+`reviewed` records who did which of these. The order of work follows value: what `pgood` itself uses, then hooks and callback tables, then the headers pgrx extensions include most, then the rest. The order does not change the finish line.
+
+Adding a major: run 01 and the analyzer over it, extend ranges for everything unchanged, and review what is new or stale. From P5, 145 to 432 declarations change with each major. Bodies change more often than declarations; the number has not been measured (RULES-P5).
+
+## 9. Probes
+
+Done: F7 (shape), F8 (scale), F9 (analysis). Open:
+
+| ID | Question | Smallest program | Expected | Fallback |
+|---|---|---|---|---|
+| RULES-P1 | How much of 18.6 do class rules and facts cover before anyone writes an item rule? | 20 class rules over the 18.6 model | over 70% of functions | more drafting by agents; the finish line stays |
+| RULES-P2 | Are the derived facts other than "can throw" right often enough to help? | "may return NULL" and "allocates" for 200 functions, checked by hand | over 95% right when they claim something | drop the fact; reviewers supply it |
+| RULES-P3 | How often is an agent's draft wrong? | 5 headers of different kinds, about 200 functions, drafted twice and checked by the maintainer | under 2% wrong after refutation | narrower vocabulary, more `raw`, larger samples |
+| RULES-P4 | Does the shape hold against the real server? | `access_table`, `lsyscache`, `ExecutorStart` and a five-member FDW, generated from rules, on five majors with assertions | F7's results, no leak warnings | fix the shape before writing more rules |
+| RULES-P5 | How many cited definitions change between two minors and between two majors? | hash every function body in 18.x and 19 | under 15% per major | hash the control-flow facts instead of the text |
+| RULES-P6 | Does a callback table with every member present compile, and how large is it? | `TableAmRoutine` with stub companions on 15 and 19 | builds; only used wrappers are linked | emit wrappers only for companions that exist |
+
+RULES-P3 and P4 come first. If P3 fails badly, R14 becomes much more expensive, and the maintainer should know that before M2 ends.
+
+## 10. Work items
+
+| ID | Work | Depends on | Accepted when |
+|---|---|---|---|
+| RULES-W1 | Rule format, loader, precedence, error messages | BINDINGS-W4 | the examples here load; each documented mistake has a test |
+| RULES-W2 | Verdict accounting, evidence hashes, stale detection, `status` | RULES-W1, BINDINGS-W10 | every item of five majors is listed once; editing a cited function in a copy of the source reopens its rule |
+| RULES-W3 | Analyzer: call graph and "can throw", then the other facts | none | F9's result reproduced for five majors with every skipped file explained; a planted throw is found |
+| RULES-W4 | Class rules, and `builtin` through `pg_proc.dat` | RULES-W1, RULES-W3, TYPES-W3 | P1 measured; ten built-in functions of different types agree with SQL |
+| RULES-W5 | Emit services, owned handles, `Ref` accessors | RULES-W1, BINDINGS-W6, RUNTIME-W5 | P4's function part; section 6 rows 1 to 3 and 6 to 8 |
+| RULES-W6 | Emit hooks and chain | RULES-W5, CODEGEN-W5 | P4's hook part; every hook of five majors compiles; section 6 row 4 |
+| RULES-W7 | Emit callback tables, configs, state placement | RULES-W5, RUNTIME-W7 | P4's FDW part, P6; a missing required member is reported at the author's struct |
+| RULES-W8 | Entry table and its check against 05 | RULES-W1 | section 6 row 5 for every entry kind |
+| RULES-W9 | Drafting and refutation workflow, sampling | RULES-W2, RULES-W3 | P3, first measured by hand in M0, repeated through the tools with the same or better result |
+| RULES-W10 | The rules themselves, all majors | RULES-W4, RULES-W7, RULES-W8, RULES-W9 | zero unreviewed, zero stale |
+| RULES-W11 | Generated contract tests | RULES-W5, TOOLING-11 | runs for each `wrapped` function whose arguments can be made; the leak check is clean |
+| RULES-W12 | Reference documentation from rules, with evidence links | RULES-W10 | every `pgapi` item says what it owns, needs and does not check |
+
+## 11. Costs measured
+
+| | Result (F8, 18.6 signatures, 484 services, 7,365 operations) |
+|---|---|
+| `pgapi` source | 2.9 MB |
+| `blood check pgapi` | 2.3 to 2.8 s, 975 MB of memory |
+| Release build of an extension using one operation | 1.4 s cold, 0.10 s unchanged, 0.25 s after an edit |
+| Store size | 127 MB |
+| In the finished library | one shim symbol |
+
+The synthetic P5 package took 5.1 s to rebuild because the edit was in the same file. With `pgapi` as its own package, an author's edit does not rebuild it.
+
+Struct accessors, callback tables and documentation comments were not in that measurement. TOOLING-P9 covers the full set.
+
+## 12. Risks
+
+| Risk | Response |
+|---|---|
+| A wrong rule makes a wrapper that lies | Facts veto; careful defaults; refutation; sampling; contract tests; and the documentation shows the evidence |
+| R14 is a large amount of review | Class rules first, P1 and P3 measured early, `raw` always available |
+| Agents produce plausible but wrong evidence | The tool checks that each symbol exists; a second agent works without the first one's argument |
+| The service list in a signature grows long | Authors declare bundles; helpers in one file usually share a header |
+| Postgres's contracts live in comments that are wrong or missing | Source beats comments; when neither settles it, `raw` |
+| 975 MB to check `pgapi` is too much for small CI machines | Emit only the headers a project uses, found by `tool/source` from the author's code (TOOLING-P9's fallback) |
+
+## 13. Rejected alternatives
+
+| Alternative | Why not |
+|---|---|
+| Hand-written safe API over `pgsys`, as pgrx | R13. Also covers a popular subset only, which R14 rules out. |
+| Raw bindings plus documentation | Leaves ownership, nullability and errors to every author. |
+| Generate everything as `Option` and guarded, no rules | Honest about null and errors, silent about ownership, lifetimes and state, which cause most bugs. It is the default when nothing is known. |
+| Annotate Postgres's headers | We do not own them, and authors build against installed copies. |
+| One service per subsystem, or `Read` and `Write` | R11. Someone would have to assign and maintain it. The header is a division that Postgres maintains. |
+| Rules as Blood code | Could not be checked, counted or rewritten without compiling. |
