@@ -45,6 +45,7 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
   - Our own protocols and state machines (crossing between C and Blood, server instances, ports, installs) get a model in their tests with Blood's `verify` package, which tries every reachable state, and a broken variant that it must catch.
   - Parsers, codecs and conversions get `verify.property` or `verify.compare` tests. Those sample; they do not prove.
 - **No special knowledge of Postgres subsystems** in the core. If the runtime names one, such as subtransactions, it belongs in the generated bindings instead.
+- **Handwritten API covers four things only:** errors, SQL value conversion, memory contexts, and SQL generation. Anything else is generated. If a generated binding is awkward to use, improve the generator; do not write a wrapper.
 - **No logic in C.** Only generated wrappers, generated entry points, and one small helper that catches a Postgres error. If a fix seems to need special-case C, the design is wrong.
 - **Cleanup after an error belongs to Postgres.** Do not repair Postgres's state.
 - Bind only what Postgres's headers declare or refer to. No lists of external libraries.
