@@ -6,8 +6,9 @@
 /// compiler refuses to use it after the context is reset or deleted, and to return it from a place where it has ended.
 namespace pgood
 
-/// Memory that Postgres frees all at once. There are only views of one, and the address of a view is the C pointer.
-pub linear struct Context { priv unused: u8 }
+/// Memory that Postgres frees all at once. There are only views of one, and the address of a view is the C pointer. The
+/// `Cell` says that others change what is there.
+pub linear struct Context { priv unused: std.cell.Cell<u8> }
 /// A context of your own, below another. It must be ended: with `delete`, or with `keep`.
 pub linear struct Child { priv p: u64, priv parent: view Context }
 

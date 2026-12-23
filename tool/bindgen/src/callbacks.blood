@@ -381,7 +381,7 @@ fn Module.typed_callback(m: Module, k: rules.CallbackClaim, services: str) -> st
     for a in o.arguments {
         if a.name == parameter && a.typ.starts_with("std.ffi.CFn") { passed.push("std.ffi.CFn.from_raw(@NAME@_given.address())"); continue }
         if a.name != state { passed.push(if a.how == "" { a.name.clone() } else { "${a.how} ${a.name}" }); left.push(a.clone()); continue }
-        let p = "pgapi.pointer_to(${a.name})"
+        let p = "pgapi.pointer_to(mut ${a.name})"
         passed.push(if a.typ.starts_with("Option<") { ".Some($p)" } else { p })
         left.push(Argument { name: a.name.clone(), how: "mut", typ: "@STATE@" })
     }

@@ -285,7 +285,7 @@ fn address_of<T: ?Discard>(x: view T) -> u64 needs { std.Unsafe, pgood.Core } {
 }
 fn wrong<T: ?Discard>() -> T { assert false
     wrong<T>() }
-pub linear struct Anchor { priv id: u8 }
+pub linear struct Anchor { priv id: std.cell.Cell<u8> }
 /// A number that may point at something, for as long as that lasts.
 @derive(Copy) pub struct LentDatum { pub datum: pgsys.Datum, priv at: view Anchor }
 /// The memory context that is current now, for as long as this is in scope. Whoever calls `here` promises that it lasts.
@@ -302,16 +302,16 @@ pub fn put<T: std.Copy>(cx: MemoryContext, move value: T) -> std.ffi.MutPtr<T> n
 /// the library itself has.
 @derive(Copy) pub struct Lasting<T> { priv v: view T }
 /// The word of whoever calls it that `x` lasts that long.
-pub fn lasting<T: ?Discard>(x: T) -> Lasting<T> from {} needs { pgsys.Raw } { Lasting { v: standing<T>(address_of<T>(x)) } }
+pub fn lasting<T: ?Discard>(x: view T) -> Lasting<T> from {} needs { pgsys.Raw } { Lasting { v: standing<T>(address_of<T>(x)) } }
 /// The only handle through which something can be changed, so what an earlier call returned from it is not in use any more.
 /// Whoever owns the thing has one.
 pub linear struct Exclusive<T> { priv v: view T }
-pub fn Exclusive.it<T>(x: Exclusive<T>) -> view T from { x } { x.v }
+pub fn Exclusive.it<T: ?Discard>(x: Exclusive<T>) -> view T from { x } { x.v }
 /// The word of whoever calls it that nobody else uses `x` or anything that came from it. `done` ends the handle, not `x`.
-pub fn exclusive<T: ?Discard>(x: T) -> Exclusive<T> from { x } needs { pgsys.Raw } { Exclusive { v: standing<T>(address_of<T>(x)) } }
+pub fn exclusive<T: ?Discard>(x: view T) -> Exclusive<T> from { x } needs { pgsys.Raw } { Exclusive { v: standing<T>(address_of<T>(x)) } }
 pub fn done<T: ?Discard>(move x: Exclusive<T>) { let Exclusive { .. } = move x }
-/// The author's state as C hands it on. `aim` makes `w[0][0]` what is at `p`, until it is called with 0.
-pub fn pointer_to<S>(x: S) -> view Pointer from { x } needs { pgsys.Raw } { at_address<S, Pointer>(x, address_of<S>(x)) }
+/// The author's state as C hands it on. It is `mut` because the function that gets it back changes it. `aim` makes `w[0][0]` what is at `p`, until it is called with 0.
+pub fn pointer_to<S>(mut x: S) -> view Pointer from { x } needs { pgsys.Raw } { at_address<S, Pointer>(x, address_of<S>(x)) }
 pub fn aim<S>(mut w: Vec<Vec<S>>, p: u64, n: u64) needs { pgsys.Raw } {
     let v = std.ffi.MutPtr.from_raw<u64>(address_of<Vec<S>>(w[0]))
     v.write(p)

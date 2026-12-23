@@ -97,3 +97,6 @@ pub fn reset_after_it_was_kept(cx: pgood.Context, move c: pgood.Child) -> u64 ne
     c.reset()
     kept.used()
 }
+/// A tree walker gets this state back from C, and changes it.
+// refused: convention_mismatch
+pub fn state_that_is_only_looked_at(n: i64) needs { pgsys.Raw } { let _ = pgapi.pointer_to(n).raw() }

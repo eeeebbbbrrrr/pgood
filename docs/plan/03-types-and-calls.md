@@ -932,6 +932,22 @@ Rules for that file, each learned from a failure:
 7. A foreign call that moves or frees memory is followed by a write to the handle's field, or sits behind a service operation that takes the handle `mut` (4.5).
 8. Give a C function bytes through a parameter of type `[u8]`. A `str` parameter handed straight to a foreign operation counts as kept, and the caller's view is refused (CHECKED).
 9. In C, test `VARATT_IS_EXTERNAL` before `VARATT_IS_SHORT`: an external value answers yes to both.
+10. **What others change is behind a `std.cell.Cell`.** That is every handle of `pgapi`, and `Context`. Everything else that is lent is only read while it is lent.
+
+Rule 10 is about release builds. Blood tells LLVM what a function may do with the pointers it is given (`param_abi` in `compiler/codegen/abi.blood`, and CHECKED in the bitcode):
+
+| Parameter | LLVM is told | So |
+|---|---|---|
+| `x: T`, `x: view T` of a struct | `noalias readonly` | nobody writes there during the call |
+| `x: [T]`, `x: view str` | `noalias readonly` for the elements | the same |
+| `mut x: T` | `noalias` | only this function writes there |
+| any of these, if `T` has a `Cell`, an `Atomic` or a `Mutex` in it, not behind a pointer | neither | anyone may write there |
+
+The attributes hold for the pointer itself, not for pointers that are read from the struct, and loads carry none that say memory does not change. The way through `pgood_slot` hides nothing: LLVM follows the address back to the parameter. Two things went wrong for handles that were `{ priv first: u8 }` (CHECKED, on the Mac and on Linux, with and without LTO): a write through `x.raw()` was dropped, and a field that was read, changed by C and read again had its old value. `runtime/tests/src/handles.blood` has both. A dev build shows neither, and an offset added to the address can hide them, so run those tests with `--release`.
+
+`Cell` is Blood's own type for this, so nothing had to change in Blood. It costs nothing that can be measured: bloodstore's `->` takes 1245 instructions with it and without it.
+
+A write that does not go through a handle goes to a `mut` parameter, in the function that has it (`lent`, `point_at`, `swapped`, `aim`).
 
 ### 13.2 What it calls
 

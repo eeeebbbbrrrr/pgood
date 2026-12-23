@@ -345,6 +345,9 @@ pub fn emit(headers_: headers.Model, facts: headers.Facts, bound: Map<str, bool>
     Typed { text: move text, left_out: m.left_out.clone(), full: m.full, partial: m.partial, callbacks: move pieces, misfits: move report }
 }
 
+/// What is in the struct of a handle, of which there are only views. The `Cell` tells the compiler that others change what is
+/// there: C, and writes through `raw()`. Without it a release build drops such a write (03 section 13.1).
+const BEHIND: str = "{ priv first: std.cell.Cell<u8> }"
 /// `x.get()` for all that points at a struct: a copy of the struct. That `x` is still there is all it takes, so it is safe.
 /// Pointers in the copy are as C has them, since no contract says how long they last.
 priv fn Module.getting(m: Module, h: headers.Model) -> str {
@@ -392,14 +395,14 @@ priv fn Module.types(mut m: Module, s: Install, modes: Map<str, str>) -> str {
             text.push("pub linear struct $name { priv p: $c, priv lease: view Anchor }\npub fn ${method(name, "raw")}(x: $name) -> $c { x.p }\n/// For what `pgsys` gave.\npub fn ${method(name, "adopt")}(p: $c) -> $name needs { pgsys.Raw } { $name { p, lease: standing<Anchor>(1) } }\n/// The end of a loan: nothing happens in C.\npub fn ${method(name, "let_go")}(move x: $name) -> $c needs { pgsys.Raw } { let $name { p, .. } = move x\n    p }\n")
         } else {
             m.kinds.insert(name.clone(), Held.Lent)
-            text.push("pub linear struct $name { priv first: u8 }\npub fn ${method(name, "raw")}(x: $name) -> $c needs { pgsys.Raw } { std.ffi.MutPtr.from_raw(address_of<$name>(x)) }\n/// What `pgsys` gave, for as long as `at` lasts.\npub fn ${method(name, "lent")}<L: ?Discard>(at: L, p: $c) -> view $name from { at } needs { pgsys.Raw } { at_address<L, $name>(at, p.raw()) }\n")
+            text.push("pub linear struct $name $BEHIND\npub fn ${method(name, "raw")}(x: $name) -> $c needs { pgsys.Raw } { std.ffi.MutPtr.from_raw(address_of<$name>(x)) }\n/// What `pgsys` gave, for as long as `at` lasts.\npub fn ${method(name, "lent")}<L: ?Discard>(at: L, p: $c) -> view $name from { at } needs { pgsys.Raw } { at_address<L, $name>(at, p.raw()) }\n")
         }
         let held: Vec<u64> = [n for n in k.demanded.keys_view()]
         held.sort()
         for n in held {
             let mode = "$name${rules.type_name(mode_words(k.demanded.lookup(n) ?? ""))}"
             m.kinds.insert(mode.clone(), Held.Lent)
-            text.push("pub linear struct $mode { priv first: u8 }\n")
+            text.push("pub linear struct $mode $BEHIND\n")
         }
         for i in 0..k.guards.len() {
             let own = "$name${k.guards[i].suffix}"
