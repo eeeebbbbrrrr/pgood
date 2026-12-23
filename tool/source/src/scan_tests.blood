@@ -18,21 +18,34 @@ test "what a function takes, returns and can do is read" {
     let r = try { scan("a.blood", "namespace a\n@pg.fn\npub fn f(a: str, b: bool,\n    c: i64) -> str\n    needs { std.Unsafe, x.Y } // why\n    fails { E } { \"\" }")?.items } catch { _ => [] }
     assert r.len() == 1
     assert r[0].params == [.Text, .Bool, .Int8]
-    assert r[0].result == Kind.Text && r[0].fallible && r[0].expects.is_none()
+    assert r[0].result == Kind.Text && r[0].fallible && r[0].role == Role.Function
 }
 test "what a test must end with" {
     let r = try { scan("a.blood", "namespace a\n@pg.test(sqlstate: \"22P02\",\n         error: \"say \\\"no\\\"\")\npub fn f() fails { E } { }")?.items } catch { _ => [] }
     assert r.len() == 1
-    assert r[0].expects == .Some(Expect { sqlstate: "22P02", error: "say \"no\"" })
+    assert r[0].expects == Expect { sqlstate: "22P02", error: "say \"no\"" }
 }
 test "what is not understood is an error with its line" {
-    assert names("namespace a\n\n@pg.type\nstruct A { }") == "line 3: @pg.type is not supported yet, only @pg.test and @pg.fn"
+    assert names("namespace a\n\n@pg.type\nstruct A { }") == "line 3: @pg.type is not supported yet, only @pg.test, @pg.fn, @pg.init, @pg.callback, @pg.callback_addresses and @pg.hook"
     assert names("namespace a\n@pg.fn\npub fn f(a: Vec<u8>) { }") == "line 3: parameters of type `Vec<u8>` are not supported yet"
-    assert names("namespace a\n@pg.test\npub fn f() -> i32 { 1 }") == "line 3: a test takes nothing and returns nothing"
+    assert names("namespace a\n@pg.test\npub fn f() -> i32 { 1 }") == "line 3: @pg.test takes nothing and returns nothing"
     assert names("namespace a\n@pg.test\nfn f() { }").starts_with("line 3: expected `pub fn `")
     assert names("namespace a\n@pg.test(slow: \"x\") pub fn f() { }").starts_with("line 2: @pg.test has no `slow`")
 }
 test "blanking moves nothing and keeps doc comments attached" {
     let text = "namespace a\n/// Doc.\n@pg.test(error: \"x\")\npub fn f() { }\n@pg.fn pub fn g() { }\n"
     assert projected(text) == "namespace a\n/// Doc.\n//                  \npub fn f() { }\n       pub fn g() { }\n"
+}
+priv fn conf(c: str) -> str { try { std.text.join(scan("a.blood", "namespace a\n@pg.test(conf: \"$c\") pub fn f() { }")?.items[0].expects.conf, " & ") } catch { BadSource { why, .. } => why } }
+test "the settings of a server are read, and their order does not matter" {
+    assert conf("work_mem=1MB,jit=off") == "jit=off & work_mem=1MB" && conf("jit=off, work_mem=1MB") == conf("work_mem=1MB,jit=off")
+    assert conf("shared_preload_libraries=a, b, jit=off") == "jit=off & shared_preload_libraries=a,b"
+    assert conf("fast").starts_with("`conf` must be like")
+}
+test "what Postgres calls by itself" {
+    let r = try { scan("a.blood", "namespace a\n@pg.init pub fn i() { }\n@pg.callback(type: \"MemoryContextCallbackFunction\") pub fn c(at: u64) { }\n@pg.hook(emit_log, before) pub fn h(e: u64) { }")?.items } catch { _ => [] }
+    assert r.len() == 3 && r[0].role == Role.Init && r[1].role == Role.Callback && r[2].role == Role.LogHook
+    assert names("namespace a\n@pg.hook(planner, around)\npub fn h(e: u64) { }").starts_with("line 2: only `(emit_log, before)` is supported")
+    assert names("namespace a\n@pg.callback(type: \"MemoryContextCallbackFunction\")\npub fn c() { }") == "line 3: this callback takes one `u64` and returns nothing"
+    assert names("namespace a\n@pg.fn\npub fn f(a: u64) { }") == "line 3: `u64` is not an SQL type"
 }

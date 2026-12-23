@@ -23,6 +23,7 @@ test "a backend that had to be killed hung, one that died by itself crashed" {
 }
 test "what a passing test leaves behind is a failure" {
     assert judge(Ran { index: 0, pid: 1, ms: 1, ending: .Done, left: "1 saved errors" }, source.Expect {}, 1000) == .Failed("left behind: 1 saved errors")
+    assert judge(Ran { index: 0, pid: 1, ms: 1, ending: .Done, left: "1 saved errors" }, source.Expect { leaks: "why" }, 1000) == .Passed
 }
 test "the test whose backend was not warned is to blame" {
     let r: Vec<Ran> = [Ran { index: 4, pid: 1, ms: 1, ending: .Lost { told: true } }, Ran { index: 7, pid: 2, ms: 1, ending: .Lost { told: false } }, Ran { index: 9, pid: 3, ms: 1, ending: .Done }]

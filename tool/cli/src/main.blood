@@ -120,7 +120,7 @@ pub struct Options { list: bool, first: bool, release: bool, keep: bool, seed: u
 priv fn test_command(p: project.Project, s: project.Selection, o: Options, configs: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, std.sys.IoError } {
     let w = project.project(p)?
     let chosen: Vec<u64> = []
-    for n in 0..w.items.len() { if w.items[n].expects.is_some() && s.wants(w.items[n].full_name()) { chosen.push(n) } }
+    for n in 0..w.items.len() { if w.items[n].role == .Test && s.wants(w.items[n].full_name()) { chosen.push(n) } }
     if o.list {
         for n in chosen { say("${w.items[n].full_name()}   ${w.items[n].file}:${w.items[n].line}\n") }
         return 0
@@ -150,15 +150,23 @@ priv fn one_major(p: project.Project, w: project.Projected, chosen: Vec<u64>, s:
         let results: Vec<(testing.Ran, testing.Verdict)> = []
         let log: Map<u64, Vec<str>> = Map.new()
         let from = std.sys.Clock.now()
-        if !chosen.is_empty() {
-            let order: Vec<u64> = []
-            for n in testing.shuffled(chosen.len(), o.seed) { order.push(chosen[n]) }
-            let server = postgres.start(paths, i, "$home/test", o.sessions)?
+        let order: Vec<u64> = []
+        for n in testing.shuffled(chosen.len(), o.seed) { order.push(chosen[n]) }
+        postgres.clear("$home/test")?
+        // One server after the other, so that memory use stays bounded.
+        let n: u64 = 0
+        for (conf, tests) in testing.groups(w.items, order) {
+            n += 1
+            let settings: Vec<str> = ["dynamic_library_path=${base.above(b.library)}:$$libdir"]
+            for c in conf { settings.push(c.clone()) }
+            // The other groups still run. What this one has is reported as not run.
+            let server = postgres.start(paths, i, "$home/test/$n", o.sessions, settings) catch { base.Stop { why, .. } => { std.sys.Stdio.eprintln("pgood: $why"); continue }, _ => ? }
             defer server.stop()
             testing.install(server, b)?
-            results = testing.run_all(server, testing.Plan { items: w.items.clone(), order, sessions: o.sessions, limit_ms: o.timeout * 1000, first_only: o.first })?
+            let some = testing.run_all(server, testing.Plan { items: w.items.clone(), order: tests.clone(), sessions: o.sessions, limit_ms: o.timeout * 1000, first_only: o.first })?
             let text = std.sys.Fs.read_text(server.log) catch { _ => "" }
-            for (r, v) in results { if !(v is .Passed) { log.insert(r.index, testing.log_of(text, r.pid)) } }
+            for (r, v) in some { if !(v is .Passed) { log.insert(r.index, testing.log_of(text, r.pid)) }; results.push((r.clone(), v.clone())) }
+            if o.first && (some.any { x => !(x.1 is .Passed) }) { break }
         }
         let ms = (std.sys.Clock.now() - from) / 1_000_000
         say(testing.report(testing.Heading { files: w.files.clone(), major: i.major, project: p.name.clone(), release: o.release, seed: o.seed }, pure, w.items, results, chosen.len(), ms, log))

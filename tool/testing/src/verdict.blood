@@ -13,11 +13,11 @@ namespace testing
 @derive(Eq, Show) pub enum Verdict { Passed, Failed(str), Crashed(str), Hung(str) }
 
 /// How long after its cancel a backend may go on before it is killed.
-pub const GRACE_MS: u64 = 5000
+pub fn grace(limit_ms: u64) -> u64 { std.num.min(limit_ms, 5000) }
 
 pub fn judge(r: Ran, want: source.Expect, limit_ms: u64) -> Verdict {
     match r.ending {
-        .Lost { .. } => if r.ms >= limit_ms + GRACE_MS { .Hung("ran for ${limit_ms / 1000} s and ignored the cancel, so the backend was killed; a loop probably lacks CHECK_FOR_INTERRUPTS") }
+        .Lost { .. } => if r.ms >= limit_ms + grace(limit_ms) { .Hung("ran for ${limit_ms / 1000} s and ignored the cancel, so the backend was killed; a loop probably lacks CHECK_FOR_INTERRUPTS") }
             else { .Crashed("the backend died") }
         .Raised { code: "57014", .. } if r.ms >= limit_ms => .Hung("canceled after ${limit_ms / 1000} s")
         .Raised { code, message, detail } => {
@@ -25,15 +25,15 @@ pub fn judge(r: Ran, want: source.Expect, limit_ms: u64) -> Verdict {
             if want.sqlstate.is_empty() && want.error.is_empty() { return .Failed(said) }
             if !want.sqlstate.is_empty() && want.sqlstate != code { return .Failed("expected SQLSTATE ${want.sqlstate}, got $said") }
             if !message.contains(want.error) { return .Failed("expected an error with `${want.error}`, got $said") }
-            clean(r)
+            clean(r, want)
         }
         .Done => {
             if !want.sqlstate.is_empty() || !want.error.is_empty() { return .Failed("expected an error (${want.sqlstate}${if want.sqlstate.is_empty() || want.error.is_empty() { "" } else { ", " }}${want.error}), but it passed") }
-            clean(r)
+            clean(r, want)
         }
     }
 }
-priv fn clean(r: Ran) -> Verdict { if r.left.is_empty() { .Passed } else { .Failed("left behind: ${r.left}") } }
+priv fn clean(r: Ran, want: source.Expect) -> Verdict { if r.left.is_empty() || !want.leaks.is_empty() { .Passed } else { .Failed("left behind: ${r.left}") } }
 
 /// After a round in which connections broke: which test is to blame, and which must run again, alone.
 @derive(Eq, Show) pub struct Blame { pub guilty: Option<u64>, pub again: Vec<u64> }
@@ -43,7 +43,7 @@ pub fn blame(round: Vec<Ran>, limit_ms: u64) -> Blame {
     let killed = false
     for r in round {
         if r.ending is .Lost { told } {
-            if r.ms >= limit_ms + GRACE_MS { killed = true; continue }
+            if r.ms >= limit_ms + grace(limit_ms) { killed = true; continue }
             lost.push(r.index)
             if !told { suspects.push(r.index) }
         }

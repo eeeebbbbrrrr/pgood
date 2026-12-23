@@ -1,6 +1,6 @@
 namespace schema
 
-priv fn made(text: str) -> Glue { try { glue(source.scan("a.blood", text)?.items, false)? } catch { _ => Glue { blood: "", c: "", functions: "", tests: "", exports: [] } } }
+priv fn made(text: str) -> Glue { try { glue(source.scan("a.blood", text)?.items, false)? } catch { _ => Glue { services: "", blood: "", c: "", functions: "", tests: "", exports: [] } } }
 
 test "a function that can fail hands its error over, and text is converted" {
     let g = made("namespace a\n@pg.fn pub fn run(q: str, n: i64) -> i32 fails { E } { 1 }")
@@ -26,4 +26,20 @@ test "two items of one name are refused" {
 test "only the test build has the support for tests" {
     let g = try { glue([], true)? } catch { _ => made("") }
     assert g.exports.contains("entry_left_behind") && !made("namespace a").exports.contains("entry_left_behind")
+}
+test "a callback must not raise, and the log hook touches nothing and then calls the rest of the chain" {
+    let g = made("namespace a\n@pg.callback(type: \"MemoryContextCallbackFunction\") pub fn late(at: u64) fails { E } { }\n@pg.hook(emit_log, before) pub fn log(e: u64) { }")
+    assert g.c.contains("entry_pgood_callback_late(void *arg)\n{\n\tPGOOD_CALLBACK(pgood_callback_late((uint64) arg));\n}")
+    assert g.c.contains("entry_pgood_hook_emit_log(ErrorData *arg)\n{\n\tPGOOD_LOG(pgood_hook_emit_log((uint64) arg));\n\tif (pgood_prev_emit_log)\n\t\tpgood_prev_emit_log(arg);\n}")
+    assert g.exports == ["Pg_magic_func", "_PG_init"]
+}
+test "a library is initialized only if it asks for that" {
+    assert !made("namespace a\n@pg.fn pub fn f() { }").c.contains("_PG_init")
+    let g = made("namespace a\n@pg.init pub fn start() fails { E } { }")
+    assert g.c.contains("_PG_init(void)\n{\n\tPGOOD_ENTER(pgood_init(), pgood_raise);\n}")
+    assert g.blood.contains("try { a.start()? } catch { e => pgood.hand_over(e) }") && !g.blood.contains("emit_log")
+}
+test "the addresses of callbacks are there for every function" {
+    let g = made("namespace a\n@pg.callback_addresses\npub extern service Entries { }\n@pg.fn pub fn f() { }")
+    assert g.blood.contains("pgood_fn_f() { provide { std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core, a.Entries } { a.f() } }") && g.functions.contains("\"f\"") && !g.functions.contains("Entries")
 }

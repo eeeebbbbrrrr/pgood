@@ -27,11 +27,18 @@ priv fn copy_tree(from: str, to: str) needs { std.sys.Fs, std.sys.Process } fail
     } }
 }
 
-/// `home` is .pgood/pgNN/test. The caller holds its lock. What an earlier run left there goes away.
-pub fn start(p: base.Paths, i: Install, home: str, sessions: u64) -> Server needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+/// Stops the servers that earlier runs left below `home`, .pgood/pgNN/test, and deletes their files. The caller holds the
+/// lock of pgNN.
+pub fn clear(home: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(home)? { return }
+    for e in std.sys.Fs.list(home)? { end_left_over("$home/${e.name}/data")? }
+    std.sys.Fs.remove_tree(home)?
+}
+
+/// A server with its files in `home`, which does not exist yet. `settings` are like `work_mem=1MB`.
+pub fn start(p: base.Paths, i: Install, home: str, sessions: u64, settings: Vec<str>) -> Server needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
     let empty = template(p, i)?
     let data = "$home/data"
-    if std.sys.Fs.exists(home)? { end_left_over(data)?; std.sys.Fs.remove_tree(home)? }
     std.sys.Fs.make_dir_all(home)?
     copy_tree(empty, data)?
     // Not in .pgood: a socket's path has room for about 100 bytes.
@@ -40,6 +47,7 @@ pub fn start(p: base.Paths, i: Install, home: str, sessions: u64) -> Server need
     let log = "$home/server.log"
     let argv: Vec<str> = ["${i.bin}/postgres", "-D", data.clone(), "-k", socket.clone(), "-p", "$PORT"]
     for s in ["listen_addresses=", "fsync=off", "full_page_writes=off", "restart_after_crash=on", "log_line_prefix=%p ", "max_connections=${sessions + 10}"] { argv.push("-c"); argv.push(s.clone()) }
+    for s in settings { argv.push("-c"); argv.push(s.clone()) }
     let c = std.sys.argv_command(argv)
     c.env = .Some(child_env())
     // In our process group, so that an interrupt from the terminal stops it too.
@@ -50,7 +58,7 @@ pub fn start(p: base.Paths, i: Install, home: str, sessions: u64) -> Server need
         .Err(e) => { let std.sys.IoDetachError { child: c, error } = move e; c.abort(); fail error }
     }
     let s = Server { dir: home.clone(), socket, log, pid }
-    if !s.ready() { s.stop(); fail base.Stop { code: 1, why: "the server did not start; see ${s.log}" } }
+    if !s.ready() { s.stop(); fail base.Stop { code: 1, why: "the server did not start${if settings.is_empty() { "" } else { " with ${std.text.join(settings, ", ")}" }}; see ${s.log}" } }
     s
 }
 

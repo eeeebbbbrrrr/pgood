@@ -2,6 +2,7 @@
 namespace project
 
 pub struct Bindings { pub dir: str, pub flags: Vec<str> }
+/// `library` is in a directory where Postgres can find it by the name of the project.
 pub struct Built { pub library: str, pub functions: str, pub tests: str, pub workspace: str }
 
 /// The bindings of one install, with their C compiled. Everyone who has the same install, runtime and tool shares them.
@@ -54,6 +55,22 @@ priv fn sync(dir: str, files: Vec<(str, str)>) needs { std.sys.Fs } fails { base
     for f in base.files_in(dir)? { if !wanted.contains(f) { std.sys.Fs.remove("$dir/$f")? } }
 }
 
+/// Fetches the Blood packages that the author's package.lock names, and writes that file if the project has none yet.
+/// `blood pkg lock` cannot do it in the project itself, where there is no `pgsys`.
+priv fn dependencies(p: Project, paths: base.Paths, ws: str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    let (own, used, done) = ("${p.root}/package.lock", "$ws/package.lock", "$ws/fetched.lock")
+    if !std.sys.Fs.exists(own)? {
+        if !base.read("${p.root}/package.blood")?.contains("source:") { return }
+        let _ = base.output_of("blood pkg lock", [paths.blood.clone(), "pkg", "lock"], ws)?
+        base.put(own, base.read(used)?)?
+    }
+    let locked = base.read(own)?
+    if std.sys.Fs.exists(done)? && base.read(done)? == locked { return }
+    base.put(used, locked)?
+    let _ = base.output_of("blood pkg fetch", [paths.blood.clone(), "pkg", "fetch"], ws)?
+    base.put(done, locked)?
+}
+
 /// The test library of one major and mode.
 pub fn build(p: Project, w: Projected, paths: base.Paths, i: postgres.Install, b: Bindings, release: bool) -> Built needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
     let g = schema.glue(w.items, true) catch { schema.Twice { name, first, second } => fail base.Stop { code: 1, why: "$second: a second `$name`; the first is at $first" } }
@@ -67,9 +84,11 @@ pub fn build(p: Project, w: Projected, paths: base.Paths, i: postgres.Install, b
     for f in base.files_in(paths.testing)? { generated.push(("src/$f", base.read("${paths.testing}/$f")?)) }
     sync("$ws/pgsys", generated)?
     sync("$ws/${p.name}", w.files)?
-    let manifest = "Package {\n    name: \"glue\"\n    src: \"src\"\n    deps: [Dep { name: \"pgsys\", allow_ffi: true }, Dep { name: \"${p.name}\", allow_ffi: true }]\n    ffi: Ffi { symbols: [\"pgood_*\"] }\n}\n"
+    let manifest = "Package {\n    name: \"glue\"\n    src: \"src\"\n    deps: [Dep { name: \"pgsys\", allow_ffi: true }, Dep { name: \"${p.name}\", allow_ffi: true }]\n    ffi: Ffi { symbols: [\"pgood_*\", \"entry_*\"] }\n}\n"
     sync("$ws/glue", [("package.blood", manifest), ("src/glue.blood", g.blood.clone())])?
     base.put("$ws/workspace.blood", "Workspace { members: [\"pgsys\", \"${p.name}\", \"glue\"] }\n")?
+
+    dependencies(p, paths, ws)?
 
     let mode = if release { "release" } else { "dev" }
     let out = "$home/out/test-$mode"
@@ -78,7 +97,8 @@ pub fn build(p: Project, w: Projected, paths: base.Paths, i: postgres.Install, b
     let _ = base.output_of("pg${i.major}: blood build", [paths.blood.clone(), "build", "glue", "--emit", "staticlib", "--host-trap", "--$mode", "-o", archive.clone()], ws)?
     base.put("$out/entries.c", g.c)?
     link.compile(b.flags, "$out/entries.c", "$out/entries.o", [])?
-    let library = "$out/${p.name}.so"
+    // Postgres adds this ending to a name without one, as in shared_preload_libraries.
+    let library = "$out/${p.name}${if std.os.target() is .MacOs && i.major >= 16 { ".dylib" } else { ".so" }}"
     link.link("${i.bin}/postgres", g.exports, ["${b.dir}/pgood-test.o", "${b.dir}/wrappers.o", "$out/entries.o", archive], library)?
     Built { library, functions: g.functions, tests: g.tests, workspace: ws }
 }

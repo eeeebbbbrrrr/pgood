@@ -1,6 +1,6 @@
 namespace testing
 
-priv fn item(name: str) -> source.Item { source.Item { name: name.clone(), namespace_: "geo", file: "src/geo.blood", line: 7, params: [], result: .Nothing, fallible: true, expects: .Some(source.Expect {}) } }
+priv fn item(name: str) -> source.Item { source.Item { role: .Test, name: name.clone(), namespace_: "geo", file: "src/geo.blood", line: 7, params: [], result: .Nothing, fallible: true, expects: source.Expect {} } }
 test "a report names each failure and how to run it again" {
     let all: Vec<(Ran, Verdict)> = [(Ran { index: 0, pid: 1, ms: 1, ending: .Done }, .Passed), (Ran { index: 1, pid: 42, ms: 1, ending: .Lost { told: false } }, .Crashed("the backend died"))]
     let log: Map<u64, Vec<str>> = Map.new()

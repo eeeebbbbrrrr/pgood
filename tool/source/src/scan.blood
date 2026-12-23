@@ -1,25 +1,43 @@
-/// Finds `@pg.fn` and `@pg.test` in an author's file, and blanks them so that Blood accepts the file.
+/// Finds the `@pg.` annotations in an author's file, and blanks them so that Blood accepts the file.
 ///
 /// This stands in for `tool/source` (06, section 4.4), which will read the file with Blood's own parser. It knows strings,
 /// characters, comments and brackets, and one form: the annotation, then `pub fn` with parameters and results of the
-/// types in `Kind`. Anything else that starts with `@pg.` is an error, so nothing is ignored in silence.
+/// types in `Kind`. The annotations are those of `Role`. Anything else that starts with `@pg.` is an error, so nothing is
+/// ignored in silence.
 namespace source
 
-/// The types that glue can convert so far.
-@derive(Copy, Eq, Show) pub enum Kind { Nothing, Int4, Int8, Bool, Text }
-priv fn kind_of(name: str) -> Option<Kind> { match name { "()" => .Some(.Nothing), "i32" => .Some(.Int4), "i64" => .Some(.Int8), "bool" => .Some(.Bool), "str" => .Some(.Text), _ => .None } }
+/// What a function is for.
+@derive(Copy, Eq, Show) pub enum Role {
+    /// @pg.fn
+    Function
+    /// @pg.test
+    Test
+    /// @pg.init: runs once, when Postgres loads the library.
+    Init
+    /// @pg.callback(type: "MemoryContextCallbackFunction"): Postgres calls it with an address, and it must not raise.
+    Callback
+    /// @pg.hook(emit_log, before)
+    LogHook
+    /// @pg.callback_addresses, on a `pub extern service` with the C entry points of callbacks: glue provides it.
+    Addresses
+}
+/// The types that glue can convert so far. An `Address` goes only to callbacks and hooks.
+@derive(Copy, Eq, Show) pub enum Kind { Nothing, Int4, Int8, Bool, Text, Address }
+priv fn kind_of(name: str) -> Option<Kind> { match name { "()" => .Some(.Nothing), "i32" => .Some(.Int4), "i64" => .Some(.Int8), "bool" => .Some(.Bool), "str" => .Some(.Text), "u64" => .Some(.Address), _ => .None } }
 
 @derive(Eq, Show) pub struct Item {
+    pub role: Role
     pub name: str
     pub namespace_: str
     pub file: str, pub line: u64
     pub params: Vec<Kind>
     pub result: Kind
     pub fallible: bool
-    pub expects: Option<Expect>        // `.None` for @pg.fn
+    pub expects: Expect                // for @pg.test
 }
-/// What a test must end with. Empty strings: it must pass.
-@derive(Eq, Show) pub struct Expect { pub sqlstate: str = "", pub error: str = "" }
+/// What a test must end with: with no strings, it must pass. `leaks`: why it may leave something behind. `conf`: the
+/// settings of the server that it needs, sorted.
+@derive(Eq, Show) pub struct Expect { pub sqlstate: str = "", pub error: str = "", pub leaks: str = "", pub conf: Vec<str> = [] }
 
 pub struct BadSource { pub file: str, pub line: u64, pub why: str }
 pub struct Scanned { pub items: Vec<Item>, pub text: str }
@@ -83,7 +101,7 @@ priv fn Reader.name(mut r: Reader) -> str {
 }
 priv fn Reader.expect(mut r: Reader, w: str) fails { BadSource } {
     r.gap()?
-    if !r.sees(w) { fail r.bad("expected `$w` here: an annotation must stand before `pub fn`") }
+    if !r.sees(w) { fail r.bad("expected `$w` here") }
     r.at += w.len()
 }
 
@@ -114,12 +132,21 @@ priv fn Reader.item(mut r: Reader, space: str) -> (Item, u64) fails { BadSource 
     let line = line_at(r.s, r.at)
     r.at += 4
     let what = r.name()
-    let expects: Option<Expect> = match what {
-        "test" => .Some(r.expectation()?)
-        "fn" => .None
-        _ => fail r.bad("@pg.$what is not supported yet, only @pg.test and @pg.fn")
+    let expects = Expect {}
+    let role: Role = match what {
+        "test" => { expects = r.expectation()?; .Test }
+        "fn" => .Function
+        "init" => .Init
+        "callback" => { r.exactly("(type: \"MemoryContextCallbackFunction\")")?; .Callback }
+        "hook" => { r.exactly("(emit_log, before)")?; .LogHook }
+        "callback_addresses" => .Addresses
+        _ => fail r.bad("@pg.$what is not supported yet, only @pg.test, @pg.fn, @pg.init, @pg.callback, @pg.callback_addresses and @pg.hook")
     }
     let end = r.at
+    if role == .Addresses {
+        r.expect("pub extern service ")?
+        return (Item { role, name: r.name(), namespace_: space.clone(), file: r.file.clone(), line, params: [], result: .Nothing, fallible: false, expects }, end)
+    }
     r.expect("pub fn ")?
     r.gap()?
     let name = r.name()
@@ -149,10 +176,19 @@ priv fn Reader.item(mut r: Reader, space: str) -> (Item, u64) fails { BadSource 
         else if r.sees("fails") { fallible = true; r.at += 5; r.gap()?; r.bracket()? }
         else { break }
     }
-    if expects.is_some() && (!params.is_empty() || result != .Nothing) { fail r.bad("a test takes nothing and returns nothing") }
-    (Item { name, namespace_: space.clone(), file: r.file.clone(), line, params, result, fallible, expects }, end)
+    match role {
+        .Function => if params.contains(.Address) || result == .Address { fail r.bad("`u64` is not an SQL type") }
+        .Callback | .LogHook => if params != [.Address] || result != .Nothing { fail r.bad("this callback takes one `u64` and returns nothing") }
+        _ => if !params.is_empty() || result != .Nothing { fail r.bad("@pg.$what takes nothing and returns nothing") }
+    }
+    (Item { role, name, namespace_: space.clone(), file: r.file.clone(), line, params, result, fallible, expects }, end)
 }
-/// `(sqlstate: "22P02", error: "text")`, or nothing.
+/// The arguments of an annotation of which one form is supported.
+priv fn Reader.exactly(mut r: Reader, form: str) fails { BadSource } {
+    if !r.sees(form) { fail r.bad("only `$form` is supported here so far") }
+    r.at += form.len()
+}
+/// `(sqlstate: "22P02", error: "text", conf: "a=1, b=2")`, or nothing.
 priv fn Reader.expectation(mut r: Reader) -> Expect fails { BadSource } {
     let e = Expect {}
     if r.here() != '(' { return e }
@@ -173,10 +209,24 @@ priv fn Reader.expectation(mut r: Reader) -> Expect fails { BadSource } {
         match key {
             "sqlstate" => e.sqlstate = value
             "error" => e.error = value
-            _ => fail r.bad("@pg.test has no `$key` yet, only `sqlstate` and `error`")
+            "leaks" => e.leaks = value
+            "conf" => match settings_in(value) { .Some(c) => e.conf = c, .None => fail r.bad("`conf` must be like \"work_mem=1MB, jit=off\"") }
+            _ => fail r.bad("@pg.test has no `$key` yet, only `sqlstate`, `error`, `leaks` and `conf`")
         }
     }
     e
+}
+
+/// `a=1, b=x,y` is two settings: a part without `=` belongs to the value before it.
+/// `.None` if there is no value for it to belong to.
+priv fn settings_in(conf: str) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    for part in conf.split(",") {
+        let p = part.trim()
+        if p.contains("=") { out.push(p.clone()) } else if out.is_empty() { return .None } else { let last = out.pop() ?? ""; out.push("$last,$p") }
+    }
+    out.sort()
+    .Some(out)
 }
 
 /// No byte moves. An annotation alone on its lines becomes comments, so that a doc comment above it still belongs to the
@@ -195,6 +245,9 @@ priv fn blanked(text: str, blanks: Vec<(u64, u64)>) -> str {
     }
     (std.text.from_utf8_slice(b) ?? "").clone()
 }
-/// The name in both languages. Postgres has functions with short names of its own.
-pub fn Item.symbol(i: source.Item) -> str { if i.expects.is_some() { "pgood_test_${i.name}" } else { "pgood_fn_${i.name}" } }
+/// The name in both languages. Postgres has functions with short names of its own. There is one `_PG_init`, and one body
+/// for each hook.
+pub fn Item.symbol(i: source.Item) -> str {
+    match i.role { .Function => "pgood_fn_${i.name}", .Test => "pgood_test_${i.name}", .Init => "pgood_init", .Callback => "pgood_callback_${i.name}", .LogHook => "pgood_hook_emit_log", .Addresses => i.full_name() }
+}
 pub fn Item.full_name(i: source.Item) -> str { "${i.namespace_}.${i.name}" }

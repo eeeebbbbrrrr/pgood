@@ -7,8 +7,20 @@ priv linear struct Job { conn: pg.Conn, index: u64, name: str }
 priv fn Job.drop(move j: Job) needs { std.sys.Net, std.sys.Poll } { let Job { conn, index: _, name: _ } = move j
     conn.close() }
 
-priv fn expect_of(i: source.Item) -> source.Expect { match i.expects { .Some(e) => e.clone(), .None => source.Expect {} } }
-priv fn Plan.verdict(p: Plan, r: Ran) -> Verdict { judge(r, expect_of(p.items[r.index]), p.limit_ms) }
+priv fn Plan.verdict(p: Plan, r: Ran) -> Verdict { judge(r, p.items[r.index].expects, p.limit_ms) }
+
+/// The tests in the order given, apart for each set of server settings. Those that need none come first.
+pub fn groups(items: Vec<source.Item>, order: Vec<u64>) -> Vec<(Vec<str>, Vec<u64>)> {
+    let out: Vec<(Vec<str>, Vec<u64>)> = [([], [])]
+    for i in order {
+        let conf = items[i].expects.conf
+        let at: u64 = 0
+        while at < out.len() && out[at].0 != conf { at += 1 }
+        if at == out.len() { out.push((conf.clone(), [])) }
+        out[at].1.push(i)
+    }
+    out.filter { g => !g.1.is_empty() }
+}
 
 /// Every test of the plan with its verdict, in the order they ended.
 pub fn run_all(s: postgres.Server, p: Plan) -> Vec<(Ran, Verdict)> needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop } {
@@ -21,7 +33,7 @@ pub fn run_all(s: postgres.Server, p: Plan) -> Vec<(Ran, Verdict)> needs { std.s
         let broke = false
         for r in round {
             if r.ending is .Lost { .. } { broke = true }
-            if r.ending is .Lost { .. } && r.ms < p.limit_ms + GRACE_MS && b.guilty != .Some(r.index) { continue }
+            if r.ending is .Lost { .. } && r.ms < p.limit_ms + grace(p.limit_ms) && b.guilty != .Some(r.index) { continue }
             done.insert(r.index)
             out.push((r.clone(), p.verdict(r)))
         }
@@ -85,7 +97,7 @@ priv fn one(mut c: pg.Conn, index: u64, name: str, limit_ms: u64) -> Ran needs {
     let from = std.sys.Clock.now()
     let left = ""
     let ending: Ending = scope {
-        let dog = fork { watchdog(pid, limit_ms + GRACE_MS) }
+        let dog = fork { watchdog(pid, limit_ms + grace(limit_ms)) }
         let r: Result<(), pg.Error> = try {
             let _ = c.simple_query("set application_name = '$name'; set statement_timeout = $limit_ms")?
             let _ = c.simple_query("begin")?
