@@ -203,7 +203,7 @@ What SQL can hand to a function and take back: arrays, rows, sets, custom types 
 
 ### M5. bloodstore and the remaining types
 
-**Items:** STORE-W1 to STORE-W7; TYPES-W8, 9, 10, 11, 16, 18; RUNTIME-W11, 13, 15; TOOLING-16, 17.
+**Items:** STORE-W1 to STORE-W7; TYPES-W8, 9, 10, 11, 16, 18; RUNTIME-W11, 13, 15; TOOLING-16, 16a, 17.
 
 **Exit:** `bloodstore`, the hstore equivalent of [08](08-bloodstore.md), agrees with contrib `hstore` on every shared operation and beats it in the two measured cases. Its index support uses generated bindings only. `pgood lsp` and `bench` work.
 
