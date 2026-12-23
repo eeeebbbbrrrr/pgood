@@ -88,7 +88,7 @@ One addition: `bloodstore_agg(text, text)`, an aggregate with a combine function
 |---|---|---|
 | GIN, default | `bloodstore_ops` | `@>`, `?`, `?&`, `?|` |
 | GIN | `bloodstore_pair_ops` | `@>` only; smaller |
-| GiST | `bloodstore_gist_ops(siglen)` | the same four, as signatures; always rechecks |
+| GiST | `bloodstore_gist_ops(siglen)` | the same four, as signatures; always rechecks; the default for GiST, with 16 bytes |
 | btree | `bloodstore_btree_ops` | equality and order |
 | hash | `bloodstore_hash_ops` | equality, with the 64-bit seeded form |
 
@@ -146,7 +146,7 @@ Subscripting is the awkward one. `SubscriptRoutines` has two function pointers, 
 | STORE-W1 | Format, parser, search and merge as pure Blood | STORE-P1 | done: pure tests pass; malformed input never traps |
 | STORE-W2 | Type, I/O, functions, operators, casts | STORE-W1, TYPES-W13, CODEGEN-W7 | done, but for maps of records: agrees with hstore on generated input, five majors |
 | STORE-W3 | btree and hash classes, `bloodstore_agg` | STORE-W2, CODEGEN-W8 | done: `amcheck` is clean; parallel and serial aggregates agree |
-| STORE-W4 | GIN and GiST classes, on generated bindings | STORE-W2, API-21 | GIN done, GiST begun: index and sequential scans agree; no recheck for short pairs |
+| STORE-W4 | GIN and GiST classes, on generated bindings | STORE-W2, API-21 | done: index and sequential scans agree; no recheck for short pairs |
 | STORE-W5 | Sliced lookups | STORE-W2, TYPES-W4 | done; `lz4` is not measured: STORE-P2's gain holds |
 | STORE-W6 | Subscripting | STORE-W2, RULES-W7 | waits for `subscript` of `@pg.type`: hstore's subscript tests pass |
 | STORE-W7 | Benchmarks and README | STORE-W3 to STORE-W6 | begun; index build time and size are missing: results for every case in section 7 |

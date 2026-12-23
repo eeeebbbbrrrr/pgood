@@ -1,0 +1,55 @@
+/// What the GiST index stores for a map or for many maps: a row of bits. Every entry of a map sets one, and a search looks for
+/// the bits of its own entries. A bit can have been set by another entry, so each map that is found is looked at again.
+/// Nothing here needs a server.
+namespace bloodstore
+
+fn bit_of(entry: [u8], size: u64) -> u64 { std.crypto.siphash13(0, 0, entry) % (size * 8) }
+/// The bits of a map, in `size` bytes.
+fn signature(s: Store, size: u64) -> Vec<u8> {
+    let bits = Vec.filled(size, 0u8)
+    for all in [key_entries(s), pair_entries(s)] { for e in all { let b = bit_of(e, size); bits[b / 8] |= 1u8 << (b % 8).to_u8() } }
+    bits
+}
+fn has_bit(bits: [u8], entry: [u8]) -> bool { let b = bit_of(entry, bits.len()); bits[b / 8] >> (b % 8).to_u8() & 1 == 1 }
+fn add_bits(mut to: Vec<u8>, more: [u8]) { for i in 0..more.len() { to[i] |= more[i] } }
+/// How many bits `added` has that `bits` does not.
+fn new_bits(bits: [u8], added: [u8]) -> u64 { let n: u64 = 0
+    for i in 0..bits.len() { n += (added[i] & ~bits[i]).popcount().to_u64() }
+    n }
+fn distance(a: [u8], b: [u8]) -> u64 { let n: u64 = 0
+    for i in 0..a.len() { n += (a[i] ^ b[i]).popcount().to_u64() }
+    n }
+
+/// Which of the signatures of a full page go to a second one. The two that differ most begin the pages. The others follow the
+/// one that they are nearer to, the clearest cases first, as long as no page gets more than three quarters.
+fn divided(all: Vec<Vec<u8>>) -> Vec<bool> {
+    let (left, right, most): (u64, u64, u64) = (0, 1, 0)
+    for i in 0..all.len() { for j in i + 1..all.len() { let d = distance(all[i], all[j]); if d > most { left = i; right = j; most = d } } }
+    let order = [(distance(all[i], all[left]).to_i64() - distance(all[i], all[right]).to_i64(), i) for i in 0..all.len()]
+    order.sort_by { a, b => b.0.abs().cmp(a.0.abs()) }
+    let second = Vec.filled(all.len(), false)
+    second[right] = true
+    let (first, others): (u64, u64) = (1, 1)
+    for (nearer, i) in order {
+        if i == left || i == right { continue }
+        let full = all.len() * 3 / 4
+        second[i] = others < full && (nearer > 0 || nearer == 0 && others < first || first >= full)
+        if second[i] { others += 1 } else { first += 1 }
+    }
+    second
+}
+
+test "a signature has the bits of what is in it" {
+    let (a, b) = (signature(Store.of([("a", .Some("1")), ("b", .None)]), 16), signature(Store.of([("c", .Some("2"))]), 16))
+    for e in [key_entry("a"), key_entry("b"), entry('p', "a", "1"), entry('n', "b", "")] { assert has_bit(a, e) }
+    assert !has_bit(a, entry('p', "a", "2")) && !has_bit(b, key_entry("a"))
+    assert new_bits(a, b) + new_bits(b, a) == distance(a, b) && distance(a, a) == 0
+    let both = a.clone()
+    add_bits(mut both, b)
+    assert new_bits(both, a) == 0 && new_bits(both, b) == 0
+}
+test "a full page is divided by what is alike" {
+    assert divided([[1], [255], [3], [254], [1], [127]]) == [true, false, true, false, true, false] || divided([[1], [255], [3], [254], [1], [127]]) == [false, true, false, true, false, true]
+    let same = divided([[7u8] for _ in 0..100])
+    assert same.filter({ x => x }).len() == 50
+}

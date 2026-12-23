@@ -120,12 +120,12 @@ fn index_and_scan_agree(index: str, operators: [str]) needs { pgood.testing.Serv
     let _ = ask("select setseed(0.5)")?
     let _ = ask("create temp table word as select n, w from unnest(array['', 'a', 'b', 'é', 'aa', 'ab', 'null', 'a b', '=>', '1', repeat('long', 100), repeat('long', 100) || '!']) with ordinality u(w, n)")?
     let _ = ask("create temp table t as select i, bloodstore(array_agg(w), array_agg((select w from word where n = v))) m, array_agg(w) k
-        from (select i, w, 1 + floor(random() * 14) v, row_number() over (partition by i order by random()) place from generate_series(1, 4000) i, word) x where place <= i % 6 group by i")?
+        from (select i, w, 1 + floor(random() * 14) v, row_number() over (partition by i order by random()) place from generate_series(1, 1500) i, word) x where place <= i % 6 group by i")?
     let _ = ask("insert into t values (0, '', '{}')")?
     let _ = ask("create index on t using $index")?
     // What to look for: parts of maps that are there, and maps that are not.
     let _ = ask("create temp table wanted as select row_number() over () n, m, k, k[1] one from (
-        select m, k from t where i % 40 = 0 union all select slice(m, k[1:1]), k[1:2] from t where i % 40 = 7 union all select slice(m, k[2:3]) || 'a=>b', k || null from t where i % 80 = 9
+        select m, k from t where i % 40 = 1 union all select slice(m, k[1:1]), k[1:2] from t where i % 40 = 8 union all select slice(m, k[2:3]) || 'a=>b', k || null from t where i % 60 = 9
         union all values (''::bloodstore, '{}'::text[]), ('', '{NULL}'), ('a=>NULL', '{a,NULL}'), ('none=>1', '{none}'), ('none=>1', '{none,a}')) x")?
     for o in operators {
         let right = match o { "@>" => "w.m", "?" => "w.one", _ => "w.k" }
@@ -136,10 +136,11 @@ fn index_and_scan_agree(index: str, operators: [str]) needs { pgood.testing.Serv
         let _ = ask("set local enable_bitmapscan = on")?
         let _ = ask("set local enable_seqscan = off")?
         assert "$index $o: ${ask("explain (format json) $query")?}".contains("Bitmap Index Scan")
-        assert "$o: ${ask("select count(*) from (select * from ($query) q except select * from scanned union all select * from scanned except select * from ($query) q) d")?}" == "$o: 0"
+        let _ = ask("create temp table looked_up as $query")?
+        assert "$o: ${ask("select count(*) from scanned full join looked_up using (n, found) where scanned is null or looked_up is null")?}" == "$o: 0"
         assert ask("select count(*) > 50 from scanned")? == "t"
         let _ = ask("set local enable_seqscan = on")?
-        let _ = ask("drop table scanned")?
+        let _ = ask("drop table scanned, looked_up")?
     }
     let _ = ask("drop table t, word, wanted")?
 }

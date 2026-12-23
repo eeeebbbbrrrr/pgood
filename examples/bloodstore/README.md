@@ -32,9 +32,9 @@ select m from paint where m @> 'color=>red, n=>7';
 
 About PGOOD:
 
-- **A whole extension.** A type, operators, casts, sets, an aggregate, and classes for btree, hash and GIN, in a few files.
+- **A whole extension.** A type, operators, casts, sets, an aggregate, and classes for btree, hash, GIN and GiST, in a few files.
 - **SQL of your own.** `@pg.sql` adds statements to the script, in the right place.
-- **An index class of your own.** `gin.blood` has the functions that GIN calls. They take and give addresses, which are `internal` in SQL. What the index stores and what follows from it are in `entries.blood`, which has no addresses.
+- **Index classes of your own.** `gin.blood` and `gist.blood` have the functions that GIN and GiST call. They take and give addresses, which are `internal` in SQL. What the indexes store and what follows from it are in `entries.blood` and `signature.blood`, which have no addresses. The GiST class has an option, `siglen`.
 - **Reading a part of a value.** Postgres stores a large map outside its row. `->`, `?` and `defined` take it as `pgood.Bytea` and fetch the lengths, the keys and one value, not the rest (`lookup.blood`).
 
 About [Blood](https://blood-lang.org):
@@ -82,7 +82,7 @@ pgood test --release  # with the build that `pgood install` makes
 
 ## Benchmarks
 
-Against `hstore`, with the same maps in both. Medians of nine runs, or five for the index, on PostgreSQL 18.7 and an Apple M4 Pro that had other work to do, one process, release build.
+Against `hstore`, with the same maps in both. Medians of nine runs, or five for the indexes, on PostgreSQL 18.7 and an Apple M4 Pro that had other work to do, one process, release build.
 
 | | `hstore` | `bloodstore` |
 |---|---|---|
@@ -94,8 +94,11 @@ Against `hstore`, with the same maps in both. Medians of nine runs, or five for 
 | as text | 359 ms | 502 ms |
 | `@>` with two pairs, through GIN, in 300,000 maps | 33 ms | 11 ms |
 | `?` through GIN, in the same maps | 25 ms | 26 ms |
-| build that index | 3.1 s | 3.2 s |
+| build the GIN index | 3.1 s | 3.2 s |
 | its size | 39 MB | 44 MB |
+| `@>` with one rare pair, through GiST, in the same maps | 5 ms | 15 ms |
+| build the GiST index | 6.8 s | 1.2 s |
+| its size | 14 MB | 21 MB |
 
 So it is faster where a map is large and one key is wanted, and slower where maps are small. In the GIN search, two keys share their values: `hstore` stores keys and values apart, finds twice as many maps as fit, and reads them all. `bloodstore` stores pairs. Postgres decompresses a value from its start, so the gain is smaller for a compressed one. To store a column uncompressed, use `alter table t alter m set storage external`.
 

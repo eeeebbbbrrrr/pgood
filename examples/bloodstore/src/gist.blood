@@ -1,0 +1,104 @@
+/// The GiST class `bloodstore_gist_ops(siglen)`, for `@>`, `?`, `?|` and `?&`. It is smaller than GIN and quicker to change, and
+/// slower to search. `siglen` is how many bytes a signature has.
+namespace bloodstore
+
+const SIGLEN: i32 = 16
+
+/// What an entry of the index stores. One of a leaf that was not compressed yet has a map in this place.
+fn bits(cx: pgood.Context, e: std.ffi.MutPtr<pgsys.GISTENTRY>) -> [u8] from { cx } needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } { pgood.Bytea.from_datum(cx, e.read().key).as_bytes()? }
+fn stored(bits: [u8]) -> pgsys.Datum needs { pgsys.Raw } fails { pgood.Error } { pgsys.Datum { v: pgood.bytes_out(bits)? } }
+
+/// Makes `siglen` known: Postgres stores it after the four bytes of a length.
+@pg.fn(immutable, parallel_safe)
+pub fn bloodstore_gist_options(options: std.ffi.MutPtr<pgsys.local_relopts>) needs { pgsys.Raw } fails { pgood.Error } {
+    pgsys.init_local_reloptions(options, 8)?
+    pgsys.add_local_int_reloption(options, std.ffi.MutPtr.from_raw(pgood.cstring_out("siglen")?), std.ffi.MutPtr.from_raw(pgood.cstring_out("signature length in bytes")?), SIGLEN, 1, pgsys.GISTMaxIndexTupleSize.to_i32() - 32, 4)?
+}
+fn siglen(call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>) -> u64 needs { pgsys.Raw } fails { pgood.Error } {
+    let f = call.read().flinfo
+    if !pgsys.has_fn_opclass_options(f)? { return SIGLEN.to_u64() }
+    std.ffi.MutPtr.from_raw<i32>(pgsys.get_fn_opclass_options(f)?.raw() + 4).read().to_u64()
+}
+
+/// From a map to its signature.
+@pg.fn(immutable, parallel_safe)
+pub fn bloodstore_gist_compress(cx: pgood.Context, call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>, e: std.ffi.MutPtr<pgsys.GISTENTRY>) -> std.ffi.MutPtr<pgsys.GISTENTRY> needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
+    let old = e.read()
+    if !old.leafkey { return e }
+    let key = stored(signature(pgood.packed_in<Store>(bits(cx, e)?)?, siglen(call)?))?
+    let out = std.ffi.MutPtr.from_raw<pgsys.GISTENTRY>(pgsys.palloc(std.mem.size_of<pgsys.GISTENTRY>())?.raw())
+    out.write(pgsys.GISTENTRY { key, leafkey: false, ..old })
+    out
+}
+/// Whether there can be a map below that fits.
+@pg.fn(immutable, parallel_safe)
+pub fn bloodstore_gist_consistent(cx: pgood.Context, e: std.ffi.MutPtr<pgsys.GISTENTRY>, @pg.arg(type: "bloodstore") right: pgsys.Datum, operator: i16, subtype: pgsys.Oid, recheck: std.ffi.MutPtr<bool>) -> bool needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
+    recheck.write(true)
+    let has = bits(cx, e)?
+    let entries = wanted(cx, right, operator)?
+    if operator == HAS_ONE { entries.any { x => has_bit(has, x) } } else { entries.all { x => has_bit(has, x) } }
+}
+/// The bits of all of them.
+@pg.fn(immutable, parallel_safe)
+pub fn bloodstore_gist_union(cx: pgood.Context, entries: std.ffi.MutPtr<pgsys.GistEntryVector>, size: std.ffi.MutPtr<i32>) -> Vec<u8> needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
+    let first = pgsys.GistEntryVector.vector(entries)
+    let out = bits(cx, first)?.to_vec()
+    for i in 1..entries.read().n.to_u64() { add_bits(mut out, bits(cx, first.add(i))?) }
+    size.write(out.len().to_i32() + 4)
+    out
+}
+/// How many bits a page gets with a new entry. The fewer, the better it fits there.
+@pg.fn(immutable, parallel_safe)
+pub fn bloodstore_gist_penalty(cx: pgood.Context, page: std.ffi.MutPtr<pgsys.GISTENTRY>, added: std.ffi.MutPtr<pgsys.GISTENTRY>, penalty: std.ffi.MutPtr<f32>) -> std.ffi.MutPtr<f32> needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
+    penalty.write(new_bits(bits(cx, page)?, bits(cx, added)?).to_f32())
+    penalty
+}
+@pg.fn(immutable, parallel_safe)
+pub fn bloodstore_gist_same(a: [u8], b: [u8], same: std.ffi.MutPtr<bool>) -> std.ffi.MutPtr<bool> needs { pgsys.Raw } { same.write(a == b)
+    same }
+/// Divides a full page. Entries count from 1.
+@pg.fn(immutable, parallel_safe)
+pub fn bloodstore_gist_picksplit(cx: pgood.Context, entries: std.ffi.MutPtr<pgsys.GistEntryVector>, split: std.ffi.MutPtr<pgsys.GIST_SPLITVEC>) -> std.ffi.MutPtr<pgsys.GIST_SPLITVEC> needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
+    let first = pgsys.GistEntryVector.vector(entries)
+    let all: Vec<Vec<u8>> = []
+    for i in 1..entries.read().n.to_u64() { all.push(bits(cx, first.add(i))?.to_vec()) }
+    let second = divided(all)
+    let (left, spl_nleft, spl_ldatum) = half(all, second, false)?
+    let (right, spl_nright, spl_rdatum) = half(all, second, true)?
+    split.write(pgsys.GIST_SPLITVEC { spl_left: left, spl_nleft, spl_ldatum, spl_right: right, spl_nright, spl_rdatum, ..split.read() })
+    split
+}
+/// One of the two pages: which entries, how many, and the bits of all of them.
+fn half(all: Vec<Vec<u8>>, second: Vec<bool>, which: bool) -> (std.ffi.MutPtr<u16>, i32, pgsys.Datum) needs { pgsys.Raw } fails { pgood.Error } {
+    let numbers = std.ffi.MutPtr.from_raw<u16>(pgsys.palloc(2 * all.len())?.raw())
+    let n: u64 = 0
+    let of_all = Vec.filled(all[0].len(), 0u8)
+    for i in 0..all.len() { if second[i] == which {
+        numbers.write_at(n, (i + 1).to_u16())
+        n += 1
+        add_bits(mut of_all, all[i])
+    } }
+    (numbers, n.to_i32(), stored(of_all)?)
+}
+
+@pg.sql(name: "gist", requires: [bloodstore_gist_options, bloodstore_gist_compress, bloodstore_gist_consistent, bloodstore_gist_union, bloodstore_gist_penalty, bloodstore_gist_same, bloodstore_gist_picksplit, contains, exist, exists_any, exists_all], """
+CREATE OPERATOR CLASS bloodstore_gist_ops DEFAULT FOR TYPE bloodstore USING gist AS
+    OPERATOR 1 @>,
+    OPERATOR 2 ? (bloodstore, text),
+    OPERATOR 3 ?| (bloodstore, text[]),
+    OPERATOR 4 ?& (bloodstore, text[]),
+    FUNCTION 1 bloodstore_gist_consistent(internal, bloodstore, int2, oid, internal),
+    FUNCTION 2 bloodstore_gist_union(internal, internal),
+    FUNCTION 3 bloodstore_gist_compress(internal),
+    FUNCTION 5 bloodstore_gist_penalty(internal, internal, internal),
+    FUNCTION 6 bloodstore_gist_picksplit(internal, internal),
+    FUNCTION 7 bloodstore_gist_same(bytea, bytea, internal),
+    FUNCTION 10 bloodstore_gist_options(internal),
+    STORAGE bytea;
+""")
+
+@pg.test pub fn gist_finds_what_a_scan_finds() needs { pgood.testing.Server } fails { pgood.Error } {
+    for size in ["", "(siglen = 1)", "(siglen = 500)"] { index_and_scan_agree("gist (m bloodstore_gist_ops $size)", ["@>", "?", "?|", "?&"])? }
+    let _ = ask("create temp table t (m bloodstore)")?
+    assert error("create index on t using gist (m bloodstore_gist_ops (siglen = 0))")? == "22023 value 0 out of bounds for option \"siglen\""
+}
