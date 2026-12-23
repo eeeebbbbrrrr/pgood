@@ -41,7 +41,7 @@ values              all value bytes, in key order
 - **Duplicate keys:** the first wins. hstore's documentation does not promise which one is kept, so comparisons with it leave duplicates out.
 - `bloodstore_recv` checks everything it reads: order, bounds, UTF-8 or server encoding, and the version. A malformed value is an ERROR, never a trap.
 
-This is a `flat` type (03, section 9.2) with a head and an element array followed by bytes, which is more than `FlatRef<H, T>` describes. **If 03 cannot express it without `pgsys.Raw`, 03 changes.** Finding that out is the point of this example.
+This is a `flat` type (03, section 9.2): `FlatRef<StoreHead, u32>`, whose `items` holds both arrays and whose `rest` holds the keys and values. STORE-P1 read it in place with no `Raw`, no `std.Unsafe` and no effects. It took one addition to `FlatRef`, the `rest` field.
 
 ## 3. What it looks like
 
@@ -56,7 +56,7 @@ pub struct Store { .. }
 /// Borrows from the argument: no copy of the map, one copy of the value into the result.
 @pg.fn(name: "bloodstore_get", immutable, strict, parallel_safe)
 @pg.operator(name: "->")
-pub fn get(cx: pgood.Context, m: Store, key: str) -> Option<pgood.Text> from { cx } fails { pgood.Error } { .. }
+pub fn get(cx: pgood.Context, m: pgood.FlatRef<StoreHead, u32>, key: str) -> Option<pgood.Text> from { cx } fails { pgood.Error } { .. }
 
 @pg.fn(name: "bloodstore_contains", immutable, strict, parallel_safe)
 @pg.operator(name: "@>", commutator: "<@", restrict: "contsel", join: "contjoinsel")
@@ -135,7 +135,7 @@ Subscripting is the awkward one. `SubscriptRoutines` has two function pointers, 
 
 | ID | Question | Expected | If not |
 |---|---|---|---|
-| STORE-P1 | Can 03's flat types describe a head, two arrays and bytes, read in place? | after a change to `FlatRef` | a hand-written view over `[u8]`, with no `Raw` |
+| STORE-P1 | Can 03's flat types describe a head, two arrays and bytes, read in place? | **RAN: yes**, once `FlatRef` gained `rest` (`probes/types/flat`) | a hand-written view over `[u8]`, with no `Raw` |
 | STORE-P2 | Does the sliced lookup keep its advantage once parsing is included, for `EXTERNAL`, `pglz` and `lz4`? | clearly for the first two | detoast fully under `lz4` |
 | STORE-P3 | How large is the pair index, and where should the hash limit be? | up to twice hstore's | make `bloodstore_pair_ops` the recommendation for `@>` |
 | STORE-P4 | Can the rules express `SubscriptRoutines`? | yes, with one addition | raw, as in section 6 |

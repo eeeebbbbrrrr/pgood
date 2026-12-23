@@ -1,0 +1,33 @@
+/// What the generator would write.
+namespace glue
+
+@export("b_add_fill") pub fn add_fill(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } { provide { pg.Mem.Live } {
+    pg.run(c, { cx => try { pg.ret(cx, ext.add_fill(cx, pg.arg_slice(cx, a, 0)?, pg.arg_slice(cx, a, 1)?)?)? } }, mut out) } } }
+@export("b_add_set") pub fn add_set(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } { provide { pg.Mem.Live } {
+    pg.run(c, { cx => try { pg.ret(cx, ext.add_set(cx, pg.arg_slice(cx, a, 0)?, pg.arg_slice(cx, a, 1)?)?)? } }, mut out) } } }
+/// An owned result: glue copies it once into Postgres memory.
+@export("b_add_vec") pub fn add_vec(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } {
+    pg.run(c, { cx => try {
+        let v = ext.add_vec(pg.arg_slice(cx, a, 0)?, pg.arg_slice(cx, a, 1)?)?
+        let p: u64 = 0
+        let data: u64 = 0
+        if pg.Shim.new_array(pg.cx_addr(cx), 701, 8, v.len(), mut p, mut data) != 0 { fail pg.Error.caught() }
+        pg.Shim.put_f64s(data, v)
+        pg.NullableDatum { value: p, isnull: 0 } } }, mut out) } }
+@export("b_half") pub fn half(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } { provide { pg.Mem.Live } {
+    pg.run(c, { cx => try { pg.ret(cx, ext.half(cx, pg.arg(cx, a, 0)?)?)? } }, mut out) } } }
+@export("b_initials") pub fn initials(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } { provide { pg.Mem.Live } {
+    pg.run(c, { cx => try { pg.ret(cx, ext.initials(cx, pg.arg(cx, a, 0)?, pg.arg(cx, a, 1)?)?)? } }, mut out) } } }
+
+/// `fill` for other element types, called here because only code that holds `Raw` can.
+priv fn filled<T>(cx: pg.Context, oid: u32, n: i32, f: (mut [T]) -> ()) -> pg.NullableDatum needs { pg.Raw } fails { pg.Error } {
+    let p: u64 = 0
+    let data: u64 = 0
+    if pg.Shim.new_array(pg.cx_addr(cx), oid, std.mem.size_of<T>(), n.to_u64(), mut p, mut data) != 0 { fail pg.Error.caught() }
+    pg.fill_at<T>(data, n.to_u64()) { out => f(mut out) }
+    pg.NullableDatum { value: p, isnull: 0 }
+}
+@export("b_ints") pub fn ints(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } {
+    pg.run(c, { cx => try { filled<i32>(cx, 23, pg.arg(cx, a, 0)?, { xs => for i in 0..xs.len() { xs[i] = i.to_i32() } })? } }, mut out) } }
+@export("b_points") pub fn points(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } {
+    pg.run(c, { cx => try { filled<ext.Point>(cx, 600, pg.arg(cx, a, 0)?, { ps => for i in 0..ps.len() { ps[i] = ext.Point { x: i.to_f64(), y: 0.5 } } })? } }, mut out) } }

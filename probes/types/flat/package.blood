@@ -1,0 +1,1 @@
+Package { name: "flat", src: "src", ffi: Ffi { symbols: ["pgt_*", "b_*"] } }

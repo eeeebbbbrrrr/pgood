@@ -1,0 +1,34 @@
+/// What an extension author would write: pure functions over slices.
+namespace ext
+
+pub fn sum(xs: [f64]) -> f64 {
+    let t: f64 = 0.0
+    for x in xs { t += x }
+    t
+}
+pub fn sum4(xs: [i32]) -> i64 {
+    let t: i64 = 0
+    for x in xs { t += x.to_i64() }
+    t
+}
+
+/// What the generator would write.
+namespace glue
+
+@export("b_fsum") pub fn fsum(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim, pg.Saw } {
+    pg.run(c, { cx => try {
+        let xs: [f64] = pg.arg_slice(cx, a, 0)?
+        pg.Saw.f64s(xs)
+        pg.ret(cx, ext.sum(xs))? } }, mut out) } }
+@export("b_isum") pub fn isum(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim, pg.Saw } {
+    pg.run(c, { cx => try {
+        let xs: [i32] = pg.arg_slice(cx, a, 0)?
+        pg.Saw.i32s(xs)
+        pg.ret(cx, ext.sum4(xs))? } }, mut out) } }
+/// Control: an owned copy of the same elements.
+@export("b_fsum_owned") pub fn fsum_owned(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim, pg.Saw } {
+    pg.run(c, { cx => try {
+        let xs: [f64] = pg.arg_slice(cx, a, 0)?
+        let own = xs.to_vec()
+        pg.Saw.f64s(own)
+        pg.ret(cx, ext.sum(own))? } }, mut out) } }

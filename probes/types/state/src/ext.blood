@@ -1,0 +1,32 @@
+/// What an extension author would write.
+namespace ext
+
+/// Aggregate state that owns Blood memory.
+pub struct Seen { words: Map<str, i64>, n: i64 }
+pub fn Seen.new() -> Seen { Seen { words: Map.new(), n: 0 } }
+pub fn Seen.step(mut s: Seen, w: view str) {
+    if w == "trap" {
+        let v: Vec<i64> = []
+        s.n = v[s.words.len()]
+    }
+    s.words.insert(w.to_owned(), 1)
+    s.n += 1
+}
+pub fn Seen.finish(s: view Seen) -> i64 { s.words.len().to_i64() }
+
+/// State of a set returned one value per call. `tag` makes it own heap memory.
+pub struct Fib { a: i64, b: i64, left: i32, tag: str }
+pub fn fib(n: i32) -> Fib { Fib { a: 0, b: 1, left: n, tag: "text too long to be stored inside the str itself".clone() } }
+pub fn Fib.next(mut f: Fib) -> Option<i64> {
+    if f.left == 0 { return .None }
+    f.left -= 1
+    let r = f.a
+    let c = f.a + f.b
+    f.a = f.b
+    f.b = c
+    .Some(r)
+}
+
+pub fn grid(n: i32, out: pg.Rows<i32, Option<str>>) needs { pg.Mem } fails { pg.Error } {
+    for i in 0..n { out.push(i, if i % 3 == 0 { .None } else { .Some("row $i") })? }
+}

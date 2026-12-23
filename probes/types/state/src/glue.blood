@@ -1,0 +1,40 @@
+/// What the generator would write.
+namespace glue
+
+@export("b_grid") pub fn grid(a: [pg.NullableDatum], sink: u64, mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } { provide { pg.Mem.Live } {
+    pg.run(c, { cx => try {
+        let r: pg.Rows<i32, Option<str>> = pg.rows(cx, sink)
+        ext.grid(pg.arg(cx, a, 0)?, r)?
+        pg.NullableDatum { value: 0, isnull: 1 } } }, mut out) } } }
+
+/// `c` is the aggregate's context, and `st` is 0 for the first row.
+@export("b_seen_step") pub fn seen_step(a: [pg.NullableDatum], st: u64, mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } {
+    pg.run(c, { cx => try {
+        let h: pg.Held<ext.Seen> = if st == 0 { pg.Held.park(cx, ext.Seen.new())? } else { pg.Held.at(st) }
+        let .Some(s) = h.take() else { fail pg.Error.new(1, "state lost") }
+        s.step(pg.arg_str(cx, a, 0)?)
+        h.put(move s)
+        pg.NullableDatum { value: h.addr(), isnull: 0 } } }, mut out) } }
+@export("b_seen_final") pub fn seen_final(st: u64, mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } {
+    pg.run(c, { cx => try {
+        let h: pg.Held<ext.Seen> = pg.Held.at(st)
+        let .Some(s) = h.take() else { fail pg.Error.new(1, "state lost") }
+        let r = pg.ret(cx, s.finish())?
+        h.put(move s)
+        r } }, mut out) } }
+@export("b_seen_drop") pub fn seen_drop(p: u64) -> i32 { provide { std.Unsafe, pg.Shim } {
+    let h: pg.Held<ext.Seen> = pg.Held.at(p)
+    if h.take() is .Some(_) { 1 } else { 0 } } }
+
+@export("b_fib_init") pub fn fib_init(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } {
+    pg.run(c, { cx => try { pg.NullableDatum { value: pg.Held.park(cx, ext.fib(pg.arg(cx, a, 0)?))?.addr(), isnull: 0 } } }, mut out) } }
+@export("b_fib_next") pub fn fib_next(st: u64, mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } {
+    pg.run(c, { cx => try {
+        let h: pg.Held<ext.Fib> = pg.Held.at(st)
+        let .Some(s) = h.take() else { fail pg.Error.new(1, "state lost") }
+        let r = pg.ret(cx, s.next())?
+        h.put(move s)
+        r } }, mut out) } }
+@export("b_fib_drop") pub fn fib_drop(p: u64) -> i32 { provide { std.Unsafe, pg.Shim } {
+    let h: pg.Held<ext.Fib> = pg.Held.at(p)
+    if h.take() is .Some(_) { 1 } else { 0 } } }

@@ -1,0 +1,20 @@
+/// What an extension author would write. Nothing here can turn an address into a view.
+namespace ext
+
+@derive(Copy) @repr(C) pub struct Point { pub x: f64, pub y: f64 }
+
+// Pure: reading a borrowed value needs no effects.
+pub fn add_opt(a: i32, b: Option<i32>) -> Option<i32> { if a == 0 { .None } else { .Some(a + (b ?? 100)) } }
+pub fn label(s: str) -> str { "place: $s" }
+pub fn dist1(p: view Point) -> f64 { p.x + p.y }
+
+// These say where their view points, so the server can tell a view from a copy.
+pub fn str_len(s: str) -> i32 needs { pg.Saw } {
+    pg.saw(s)
+    s.len().to_i32()
+}
+pub fn text_len(t: pg.Text) -> i32 needs { pg.Mem, pg.Saw } fails { pg.Error } { str_len(t.as_str()?) }
+pub fn text_len_twice(t: pg.Text) -> i32 needs { pg.Mem, pg.Saw } fails { pg.Error } { text_len(t)? + text_len(t)? }
+pub fn owned_len(s: view str) -> i32 needs { pg.Saw } { str_len(s.to_owned()) }
+pub fn same(t: pg.Text) -> pg.Text { t }
+pub fn pick(a: pg.Text, b: pg.Text, second: bool) -> pg.Text from { a, b } { if second { b } else { a } }

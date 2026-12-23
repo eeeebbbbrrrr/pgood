@@ -1,0 +1,1 @@
+Package { name: "utf8", src: "src", ffi: Ffi { symbols: ["pgt_*", "b_*"] } }

@@ -1,0 +1,1 @@
+Package { name: "arrays", src: "src", ffi: Ffi { symbols: ["pgt_*", "b_*"] } }
