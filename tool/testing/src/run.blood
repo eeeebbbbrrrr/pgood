@@ -48,15 +48,31 @@ pub fn run_all(s: postgres.Server, p: Plan) -> Vec<(Ran, Verdict)> needs { std.s
             done.insert(r.index)
             out.push((r.clone(), p.verdict(r)))
         }
+        if broke { noticed(s, round) }
         if (broke || round.is_empty()) && !s.ready() { fail base.Stop { code: 1, why: "the server went away and did not come back; see ${s.log}" } }
         for i in b.again {
-            for r in one_round(s, p, [i], 1) { done.insert(i); out.push((r.clone(), p.verdict(r))) }
+            let alone = one_round(s, p, [i], 1)
+            noticed(s, alone)
+            for r in alone { done.insert(i); out.push((r.clone(), p.verdict(r))) }
             if !s.ready() { fail base.Stop { code: 1, why: "the server went away and did not come back; see ${s.log}" } }
         }
         if p.first_only && (out.any { x => !(x.1 is .Passed) }) { return out }
         waiting = waiting.filter { i => !done.contains(i) }
     }
     out
+}
+
+/// Waits until the server has logged the end of each backend that died by itself. A client sees its connection break
+/// first, and until then the server still takes connections that it is about to break too.
+priv fn noticed(s: postgres.Server, round: Vec<Ran>) needs { std.sys.Fs, std.sys.Clock } {
+    for r in round {
+        if !(r.ending is .Lost { told: false }) { continue }
+        for _ in 0..100 {
+            let log = std.sys.Fs.read_text(s.log) catch { _ => "" }
+            if log.contains("(PID ${r.pid})") { break }
+            std.sys.Clock.sleep(std.time.millis(20))
+        }
+    }
 }
 
 /// Runs tests on `sessions` workers until all are done, or the server stops taking connections.
