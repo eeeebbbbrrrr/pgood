@@ -531,7 +531,7 @@ priv fn Plan.hashed_type(mut p: Plan, all: Vec<Entity>, e: Entity, of: str, symb
 const SUPPORT: [str; 7] = ["step", "finish", "combine", "serialize", "deserialize", "inverse", "moving_finish"]
 /// Adds a support function, and gives its name.
 priv fn Plan.support_function(mut p: Plan, all: Vec<Entity>, e: Entity, a: Aggregate, suffix: str, args: Vec<Arg>, returns: Type, strict: bool, mut needs: Vec<Need>) -> str {
-    let f = Function { symbol: "${a.symbol}_$suffix", args: args.clone(), returns: .One { ty: returns.clone() }, volatility: .Immutable, strict, parallel: a.parallel }
+    let f = Function { symbol: "${a.symbol}_$suffix", args: args.clone(), returns: .One { ty: returns.clone() }, volatility: a.volatility, strict, parallel: a.parallel }
     let full = "${e.name}_$suffix"
     let step: u64 = 0
     for i in 0..SUPPORT.len() { if SUPPORT[i] == suffix { step = i } }

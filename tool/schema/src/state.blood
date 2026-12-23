@@ -13,6 +13,15 @@ priv fn kept_type(t: str) -> Option<(str, str)> {
 }
 /// A name such as `Model`, which only its own namespace knows. `Owns.full` has given the others theirs.
 priv fn is_bare(t: str) -> bool { t.len() > 0 && t.byte(0) >= 'A' && t.byte(0) <= 'Z' && !t.contains(".") && !t.contains("<") }
+/// What in a type is only lent: the field, and its type. A type that is not of the author is left to Blood.
+fn Owns.lends(o: Owns, t: str) -> Option<(str, str)> { o.lends_in(t, "", 0) }
+fn Owns.lends_in(o: Owns, t: str, field: str, depth: u64) -> Option<(str, str)> {
+    if t.starts_with("view ") || handle(t).is_some() || (inside(t, "[", "]") is .Some(e) && !e.contains(";")) { return .Some((field.clone(), t.clone())) }
+    for around in ["Option<", "Vec<", "Set<"] { if inside(t, around, ">") is .Some(x) { return o.lends_in(x, field, depth) } }
+    // A type can be inside itself, through a `Vec`.
+    if depth < 8 && o.structs.lookup(t) is .Some(fields) { for f in fields { if o.lends_in(f.typ, if field.is_empty() { f.name.clone() } else { "$field.${f.name}" }, depth + 1) is .Some(x) { return .Some(x) } } }
+    .None
+}
 /// Whether glue needs the function that drops parked values.
 priv fn parks(items: Vec<source.Export>, all: Vec<source.Item>) -> bool {
     (items.any { i => i.params.any { p => kept_type(p.ty.text).is_some() } }) || (all.any { i => (i.note("aggregate").is_some() && !i.derives("Copy")) || i.note("series").is_some() })
@@ -93,7 +102,8 @@ pub fn Reader.aggregate(mut r: Reader, i: source.Item, n: source.Note) {
     let .Some(g) = given else { r.problems.push(no_type(result)); return }
     let a = Aggregate { symbol: "entry_${aggregate_symbol(i.path)}", args, direct, ordered_set: direct > 0 || n.has("hypothetical"), hypothetical: n.has("hypothetical"), returns: g.sql, finish: true, combine: t.combine.is_some(), inverse: t.inverse.is_some(), sort_operator: some(n.text("sort_operator"))
         final_modify: if signature(t.finish).params[0].mode == .View { .None } else { .Some("read_write") }
-        parallel: if n.has("parallel_safe") { .Safe } else if n.has("parallel_restricted") { .Restricted } else { .Unsafe } }
+        parallel: if n.has("parallel_safe") { .Safe } else if n.has("parallel_restricted") { .Restricted } else { .Unsafe }
+        volatility: if n.has("volatile") { .Volatile } else if n.has("stable") { .Stable } else { .Immutable } }
     if n.get("space") is .Some(.Int(v)) { a.space = .Some(v.to_u64()) }
     let e = r.entity(i, .Aggregate(a))
     e.name = type_name(i, n)

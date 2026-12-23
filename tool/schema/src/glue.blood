@@ -173,10 +173,11 @@ pub fn Glue.passed(mut g: Glue, space: str, all: Vec<source.Param>, from: u64, s
         let typ = g.own.full(space, p.ty.text)
         if kept_type(typ) is .Some((home, t)) {
             if is_bare(t) { fail source.Problem { span: p.ty.span.clone(), code: source.UNFIT, why: "`$t` must be a `pub` type of this namespace, or be written with its own: the code that pgood writes for it is in another package" } }
+            if g.own.lends(t) is .Some((field, typ)) { fail source.Problem { span: p.ty.span.clone(), code: source.UNFIT, why: "`$t` cannot be kept: ${if field.is_empty() { "it" } else { "its `$field`" }} is lent for one call. Keep a copy, which the value owns: ${if owning(typ) != typ { "`${owning(typ)}`" } else { "a `str`, a `Vec` or a struct of them" }} in place of `$typ`" } }
             let i = out.args.len()
             let find = if home == "Cache" { "pgood.cached(std.ffi.MutPtr.from_raw<pgsys.FmgrInfo>(site_), " } else { "pgood.in_session(" }
             if home == "Cache" && !out.params.contains("site_: u64") { out.params.push("site_: u64"); out.types.push("uint64"); out.gives.push("(uint64) fcinfo->flinfo") }
-            out.setup.push("let h${i}_: pgood.Held<$t> = $find${g.kind(t)}, Parked.dropper().raw())?; let c${i}_ = pgood.$home { value: h${i}_.take() }; defer h${i}_.put(move c${i}_.value); ")
+            out.setup.push("let h${i}_: pgood.Held<$t> = $find${g.kind(t)}, Parked.dropper().raw())?; let c${i}_ = pgood.$home { value: h${i}_.take()${if home == "Cache" { ", home: pgood.home_of(site_)" } else { "" }} }; defer h${i}_.put(move c${i}_.value); ")
             out.args.push("mut c${i}_")
             continue
         }

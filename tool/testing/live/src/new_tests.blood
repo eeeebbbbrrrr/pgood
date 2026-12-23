@@ -205,3 +205,20 @@ test "show says how to use a name, and lists for a part of one" {
         assert did(["show", "18", "nonsense"]).starts_with("code(1)")
     }
 }
+/// The script says where each object comes from. That is no change of the objects, so a table that uses them is no obstacle.
+test "a line that moves keeps the tables, and a changed object is told" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        fresh("moved")
+        let code = "namespace moved\n@pg.enum pub enum Mood { Sad, Glad }\n@pg.fn pub fn one() -> i32 { 1 }\n"
+        write(".try/moved/src/moved.blood", code)
+        let first = did(["run", "--fresh", "-C", ".try/moved", "-c", "create table t (m mood); insert into t values ('glad')"])
+        assert !first.starts_with("code(")
+        write(".try/moved/src/moved.blood", code.replace("@pg.enum", "// A line.\n\n@pg.enum").replace("{ 1 }", "{ 2 }"))
+        let second = did(["run", "-C", ".try/moved", "-c", "select m, one() from t"])
+        assert second.contains("with its tables and data as they were") && second.contains("glad") && second.contains("2")
+        write(".try/moved/src/moved.blood", code.replace("Glad", "Glad, Mad"))
+        let third = did(["run", "-C", ".try/moved", "-c", "select 1"])
+        assert third.starts_with("code(1)") && third.contains("the SQL of moved has changed, and objects of yours in database moved use the old one")
+        let _ = did(["stop", "-C", ".try/moved"])
+    }
+}

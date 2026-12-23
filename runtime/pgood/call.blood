@@ -3,8 +3,13 @@
 ///     let f = cx.function("public.price(int4, text)")?
 ///     let p: Option<f64> = f.call((7i32, "eur"))?
 ///
-/// Finding the function is a look into the catalogs, and a call is about what the executor does. In a loop, find it
-/// once before the loop.
+/// Finding the function is a look into the catalogs, and takes far longer than a call. In a loop, find it once before the
+/// loop. For a function of yours that is called for each row, keep it between the rows:
+///
+///     @pg.fn pub fn price_in(cx: pgood.Context, mut found: pgood.Cache<pgood.Functions>, x: f64) -> .. {
+///         let f = found.function(cx, "public.rate(text)")?
+///         ..
+///     }
 namespace pgood
 
 /// A function that is there, and which this context keeps.
@@ -16,6 +21,19 @@ pub trait Arguments { fn each(x: Self, k: (i32, Cell) -> ()); }
 /// `name` is written as in `'..'::regprocedure`, with the types of the arguments: `"lower(text)"`. Without a schema, the
 /// `search_path` decides. A function that returns a set, an aggregate and a procedure are refused: they need SPI.
 pub fn Context.function(cx: Context, name: view str) -> Function from { cx } needs { Mem } fails { Error } { Mem.function(cx, name)? }
+/// The functions that `Cache.function` has found.
+pub struct Functions { priv all: Vec<Known> }
+priv struct Known { name: str, info: u64, types: u64, count: u64, returns: u32 }
+/// Like `Context.function`, but each name is looked up once in a query, for each place that calls your function. What a call
+/// gives lives in `cx`, as always.
+pub fn Cache.function(mut c: Cache<Functions>, cx: Context, name: view str) -> Function from { cx } needs { Mem } fails { Error } {
+    if c.value is .Some(f) { for k in f.all { if k.name == name { return Function { info: k.info, types: k.types, count: k.count, returns: k.returns, collation: pgsys.DEFAULT_COLLATION_OID.to_u32(), at: cx } } } }
+    let f = Mem.kept_function(cx, c.home, name)?
+    let had = std.mem.replace(mut c.value, .None) ?? Functions { all: [] }
+    had.all.push(Known { name: name.to_owned(), info: f.info, types: f.types, count: f.count, returns: f.returns })
+    c.value = .Some(move had)
+    f
+}
 /// The same function with another collation than the database's own.
 pub fn Function.collated(move f: Function, collation: pgsys.Oid) -> Function from { f } { Function { collation: collation.v, ..f } }
 /// Calls it. `.None` is NULL; a `STRICT` function is not called for a NULL, as in SQL. If a type is not the one that the
@@ -36,8 +54,12 @@ pub fn Function.call<A: Arguments, R: Element + Shaped + Copy>(move f: Function,
     match Mem.called(f, types, words, nulls, s.oid)? { .Some(d) => .Some(Element.from_word(f.at, opened_word(s, d))), .None => .None }
 }
 
-/// What `Mem.function` does.
-priv fn found_function(cx: Context, name: view str) -> Function from { cx } needs { pgsys.Raw } fails { Error } {
+/// What `Mem.function` does. `home`: where what Postgres says of the function is kept, and what the function keeps.
+priv fn found_function(cx: Context, home: std.ffi.MutPtr<pgsys.MemoryContextData>, name: view str) -> Function from { cx } needs { pgsys.Raw } fails { Error } {
+    let now = pgsys.Globals.CurrentMemoryContext()
+    let was = now.read()
+    now.write(home)
+    defer now.write(was)
     let oid = pgsys.Oid { v: sql1(pgsys.F_REGPROCEDUREIN, c_string(name)?.raw())?.to_u32() }
     let kind = pgsys.get_func_prokind(oid)?.to_i32()
     let info = std.ffi.MutPtr.from_raw<pgsys.FmgrInfo>(pgsys.palloc0(std.mem.size_of<pgsys.FmgrInfo>())?.raw())
@@ -45,7 +67,7 @@ priv fn found_function(cx: Context, name: view str) -> Function from { cx } need
     let returns = pgsys.get_func_signature(oid, std.ffi.MutPtr.from_raw(out.raw()), std.ffi.MutPtr.from_raw(out.raw() + 8))?
     if kind != pgsys.PROKIND_FUNCTION && kind != pgsys.PROKIND_WINDOW { fail refused(name, "it is an aggregate or a procedure") }
     if kind == pgsys.PROKIND_WINDOW { fail refused(name, "it is a window function") }
-    pgsys.fmgr_info_cxt(oid, info, cx.raw())?
+    pgsys.fmgr_info_cxt(oid, info, home)?
     if pgsys.FmgrInfo.fn_retset(info).read() { fail refused(name, "it returns a set") }
     Function { info: info.raw(), types: out.read(), count: std.ffi.MutPtr.from_raw<i32>(out.raw() + 8).read().to_u64(), returns: returns.v, collation: pgsys.DEFAULT_COLLATION_OID.to_u32(), at: cx }
 }

@@ -87,6 +87,6 @@ test "a text is lent, and copied for `move`" {
 }
 test "what a function keeps is taken out for the call, and put back however it ends" {
     let g = with_types("pub struct Model { n: i32 }\n@pg.fn pub fn f(mut c: pgood.Cache<Model>, t: str) { }")
-    assert g.blood.contains("let h0_: pgood.Held<a.Model> = pgood.cached(std.ffi.MutPtr.from_raw<pgsys.FmgrInfo>(site_), 0, Parked.dropper().raw())?; let c0_ = pgood.Cache { value: h0_.take() }; defer h0_.put(move c0_.value); a.f(mut c0_, pgood.lent(pgood.text_in(cx_, a0, a0_1)?))")
+    assert g.blood.contains("let h0_: pgood.Held<a.Model> = pgood.cached(std.ffi.MutPtr.from_raw<pgsys.FmgrInfo>(site_), 0, Parked.dropper().raw())?; let c0_ = pgood.Cache { value: h0_.take(), home: pgood.home_of(site_) }; defer h0_.put(move c0_.value); a.f(mut c0_, pgood.lent(pgood.text_in(cx_, a0, a0_1)?))")
     assert g.blood.contains("0 => { let h: pgood.Held<a.Model> = pgood.Held.at(p); h.drop() }") && g.c.contains("PGOOD_CALLBACK(pgood_drop((uint64) p));")
 }

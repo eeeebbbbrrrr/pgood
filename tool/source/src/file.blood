@@ -42,9 +42,8 @@ priv fn defaults(mut items: Vec<Item>, mut problems: Vec<Problem>) {
             if !["fn", "series", "aggregate"].to_vec().contains(n.name) || n.has("procedure") { continue }
             for a in given[0].args {
                 let .Name(w) = a.value else { continue }
-                // An aggregate has no volatility in SQL.
                 let group = (GROUPS.split("\n").filter { g => g.split(" ").contains(w) })
-                if n.name == "aggregate" && !w.starts_with("parallel") || group.is_empty() { continue }
+                if group.is_empty() { continue }
                 if !(group[0].split(" ").any { x => n.has(x) }) { items[k].notes[j].args.push(a.clone()) }
             }
         }

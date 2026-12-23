@@ -352,11 +352,15 @@ out.finish()
 - `Function.collated(move f: Function, collation: pgsys.Oid) -> Function`: The same function with another collation than the database's own.
 - `Function.call<A: Arguments, R: Element + Shaped + Copy>(move f: Function, args: A) -> Option<R>` ?: Calls it. `.None` is NULL; a `STRICT` function is not called for a NULL, as in SQL. If a type is not the one that the function has, that is an error. Of a function that returns `void`, the result is an `Option<()>`. Whether the user may call it is not asked. If the name comes from the user, ask with `pgapi.Backend.object_aclcheck`.
 
+**`pgood.Functions`** The functions that `Cache.function` has found.
+
 ## What stays between calls
 
 **`pgood.Cache`** What the function kept from its last call in this place of this query. `.None` the first time, and after a trap.
 
+- `Cache.function(mut c: Cache<Functions>, cx: Context, name: view str) -> Function` ?: Like `Context.function`, but each name is looked up once in a query, for each place that calls your function. What a call gives lives in `cx`, as always.
 - `value: Option<T>`
+- `home: u64 = 0`: Where `Cache.function` keeps what it finds. Not for you.
 - `Cache.get<T: std.Storable>(mut c: Cache<T>, make: () -> T fails E) -> view T` ?: The value, which `make` makes if there is none.
 
 **`pgood.Session`** The same for the whole session, and for every function that names the same type.
@@ -470,7 +474,7 @@ What each goes on, and what can be in its parentheses. `cost=number` is written 
 | `@pg.domain` | type | `name=text`, `schema=text`, `check=text`, `not_null`, `requires=list` |
 | `@pg.ordered` | struct |  |
 | `@pg.hashed` | struct |  |
-| `@pg.aggregate` | struct | `name=text`, `schema=text`, `space=int`, `hypothetical`, `sort_operator=text`, `parallel_safe`, `parallel_restricted`, `parallel_unsafe`, `requires=list` |
+| `@pg.aggregate` | struct | `name=text`, `schema=text`, `space=int`, `hypothetical`, `sort_operator=text`, `immutable`, `stable`, `volatile`, `parallel_safe`, `parallel_restricted`, `parallel_unsafe`, `requires=list` |
 | `@pg.series` | struct | `name=text`, `schema=text`, `immutable`, `stable`, `volatile`, `parallel_safe`, `parallel_restricted`, `parallel_unsafe`, `cost=number`, `rows=number`, `returns_table=text`, `requires=list` |
 | `@pg.label` | variant | `text` |
 | `@pg.other` | variant |  |

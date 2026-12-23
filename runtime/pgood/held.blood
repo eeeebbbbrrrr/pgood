@@ -9,7 +9,11 @@
 namespace pgood
 
 /// What the function kept from its last call in this place of this query. `.None` the first time, and after a trap.
-pub struct Cache<T> { pub value: Option<T> }
+pub struct Cache<T> {
+    pub value: Option<T>
+    /// Where `Cache.function` keeps what it finds. Not for you.
+    pub home: u64 = 0
+}
 /// The same for the whole session, and for every function that names the same type.
 pub struct Session<T> { pub value: Option<T> }
 
@@ -65,6 +69,8 @@ pub fn lost() -> Error { Error.new(pgsys.ERRCODE_INTERNAL_ERROR, "the state of t
 pub fn cached<T: std.Storable>(f: std.ffi.MutPtr<pgsys.FmgrInfo>, kind: u64, dropper: u64) -> Held<T> needs { pgsys.Raw } fails { Error } {
     found(pgsys.FmgrInfo.fn_extra(f).raw(), f.read().fn_mcxt, kind, dropper)?
 }
+/// The memory of the place in the query from which `f` is called, for what a `Cache` keeps there.
+pub fn home_of(f: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<pgsys.FmgrInfo>(f).read().fn_mcxt.raw() }
 /// The block behind a `Session`.
 pub fn in_session<T: std.Storable>(kind: u64, dropper: u64) -> Held<T> needs { pgsys.Raw } fails { Error } {
     found(Core.session().raw(), pgsys.Globals.TopMemoryContext().read(), kind, dropper)?

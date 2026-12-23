@@ -1,8 +1,8 @@
 /// The extension in a development server's database, brought up to date with what was built (06, section 5.5).
 namespace postgres
 
-/// `script` decides whether SQL objects change, `library` names the build. `first`: other extensions to create before.
-pub struct Wanted { pub name: str, pub script: str, pub control: str, pub library: str, pub first: Vec<str> }
+/// `same` decides whether SQL objects change: the script without what is only about the source. `library` names the build. `first`: other extensions to create before.
+pub struct Wanted { pub name: str, pub script: str, pub same: str = "", pub control: str, pub library: str, pub first: Vec<str> }
 @derive(Eq, Show) pub enum Outcome {
     /// Nothing has changed.
     Same
@@ -25,7 +25,7 @@ pub fn Dev.has_library(d: Dev, database: str, library: str) -> bool needs { std.
 
 /// `fresh` starts over with an empty database.
 pub fn Dev.bring_up(d: Dev, database: str, w: Wanted, fresh: bool) -> Outcome needs { std.sys.Host } fails { Refused, base.Stop, std.sys.IoError } {
-    let now = Last { sql: base.key_of([w.script.clone(), w.control.clone(), w.name.clone()]), library: w.library.clone() }
+    let now = Last { sql: base.key_of([w.same.clone(), w.control.clone(), w.name.clone()]), library: w.library.clone() }
     let file = last_file(d, database)
     let before = try { std.json.decode<Last>(std.sys.Fs.read_text(file)?)? } catch { _ => Last { sql: "", library: "" } }
     let r: Result<Outcome, pg.Error> = try {

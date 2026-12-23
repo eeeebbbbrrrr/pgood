@@ -86,3 +86,10 @@ test "one name in two namespaces, or for two majors, is no mistake" {
     let two = sql_for("@pg.only(max: 17) pub struct Two { a: i32 }\n@pg.only(min: 18) pub struct Two { a: i64 }\n@pg.fn pub fn one(n: i32) -> i32 { n }")
     assert !two.contains("PG0302") && two.contains("CREATE FUNCTION one")
 }
+test "the functions of an aggregate are immutable, or what it says" {
+    let of = "pub struct Zoned { n: i64 }\npub fn Zoned.step(mut s: Zoned, x: i64) { s.n += x }\npub fn Zoned.finish(s: Zoned) -> i64 { s.n }"
+    for (says, word) in [("", "IMMUTABLE"), ("(stable)", "STABLE"), ("(volatile, parallel_safe)", "VOLATILE")] {
+        let s = sql_for("@pg.aggregate$says @derive(Copy) $of")
+        assert s.split(" $word").len() == 3
+    }
+}

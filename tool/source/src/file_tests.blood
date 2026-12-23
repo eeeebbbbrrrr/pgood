@@ -47,6 +47,8 @@ test "unknown names, keys and wrong values come with a suggestion" {
         == "2:8 @pg.fn has no `imutable`. Did you mean `immutable`? | 2:18 `cost` must be a number | 2:29 `cost` is there twice | 2:38 `strict` takes no value but true or false | 2:49 `name` needs a value: a string"
     assert found("namespace a\n@pg.fn(\"f\") pub fn f() { }") == "2:8 @pg.fn takes no value without a name"
     assert found("namespace a\n@pg.zzzzzzzz pub fn f() { }") == "2:1 there is no @pg.zzzzzzzz"
+    assert found("namespace a\n@pg.ordered(name: 1) pub struct S { x: i32 }") == "2:13 @pg.ordered has no `name`"
+    assert found("namespace a\n@pg.enum(stable) pub enum E { A }") == "2:10 @pg.enum has no `stable`. It takes `name`, `schema`, `requires`"
 }
 test "an annotation in the wrong place is an error" {
     assert found("namespace a\n@pg.type\npub fn f() { }") == "2:1 @pg.type goes on a struct, not on a function"

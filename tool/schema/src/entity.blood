@@ -132,6 +132,8 @@ pub struct Aggregate {
     pub inverse: bool = false
     pub moving_finish: bool = false
     pub sort_operator: Option<str> = .None
+    /// Of its functions. What Postgres says of an aggregate itself is always that it is immutable.
+    pub volatility: Volatility = Volatility.Immutable
     pub parallel: Parallel = Parallel.Unsafe
 }
 

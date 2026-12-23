@@ -19,7 +19,7 @@ priv const KNOWN: str = """
     domain type name=text schema=text check=text not_null requires=list
     ordered struct
     hashed struct
-    aggregate struct name=text schema=text space=int hypothetical sort_operator=text parallel_safe parallel_restricted parallel_unsafe requires=list
+    aggregate struct name=text schema=text space=int hypothetical sort_operator=text immutable stable volatile parallel_safe parallel_restricted parallel_unsafe requires=list
     series struct name=text schema=text immutable stable volatile parallel_safe parallel_restricted parallel_unsafe cost=number rows=number returns_table=text requires=list
     label variant _=text
     other variant

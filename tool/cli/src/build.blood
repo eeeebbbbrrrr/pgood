@@ -131,7 +131,7 @@ priv fn run_command(words: Vec<str>, r: RunOptions, o: Where) -> u8 needs { std.
         let major = m.install.major
         let dev = server_for(j, at, m, database)?
         let c = j.p.settings.control.clone()
-        let wanted = postgres.Wanted { name: c.name.clone(), script: m.plan.script.clone(), control: m.plan.control.clone(), library: base.read("${base.above(m.built.library)}/built")?, first: j.p.settings.create.clone() }
+        let wanted = postgres.Wanted { name: c.name.clone(), script: m.plan.script.clone(), same: project.settled(m.plan.script), control: m.plan.control.clone(), library: base.read("${base.above(m.built.library)}/built")?, first: j.p.settings.create.clone() }
         let did = dev.bring_up(database, wanted, r.fresh) catch {
             postgres.Refused { code, message, detail, hint, line } => fail refused(postgres.Refused { code, message, detail, hint, line }, j, m, database)?
             _ => ?

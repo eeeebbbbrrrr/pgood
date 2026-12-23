@@ -44,6 +44,7 @@ pub service Mem {
     fn inet(cx: Context, f: i32, text: view str) -> Contents from { cx } fails { Error };
     // What call.blood uses.
     fn function(cx: Context, name: view str) -> Function from { cx } fails { Error };
+    fn kept_function(cx: Context, home: u64, name: view str) -> Function from { cx } fails { Error };
     fn passed(cx: Context, c: Cell) -> Option<u64> fails { Error };
     fn called(f: Function, types: [i32], words: [u64], nulls: [bool], returns: i32) -> Option<u64> fails { Error };
     // What any.blood uses.
@@ -257,11 +258,8 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
         defer left(was)
         Contents { d: pgsys.OidFunctionCall1Coll(pgsys.Oid { v: pgsys.F_JSONB_IN.to_u32() }, pgsys.Oid { v: 0 }, pgsys.Datum { v: c_string(text)?.raw() })?.v, at: cx }
     }
-    fn function(cx: Context, name: view str) -> Function fails { Error } {
-        let was = entered(cx)
-        defer left(was)
-        found_function(cx, name)?
-    }
+    fn function(cx: Context, name: view str) -> Function fails { Error } { found_function(cx, cx.raw(), name)? }
+    fn kept_function(cx: Context, home: u64, name: view str) -> Function fails { Error } { found_function(cx, pointer(home), name)? }
     fn passed(cx: Context, c: Cell) -> Option<u64> fails { Error } {
         let was = entered(cx)
         defer left(was)

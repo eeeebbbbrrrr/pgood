@@ -64,7 +64,7 @@ priv const WORKS: str = """
     fn returns_table rows name schema immutable stable volatile strict parallel_safe parallel_restricted parallel_unsafe leakproof window support procedure cost security_definer search_path returns requires sql
     arg name type default variadic
     operator name commutator negator restrict join hashes merges
-    aggregate name schema space hypothetical sort_operator parallel_safe parallel_restricted parallel_unsafe requires
+    aggregate name schema space hypothetical sort_operator immutable stable volatile parallel_safe parallel_restricted parallel_unsafe requires
     series name schema immutable stable volatile parallel_safe parallel_restricted parallel_unsafe cost rows returns_table requires
     trigger name schema
     event_trigger name schema

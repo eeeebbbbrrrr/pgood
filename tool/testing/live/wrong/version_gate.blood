@@ -5,4 +5,4 @@ namespace wrong
 @pg.only(minimum: 17) @pg.fn pub fn a() { }
 
 // check src/wrong.blood:4:1: no version is both at least 18 and at most 17 [PG0104]
-// check src/wrong.blood:5:10: @pg.only has no `minimum` [PG0102]
+// check src/wrong.blood:5:10: @pg.only has no `minimum`. It takes `min`, `max` [PG0102]

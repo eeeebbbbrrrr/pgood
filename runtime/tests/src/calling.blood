@@ -89,3 +89,24 @@ create function total_of(int8[]) returns int8 language sql as 'select sum(x)::in
         assert e.sqlstate() == "42804" && e.message == message
     }
 }
+
+// ---- found once, and kept between the rows
+
+@pg.fn(name: "kept_call")
+pub fn kept_call(cx: pgood.Context, mut found: pgood.Cache<pgood.Functions>, name: view str, x: i32) -> Option<i32> needs { pgood.Mem } fails { pgood.Error } {
+    let f = found.function(cx, name)?
+    f.call((x,))?
+}
+@pg.fn pub fn kept_upper(cx: pgood.Context, mut found: pgood.Cache<pgood.Functions>, s: view str) -> Option<pgood.Text> from { cx } needs { pgood.Mem } fails { pgood.Error } { found.function(cx, "upper(text)")?.call((s,))? }
+/// A result lives in the memory of its row, and what the function keeps for itself in that of the query.
+@pg.test pub fn a_function_is_kept_for_a_query() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select bool_and(kept_call('plus_one(int4)', i) = i + 1 and kept_call(case when i % 2 = 0 then 'plus_one(int4)' else 'abs(int4)' end, -i) = case when i % 2 = 0 then 1 - i else i end) from generate_series(1, 20000) i")? == "t"
+    assert pgood.testing.Server.value("select count(distinct kept_upper('é' || i)) from generate_series(1, 20000) i")? == "20000"
+    for n in ["3", "8"] {
+        pgood.testing.Server.run("drop function if exists made_later(int4)")?
+        pgood.testing.Server.run("create function made_later(int4) returns int4 language sql as 'select $n'")?
+        assert pgood.testing.Server.value("select kept_call('made_later(int4)', 1)")? == n
+    }
+    let e = pgood.testing.Server.error("select kept_call('not_there(int4)', 1)")?
+    assert e.sqlstate() == "42883"
+}
