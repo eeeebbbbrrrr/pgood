@@ -1,0 +1,234 @@
+/// Finds what a call through a function pointer can reach. The pointer is read from a place: a member of a struct,
+/// a variable, or a parameter. The functions that core and contrib put into that place are what the call can reach.
+namespace analyze
+
+/// Somewhere that a function pointer can be. As text it is a key, the same in every file:
+///
+/// | Place | Text |
+/// |---|---|
+/// | the member at offset 8 of `struct RmgrData` | `m RmgrData 8` |
+/// | a member of a struct without a tag, by the name that clang gives its address | `n rm_redo 8` |
+/// | a variable | `v planner_hook` |
+/// | parameter 5 of function 77 | `p 77 5` |
+/// | function 77 itself | `f 77` |
+/// | anything else | `?` |
+const NOWHERE: str = "?"
+/// What is put into a place that is left NULL on purpose.
+const NOTHING: str = "0"
+
+/// The type of the functions called through the pointer `value`, or "".
+fn Flow.called_shape(f: Flow, value: str) -> str {
+    let key = f.key(value, 0)
+    for step in f.body.instructions {
+        if parse_call(step.text) is .Some(call) && call.through != "" && (call.through == value || f.key(call.through, 0) == key) { return call.shape.clone() }
+    }
+    ""
+}
+
+/// Everything that the pointer `value` may have been read from. A call that clang merged from two has more than one.
+fn Flow.places_of(f: Flow, m: Module, private: Map<str, u64>, mut g: Graph, id: u64, value: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    let queue: Vec<str> = [value.clone()]
+    while (try queue.pop()).ok() is .Some(v) {
+        if v == "null" || v == "undef" || v == "poison" || !seen.insert(v.clone()) { continue }
+        if v.starts_with("@") {
+            add_place(mut out, if m.functions.contains(v) { "f ${g.resolve(private, plain_name(v, 0, v.len()))}" } else { NOWHERE.clone() })
+            continue
+        }
+        if f.body.parts.lookup(v) is .Some(p) { add_place(mut out, "p $id $p"); continue }
+        let .Some(at) = f.body.definitions.lookup(v) else { add_place(mut out, NOWHERE.clone()); continue }
+        let text = f.body.instructions[at].text
+        let op = op_of(text).to_owned()
+        if op.starts_with("phi ") { for (_, from) in phi_inputs(op) { queue.push(from.clone()) } }
+        else if op.starts_with("select ") { let args = split_args(op); queue.push(arg_value(args[1])); queue.push(arg_value(args[2])) }
+        else if op.starts_with("freeze ") { queue.push(arg_value(op)) }
+        else if op.starts_with("load ptr, ") { for place in f.place_at(m, mut g, text, arg_value(split_args(op)[1])) { add_place(mut out, place) } }
+        else { add_place(mut out, NOWHERE.clone()) }
+    }
+    out
+}
+
+fn add_place(mut out: Vec<str>, place: str) { if !out.contains(place) { out.push(place.clone()) } }
+
+/// The places that `instruction`, a load or a store, may access at `address`.
+fn Flow.place_at(f: Flow, m: Module, mut g: Graph, instruction: str, address: str) -> Vec<str> {
+    let from = f.body.definitions.lookup(address)
+    let args: Vec<str> = if from is .Some(at) && op_of(f.body.instructions[at].text).starts_with("getelementptr ") { [a.clone() for a in split_args(op_of(f.body.instructions[at].text)) if !a.starts_with("!")] } else { [] }
+    let member: Option<(str, u64)> = if m.accessed_member(instruction) is .Some((of, offset)) && of != "" { .Some((of, offset)) } else if args.is_empty() { .None } else { m.member_at(args) }
+    if member is .Some((of, offset)) {
+        let name = if args.is_empty() { "" } else { member_name(address) }
+        let _ = g.tagged.insert(of.clone())
+        if name != "" && !g.member_names.contains("m $of $offset") { g.member_names.insert("m $of $offset", name) }
+        return ["m $of $offset"]
+    }
+    if address.starts_with("@") { return ["v ${plain_name(address, 0, address.len())}"] }
+    let name = member_name(address)
+    if name == "" { return [NOWHERE.clone()] }
+    if f.member_of(address) is .Some((offset, _)) { return ["n $name $offset"] }
+    // clang made one access of two in different members, and chooses the offset.
+    if args.len() != 3 || !args[0].ends_with(" i8") { return [NOWHERE.clone()] }
+    let offsets: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    let queue: Vec<str> = [arg_value(args[2])]
+    while (try queue.pop()).ok() is .Some(v) {
+        if !v.starts_with("%") { add_place(mut offsets, v); continue }
+        if !seen.insert(v.clone()) { continue }
+        let .Some(at) = f.body.definitions.lookup(v) else { return [NOWHERE.clone()] }
+        let op = op_of(f.body.instructions[at].text).to_owned()
+        if op.starts_with("phi ") { for (_, x) in phi_inputs(op) { queue.push(x.clone()) } }
+        else if op.starts_with("select ") { let sides = split_args(op); queue.push(arg_value(sides[1])); queue.push(arg_value(sides[2])) }
+        else { return [NOWHERE.clone()] }
+    }
+    offsets.sort()
+    ["n $name $o" for o in offsets]
+}
+
+/// The member that clang names an address after: `%BeginForeignScan12` is `BeginForeignScan`.
+priv fn member_name(value: str) -> str {
+    let end = value.len()
+    while end > 1 && value.byte(end - 1) >= '0' && value.byte(end - 1) <= '9' { end -= 1 }
+    let name = if end > 1 { value[1..end].clone() } else { "" }
+    if name.contains(".") || name.starts_with("arrayidx") { "" } else { name }
+}
+
+/// What the functions of the whole server put where.
+pub struct Links {
+    /// For each place, what may be put there: places and functions.
+    pub into: Map<str, Vec<str>> = Map.new()
+    /// The functions that each place that is called through can hold, and the places that what is put into one place
+    /// reaches from there: the callback given to `RegisterXactCallback` is called through `m XactCallbackItem 8`.
+    pub holds: Map<str, Vec<u64>> = Map.new()
+    pub reaches: Map<str, Vec<str>> = Map.new()
+}
+
+/// A place in a struct without a tag, under the name of the only struct that has such a member, if there is one.
+fn settled(place: str, members: Map<str, Vec<str>>) -> str {
+    if !place.starts_with("n ") { return place.clone() }
+    let owners = members.lookup(place[2..place.len()].clone()) ?? []
+    let words = place.split_whitespace()
+    if owners.len() == 1 { "m ${owners[0]} ${words[2]}" } else { place.clone() }
+}
+
+/// Finds what every place that is called through can hold. `members` gives the structs that have a member, by name and
+/// offset, such as `rm_redo 8`.
+priv fn Graph.links(g: Graph, members: Map<str, Vec<str>>) -> Links {
+    let out = Links {}
+    g.puts_into.for_each { place, whats =>
+        let key = settled(place, members)
+        let known = out.into.remove(key) ?? []
+        for w in whats { add_place(mut known, settled(w, members)) }
+        out.into.insert(key, move known)
+    }
+    let callers: Vec<Vec<u64>> = [[] for _ in g.functions]
+    for id in 0..g.functions.len() { for s in g.functions[id].sites { if callers[s.to].is_empty() || callers[s.to][callers[s.to].len() - 1] != id { callers[s.to].push(id) } } }
+    // A struct without a tag has a name where a variable of it is declared, but not where a member is accessed.
+    let untagged: Map<str, Vec<str>> = Map.new()
+    let public: Set<str> = Set.new()
+    members.for_each { _, owners => for o in owners { let _ = public.insert(o.clone()) } }
+    for place in out.into.keys_view() {
+        let words = place.split_whitespace()
+        if words[0] == "m" && !g.tagged.contains(words[1]) && !public.contains(words[1]) { let known = untagged.remove(words[2]) ?? []; known.push(place.clone()); untagged.insert(words[2].clone(), move known) }
+    }
+    // Backwards from the calls, through every way that a pointer gets there.
+    let called: Vec<str> = []
+    for f in g.functions { for p in f.places_called { add_place(mut called, p) } }
+    for p in called {
+        if !p.starts_with("n ") { continue }
+        let known = out.into.remove(p) ?? []
+        for w in untagged.lookup(p.split_whitespace()[2]) ?? [] { add_place(mut known, w) }
+        out.into.insert(p.clone(), move known)
+    }
+    let queue = called.clone()
+    let seen: Set<str> = Set.new()
+    while (try queue.pop()).ok() is .Some(place) {
+        if !seen.insert(place.clone()) || place.starts_with("f ") || place == NOWHERE || place == NOTHING { continue }
+        let words = place.split_whitespace()
+        if words[0] == "p" {
+            let (to, at) = (std.num.parse_u64(words[1]) ?? 0, std.num.parse_u64(words[2]) ?? 0)
+            let known = out.into.remove(place) ?? []
+            for id in callers[to] {
+                for s in g.functions[id].sites {
+                    if s.to != to { continue }
+                    for a in s.args {
+                        if a.at != at { continue }
+                        for w in a.gives { add_place(mut known, settled(w, members)) }
+                        for r in a.made_of { if r.reach == .Itself && r.root is .Param(p) { add_place(mut known, "p $id $p") } }
+                    }
+                }
+            }
+            out.into.insert(place.clone(), move known)
+        }
+        for w in out.into.lookup(place) ?? [] { queue.push(w.clone()) }
+    }
+    for place in seen.items_view() {
+        let functions: Vec<u64> = []
+        let (from, been): (Vec<str>, Set<str>) = ([place.clone()], Set.new())
+        while (try from.pop()).ok() is .Some(p) {
+            if !been.insert(p.clone()) { continue }
+            if p == NOTHING { continue }
+            if p.starts_with("f ") { let id = std.num.parse_u64(p[2..p.len()]) ?? 0; if !functions.contains(id) { functions.push(id) }; continue }
+            if called.contains(place) && p != place { let known = out.reaches.remove(p) ?? []; add_place(mut known, place); out.reaches.insert(p.clone(), move known) }
+            for w in out.into.lookup(p) ?? [] { from.push(w.clone()) }
+        }
+        functions.sort()
+        out.holds.insert(place.clone(), move functions)
+    }
+    out
+}
+
+/// Gives each call through a pointer a function that stands for all that core and contrib put there: it hands its
+/// arguments to each of them, and returns what one of them returns. For a variable or a parameter that is not all:
+/// those are for others to fill, so what they reach stays unknown.
+pub fn Graph.link(mut g: Graph, members: Map<str, Vec<str>>) {
+    let known: Set<str> = Set.new()
+    members.for_each { member, owners => for o in owners { let _ = known.insert("m $o ${member.split_whitespace()[1]}") } }
+    for id in 0..g.functions.len() {
+        for i in 0..g.functions[id].asked.len() { let now = settled(g.functions[id].asked[i].place, members); g.functions[id].asked[i].place = move now }
+        if g.functions[id].places_called.is_empty() { continue }
+        let now = [settled(p, members) for p in g.functions[id].places_called]
+        // The other half of a merged access has no name of its own, but it is in the same struct.
+        for i in 0..now.len() {
+            if !now[i].starts_with("m ") { continue }
+            let of = now[i].split_whitespace()[1].clone()
+            for j in 0..now.len() { if now[j].starts_with("n ") { let other = "m $of ${now[j].split_whitespace()[2]}"; if known.contains(other) { now[j] = other } } }
+        }
+        g.functions[id].places_called = move now
+    }
+    let links = g.links(members)
+    for p in [p.clone() for p in g.unsure.items_view()] { let _ = g.unsure.insert(settled(p, members)) }
+    for id in 0..g.functions.len() {
+        if g.functions[id].places_called.is_empty() { continue }
+        let shape = g.functions[id].shape.clone()
+        let targets: Vec<u64> = []
+        for place in g.functions[id].places_called {
+            if place.starts_with("m ") || place.starts_with("n ") || place.starts_with("f ") {
+                for t in links.holds.lookup(place) ?? [] { if g.functions[t].shape == shape && !targets.contains(t) { targets.push(t) } }
+            } else if !targets.contains(INDIRECT) { targets.push(INDIRECT) }
+        }
+        if targets.is_empty() { targets.push(INDIRECT) }
+        let open = std.text.find_byte_in(shape, 0, shape.len(), '(')
+        let types = split_args(shape[open + 1..shape.len() - 1])
+        let f = Function { name: g.functions[id].name.clone(), defined: true, public: false, shape: shape.clone(), places_called: g.functions[id].places_called.clone() }
+        f.params = ["arg$i" for i in 0..types.len()]
+        f.pointers = [t == "ptr" for t in types]
+        f.returns_pointer = shape.starts_with("ptr ")
+        f.uses = [ParamUse { tested: false, needed: false, written: false, read: false } for _ in types]
+        let passed: Vec<Vec<(u64, u64)>> = []
+        for i in 0..targets.len() {
+            let places = g.places(targets[i], [])
+            let count = g.functions[targets[i]].params.len()
+            let given: Vec<(u64, u64)> = []
+            for p in 0..types.len() { if place_of(places, p, count) is .Some(at) && !given.any({ x => x.0 == at }) { given.push((at, p)) } }
+            let args = [SiteArg { at: x.0, made_of: [Rooted { root: .Param(x.1), reach: .Itself }], constant: "" } for x in given]
+            passed.push(move given)
+            f.sites.push(CallSite { at: i, to: targets[i], line: 0, always: false, args, fate: Fate {} })
+            f.result.push(Rooted { root: .Value(i), reach: .Itself })
+            f.nulls.push(NullPoint { why: .Call(i), never_if: [] })
+        }
+        f.trace = Trace.of_member(passed, types.len())
+        g.functions[id] = move f
+    }
+    // Now that every member has its functions, a pointer can be followed through a call through another.
+    g.links_found = g.links(members)
+}

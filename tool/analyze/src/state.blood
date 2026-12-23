@@ -35,6 +35,11 @@ pub struct Family {
     /// Calls between a function and the one that changes the state, at most; 0 for any number. Anything can lead to
     /// anything in the end, by ways that nobody takes.
     pub depth: u64 = 0
+    /// `other` is a guess about results of which nothing is known, for the caller to check.
+    pub guesses: bool = false
+    /// A function that starts something unless it is there already counts as one that starts it. One that may end it counts
+    /// as one that changes nothing: mostly it starts another, or ends only what it started.
+    pub sticky: bool = false
     /// Some rule has `if_true`.
     pub tests: bool = false
 }
@@ -68,6 +73,13 @@ pub fn CallSite.constants(s: CallSite) -> str { std.text.join(["${a.at}=${a.cons
 
 /// `rule` applied to a value in one of the states `old`.
 priv fn apply(new: u64, old: u64) -> u64 { if new & GIVEN != 0 { new & ~GIVEN | old } else { new } }
+
+/// For a family that is `sticky`: a callee that every path goes through relies on what the family is about. Of a function
+/// that only may call one nothing is known.
+pub const RELIED: u64 = 8
+
+/// What was started here and is ended again leaves things as they were given.
+priv fn ended(old: u64) -> u64 { (if old & (GIVEN | RELIED | 1) != 0 { 1 } else { 0 }) | (if old & 2 != 0 { GIVEN } else { 0 }) }
 
 priv fn Function.run(f: Function, id: u64, k: Family, record: bool) -> Run {
     let out = Run { seen: [], exits: [], birth: 0 }
@@ -114,7 +126,7 @@ priv fn Function.run(f: Function, id: u64, k: Family, record: bool) -> Run {
                     let to = f.sites[i].to
                     if k.global {
                         if last { out.seen.push(Seen { caller: id, site: i, to, arg: BACKEND, mask: now[0], given: 0 }) }
-                        if k.passes.get_view((to, BACKEND)) is .Some(r) { now[0] = apply(r.mask, now[0]) }
+                        if k.passes.get_view((to, BACKEND)) is .Some(r) { now[0] = if k.sticky && r.mask == 1 { ended(now[0]) } else { apply(r.mask, now[0]) } }
                         continue
                     }
                     let set: Vec<u64> = []
@@ -163,6 +175,7 @@ pub fn Graph.follow(g: Graph, mut k: Family, roots: Vec<(u64, u64)>) -> Vec<Seen
     }
     let rounds: u64 = 0
     let far: Map<u64, u64> = Map.new()
+    let turned: Map<u64, u64> = Map.new()
     while (try queue.pop()).ok() is .Some(id) {
         let _ = waiting.remove(id)
         rounds += 1
@@ -175,13 +188,23 @@ pub fn Graph.follow(g: Graph, mut k: Family, roots: Vec<(u64, u64)>) -> Vec<Seen
         }
         let r = g.functions[id].run(id, k, false)
         let changed = false
-        for (p, mask) in r.exits {
+        for (p, all) in r.exits {
+            let all = if k.sticky && all & RELIED != 0 && all != RELIED { all & ~RELIED | (if all & (2 | GIVEN | 1) == 0 { GIVEN } else { 0 }) } else { all }
+            let mask = if !k.sticky || all == 1 || all == RELIED || !g.functions[id].places_called.is_empty() { all } else if all & 1 != 0 { GIVEN } else if all & ~GIVEN != 0 { all & ~GIVEN } else { all }
             if mask == GIVEN || mask == 0 { continue }
+            // One function there may change the state and another not, and the caller knows which: that says nothing here.
+            if !g.functions[id].places_called.is_empty() && mask & (GIVEN | UNKNOWN) != 0 { continue }
             let before = if k.passes.get_view((id, p)) is .Some(x) { x.mask } else { GIVEN }
+            if k.sticky {
+                // What a callee does may turn out to be something else than it first seemed. A few times is enough.
+                let turns = turned.lookup(id) ?? 0
+                if turns < 8 && before != mask { k.passes.insert((id, p), Rule { mask }); turned.insert(id, turns + 1); changed = true }
+                continue
+            }
             // Only ever more: a function in a cycle would not settle otherwise.
             if before | mask != before || !k.passes.contains((id, p)) && mask != GIVEN { k.passes.insert((id, p), Rule { mask: if k.passes.contains((id, p)) { before | mask } else { mask } }); changed = true }
         }
-        if r.birth != 0 && r.birth != k.other {
+        if r.birth != 0 && r.birth != k.other && !(k.guesses && r.birth == UNKNOWN) {
             let before = if k.births.get_view(id) is .Some(x) { x.mask } else { 0 }
             if before | r.birth != before { k.births.insert(id, Rule { mask: before | r.birth }); changed = true }
         }

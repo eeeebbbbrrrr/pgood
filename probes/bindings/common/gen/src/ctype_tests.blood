@@ -56,3 +56,10 @@ test "unnamed records" {
     assert parse("union (unnamed union at /a (b)/c.h:1:2)[3]") == "3 x rec Outer__u"
     assert parse("union Outer::(anonymous at /a/c.h:1:2)") == "rec Outer__u"
 }
+
+test "the index names no directory" {
+    assert without_place("union (unnamed union at /a/c.h:1:2)") == "union (unnamed union type)"
+    assert without_place("struct (unnamed at /a/c.h:1:2) *(*)(struct S::(anonymous at /a/d.h:3:4), int)") == "struct (unnamed type) *(*)(struct S::(anonymous type), int)"
+    assert without_place("union (unnamed union at /a (b)/c.h:1:2)[3]") == "union (unnamed union type)[3]"
+    assert without_place("void (*)(int)") == "void (*)(int)"
+}

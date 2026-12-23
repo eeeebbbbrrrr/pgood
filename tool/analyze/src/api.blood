@@ -144,7 +144,7 @@ pub fn Graph.claims(g: Graph, c: Contracts, h: Habits, v: Verdicts, declarations
             claim.switches = [f.params[x.arg].clone(), f.params[x.by].clone(), "${x.off} ${h.name_of(id, x.off)}"]
             for on in x.on { claim.switches.push("$on ${h.name_of(id, on)}") }
         }
-        claim.snapshot = match c.snapshot[id] { .Always => "always", .Sometimes => "sometimes", .Nothing => "" }
+        claim.snapshot = match c.snapshot[id] { .Always => "always", .Sometimes => if c.snapshot_steps[id] is .Some(n) && n <= NEAR { "sometimes" } else { "" }, .Nothing => "" }
         out.push(move claim)
     }
     out

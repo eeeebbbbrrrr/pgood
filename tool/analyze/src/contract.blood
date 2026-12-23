@@ -69,6 +69,7 @@ pub struct Contracts {
     /// How many calls away the evidence for that is.
     pub steps: Vec<Option<u64>>
     pub snapshot: Vec<Need>
+    pub snapshot_steps: Vec<Option<u64>>
     /// Functions whose new memory may be in another context than the caller's current one.
     pub elsewhere: Vec<bool>
     /// Functions that may run code behind a pointer, so what they need is not known.
@@ -100,7 +101,7 @@ pub fn Graph.contracts(mut g: Graph) -> Contracts {
     let disposals = g.disposals()
     g.cancel(mut disposals)
     let (keeps, shared) = g.keeps()
-    let c = Contracts { keeps: move keeps, shared: move shared, acquires: g.acquires(disposals), nulls: g.null_results(), made: move made, disposals: move disposals, counts: [], transaction: g.need(["IsTransactionState()"], true), steps: g.steps_to_need(true), snapshot: g.need(["ActiveSnapshotSet()", "HaveRegisteredOrActiveSnapshot()"], false), open_ended: g.open_ended(), elsewhere: g.elsewhere(), uses: Map.new(), needed: g.needed() }
+    let c = Contracts { keeps: move keeps, shared: move shared, acquires: g.acquires(disposals), nulls: g.null_results(), made: move made, disposals: move disposals, counts: [], transaction: g.need(["IsTransactionState()"], true), steps: g.steps_to_need("IsTransactionState()", true), snapshot: g.need(["ActiveSnapshotSet()", "HaveRegisteredOrActiveSnapshot()"], false), snapshot_steps: g.steps_to_need("Snapshot", false), open_ended: g.open_ended(), elsewhere: g.elsewhere(), uses: Map.new(), needed: g.needed() }
     c.uses = g.argument_uses()
     c.counts = g.count(c)
     c
@@ -160,6 +161,7 @@ priv fn Function.resolve_roots(f: Function, roots: Vec<Rooted>, made: Vec<Vec<Ma
                     match m {
                         .Param { at: p, reach } => {
                             let .Some(a) = f.sites[i].args.find_index({ x => x.at == p }) else { add_made(mut out, .Unknown); continue }
+                            if f.sites[i].args[a].made_of.is_empty() && f.sites[i].args[a].constant == "" { add_made(mut out, .Unknown) }
                             for inner in f.sites[i].args[a].made_of { queue.push(Rooted { root: inner.root, reach: through(through(r.reach, reach), inner.reach) }) }
                         },
                         .Fresh => add_made(mut out, if r.reach is .Itself | .Inside { .Fresh } else { .Unknown }),
@@ -225,6 +227,14 @@ priv fn Graph.disposals(g: Graph) -> Vec<Vec<Disposal>> {
     for id in 0..g.functions.len() {
         if g.functions[id].name.starts_with("ResourceOwnerForget") { out[id] = [Disposal { param: 1, whole: true, how: .Owner, sure: true }]; fixed.insert(id) }
     }
+    // How the allocator's methods get and return memory is not for its callers.
+    for id in 0..g.functions.len() {
+        for place in g.functions[id].places_called {
+            if !place.starts_with("m MemoryContextMethods ") { continue }
+            fixed.insert(id)
+            for s in g.functions[id].sites { fixed.insert(s.to) }
+        }
+    }
     let context = g.ids.lookup("MemoryContextDelete")
     let changed = true
     while changed {
@@ -268,7 +278,7 @@ priv fn Graph.cancel(g: Graph, mut disposals: Vec<Vec<Disposal>>) {
         changed = false
         for id in 0..remembers.len() {
             // What some method may do besides is no reason to think that this function does.
-            if g.functions[id].name.starts_with("(member ") { continue }
+            if !g.functions[id].places_called.is_empty() { continue }
             for s in g.functions[id].sites {
                 for k in remembers[s.to].clone() {
                     for a in s.args {
@@ -534,9 +544,9 @@ fn Graph.need(g: Graph, conditions: Vec<str>, owner: bool) -> Vec<Need> {
     out
 }
 
-/// How many calls away each function is from an assertion that there is a transaction or, with `owner`, from the use of
-/// the current resource owner.
-fn Graph.steps_to_need(g: Graph, owner: bool) -> Vec<Option<u64>> {
+/// How many calls away each function is from an assertion with `condition` in it or, with `owner`, from the use of the
+/// current resource owner.
+fn Graph.steps_to_need(g: Graph, condition: str, owner: bool) -> Vec<Option<u64>> {
     let callers: Vec<Vec<u64>> = [[] for _ in g.functions]
     let out: Vec<Option<u64>> = [.None for _ in g.functions]
     let now: Vec<u64> = []
@@ -544,7 +554,7 @@ fn Graph.steps_to_need(g: Graph, owner: bool) -> Vec<Option<u64>> {
         let f = g.functions[id]
         if f.is_detour() { continue }
         for s in f.sites { callers[s.to].push(id) }
-        if f.asserts.any({ a => a.contains("IsTransactionState()") && !a.contains("!IsTransactionState()") }) || owner && f.sites.any({ s => g.functions[s.to].name.starts_with("ResourceOwner") && s.args.any({ a => a.made_of.any({ r => r.root == Root.Owner }) }) }) { now.push(id) }
+        if f.asserts.any({ a => a.contains(condition) && !a.contains("!$condition") }) || owner && f.sites.any({ s => g.functions[s.to].name.starts_with("ResourceOwner") && s.args.any({ a => a.made_of.any({ r => r.root == Root.Owner }) }) }) { now.push(id) }
     }
     let steps: u64 = 0
     while !now.is_empty() {
@@ -606,7 +616,7 @@ pub fn Contracts.may_end(c: Contracts, callee: u64, arg: u64) -> bool {
 pub fn Contracts.demands(c: Contracts, callee: u64, arg: u64) -> bool { c.disposals[callee].any({ d => d.param == arg && d.how != .Memory }) }
 
 /// Whether the result goes to an argument that cannot be NULL.
-priv fn Contracts.trusts(c: Contracts, f: Function, s: CallSite) -> bool {
+fn Contracts.trusts(c: Contracts, f: Function, s: CallSite) -> bool {
     for list in [s.fate.lasts.clone(), s.fate.earlier.clone()] {
         for e in list { if e is .Passed { at, arg } && f.site(at) is .Some(i) && arg < c.needed[f.sites[i].to].len() && c.needed[f.sites[i].to][arg] { return true } }
     }
@@ -656,14 +666,38 @@ priv fn End.text(e: End, g: Graph, f: Function) -> str {
     }
 }
 
+/// The shortest chain of calls from function `id` to one for which `found` holds, by name.
+fn Graph.chain(g: Graph, id: u64, found: (u64) -> bool) -> str {
+    let came: Map<u64, u64> = Map.new()
+    let now: Vec<u64> = [id]
+    came.insert(id, id)
+    while !now.is_empty() {
+        let next: Vec<u64> = []
+        for x in now {
+            if g.functions[x].is_detour() { continue }
+            if found(x) {
+                let (out, at) = (g.functions[x].name.clone(), x)
+                while at != id { at = came.lookup(at) ?? id; out = "${g.functions[at].name} > $out" }
+                return out
+            }
+            for s in g.functions[x].sites { if !came.contains(s.to) { came.insert(s.to, x); next.push(s.to) } }
+        }
+        now = move next
+    }
+    ""
+}
+
 /// Everything known about one function, for whoever has to judge a claim.
 pub fn Graph.evidence(g: Graph, c: Contracts, id: u64) -> str {
     let f = g.functions[id]
     let out = "${f.name}: ${c.counts[id].calls} calls\n"
+    if c.snapshot[id] != .Nothing { out.push("  needs a snapshot: ${g.chain(id, { x => g.functions[x].asserts.any({ a => a.contains("SnapshotSet()") || a.contains("OrActiveSnapshot()") }) })}\n") }
+    if c.transaction[id] != .Nothing { out.push("  needs a transaction: ${g.chain(id, { x => c.steps[x] == .Some(0) })}\n") }
     for d in c.disposals[id] { out.push("  ends ${f.params[d.param]}${if d.whole { "" } else { " (something it holds)" }}: ${match d.how { .Memory => "memory", .Context => "context", .Owner => "owner", .System => "system", .Pointer => "function pointer" }}\n") }
     for p in 0..f.params.len() { if c.uses.lookup((id, p)) is .Some(u) { out.push("  ${f.params[p]}: of ${u.passed} values passed, ${u.used_later} used later\n") } }
     if c.acquires[id] { out.push("  a resource owner remembers the result\n") }
     for m in c.made[id] { out.push("  result: ${match m { .Param { at, reach } => "${f.params[at]}, ${match reach { .Itself => "itself", .Inside => "inside it", .Loaded => "read through it", .Keyed => "found by it" }}", .Fresh => "new memory", .Global => "through a global", .Static => "static memory", .Unknown => "unknown" }}\n") }
+    for s in f.sites { let to = g.functions[s.to]; if !to.places_called.is_empty() { out.push("  ${s.line}: calls through ${std.text.join(to.places_called, " or ")}: ${std.text.join([g.functions[t.to].name.clone() for t in to.sites], " ")}\n") } }
     for n in f.nulls { out.push("  NULL or zero: ${match n.why { .Constant => "a constant", .Memory => "read from memory", .Param(p) => f.params[p].clone(), .Call(at) => if f.site(at) is .Some(i) { g.functions[f.sites[i].to].name.clone() } else { "a call" } }}\n") }
     for u in g.functions {
         for s in u.sites {

@@ -110,7 +110,7 @@ pub fn Graph.switched(g: Graph, s: Switch) -> Family {
     let rule = Rule { by: .Some(s.by), masks: [(s.off.clone(), BEFORE)] }
     for i in 0..s.on.len() { rule.masks.push((s.on[i].clone(), 2u64 << i)) }
     // Switching on what is on already would never end, so a result that someone switches on first thing is off.
-    let fresh = Family { other: FRESH }
+    let fresh = Family { other: FRESH, guesses: true }
     fresh.passes.insert((s.function, s.arg), rule.clone())
     let off: Map<u64, Vec<str>> = Map.new()
     for x in g.follow(mut fresh, []) {
@@ -154,7 +154,7 @@ pub struct Answered {
 }
 
 /// Goes on from block `from`, without its first `skip` steps, to the next thing that happens to value `v` on each path.
-priv fn Function.next_events(f: Function, from: u64, skip: u64, v: u64, mut read: bool, mut to: Vec<(u64, u64)>) {
+fn Function.next_events(f: Function, from: u64, skip: u64, v: u64, mut read: bool, mut to: Vec<(u64, u64)>) {
     let seen: Set<u64> = Set.new()
     let queue: Vec<u64> = [from]
     while (try queue.pop()).ok() is .Some(b) {
@@ -234,6 +234,8 @@ pub struct Habits {
     /// The names of constants: by function and value for switches, and by value for lock modes.
     pub constants: Map<(u64, str), str> = Map.new()
     pub mode_names: Map<str, str> = Map.new()
+    /// For calls through a pointer: arguments that are locked in every one of them, and at least how, as in `needs`.
+    pub held: Map<(u64, u64), str> = Map.new()
     /// Functions that processes without transactions call.
     pub outside: Vec<bool> = []
 }
@@ -247,6 +249,11 @@ pub fn Graph.habits(g: Graph, declarations: Vec<Declaration>) -> Habits {
         let k = g.switched(s)
         let demands: Map<(u64, u64), Demand> = Map.new()
         tally(g.follow(mut k, []), s.on.len() + 1).for_each { key, n =>
+            if !g.functions[key.0].places_called.is_empty() && n.unknown == 0 && n.bits[0] == 0 {
+                let weakest: u64 = 0
+                while weakest + 1 < s.on.len() && n.bits[weakest + 1] == 0 { weakest += 1 }
+                out.held.insert(key, "${g.functions[s.function].name} ${s.on[weakest]}")
+            }
             if n.known < ENOUGH || n.callers.len() < ENOUGH || n.only[0] > 0 || n.bits[0] * 4 > n.known || key.0 == s.function { return }
             // The first constant that some caller is content with.
             let least: u64 = 0
@@ -267,7 +274,7 @@ pub fn Graph.habits(g: Graph, declarations: Vec<Declaration>) -> Habits {
         out.born_on.push(move on)
     }
     // Only types of objects that something fills can be asked for filled.
-    out.locks = g.lock_demands(declarations)
+    out.locks = g.lock_demands(declarations, mut out.held)
     g.fill_demands(mut out)
     for d in declarations {
         let .Some(id) = g.declared(d) else { continue }
@@ -279,7 +286,7 @@ pub fn Graph.habits(g: Graph, declarations: Vec<Declaration>) -> Habits {
 }
 
 /// The mode that callers opened a relation with, where all of them hold at least that.
-priv fn Graph.lock_demands(g: Graph, declarations: Vec<Declaration>) -> Map<(u64, u64), Demand> {
+priv fn Graph.lock_demands(g: Graph, declarations: Vec<Declaration>, mut held: Map<(u64, u64), str>) -> Map<(u64, u64), Demand> {
     let modes = Family { other: UNKNOWN }
     for d in declarations {
         let (_, types) = split_type(d.c_type)
@@ -291,6 +298,7 @@ priv fn Graph.lock_demands(g: Graph, declarations: Vec<Declaration>) -> Map<(u64
     tally(g.follow(mut modes, []), 9).for_each { key, n =>
         let least: u64 = 0
         while least < 9 && n.bits[least] == 0 { least += 1 }
+        if !g.functions[key.0].places_called.is_empty() && n.unknown == 0 && least > 0 && least < 9 { held.insert(key, "LOCKMODE $least") }
         if n.known >= ENOUGH_LOCKS && n.callers.len() >= ENOUGH_LOCKS && n.unknown * 4 <= n.known && least > 1 { out.insert(key, Demand { least, grade: .Shown, known: n.known }) }
     }
     // An assertion says so outright, and it holds for whoever passes the argument on.
@@ -343,7 +351,7 @@ priv fn Graph.just_written(g: Graph, writes: Vec<Vec<bool>>) -> Map<(u64, u64), 
 }
 
 /// Which arguments each function may write to, or read from, itself or through others.
-priv fn Graph.touches(g: Graph, write: bool) -> Vec<Vec<bool>> {
+fn Graph.touches(g: Graph, write: bool) -> Vec<Vec<bool>> {
     let out: Vec<Vec<bool>> = [[if write { u.written } else { u.read } for u in f.uses] for f in g.functions]
     let changed = true
     while changed {
@@ -424,16 +432,19 @@ priv fn Graph.outside(g: Graph) -> Vec<bool> {
     let tx = Family { global: true, depth: 5 }
     tx.passes.insert((start, BACKEND), Rule { mask: 2 })
     let seen = g.follow(mut tx, [])
-    let steps = g.steps_to_need(false)
+    let steps = g.steps_to_need("IsTransactionState()", false)
     let asks = g.find("IsTransactionState") ?? 0
     let closed: Vec<bool> = [g.functions[id].is_detour() || steps[id] is .Some(n) && n < NEAR || g.functions[id].sites.any({ s => s.to == asks }) for id in 0..g.functions.len()]
     let queue: Vec<u64> = []
     for f in g.functions {
-        if !f.name.starts_with("(member ") || !f.name.contains(" main_fn ") { continue }
+        if !f.places_called.any({ p => p.starts_with("n main_fn ") || g.member_names.lookup(p) == .Some("main_fn") }) { continue }
         for s in f.sites { if !tx.passes.contains((s.to, BACKEND)) { queue.push(s.to) } }
     }
     let next: Vec<Vec<u64>> = [[] for _ in g.functions]
-    for s in seen { if s.own & ~(GIVEN | 1) == 0 && !closed[s.to] && !tx.passes.contains((s.to, BACKEND)) { next[s.caller].push(s.to) } }
+    // A call through a pointer reaches some of the functions there. Those that the source puts there by name are methods,
+    // and each is there to be called. Of what arrived through a parameter or another place, nobody says which.
+    let methods = [f.places_called.all({ p => (g.links_found.into.lookup(p) ?? []).all({ w => w.starts_with("f ") || w == NOTHING }) }) for f in g.functions]
+    for s in seen { if methods[s.caller] && s.own & ~(GIVEN | 1) == 0 && !closed[s.to] && !tx.passes.contains((s.to, BACKEND)) { next[s.caller].push(s.to) } }
     while (try queue.pop()).ok() is .Some(id) { if !out[id] { out[id] = true; for to in next[id] { queue.push(to) } } }
     out
 }

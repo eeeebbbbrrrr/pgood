@@ -162,6 +162,13 @@ pub fn parse_call(line: str) -> Option<Call> {
     .Some(Call { callee: .Named(plain_name(line, at, end)), args })
 }
 
+/// The type of what an instruction calls by name, as in `Call.shape`.
+pub fn shape_of_call(line: str) -> str {
+    let .Some((at, end)) = callee_at(line, operation(line)) else { return "" }
+    let args = [first_type(a) for a in split_args(line[end + 1..bracket_end(line, end) - 1])]
+    "${last_word(line[0..at].trim())} (${std.text.join(args, ", ")})"
+}
+
 priv fn first_type(text: str) -> str { text[0..type_end(text)].clone() }
 
 /// The type before a callee. That of a variadic function ends in a bracket, and is not used.
@@ -227,6 +234,24 @@ priv fn size_of(m: Module, c_type: str) -> Size {
     Size { size: 8, align: 8 }
 }
 
+/// The struct and the offset that a `getelementptr` with a named type ends at, such as
+/// `getelementptr inbounds [3 x %struct.Kind], ptr @kinds, i64 0, i64 %i, i32 1`.
+pub fn Module.member_at(m: Module, args: Vec<str>) -> Option<(str, u64)> {
+    let from = std.text.find_sub_in(args[0], 0, args[0].len(), "%struct.")?
+    let c_type = args[0][from..name_end(args[0], from)].clone()
+    if args.len() < 4 || !args[args.len() - 1].starts_with("i32 ") { return .None }
+    let wanted = std.num.parse_u64(arg_value(args[args.len() - 1])) ?? 0
+    let (at, i) = (0u64, 0u64)
+    for part in parts_of(m, c_type) {
+        let s = size_of(m, part)
+        at = (at + s.align - 1) / s.align * s.align
+        if i == wanted { return .Some((c_type[8..c_type.len()].clone(), at)) }
+        at += s.size
+        i += 1
+    }
+    .None
+}
+
 /// One past the end of the type that `text` starts with.
 priv fn type_end(text: str) -> u64 {
     if text.starts_with("%") { return name_end(text, 0) }
@@ -254,9 +279,9 @@ pub fn table_entries(m: Module, value: str, mut out: Vec<Entry>) {
         for item in split_args(rest[open + 1..bracket_end(rest, open) - 1]) {
             let s = size_of(m, item[0..type_end(item)].clone())
             if !packed { at = (at + s.align - 1) / s.align * s.align }
-            if item.starts_with("ptr @") {
+            if item.starts_with("ptr @") || item == "ptr null" {
                 let name = c_type.split(".")
-                out.push(Entry { offset: at, of: if name.len() > 1 { name[1].clone() } else { "" }, symbol: item[4..name_end(item, 4)].clone() })
+                out.push(Entry { offset: at, of: if name.len() > 1 { name[1].clone() } else { "" }, symbol: if item == "ptr null" { "null" } else { item[4..name_end(item, 4)].clone() } })
             } else { table_entries(m, item, mut out) }
             at += s.size
         }
@@ -315,6 +340,8 @@ pub struct Module {
     pub strings: Map<str, str>
     /// Variables that never change. An address in one of them is good for ever.
     pub constants: Set<str>
+    /// The functions in the file and those that it uses, with their `@`.
+    pub functions: Set<str>
     /// The named struct types, and each variable with an initial value that holds a function.
     priv types: Map<str, str>
     pub tables: Vec<str>
@@ -324,6 +351,7 @@ pub fn Module.parse(move text: str) -> Module {
     let metadata: Vec<u64> = []
     let strings: Map<str, str> = Map.new()
     let constants: Set<str> = Set.new()
+    let functions: Set<str> = Set.new()
     let types: Map<str, str> = Map.new()
     let tables: Vec<str> = []
     let (source, dir) = ("", "")
@@ -335,6 +363,8 @@ pub fn Module.parse(move text: str) -> Module {
             let id = number_after(line, "!")
             while metadata.len() <= id { metadata.push(0) }
             metadata[id] = at
+        } else if line.starts_with("define ") || line.starts_with("declare ") {
+            if callee_at(line, 0) is .Some((from, to)) { functions.insert(line[from..to].clone()) }
         } else if line.starts_with("source_filename = \"") {
             source = line[19..quote_end(line, 18) - 1].clone()
             dir = std.path.parent(source) ?? ""
@@ -352,12 +382,58 @@ pub fn Module.parse(move text: str) -> Module {
         }
         at = end + 1
     }
-    Module { text, source, dir, metadata, strings, constants, types, tables }
+    Module { text, source, dir, metadata, strings, constants, functions, types, tables }
 }
 
 priv fn Module.node(m: Module, id: u64) -> view str {
     let at = m.metadata[id]
     m.text[at..std.text.find_byte_in(m.text, at, m.text.len(), '\n')]
+}
+
+/// The struct and the offset in it that a load or a store accesses, from what clang tells its optimizer about aliases.
+/// For a struct inside another it is the inner one. None if it is no member, or a member of a union.
+pub fn Module.accessed_member(m: Module, instruction: str) -> Option<(str, u64)> {
+    let id = number_after(instruction, "!tbaa !")
+    if id == 0 { return .None }
+    let tag = references(m.node(id))
+    if tag.len() < 2 || tag[0] == tag[1] { return .None }
+    let offset = number_after(m.node(id), ", i64 ")
+    let (of, best): (u64, Option<(str, u64)>) = (tag[0], .None)
+    for _ in 0..12 {
+        let node = m.node(of)
+        let from = (std.text.find_byte_in(node, 0, node.len(), '"') + 1)
+        if from >= node.len() { break }
+        let name = node[from..std.text.find_byte_in(node, from, node.len(), '"')].clone()
+        // The last member that starts at or before the offset.
+        let (member, start, at) = (0u64, 0u64, from + name.len())
+        loop {
+            let .Some(next) = std.text.find_sub_in(node, at, node.len(), ", !") else { break }
+            let place = number_after(node[next..node.len()], ", i64 ")
+            if place > offset { break }
+            member = number_after(node[next..node.len()], ", !")
+            start = place
+            at = next + 3
+        }
+        if member == 0 { break }
+        if best is .None { best = .Some((name.clone(), offset)) }
+        if member == tag[1] && start == offset { return .Some((name, offset)) }
+        offset -= start
+        of = member
+    }
+    best
+}
+
+/// The nodes that a metadata node refers to.
+priv fn references(node: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let at = std.text.find_byte_in(node, 0, node.len(), '{')
+    while at < node.len() {
+        let next = std.text.find_byte_in(node, at, node.len(), '!')
+        if next + 1 >= node.len() { break }
+        if node.byte(next + 1) >= '0' && node.byte(next + 1) <= '9' { out.push(number_after(node[next..node.len()], "!")) }
+        at = next + 1
+    }
+    out
 }
 
 /// The source file and line of the function whose `define` line this is. A grammar's `#line` names

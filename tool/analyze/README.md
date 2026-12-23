@@ -52,6 +52,16 @@ One JSON object for each function in the server headers: who owns the result, wh
 
 `open` lists what a person still has to decide. **A claim with nothing open is still not the whole contract**: a demand that few callers show is missed, and nothing says so. Section 4.3 of the rules document has the measurements.
 
+## Callbacks: what Postgres guarantees when it calls an extension
+
+```sh
+./analyze TREE --declarations index.txt --callbacks 18.cb --check                   # and hold it against core's own callbacks
+./analyze TREE --declarations index.txt --with-callbacks 17.cb --blood hooks.blood \
+    --header executor/executor.h --implement ExecutorStart_hook=on_start --implement IndexAmRoutine=my_:amgettuple
+```
+
+One JSON object for each hook variable, function pointer in a struct and parameter that is a function. `--implement` writes a Blood function through which Postgres calls yours, so that yours does not compile if it breaks the contract. What is open stands above it as `OPEN`. The index must have the `var`, `typedef` and four-column `field` lines of bindgen. `"not seen"` for a lock means that only the nearest callers were searched. Section 4.4 of the rules document has the measurements.
+
 `--with` settles guesses with the claims about other versions. Give it files made without `--with`. `--check` prints kind, grade, function, calls, broken calls and where they are, separated by tabs.
 
 ## How it works
@@ -67,6 +77,9 @@ One JSON object for each function in the server headers: who owns the result, wh
 | `trace.blood`, `state.blood` | Follow a value through one function in order, and what state it is in at each call. |
 | `habits.blood` | Finds functions that switch a lock on and off, what must be locked or filled, and what runs without a transaction. |
 | `check.blood` | Holds claims against every call in core, and withdraws guesses that it contradicts. |
+| `linked.blood` | Finds which functions a call through a pointer can reach, through members, globals and arguments. |
+| `callbacks.blood` | Works out the contract of each callback from its calls and its implementations. |
+| `implement.blood` | Settles callbacks between versions and writes their Blood entries. |
 | `agree.blood` | Settles guesses between versions. |
 | `api.blood` | Joins that with the C declarations and grades it. |
 | `emit.blood` | Writes a Blood module from the claims. |

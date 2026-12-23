@@ -7,6 +7,9 @@ priv struct Options {
     @cli.Command(short: "o", value_name: "FILE", default: "", help: "write facts here, one JSON object a line") output: str,
     @cli.Command(value_name: "INDEX", default: "", help: "the declarations of the server headers, from bindgen's index.txt; needed for --claims") declarations: str,
     @cli.Command(value_name: "FILE", default: "", help: "write what each declared function's Blood signature can say, one JSON object a line") claims: str,
+    @cli.Command(value_name: "FILE", default: "", help: "write what Postgres guarantees each callback and expects of it, one JSON object a line") callbacks: str,
+    @cli.Command(value_name: "CALLBACK=FUNCTION", help: "add an entry to --blood through which Postgres calls FUNCTION: ExecutorStart_hook=on_start, or a table with its optional members, IndexAmRoutine=my_:amgettuple (repeatable)") implement: Vec<str>,
+    @cli.Command(value_name: "FILE", help: "--callbacks of another Postgres version, to settle those with (repeatable)") with_callbacks: Vec<str>,
     @cli.Command(value_name: "FILE", help: "claims about another Postgres version, to settle guesses with (repeatable)") with: Vec<str>,
     @cli.Command(value_name: "HEADER", help: "write a Blood module for HEADER, such as access/table.h, to --blood (repeatable; needs --declarations)") header: Vec<str>,
     @cli.Command(value_name: "FILE", default: "", help: "where the Blood module goes") blood: str,
@@ -132,14 +135,33 @@ priv fn run(o: Options) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Std
         std.sys.Fs.write(o.output, std.bytes.Bytes.into_vec(move out))?
     }
     std.sys.Stdio.write_out(summary(g, v, t, version))?
-    if o.claims != "" || o.blood != "" || !o.evidence.is_empty() {
+    if o.claims != "" || o.blood != "" || o.callbacks != "" || !o.implement.is_empty() || !o.evidence.is_empty() {
         let index = if o.declarations == "" { "" } else { std.sys.Fs.read_text(o.declarations)? }
         let declarations = read_declarations(index)
-        g.link_members(read_members(index))
+        g.link(read_members(index))
         let contracts = g.contracts()
         let habits = g.habits(declarations)
         g.name_constants(mut habits, o.tree, declarations)
         for name in o.evidence { if g.find(name) is .Some(id) { std.sys.Stdio.write_out(g.evidence(contracts, id))? } }
+        let callbacks: Vec<CallbackClaim> = []
+        if o.callbacks != "" || !o.implement.is_empty() {
+            let found = g.callbacks(index, declarations)
+            let known = g.callback_claims(contracts, habits, v, found, read_structs(index))
+            if !o.with_callbacks.is_empty() {
+                let others: Vec<Vec<CallbackClaim>> = []
+                for path in o.with_callbacks { let text = std.sys.Fs.read_text(path)?; others.push(try { read_callbacks(text)? } catch { std.json.Bad { .. } => fail Unusable { message: "$path is not a file of callbacks" } }) }
+                std.sys.Stdio.write_out("${agree_callbacks(mut known, others)} callbacks settled by other versions\n")?
+            }
+            if o.check {
+                let (breaches, checked) = g.callback_check(contracts, found, known)
+                for b in breaches { std.sys.Stdio.write_out("callback\t${b.kind}\t${b.grade}\t${b.callback}\t${b.what}\t${b.implementation}\n")? }
+                std.sys.Stdio.write_out("${breaches.len()} of $checked facts about callbacks are broken in core\n")?
+            }
+            let lines = std.bytes.Bytes.new()
+            for k in known { lines.push_str(std.json.encode(k)); lines.push_byte('\n') }
+            if o.callbacks != "" { std.sys.Fs.write(o.callbacks, std.bytes.Bytes.into_vec(move lines))? }
+            callbacks = move known
+        }
         if o.claims == "" && o.blood == "" { return true }
         let claims = g.claims(contracts, habits, v, declarations, read_structs(index))
         let ids = [g.declared(d) for d in declarations]
@@ -151,7 +173,7 @@ priv fn run(o: Options) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Std
         }
         if o.check { for b in g.check(contracts, habits, claims, ids) { std.sys.Stdio.write_out("check\t${b.kind}\t${b.grade}\t${b.function}\t${b.calls}\t${b.broken}\t${b.first}\n")? } }
         if o.blood != "" {
-            let made = emit(claims, others, o.header, habits.mode_names)
+            let made = emit(claims, others, o.header, habits.mode_names, callbacks, o.implement)
             let module = std.bytes.Bytes.new()
             module.push_str(made.text)
             std.sys.Fs.write(o.blood, std.bytes.Bytes.into_vec(move module))?

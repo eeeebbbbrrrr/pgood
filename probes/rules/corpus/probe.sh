@@ -102,6 +102,19 @@ is "control: a volatile read does not write" "latch never " "$(all_params latch_
 is "control: what is only filled by asking must have been filled" "object filled" "$(fact claims jar_try | grep -oE '"filled":"[^"]*' | sed 's/.*"//') $(fact claims jar_pour | grep -oE '"filled":"[^"]*' | sed 's/.*"//')"
 is "a lock that is mostly taken without asking need not have been" " " "$(fact claims bolt_try | grep -oE '"filled":"[^"]*' | sed 's/.*"//') $(fact claims bolt_draw | grep -oE '"filled":"[^"]*' | sed 's/.*"//')"
 
+# What Postgres guarantees its callbacks, in callbacks.c.
+analyzer server --declarations declarations --callbacks callbacks --check > callbacks.log
+callback() { grep "^{\"callback\":\"$1\"," callbacks | sed -nE "s/.*\"$2\":\"([^\"]*)\".*/\1/p"; }   # callback NAME KEY (its last one)
+of() { grep "^{\"callback\":\"$1\"," callbacks | grep -oE "\"$2\":\"[^\"]*" | head -1 | sed 's/.*"//'; }  # of NAME KEY (its first one)
+is "a hook, and what runs without it" "hook standard_grow" "$(of grow_hook kind) $(of grow_hook default)"
+is "NULL that is passed, and a pointer that was read through" "never maybe" "$(grep '^{"callback":"grow_hook"' callbacks | grep -oE '"null":"[a-z]*' | sed 's/.*"//' | tr '\n' ' ' | sed 's/ $//')"
+is "whether the one before it must run is open" 1 "$(grep '^{"callback":"grow_hook"' callbacks | grep -c 'whether the hook that was there before')"
+is "a member that is called unasked, one that is asked for, one that is missed with an error" "required optional error" "$(of Forester.plant needed) $(of Forester.prune needed) $(of Forester.measure needed)"
+is "a result that is read through untested is never NULL" never "$(callback Forester.plant null)"
+is "a function handed on through a table is called" "1 required" "$(grep '^{"callback":"tree_walk(visit)"' callbacks | grep -oE '"calls":[0-9]*' | sed 's/.*://') $(of 'tree_walk(visit)' needed)"
+is "and gets a pointer that is gone after the call" proved "$(of 'tree_walk(visit)' call_only)"
+has "core keeps to all of it" '^0 of [0-9]+ facts about callbacks are broken' callbacks.log
+
 # The analyzer must not be quiet about a hole.
 cp -R server broken; echo 'int broken(void) { return nowhere; }' >> broken/src/backend/other.c
 analyzer broken > broken.out; is "control: a file that does not compile fails the run" 1 $?

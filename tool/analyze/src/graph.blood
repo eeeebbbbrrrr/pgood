@@ -64,6 +64,11 @@ pub struct Function {
     pub trace: Trace = Trace {}
     /// Its type, as in `Call.shape`.
     pub shape: str = ""
+    /// It stands for what is called through these places, as in `linked.blood`.
+    pub places_called: Vec<str> = []
+    pub asked: Vec<Asked> = []
+    /// The members and variables that it puts functions into.
+    pub fills: Vec<str> = []
 }
 
 /// A call as seen from inside its function. `at` is the instruction, by which a `Root` refers to it.
@@ -78,23 +83,41 @@ pub struct CallSite {
     /// The C name of each argument in the file's own copy of the callee, if it has one: clang leaves out of a copy what
     /// the file never uses. `Graph.align` then puts the arguments where the full definition has them.
     pub names: Vec<str> = []
+    /// For a call through a pointer: whether a test has ruled out that the pointer is NULL, and what happens to a result
+    /// that is NULL.
+    pub guarded: bool = false
+    pub without: Without = .Unasked
 }
 
+/// Someone reads a function pointer from `place` and asks whether it is NULL. `instead` is the function that is called then.
+pub struct Asked { pub place: str, pub then: Without, pub instead: Option<u64>, pub line: u64 }
+
 /// Argument `at`: what it is made of. `constant` is its text if it is a constant.
-pub struct SiteArg { pub at: u64, pub made_of: Vec<Rooted>, pub constant: str }
+/// `gives` lists the places that a function pointer in it may come from, as in `linked.blood`.
+pub struct SiteArg { pub at: u64, pub made_of: Vec<Rooted>, pub constant: str, pub gives: Vec<str> = []
+    /// How a pointer can be NULL here, and whether it is the address of a local variable of the caller. An argument that is
+    /// missing from the list is never NULL: it points at static memory.
+    pub nulls: Vec<NullFrom> = []
+    pub local: bool = false
+}
 
 pub struct Put { pub value: Vec<Rooted>, pub place: Vec<Rooted> }
 
 pub struct Graph {
     pub functions: Vec<Function>
     priv ids: Map<str, u64>
-    priv entries: Vec<Stored> = []
+    /// What the source puts into each place, as in `linked.blood`.
+    priv puts_into: Map<str, Vec<str>> = Map.new()
+    /// Places into which something goes that nobody can name, such as a function from a library.
+    pub unsure: Set<str> = Set.new()
+    /// The names of members, by place, as far as clang gives them away.
+    pub member_names: Map<str, str> = Map.new()
+    /// The structs that some access named.
+    pub tagged: Set<str> = Set.new()
+    pub links_found: Links = Links {}
     /// Structs that hold no pointer. For a struct that is missing here, nothing is known.
     pub pointer_free: Set<str> = Set.new()
 }
-
-/// Function `id` is stored in a member of a struct, as in `Entry`.
-@derive(std.Eq, std.Ord) pub struct Stored { pub offset: u64, pub of: str, pub id: u64 }
 
 /// The function every indirect call goes to.
 pub const INDIRECT: u64 = 0
@@ -106,7 +129,7 @@ pub fn Graph.new() -> Graph {
 }
 
 /// The id of a function, new or known. A `static` function is identified by its file too.
-priv fn Graph.intern(mut g: Graph, name: str, file: str) -> u64 {
+fn Graph.intern(mut g: Graph, name: str, file: str) -> u64 {
     let key = if file == "" { name.clone() } else { "$name $file" }
     if g.ids.lookup(key) is .Some(id) { return id }
     let id = g.functions.len()
@@ -147,7 +170,8 @@ pub fn Graph.add(mut g: Graph, m: Module, outside: bool) {
     for table in m.tables {
         let found: Vec<Entry> = []
         table_entries(m, table, mut found)
-        for e in found { let id = g.resolve(private, plain_name(e.symbol, 0, e.symbol.len())); g.entries.push(Stored { offset: e.offset, of: e.of.clone(), id }) }
+        for e in found { if e.symbol == "null" { g.put_into("m ${e.of} ${e.offset}", NOTHING); continue }
+            let id = g.resolve(private, plain_name(e.symbol, 0, e.symbol.len())); if m.functions.contains(e.symbol) { g.put_into("m ${e.of} ${e.offset}", "f $id") } }
     }
     for i in 0..lines.len() {
         if lines[i].starts_with("define ") { start = i }
@@ -157,13 +181,13 @@ pub fn Graph.add(mut g: Graph, m: Module, outside: bool) {
 
 /// Which C parameter of `to` each IR argument of a call belongs to. `names` are the C names in the calling file's own
 /// copy of the function, if it has one.
-priv fn Graph.places(g: Graph, to: u64, names: Vec<str>) -> Vec<Option<u64>> {
+fn Graph.places(g: Graph, to: u64, names: Vec<str>) -> Vec<Option<u64>> {
     if names.is_empty() { return g.functions[to].places.clone() }
     [g.functions[to].params.find_index({ p => p == n }) for n in names]
 }
 
 /// The C parameter for IR argument `at`. What comes after the last one is for `...`.
-priv fn place_of(places: Vec<Option<u64>>, at: u64, params: u64) -> Option<u64> { if at < places.len() { places[at] } else { .Some(at - places.len() + params) } }
+fn place_of(places: Vec<Option<u64>>, at: u64, params: u64) -> Option<u64> { if at < places.len() { places[at] } else { .Some(at - places.len() + params) } }
 
 priv fn is_plain(places: Vec<Option<u64>>) -> bool { for i in 0..places.len() { if places[i] != .Some(i) { return false } }; true }
 
@@ -178,7 +202,7 @@ pub fn Graph.align(mut g: Graph) {
             let at = g.functions[id].sites[i].at
             let args: Vec<SiteArg> = []
             for a in g.functions[id].sites[i].args {
-                if place_of(places, a.at, count) is .Some(p) && !args.any({ x => x.at == p }) { args.push(SiteArg { at: p, made_of: a.made_of.clone(), constant: a.constant.clone() }) }
+                if place_of(places, a.at, count) is .Some(p) && !args.any({ x => x.at == p }) { args.push(SiteArg { at: p, made_of: a.made_of.clone(), constant: a.constant.clone(), gives: a.gives.clone(), nulls: a.nulls.clone(), local: a.local }) }
             }
             g.functions[id].sites[i].args = move args
             for b in 0..g.functions[id].trace.blocks.len() {
@@ -206,7 +230,7 @@ pub fn Graph.align(mut g: Graph) {
 }
 
 /// The id of a function named in a file that has these `static` functions.
-priv fn Graph.resolve(mut g: Graph, private: Map<str, u64>, name: str) -> u64 {
+fn Graph.resolve(mut g: Graph, private: Map<str, u64>, name: str) -> u64 {
     if private.lookup(name) is .Some(id) { id } else { g.intern(name, "") }
 }
 
@@ -271,62 +295,29 @@ priv fn Graph.add_function(mut g: Graph, m: Module, private: Map<str, u64>, copi
             for call in from.calls { f.sources.push(Source { to: g.resolve(private, call.callee), tested: call.tested }) }
         }
     }
-    g.note_flow(m, private, copies, flow, mut f)
+    g.note_flow(m, private, copies, flow, id, mut f)
     g.define(id, move f)
 }
 
-/// Gives each call through a struct member a function that stands for all that core and contrib store there:
-/// it hands its arguments to each of them, and returns what one of them returns. `members` gives the structs that have
-/// a member, by name and offset, such as `rm_redo 8`; a member of a struct that no header shows is known by its offset and type.
-pub fn Graph.link_members(mut g: Graph, members: Map<str, Vec<str>>) {
-    let entries = g.entries.clone()
-    let public: Set<str> = Set.new()
-    members.for_each { _, structs => for s in structs { let _ = public.insert(s.clone()) } }
-    for id in 0..g.functions.len() {
-        let name = g.functions[id].name.clone()
-        if !name.starts_with("(member ") { continue }
-        let words = name.split_whitespace()
-        let shape = name[10 + words[1].len() + words[2].len()..name.len() - 1].clone()
-        let targets: Vec<u64> = []
-        let (offsets, names) = (words[1].split("|"), words[2].split("|"))
-        let owners: Vec<str> = []
-        for name in names { for offset in offsets { owners.append_move(members.lookup("$name $offset") ?? []) } }
-        for i in 0..offsets.len() {
-            for e in entries {
-                if "${e.offset}" != offsets[i] || g.functions[e.id].shape != shape || targets.contains(e.id) { continue }
-                if i < names.len() && e.of == ".${names[i]}" || owners.contains(e.of) || owners.is_empty() && !e.of.starts_with(".") && !public.contains(e.of) { targets.push(e.id) }
-            }
-        }
-        if targets.is_empty() { targets.push(INDIRECT) }
-        let open = std.text.find_byte_in(shape, 0, shape.len(), '(')
-        let types = split_args(shape[open + 1..shape.len() - 1])
-        let f = Function { name, defined: true, public: false, shape: shape.clone() }
-        f.params = ["arg$i" for i in 0..types.len()]
-        f.pointers = [t == "ptr" for t in types]
-        f.returns_pointer = shape.starts_with("ptr ")
-        f.uses = [ParamUse { tested: false, needed: false, written: false, read: false } for _ in types]
-        let passed: Vec<Vec<(u64, u64)>> = []
-        for i in 0..targets.len() {
-            let places = g.places(targets[i], [])
-            let count = g.functions[targets[i]].params.len()
-            let given: Vec<(u64, u64)> = []
-            for p in 0..types.len() { if place_of(places, p, count) is .Some(at) && !given.any({ x => x.0 == at }) { given.push((at, p)) } }
-            let args = [SiteArg { at: x.0, made_of: [Rooted { root: .Param(x.1), reach: .Itself }], constant: "" } for x in given]
-            passed.push(move given)
-            f.sites.push(CallSite { at: i, to: targets[i], line: 0, always: false, args, fate: Fate {} })
-            f.result.push(Rooted { root: .Value(i), reach: .Itself })
-            f.nulls.push(NullPoint { why: .Call(i), never_if: [] })
-        }
-        f.trace = Trace.of_member(passed, types.len())
-        g.functions[id] = move f
-    }
+priv fn Graph.put_into(mut g: Graph, place: str, what: str) {
+    let known = g.puts_into.remove(place) ?? []
+    add_place(mut known, what)
+    g.puts_into.insert(place.clone(), move known)
+}
+
+/// The function that stands for a call through these places.
+priv fn Graph.through(mut g: Graph, places: Vec<str>, shape: str) -> u64 {
+    if places.all({ p => p == NOWHERE }) { return INDIRECT }
+    let id = g.intern("(${std.text.join(places, "; ")}; $shape)", "")
+    if g.functions[id].places_called.is_empty() { g.functions[id].places_called = places.clone(); g.functions[id].shape = shape.clone() }
+    id
 }
 
 /// Error reporting: its arguments and results say nothing about contracts, and it is most of all calls.
 const REPORTS: str = "errstart errstart_cold errfinish errcode errmsg errmsg_internal errmsg_plural errdetail errdetail_internal errhint ExceptionalCondition gettext"
 
 /// Records what `flow` says about the function's result, its parameters and its calls.
-priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies: Map<str, Vec<str>>, flow: Flow, mut f: Function) {
+priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies: Map<str, Vec<str>>, flow: Flow, id: u64, mut f: Function) {
     let always = flow.unavoidable()
     f.uses = flow.param_uses(always)
     f.nulls = flow.null_points()
@@ -334,29 +325,50 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
     f.trace = flow.trace()
     for at in 0..flow.body.instructions.len() {
         let step = flow.body.instructions[at]
+        if step.text.starts_with("  store ptr ") {
+            // How a handler function fills in its table of functions, and an extension a hook.
+            let sides = split_args(step.text)
+            let into = flow.place_at(m, mut g, step.text, arg_value(sides[1]))
+            for what in flow.places_of(m, private, mut g, id, arg_value(sides[0])) {
+                if what == NOWHERE { for place in into { let _ = g.unsure.insert(place.clone()) }; continue }
+                for place in into { if place != NOWHERE { g.put_into(place, what); if what.starts_with("f ") { add_place(mut f.fills, place) } } }
+            }
+            if arg_value(sides[0]) == "null" { for place in into { if place != NOWHERE { g.put_into(place, NOTHING) } } }
+        } else if step.text.contains(" = load ptr, ") && defined_value(step.text) is .Some(name) && (flow.zero.contains(name) || flow.compared(name)) {
+            for place in flow.place_at(m, mut g, step.text, arg_value(split_args(op_of(step.text).to_owned())[1])) {
+                if place == NOWHERE { continue }
+                // Whoever only keeps the answer goes on without the function.
+                let then = if flow.zero.contains(name) { flow.without(name, flow.called_shape(name)) } else { Without.Goes }
+                let instead: Option<u64> = if then is .Instead(at) && parse_call(flow.body.instructions[at].text) is .Some(call) && call.callee is .Named(callee) { .Some(g.resolve(private, callee)) } else { .None }
+                f.asked.push(Asked { place: place.clone(), then, instead, line: m.line_of(step.text) })
+            }
+        }
         if parse_call(step.text) is .Some(call) {
             let to = match call.callee {
                 .Assembly => continue,
-                .Indirect => if flow.loaded_member(call.through) is .Some((offset, name)) { g.intern("(member $offset $name ${call.shape})", "") } else { INDIRECT },
+                .Indirect => if call.through == "" { INDIRECT } else { g.through(flow.places_of(m, private, mut g, id, call.through), call.shape) },
                 .Named(callee) => if callee.starts_with("llvm.") || reports.contains(callee) { continue } else { g.resolve(private, callee) },
             }
             let args: Vec<SiteArg> = []
             for i in 0..call.args.len() {
                 let value = arg_value(call.args[i])
+                if value.starts_with("@") && m.functions.contains(value) {
+                    args.push(SiteArg { at: i, made_of: [], constant: "", gives: ["f ${g.resolve(private, plain_name(value, 0, value.len()))}"] })
+                    continue
+                }
                 if !value.starts_with("%") && value != "@CurrentResourceOwner" {
                     if value != "" && !value.starts_with("@") { args.push(SiteArg { at: i, made_of: [], constant: value.clone() }) }
                     continue
                 }
                 let made_of = flow.roots(value)
+                let local = made_of.any({ r => r.root == .Local && r.reach is .Itself | .Inside })
+                let nulls: Vec<NullFrom> = if call.args[i].starts_with("ptr ") { flow.nulls_at(value, at) } else { [] }
                 made_of.retain({ r => !(r.root is .Constant | .Static | .Local || r.root is .Global && r.reach != .Loaded) })
-                if !made_of.is_empty() { args.push(SiteArg { at: i, made_of: move made_of, constant: "" }) }
+                // Which parameter it is, `made_of` says.
+                let gives: Vec<str> = if call.args[i].starts_with("ptr ") { [p.clone() for p in flow.places_of(m, private, mut g, id, value) if p != NOWHERE && !p.starts_with("p ")] } else { [] }
+                if !made_of.is_empty() || !gives.is_empty() || !nulls.is_empty() || local { args.push(SiteArg { at: i, made_of: move made_of, constant: "", gives: move gives, nulls: move nulls, local }) }
             }
-            f.sites.push(CallSite { at, to, line: m.line_of(step.text), always: always[flow.block_of[at]], args: move args, fate: flow.fate(at), names: if call.callee is .Named(callee) { copies.lookup(callee) ?? [] } else { [] } })
-        } else if step.text.starts_with("  store ptr @") {
-            // A handler function fills in its table of functions like this.
-            let sides = split_args(step.text)
-            let symbol = arg_value(sides[0])
-            if flow.member_of(arg_value(sides[1])) is .Some((offset, name)) { let id = g.resolve(private, plain_name(symbol, 0, symbol.len())); g.entries.push(Stored { offset, of: ".$name", id }) }
+            f.sites.push(CallSite { at, to, line: m.line_of(step.text), always: always[flow.block_of[at]], args: move args, fate: flow.fate(at), names: if call.callee is .Named(callee) { copies.lookup(callee) ?? [] } else { [] }, guarded: call.through != "" && flow.guarded(call.through, flow.block_of[at]), without: if call.through != "" && defined_value(step.text) is .Some(name) { flow.without(name, "") } else { .Unasked } })
         } else if step.text.starts_with("  store ptr %") || step.text.starts_with("  store i64 %") || step.text.starts_with("  store i32 %") {
             let args = split_args(step.text)
             let value = flow.roots(arg_value(args[0]))

@@ -585,3 +585,74 @@ pub fn Flow.param_uses(f: Flow, unavoidable: Vec<bool>) -> Vec<ParamUse> {
     }
     out
 }
+
+/// What the function does where `value` is NULL or zero.
+@derive(std.Eq, Copy) pub enum Without {
+    /// It never asks.
+    Unasked
+    /// It goes on, or returns.
+    Goes
+    /// An error, or a failed assertion: no path from there returns.
+    Fails
+    Asserts
+    /// It makes the call at this instruction, with a callee of the same type.
+    Instead(u64)
+}
+
+/// What happens where `value` is zero. `shape` is the type of a function that may stand in for it, if it is one.
+pub fn Flow.without(f: Flow, value: str, shape: str) -> Without {
+    let out = Without.Unasked
+    for (_, to) in f.zero.lookup(value) ?? [] {
+        let (returns, asserts, instead) = (false, false, Without.Unasked)
+        let seen: Set<u64> = Set.new()
+        let queue: Vec<u64> = [to]
+        while (try queue.pop()).ok() is .Some(b) {
+            if !seen.insert(b) { continue }
+            if f.returns(b) { returns = true }
+            for i in f.first[b]..f.first[b + 1] {
+                let .Some(call) = parse_call(f.body.instructions[i].text) else { continue }
+                if call.callee is .Named(name) {
+                    if name == "ExceptionalCondition" { asserts = true }
+                    if b == to && shape != "" && shape_of_call(f.body.instructions[i].text) == shape { instead = .Instead(i) }
+                }
+            }
+            for n in f.next[b] { queue.push(n) }
+        }
+        let here = if instead != .Unasked { instead } else if returns { Without.Goes } else if asserts { Without.Asserts } else { Without.Fails }
+        // One test that tolerates it says more than an assertion elsewhere.
+        if out == .Unasked || here == .Goes || here is .Instead(_) { out = here }
+    }
+    out
+}
+
+/// Whether `value` is compared with NULL.
+fn Flow.compared(f: Flow, value: str) -> bool {
+    (f.users.lookup(value) ?? []).any({ at => let op = op_of(f.body.instructions[at].text); (op.starts_with("icmp eq ptr ") || op.starts_with("icmp ne ptr ")) && op.contains(", null") })
+}
+
+/// Whether a test that rules out zero for `value`, or for another copy of what was read from the same place, comes before
+/// block `block` on every path.
+pub fn Flow.guarded(f: Flow, value: str, block: u64) -> bool {
+    let key = f.key(value, 0)
+    let open: Set<(u64, u64)> = Set.new()
+    f.nonzero.for_each { name, edges => if name == value || key != "" && key.starts_with("*") && f.key(name, 0) == key { for e in edges { let _ = open.insert(e) } } }
+    if open.is_empty() || block == 0 { return false }
+    let seen: Set<u64> = Set.new()
+    let queue: Vec<u64> = [0]
+    while (try queue.pop()).ok() is .Some(b) {
+        if b == block { return false }
+        if !seen.insert(b) { continue }
+        for n in f.next[b] { if !open.contains((b, n)) { queue.push(n) } }
+    }
+    true
+}
+
+/// How `value` can be NULL at the call at `at`; empty if it cannot.
+pub fn Flow.nulls_at(f: Flow, value: str, at: u64) -> Vec<NullFrom> {
+    let points: Vec<NullPoint> = []
+    let seen: Set<str> = Set.new()
+    f.trace_null(value, f.block_of[at], .None, [], mut seen, mut points)
+    let out: Vec<NullFrom> = []
+    for p in points { if !out.contains(p.why) { out.push(p.why) } }
+    out
+}

@@ -226,12 +226,13 @@ pub const UNEXPLAINED: str = "UNEXPLAINED: not linked into the server"
 /// The clang command that writes the IR of `file` to `output`.
 ///
 /// -O1 gives SSA form and drops branches that cannot run; -fno-inline keeps calls as the source has
-/// them. -fwrapv and -fno-strict-aliasing are how Postgres is built: without -fwrapv, clang may
-/// delete an overflow check, and the error behind it.
+/// them. -fwrapv is how Postgres is built: without it, clang may delete an overflow check, and the error behind it.
+/// -fstrict-aliasing makes clang write down which member of which struct each load and store accesses. Postgres is
+/// built without it, so the optimizer is told not to use it: the code is the same with it and without.
 pub fn Tree.command(t: Tree, clang: str, file: str, output: str) -> std.sys.Command {
     let c = std.sys.command(clang)
     c.cwd = t.root.clone()
-    c.args = ["-S", "-emit-llvm", "-O1", "-fno-inline", "-fwrapv", "-fno-strict-aliasing", "-fno-discard-value-names", "-gline-tables-only", "-w", "-DBUILDING_DLL", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0", "-Isrc/include", "-o", output.clone()]
+    c.args = ["-S", "-emit-llvm", "-O1", "-fno-inline", "-fwrapv", "-fstrict-aliasing", "-mllvm", "-enable-tbaa=false", "-fno-discard-value-names", "-gline-tables-only", "-w", "-DBUILDING_DLL", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0", "-Isrc/include", "-o", output.clone()]
     for option in t.own_options.lookup(file) ?? t.options.clone() { c.args.push(option.clone()) }
     if file.ends_with(".h") {
         // clang drops an inline function that nothing uses, unless it is marked as used.

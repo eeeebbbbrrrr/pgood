@@ -14,6 +14,25 @@ pub enum Step {
     Read(u64)
     Write(u64)
     Return(u64)
+    /// A counter in a global variable goes up or down by one, or is set to zero.
+    Count { of: str, by: Counted }
+}
+
+@derive(std.Eq, Copy) pub enum Counted { Up, Down, Zero }
+
+/// What a store does to a counter: `@CritSectionCount` gets its own value plus one, for instance.
+priv fn Flow.counted(f: Flow, args: Vec<str>) -> Option<(str, Counted)> {
+    let address = arg_value(args[1])
+    if !address.starts_with("@") { return .None }
+    let name = plain_name(address, 0, address.len())
+    let value = arg_value(args[0])
+    if value == "0" { return .Some((name, .Zero)) }
+    let op = op_of(f.body.instructions[f.body.definitions.lookup(value)?].text)
+    if !op.starts_with("add ") { return .None }
+    let sides = split_args(op)
+    let from = op_of(f.body.instructions[f.body.definitions.lookup(arg_value(sides[0]))?].text)
+    if !from.starts_with("load ") || !from.contains(" $address,") { return .None }
+    if arg_value(sides[1]) == "1" { .Some((name, .Up)) } else if arg_value(sides[1]) == "-1" { .Some((name, .Down)) } else { .None }
 }
 
 /// An edge taken only if the result of the call at `at` is zero, or is not.
@@ -44,40 +63,8 @@ pub fn Flow.member_of(f: Flow, value: str) -> Option<(u64, str)> {
     .Some((std.num.parse_u64(arg_value(args[2])) ?? 0, name))
 }
 
-/// The struct members that the pointer `through` was loaded from, as offsets and names with a `|` between them: clang
-/// makes one call of two that look alike.
-pub fn Flow.loaded_member(f: Flow, through: str) -> Option<(str, str)> {
-    let at = f.body.definitions.lookup(through)?
-    let op = op_of(f.body.instructions[at].text)
-    if op.starts_with("load ptr, ptr %") {
-        let address = arg_value(split_args(op)[1])
-        if f.member_of(address) is .Some((offset, name)) { return .Some(("$offset", name)) }
-        // Or it chooses between two offsets, and names the address after one of them.
-        let from = f.body.definitions.lookup(address)?
-        let args = split_args(op_of(f.body.instructions[from].text))
-        if args.len() < 3 || !args[0].starts_with("getelementptr ") || !args[0].ends_with(" i8") { return .None }
-        let choice = f.body.definitions.lookup(arg_value(args[2]))?
-        let sides = split_args(op_of(f.body.instructions[choice].text))
-        if !sides[0].starts_with("select ") || sides[1].contains("%") || sides[2].contains("%") { return .None }
-        let end = address.len()
-        while end > 1 && address.byte(end - 1) >= '0' && address.byte(end - 1) <= '9' { end -= 1 }
-        return .Some(("${arg_value(sides[1])}|${arg_value(sides[2])}", address[1..end].clone()))
-    }
-    if !op.starts_with("phi ") { return .None }
-    let (offsets, names): (Vec<str>, Vec<str>) = ([], [])
-    for (_, value) in phi_inputs(op.to_owned()) {
-        if value == through { return .None }
-        let from = f.body.definitions.lookup(value)?
-        let load = op_of(f.body.instructions[from].text)
-        if !load.starts_with("load ptr, ptr %") { return .None }
-        let (offset, name) = f.member_of(arg_value(split_args(load)[1]))?
-        if !names.contains(name) { offsets.push("$offset"); names.push(name) }
-    }
-    .Some((std.text.join(offsets, "|"), std.text.join(names, "|")))
-}
-
 /// A name for what `value` is, the same for two instructions that compute the same thing. "" is for constants.
-priv fn Flow.key(f: Flow, value: str, depth: u64) -> str {
+fn Flow.key(f: Flow, value: str, depth: u64) -> str {
     if value.starts_with("@") { return value.clone() }
     if !value.starts_with("%") || depth > 12 { return "" }
     let .Some(at) = f.body.definitions.lookup(value) else { return value.clone() }
@@ -135,6 +122,7 @@ pub fn Flow.trace(f: Flow) -> Trace {
                 if local != "" { steps.push(.Read(n.id(f, local))) }
             } else if op.starts_with("store ") {
                 let args = split_args(op)
+                if args[0].contains(" i32 ") && f.counted(args) is .Some((of, by)) { steps.push(.Count { of: of.clone(), by }) }
                 let address = f.key(arg_value(args[1]), 0)
                 let local = local_of(f, address)
                 if local != "" { steps.push(.Write(n.id(f, local))) }
@@ -144,7 +132,13 @@ pub fn Flow.trace(f: Flow) -> Trace {
                 let value = f.key(arg_value(split_args(op)[0]), 0)
                 if value != "" { steps.push(.Return(n.id(f, value))) }
             } else if parse_call(text) is .Some(call) {
-                if call.callee is .Named(name) && name.starts_with("llvm.") { continue }
+                if call.callee is .Named(name) && name.starts_with("llvm.") {
+                    if name.starts_with("llvm.memset.") || name.starts_with("llvm.memcpy.") || name.starts_with("llvm.memmove.") {
+                        let local = local_of(f, f.key(arg_value(call.args[0]), 0))
+                        if local != "" { steps.push(.Write(n.id(f, local))) }
+                    }
+                    continue
+                }
                 let values: Vec<(u64, u64)> = []
                 for a in 0..call.args.len() { let key = f.key(arg_value(call.args[a]), 0); if key != "" { values.push((a, n.id(f, key))) } }
                 steps.push(.Call { at: i, values: move values })

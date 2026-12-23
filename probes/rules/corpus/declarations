@@ -43,3 +43,14 @@ fn	bolt_shoot	void (Bolt *)	extern	structs.h
 fn	bolt_draw	void (Bolt *)	extern	structs.h
 fn	jar_try	bool (Jar *)	extern	structs.h
 fn	jar_pour	void (Jar *)	extern	structs.h
+fn	tree_grow	void (Tree *, const char *)	extern	callbacks.h
+fn	tree_plant	Tree *(const Forester *, int)	extern	callbacks.h
+fn	tree_measure	int (const Forester *, Tree *)	extern	callbacks.h
+fn	tree_walk	void (const Forester *, Tree *, Visit, void *)	extern	callbacks.h
+typedef	grow_hook_type	void (*)(Tree *, const char *)
+typedef	Visit	void (*)(Tree *, void *)
+var	grow_hook	grow_hook_type	callbacks.h
+field	Forester.plant	8	Tree *(*)(int)
+field	Forester.prune	16	void (*)(Tree *)
+field	Forester.measure	24	int (*)(Tree *)
+field	Forester.walk	32	void (*)(Tree *, Visit, void *)

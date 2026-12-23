@@ -53,19 +53,19 @@ pub struct Emitted {
 }
 
 /// The name of a C type without `const`, `struct` and stars.
-priv fn base_type(c_type: str) -> str {
+pub fn base_type(c_type: str) -> str {
     let words = [w.clone() for w in c_type.replace("*", " ").split_whitespace() if w != "const" && w != "struct"]
     let name = std.text.join(words, "_").replace("(", "").replace(")", "").replace(",", "_").replace("[", "_").replace("]", "")
     let depth = c_type.split("*").len()
     if depth > 2 { "${name}_array" } else if name == "char" { "CString" } else if name == "void" { "Pointer" } else if depth == 2 && scalar(name) is .Some(_) { "${name}_pointer" } else { name }
 }
 
-priv fn argument_name(name: str) -> str {
+pub fn argument_name(name: str) -> str {
     let short = name.split(".")[0].clone()
     if KEYWORDS.split_whitespace().contains(short) { "${short}_" } else { short }
 }
 
-priv fn scalar(c_type: str) -> Option<str> {
+pub fn scalar(c_type: str) -> Option<str> {
     for pair in SCALARS.split_whitespace() { let sides = pair.split("="); if sides[0] == c_type { return .Some(sides[1].clone()) } }
     .None
 }
@@ -199,7 +199,7 @@ priv fn Shape.field(s: Shape) -> str {
 priv fn mode_words(mode: str) -> Vec<str> { [w.clone() for w in name_words(mode) if w != "lock"] }
 
 /// The module for `headers`. `modes` are the names of the lock modes, by number.
-pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, modes: Map<str, str>) -> Emitted {
+pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, modes: Map<str, str>, callbacks: Vec<CallbackClaim>, implement: Vec<str>) -> Emitted {
     let p = plan(claims, others)
     let none = Shape {}
     let out = Emitted { text: "", left_out: [], functions: 0 }
@@ -338,6 +338,8 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
         } else { functions.push("$head {\n    let p = $call\n    $make\n}\n") }
         services[at].1.push("    fn ${c.function}_raw(${std.text.join(raw, ", ")}) -> ${if c.null == "maybe" { "Option<u64>" } else { "u64" }}$throws;\n")
     }
+    let (entries, chain) = p.entries(callbacks, implement, mut used, mut plain_values, mut out.left_out)
+    if chain != "" { services.push(("Chain", move chain)) }
     let text = "// Made from claims; do not edit.\nnamespace pg\npub struct Error { pub code: i32 }\npub struct Anchor { priv id: u64 }\npub linear struct Context { priv p: u64, priv at: Anchor }\n"
     // Lock modes and who has at least which.
     let demanded: Map<u64, str> = Map.new()
@@ -391,6 +393,7 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
     for name in values { if !used.contains(name) { text.push("@derive(Copy) pub struct $name { pub v: i64 }\n") } }
     for (name, body) in services { if body != "" { text.push("pub service $name {\n$body}\n") } }
     text.push(functions)
+    text.push(entries)
     out.text = move text
     out
 }
