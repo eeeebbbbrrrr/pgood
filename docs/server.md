@@ -37,6 +37,25 @@ pub fn start() needs { pgsys.Raw } fails { pgood.Error } {
 
 This is `_PG_init` in C: the place for settings and for registering a background worker. Each session runs it when it first loads the library, and the postmaster does if the library is in `shared_preload_libraries`. There is one in an extension. Hooks need none: `pgood` installs them. [`expire`](../examples/expire) has settings and a worker, and a crash here is told by `pgood test` with the signal.
 
+## Calling a function of SQL
+
+```blood
+@pg.fn
+pub fn total(cx: pgood.Context, amount: f64, currency: view str) -> Option<f64> needs { pgood.Mem } fails { pgood.Error } {
+    let rate = cx.function("shop.rate(text)")?
+    let r: Option<f64> = rate.call((currency,))?
+    r.map { r => r * amount }
+}
+```
+
+- **The name** is written as in `'shop.rate(text)'::regprocedure`, with the types of the arguments. In a loop, call `cx.function` once before it.
+- **The arguments** are a tuple of up to eight: `(a, b)`, `(a,)` for one, `()` for none. A number in it needs its type: `7i32`. NULL is a `.None`.
+- **The result** is an `Option`, because any function can return NULL. Its type says what you expect. If it, or an argument, is not of the type that the function has, that is an error which names both.
+- A `STRICT` function is not called for a NULL, as in SQL.
+- `f.collated(oid)` calls it with another collation than the database's.
+- Whether the user may call the function is not asked. Ask with `pgapi.Backend.object_aclcheck` if the name comes from the user.
+- Functions that return sets, aggregates, procedures, and arguments of types that you made need a query: `pgapi.Transaction.SPI_execute`.
+
 ## The address of a C function
 
 Some functions of Postgres want a pointer to a function. For a callback of your own, `pgapi` has a layer ([Hooks and callbacks](callbacks.md)). For a function that exists in C already, declare a service with its name:

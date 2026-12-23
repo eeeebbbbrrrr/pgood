@@ -1,0 +1,55 @@
+/// Calling functions of SQL by their names.
+namespace runtime_tests
+
+@pg.sql(name: "to_call", """
+    CREATE FUNCTION plus_one(int4) RETURNS int4 LANGUAGE sql AS 'SELECT coalesce($1, 0) + 1';
+    CREATE FUNCTION strict_one(int4) RETURNS int4 LANGUAGE sql STRICT AS 'SELECT 1';
+    CREATE FUNCTION two_of(int4, text) RETURNS text LANGUAGE plpgsql AS 'BEGIN RETURN $1 || $2; END';
+    CREATE FUNCTION nothing(int4) RETURNS void LANGUAGE sql AS '';
+    CREATE FUNCTION no_answer() RETURNS int4 LANGUAGE sql AS 'SELECT NULL::int4';
+    CREATE FUNCTION breaks(int4) RETURNS int4 LANGUAGE sql AS 'SELECT 1 / $1';
+    CREATE FUNCTION several() RETURNS SETOF int4 LANGUAGE sql AS 'SELECT 1';
+    """)
+
+@pg.test pub fn functions_by_name(cx: pgood.Context) needs { pgood.Mem } fails { pgood.Error } {
+    let plus = cx.function("plus_one(int4)")?
+    let r: Option<i32> = plus.call((41i32,))?
+    assert r == .Some(42)
+    let r: Option<i32> = plus.call((Option<i32>.None,))?
+    assert r == .Some(1)
+    let r: Option<i32> = cx.function("strict_one(int4)")?.call((Option<i32>.None,))?
+    assert r == .None
+    let r: Option<i32> = cx.function("no_answer()")?.call(())?
+    assert r == .None
+    let _: Option<()> = cx.function("nothing(int4)")?.call((1i32,))?
+    let r: Option<pgood.Text> = cx.function("two_of(int4, text)")?.call((7i32, " eur"))?
+    assert if r is .Some(t) { t.as_str()? == "7 eur" } else { false }
+}
+@pg.fn pub fn call_int(cx: pgood.Context, name: view str, x: Option<i32>) -> Option<i32> needs { pgood.Mem } fails { pgood.Error } { cx.function(name)?.call((x,))? }
+@pg.fn pub fn call_big(cx: pgood.Context, name: view str, x: i64) -> Option<i32> needs { pgood.Mem } fails { pgood.Error } { cx.function(name)?.call((x,))? }
+@pg.fn pub fn call_float(cx: pgood.Context, name: view str, x: i32) -> Option<f64> needs { pgood.Mem } fails { pgood.Error } { cx.function(name)?.call((x,))? }
+@pg.fn pub fn call_two(cx: pgood.Context, name: view str, x: i32) -> Option<i32> needs { pgood.Mem } fails { pgood.Error } { cx.function(name)?.call((x, x))? }
+@pg.fn pub fn upper_in(cx: pgood.Context, s: view str, collation: pgsys.Oid) -> Option<pgood.Text> from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.function("upper(text)")?.collated(collation).call((s,))? }
+
+@pg.test pub fn what_a_function_does_not_take() needs { pgood.testing.Server } fails { pgood.Error } {
+    let wrong = [("call_int('not_there(int4)', 1)", "42883", "function \"not_there(int4)\" does not exist"),
+        ("call_int('several()', 1)", "42809", "several() cannot be called in this way: it returns a set"),
+        ("call_int('sum(int4)', 1)", "42809", "sum(int4) cannot be called in this way: it is an aggregate or a procedure"),
+        ("call_two('plus_one(int4)', 1)", "42883", "the call has 2 arguments, and the function takes 1"),
+        ("call_big('plus_one(int4)', 1)", "42804", "argument 1 of the function is integer, not bigint"),
+        ("call_float('plus_one(int4)', 1)", "42804", "the result of the function is integer, not double precision"),
+        ("call_int('breaks(int4)', 0)", "22012", "division by zero")]
+    for (sql, state, message) in wrong { let e = pgood.testing.Server.error("select $sql")?
+        assert e.sqlstate() == state && e.message == message }
+}
+/// The executor and `call` agree on NULL and on STRICT, and a function that was made anew is found.
+@pg.test pub fn a_call_is_as_in_sql() needs { pgood.testing.Server } fails { pgood.Error } {
+    for f in ["plus_one", "strict_one", "abs"] { for x in ["null", "0", "-7"] {
+        assert pgood.testing.Server.value("select call_int('$f(int4)', $x) is not distinct from $f($x::int4)")? == "t"
+    } }
+    assert pgood.testing.Server.value("select upper_in('straße é', '\"C\"'::regcollation) = upper('straße é' collate \"C\")")? == "t"
+    for n in ["2", "9"] {
+        let _ = pgood.testing.Server.value("drop function if exists made_anew(int4); create function made_anew(int4) returns int4 language sql as 'select $n'; select 1")?
+        assert pgood.testing.Server.value("select call_int('made_anew(int4)', 1)")? == n
+    }
+}

@@ -39,6 +39,10 @@ pub service Mem {
     /// What jsonb.blood uses. `b` lasts as long as `at`.
     fn text_of(at: Context, b: [u8]) -> view str from { at, b } fails { Error };
     fn jsonb(cx: Context, text: view str) -> Contents from { cx } fails { Error };
+    // What call.blood uses.
+    fn function(cx: Context, name: view str) -> Function from { cx } fails { Error };
+    fn passed(cx: Context, c: Cell) -> Option<u64> fails { Error };
+    fn called(f: Function, types: [i32], words: [u64], nulls: [bool], returns: i32) -> Option<u64> fails { Error };
     // What any.blood uses.
     fn type_name(oid: u32) -> str fails { Error };
     fn text_of_any(cx: Context, oid: u32, d: u64) -> view str from { cx } fails { Error };
@@ -241,6 +245,21 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
         let was = entered(cx)
         defer left(was)
         Contents { d: pgsys.OidFunctionCall1Coll(pgsys.Oid { v: pgsys.F_JSONB_IN.to_u32() }, pgsys.Oid { v: 0 }, pgsys.Datum { v: c_string(text)?.raw() })?.v, at: cx }
+    }
+    fn function(cx: Context, name: view str) -> Function fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        found_function(cx, name)?
+    }
+    fn passed(cx: Context, c: Cell) -> Option<u64> fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        word_of<Cell>(c)?
+    }
+    fn called(f: Function, types: [i32], words: [u64], nulls: [bool], returns: i32) -> Option<u64> fails { Error } {
+        let was = entered(f.at)
+        defer left(was)
+        called_function(f, types, words, nulls, returns)?
     }
     fn type_name(oid: u32) -> str fails { Error } { c_text(pgsys.format_type_be(pgsys.Oid { v: oid })?.raw()) }
     fn text_of_any(cx: Context, oid: u32, d: u64) -> view str fails { Error } {

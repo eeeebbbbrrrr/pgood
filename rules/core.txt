@@ -5,6 +5,7 @@ macro void RESUME_INTERRUPTS()
 macro char *VARDATA_ANY(struct varlena *a)
 macro size_t VARSIZE_ANY_EXHDR(struct varlena *a)
 macro Form_pg_attribute TupleDescAttr(TupleDesc desc, int i)
+macro Datum FunctionCallInvoke(FunctionCallInfo fcinfo)
 nothrow INTERRUPTS_PENDING_CONDITION
 nothrow HOLD_INTERRUPTS
 nothrow RESUME_INTERRUPTS
