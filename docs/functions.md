@@ -50,7 +50,11 @@ SQL has no numbers without a sign. A type that is not here is a mistake, which `
 ```blood
 /// How many of the values are NULL.
 @pg.fn(immutable, parallel_safe)
-pub fn count_nulls(all: [pgood.Any]) -> i64 { all.filter({ a => a.is_null() }).len().to_i64() }
+pub fn count_nulls(all: [pgood.Any]) -> i64 {
+    let n: i64 = 0
+    for a in all { if a.is_null() { n += 1 } }
+    n
+}
 ```
 
 ```sql
@@ -122,6 +126,21 @@ select highest('pass 1 5 3'), back('pass 1 5 3');
 - **Return a `NewWalk`**, or a `Walk` that you were given.
 - **`@pg.ordered` and `@pg.hashed`** give it `<`, `=` and the rest, `order by`, and indexes. The order is that of the fields.
 - **To read a part of a large value**, take a `pgood.Stored<Walk>`. All fields but the last are in `w.head`, and `w.text(cx, 0, 10)?` fetches a part of the last. So put what is searched first, and what is large last. [`lookup.blood`](../examples/bloodstore/src/lookup.blood) finds one key in a map that way.
+- **A modifier**, as in `walk(3)`, is one more `impl` on the struct that is made. `modifier` makes a number of what is in the parentheses, and Postgres stores that with the column. `fit` gets every value that goes in there.
+
+```blood
+/// `walk(3)`: a walk of 3 steps.
+impl pgood.Modified for NewWalk {
+    fn modifier(words: [str]) -> i32 fails { pgood.Error } { std.num.parse_i32(words[0]) catch { _ => fail pgood.bad_input("walk", words[0]) } }
+    fn words(m: i32) -> str { "$m" }
+    fn fit(move w: NewWalk, m: i32, explicit: bool) -> NewWalk fails { pgood.Error } {
+        if w.heights.len() == m.to_u64() { return w }
+        fail pgood.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, "expected $m steps, not ${w.heights.len()}")
+    }
+}
+```
+
+`explicit` is true if the user wrote a cast, as in `w::walk(3)`: SQL's own types cut a value off then, and refuse it otherwise.
 
 Two other kinds of struct are types too. With `@repr(C) @derive(Copy)`, numbers alone are stored with a fixed size, as in [`version`](../examples/version). With `@derive(bind.Pack)` a struct can hold anything, such as a `Map`, but every use of a value unpacks all of it. Both have one trait for text, `pgood.InOut`.
 

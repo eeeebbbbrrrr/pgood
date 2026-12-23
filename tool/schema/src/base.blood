@@ -57,7 +57,7 @@ pub fn Reader.base_type(mut r: Reader, i: source.Item, n: source.Note, own: Own)
         if !own.does.contains("Print") { r.wrong(i, "`${i.name()}` needs `impl pgood.Print for ${i.name()}`: how it is written as text") }
         if own.does.contains("Recv") != own.does.contains("Send") { r.wrong(i, "`pgood.Recv` and `pgood.Send` go together") }
     }
-    let b = BaseType { symbol: "entry_${type_symbol(i.path)}", binary: own.does.contains("Binary") || own.does.contains("Send"), category: some(n.text("category")), preferred: n.has("preferred"), delimiter: some(n.text("delimiter")), analyze: r.called(i, n, "analyze"), subscript: r.called(i, n, "subscript") }
+    let b = BaseType { symbol: "entry_${type_symbol(i.path)}", binary: own.does.contains("Binary") || own.does.contains("Send"), category: some(n.text("category")), preferred: n.has("preferred"), delimiter: some(n.text("delimiter")), analyze: r.called(i, n, "analyze"), subscript: r.called(i, n, "subscript"), modified: own.does.contains("Modified") }
     if own.form is .Fixed { size, align, .. } {
         b.length = .Some(size); b.align = align.clone(); b.storage = "plain"
         if !n.text("align").is_empty() && n.text("align") != align { r.wrong(i, "`${i.name()}` has the alignment \"$align\" in memory") }
@@ -146,14 +146,19 @@ pub fn Glue.add_type(mut g: Glue, i: source.Item) {
     let (parse, print, recv, send) = if laid.is_some() { ("Parse.parse", "Print.print", "Recv.recv", "Send.send") } else { ("InOut.parse", "InOut.print", "Binary.recv", "Binary.send") }
     let word: Vec<str> = ["uint64"]
     let first: Vec<str> = ["(uint64) PG_GETARG_DATUM(0)"]
+    let modified = own.does.contains("Modified")
+    // The modifier is the third argument in SQL, and -1 if there is none.
+    let third = if modified { ", m_: i32" } else { "" }
+    let fitted = if modified { "let x: $made = if m_ < 0 { x } else { pgood.Modified.fit(x, m_, false)? }; " } else { "" }
+    if modified { g.modified(t, s, made) }
     // `parse` gets text of its own: Blood does not let a function split text that it was lent.
-    g.body("${s}_in", "a0: u64, a0_1: u64, soft_: u64", "u64", "let t_ = pgood.text_in(cx_, a0, a0_1)?.to_owned(); let x: $made = pgood.$parse(t_)?; ${g.own.writes(t, "x", "")}", "pgood.hand_over_softly(e, soft_); 0u64")
-    g.entry("${s}_in", "uint64", ["uint64", "uint64", "uint64"], ["(uint64) s0", "strlen(s0)", "PGOOD_SOFT()"], "(Datum) ", "\tchar\t   *s0 = PG_GETARG_CSTRING(0);\n", "", "; fcinfo->isnull = c_.isnull")
+    g.body("${s}_in", "a0: u64, a0_1: u64, soft_: u64${third}", "u64", "let t_ = pgood.text_in(cx_, a0, a0_1)?.to_owned(); let x: $made = pgood.$parse(t_)?; ${fitted}${g.own.writes(t, "x", "")}", "pgood.hand_over_softly(e, soft_); 0u64")
+    g.entry("${s}_in", "uint64", with_last(["uint64", "uint64", "uint64"], modified, "int32"), with_last(["(uint64) s0", "strlen(s0)", "PGOOD_SOFT()"], modified, "PG_GETARG_INT32(2)"), "(Datum) ", "\tchar\t   *s0 = PG_GETARG_CSTRING(0);\n", "", "; fcinfo->isnull = c_.isnull")
     g.body("${s}_out", "a0: u64", "u64", "pgood.cstring_out(pgood.$print($read))?", "")
     g.entry("${s}_out", "uint64", word, first, "(Datum) ", "", "", "")
     if own.does.contains("Binary") || own.does.contains("Send") {
-        g.body("${s}_recv", "a0: u64, a0_1: u64", "u64", "let x: $made = pgood.$recv(pgood.bytes_in(cx_, a0, a0_1))?; ${g.own.writes(t, "x", "")}", "")
-        g.entry("${s}_recv", "uint64", ["uint64", "uint64"], ["(uint64) (b0->data + b0->cursor)", "b0->len - b0->cursor"], "(Datum) ", "\tStringInfo\tb0 = (StringInfo) PG_GETARG_POINTER(0);\n", "", "; b0->cursor = b0->len")
+        g.body("${s}_recv", "a0: u64, a0_1: u64${third}", "u64", "let x: $made = pgood.$recv(pgood.bytes_in(cx_, a0, a0_1))?; ${fitted}${g.own.writes(t, "x", "")}", "")
+        g.entry("${s}_recv", "uint64", with_last(["uint64", "uint64"], modified, "int32"), with_last(["(uint64) (b0->data + b0->cursor)", "b0->len - b0->cursor"], modified, "PG_GETARG_INT32(2)"), "(Datum) ", "\tStringInfo\tb0 = (StringInfo) PG_GETARG_POINTER(0);\n", "", "; b0->cursor = b0->len")
         g.body("${s}_send", "a0: u64", "u64", "pgood.bytes_out(pgood.$send($read))?", "")
         g.entry("${s}_send", "uint64", word, first, "(Datum) ", "", "", "")
     }
@@ -182,6 +187,35 @@ pub fn Glue.add_type(mut g: Glue, i: source.Item) {
         g.body("${s}_hash_extended", "a0: u64, a1: i64", "i64", "${before}pgood.hash_seeded($key, a1)", "")
         g.entry("${s}_hash_extended", "int64", ["uint64", "int64"], ["(uint64) PG_GETARG_DATUM(0)", "PG_GETARG_INT64(1)"], "Int64GetDatum", "", "", "")
     }
+}
+priv fn with_last(all: [view str], there: bool, one: str) -> Vec<str> { let out: Vec<str> = [x.to_owned() for x in all]
+    if there { out.push(one.clone()) }
+    out }
+/// What `vec(3)` needs: the modifier from words and back, and the cast that Postgres applies when a value gets one.
+priv fn Glue.modified(mut g: Glue, t: str, s: str, made: str) {
+    let word: Vec<str> = ["uint64"]
+    g.body("${s}_typmod_in", "a0: u64", "i32", "let w_ = pgood.modifier_words(cx_, a0)?; pgood.Modified.modifier<$made>(w_)?", "")
+    g.entry("${s}_typmod_in", "int32", word, ["(uint64) PG_GETARG_DATUM(0)"], "Int32GetDatum", "", "", "")
+    g.body("${s}_typmod_out", "a0: i32", "u64", "pgood.cstring_out(\"($${pgood.Modified.words<$made>(a0)})\")?", "")
+    g.entry("${s}_typmod_out", "uint64", ["int32"], ["PG_GETARG_INT32(0)"], "(Datum) ", "", "", "")
+    // The user gets the value as it is if there is no modifier.
+    let own_copy = if made == t { "v_" } else { g.own.owned_copy(t, made, "v_") }
+    g.body("${s}_fit", "a0: u64, a1: i32, a2: bool", "u64", "if a1 < 0 { return a0 }; let v_ = ${g.own.reads(t, "a0")}; let x: $made = pgood.Modified.fit($own_copy, a1, a2)?; ${g.own.writes(t, "x", "")}", "")
+    g.entry("${s}_fit", "uint64", ["uint64", "int32", "bool"], ["(uint64) PG_GETARG_DATUM(0)", "PG_GETARG_INT32(1)", "PG_GETARG_BOOL(2)"], "(Datum) ", "", "", "")
+}
+priv fn own_part(typ: str, v: str) -> str { if typ == "view str" { "$v.to_owned()" } else if inside(typ, "[", "]").is_some() && !typ.contains(";") { "$v.to_vec()" } else { v.clone() } }
+/// Blood that makes an `owned` of `x`, which is a `t` and only looks at the same fields.
+priv fn Owns.owned_copy(o: Owns, t: str, owned: str, x: str) -> str {
+    let out: Vec<str> = []
+    let same = o.structs.lookup(owned) ?? []
+    for f in o.structs.lookup(t) ?? [] {
+        let at = "$x.${f.name}"
+        let one = own_part(f.typ, at)
+        if o.structs.contains(f.typ) { for y in same { if y.name == f.name { one = o.owned_copy(f.typ, y.typ, at) } } }
+        if inside(f.typ, "Option<", ">") is .Some(of) { one = "(match $at { .Some(w_) => .Some(${own_part(of, "w_")}), .None => .None })" }
+        out.push("${f.name}: $one")
+    }
+    "$owned { ${std.text.join(out, ", ")} }"
 }
 /// An export of glue that can fail. `failed`: what it does then, if not the usual.
 pub fn Glue.body(mut g: Glue, symbol: str, params: str, abi: str, body: str, failed: str) {

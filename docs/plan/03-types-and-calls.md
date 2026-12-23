@@ -671,7 +671,7 @@ pub trait Binary {
 - An error of `parse` is what a user sees for a bad literal: `fail pgood.bad_input("version", text)` has the words of Postgres. It is a soft error on 16 and later (02, section 3.2), so `pg_input_is_valid` works.
 - A type with `impl pgood.Binary` gets `RECEIVE` and `SEND`. No word in the annotation is needed. By custom, integers are big-endian.
 - `parse` takes a `str`, which is lent. It can be split. Blood refuses a call only if the function gives a clone of a lent text back (`view_escapes`), although a clone copies the bytes.
-- **Typmod**, as in `vec(3)`, is not built. `pgood` says so for `typmod:`.
+- **A modifier**, as in `vec(3)`, is `impl pgood.Modified`, for a struct of views on the struct that owns its fields. No word in the annotation is needed. `modifier` makes a number of the words in the parentheses, `words` writes them again, and `fit` makes a value fit or fails. pgood writes `vec_typmod_in`, `vec_typmod_out`, and `vec_fit` with the cast from `vec` to `vec` that Postgres applies when a column has a modifier. Input functions call `fit` too. A value without a modifier costs one comparison. `fit` gets a value of its own, so a cast copies: `runtime/tests/src/modifiers.blood`.
 - **Subscripts and statistics.** `@pg.type(subscript: f, analyze: g)` name functions with an `internal` argument (7.9). `f` returns a `pgsys.SubscriptRoutines` that `pgapi.SubscriptRoutines_table.fill` has filled with the author's layers: `runtime/tests/src/subscripts.blood` is a complete one, with its errors.
 
 ### 9.4 Comparison and hashing
@@ -686,7 +686,7 @@ All comparison functions come from one, `pgood.compare` over the author's `std.O
 
 A trait of our own with a hasher in Blood was planned, `StableHash`. Postgres's functions are the same bytes with less code.
 
-**Classes for GIN, GiST, SP-GiST and BRIN** are written with `@pg.fn` functions that have `internal` arguments, and a `CREATE OPERATOR CLASS` in `@pg.sql` that `requires` them. [`examples/bloodstore`](../../examples/bloodstore) has a GIN and a GiST class.
+**Classes for GIN, GiST, SP-GiST and BRIN** are written with `@pg.fn` functions that have `internal` arguments, and a `CREATE OPERATOR CLASS` in `@pg.sql` that `requires` them. [`examples/bloodstore`](../../examples/bloodstore) has a GIN and a GiST class. A test with `amvalidate` says whether a class is complete and its functions have the right types. Why there is no annotation for it: 04, section 7.1.
 
 ## 10. Calls
 
@@ -982,7 +982,7 @@ Open:
 | TYPES-W10 | `Json`, `Jsonb` reader and writer | TYPES-W4 | the reader **done**, in place (7.5): equal to what Postgres prints for documents of 1 to 400 keys. Writing goes through text |
 | TYPES-W11 | Ranges, multiranges, network, geometric, bit types | TYPES-W3, TYPES-W4 | the six built-in ranges **done** (7.7): taken apart and made again, they are the same. The others are a `pgsys.Datum` |
 | TYPES-W12 | Enums, domains, `Any` | TYPES-W3 | enums and domains **done** (7.8). `anyelement` is a `pgsys.Datum` or a `pgood.Any` (7.9) |
-| TYPES-W13 | Custom types: fixed, laid out, packed, I/O, hashing | TYPES-W5, CODEGEN-W5 | fixed, packed and read in place, text and binary I/O, `HashKey`, subscripts and statistics **done** (9). Results are still copied once; typmod is open |
+| TYPES-W13 | Custom types: fixed, laid out, packed, I/O, hashing | TYPES-W5, CODEGEN-W5 | fixed, packed and read in place, text and binary I/O, `HashKey`, subscripts and statistics **done** (9). modifiers **done** (9.3). Results are still copied once |
 | TYPES-W14 | Rows, `@pg.series` | TYPES-W4, RUNTIME-W7, CODEGEN-W5 | **done** (10.3, 10.4) |
 | TYPES-W15 | Aggregates: flat and held state, combine, moving, ordered-set | TYPES-W3, RUNTIME-W7, RUNTIME-W9, CODEGEN-W5 | **done** (11.3): parallel and moving results equal those of a plain query |
 | TYPES-W16 | `site.function` | TYPES-W3 | NULL and strictness match the executor |

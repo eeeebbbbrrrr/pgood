@@ -418,9 +418,9 @@ priv fn Module.types(mut m: Module, s: Install, modes: Map<str, str>) -> str {
 /// Adds `src/pgapi.blood` to a package that `bind` has made, from rules/contracts.jsonl, and `callbacks.json` beside it: a
 /// `Piece` a line. The result is
 /// whether it has `Direct`, which the bundle `pgsys.Headers` must then name, and lines for report.txt.
-pub fn write_typed(out: str, m: headers.Model, f: headers.Facts, bound: Map<str, bool>, contracts: Vec<rules.Contracts>, major: u32, more: Vec<headers.Function>, callbacks: Vec<rules.CallbackClaim>) -> (bool, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn write_typed(out: str, m: headers.Model, f: headers.Facts, bound: Map<str, bool>, contracts: Vec<rules.Contracts>, major: u32, more: Vec<headers.Function>, callbacks: Vec<rules.CallbackClaim>) -> (bool, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, headers.Stuck } {
     let t = emit(m, f, bound, contracts, major, more, callbacks)
-    std.sys.write_text("$out/src/pgapi.blood", t.text)?
+    written(out, "pgapi", t.text)?
     std.sys.write_text("$out/typed.txt", "full\t${t.full}\npartial\t${t.partial}\nleft out\t${t.left_out.len()}\n${std.text.join(t.left_out, "\n")}\n")?
     std.sys.write_text("$out/callbacks.json", std.text.join([std.json.encode(p) for p in t.callbacks], "\n"))?
     (t.text.contains("extern service Direct"), t.misfits.clone())

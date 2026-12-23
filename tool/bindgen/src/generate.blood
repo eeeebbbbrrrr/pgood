@@ -49,18 +49,18 @@ pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, co
     for s in calls.symbols { symbols.push("\"$s\"") }
     std.sys.write_text("$out/package.blood", "Package { name: \"pgsys\", src: \"src\", ffi: Ffi { symbols: [${std.text.join(symbols, ", ")}] } }\n")?
     // In one file: Blood does not find the functions of a type with a small first letter from another package otherwise.
-    std.sys.write_text("$out/src/types.blood", "${types.types}${types.fields}")?
+    written(out, "types", "${types.types}${types.fields}")?
     let services = calls.services.clone()
     if !known.is_empty() {
         let (direct, all) = write_typed(out, m, f, calls.bound, known, major, given.macros, callbacks)?
         for l in all { misfits.push(l.clone()) }
         if direct { services = services.replace("bundle Headers = { ", "bundle Headers = { pgapi.Direct, ") }
     }
-    std.sys.write_text("$out/src/services.blood", services)?
-    std.sys.write_text("$out/src/calls.blood", calls.wrappers)?
-    std.sys.write_text("$out/src/globals.blood", calls.globals)?
-    std.sys.write_text("$out/src/nodes.blood", nodes)?
-    std.sys.write_text("$out/src/constants.blood", consts)?
+    written(out, "services", services)?
+    written(out, "calls", calls.wrappers)?
+    written(out, "globals", calls.globals)?
+    written(out, "nodes", nodes)?
+    written(out, "constants", consts)?
     std.sys.write_text("$out/layout.h", emit_layout(m, f, types.laid))?
     std.sys.write_text("$out/shims.c", "${calls.shims}#include \"layout.h\"\n")?
     std.sys.write_text("$out/report.txt", "${lost.report(calls.left_out, types.left_out)}${std.text.join(calls.skipped, "\n")}\n${std.text.join(types.unmapped, "\n")}\n${std.text.join(misfits, "\n")}\n")?
@@ -84,4 +84,10 @@ priv fn clang(flags: Vec<str>, args: Vec<str>, stdout: std.sys.Stream) needs { s
     for a in args { std.sys.arg(mut c, a) }
     c.stdout = stdout.clone()
     let _ = std.sys.Process.run(c)?
+}
+
+/// A file of the package. Our own files are there already, so a new one of them with the name of one of these would be lost.
+pub fn written(out: str, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError, headers.Stuck } {
+    if std.sys.Fs.exists("$out/src/$name.blood")? { fail headers.Stuck { why: "$name.blood is the name of a generated file: a handwritten one needs another" } }
+    std.sys.write_text("$out/src/$name.blood", text)?
 }

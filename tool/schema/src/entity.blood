@@ -103,9 +103,9 @@ pub struct BaseType {
     pub category: Option<str> = .None
     pub preferred: bool = false
     pub delimiter: Option<str> = .None
+    /// Whether it takes a modifier, as in `vec(3)`.
+    pub modified: bool = false
     /// Paths of functions.
-    pub typmod_in: Option<str> = .None
-    pub typmod_out: Option<str> = .None
     pub analyze: Option<str> = .None
     pub subscript: Option<str> = .None
 }

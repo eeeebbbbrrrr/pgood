@@ -322,7 +322,6 @@ priv fn Plan.function_name(p: Plan, all: Vec<Entity>, path: str) -> str {
 struct TypeFunction { option: str, name: Option<str> }
 priv fn BaseType.functions(b: BaseType) -> Vec<TypeFunction> {
     [
-        TypeFunction { option: "TYPMOD_IN", name: b.typmod_in.clone() }, TypeFunction { option: "TYPMOD_OUT", name: b.typmod_out.clone() },
         TypeFunction { option: "ANALYZE", name: b.analyze.clone() }, TypeFunction { option: "SUBSCRIPT", name: b.subscript.clone() }
     ].to_vec()
 }
@@ -334,7 +333,6 @@ priv fn Plan.base_type(mut p: Plan, all: Vec<Entity>, e: Entity, b: BaseType) {
     p.type_node(all, e, 0, "CREATE TYPE $name;", [], "shell")
     let options: Vec<str> = []
     let needs: Vec<Need> = [Need { name: "shell ${e.path}", lost: "" }]
-    let typmod = b.typmod_in.is_some()
     // The function, its option, its first argument, and whether it reads a value.
     let made = [("in", "INPUT", "cstring", true), ("out", "OUTPUT", "cstring", false)].to_vec()
     if b.binary { made.push(("recv", "RECEIVE", "internal", true)); made.push(("send", "SEND", "bytea", false)) }
@@ -343,13 +341,21 @@ priv fn Plan.base_type(mut p: Plan, all: Vec<Entity>, e: Entity, b: BaseType) {
         let f = Function { symbol: "${b.symbol}_$suffix", volatility: .Immutable, strict: true, parallel: .Safe }
         if reads {
             f.args = [Arg { name: "", ty: plain(other) }]
-            if typmod { f.args.push(Arg { name: "", ty: plain("oid") }); f.args.push(Arg { name: "", ty: plain("int4") }) }
+            if b.modified { f.args.push(Arg { name: "", ty: plain("oid") }); f.args.push(Arg { name: "", ty: plain("int4") }) }
             f.returns = .One { ty: own.clone() }
         } else { f.args = [Arg { name: "", ty: own.clone() }]; f.returns = .One { ty: plain(other) } }
         let full = "${e.name}_$suffix"
         let _ = p.function(all, e, f, full, .Types, e.name, 2 + i, e.path, false)
         needs.push(Need { name: "function ${e.path} $full", lost: "" })
         options.push("$option = ${qualified(e.schema, full)}")
+    }
+    if b.modified {
+        for (step, suffix, option, from, to) in [(6u64, "typmod_in", "TYPMOD_IN", "cstring[]", "int4"), (7u64, "typmod_out", "TYPMOD_OUT", "int4", "cstring")] {
+            let full = "${e.name}_$suffix"
+            let _ = p.function(all, e, Function { symbol: "${b.symbol}_$suffix", args: [Arg { name: "", ty: plain(from) }], returns: .One { ty: plain(to) }, volatility: .Immutable, strict: true, parallel: .Safe }, full, .Types, e.name, step, e.path, false)
+            needs.push(Need { name: "function ${e.path} $full", lost: "" })
+            options.push("$option = ${qualified(e.schema, full)}")
+        }
     }
     for f in b.functions() {
         if f.name is .Some(name) {
@@ -375,6 +381,13 @@ priv fn Plan.base_type(mut p: Plan, all: Vec<Entity>, e: Entity, b: BaseType) {
         options.push("DELIMITER = ${literal(d)}")
     }
     p.type_node(all, e, 9, "CREATE TYPE $name (\n    ${std.text.join(options, ",\n    ")}\n);${comment(e, "TYPE $name")}", needs, "type")
+    if b.modified {
+        let full = "${e.name}_fit"
+        let _ = p.function(all, e, Function { symbol: "${b.symbol}_fit", args: [Arg { name: "", ty: own.clone() }, Arg { name: "", ty: plain("int4") }, Arg { name: "", ty: plain("bool") }], returns: .One { ty: own.clone() }, volatility: .Immutable, strict: true, parallel: .Safe }, full, .Operators, e.name, 0, "", false)
+        let n = new_node(e, .Operators, e.name, 1, "cast ($name AS $name)", "CREATE CAST ($name AS $name) WITH FUNCTION ${qualified(e.schema, full)}($name, int4, bool) AS IMPLICIT;", [Need { name: "function ${e.path} $full", lost: "" }], [])
+        n.same = "cast (${folded(name)} AS ${folded(name)})"
+        p.node(all, e, n)
+    }
 }
 
 /// A partner that this extension should make: `op` with these arguments. `schema.op` is one that it does not make.

@@ -114,6 +114,16 @@ priv fn elements_of(move v: Contents, s: Shape) -> Elements from { v } needs { p
 }
 /// With an ordinary header, whatever it was.
 priv fn flat(d: u64) -> std.ffi.MutPtr<pgsys.ArrayType> needs { pgsys.Raw } fails { Error } { std.ffi.MutPtr.from_raw(pgsys.pg_detoast_datum(varlena(d))?.raw()) }
+/// The words in the parentheses of `vec(3)`.
+pub fn modifier_words(cx: Context, d: u64) -> Vec<str> needs { pgsys.Raw } fails { Error } {
+    let out: Vec<str> = []
+    let all = elements_of(Contents { d, at: cx }, Shape { oid: pgsys.CSTRINGOID, len: -2, by_value: false, align: 99 })?
+    for i in 0..all.words.len() {
+        if all.nulls[i] { fail Error.new(pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, "a type modifier must not be null") }
+        out.push(label_at(cx, all.words[i])?.to_owned())
+    }
+    out
+}
 /// The dimensions and the lower bounds follow the header of an array.
 priv fn extent_of(move v: Contents) -> Extent from { v } needs { pgsys.Raw } fails { Error } {
     let a = flat(v.d)?

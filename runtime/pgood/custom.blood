@@ -33,6 +33,21 @@ pub trait Parse { fn parse(text: str) -> Self from {} fails { Error }; }
 pub trait Print { fn print(x: Self) -> str; }
 pub trait Recv { fn recv(bytes: [u8]) -> Self from {} fails { Error }; }
 pub trait Send { fn send(x: Self) -> Vec<u8>; }
+/// A type with a modifier, as in `vec(3)`. For a struct of views, it is a trait of the struct that owns its fields.
+///
+///     impl pgood.Modified for NewVec {
+///         fn modifier(words: [str]) -> i32 fails { pgood.Error } { ... }
+///         fn words(m: i32) -> str { "$m" }
+///         fn fit(move v: NewVec, m: i32, explicit: bool) -> NewVec fails { pgood.Error } { if v.xs.len() == m.to_u64() { v } else { fail ... } }
+///     }
+pub trait Modified {
+    /// What `(3)` says, as a number that Postgres stores with the column: 0 or more.
+    fn modifier(words: [str]) -> i32 from {} fails { Error };
+    /// And back, without the parentheses.
+    fn words(m: i32) -> str;
+    /// The value as the modifier wants it, or an error. `explicit`: the user wrote a cast, so SQL allows that something is lost.
+    fn fit(move x: Self, m: i32, explicit: bool) -> Self from {} fails { Error };
+}
 /// What `@pg.hashed` hashes. Values that are equal in SQL must have equal keys. The key must never change: hashes are stored in
 /// indexes, and decide which partition holds a row. pgood writes this for a derived `Ord` over plain fields.
 pub trait HashKey { fn key(x: Self) -> Vec<u8>; }

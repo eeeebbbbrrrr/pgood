@@ -62,5 +62,9 @@ namespace runtime_tests
 
 /// As in docs/functions.md.
 @pg.fn(immutable, parallel_safe)
-pub fn nulls_of(all: [pgood.Any]) -> i64 { all.filter({ a => a.is_null() }).len().to_i64() }
+pub fn nulls_of(all: [pgood.Any]) -> i64 {
+    let n: i64 = 0
+    for a in all { if a.is_null() { n += 1 } }
+    n
+}
 @pg.test pub fn nulls_among_any() needs { pgood.testing.Server } fails { pgood.Error } { assert pgood.testing.Server.value("select nulls_of(1, null, 'x', now()) + nulls_of(variadic array[1, null])")? == "2" }

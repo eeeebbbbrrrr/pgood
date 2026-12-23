@@ -47,9 +47,7 @@ pub fn everything() -> Vec<Entity> {
     let pair = entity(3, "all.Pair", "Some \"pair\"s", .Composite { fields: [Column { name: "order", ty: mood.clone() }, Column { name: "\\ @extowner@ MODULE_PATHNAME", ty: int4.clone() }, Column { name: "temps", ty: .Owned { path: "all.Temp", dims: 1 } }] })
     let percent = entity(4, "all.Percent", "percent", .Domain { base: int4.clone(), check: "VALUE BETWEEN 0 AND 100", not_null: true })
     percent.doc = "0 to 100"
-    let temp_type = entity(5, "all.Temp", "temp", .Base(BaseType { symbol: "temp", binary: true, category: .Some("N"), delimiter: .Some(";"), typmod_in: .Some("temp_mod_in"), typmod_out: .Some("temp_mod_out") }))
-    let mod_in = simple(6, "all.temp_mod_in", "temp_mod_in", [arg("", sql("cstring[]"))], int4)
-    let mod_out = simple(7, "all.temp_mod_out", "temp_mod_out", [arg("", int4)], sql("cstring"))
+    let temp_type = entity(5, "all.Temp", "temp", .Base(BaseType { symbol: "temp", binary: true, category: .Some("N"), delimiter: .Some(";"), modified: true }))
     let search = entity(8, "all.search", "search", .Function(Function {
         symbol: "all_search", args: [arg("in", text), Arg { name: "most", ty: int4.clone(), default: .Some("10") }, Arg { name: "rest", ty: sql("text[]"), default: .Some("'{}'"), variadic: true }],
         returns: .Table { columns: [Column { name: "user", ty: text.clone() }, Column { name: "score", ty: own("all.Percent") }] },
@@ -86,7 +84,7 @@ pub fn everything() -> Vec<Entity> {
         entity(12, "all.to_int", "", .Cast(Cast { by: .Function { path: "to_int" }, used: .Implicit })),
         entity(13, "all.to_temp", "", .Cast(Cast { by: .Function { path: "all.to_temp" }, used: .Assignment })),
         entity(2, "all.Mood", "", .Cast(Cast { by: .InOut { from: mood.clone(), to: temp.clone() } })),
-        negate, to_temp, to_int, on_change, clean, helper, search, mod_out, mod_in, temp_type, percent, pair, mood_type, schema, first
+        negate, to_temp, to_int, on_change, clean, helper, search, temp_type, percent, pair, mood_type, schema, first
     ].to_vec()
 }
 priv fn fixed() -> Extension { let x = ext(); x.name = "all-of-it"; x.relocatable = false; x }
@@ -257,18 +255,6 @@ test "one of everything" { std.test.expect(told(fixed(), everything()).trim(), "
 
     -- src/geo.blood:5 all.Temp
     CREATE TYPE temp;
-
-    -- src/geo.blood:6 all.temp_mod_in
-    CREATE FUNCTION temp_mod_in(cstring[]) RETURNS int4
-        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
-        AS 'MODULE_PATHNAME', 'temp_mod_in';
-
-    -- src/geo.blood:7 all.temp_mod_out
-    CREATE FUNCTION temp_mod_out(int4) RETURNS cstring
-        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
-        AS 'MODULE_PATHNAME', 'temp_mod_out';
-
-    -- src/geo.blood:5 all.Temp
     CREATE FUNCTION temp_in(cstring, oid, int4) RETURNS temp
         LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
         AS 'MODULE_PATHNAME', 'temp_in';
@@ -281,13 +267,19 @@ test "one of everything" { std.test.expect(told(fixed(), everything()).trim(), "
     CREATE FUNCTION temp_send(temp) RETURNS bytea
         LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
         AS 'MODULE_PATHNAME', 'temp_send';
+    CREATE FUNCTION temp_typmod_in(cstring[]) RETURNS int4
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'temp_typmod_in';
+    CREATE FUNCTION temp_typmod_out(int4) RETURNS cstring
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'temp_typmod_out';
     CREATE TYPE temp (
         INPUT = temp_in,
         OUTPUT = temp_out,
         RECEIVE = temp_recv,
         SEND = temp_send,
-        TYPMOD_IN = temp_mod_in,
-        TYPMOD_OUT = temp_mod_out,
+        TYPMOD_IN = temp_typmod_in,
+        TYPMOD_OUT = temp_typmod_out,
         INTERNALLENGTH = VARIABLE,
         ALIGNMENT = int4,
         STORAGE = extended,
@@ -384,6 +376,12 @@ test "one of everything" { std.test.expect(told(fixed(), everything()).trim(), "
 
     -- src/geo.blood:12 all.to_int
     CREATE CAST (temp AS int4) WITH FUNCTION temp_to_int(temp) AS IMPLICIT;
+
+    -- src/geo.blood:5 all.Temp
+    CREATE FUNCTION temp_fit(temp, int4, bool) RETURNS temp
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'temp_fit';
+    CREATE CAST (temp AS temp) WITH FUNCTION temp_fit(temp, int4, bool) AS IMPLICIT;
 
     --
     -- Ordering and hashing

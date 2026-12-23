@@ -6,3 +6,14 @@ test "a handwritten file can be for some majors" {
     assert is_for("range_from16.blood", 16) && !is_for("range_from16.blood", 15)
     assert is_for("copy_to_client.blood", 15) && is_for("copy_from.blood", 19)
 }
+
+test "a handwritten file cannot take the name of a generated one" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        std.sys.Fs.make_dir_all("${t.path()}/fixed")?
+        std.sys.write_text("${t.path()}/fixed/types.blood", "namespace pgsys\n")?
+        let why = try { bind_small(t.path(), Small { headers: [("access/one.h", "#include \"postgres.h\"\ntypedef struct One { int n; } One;\n")] })?; "" } catch { headers.Stuck { why } => why, _ => "another error" }
+        assert why == "types.blood is the name of a generated file: a handwritten one needs another"
+    }
+}

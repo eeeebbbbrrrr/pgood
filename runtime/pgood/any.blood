@@ -1,6 +1,6 @@
 /// Values of any type: what SQL calls `"any"`.
 ///
-///     pub fn count_nulls(all: [pgood.Any]) -> i64 { all.filter({ a => a.is_null() }).len().to_i64() }
+///     pub fn all_known(all: [pgood.Any]) -> bool { for a in all { if a.is_null() { return false } }; true }
 namespace pgood
 
 /// A value whose type the caller of the function decided. It can be NULL.

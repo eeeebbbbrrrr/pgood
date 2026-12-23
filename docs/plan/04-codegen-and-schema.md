@@ -89,7 +89,6 @@ string     = Blood string, raw string or """ block, WITHOUT interpolation: "$" i
 | `@pg.only` | anything | version gate (00, section 6.3) |
 | `@pg.test` | `pub fn` | in-server test (06) |
 | `@pg.series` | a state struct with `start` and `next` | set-returning function, one value per call (03, section 10.4) |
-| `@pg.opclass` | nothing | operator class for GiST, GIN, SP-GiST or BRIN over `@pg.fn` functions. **Not built**: `CREATE OPERATOR CLASS` in `@pg.sql` with `requires` does it today (03, section 9.4) |
 | `@pg.label`, `@pg.other` | an enum variant | its SQL label; the variant that receives labels the code does not know |
 | `@pg.state`, `@pg.session` | struct, or a function making one | no SQL; state that outlives a call (02, section 6.4) |
 | `@pg.callbacks` | a state struct | a Postgres callback table: FDW, index or table access method, custom scan, output plugin (07, section 5.5) |
@@ -302,7 +301,9 @@ The author implements how a value is read from text and written, and if wanted t
 
 I/O functions are `IMMUTABLE STRICT PARALLEL SAFE`.
 
-`like:` was planned and dropped: the struct says all of it, and `like: "int4"` on a larger struct would crash the server. `typmod:` is understood and not built.
+**There is no `@pg.opclass`.** It was planned for the classes of GIN, GiST, SP-GiST and BRIN, and weighed against the three classes of `bloodstore`. Every line of `CREATE OPERATOR CLASS` stays: the number and the operator, the number and the function, what is stored. An annotation saves the argument types of the functions and the `requires` list, and costs a second notation for what every manual and every other extension writes in SQL. The check is there without it. Postgres looks up each function by its exact argument types when the extension is created, and `select bool_and(amvalidate(oid)) from pg_opclass where opcintype = 'bloodstore'::regtype` in a test finds missing functions and wrong types. The classes that nobody wants to write by hand, for `@pg.ordered` and `@pg.hashed`, are generated.
+
+`like:` was planned and dropped: the struct says all of it, and `like: "int4"` on a larger struct would crash the server. `typmod:` was planned and dropped as well: `impl pgood.Modified` says it (03, section 9.3), and pgood writes the functions and the cast.
 
 **Changing a stored type's shape is the author's responsibility.** PGOOD does not look at it (11.4).
 
@@ -625,7 +626,7 @@ Open:
 | CODEGEN-W2 | Annotation parser and error codes. **Parser, names, keys, value types and places: done** ([`known.blood`](../../tool/source/src/known.blood)). Numbered codes (2.5) and the rules between the options of `@pg.fn`: **done** | TOOLING-5 | rejection suite for section 2 passes |
 | CODEGEN-W3 | Collector and item model. **Done**; `items.blood` in `tool/schema` makes SQL objects of them | W2 | agrees with `blood map --sig` on every example |
 | CODEGEN-W4 | Which SQL type a type is, and its mistakes. By names instead of a trait and a program (4) | W3 | **done**: a type without one is reported at its line and column |
-| CODEGEN-W5 | Glue, entry points, magic, export list, the function that drops states | W4, RUNTIME-W4, RUNTIME-W5, TYPES-W3, TOOLING-7 | **done** for every annotation of 2.2 that makes an SQL object, but `@pg.opclass`. `symbol:` is open |
+| CODEGEN-W5 | Glue, entry points, magic, export list, the function that drops states | W4, RUNTIME-W4, RUNTIME-W5, TYPES-W3, TOOLING-7 | **done** for every annotation of 2.2 that makes an SQL object. `symbol:` is open |
 | CODEGEN-W6 | Graph, order, renderer for functions, types, custom SQL, schemas | W4 | **done**; annotations feed functions, operators, casts, schemas and custom SQL. Graph properties hold; golden SQL installs |
 | CODEGEN-W7 | Operators, casts, ordering, hashing | W5, W6, TYPES-W13 | **done** |
 | CODEGEN-W8 | The `@pg.aggregate` annotation and SQL | W6, TYPES-W15 | **done**: the methods of the state (7.4) |
