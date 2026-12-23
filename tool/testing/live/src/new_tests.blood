@@ -46,6 +46,22 @@ test "from new to a query on every major, and through three edits" {
     }
 }
 
+/// The new project has tests, whose SQL is apart. `run` and `install` take the same script.
+test "the script that is tested is the script that ships, in dev and in release" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        fresh("ships")
+        let ships = did(["expand", "18", "-C", ".try/ships"]).trim().clone()
+        assert ships.contains("CREATE FUNCTION greet(") && !ships.contains("test")
+        for how in ["dev", "release"] {
+            let args: Vec<str> = ["test", "18", "-C", ".try/ships"]
+            if how == "release" { args.push("--release") }
+            assert did(args).contains("passed")
+            let tested = std.sys.Fs.read_text(".try/ships/.pgood/pg18/out/test-$how/ships--0.1.0.sql") catch { _ => "" }
+            assert tested.trim() == ships
+        }
+    }
+}
+
 test "the server has the settings that pgood.toml has now, and no others" {
     provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
         fresh("settings")

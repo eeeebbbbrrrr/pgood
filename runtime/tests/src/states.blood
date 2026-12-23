@@ -124,3 +124,36 @@ pub fn what_postgres_raised_is_never_soft_and_neither_is_an_error_that_nobody_wa
     assert state(error_of("select soft(${p.raw()}, true)")?)? == "XX000" && !p.read().occurred
     assert state(error_of("select soft(0, false)")?)? == "22P02"
 }
+
+// ---- ordered sets
+
+/// The value at a part of the way through the rows, as `percentile_disc`.
+@pg.aggregate pub struct AtPart { all: Vec<f64> }
+pub fn AtPart.start() -> AtPart { AtPart { all: [] } }
+pub fn AtPart.step(mut s: AtPart, x: f64) { s.all.push(x) }
+pub fn AtPart.finish(s: AtPart, part: f64) -> Option<f64> {
+    if s.all.is_empty() { return .None }
+    let sorted = s.all.clone()
+    sorted.sort()
+    let n = (part * sorted.len().to_f64()).ceil().to_i64()
+    .Some(sorted[std.num.max(n, 1).to_u64() - 1])
+}
+/// The rank that a value would have among the rows, as `rank`.
+@pg.aggregate(hypothetical) pub struct RankOf { all: Vec<i32> }
+pub fn RankOf.start() -> RankOf { RankOf { all: [] } }
+pub fn RankOf.step(mut s: RankOf, x: i32) { s.all.push(x) }
+pub fn RankOf.finish(s: RankOf, value: i32) -> i64 { let n: i64 = 1
+    for x in s.all { if x < value { n += 1 } }
+    n }
+
+@pg.test pub fn ordered_sets() needs { pgood.testing.Server } fails { pgood.Error } {
+    let rows = "from generate_series(1, 1000) i"
+    for p in ["0", "0.1", "0.5", "0.999", "1"] {
+        assert pgood.testing.Server.value("select at_part($p) within group (order by (i * 7919 % 1009)::float8) = percentile_disc($p) within group (order by (i * 7919 % 1009)::float8) $rows")? == "t"
+    }
+    assert pgood.testing.Server.value("select at_part(0.5) within group (order by i::float8) $rows where i < 0")? == "NULL"
+    assert pgood.testing.Server.value("select bool_and(a = b) from (select at_part(0.5) within group (order by i::float8) a, percentile_disc(0.5) within group (order by i::float8) b $rows group by i % 7) t")? == "t"
+    for v in ["-5", "1", "500", "2000"] {
+        assert pgood.testing.Server.value("select rank_of($v) within group (order by i) = rank($v) within group (order by i) $rows")? == "t"
+    }
+}

@@ -610,17 +610,14 @@ P1 to P9 are in [`probes/codegen`](https://github.com/eeeebbbbrrrr/pgood/tree/99
 | CODEGEN-P7 | Versioned libraries, repointing, catalog comparison | RAN on 15 to 19, with three negative controls | `versioned` |
 | CODEGEN-P8 | Typed entry points, type, operators, btree class, aggregate, tombstone, magic, exports | RAN on 15 to 19, dev and release; same results | `extension` |
 | CODEGEN-P9 | What happens when a released symbol disappears? | RAN on 15 to 19: an upgrade chain fails without a tombstone, completes with one. The first run used `pg_upgrade`, now out of scope | `missing-symbol` |
+| CODEGEN-P10 | Are size and alignment of an author's fixed types the same on macOS arm64 and Linux x86-64? | RAN: yes, on 15 to 19, dev and release. Linux arm64 was not tried | `runtime/tests`: `customs`, `shapes`, `fields` |
+| CODEGEN-P12 | How do check and build times grow with 1,000 functions in one glue file? | RAN on macOS arm64, 18, with 10, 100 and 1,000 functions. `pgood run` after one body changed: 0.5, 1.0 and 2.5 s. The first `run`: 6, 9 and 23 s. `pgood check` after the change: 5, 8 and 20 s. So one glue file stays | generated |
+| CODEGEN-P13 | Do several errors in `fails`, and rows that go to a sink, fit the glue? | RAN: yes, on 15 to 19 | `runtime/tests`: `numerics`, `keeping` |
+| CODEGEN-P11 | Do states that cross by `bind.Pack` work in a parallel plan? | RAN on 15 to 19: with two workers the result is that of a plain query | `examples/stats`, `examples/bloodstore` |
+| CODEGEN-P14 | Does the export list hide everything else on Linux with tombstones present? | RAN on x86-64, 15 to 19, dev and release: the library shows Postgres the entry points, their `pg_finfo` and the magic, those of the function that is gone too, and nothing else | `nm -D` on an extension with a released version |
+| CODEGEN-P15 | Does `CREATE EXTENSION` accept a script with every construct in section 7 on 15 to 19? | RAN: yes, with binary I/O, modifiers, operator classes, triggers, ordered and hypothetical sets | `runtime/tests`, `examples` |
 
-Open:
-
-| ID | Question | Smallest program | Expected | Fallback |
-|---|---|---|---|---|
-| CODEGEN-P10 | Are size and alignment of `Pod` types the same on macOS arm64, Linux x86-64 and Linux arm64? | In `types`: agrees with C on macOS arm64, and checks fixed values. Run it on Linux | identical | `_Static_assert` in `entries.c` on the target; refuse cross builds that differ |
-| CODEGEN-P11 | Do `combine`, `SERIALFUNC` and `DESERIALFUNC` from `bind.Pack` work in a parallel plan? | P8's aggregate with two workers | same result as serial | `parallel_safe` aggregates need `state: "sql"` |
-| CODEGEN-P12 | How do check and build times grow with 1,000 functions in one glue file? | Generated glue, one body edited | near-constant rebuild after an edit | one glue file per author file |
-| CODEGEN-P13 | Do `fails` rows with several error types and `Rows` sinks fit the glue form? | `places` and `grid` from 00, section 1.2 | compile and run | one helper per form in `pgood` |
-| CODEGEN-P14 | Does the export list hide everything else on Linux with tombstones present? | `extension` on Linux | as on macOS | same as A11 |
-| CODEGEN-P15 | Does `CREATE EXTENSION` accept a script with every construct in section 7 on 15 to 19? | In `sql`, RAN on 15 to 19: enum, domain, composite, casts, prefix and qualified operators, procedure, moving and combining aggregate, function options, schemas, tokens. Left: binary I/O, typmod, hash and other operator classes, triggers, ordered-set aggregates | yes | gate the construct |
+None is open.
 
 ## 17. Test strategy
 
@@ -653,8 +650,8 @@ Open:
 | CODEGEN-W13 | Upgrade scripts written from version to version (11.5) | W14 | **done**: equal to a new extension on 15 to 19 for every kind of change that needs no answer; the others are asked |
 | CODEGEN-W14 | Proving upgrades, and what is told (11.2 to 11.4) | W12, TOOLING-4, TYPES-W13 | **done**: an upgrade equals a new extension in every example on 15 to 19; a missing comment, function or script is told |
 | CODEGEN-W15 | `expand` | W6 | **done** (06). A command `schema`, with slices for a live database and a drawing of the graph, was dropped: `expand` prints the script, and `pgood upgrade` writes and proves what goes into a live database |
-| CODEGEN-W16 | Separate test SQL | W6, TOOLING-11 | install script is identical in test and release builds |
-| CODEGEN-W17 | Close P10, P12 to P15 | W5 | results recorded, or fallbacks adopted |
+| CODEGEN-W16 | Separate test SQL | W6, TOOLING-11 | **done**: a live test compares what `expand` prints with the script that `pgood test` installs, in dev and in release |
+| CODEGEN-W17 | Close P10, P12 to P15 | W5 | **done** (16). No fallback was needed. Linux arm64 was not tried |
 
 ## 19. Risks
 
