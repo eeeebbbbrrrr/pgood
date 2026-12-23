@@ -49,15 +49,15 @@ Common flags: `-C DIR` (project directory), `--member NAME` (workspace member), 
 
 | Command | Flags | Behavior |
 |---|---|---|
-| `init [SEL...]` | `--pgNN PATH\|download`, `--configure-flag F`, `--cassert on\|off`, `--valgrind`, `-j N` | Installs Blood, then obtains each major. A path registers an existing `pg_config`. Idempotent: a second run repairs what is missing. |
-| `pg list\|install\|remove\|rebuild [SEL]` | as `init` | Manages single installs. `remove` refuses a registered external install; it only forgets it. |
+| `init [WHAT...]` | `--cassert on\|off`, `--configure-flag F`, `-j N`, `--offline` | A major, a version or `all` is downloaded and built; the path of a `pg_config` registers that install. Without either, registers what the machine has. A second run repairs what is missing. Later it also installs Blood. |
+| `pg list\|install\|remove\|rebuild [SEL]` | as `init` | Manages single installs. `remove` deletes an install that PGOOD built, unless a server uses it, and only forgets a registered one. |
 | `new NAME` | `--template T`, `--versions 15..19`, `--raw`, `--bgworker` | Writes a project from a template (section 13.1). `--raw` adds `ffi: Ffi {}`. |
 | `check [SEL...]` | `--all`, `--watch`, `--deny-warnings` | Projects, generates, runs `blood check`, applies PGOOD lints. No link, no server. |
 | `build [SEL...]` | `--release`, `--profile P`, `--sanitize asan\|ubsan`, `--emit-commands` | Produces `.pgood/pgNN/out/<profile>/`. |
 | `expand [SEL] [FILE]` | `--glue`, `--c`, `--diff SEL2` | Prints projected source or generated glue. `--diff` shows what differs between two majors. |
 | `run [SEL] [DB]` | `--release`, `--no-psql`, `--psql CMD`, `--fresh`, `--valgrind` | Builds, installs into the dev image, starts the server, creates the database, then execs `psql`. `--fresh` recreates the database. |
-| `connect [SEL] [DB]` | `--psql CMD` | Starts the server if needed and execs `psql`. Does not build. |
-| `start\|stop\|restart [SEL...]` | `--conf K=V`, `--mode smart\|fast\|immediate` | |
+| `connect [SEL] [DB]` | `-c SQL`, `--psql CMD`, `--instance NAME` | Starts the server if needed and execs `psql`. Does not build. |
+| `start\|stop\|restart [SEL...]` | `--conf K=V`, `--mode smart\|fast\|immediate`, `--instance NAME`, `stop --all` | `stop` and `restart` without a major mean every server of this checkout that runs. `--conf` is kept for later starts; `K=` drops it. |
 | `status [SEL...]` | `--all` | This checkout's servers: PIDs, ports, sockets, stale state. `--all` covers every instance and install. |
 | `env [SEL]` | | Connection variables for this checkout's server, for `eval`. |
 | `test [SEL...] [FILTER...]` | `--release`, `--pure`, `--server`, `--keep`, `-j N`, `-x`, `--list`, `--seed N`, `--timeout SEC`, `--conf K=V`, `--faults`, `--sanitize`, `--valgrind`, `--runas USER`, `--pgdata DIR` | Section 8. |
@@ -103,7 +103,8 @@ Blood does the same for its own toolchains (`compiler/drive_core/toolchain/dispa
   blood/0.0.19/               blood, std-store/
   pg/17/17.11/                bin, lib, share, include       built by us
   bindings/<fingerprint>/     generated `pgsys`, `pgapi` and C wrappers, one per install (01, section 9)
-  instances/<name>-<id>/17/   image/, data/, server.log, server.json: one per checkout and major (5.5)
+  instances/<name>-<id>/17/   image/, data/, server.conf, server.log, server.json: one per checkout and major (5.5)
+  run/                        sockets of the development servers
   cache/downloads/            verified archives
   cache/initdb/<key>/         template data directories
   cache/shims/<key>/          compiled C wrappers (6.3)
@@ -113,8 +114,8 @@ Blood does the same for its own toolchains (`compiler/drive_core/toolchain/dispa
 
 - Blood's user cache follows `XDG_CACHE_HOME` (`host_user_cache_dir` in `compiler/drive_core/host_path.blood`, VERIFIED). The tool sets it for child processes, so a developer's own Blood is undisturbed.
 - The tool runs its pinned `blood` by absolute path. It never consults `PATH` for it and never edits a shell profile.
-- `~/.pgrx` is not read automatically. `pgood init --pg17 ~/.pgrx/17.5/pgrx-install/bin/pg_config` registers that install read-only. Because of T4, using it cannot change it.
-- Existing data directories are never adopted. PGOOD only starts data directories it created, each marked by a `pgood.json` file beside it.
+- `~/.pgrx` is not read automatically. `pgood init ~/.pgrx/17.5/pgrx-install/bin/pg_config` registers that install read-only. Because of T4, using it cannot change it.
+- Existing data directories are never adopted. PGOOD only starts data directories it created. Each has a `server.json` beside it, written before the data.
 
 ### 3.2 Per project: `.pgood/`
 
@@ -304,28 +305,25 @@ Rejected: `pkg/syntax`, which is a line-oriented highlighter with no spans acros
 [pg.17]
 pg_config = "~/.pgood/pg/17/17.11/bin/pg_config"
 origin = "built"                    # or "registered"
-version = "17.11"
-cassert = true
-identity = "b3:9f2c..."
 
 [pg.18]
 pg_config = "/usr/lib/postgresql/18/bin/pg_config"
 origin = "registered"
 ```
 
-**Exists so far:** `pgood init [PG_CONFIG...]` registers installs, with `pg_config` as the only key. The program says its own version, so the planned `--pgNN` flags are not needed for that. Downloading and building (5.2), `origin`, `cassert`, `identity` and `PGOOD_PGNN_CONFIG` are still to come.
+The file holds only what a program cannot find out: which `pg_config`, and whether PGOOD may delete the install. Version, flags and paths are asked from `pg_config` at every command, which takes a few milliseconds, so they cannot be out of date.
 
-`identity` hashes the full `pg_config` output, the `postgres` binary and `pg_config.h`. It is part of every cache key, so a minor upgrade under a registered path is noticed on the next command. `PGOOD_PG17_CONFIG` overrides the entry for one command, for CI.
+An install's identity is its version, its preprocessor flags, and the size and time of its `postgres`. It is part of every cache key, so a minor upgrade under a registered path is noticed on the next command. `PGOOD_PG_CONFIG`, a list with colons, replaces the registry for one command, for CI.
 
 ### 5.2 Obtaining Postgres
 
-1. Resolve `17` to a minor from `https://www.postgresql.org/versions.json`. pgrx found that feed wrong in the past (`cargo-pgrx/src/command/version.rs`), so the tool confirms that the archive exists before trusting it. A full version such as `17.11`, or `19rc1`, skips the lookup.
+1. Resolve `17` to a minor from `https://www.postgresql.org/versions.json`. pgrx found that feed wrong in the past (`cargo-pgrx/src/command/version.rs`), so an archive that does not exist is an error that names its address. A full version such as `17.11`, or `19rc1`, skips the lookup.
 2. Download `postgresql-<v>.tar.gz` and its `.sha256` from `ftp.postgresql.org` with `curl -q --proto =https --tlsv1.2 --fail --location`. `-q` first ignores the user's `.curlrc`, as Blood's own installer does.
-3. Verify with `std.crypto.sha256`. A release of PGOOD also carries known hashes for the minors that existed when it shipped; a mismatch with those is fatal. A checksum from the same server only detects damage, and the documentation says so.
-4. Unpack into a temporary directory under `~/.pgood`, refusing absolute paths, `..` and links that leave the tree. `pkg/tar` checks these by default.
-5. Configure, `make -j`, `make install`, then build `contrib`. Install to the final prefix. Rename the finished tree into place, so an interrupted build leaves nothing half registered.
+3. Verify with `std.crypto.sha256`. PGOOD also carries known hashes for the minors that existed when it was written; a mismatch with those is fatal. A checksum from the same server only detects damage, and the documentation says so.
+4. Refuse the archive if any name in it lies outside its own directory. Unpack it with `tar` into `~/.pgood/pg/17/.build`.
+5. Configure for the final prefix, `make world-bin`, which includes `contrib`, and install below `.build` with `DESTDIR`. Rename the finished tree into place, and only then register it. A killed build leaves only `.build`, which the next one sweeps.
 
-Default configure flags: `--enable-debug --enable-cassert`, with `CFLAGS="-O1 -g -fno-omit-frame-pointer"` and `CPPFLAGS=-DRANDOMIZE_ALLOCATED_MEMORY`. OpenSSL stays off unless a `--configure-flag` asks for it. Assertions and randomized memory are on because they catch exactly what extension code gets wrong. ICU is used if `pkg-config` finds it, otherwise `--without-icu` on 16 and later, with a notice. Source trees are deleted after a successful build unless `--keep-source`: they take about 290 MB each against 60 MB for the install.
+Default configure flags: `--enable-debug --enable-cassert`, with `CFLAGS="-O1 -g -fno-omit-frame-pointer"` and `CPPFLAGS=-DRANDOMIZE_ALLOCATED_MEMORY`. OpenSSL stays off unless a `--configure-flag` asks for it. Assertions and randomized memory are on because they catch exactly what extension code gets wrong. ICU is used if `pkg-config` finds it, otherwise `--without-icu` on 16 and later, with a notice. Source trees are deleted after a successful build. A build takes about a minute with 10 jobs on an Apple laptop. When it fails, the error shows the end of the log and names missing packages. Since 17 the archives need `bison` and `flex`.
 
 We do not host prebuilt Postgres. It would make us a Postgres distributor for every OS and security release.
 
@@ -341,7 +339,7 @@ Postgres finds its directories relative to its own executable (`make_relative_pa
 
 ```text
 image/
-  bin/postgres  bin/initdb  bin/pg_ctl       copied
+  bin/postgres                               copied
   share/...                                  symlinks to the install, one per file
   share/extension/geo.control ...            ours, real files
   lib/postgresql/geo.so                      ours, real files
@@ -354,9 +352,10 @@ Rules:
 - `bin` programs must be real copies, because Postgres resolves symlinks to find itself. Client programs run from the install.
 - The relative layout of the original is kept. Debian splits `/usr/lib/postgresql/17` and `/usr/share/postgresql/17`; the image reproduces both below one root (TOOLING-P4).
 - `share/extension` and the library directory are real directories of links, so adding a file never writes through a link.
-- The image key is the install `identity`. A stale image is rebuilt.
+- The image key is the install's identity. A stale image is rebuilt at the next start, and the extensions that were added to it move over.
+- `lib/bitcode` and `lib/pgxs` are links to whole directories: thousands of files that no extension adds to.
 - Each dev instance has its own image (5.5). Each test run has its own too, so a build that finishes during another run cannot change the library under it. To use two extensions together, run both projects with the same `--instance NAME`.
-- Installing into an image writes each file with `AtomicFile` and renames it. A running backend keeps the old library mapped.
+- Installing into an image (`add_to_dev`) writes each file beside its place and renames it. A running backend keeps the old library mapped.
 
 Alternatives: `extension_control_path` with `dynamic_library_path` needs no image and works on 18.6 and 19rc1 when `module_pathname` has no `$libdir/` (RAN), but 15 to 17 lack the first setting. A `DESTDIR` copy of the whole install costs 60 MB. Building one Postgres per project costs minutes.
 
@@ -364,7 +363,7 @@ Alternatives: `extension_control_path` with `dynamic_library_path` needs no imag
 
 | Property | Value |
 |---|---|
-| Instance | One per checkout and major. The id is a hash of the checkout's real path, so two Git worktrees of one extension never share anything. `--instance NAME` picks a named one instead: a second server for one checkout, or one server for several projects. |
+| Instance | One per checkout and major. The id is a hash of the checkout's real path, so two Git worktrees of one extension never share anything. `--instance NAME` picks a named one instead: a second server for one checkout, or one server for several projects. A name has no `-`, so it never meets a checkout's directory. |
 | Data directory | `~/.pgood/instances/<name>-<id>/<major>/data` |
 | Listen addresses | `localhost`, plus the Unix socket. `tcp = false` under `[servers]` in `config.toml` turns TCP off. |
 | Port | Chosen automatically, for TCP and the socket name. See below. |
@@ -374,15 +373,15 @@ Alternatives: `extension_control_path` with `dynamic_library_path` needs no imag
 | Superuser | the OS user, plus a `postgres` role |
 | `fsync` | off, stated in the log and in `status` |
 
-**Choosing a port.** Start from a number derived from the instance id and major, in 20000 to 27999. That is below the ranges Linux and macOS use for outgoing connections, and clear of pgrx's. Skip ports recorded by other instances, then test with a bind, and take the first that is free. Record it in `server.json`, so an instance normally keeps its port across restarts. The bind test can race with another program, so if Postgres reports the address in use, move on and retry. `localhost` is two addresses, and Postgres starts when it gets only one of them, with a line in its log (RAN). So the bind test covers `127.0.0.1` and `::1`, and the tool treats `could not bind` in the log as a conflict even when the server is up. A lock in `~/.pgood/locks` covers the choice. `port` under `[servers]` in `config.toml`, or `--port`, fixes it by hand; then a conflict is an error.
+**Choosing a port.** Start from a number derived from the instance id and major, in 20000 to 27999. That is below the ranges Linux and macOS use for outgoing connections, and clear of pgrx's. Skip ports recorded by other instances, then test with a bind, and take the first that is free. Record it in `server.json`, so an instance keeps its port across restarts. The bind test can race with another program, so if Postgres reports the address in use, move on and retry. `localhost` is two addresses, and Postgres starts when it gets only one of them, with a line in its log (RAN). So the bind test covers `127.0.0.1` and `::1`, and the tool treats `could not bind` in the log as a conflict even when the server is up. A lock in `~/.pgood/locks` covers the choice. Still to come: `port` under `[servers]` in `config.toml`, or `--port`, to fix it by hand; then a conflict is an error.
 
 **Finding it.** Nobody should need to know the number. `connect`, `run` and `test` find their own server. `pgood env` prints `PGHOST`, `PGPORT` and `PGDATABASE` for scripts and agents, `pgood get port` prints the number, and `pgood status --all` lists every instance with its checkout, port and state.
 
-**Cleaning up.** A checkout that no longer exists leaves an instance behind. `status --all` marks it, and `pgood clean --orphans` stops and removes it after listing what will go. It never removes a named instance.
+**Cleaning up.** A checkout that no longer exists leaves an instance behind. `status --all` marks it, `stop --all` stops it, and `pgood clean --orphans`, still to come, removes it after listing what will go. It never removes a named instance.
 
-Start: take the lock; `initdb` if needed; write settings to an included file, never into `postgresql.conf`; start `postgres` detached; poll with a real connection. During crash recovery the server accepts the socket and answers with a FATAL error (RAN), so the poll retries on SQLSTATE `57P03` and not only on a refused socket. Record PID and start time in `server.json`.
+Start: take the lock; copy a cached empty cluster if there is no data; write `server.conf`, which includes the cluster's own `postgresql.conf` and is given to Postgres with `config_file`, so `ALTER SYSTEM` still works; start `postgres` detached; hold the lock until Postgres has written its own PID file, or a second start would not see this one (RAN); poll with a real connection, because during crash recovery the server accepts the socket and answers with a FATAL error (RAN). Settings that a server does not start with are not kept.
 
-Stop: check that the PID in `postmaster.pid` is our server by comparing its data directory and start time, then `SIGINT`. The tool never signals a PID it cannot identify.
+Stop: check that the PID in `postmaster.pid` is our server: its arguments must name its data directory. Then `SIGINT`. The tool never signals a PID it cannot identify. If a crash left a PID file whose number another program has now, Postgres would refuse to start, so the tool removes the file in that case only.
 
 `run` changes nothing in the user's database except `CREATE EXTENSION IF NOT EXISTS`. When the installed SQL differs from what the database has, it says so and offers `--fresh`; silently dropping an extension would drop the user's tables with it. Libraries listed in `shared_preload_libraries` need a restart, and `run` does that by itself.
 
@@ -621,7 +620,7 @@ It differs from this section so far:
 
 - **Annotations are read by a stand-in for `tool/source`** (4.4, TOOLING-5): [`scan.blood`](../../tool/source/src/scan.blood), a small reader that knows Blood's strings, comments and brackets. It finds `@pg.test`, with `sqlstate` and `error`, and `@pg.fn`, on a `pub fn` whose parameters and result are `i32`, `i64`, `bool` or `str`. Any other `@pg.` annotation is an error, so nothing is ignored in silence. There are no gates: the same source must build on every major.
 - **`@pg.fn` gives a plain function, not a member of an extension.** There is no `CREATE EXTENSION` until 04 generates one, so 8.3 does not hold yet.
-- **Installs come from `--pg-config` or `PGOOD_PG_CONFIG`**, until `pgood init`. No image is made: the library is loaded by its path.
+- **Installs come from `--pg-config`, `PGOOD_PG_CONFIG` or `pgood init`.** No image is made for tests yet: the library is loaded by its path.
 - **The runner's own checks after a test** are `pgood_call`, the transaction level, the interrupt counts and saved errors. Memory growth and Postgres's leak warnings are not checked.
 - A cancel is the session's `statement_timeout`. After 5 s more the backend gets `SIGQUIT`, which restarts the server's other sessions; their tests run again.
 - The keys of `pgood.toml` are `[postgres] versions` and `default`, and `[test] timeout` and `jobs`. Others are refused.
