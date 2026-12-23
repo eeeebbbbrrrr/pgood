@@ -1,0 +1,80 @@
+/// Three aggregates, from simple to not so simple. Each is a struct, which is what Postgres keeps for a group while it reads
+/// the rows. Its methods say what a row does to it, and what comes out at the end.
+namespace stats
+
+/// The geometric mean: the right one for growth rates and ratios. NULL if there are no rows.
+@pg.aggregate(parallel_safe)
+@derive(Copy) pub struct GeometricMean { count: i64, logs: f64 }
+
+pub fn GeometricMean.step(mut s: GeometricMean, x: f64) fails { pgood.Error } {
+    if x <= 0.0 { fail pgood.Error.new(pgsys.ERRCODE_INVALID_ARGUMENT_FOR_LOG, "the geometric mean is for numbers above 0, not $x") }
+    s.count += 1
+    s.logs += std.f64.ln(x)
+}
+pub fn GeometricMean.finish(s: GeometricMean) -> Option<f64> { if s.count == 0 { .None } else { .Some(std.f64.exp(s.logs / s.count.to_f64())) } }
+/// Lets several workers share the rows.
+pub fn GeometricMean.combine(mut s: GeometricMean, other: GeometricMean) { s.count += other.count; s.logs += other.logs }
+/// Takes a row out again, for a window that moves.
+pub fn GeometricMean.inverse(mut s: GeometricMean, x: f64) { s.count -= 1; s.logs -= std.f64.ln(x) }
+
+/// The word that occurs most often. Of several, the first in the alphabet.
+@pg.aggregate(name: "most_common", parallel_safe, space: 1000)
+@derive(bind.Pack) pub struct Words { seen: Map<str, i64> }
+
+pub fn Words.start() -> Words { Words { seen: Map.new() } }
+pub fn Words.step(mut s: Words, word: view str) { s.seen.insert(word.to_owned(), (s.seen.lookup(word) ?? 0) + 1) }
+pub fn Words.finish(s: Words) -> Option<str> {
+    let best: Option<str> = .None
+    let most: i64 = 0
+    for (w, n) in s.seen.entries() { if n > most || (n == most && (best is .None || w < (best ?? ""))) { best = .Some(w.clone()); most = n } }
+    best
+}
+pub fn Words.combine(mut s: Words, other: Words) { for (w, n) in other.seen.entries() { s.seen.insert(w.clone(), (s.seen.lookup(w) ?? 0) + n) } }
+
+/// The number that `part` of all numbers are not above: `percentile(0.5) within group (order by x)` is the median. What
+/// `finish` takes besides the state comes before `within group`, once for the group.
+@pg.aggregate(name: "percentile")
+pub struct Numbers { all: Vec<f64> }
+
+pub fn Numbers.start() -> Numbers { Numbers { all: [] } }
+pub fn Numbers.step(mut s: Numbers, x: f64) { s.all.push(x) }
+pub fn Numbers.finish(mut s: Numbers, part: f64) -> Option<f64> {
+    if s.all.is_empty() || part < 0.0 || part > 1.0 { return .None }
+    s.all.sort()
+    .Some(s.all[std.num.min((part * s.all.len().to_f64()).to_u64(), s.all.len() - 1)])
+}
+
+// ---- tests
+
+test "a state is a plain value" {
+    let s = Words.start()
+    for w in ["tea", "milk", "tea"] { s.step(w) }
+    assert s.finish() == .Some("tea")
+    let other = Words.start()
+    for w in ["milk", "milk"] { other.step(w) }
+    s.combine(other)
+    assert s.finish() == .Some("milk")
+}
+@pg.test pub fn means() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select round(geometric_mean(x)::numeric, 6) from (values (2.0), (8.0), (null)) v(x)")? == "4.000000"
+    assert pgood.testing.Server.value("select geometric_mean(1.0) filter (where false)")? == "NULL"
+    assert pgood.testing.Server.error("select geometric_mean(x) from (values (1.0), (0.0)) v(x)")?.sqlstate() == "2201E"
+    let moving = "select array_agg(round(m::numeric, 3)) from (select geometric_mean(x) over (order by i rows 1 preceding) m from (values (1, 1.0), (2, 4.0), (3, 9.0), (4, null), (5, null)) v(i, x)) w"
+    assert pgood.testing.Server.value(moving)? == "{1.000,2.000,6.000,9.000,NULL}"
+}
+@pg.test pub fn words() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select most_common(w) from unnest('{milk,tea,tea,milk,sugar}'::text[]) w")? == "milk"
+    assert pgood.testing.Server.value("select count(*) from (select g, most_common(g::text) w from generate_series(1, 10000) g, generate_series(1, 3) group by g) x where w = g::text")? == "10000"
+}
+@pg.test pub fn percentiles() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select percentile(0.5) within group (order by x) from generate_series(1.0, 9.0) x")? == "5"
+    assert pgood.testing.Server.value("select percentile(null) within group (order by x) from generate_series(1.0, 9.0) x")? == "NULL"
+}
+/// The same results from parallel workers.
+@pg.test pub fn in_parallel() needs { pgood.testing.Server } fails { pgood.Error } {
+    let _ = pgood.testing.Server.value("create table numbers as select n % 7 + 1.0 as x, 'w' || n % 3 as w from generate_series(1, 100000) n")?
+    for s in ["parallel_setup_cost = 0", "parallel_tuple_cost = 0", "min_parallel_table_scan_size = 0"] { let _ = pgood.testing.Server.value("set local $s")? }
+    let plan = pgood.testing.Server.value("explain (format json) select geometric_mean(x), most_common(w) from numbers")?
+    assert plan.contains("\"Partial Mode\": \"Partial\"")
+    assert pgood.testing.Server.value("select round(geometric_mean(x)::numeric, 3) || ' ' || most_common(w) from numbers")? == "3.380 w1"
+}

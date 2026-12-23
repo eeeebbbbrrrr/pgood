@@ -54,6 +54,7 @@ pub struct Taken {
 /// `.None` if there is no such SQL type. `typ` has full names. `strict`: Postgres does not call the function if an argument is NULL.
 pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool) -> Option<Taken> {
     if typ == "pgood.Context" { return .Some(Taken { value: "cx_" }) }
+    if kept_type(typ).is_some() { return .Some(Taken {}) }          // Glue.passed knows more
     let own = inside(typ, "Option<", ">")
     let t = unviewed(own ?? typ)
     if t.starts_with("Option<") { return .None }

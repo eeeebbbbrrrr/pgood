@@ -61,3 +61,11 @@ test "a custom type, its classes and its casts" {
     let packed = flat(sql_for("@pg.type @derive(bind.Pack) pub struct P { a: str }\nimpl pgood.InOut for P { }\nimpl pgood.Binary for P { }"))
     assert packed.contains("RECEIVE = p_recv, SEND = p_send, INTERNALLENGTH = VARIABLE, ALIGNMENT = int4, STORAGE = extended")
 }
+priv const TOTAL: str = "pub fn T.step(mut s: T, @pg.arg(name: \"x\") y: f64) { }\npub fn T.combine(mut s: T, o: T) { }\npub fn T.finish(s: T) -> Option<f64> { .None }"
+test "an aggregate is its state and that state's methods" {
+    let s = flat(sql_for("@pg.aggregate(name: \"total\", parallel_safe, space: 64) @derive(Copy) pub struct T { n: i64, sum: [f64; 2] }\n$TOTAL"))
+    assert s.contains("CREATE AGGREGATE total(x float8) ( SFUNC = total_step, STYPE = internal, SSPACE = 64, FINALFUNC = total_finish, COMBINEFUNC = total_combine, SERIALFUNC = total_serialize, DESERIALFUNC = total_deserialize, PARALLEL = SAFE )")
+    assert s.contains("'entry_pgood_aggregate_geo_T_step'")
+    let ordered = flat(sql_for("@pg.aggregate @derive(Copy) pub struct P { n: i64 }\npub fn P.step(mut s: P, x: i32) { }\npub fn P.finish(move s: P, part: f64) -> i32 { 1 }\npub fn P.inverse(mut s: P, x: i32) { }"))
+    assert ordered.contains("an ordered-set aggregate cannot have an `inverse`")
+}

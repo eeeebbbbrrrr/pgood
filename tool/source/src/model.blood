@@ -24,8 +24,8 @@ namespace source
     Alone
 }
 /// `path` is the full name, and `namespace_` where the type texts must be resolved. `notes` has no `@pg.only`: that is `gate`.
-/// `attributes` are Blood's own, such as `derive(Copy, Eq)`. Functions and impls are here without annotations too, because an
-/// annotation can need them: the step of an aggregate, how a type is read.
+/// `attributes` are Blood's own, such as `derive(Copy, Eq)`. What is `pub`, and impls, are here without annotations too, because an
+/// annotation can need them: the step of an aggregate, what a cache keeps, how a type is read.
 @derive(Eq, Show) pub struct Item { pub path: str, pub namespace_: str, pub kind: ItemKind, pub doc: str, pub gate: Gate, pub notes: Vec<Note>, pub span: Span, pub attributes: Vec<str> = [] }
 /// Whether `@derive(..)` names this trait, with or without its namespace.
 pub fn Item.derives(i: source.Item, name: str) -> bool {
@@ -156,7 +156,7 @@ priv fn Reading.declaration(mut r: Reading, run: Run, doc: str, gate: Gate) {
         _ => .Refined(r.type_text(at + 1, r.l.tokens.len() - 1).0)
     }
     let inside = match kind { .Function(s) => s.params.any { p => !p.notes.is_empty() }, .Struct { fields: m, .. } | .Enum { variants: m, .. } | .Service { operations: m, .. } => m.any { x => !x.notes.is_empty() }, _ => false }
-    if notes.is_empty() && !inside && !(public && kind is .Function(_)) { return }
+    if notes.is_empty() && !inside && !(public && place != "service") { return }
     if !public { r.wrong(k + 1, UNFIT, "`$name` must be `pub`: the code that pgood writes for it is in another package") }
     r.items.push(Item { path: "${r.space}.$name", namespace_: r.space.clone(), kind, doc: doc.clone(), gate, notes, span: head, attributes: r.attributes(run) })
 }

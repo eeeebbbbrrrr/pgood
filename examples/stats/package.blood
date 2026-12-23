@@ -1,0 +1,6 @@
+/// Aggregates: a mean, the most common word, and a percentile.
+Package {
+    name: "stats"
+    src: "src"
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}

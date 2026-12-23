@@ -3,17 +3,15 @@ namespace words
 
 /// Each word of a text.
 @pg.fn(immutable, parallel_safe, rows: 100)
-pub fn words(text: view str, row: view str -> () fails E) fails { E } {
-    let own = text.to_owned()              // Blood splits what it owns
-    for w in std.text.split_views(own, " ") { if !w.is_empty() { row(w)? } }
+pub fn words(text: str, row: view str -> () fails E) fails { E } {
+    for w in std.text.split_views(text, " ") { if !w.is_empty() { row(w)? } }
 }
 
 /// Each word with its place, and the word before it.
 @pg.fn(returns_table: "place, word, before", immutable, parallel_safe, rows: 100)
-pub fn numbered_words(text: view str, row: (i32, view str, Option<view str>) -> () fails E) fails { E } {
-    let own = text.to_owned()
+pub fn numbered_words(text: str, row: (i32, view str, Option<view str>) -> () fails E) fails { E } {
     let (n, before): (i32, Option<view str>) = (0, .None)
-    for w in std.text.split_views(own, " ") {
+    for w in std.text.split_views(text, " ") {
         if w.is_empty() { continue }
         n += 1
         row(n, w, before)?

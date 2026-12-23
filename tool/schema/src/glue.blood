@@ -3,7 +3,7 @@
 namespace schema
 
 /// `services`: what the author's functions may need, besides those that `provided` adds.
-pub struct Glue { pub services: str, own: Owns, pub layers: Vec<str> = [], pub blood: str, pub c: str, pub tests: str, pub exports: Vec<str> }
+pub struct Glue { pub services: str, own: Owns, kinds: Vec<str> = [], pub layers: Vec<str> = [], pub blood: str, pub c: str, pub tests: str, pub exports: Vec<str> }
 pub struct Twice { pub name: str, pub first: str, pub second: str }
 /// What the layers of the author add for callbacks, as bindgen.implement writes it. `entries`: a function up to its body, what is
 /// provided around the body in this order, and the body.
@@ -23,6 +23,7 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
     g.c = "/* Written by pgood. */\n#include \"pgood.h\"\n#include \"funcapi.h\"\n#include \"utils/array.h\"\n#include \"utils/fmgrprotos.h\"\n#include \"utils/lsyscache.h\"\n\nPG_MODULE_MAGIC;\n"
     g.tests = "create schema pgood_tests;\n"
     for i in items { if i.role == .Addresses { g.services.push(", ${i.full_name()}") } }
+    if parks(items, all) { g.services.push(", Parked"); g.add_dropper() }
     let hook = items.any { i => i.role == .LogHook }
     if !more.entries.is_empty() { g.services.push(", Joined"); g.blood.push(more.blood); g.c.push(more.c); g.layers = more.layers.clone() }
     for (head, around, body) in more.entries {
@@ -38,7 +39,8 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
         match i.role { .Init | .Addresses => {}, .Callback | .LogHook => g.add_callback(i), .Function | .Test => g.add(i)? }
     }
     g.blood.push(g.own.functions())
-    for i in all { if i.note("type").is_some() { g.add_type(i) } }
+    for i in all { if i.note("type").is_some() { g.add_type(i) }; if i.note("aggregate") is .Some(n) { g.add_aggregate(i, n)? } }
+    g.add_kinds()
     if testing { g.add_testing() }
     g
 }
@@ -80,45 +82,68 @@ priv fn yours(t: str) -> bool { let name = t[(t.rfind(".") catch { _ => { return
 priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
     let symbol = i.symbol()
     let strict = !i.params.any({ p => p.ty.text.starts_with("Option<") })
-    let (params, args): (Vec<str>, Vec<str>) = ([], [])
-    let (c_types, c_args): (Vec<str>, Vec<str>) = ([], [])
-    let (before, checks, then, rows) = ("", "", "", "")
     let nothing = source.TypeText { text: "()", span: source.Span { file: i.file.clone(), line: i.line, col: 0, len: 0 } }
     let result = i.result.clone() ?? nothing
     let .Some(out) = g.own.given(g.own.full(i.namespace_, result.text)) else { fail no_such(result) }
-    let fallible = i.fallible || out.fallible
-    let n: u64 = 0
-    for p in i.params {
-        if g.own.columns(i.namespace_, p.ty) is .Some(columns) {
-            for c in columns { if g.own.sql(c) is .None { fail no_such(p.ty) } }
-            let (first, closure) = g.own.set(columns)
-            checks.push(first)
-            rows = " $closure"
-            fallible = true
-            params.push("set_: u64"); c_types.push("uint64"); c_args.push("(uint64) fcinfo->resultinfo")
-            then = "\tInitMaterializedSRF(fcinfo, ${if columns.len() == 1 && g.own.fields(columns).is_none() { "MAT_SRF_USE_EXPECTED_DESC" } else { "0" }});\n"
-            continue
-        }
-        let .Some(k) = g.own.taken(g.own.full(i.namespace_, p.ty.text), n, strict) else { fail no_such(p.ty) }
-        for w in 0..k.abi.len() { params.push("a$n${if w == 0 { "" } else { "_$w" }}: ${k.abi[w]}") }
-        for c in k.c { c_types.push(c.clone()) }
-        for c in k.gives { c_args.push(c.clone()) }
-        before.push(k.before)
-        args.push(k.value.clone())
-        if k.fallible { fallible = true }
-        if k.sql is .None { continue }
-        n += 1
-        if !strict && !p.ty.text.starts_with("Option<") { fallible = true; checks.push("if ${k.null} { pgood.null_argument(\"${p.name}\")? }; ") }
-    }
+    let (setup, rows, then) = ("", "", "")
+    let given = i.params.filter { p => g.own.columns(i.namespace_, p.ty).is_none() }
+    let k = g.passed(i.namespace_, given, 0, strict, given.len() < i.params.len() || given.any({ p => p.mode == .Mut }))?
+    let Passed { params, types: c_types, gives: c_args, before, args, .. } = k.clone()
+    for (name, null) in k.nulls { setup.push("if $null { pgood.null_argument(\"$name\")? }; ") }
+    setup.push(k.setup)
+    let fallible = i.fallible || out.fallible || k.fallible || !setup.is_empty()
+    for p in i.params { if g.own.columns(i.namespace_, p.ty) is .Some(columns) {
+        for c in columns { if g.own.sql(c) is .None { fail no_such(p.ty) } }
+        let (first, closure) = g.own.set(columns)
+        setup.push(first)
+        rows = " $closure"
+        fallible = true
+        params.push("set_: u64"); c_types.push("uint64"); c_args.push("(uint64) fcinfo->resultinfo")
+        then = "\tInitMaterializedSRF(fcinfo, ${if columns.len() == 1 && g.own.fields(columns).is_none() { "MAT_SRF_USE_EXPECTED_DESC" } else { "0" }});\n"
+    } }
     let call = "${i.full_name()}(${std.text.join(args, ", ")})$rows${if i.fallible { "?" } else { "" }}"
     if out.value != "x" { call = "let x = $call; ${out.value}" }
     if out.typed { params.push("oid_: u32"); c_types.push("Oid"); c_args.push("get_func_rettype(fcinfo->flinfo->fn_oid)") }
     let anchors = if args.any({ a => a.contains("cx_") }) { "let h_ = pgood.here(); let cx_ = h_.cx(); " } else { "" }
-    let body = "$anchors${if fallible { "try { $checks$call } catch { e => { pgood.hand_over(e); ${out.zero} } }" } else { call }}"
+    let body = "$anchors${if fallible { "try { $setup$call } catch { e => { pgood.hand_over(e); ${out.zero} } }" } else { call }}"
     g.blood.push("@export(\"$symbol\") pub fn $symbol(${std.text.join(params, ", ")})${if out.abi == "()" { "" } else { " -> ${out.abi}" }} ${g.provided(body)}\n")
     g.entry(symbol, out.c, c_types, c_args, out.made, before, then, if out.nullable { "; fcinfo->isnull = c_.isnull" } else { "" })
     if i.role == .Test { g.tests.push("create function pgood_tests.\"${i.name}\"() returns void language c as :library, 'entry_$symbol';\n") }
 }
+/// The parameters of an author's function: `params` and `types` of the export, in Blood and in C, `gives` and `before` what C
+/// passes, `args` what Blood calls the function with, `setup` what it does before. `nulls`: the parameters that must not be
+/// NULL, and when they are.
+pub struct Passed { pub params: Vec<str> = [], pub types: Vec<str> = [], pub gives: Vec<str> = [], pub before: str = "", pub setup: str = "", pub args: Vec<str> = [], pub nulls: Vec<(str, str)> = [], pub fallible: bool = false }
+/// `from`: the place in SQL of the first one. `strict`: Postgres does not call the function if an argument is NULL.
+/// `keeps`: it can put its arguments where they outlast the call, so a `str` is a copy that it may take apart. A `view str` is
+/// lent, as anywhere.
+pub fn Glue.passed(mut g: Glue, space: str, all: Vec<source.Param>, from: u64, strict: bool, keeps: bool) -> Passed fails { source.Problem } {
+    let out = Passed {}
+    let n = from
+    for p in all {
+        let typ = g.own.full(space, p.ty.text)
+        if kept_type(typ) is .Some((home, t)) {
+            let i = out.args.len()
+            let find = if home == "Cache" { "pgood.cached(std.ffi.MutPtr.from_raw<pgsys.FmgrInfo>(site_), " } else { "pgood.in_session(" }
+            if home == "Cache" && !out.params.contains("site_: u64") { out.params.push("site_: u64"); out.types.push("uint64"); out.gives.push("(uint64) fcinfo->flinfo") }
+            out.setup.push("let h${i}_: pgood.Held<$t> = $find${g.kind(t)}, Parked.dropper().raw())?; let c${i}_ = pgood.$home { value: h${i}_.take() }; defer h${i}_.put(move c${i}_.value); ")
+            out.args.push("mut c${i}_")
+            continue
+        }
+        let .Some(k) = g.own.taken(typ, n, strict) else { fail no_such(p.ty) }
+        for w in 0..k.abi.len() { out.params.push("a$n${if w == 0 { "" } else { "_$w" }}: ${k.abi[w]}") }
+        for c in k.c { out.types.push(c.clone()) }
+        for c in k.gives { out.gives.push(c.clone()) }
+        out.before.push(k.before)
+        out.args.push(if keeps && typ == "str" { "${k.value}.to_owned()" } else { k.value.clone() })
+        if k.fallible { out.fallible = true }
+        if k.sql is .None { continue }
+        n += 1
+        if !strict && !p.ty.text.starts_with("Option<") { out.nulls.push((p.name.clone(), k.null.clone())) }
+    }
+    out
+}
+
 /// The C function that Postgres calls, which calls the export `symbol`. `made` makes a Datum of what that returns. `before` is
 /// among the declarations, `then` ahead of the call, and `after` runs with it.
 pub fn Glue.entry(mut g: Glue, symbol: str, returns: str, types: Vec<str>, args: Vec<str>, made: str, before: str, then: str, after: str) {

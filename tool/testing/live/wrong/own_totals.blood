@@ -1,0 +1,26 @@
+namespace wrong
+
+@pg.aggregate @derive(Copy) pub struct Nothing { n: i32 }
+@pg.aggregate pub struct Endless { n: i32 }
+pub fn Endless.step(mut s: Endless, n: i32) { s.n += n }
+@pg.aggregate pub struct Unbegun { n: Vec<i32> }
+pub fn Unbegun.step(mut s: Unbegun, n: i32) { s.n.push(n) }
+pub fn Unbegun.finish(s: Unbegun) -> i32 { 1 }
+@pg.aggregate @derive(Copy) pub struct Lent { n: i32 }
+pub fn Lent.step(s: Lent, n: i32) { }
+pub fn Lent.finish(s: Lent) -> i32 { s.n }
+@pg.aggregate pub struct Apart { n: Vec<i32> }
+pub fn Apart.start() -> Apart { Apart { n: [] } }
+pub fn Apart.step(mut s: Apart, n: i32) { s.n.push(n) }
+pub fn Apart.combine(mut s: Apart, other: Apart) { }
+pub fn Apart.finish(s: Apart) -> i32 { 1 }
+@pg.aggregate @derive(Copy) pub struct Odd { n: i32 }
+pub fn Odd.step(mut s: Odd, n: Map<i32, i32>) { }
+pub fn Odd.finish(s: Odd) { }
+
+// check src/wrong.blood:3:29: @pg.aggregate needs `pub fn Nothing.step(mut s: Nothing, ..)`: what one row does to the state [PG0105]
+// check src/wrong.blood:4:15: @pg.aggregate needs `pub fn Endless.finish(s: Endless) -> ..`: the result [PG0105]
+// check src/wrong.blood:6:15: @pg.aggregate needs `pub fn Unbegun.start() -> Unbegun`: the state before the first row [PG0105]
+// check src/wrong.blood:10:1: the first parameter must be the state: `mut s: Lent` [PG0105]
+// check src/wrong.blood:15:1: `combine` needs `@derive(bind.Pack)` on `Apart`: parallel workers send their states as bytes [PG0105]
+// check src/wrong.blood:19:1: `finish` must return the result of the aggregate [PG0105]

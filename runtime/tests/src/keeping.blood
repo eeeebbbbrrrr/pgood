@@ -1,0 +1,54 @@
+/// Parameters that keep a value (02 section 6.4), and the parts of aggregates that examples/stats does not show.
+namespace runtime_tests
+
+pub struct Seen { pub words: Vec<str> }
+@pg.fn pub fn seen_in_query(mut c: pgood.Cache<Seen>, w: str) -> i32 {
+    let s = std.mem.replace(mut c.value, .None) ?? Seen { words: [] }
+    s.words.push(w.clone())
+    let n = s.words.len().to_i32()
+    c.value = .Some(move s)
+    n
+}
+@pg.fn pub fn seen_in_session(mut s: pgood.Session<Seen>, w: Option<str>) -> str fails { pgood.Error } {
+    if w is .Some(x) && x == "bad" { fail pgood.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, "bad word") }
+    s.get() { Seen { words: ["first ${w ?? "none"}"] } }.words[0].clone()
+}
+@pg.test pub fn a_cache_lasts_for_its_place_in_a_query() needs { pgood.testing.Server } fails { pgood.Error } {
+    let q = "select string_agg(seen_in_query('x') || ':' || seen_in_query('y'), ' ') from generate_series(1, 3)"
+    assert pgood.testing.Server.value(q)? == "1:1 2:2 3:3" && pgood.testing.Server.value(q)? == "1:1 2:2 3:3"
+}
+@pg.test pub fn a_session_lasts_from_query_to_query_and_through_an_error() needs { pgood.testing.Server } fails { pgood.Error } {
+    let first = pgood.testing.Server.value("select seen_in_session('a')")?
+    assert pgood.testing.Server.error("select seen_in_session('bad')")?.message == "bad word"
+    assert pgood.testing.Server.value("select seen_in_session(null)")? == first
+}
+
+/// A large state is changed where it is. `inverse` can say that it cannot, and Postgres starts again.
+@pg.aggregate(name: "largest") @derive(Copy) pub struct Largest { some: bool, n: i64, unused: [i64; 512] }
+pub fn Largest.step(mut s: Largest, n: Option<i64>) { if n is .Some(x) { if !s.some || x > s.n { s.n = x; s.some = true } } }
+pub fn Largest.inverse(mut s: Largest, n: Option<i64>) -> bool { n is .None || n != .Some(s.n) }
+pub fn Largest.finish(s: Largest) -> Option<i64> { if s.some { .Some(s.n) } else { .None } }
+
+/// The end takes the state itself. The result is a type of the author.
+@pg.aggregate @derive(bind.Pack) pub struct Kinds { all: Vec<str> }
+@pg.enum @derive(Copy) pub enum Amount { None, Few, Many }
+pub fn Kinds.start() -> Kinds fails { pgood.Error } { Kinds { all: [] } }
+pub fn Kinds.step(mut s: Kinds, @pg.arg(name: "thing") w: view str, twice: bool) fails { pgood.Error } {
+    if w == "bad" { fail pgood.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, "bad thing") }
+    s.all.push(w.to_owned())
+    if twice { s.all.push(w.to_owned()) }
+}
+pub fn Kinds.finish(move s: Kinds) -> Amount { let Kinds { all } = move s
+    if all.is_empty() { .None } else if all.len() < 3 { .Few } else { .Many } }
+
+@pg.test pub fn a_window_goes_on_where_it_cannot_go_back() needs { pgood.testing.Server } fails { pgood.Error } {
+    let q = "select string_agg(coalesce(m::text, '-'), ' ') from (select largest(x) over (order by i rows 1 preceding) m from (values (1, null), (2, 9), (3, 4), (4, 5), (5, 3)) v(i, x)) w"
+    assert pgood.testing.Server.value(q)? == "- 9 9 5 5"
+    assert pgood.testing.Server.value("select sum(m) from (select largest(n) m from generate_series(1, 20000) n group by n % 5000) x")? == "87502500"
+}
+@pg.test pub fn an_end_that_takes_the_state() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select kinds(w, w = 'b') from unnest('{a,b}'::text[]) w")? == "many"
+    assert pgood.testing.Server.value("select kinds(w, false) from unnest('{a,NULL}'::text[]) w")? == "few"
+    assert pgood.testing.Server.value("select kinds(null, true) filter (where false)")? == "none"
+    assert pgood.testing.Server.error("select kinds('bad', true)")?.message == "bad thing"
+}

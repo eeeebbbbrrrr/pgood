@@ -20,6 +20,7 @@ pub fn entities(items: Vec<source.Item>, exports: Vec<source.Export>, sql: Map<s
             "cast" => r.cast(i, n)
             "enum" | "composite" | "domain" | "type" => r.own_type(i, n)
             "ordered" | "hashed" => r.class(i, n)
+            "aggregate" => r.aggregate(i, n)
             "sql" => r.custom(i, n, value(n))
             "sql_file" => r.custom(i, n, sql.lookup(value(n)) ?? "")
             _ => {}
@@ -50,7 +51,7 @@ priv fn Reader.resolve(r: Reader, i: source.Item, name: str) -> str {
     let near = "${i.namespace_}.$name"
     if r.paths.contains(near) { near } else { name.clone() }
 }
-priv fn Reader.names(r: Reader, i: source.Item, n: source.Note, key: str) -> Vec<str> {
+pub fn Reader.names(r: Reader, i: source.Item, n: source.Note, key: str) -> Vec<str> {
     let out: Vec<str> = []
     if n.get(key) is .Some(.List(all)) { for a in all { if a.value is .Name(w) { out.push(r.resolve(i, w)) } } }
     out
@@ -58,22 +59,10 @@ priv fn Reader.names(r: Reader, i: source.Item, n: source.Note, key: str) -> Vec
 
 priv fn Reader.function(mut r: Reader, i: source.Item, n: source.Note, e: source.Export) {
     let .Function(s) = i.kind else { return }
-    let args: Vec<Arg> = []
     let strict = !s.params.any({ p => p.ty.text.starts_with("Option<") })
     let rows: Option<Returns> = .None
-    for p in s.params {
-        if r.own.columns(i.namespace_, p.ty) is .Some(columns) { rows = .Some(r.rows(n, p, columns)); continue }
-        let .Some(k) = r.own.taken(r.own.full(i.namespace_, p.ty.text), 0, strict) else { r.problems.push(no_type(p.ty)); continue }
-        let .Some(ty) = k.sql else { continue }       // a pgood.Context
-        let a = Arg { name: p.name.clone(), ty }
-        for m in p.notes { if m.name == "arg" {
-            if !m.text("name").is_empty() { a.name = m.text("name") }
-            if !m.text("type").is_empty() { a.ty = .Sql { text: m.text("type") } }
-            a.default = some(m.text("default"))
-            a.variadic = m.has("variadic")
-        } }
-        args.push(a)
-    }
+    for p in s.params { if r.own.columns(i.namespace_, p.ty) is .Some(columns) { rows = .Some(r.rows(n, p, columns)) } }
+    let args = r.args(i.namespace_, s.params.filter { p => r.own.columns(i.namespace_, p.ty).is_none() })
     let returns: Returns = .Nothing
     if s.result is .Some(t) { match r.own.given(r.own.full(i.namespace_, t.text)) { .Some(g) => returns = .One { ty: g.sql }, .None => r.problems.push(no_type(t)) } }
     if !n.text("returns").is_empty() && !(returns is .Nothing) { returns = .One { ty: plain(n.text("returns")) } }
@@ -93,6 +82,24 @@ priv fn Reader.function(mut r: Reader, i: source.Item, n: source.Note, e: source
     if !n.text("schema").is_empty() { out.schema = n.text("schema") }
     out.after = r.names(i, n, "requires")
     r.out.push(out)
+}
+
+/// What SQL calls the parameters of a function, and their types.
+pub fn Reader.args(mut r: Reader, space: str, params: Vec<source.Param>) -> Vec<Arg> {
+    let args: Vec<Arg> = []
+    for p in params {
+        let .Some(k) = r.own.taken(r.own.full(space, p.ty.text), 0, true) else { r.problems.push(no_type(p.ty)); continue }
+        let .Some(ty) = k.sql else { continue }       // a pgood.Context
+        let a = Arg { name: p.name.clone(), ty }
+        for m in p.notes { if m.name == "arg" {
+            if !m.text("name").is_empty() { a.name = m.text("name") }
+            if !m.text("type").is_empty() { a.ty = .Sql { text: m.text("type") } }
+            a.default = some(m.text("default"))
+            a.variadic = m.has("variadic")
+        } }
+        args.push(a)
+    }
+    args
 }
 
 priv fn no_type(t: source.TypeText) -> Problem { let p = no_such(t)

@@ -119,9 +119,10 @@ priv fn new_room(cx: Context, s: Shape, n: u64) -> Room from { cx } needs { pgsy
 }
 /// A `Vec` whose elements are those of the array. It is only ever lent as a slice, and goes back to `let_go`, because to
 /// drop it would free what is not its own. After a trap nobody drops it.
-priv fn aimed<T>(r: Room) -> Vec<T> needs { std.Unsafe, Core } {
+priv fn aimed<T>(r: Room) -> Vec<T> needs { std.Unsafe, Core } { aimed_at(r.data, r.n) }
+priv fn aimed_at<T>(p: u64, n: u64) -> Vec<T> needs { std.Unsafe, Core } {
     let w: Vec<Vec<T>> = [[]]
-    point_at(mut w, r.data, r.n)
+    point_at(mut w, p, n)
     w.pop() ?? []
 }
 /// An empty `Vec` is an address, a length and a capacity. It has to be `mut`: Blood may remember what is in one that is not.

@@ -19,7 +19,8 @@ namespace schema
 }
 @derive(Eq, Show) pub struct Own { pub path: str, pub form: Form, pub does: Vec<str> = [] }
 /// `does`: the traits that it has, by their last names. `derived`: its Ord is. By full name.
-pub struct Owns { pub all: Map<str, Own>, problems: Vec<Problem> }
+/// `names`: of all types of the author. `functions`: what the author wrote as `pub fn`, by full name. An aggregate finds its step there.
+pub struct Owns { pub all: Map<str, Own>, names: Set<str>, pub functions: Map<str, source.Item>, problems: Vec<Problem> }
 
 /// The annotation that makes a type of an item, if one does.
 pub fn type_note(i: source.Item) -> Option<source.Note> { i.notes.find { n => n.name == "enum" || n.name == "composite" || n.name == "domain" || n.name == "type" } }
@@ -37,7 +38,8 @@ priv fn snake(name: str) -> str {
 pub fn type_name(i: source.Item, n: source.Note) -> str { if n.text("name").is_empty() { snake(i.name()) } else { n.text("name") } }
 
 pub fn owns(items: Vec<source.Item>) -> Owns {
-    let o = Owns { all: Map.new(), problems: [] }
+    let o = Owns { all: Map.new(), names: Set.new(), functions: Map.new(), problems: [] }
+    for i in items { if i.kind is .Function(_) { o.functions.insert(i.path.clone(), i.clone()) } else if i.kind is .Struct { .. } | .Enum { .. } | .Refined(_) { o.names.insert(i.path.clone()) } }
     // Names first: a type can use one that comes later.
     for i in items { if type_note(i) is .Some(_) { o.all.insert(i.path.clone(), Own { path: i.path.clone(), form: .Domain { base: "" } }) } }
     for i in items { if type_note(i) is .Some(n) {
@@ -84,7 +86,7 @@ pub fn Owns.full(o: Owns, space: str, text: str) -> str {
     for i in 0..text.len() + 1 {
         let c = if i < text.len() { text.byte(i) } else { ' ' }
         if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' { word.push(text[i..i + 1]); continue }
-        if !word.is_empty() { out.push(if o.all.contains("$space.$word") { "$space.$word" } else { word.clone() }) }
+        if !word.is_empty() { out.push(if o.names.contains("$space.$word") { "$space.$word" } else { word.clone() }) }
         word = ""
         if i < text.len() && (c != ' ' || out.ends_with("view")) { out.push(text[i..i + 1]) }
         if c == ',' { out.push(" ") }

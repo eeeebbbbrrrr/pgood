@@ -81,3 +81,8 @@ test "each row of a set is put into the store while its values are lent" {
     assert g.blood.contains("let s_ = pgood.set_of(set_, [], true)?; a.f() { x0, x1 => s_.row(); s_.r.put(0, x0.to_i64().to_u64()); if x1 is .Some(v) { s_.r.put(1, pgood.text_out(v)?) }; s_.push()? }?")
     assert g.c.contains("\tInitMaterializedSRF(fcinfo, 0);\n") && with_types("@pg.fn pub fn f(row: i32 -> ()) { }").c.contains("MAT_SRF_USE_EXPECTED_DESC")
 }
+test "what a function keeps is taken out for the call, and put back however it ends" {
+    let g = with_types("pub struct Model { n: i32 }\n@pg.fn pub fn f(mut c: pgood.Cache<Model>, t: str) { }")
+    assert g.blood.contains("let h0_: pgood.Held<a.Model> = pgood.cached(std.ffi.MutPtr.from_raw<pgsys.FmgrInfo>(site_), 0, Parked.dropper().raw())?; let c0_ = pgood.Cache { value: h0_.take() }; defer h0_.put(move c0_.value); a.f(mut c0_, pgood.text_in(cx_, a0, a0_1)?.to_owned())")
+    assert g.blood.contains("0 => { let h: pgood.Held<a.Model> = pgood.Held.at(p); h.drop() }") && g.c.contains("PGOOD_CALLBACK(pgood_drop((uint64) p));")
+}

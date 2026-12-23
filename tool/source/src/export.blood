@@ -53,6 +53,7 @@ priv const WORKS: str = """
     fn returns_table rows name schema immutable stable volatile strict parallel_safe parallel_restricted parallel_unsafe leakproof procedure cost security_definer search_path returns requires sql
     arg name type default variadic
     operator name commutator negator restrict join hashes merges
+    aggregate name schema space hypothetical sort_operator parallel_safe parallel_restricted parallel_unsafe requires
     cast implicit assignment explicit inout binary from to
     schema _ external
     sql _ name requires creates position
@@ -89,6 +90,8 @@ pub fn exports(f: source.File) -> Vec<Export> fails { Problems } {
         }
         for n in notes { if unready(n) is .Some(p) { bad.push(p) } }
         if i.notes.is_empty() {
+            // The methods of an aggregate and of a series are functions in SQL too.
+            if i.kind is .Function(_) && (f.items.any { x => i.path.starts_with("${x.path}.") && (x.note("aggregate").is_some() || x.note("series").is_some()) }) { continue }
             for n in notes { bad.push(wrong(n.span, MISPLACED, "@pg.${n.name} needs an annotation on the whole item, such as @pg.${if n.name == "arg" { "fn" } else { "enum" }}")) }
             continue
         }
@@ -122,7 +125,7 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
             .LogHook }
     }
     for p in s.params {
-        if p.mode != .View { fail wrong(p.span, NOT_YET, "`mut` and `move` parameters are not implemented yet") }
+        if p.mode != .View && !(p.mode == .Mut && (p.ty.text.starts_with("pgood.Cache<") || p.ty.text.starts_with("pgood.Session<"))) { fail wrong(p.span, NOT_YET, "`mut` and `move` parameters are not implemented yet") }
         e.params.push(p.clone())
     }
     e.result = s.result.clone()
