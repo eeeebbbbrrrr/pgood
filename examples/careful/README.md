@@ -1,11 +1,14 @@
 # careful
 
-Refuses `UPDATE` and `DELETE` without `WHERE`, which are usually a mistake. Someone who means it writes `WHERE true`. It has no SQL functions: it looks at each statement before Postgres plans it. An `UPDATE` or `DELETE` inside `WITH` gets through.
+Refuses `UPDATE` and `DELETE` without `WHERE`, which are usually a mistake, also inside `WITH`. Someone who means it writes `WHERE true`. It has no SQL functions: it looks at each statement before Postgres plans it.
 
 ```text
 create table t as select n from generate_series(1, 3) n;
 
 delete from t;
+ERROR:  this changes every row: add a WHERE clause, or WHERE true if you mean it
+
+with gone as (delete from t returning n) select count(*) from gone;
 ERROR:  this changes every row: add a WHERE clause, or WHERE true if you mean it
 
 delete from t where n > 2;
@@ -21,6 +24,7 @@ About PGOOD:
 
 - **Hooks.** `pub layer Careful: pgapi.planner_hook` is all it takes. PGOOD writes the C function that Postgres calls and installs it. [More about hooks](../../docs/callbacks.md).
 - **A hook cannot forget the others.** `h.next(cx)?` runs the hook that was there before, or Postgres's own planner. Calling it twice does not compile. The hook must return a plan, and this is where one comes from, so it cannot be left out by mistake.
+- **Postgres's own structs and lists.** The statement is Postgres's `Query`. `list_length` and `list_nth` from Postgres's headers walk its `WITH` list, and `check` calls itself for each statement in it. Following a pointer inside a struct needs `pgsys.Raw`, because nothing says how long it is good.
 - **Loading a library in every session.** Nothing in SQL would load this one, so `pgood.toml` sets `session_preload_libraries` for the development server. On a server of your own, set it in `postgresql.conf`.
 
 About [Blood](https://blood-lang.org):

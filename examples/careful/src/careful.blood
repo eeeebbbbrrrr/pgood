@@ -1,14 +1,24 @@
-/// Refuses `update` and `delete` without `where`, which are usually a mistake. Who means it says `where true`.
-/// One inside `with` is not looked at.
+/// Refuses `update` and `delete` without `where`, which are usually a mistake, also inside `with`. Who means it says `where true`.
 namespace careful
 
-pub layer Careful: pgapi.planner_hook needs { pgapi.Chain, pgapi.Fields, pgsys.Raw } {
+pub layer Careful: pgapi.planner_hook needs { pgapi.Chain, pgapi.Backend, pgapi.Fields, pgsys.Raw } {
     fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { pgood.Error } {
-        let q = h.parse.get()
-        if changes_all_rows(q.commandType, q.jointree.read().quals.is_null()) {
-            fail pgood.Error.new(pgsys.ERRCODE_CARDINALITY_VIOLATION, "this changes every row: add a WHERE clause, or WHERE true if you mean it")
-        }
+        check(h.parse)?
         h.next(cx)?
+    }
+}
+
+/// Looks at a statement, and at each one in its `with`.
+fn check(statement: view pgapi.Query) needs { pgapi.Backend, pgapi.Fields, pgsys.Raw } fails { pgood.Error } {
+    let q = statement.get()
+    if changes_all_rows(q.commandType, q.jointree.is_null() || q.jointree.read().quals.is_null()) {
+        fail pgood.Error.new(pgsys.ERRCODE_CARDINALITY_VIOLATION, "this changes every row: add a WHERE clause, or WHERE true if you mean it")
+    }
+    if q.cteList.is_null() { return }
+    let list = pgapi.List.lent(statement, q.cteList)
+    for i in 0..pgapi.Backend.list_length(.Some(list)) {
+        let part: std.ffi.MutPtr<pgsys.CommonTableExpr> = std.ffi.MutPtr.from_raw(pgapi.Backend.list_nth(list, i).raw().raw())
+        check(pgapi.Query.lent(statement, std.ffi.MutPtr.from_raw(part.read().ctequery.raw())))?
     }
 }
 fn changes_all_rows(command: u32, unconditional: bool) -> bool {
@@ -26,6 +36,10 @@ pub fn a_condition_makes_it_all_right() needs { pgood.testing.Server } fails { p
     for sql in ["update t set n = n + 1", "delete from t"] {
         assert pgood.testing.Server.error(sql)?.message.starts_with("this changes every row")
     }
+    for sql in ["with gone as (delete from t returning n) select count(*) from gone", "with a as (select 1), b as (update t set n = 0) delete from t where n = 1"] {
+        assert pgood.testing.Server.error(sql)?.message.starts_with("this changes every row")
+    }
+    let _ = pgood.testing.Server.value("with gone as (delete from t where n > 4 returning n) select count(*) from gone")?
     let _ = pgood.testing.Server.value("delete from t where n > 3")?
     assert pgood.testing.Server.value("select count(*) from t")? == "3"
     let _ = pgood.testing.Server.value("delete from t where true")?
