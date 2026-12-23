@@ -104,7 +104,8 @@ pub fn Owns.sql(o: Owns, t: str) -> Option<Type> {
     if o.all.contains(t) { return .Some(.Owned { path: t.clone(), dims: 0 }) }
     if t == "str" { return .Some(plain("text")) }
     if t == "[u8]" || t == "Vec<u8>" { return .Some(plain("bytea")) }
-    if by_value(t) is .Some(v) { return if t == "i8" { .None } else { .Some(plain(v.sql)) } }
+    if by_value(t) is .Some(v) { return .Some(plain(v.sql)) }
+    if moment(t) is .Some(sql) { return .Some(plain(sql)) }
     if handle(t) is .Some((sql, _, _)) { return .Some(plain(sql)) }
     let .Some(e) = list_of(t) else { return .None }
     // Postgres has arrays of any depth, but in one type. A list of lists would be another thing.
@@ -123,7 +124,7 @@ pub fn Owns.reads(o: Owns, typ: str, w: str) -> str {
     if t == "[u8]" || t == "Vec<u8>" { return "pgood.value<pgood.Bytea>(cx_, $w).as_bytes()?${if t == "[u8]" { "" } else { ".to_vec()" }}" }
     if t == "pgood.Name" { return "pgood.Name.from_datum(cx_, pgsys.Datum { v: $w })" }
     if handle(t) is .Some((_, name, as_)) { return "pgood.value<pgood.$name>(cx_, $w)$as_" }
-    if by_value(t) is .Some(_) { return "pgood.value<$t>(cx_, $w)" }
+    if by_value(t).is_some() || moment(t).is_some() { return "pgood.value<$t>(cx_, $w)" }
     let e = list_of(t) ?? ""
     let (one, null) = match inside(e, "Option<", ">") { .Some(x) => (".Some(${o.reads(x, "w")})", ".None"), .None => (o.reads(e, "w"), "fail pgood.null_element()") }
     "{ let a_ = pgood.items_in(cx_, $w)?; let l_: Vec<$e> = []; for i_ in 0..a_.words.len() { let w = a_.words[i_]; l_.push(if a_.nulls[i_] { $null } else { $one }) }; l_ }"
@@ -133,7 +134,9 @@ pub fn Owns.writes(o: Owns, typ: str, x: str, oid: str) -> str {
     let t = unviewed(typ)
     if o.form(t) is .Some(f) { return match f { .Domain { base } => o.writes(base, x, oid), .Fixed { .. } => "pgood.fixed_out($x)?", .Packed { .. } => "pgood.packed_out($x)?", _ => "${joined_name(t)}_out($x, $oid)?" } }
     if handle(t) is .Some((_, _, as_)) { return if as_.is_empty() { "$x.datum().v" } else { "$x.text().datum().v" } }
+    if moment(t).is_some() { return "(pgood.word_of($x)? ?? 0)" }
     match t {
+        "i8" => return "($x.to_i64().to_u64() & 255)"
         "str" => return "pgood.text_out($x)?", "[u8]" | "Vec<u8>" => return "pgood.bytes_out($x)?", "pgsys.Oid" => return "$x.v.to_u64()"
         "bool" => return "(if $x { 1u64 } else { 0u64 })", "f64" => return "$x.to_bits()", "f32" => return "$x.to_bits().to_u64()", "i64" => return "$x.to_u64()", "i16" | "i32" => return "$x.to_i64().to_u64()", _ => {}
     }

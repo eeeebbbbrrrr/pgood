@@ -1,0 +1,39 @@
+/// uuid, dates and times wherever a value can stand: 03, section 3.5.
+namespace runtime_tests
+
+@pg.fn pub fn same_uuid(x: std.Uuid) -> std.Uuid { x }
+@pg.fn pub fn same_date(x: Option<pgood.Date>) -> Option<pgood.Date> { x }
+@pg.fn pub fn same_time(x: pgood.Time) -> pgood.Time { x }
+@pg.fn pub fn same_timestamp(x: pgood.Timestamp) -> pgood.Timestamp { x }
+@pg.fn pub fn same_timestamptz(x: Option<pgood.TimestampTz>, or: pgood.TimestampTz) -> pgood.TimestampTz { x ?? or }
+@pg.fn pub fn same_interval(x: pgood.Interval) -> pgood.Interval { x }
+@pg.fn pub fn latest(all: [pgood.Date]) -> Option<pgood.Date> { let best: Option<pgood.Date> = .None
+    for d in all { if best is .None || d > (best ?? d) { best = .Some(d) } }
+    best }
+@pg.fn pub fn uuids_back(all: Vec<Option<std.Uuid>>) -> Vec<Option<std.Uuid>> { [all[all.len() - 1 - i] for i in 0..all.len()] }
+@pg.fn pub fn uuids_same(all: pgood.Array<std.Uuid>) -> pgood.Array<std.Uuid> from { all } { all }
+@pg.fn pub fn names_back(all: pgood.Array<pgood.Name>) -> pgood.Array<pgood.Name> from { all } { all }
+@pg.composite pub struct Visit { who: std.Uuid, day: Option<pgood.Date>, stayed: pgood.Interval, days: Vec<pgood.Date>, mark: i8 }
+@pg.fn pub fn same_visit(v: Visit) -> Visit { Visit { who: v.who, day: v.day, stayed: v.stayed, days: v.days.clone(), mark: v.mark } }
+@pg.fn(returns_table: "day, at") pub fn days(from: pgood.Date, n: i32, row: (pgood.Date, pgood.TimestampTz) -> () fails E) fails { E } {
+    for i in 0i32..n { row(pgood.Date { days: from.days + i }, pgood.TimestampTz { us: 0 })? }
+}
+
+@pg.test pub fn moments_cross() needs { pgood.testing.Server } fails { pgood.Error } {
+    let _ = pgood.testing.Server.value("set local timezone = 'UTC'")?
+    for (f, x) in [("uuid", "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"), ("date", "2000-01-01"), ("date", "infinity"), ("date", "0044-03-15 BC"), ("time", "24:00:00"), ("timestamp", "-infinity"), ("timestamp", "2026-12-23 01:02:03.000004"), ("interval", "-1 mons +2 days -00:00:01")] {
+        assert pgood.testing.Server.value("select same_$f('$x') is not distinct from '$x'::$f")? == "t"
+    }
+    assert pgood.testing.Server.value("select same_date(null) is null")? == "t"
+    assert pgood.testing.Server.value("select same_timestamptz(null, '2000-01-01') || ' ' || same_timestamptz('2000-01-01', '2001-01-01')")? == "2000-01-01 00:00:00+00 2000-01-01 00:00:00+00"
+}
+@pg.test pub fn moments_in_other_things() needs { pgood.testing.Server } fails { pgood.Error } {
+    let _ = pgood.testing.Server.value("set local timezone = 'UTC'")?
+    assert pgood.testing.Server.value("select latest('{2020-01-01,2026-12-23,2000-01-01}')")? == "2026-12-23"
+    assert pgood.testing.Server.value("select uuids_back(array['a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', null]::uuid[])")? == "{NULL,a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11}"
+    assert pgood.testing.Server.value("select uuids_same(array['a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', null]::uuid[])")? == "{a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11,NULL}"
+    assert pgood.testing.Server.value("select names_back('{a,b}')")? == "{a,b}"
+    let v = "('a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', null, '1 day', '{2000-01-01,1999-12-31}', 'x')::visit"
+    assert pgood.testing.Server.value("select same_visit($v) = $v")? == "t"
+    assert pgood.testing.Server.value("select string_agg(day || ' ' || at, ', ') from days('2024-02-28', 3)")? == "2024-02-28 2000-01-01 00:00:00+00, 2024-02-29 2000-01-01 00:00:00+00, 2024-03-01 2000-01-01 00:00:00+00"
+}

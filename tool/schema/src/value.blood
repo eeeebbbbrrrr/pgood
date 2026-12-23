@@ -20,6 +20,20 @@ priv fn by_value(t: str) -> Option<ByValue> {
     let w = row.split(" ")
     .Some(ByValue { blood: t.clone(), abi: w[0].clone(), c: w[1].clone(), get: w[2].clone(), made: w[3].clone(), sql: w[4].clone(), zero: w[5].clone() })
 }
+/// A type of a fixed size that Blood makes from the datum. NULL is a flag: 0 is midnight of the first day of 2000.
+priv fn moment(t: str) -> Option<str> {
+    match t {
+        "std.Uuid" => .Some("uuid")
+        "pgood.Date" => .Some("date")
+        "pgood.Time" => .Some("time")
+        "pgood.Timestamp" => .Some("timestamp")
+        "pgood.TimestampTz" => .Some("timestamptz")
+        "pgood.Interval" => .Some("interval")
+        _ => .None
+    }
+}
+/// Whether an array of it is a row of numbers in memory, which `[T]` can view.
+priv fn numbers(t: str) -> bool { by_value(t).is_some() || (moment(t).is_some() && t != "std.Uuid" && t != "pgood.Interval") }
 /// The SQL type of a handle in `pgood`, and what turns a `Text` into it.
 priv fn handle(t: str) -> Option<(str, str, str)> {
     match t {
@@ -36,9 +50,10 @@ priv fn inside(t: str, open: str, close: str) -> Option<str> { if t.starts_with(
 priv fn unviewed(t: str) -> str { if t.starts_with("view ") { t[5..t.len()].trim().clone() } else { t.clone() } }
 /// The SQL type of an array's elements. `made`: of an array that Blood makes, whose elements can be Blood's own values.
 priv fn element(t: str, made: bool) -> Option<str> {
-    if t == "i8" { return .None }
     if by_value(t) is .Some(v) { return .Some(v.sql.clone()) }
-    match t { "pgood.Text" => .Some("text"), "pgood.Bytea" => .Some("bytea"), "str" if made => .Some("text"), "Vec<u8>" if made => .Some("bytea"), _ => .None }
+    if moment(t) is .Some(sql) { return .Some(sql) }
+    if handle(t) is .Some((sql, _, _)) { return .Some(sql) }
+    match t { "str" if made => .Some("text"), "Vec<u8>" if made => .Some("bytea"), _ => .None }
 }
 
 /// SQL types whose values are the same bytes in the same place. One can stand for another of its line.
@@ -88,6 +103,9 @@ pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool) -> Option<Taken> {
     if by_value(t) is .Some(v) {
         k = Taken { sql: .Some(plain(v.sql)), abi: [v.abi.clone()], c: [v.c.clone()], gives: ["PG_GETARG_${v.get}($n)"], value: if t == "pgsys.Oid" { "pgsys.Oid { v: a$n }" } else { "a$n" } }
         if !strict { k.abi.push("bool"); k.c.push("bool"); k.gives.push("PG_ARGISNULL($n)"); k.null = "a${n}_1" }
+    } else if moment(t) is .Some(sql) {
+        k = Taken { sql: .Some(plain(sql)), abi: ["u64"], c: ["uint64"], gives: ["(uint64) PG_GETARG_DATUM($n)"], value: "pgood.value<$t>(cx_, a$n)" }
+        if !strict { k.abi.push("bool"); k.c.push("bool"); k.gives.push("PG_ARGISNULL($n)"); k.null = "a${n}_1" }
     } else if inside(t, "std.ffi.MutPtr<", ">").is_some() {
         k = Taken { sql: .Some(plain("internal")), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_POINTER($n)"], value: "std.ffi.MutPtr.from_raw(a$n)", null: "a$n == 0" }
     } else if t == "pgsys.Datum" {
@@ -102,7 +120,7 @@ pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool) -> Option<Taken> {
     } else if inside(t, "pgood.Array<", ">") is .Some(e) {
         let .Some(sql) = element(e, false) else { return .None }
         k = Taken { sql: .Some(plain("$sql[]")), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: "pgood.array_in<$e>(cx_, a$n)", null: "a$n == 0" }
-    } else if inside(t, "[", "]") is .Some(e) && by_value(e).is_some() {
+    } else if inside(t, "[", "]") is .Some(e) && numbers(e) {
         let .Some(sql) = element(e, false) else { return .None }
         k = Taken { sql: .Some(plain("$sql[]")), abi: ["u64", "i32", "bool"], c: ["uint64", "int", "bool"], before: "\tArrayType  *v$n = ${unless_null}PG_GETARG_ARRAYTYPE_P($n);\n", value: "pgood.elements_in<$e>(cx_, a$n, a${n}_1, a${n}_2)?", null: "a$n == 0", fallible: true }
         let gives: Vec<str> = ["(uint64) ARR_DATA_PTR(v$n)", "ArrayGetNItems(ARR_NDIM(v$n), ARR_DIMS(v$n))", "array_contains_nulls(v$n)"]
@@ -141,6 +159,7 @@ pub fn Owns.given(o: Owns, typ: str) -> Option<Given> {
     if by_value(t) is .Some(v) { return .Some(Given { sql: plain(v.sql), abi: v.abi.clone(), c: v.c.clone(), made: "${v.made}GetDatum", zero: v.zero.clone(), value: if t == "pgsys.Oid" { "x.v" } else { "x" }, fallible: false }) }
     if handle(t) is .Some((sql, _, as_)) { return .Some(word(sql, if as_.is_empty() { "x.datum().v" } else { "x.text().datum().v" }, false)) }
     if inside(t, "std.ffi.MutPtr<", ">").is_some() { return .Some(word("internal", "x.raw()", false)) }
+    if moment(t) is .Some(sql) { return .Some(word(sql, "pgood.word_of(x)? ?? 0", true)) }
     if t == "pgsys.Datum" { return .Some(word("", "x.v", false)) }
     if t == "str" { return .Some(word("text", "pgood.text_out(x)?", true)) }
     if t == "[u8]" || t == "Vec<u8>" { return .Some(word("bytea", "pgood.bytes_out(x)?", true)) }
