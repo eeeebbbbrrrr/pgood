@@ -39,6 +39,8 @@ pub service Mem {
     /// What jsonb.blood uses. `b` lasts as long as `at`.
     fn text_of(at: Context, b: [u8]) -> view str from { at, b } fails { Error };
     fn jsonb(cx: Context, text: view str) -> Contents from { cx } fails { Error };
+    // What inet.blood uses. `f` is the number of Postgres's function.
+    fn inet(cx: Context, f: i32, text: view str) -> Contents from { cx } fails { Error };
     // What call.blood uses.
     fn function(cx: Context, name: view str) -> Function from { cx } fails { Error };
     fn passed(cx: Context, c: Cell) -> Option<u64> fails { Error };
@@ -241,6 +243,11 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
         let was = entered(at)
         defer left(was)
         text_in(at, address_of<u8>(b), b.len())?
+    }
+    fn inet(cx: Context, f: i32, text: view str) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Contents { d: sql1(f, c_string(text)?.raw())?, at: cx }
     }
     fn jsonb(cx: Context, text: view str) -> Contents fails { Error } {
         let was = entered(cx)

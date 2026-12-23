@@ -35,11 +35,15 @@ namespace geo
 | `numeric` | `pgood.Numeric` | the same, made with `cx.numeric_of(5)?` or `cx.numeric("1.19")?` |
 | `int4range`, `int8range`, `numrange`, `daterange`, `tsrange`, `tstzrange` | `pgood.Range<i32>`, `<i64>`, `<pgood.Numeric>`, `<pgood.Date>`, `<pgood.Timestamp>`, `<pgood.TimestampTz>` | the same, made with `cx.range(.Inclusive(a), .Exclusive(b))?` |
 | `jsonb` | `pgood.Jsonb` | the same, made with `cx.jsonb(text)?` |
+| `inet` | `pgood.Inet`: `a.address()?`, `a.bits()?`, `a.text(cx)?` | the same, made with `cx.inet("10.0.0.0/8")?` |
+| `point`, `box`, `lseg`, `line`, `circle` | `pgsys.Point`, `pgsys.BOX`, `pgsys.LSEG`, `pgsys.LINE`, `pgsys.CIRCLE` | the same |
+| `timetz`, `macaddr`, `macaddr8`, `tid` | `pgsys.TimeTzADT`, `pgsys.macaddr`, `pgsys.macaddr8`, `pgsys.ItemPointerData` | the same |
 | `oid`, `"char"` | `pgsys.Oid`, `i8` | the same |
 | an array | see below | `Vec<T>`, `Vec<Option<T>>` if elements can be NULL |
 | your own type | the struct or enum with `@pg.type`, `@pg.composite`, `@pg.enum` or `@pg.domain` | the same |
 | nothing | | leave it out: `void` |
 | rows | | a last parameter `row: T -> () fails E`, or a tuple `(A, B) -> ..` with `returns_table: "a, b"` |
+| `bit`, `varbit`, `path`, `polygon`, multiranges, types of other extensions | `pgsys.Datum` with `@pg.arg(type: "varbit")`, for the functions of Postgres | `pgsys.Datum` with `@pg.fn(returns: "varbit")` |
 
 **Arguments are lent.** A text, a list or a row stays where Postgres has it, and its texts too, also in an `Option`, an array, a composite or a type of your own. Reading one copies no text. (A value that Postgres keeps outside its row is fetched, once.) You write nothing for that, and Blood refuses to change or keep what is lent. To do that, make a copy, in one of two ways:
 

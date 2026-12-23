@@ -478,7 +478,7 @@ Each major gets its own slots, glue, C, SQL and control file, in `.pgood/pg<V>/`
 
 Overlapping gates on one identity are an error, found from the whole model without building every major.
 
-`pgood schema --all` prints where the surfaces of the majors differ. A gate inside a body keeps the same SQL everywhere, which is easier on users, and the body can raise `0A000` where a feature is missing. `pg_upgrade` does not add or drop gated objects when a database changes major; that is out of scope.
+To see where the SQL of two majors differs, compare what `pgood expand 15` and `pgood expand 18` print. There is no command for it. A gate inside a body keeps the same SQL everywhere, which is easier on users, and the body can raise `0A000` where a feature is missing. `pg_upgrade` does not add or drop gated objects when a database changes major; that is out of scope.
 
 ## 11. Releases and upgrades
 
@@ -539,11 +539,7 @@ The script under test is then byte for byte the script that ships. In pgrx, test
 
 | Command | Does |
 |---|---|
-| `pgood schema [--pg V] [-o FILE]` | Print the install script |
-| `pgood schema ITEM...` | Only these items and what they need, with `ALTER EXTENSION ... ADD`, to paste into a live database |
-| `pgood schema --dot` | The graph, for Graphviz |
-| `pgood schema --all` | Compare majors (section 10) |
-| `pgood expand [--pg V] ITEM` | Projected source, glue, C and SQL of one item |
+| `pgood expand [V] [ITEM]` | The install script, or with `--source`, `--glue` and `--c` the rest, all of it or what has a name in it |
 | `pgood release` | Record the install script of this version (11.1). `pgood test` then proves upgrades (11.4) |
 | `pgood upgrade [FROM]` | Write the upgrade script to this version, and prove it (11.5) |
 
@@ -559,7 +555,7 @@ The script under test is then byte for byte the script that ships. In pgrx, test
   out/geo.control  out/geo--1.0.sql  out/geo_tests.sql
 ```
 
-**Order within one major**: project, collect, write sidecar and slots, check the author's package, run slots, build the graph, write glue and C, build, link. SQL is ready before the library is compiled, so `pgood schema` never builds one.
+**Order within one major**: project, collect, write sidecar and slots, check the author's package, run slots, build the graph, write glue and C, build, link. SQL is ready before the library is compiled, so `pgood expand` never builds one.
 
 **Caching.** Every generated file is a pure function of the item model, slot results, configuration and tool version, and is rewritten only when its bytes change. Editing a function body changes no generated file.
 
@@ -652,11 +648,11 @@ Open:
 | CODEGEN-W8 | The `@pg.aggregate` annotation and SQL | W6, TYPES-W15 | **done**: the methods of the state (7.4) |
 | CODEGEN-W9 | Enums, composites, domains, and the SQL of triggers | W6, TYPES-W7, TYPES-W12 | **done** |
 | CODEGEN-W10 | Control file, versioned libraries | W6, TOOLING-6 | Control file, library name and refusals **done** (`control.blood`). Upgrade scripts for versioned libraries, and the refusal together with settings or hooks, are to come. P7 with generated files; each refused combination has a test |
-| CODEGEN-W11 | Tombstones and surface comparison | W5, W12 | Tombstones **done** (`released.blood`). Comparing majors is not |
+| CODEGEN-W11 | Tombstones and surface comparison | W5, W12 | Tombstones **done** (`released.blood`). Comparing majors needs no code: a `diff` of what `pgood expand` prints (10) |
 | CODEGEN-W12 | The record of a release, and `pgood release` | W6 | **done** (11.1) |
 | CODEGEN-W13 | Upgrade scripts written from version to version (11.5) | W14 | **done**: equal to a new extension on 15 to 19 for every kind of change that needs no answer; the others are asked |
 | CODEGEN-W14 | Proving upgrades, and what is told (11.2 to 11.4) | W12, TOOLING-4, TYPES-W13 | **done**: an upgrade equals a new extension in every example on 15 to 19; a missing comment, function or script is told |
-| CODEGEN-W15 | `schema`, `expand`, item slices, `--dot` | W6 | a slice replays into a live database |
+| CODEGEN-W15 | `expand` | W6 | **done** (06). A command `schema`, with slices for a live database and a drawing of the graph, was dropped: `expand` prints the script, and `pgood upgrade` writes and proves what goes into a live database |
 | CODEGEN-W16 | Separate test SQL | W6, TOOLING-11 | install script is identical in test and release builds |
 | CODEGEN-W17 | Close P10, P12 to P15 | W5 | results recorded, or fallbacks adopted |
 

@@ -420,23 +420,21 @@ A one-call form, `cx.f64s(n) { out => ... }`, which allocated and filled and ret
 | `T[]`, fixed `T`, no nulls | `[T]` | Slice | **V** 0* | `Vec<T>` 1, `new_array` 0 | contiguous and aligned |
 | `T[]` | `Array<T>` | Handle | **V** 0*; `get` reads one element | 0 | nulls, dimensions, any element type |
 | `T[]` | `Vec<T>`, `Vec<Option<T>>` | Decode | 1 | 1, two if elements are varlena | owned |
-| `T[]` | `Expanded<T>` | Handle | 0 if already expanded, else 1 | 0 | 8.3 |
+| `T[]` | `Expanded<T>`, in the next version | Handle | 0 if already expanded, else 1 | 0 | 8.3 |
 | range over fixed `T` | `Range<T>` | Handle | **V** 0*; bounds decoded | 1 | 7.7 |
-| multirange | `Multirange<T>` | Handle | **V** 0*; decoded one range at a time | 1 | |
+| multirange | `pgsys.Datum` | Bits | 0 | 0 | 7.7 |
 | composite, `record` | `Tuple` | Handle | **V** 0*; varlena columns 0 | builder 1 | 7.6 |
 | composite | `@pg.composite` struct | Row | by-value columns 0, `str` 1, `Text` 0 | 1 | |
-| `point`, `lseg`, `box`, `line`, `circle` | `Point`, `Lseg`, ... or a view | Pod | 0 | 1 | arrays of `f64`; a `view Point` RAN |
-| `path`, `polygon` | `Path`, `Polygon` | Handle | **V** 0* | 1 | header plus `[Point]` |
-| `inet`, `cidr` | `Inet`, `Cidr` | Handle, Decode | **V** 0; 20 bytes decoded | 1 | converts to `std.sys.IpAddr` and a prefix length |
-| `macaddr`, `macaddr8` | `MacAddr`, `MacAddr8` | Fixed | 1 | 1 | 6 and 8 bytes |
-| `tid` | `Tid` | Fixed | 1 | 1 | 6 bytes, 2-byte alignment; 05 owns the type |
+| `point`, `lseg`, `box`, `line`, `circle`, `macaddr`, `macaddr8`, `timetz`, `tid` | `pgsys.Point`, `LSEG`, `BOX`, `LINE`, `CIRCLE`, `macaddr`, `macaddr8`, `TimeTzADT`, `ItemPointerData` | Fixed | 1 | 1 | the structs of the headers, 7.10 |
+| `path`, `polygon`, `bit`, `varbit` | `pgsys.Datum` | Bits | 0 | 0 | |
+| `inet`, `cidr` | `Inet` | Handle | **V** 0 | 1 | 7.10 |
 | `int2vector`, `oidvector` | `[i16]`, `[Oid]` | Slice | 0* | 1 | |
 | enum | `@pg.enum` enum | Label | 0, plus a cached lookup | 0, plus a cached lookup | 7.8 |
 | enum not ours | `EnumOid`, `str` | Bits, Decode | 0 / 1 | 0 | label through syscache |
 | domain | refined type | as the base type | base | base | 7.8 |
 | `anyelement` and family | `Any` | Handle | 0 | 0 | 7.9 |
-| `anyarray` and family | `AnyArray` | Handle | **V** 0* | 0 | |
-| `anyrange`, `anymultirange` | `AnyRange`, `AnyMultirange` | Handle | **V** 0* | 0 | |
+| `anyarray` and family | `Any`, with `elements` | Handle | 1 word each | 0 | 7.9 |
+| `anyrange`, `anymultirange` | `Any` | Handle | 0 | 0 | 7.9 |
 | `"any"`, `VARIADIC "any"` | `[Any]` | Handle | 0 | n/a | |
 | `internal` | `Internal` | Bits | 0 | 0 | 7.9 |
 | `void` | `()` | none | n/a | 0 | |
@@ -552,6 +550,12 @@ A result needs no check in the glue: a refined value has passed the Blood rule. 
 **`pgood.Any`** is a value with its type: `x: pgood.Any` is SQL's `"any"`, and `@pg.arg(type: "anyelement") x: pgood.Any` one of the polymorphic types. `get` compares the type and says both names if they differ. It asks Postgres for the type once for each argument, so a function that does not want to know takes a `pgsys.Datum`. `a.elements()?` takes an `anyarray` apart, so there is no type `AnyArray`.
 
 Blood generics do not become SQL polymorphism. A generic Blood function needs one `@pg.fn` for each SQL type.
+
+### 7.10 Structs of the headers, and addresses
+
+- **A type of a fixed size that has a struct in Postgres's headers is that struct**: `p: pgsys.Point`, with `p.x` and `p.y`. It is copied. SQL stores 12 bytes of a `timetz` and the struct has 16, so its two fields are read one by one.
+- **`pgood.Inet`** is SQL's `inet`: `address()` gives the 4 or 16 bytes and `bits()` the length of the network, both read in place; `text(cx)` is what SQL writes. `cx.inet(text)?` makes one, `cx.cidr(text)?` one that is a `cidr`, for `@pg.fn(returns: "cidr")`. SQL passes a `cidr` for an `inet` by itself. There is no arithmetic: Postgres has it in SQL.
+- `bit`, `varbit`, `path`, `polygon` and multiranges are a `pgsys.Datum` with `@pg.arg(type: ..)`.
 
 ## 8. Arrays
 
@@ -1022,15 +1026,15 @@ Open:
 |---|---|---|---|
 | TYPES-W1 | Move the probes to `probes/types/` with negative controls | AR-1 | **done**, and deleted since (14) |
 | TYPES-W2 | `mint.blood` for views and addresses | RUNTIME-W5, BINDINGS-W6 | **done**: 36 lines. The compiler enforces rules 3 to 6; a test or a review has to find a breach of 1 and 2 |
-| TYPES-W3 | By-value types, NULL; then the types of a fixed size | TYPES-W2, CODEGEN-W4 | **done** in the runtime (3.5): the extreme values of each go through unchanged. `timetz`, `macaddr` and `tid` are open |
+| TYPES-W3 | By-value types, NULL; then the types of a fixed size | TYPES-W2, CODEGEN-W4 | **done** in the runtime (3.5): the extreme values of each go through unchanged. `timetz`, `macaddr` and `tid` are in 7.10 |
 | TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | **done**: every storage form, three encodings, slices |
 | TYPES-W5 | Builders that write in place | TYPES-W4 | **done**: `TextBuilder`, `ByteaBuilder`, `NewArray` (6.2). Speed of `fill` is that of TYPES-P14 and was not measured again |
 | TYPES-W6 | The rest of `Array` (8.2), arrays of any type, expanded arrays | TYPES-W4 | `Array` and `pgood.Any.elements` **done**. `Expanded<T>` is for the next version: on 15 to 17 PL/pgSQL copies the array on every call whatever we do, and on 18 the plain form is linear already (8.3) |
-| TYPES-W7 | `Tuple`, `TupleBuilder`, `@pg.composite` support | TYPES-W4, CODEGEN-W5 | `@pg.composite` **done** (7.6): added and dropped columns are tested. `Tuple` opens, changes and makes a row of any type; typed access waits for the version with safe SPI |
-| TYPES-W8 | Dates and times | TYPES-W3 | the types and their conversions **done** (7.2), and dates agree with Postgres from year 1 to 9999. What needs a time zone goes through `pgapi` |
+| TYPES-W7 | `Tuple`, `TupleBuilder`, `@pg.composite` support | TYPES-W4, CODEGEN-W5 | `@pg.composite` **done** (7.6): added and dropped columns are tested. `Tuple` opens, changes and makes a row of any type. **Next version:** access to its fields by type, because it is what rows of a query need, and safe SPI comes then |
+| TYPES-W8 | Dates and times | TYPES-W3 | the types and their conversions **done** (7.2), and dates agree with Postgres from year 1 to 9999. **Next version:** arithmetic with time zones. Postgres's own functions for it are in `pgapi`, and an API of ours would only repeat them |
 | TYPES-W9 | `Numeric`: conversions, arithmetic | TYPES-W4 | **done** (7.4): equal to Postgres's own output, casts and order for signs, fractions, extremes, NaN, and values of 80,000 digits |
 | TYPES-W10 | `Json`, `Jsonb` reader and writer | TYPES-W4 | the reader **done**, in place (7.5): equal to what Postgres prints for documents of 1 to 400 keys. Writing goes through text |
-| TYPES-W11 | Ranges, multiranges, network, geometric, bit types | TYPES-W3, TYPES-W4 | the six built-in ranges **done** (7.7): taken apart and made again, they are the same. The others are a `pgsys.Datum` |
+| TYPES-W11 | Ranges, multiranges, network, geometric, bit types | TYPES-W3, TYPES-W4 | the six built-in ranges **done** (7.7): taken apart and made again, they are the same. Structs of the headers and `inet` **done** (7.10). Not built: `bit`, `varbit`, `path`, `polygon`, multiranges. They stay a `pgsys.Datum` |
 | TYPES-W12 | Enums, domains, `Any` | TYPES-W3 | enums and domains **done** (7.8). `anyelement` is a `pgsys.Datum` or a `pgood.Any` (7.9) |
 | TYPES-W13 | Custom types: fixed, laid out, packed, I/O, hashing | TYPES-W5, CODEGEN-W5 | fixed, packed and read in place, text and binary I/O, `HashKey`, subscripts, statistics, results made in place (9) and modifiers (9.3) **done** |
 | TYPES-W14 | Rows, `@pg.series` | TYPES-W4, RUNTIME-W7, CODEGEN-W5 | **done** (10.3, 10.4) |

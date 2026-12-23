@@ -1,0 +1,26 @@
+/// `inet` and `cidr`: an address of the internet, and how many of its bits name the network.
+///
+///     pub fn is_local(a: pgood.Inet) -> bool needs { pgood.Mem } fails { pgood.Error } { let b = a.address()?; b.len() == 4 && b[0] == 127 }
+namespace pgood
+
+/// SQL `inet`, as Postgres passed it. A `cidr` is stored in the same way, and SQL makes an `inet` of it by itself.
+@derive(Copy) pub struct Inet { priv v: Contents }
+
+/// The bytes of the address, 4 or 16 of them, where Postgres has them.
+pub fn Inet.address(move a: Inet) -> [u8] from { a } needs { Mem } fails { Error } { let b = Mem.bytes_of(a.v)?
+    b[2..b.len()] }
+/// How many bits are the network's: 24 in `10.1.2.0/24`, and all of them if SQL shows no number.
+pub fn Inet.bits(move a: Inet) -> i32 needs { Mem } fails { Error } { Mem.bytes_of(a.v)?[1].to_i32() }
+/// As SQL writes it.
+pub fn Inet.text(move a: Inet, cx: Context) -> view str from { cx } needs { Mem } fails { Error } { Mem.text_of_any(cx, pgsys.INETOID.to_u32(), a.v.d)? }
+/// Text that is no address is Postgres's own error.
+pub fn Context.inet(cx: Context, text: view str) -> Inet from { cx } needs { Mem } fails { Error } { Inet { v: Mem.inet(cx, pgsys.F_INET_IN, text)? } }
+/// The same for a `cidr`, whose address has no bits beyond the network's. The function needs `@pg.fn(returns: "cidr")`.
+pub fn Context.cidr(cx: Context, text: view str) -> Inet from { cx } needs { Mem } fails { Error } { Inet { v: Mem.inet(cx, pgsys.F_CIDR_IN, text)? } }
+
+/// `d` must be an `inet` or a `cidr`, and last as long as `cx`.
+pub fn Inet.from_datum(cx: Context, d: pgsys.Datum) -> Inet from { cx } needs { std.Unsafe } { Inet { v: Contents { d: d.v, at: cx } } }
+pub fn Inet.datum(a: Inet) -> pgsys.Datum { pgsys.Datum { v: a.v.d } }
+impl Shaped for Inet { fn shape() -> Shape { Shape { oid: pgsys.INETOID, len: -1, by_value: false, align: 'i' } } }
+impl Element for Inet { fn from_word(cx: Context, d: Word) -> Inet { Inet { v: Contents { d: d.w, at: cx } } } }
+impl IntoCell for Inet { fn emit(x: Inet, k: Cell -> ()) { k(.Word(x.v.d)) } }

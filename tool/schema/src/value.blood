@@ -32,6 +32,21 @@ priv fn moment(t: str) -> Option<str> {
         _ => .None
     }
 }
+/// A type of a fixed size that is a struct of Postgres's own headers.
+pub fn struct_of(t: str) -> Option<str> {
+    match t {
+        "pgsys.Point" => .Some("point")
+        "pgsys.LSEG" => .Some("lseg")
+        "pgsys.BOX" => .Some("box")
+        "pgsys.LINE" => .Some("line")
+        "pgsys.CIRCLE" => .Some("circle")
+        "pgsys.macaddr" => .Some("macaddr")
+        "pgsys.macaddr8" => .Some("macaddr8")
+        "pgsys.TimeTzADT" => .Some("timetz")
+        "pgsys.ItemPointerData" => .Some("tid")
+        _ => .None
+    }
+}
 /// Whether an array of it is a row of numbers in memory, which `[T]` can view.
 priv fn numbers(t: str) -> bool { by_value(t).is_some() || (moment(t).is_some() && t != "std.Uuid" && t != "pgood.Interval") }
 /// The SQL type of a handle in `pgood`, and what turns a `Text` into it.
@@ -44,6 +59,7 @@ priv fn handle(t: str) -> Option<(str, str, str)> {
         "pgood.Jsonb" => .Some(("jsonb", "Jsonb", ""))
         "pgood.Name" => .Some(("name", "Name", ""))
         "pgood.Numeric" => .Some(("numeric", "Numeric", ""))
+        "pgood.Inet" => .Some(("inet", "Inet", ""))
         "pgood.Range<i32>" => .Some(("int4range", "Range<i32>", ""))
         "pgood.Range<i64>" => .Some(("int8range", "Range<i64>", ""))
         "pgood.Range<pgood.Numeric>" => .Some(("numrange", "Range<pgood.Numeric>", ""))
@@ -70,6 +86,7 @@ priv const ALIKE: str = """
     int4 date
     int8 timestamp timestamptz time money
     oid regproc regprocedure regoper regoperator regclass regcollation regtype regrole regnamespace regconfig regdictionary
+    inet cidr
     internal cstring
     """
 /// Whether an author can write `wanted` for a value of Blood that is an `sql`. If not, Postgres would hand over an address
@@ -130,6 +147,8 @@ pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool, keep: bool) -> Option
     } else if moment(t) is .Some(sql) {
         k = Taken { sql: .Some(plain(sql)), abi: ["u64"], c: ["uint64"], gives: ["(uint64) PG_GETARG_DATUM($n)"], value: "pgood.value<$t>(cx_, a$n)" }
         if !strict { k.abi.push("bool"); k.c.push("bool"); k.gives.push("PG_ARGISNULL($n)"); k.null = "a${n}_1" }
+    } else if struct_of(t) is .Some(sql) {
+        k = Taken { sql: .Some(plain(sql)), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: o.reads(t, "a$n", "false"), null: "a$n == 0" }
     } else if inside(t, "std.ffi.MutPtr<", ">").is_some() {
         k = Taken { sql: .Some(plain("internal")), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_POINTER($n)"], value: "std.ffi.MutPtr.from_raw(a$n)", null: "a$n == 0" }
     } else if t == "pgsys.Datum" {
@@ -212,6 +231,7 @@ pub fn Owns.given(o: Owns, typ: str) -> Option<Given> {
     let t = unviewed(typ)
     if by_value(t) is .Some(v) { return .Some(Given { sql: plain(v.sql), abi: v.abi.clone(), c: v.c.clone(), made: "${v.made}GetDatum", zero: v.zero.clone(), value: if t == "pgsys.Oid" { "x.v" } else { "x" }, fallible: false }) }
     if handle(t) is .Some((sql, _, as_)) { return .Some(word(sql, if as_.is_empty() { "x.datum().v" } else { "x.text().datum().v" }, false)) }
+    if struct_of(t) is .Some(sql) { return .Some(word(sql, o.writes(t, "x", ""), true)) }
     if inside(t, "std.ffi.MutPtr<", ">").is_some() { return .Some(word("internal", "x.raw()", false)) }
     if moment(t) is .Some(sql) { return .Some(word(sql, "pgood.word_of(x)? ?? 0", true)) }
     if t == "pgsys.Datum" { return .Some(word("", "x.v", false)) }

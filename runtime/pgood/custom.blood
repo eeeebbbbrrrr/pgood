@@ -88,6 +88,8 @@ pub fn hash_seeded(b: [u8], seed: i64) -> i64 needs { pgsys.Raw } { pgsys.hash_b
 
 /// A value with a fixed length, copied out of where it lies.
 pub fn fixed_in<T: Copy>(p: u64) -> T needs { std.Unsafe } { std.ffi.MutPtr.from_raw<T>(p).read() }
+pub fn timetz_in(p: u64) -> pgsys.TimeTzADT needs { std.Unsafe } { let t = std.ffi.MutPtr.from_raw<pgsys.TimeTzADT>(p)
+    pgsys.TimeTzADT { time: pgsys.TimeTzADT.time(t).read(), zone: pgsys.TimeTzADT.zone(t).read() } }
 pub fn fixed_out<T: Copy>(move x: T) -> u64 needs { pgsys.Raw } fails { Error } {
     let p = pgsys.palloc(std.mem.size_of<T>())?.raw()
     std.ffi.MutPtr.from_raw<T>(p).write(x)

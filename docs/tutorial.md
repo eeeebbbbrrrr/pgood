@@ -303,7 +303,11 @@ pg18  contacts  dev  seed 73583
 
 The tests have a server of their own, made for the run. An `assert` that fails shows both sides and its line. `pgood test NAME` runs only the tests with `NAME` in their name.
 
-`pgood.toml` lists the majors that the extension is for. `pgood init all` builds the others, and then `pgood test all` runs the tests on each of them.
+`pgood.toml` lists the majors that the extension is for. `pgood init all` builds the others, and then `pgood test all` runs the tests on each of them. What only some majors can do gets `@pg.only(min: 17)` in front, also a whole function. To see how the SQL of two majors differs:
+
+```bash
+diff <(pgood expand 15) <(pgood expand 18)
+```
 
 ## 8. Give it to others
 

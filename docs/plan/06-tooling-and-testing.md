@@ -33,7 +33,6 @@ This document specifies the `pgood` command, the development environment it mana
 | `test` | `test` | Runs pure and server tests; accepts several majors and `all`. |
 | `regress` | `regress` | |
 | `bench` | `bench` | |
-| `schema` | `schema` | Never loads or inspects a library. |
 | `install`, `sudo-install` | `install`, `install --sudo` | |
 | `package` | `package` | A tar with a script that installs it. |
 | `upgrade` | none | Change `pgood = ".."` in `pgood.toml`; the next command says how to get that release. `pgood upgrade` is about the extension's own versions. |
@@ -63,7 +62,6 @@ Common flags: `-C DIR` (project directory), `--member NAME` (workspace member), 
 | `test [SEL...] [FILTER...]` | `--release`, `--pure`, `--server`, `--keep`, `-j N`, `-x`, `--list`, `--seed N`, `--timeout SEC`, `--conf K=V`, `--faults`, `--sanitize`, `--valgrind`, `--runas USER`, `--pgdata DIR` | Section 8. |
 | `regress [SEL...] [FILTER...]` | `--accept`, `--add NAME`, `--keep-db`, `--repeat N`, `-j N`, `--valgrind`, `--dry-run` | Section 9.1. |
 | `bench [SEL] [FILTER...]` | `--group NAME`, `--compare NAME`, `--report`, `--wait SEC`, `--list`, `--dev` | Section 11. |
-| `schema [SEL] [ITEM...]` | `-o FILE`, `--dot FILE`, `--from VERSION`, `--check`, `--no-alter-extension` | Prints SQL. Items select a slice with its dependencies. `--check` fails if a committed copy is stale. Content belongs to 04. |
 | `release` | `--json` | Record the install script of this version in `sql/released/`. `pgood test` then proves upgrades from it (04 section 11). |
 | `upgrade [FROM]` | `--force`, `--json` | Write the missing upgrade scripts, `sql/NAME--OLD--NEW.sql`, for every major, and run each (04 section 11.5). 0: written, and equal to a new extension. 1: written, but something is for the author to decide, or differs. Nothing is written over without `--force`. |
 | `install [SEL...]` | `--pg-config PATH`, `--sudo`, `--dev`, `--dry-run` | Release build by default. Writes to the real install. |
@@ -897,7 +895,7 @@ PGOOD's tests need PGOOD's tool, which needs PGOOD's libraries. The cycle is bro
 | B4 | rule loader, bindgen output for one major, then five | layout checks; the B3 suite again over its output |
 | B5 | projection, item model, glue generator; `check`, `build`, `run` | the `geo` example compared with B3's hand-written glue |
 | B6 | server test runner, `pgood_tests` schema | **PGOOD tests itself from here**: `runtime/pgood` becomes a PGOOD project with `@pg.test` functions |
-| B7 | faults, regress, schema, upgrade, package, bench, lsp | self-hosted suites and the examples |
+| B7 | faults, regress, upgrade, package, bench, lsp | self-hosted suites and the examples |
 
 The B0 runner and the B3 suite stay forever. If the server test runner breaks, something that does not depend on it must say so. The runner's own tests feed it extensions that crash, hang, leak, trap and fail, and check what it reports.
 
@@ -964,7 +962,7 @@ The tool is always built with plain `blood build`, never with `pgood`.
 
 | Requirement | Here |
 |---|---|
-| R1, R2, R15 | `expand`, `schema`; bindings generated per install and cached; layout checks |
+| R1, R2, R15 | `expand`; bindings generated per install and cached; layout checks |
 | R3 | 8.4 invariants, 10 fault sweep |
 | R4 | `raw` template, `rawscan` example, link check for direct calls |
 | R5 | context invariants, `contexts` example |
