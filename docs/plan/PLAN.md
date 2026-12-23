@@ -191,7 +191,7 @@ What SQL can hand to a function and take back: arrays, rows, sets, custom types 
 
 ### M5. bloodstore and the remaining types
 
-**Items:** STORE-W1 to STORE-W7; TYPES-W8, 9, 10, 11, 16, 18; RUNTIME-W11, 12, 13, 15; TOOLING-14, 15, 16, 17.
+**Items:** STORE-W1 to STORE-W7; TYPES-W8, 9, 10, 11, 16, 18; RUNTIME-W11, 13, 15; TOOLING-14, 15, 16, 17.
 
 **Exit:** `bloodstore`, the hstore equivalent of [08](08-bloodstore.md), agrees with contrib `hstore` on every shared operation and beats it in the two measured cases. Its index support uses generated bindings only. `pgood lsp` and `bench` work.
 
@@ -247,7 +247,7 @@ In order of how much they would hurt.
 | 7 | **Build time or memory grows too large** with every struct and accessor | `pgapi` signatures: under 3 s and about 1 GB to check. Rebuild after an edit: 0.25 s. | TOOLING-P9 in M2; generate only the headers a project uses. |
 | 8 | **C on the wrong side of the boundary**: something throws that was listed as safe | The analyzer found that harmless-looking functions can throw. | Proof required for every such entry; an assertion in debug builds. |
 | 9 | **x86-64 libraries crash on older CPUs** | Blood targets AVX2 by default. | Packages always set the baseline; TOOLING-P5 checks it. |
-| 10 | **Scope** |  for the next version. | M4 is useful alone. M5's tracks are independent. M8 is the next version. |
+| 10 | **Scope** | 138 work items, 21 of them for the next version. | M4 is useful alone. M5's tracks are independent. M8 is the next version. |
 
 ## 6. Open probes
 
