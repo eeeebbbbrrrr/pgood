@@ -1,0 +1,159 @@
+/// What stands at a place in the author's text, and which names it means.
+namespace lsp
+
+/// The words with dots that end at `at`, as `pgapi.Table.r`.
+pub fn path_before(text: str, at: u64) -> str {
+    let from = at
+    while from > 0 && (source.word_byte(text.byte(from - 1)) || text.byte(from - 1) == '.') { from -= 1 }
+    text[from..at].clone()
+}
+/// The same up to the end of the word at `at`: what a hover asks about.
+pub fn path_at(text: str, at: u64) -> str {
+    let end = at
+    while end < text.len() && source.word_byte(text.byte(end)) { end += 1 }
+    path_before(text, end)
+}
+/// The annotation whose arguments `at` is in, as `fn` for `@pg.fn(immu`.
+pub fn note_around(text: str, at: u64) -> Option<str> {
+    let open = open_bracket(text, at) ?? return .None
+    let path = path_before(text, open)
+    let from = open - path.len()
+    if from == 0 || text.byte(from - 1) != '@' { return .None }
+    if path.starts_with("pg.") { .Some(path[3..path.len()].clone()) } else { .None }
+}
+/// The bracket `(` that is open at `at`, not further back than the declaration's lines.
+priv fn open_bracket(text: str, at: u64) -> Option<u64> {
+    let depth: u64 = 0
+    let i = at
+    while i > 0 && at - i < 4000 {
+        i -= 1
+        let c = text.byte(i)
+        if c == ')' || c == ']' || c == '}' { depth += 1 }
+        if c == '(' || c == '[' || c == '{' { if depth == 0 { return if c == '(' { .Some(i) } else { .None } }; depth -= 1 }
+    }
+    .None
+}
+/// The call around `at`: where its bracket is, and which argument `at` is in.
+pub fn call_around(text: str, at: u64) -> Option<(u64, u64)> {
+    let open = open_bracket(text, at) ?? return .None
+    let depth: u64 = 0
+    let n: u64 = 0
+    for i in open + 1..at {
+        let c = text.byte(i)
+        if c == '(' || c == '[' || c == '{' { depth += 1 }
+        if (c == ')' || c == ']' || c == '}') && depth > 0 { depth -= 1 }
+        if c == ',' && depth == 0 { n += 1 }
+    }
+    .Some((open, n))
+}
+
+/// Two indexes that are asked as one: the author's own names, made anew with each change, and all others.
+pub struct Scope { pub own: index.Names, pub space: str }
+pub fn Scope.find(s: Scope, all: index.Names, full: str) -> Option<index.Name> { match s.own.find(full) { .Some(n) => .Some(n), .None => all.find(full) } }
+pub fn Scope.below(s: Scope, all: index.Names, full: str) -> Vec<str> {
+    let out = s.own.below(full)
+    out.append_move(all.below(full))
+    out
+}
+/// The name that `path` means at `at`. `Point.x` can be in the author's namespace, `str.len` in `std`, and `t.rel` be of the
+/// type of `t`.
+pub fn Scope.meant(s: Scope, all: index.Names, path: str, text: str, at: u64) -> Option<index.Name> {
+    for full in ["${s.space}.$path", path.clone(), "std.$path"] { if s.find(all, full) is .Some(n) { return .Some(n) } }
+    let dot = path.rfind(".") ?? return .None
+    let owner = s.type_of(all, path[0..dot].clone(), text, at, 0) ?? return .None
+    s.find(all, "$owner.${path[dot + 1..path.len()]}")
+}
+/// The full name of the type of a value, as far as the text says it plainly: a parameter, a `let` with a call, a struct or a
+/// type, or a field or an operation of such a value.
+pub fn Scope.type_of(s: Scope, all: index.Names, value: str, text: str, at: u64, depth: u64) -> Option<str> {
+    if depth > 6 { return .None }
+    if value.contains(".") {
+        let dot = value.rfind(".") ?? 0
+        let owner = s.type_of(all, value[0..dot].clone(), text, at, depth + 1) ?? return .None
+        let n = s.find(all, "$owner.${value[dot + 1..value.len()]}") ?? return .None
+        return s.type_in(all, n)
+    }
+    if value.is_empty() { return .None }
+    // Only the function that `at` is in.
+    let from = text[0..at].rfind("\nfn ") ?? 0
+    for w in ["\npub fn ", "\npriv fn ", "\ntest "] { from = std.num.max(from, text[0..at].rfind(w) ?? 0) }
+    let here = text[from..at].clone()
+    let best: Option<(u64, str)> = .None
+    for (before, after) in [("let ", " = "), ("let ", ": "), ("Some(", ") = "), ("(", ": "), (", ", ": "), ("move ", ": "), ("mut ", ": ")] {
+        let i = here.rfind("$before$value$after") ?? continue
+        if best is .Some((j, _)) { if j > i { continue } }
+        let rest = here[i + before.len() + value.len() + after.len()..here.len()].clone()
+        let found = if after.ends_with("= ") { s.type_of_expr(all, rest, text, at, depth) } else { s.full_type(all, type_word(rest), s.space) }
+        if found is .Some(t) { best = .Some((i, t)) }
+    }
+    match best { .Some((_, t)) => .Some(t), .None => .None }
+}
+priv fn Scope.type_of_expr(s: Scope, all: index.Names, expr: str, text: str, at: u64, depth: u64) -> Option<str> {
+    let end: u64 = 0
+    while end < expr.len() && (source.word_byte(expr.byte(end)) || expr.byte(end) == '.') { end += 1 }
+    let path = expr[0..end].clone()
+    if path.is_empty() { return if expr.starts_with("\"") { .Some("std.text") } else { .None } }
+    for full in ["${s.space}.$path", path.clone(), "std.$path"] { if s.find(all, full) is .Some(n) { return s.type_in(all, n) } }
+    if !path.contains(".") { return s.type_of(all, path, text, at, depth + 1) }
+    let dot = path.rfind(".") ?? 0
+    let owner = s.type_of(all, path[0..dot].clone(), text, at, depth + 1) ?? return .None
+    s.type_in(all, s.find(all, "$owner.${path[dot + 1..path.len()]}") ?? return .None)
+}
+/// What a function gives, what a field holds, and a struct itself.
+priv fn Scope.type_in(s: Scope, all: index.Names, n: index.Name) -> Option<str> {
+    let space = n.space()
+    let word = match n.kind {
+        .Struct | .Enum | .Service => return .Some(n.full.clone())
+        .Fn | .Method => type_word(n.sig[(n.sig.rfind("-> ") ?? return .None) + 3..n.sig.len()].clone())
+        _ => type_word(n.sig[(n.sig.find(": ") ?? return .None) + 2..n.sig.len()].clone())
+    }
+    s.full_type(all, word, space)
+}
+/// `Option<Table<L>>` and `view Table<L> from { o }` are both a `Table`: it is what one goes on with.
+priv fn type_word(t: str) -> str {
+    let w = t.trim().clone()
+    for skip in ["move ", "mut ", "view ", "linear ", "Option<", "Exclusive<", "view "] { if w.starts_with(skip) { w = w[skip.len()..w.len()].clone() } }
+    let end: u64 = 0
+    while end < w.len() && (source.word_byte(w.byte(end)) || w.byte(end) == '.') { end += 1 }
+    w[0..end].clone()
+}
+priv fn Scope.full_type(s: Scope, all: index.Names, word: str, space: str) -> Option<str> {
+    if word == "str" { return .Some("std.text") }
+    // `space` can be a type itself, as that of an operation.
+    let around = space.clone()
+    loop {
+        if s.find(all, "$around.$word") is .Some(n) { if n.kind is .Struct | .Enum | .Service { return .Some(n.full) } }
+        around = around[0..(around.rfind(".") ?? break)].clone()
+    }
+    for full in [word.clone(), "std.$word"] { if s.find(all, full) is .Some(n) { return .Some(n.full) } }
+    .None
+}
+
+test "what a value is" {
+    let all = index.Names {}
+    all.read("pgapi.blood", """
+        namespace pgapi
+        pub linear struct Table<L> { pub rel: Exclusive<Relation>, priv mode: Option<L> }
+        pub linear struct Relation { priv first: u8 }
+        pub fn Relation.name(x: Relation) -> str { "" }
+        pub fn Table.rel<L>(o: Table<L>) -> view Relation from { o } { o.rel.v }
+        pub fn table_open<L: LockMode + std.Copy>(relationId: pgsys.Oid, lockmode: L) -> Table<L> from {} needs { Transaction } fails { pgood.Error } {
+        pub service Transaction {
+            fn table_open_any(relationId: pgsys.Oid, lockmode: i32) -> Table<AnyLock> from {} fails { pgood.Error };
+        }
+        """, false)
+    let s = Scope { own: index.Names {}, space: "geo" }
+    let text = "namespace geo\npub struct Point { pub x: f64 }\npub fn f(p: Point, move t: pgapi.Table<L>) {\n    let a = pgapi.table_open(oid, pgapi.Share)?\n    let b = pgapi.Transaction.table_open_any(1, 2)?\n    let r = a.rel()\n    "
+    s.own.read("geo.blood", text, true)
+    let known = [("p", "geo.Point"), ("t", "pgapi.Table"), ("a", "pgapi.Table"), ("b", "pgapi.Table"), ("r", "pgapi.Relation"), ("a.rel", "pgapi.Relation")]
+    for (value, typ) in known { assert (value.clone(), s.type_of(all, value, text, text.len(), 0)) == (value.clone(), .Some(typ.clone())) }
+    assert s.type_of(all, "zz", text, text.len(), 0) == .None
+    assert (s.meant(all, "a.rel", text, text.len()) ?? return).full == "pgapi.Table.rel"
+    assert (s.meant(all, "Point.x", text, text.len()) ?? return).full == "geo.Point.x"
+}
+test "the call and the annotation around a place" {
+    let t = "@pg.fn(immutable, par"
+    assert note_around(t, t.len()) == .Some("fn")
+    assert note_around("f(a, b", 6) == .None
+    assert call_around("f(a, g(1, 2), b", 15) == .Some((1, 2))
+}

@@ -67,6 +67,9 @@ priv fn known(name: str) -> Option<Vec<str>> {
     }
     .None
 }
+/// The name of every annotation, and what one of them takes, as in `cost=number`. For completion.
+pub fn known_names() -> Vec<str> { [line.trim().split(" ")[0].clone() for line in KNOWN.split("\n") if !line.trim().is_empty()] }
+pub fn arguments_of(name: str) -> Vec<str> { match known(name) { .Some(words) => [w.clone() for w in words[2..words.len()] if !w.starts_with("_") && !w.starts_with("*")], .None => [] } }
 pub fn place_of(name: str) -> str { match known(name) { .Some(words) => words[1].clone(), .None => "" } }
 
 /// `; did you mean ..?` if a known word is near.

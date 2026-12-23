@@ -1,0 +1,231 @@
+/// `pgood show NAME`: what someone who writes a call has to know, in words.
+namespace index
+
+/// `rules`: what the compiler holds the caller to, and what the function does. `unchecked`: what nobody checks.
+/// `call`: lines of code. `members`: for a type, its fields and operations.
+@derive(Eq, Show, std.Json) pub struct Shown {
+    pub format: u32 = 1, pub event: str = "name"
+    pub name: str, pub kind: str, pub signature: str, pub about: str
+    pub c_type: str = "", pub header: str = ""
+    pub rules: Vec<str> = [], pub unchecked: Vec<str> = [], pub call: Vec<str> = [], pub members: Vec<str> = []
+    pub also: str = "", pub file: str, pub line: u64
+}
+@derive(Eq, Show, std.Json) pub struct Candidate { pub format: u32 = 1, pub event: str = "candidate", pub name: str, pub kind: str, pub signature: str }
+
+/// Operations that others are made of, and what pgood itself calls.
+priv fn inner_part(n: Name) -> bool { n.full.ends_with("_any") || n.full.contains("_calls.") || n.full.contains("_calls_anytime.") || n.full.contains("_table.") || n.full.starts_with("pgsys.h_") || n.full.starts_with("pgapi.Fields.") }
+priv fn rank(n: Name) -> u64 {
+    let place: u64 = if n.full.starts_with("pgapi.") { 0 } else if n.full.starts_with("pgood.") { 1 } else { 2 }
+    place * 2 + (if n.kind is .Field | .Variant { 1 } else { 0 })
+}
+/// The names that `asked` can be, the best first: the whole name, or its last parts.
+pub fn Names.named(x: Names, asked: str) -> Vec<Name> {
+    let end = ".$asked"
+    let out = [n.clone() for n in x.all if !inner_part(n) && (n.full == asked || n.full.ends_with(end))]
+    out.sort_by_key { n => rank(n) * 1000 + n.full.len() }
+    out
+}
+/// The names that contain `asked`: those that begin with it first, and short ones before long ones. Capitals do not count.
+/// What `pgapi` has is not listed again from `pgsys`.
+pub fn Names.like(x: Names, asked: str) -> Vec<Name> {
+    let want = std.text.lower(asked)
+    let out: Vec<Name> = []
+    for n in x.all { if !inner_part(n) && !(n.kind is .Field) && std.text.lower(n.last()).contains(want) && !(n.full.starts_with("pgsys.") && (x.known("pgapi.Backend.${n.last()}") || x.known("pgapi.Transaction.${n.last()}") || x.known("pgapi.${n.last()}"))) { out.push(n.clone()) } }
+    out.sort_by_key { n => (if std.text.lower(n.last()).starts_with(want) { 0u64 } else { 10000 }) + rank(n) * 1000 + n.last().len() }
+    out
+}
+pub fn Kind.word(k: Kind) -> str { match k { .Fn | .Method => "function", .Field => "field", .Struct => "type", .Enum => "enum", .Variant => "variant", .Const => "constant", .Service => "service", .Layer => "layer", .Module => "namespace", .Test => "test" } }
+
+/// The line about a function in rules/contracts.jsonl. Reading all 13,000 would take longer than everything else.
+pub fn claim_for(contracts: str, function: str, major: u32) -> Option<rules.Claim> {
+    let key = "\"function\":\"$function\","
+    let at: u64 = 0
+    loop {
+        let here = std.text.find_from(contracts, key, at) ?? return .None
+        let from = (contracts[0..here].rfind("\n") ?? return .None) + 1
+        let end = std.text.find_from(contracts, "\n", here) ?? contracts.len()
+        at = end
+        let c: rules.Claim = std.json.decode(contracts[from..end]) catch { _ => continue }
+        if c.majors.contains(major) { return .Some(c) }
+    }
+}
+
+/// A parameter: its name, its type, and whether the call takes it over.
+priv struct Param { name: str, typ: str, moved: bool }
+priv fn params_of(sig: str) -> Vec<Param> {
+    let open = sig.find("(") ?? return []
+    let end = closing(sig, open) ?? return []
+    let out: Vec<Param> = []
+    for p in parts_in("{${sig[open + 1..end - 1]}}") {
+        let colon = p.find(": ") ?? continue
+        let name = p[0..colon].clone()
+        out.push(Param { name: (name.strip_prefix("move ") ?? name.strip_prefix("mut ") ?? name).clone(), typ: p[colon + 2..p.len()].clone(), moved: name.starts_with("move ") })
+    }
+    out
+}
+/// What stands in the brackets behind `word`, as `Transaction, pgsys.Raw` for `needs`.
+priv fn row_of(sig: str, word: str) -> Option<str> {
+    let at = (sig.find(" $word { ") ?? return .None) + word.len() + 4
+    .Some(sig[at..(std.text.find_from(sig, " }", at) ?? sig.len())].clone())
+}
+priv fn result_of(sig: str) -> str {
+    let open = sig.find("(") ?? return ""
+    let after = sig[(closing(sig, open) ?? return "")..sig.len()].clone()
+    if !after.starts_with(" -> ") { return "" }
+    let end = after.len()
+    for w in [" from {", " needs {", " fails {"] { end = std.num.min(end, after.find(w) ?? end) }
+    after[4..end].clone()
+}
+/// `Table` of `Option<Table<L>>`, `view Table` and `Exclusive<Table>`.
+priv fn core_of(typ: str) -> str {
+    let t = typ.clone()
+    for w in ["Option<", "view ", "Exclusive<"] { if t.starts_with(w) { t = t[w.len()..t.len()].clone() } }
+    let end: u64 = 0
+    while end < t.len() && (source.word_byte(t.byte(end)) || t.byte(end) == '.') { end += 1 }
+    t[0..end].clone()
+}
+/// The calls that end a value of this type.
+priv fn Names.enders(x: Names, typ: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in x.all {
+        if !n.full.starts_with("pgapi.") || inner_part(n) || !n.sig.contains("move ") { continue }
+        let all = params_of(n.sig)
+        if (all.any { p => p.moved && core_of(p.typ) == typ }) { out.push("${n.full}(${std.text.join([if p.moved && core_of(p.typ) == typ { "move r" } else { p.name.clone() } for p in all], ", ")})${if n.sig.contains("fails {") { "?" } else { "" }}") }
+    }
+    out.sort_by_key { e => e.len() }
+    out
+}
+
+pub fn Names.shown(x: Names, n: Name, contracts: str, major: u32) -> Shown {
+    let about: Vec<str> = []
+    let out = Shown { name: n.full.clone(), kind: n.kind.word(), signature: n.sig.clone(), about: "", file: n.file.clone(), line: n.line }
+    for l in n.doc.split("\n") { if l.starts_with("OPEN: ") { out.unchecked.push(l[6..l.len()].clone()) } else if !l.is_empty() { about.push(l.clone()) } }
+    out.about = std.text.join(about, " ")
+    for m in x.below(n.full) { if x.find("${n.full}.$m") is .Some(k) { if !inner_part(k) { out.members.push(k.sig.clone()) } } }
+    if !(n.kind is .Fn | .Method) {
+        if n.full.starts_with("pgapi.") && out.members.is_empty() && !x.below("pgsys.${n.last()}").is_empty() { out.also = "It stands for a pointer to pgsys.${n.last()}, which has the fields: pgood show pgsys.${n.last()}" }
+        return out
+    }
+    let c = x.claimed(n, contracts, major)
+    if c is .Some(k) { out.c_type = k.c_type.clone(); out.header = k.header.clone() }
+    let typed = !n.full.starts_with("pgsys.")
+    x.rules_of(n, c, typed, mut out)
+    x.call_of(n, typed, mut out)
+    if n.full.starts_with("pgapi.") { if x.find("pgsys.${n.last()}") is .Some(raw) { out.also = "The same with C's own pointers, and nothing checked: ${raw.full}${raw.sig[(raw.sig.find("(") ?? 0)..(raw.sig.find(" needs {") ?? raw.sig.len())]}" } }
+    if !typed && c is .Some(k) {
+        let why = if !k.raw.is_empty() { k.raw.clone() } else { std.text.join(k.open, "; ") }
+        out.also = if why.is_empty() { "" } else { "It is not in pgapi, because this is not known: $why" }
+    }
+    out
+}
+priv fn Names.claimed(x: Names, n: Name, contracts: str, major: u32) -> Option<rules.Claim> {
+    if !n.full.starts_with("pgapi.") && !n.full.starts_with("pgsys.") { return .None }
+    claim_for(contracts, n.last(), major)
+}
+
+priv fn Names.rules_of(x: Names, n: Name, c: Option<rules.Claim>, typed: bool, mut out: Shown) {
+    if c is .Some(k) {
+        match k.state { "transaction" => out.rules.push("Only in a transaction. Functions that SQL calls always have one."), "anytime" => out.rules.push("At any time, also without a transaction."), _ => {} }
+        if k.snapshot == "always" { out.rules.push("There must be an active snapshot.") }
+    }
+    out.rules.push(if n.sig.contains("fails {") { "It can raise an error." } else { "It raises no error." })
+    let given = result_of(n.sig)
+    let kind = core_of(given)
+    if given.starts_with("Option<") { out.rules.push("The result can be .None: C gives NULL.${match c { .Some(k) => if k.null_never_if.is_empty() { "" } else { " Never if ${std.text.join(k.null_never_if, " or ")}." }, .None => "" }}") }
+    let enders = if given.contains("view ") || kind.is_empty() { let none: Vec<str> = []; none } else { x.enders(kind) }
+    if !enders.is_empty() { out.rules.push("The result is yours, and has to be ended: ${std.text.join(enders[0..std.num.min(enders.len(), 3)].to_vec(), ", or ")}.") }
+    if row_of(n.sig, "from") is .Some(w) { out.rules.push("The result lasts no longer than ${w.replace(", ", " and ")}.") }
+    if !typed && c is .Some(k) {
+        if k.result == "owned" && !k.release.is_empty() { out.rules.push("The result has to be ended with ${std.text.join(k.release[0..std.num.min(k.release.len(), 3)].to_vec(), " or ")}.") }
+        if k.result == "allocated" { out.rules.push("The result is new memory.") }
+        if k.null == "maybe" { out.rules.push("The result can be NULL.") }
+    }
+    for p in params_of(n.sig) {
+        let said: Vec<str> = []
+        if p.moved { said.push("is taken over: it ends with this call") }
+        if p.typ.starts_with("Option<") { said.push("can be .None, for NULL") }
+        if c is .Some(k) { if k.params.find({ a => a.name == p.name }) is .Some(a) {
+            if !typed && a.null == "never" { said.push("must not be NULL") }
+            if !typed && a.null == "maybe" { said.push("can be NULL") }
+            match a.written { "written" => said.push("is filled in by the call"), "read and written" => said.push("is read and changed by the call"), _ => {} }
+            if !a.needs.is_empty() { let w = a.needs.split(" "); said.push("must be locked with at least ${w[w.len() - 1]}") }
+            if a.kept.contains("elsewhere") { said.push("is kept after the call, so it must last") }
+        } }
+        if !said.is_empty() { out.rules.push("${p.name} ${std.text.join(said, ", and ")}.") }
+    }
+    if c is .Some(k) {
+        for d in k.documents { out.rules.push(d.clone()) }
+        if k.documents.is_empty() { out.unchecked.push("These rules were inferred from Postgres's source and from its callers. Nobody has reviewed them.") }
+    }
+}
+
+/// A short call. What pgapi asks for in place of a pointer is made from one with `lent`.
+priv fn Names.call_of(x: Names, n: Name, typed: bool, mut out: Shown) {
+    let all = params_of(n.sig)
+    let given = result_of(n.sig)
+    let space = n.space()
+    let owner = n.last()
+    // `t.rel()`: an operation of a type of pgood or pgapi.
+    let dotted = !all.is_empty() && !space.is_empty() && x.find(space).is_some() && !(match x.find(space) { .Some(s) => s.kind == .Service, .None => false }) && core_of(all[0].typ) == space[(space.rfind(".") ?? 0) + 1..space.len()]
+    let mark = if n.sig.contains("fails {") { "?" } else { "" }
+    let args = [if p.moved && !dotted { "move ${p.name}" } else { p.name.clone() } for p in (if dotted { all[1..all.len()].to_vec() } else { all.clone() })]
+    let call = "${if dotted { "${all[0].name}.$owner" } else { n.full.clone() }}(${std.text.join(args, ", ")})$mark"
+    let enders = if given.contains("view ") || given.is_empty() { let none: Vec<str> = []; none } else { x.enders(core_of(given)) }
+    let end = if enders.is_empty() { "" } else { enders[0].clone() }
+    if given.starts_with("Option<") && typed { out.call.push("if $call is .Some(r) { ..${if end.is_empty() { "" } else { "; $end" }} }") }
+    else { out.call.push(if given.is_empty() { call } else { "let r = $call" }); if !end.is_empty() { out.call.push(end) } }
+    for p in all {
+        let core = core_of(p.typ)
+        if core == "MemoryContext" { out.call.push("// ${p.name}: a parameter `cx: pgapi.MemoryContext` of your function, or pgapi.here().cx()"); continue }
+        for f in ["pgapi.$core.lent", "pgapi.lent_$core"] { if n.full.starts_with("pgapi.") && x.find(f) is .Some(l) { out.call.push("// ${p.name}: $f(cx, p), where p is a ${params_of(l.sig)[1].typ} that lasts as long as cx") } }
+    }
+    let needs: Vec<str> = []
+    if x.find(space) is .Some(s) { if s.kind == .Service { needs.push(space.clone()) } }
+    if n.full.starts_with("pgsys.") || (std.text.join(out.call, "").contains(".lent")) { needs.push("pgsys.Raw") }
+    else { for w in whole_row(n, "needs") { if !needs.contains(w) { needs.push(w.clone()) } } }
+    let fails = whole_row(n, "fails")
+    if !needs.is_empty() || !fails.is_empty() { out.call.push("// in a function with${braced("needs", needs)}${braced("fails", fails)}") }
+}
+priv fn braced(word: str, all: Vec<str>) -> str { if all.is_empty() { "" } else { " $word { ${std.text.join(all, ", ")} }" } }
+/// A row with the names as an author writes them, who is in another namespace.
+priv fn whole_row(n: Name, word: str) -> Vec<str> {
+    let row = row_of(n.sig, word) ?? return []
+    [if w.contains(".") { w.clone() } else { "${n.full.split(".")[0]}.$w" } for w in row.split(", ")]
+}
+
+/// For people.
+pub fn Shown.text(s: Shown) -> str {
+    let out = "${s.name}   ${s.kind}${if s.header.is_empty() { "" } else { ", from ${s.header}" }}\n\n    ${s.signature}\n"
+    if !s.about.is_empty() { out.push("\n${s.about}\n") }
+    if !s.c_type.is_empty() { out.push("\nIn C: ${s.c_type}\n") }
+    for (title, lines) in [("Rules", s.rules.clone()), ("Not checked", s.unchecked.clone())] { if !lines.is_empty() { out.push("\n$title:\n"); for l in lines { out.push("  - $l\n") } } }
+    if !s.call.is_empty() { out.push("\nA call:\n"); for l in s.call { out.push("    $l\n") } }
+    if !s.members.is_empty() { out.push("\nIt has:\n"); for l in s.members { out.push("    $l\n") } }
+    if !s.also.is_empty() { out.push("\n${s.also}\n") }
+    if s.line > 0 { out.push("\n${s.file}:${s.line}\n") }
+    out
+}
+
+test "a function with an owner, and what is not known" {
+    let x = Names {}
+    x.read("pgapi.blood", """
+        namespace pgapi
+        pub linear struct Table<L> { pub rel: u8 }
+        pub linear struct pg_tm { priv first: u8 }
+        pub fn pg_tm.lent<L: ?Discard>(at: L, p: std.ffi.MutPtr<pgsys.pg_tm>) -> view pg_tm from { at } needs { pgsys.Raw } { x }
+        pub service Transaction {
+            /// OPEN: whether it is cold.
+            fn table_try(id: pgsys.Oid, tm: pg_tm, opt: Option<view pg_tm>) -> Option<Table<L>> from {} fails { pgood.Error };
+        }
+        pub fn table_close<L: std.Copy>(move relation: Table<L>, lockmode: i32) needs { Transaction } {
+        """, false)
+    let contracts = "{\"format\":1}\n{\"majors\":[18],\"function\":\"table_try\",\"header\":\"a.h\",\"c_type\":\"Relation (Oid)\",\"result\":\"owned\",\"state\":\"transaction\",\"state_grade\":\"proved\",\"throws\":\"error\",\"params\":[{\"name\":\"tm\",\"written\":\"written\"}]}\n"
+    let found = x.named("table_try")
+    let s = x.shown(found[0], contracts, 18)
+    assert s.rules == ["Only in a transaction. Functions that SQL calls always have one.", "It can raise an error.", "The result can be .None: C gives NULL.", "The result is yours, and has to be ended: pgapi.table_close(move r, lockmode).", "tm is filled in by the call.", "opt can be .None, for NULL."]
+    assert s.unchecked[0] == "whether it is cold."
+    assert s.call[0] == "if pgapi.Transaction.table_try(id, tm, opt)? is .Some(r) { ..; pgapi.table_close(move r, lockmode) }"
+    assert s.call[s.call.len() - 1] == "// in a function with needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error }"
+    assert [n.full.clone() for n in x.like("TABLE")] == ["pgapi.Table", "pgapi.Transaction.table_try", "pgapi.table_close"]
+    assert x.named("nothing").is_empty() && claim_for(contracts, "table_try", 17).is_none()
+}

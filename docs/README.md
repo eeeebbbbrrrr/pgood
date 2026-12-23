@@ -16,9 +16,9 @@
 
 What the documents do not say, the tool does: `pgood --help` and `pgood COMMAND --help`, `pgood expand` for the SQL and the glue made from your source, and `pgood doctor` when something is missing.
 
-**What Postgres function can I call, and how?** After the first build, look in `.pgood/pg18/ws/pgsys/src` of your project. `pgapi.blood` has Postgres's functions with their rules in the signatures, and a comment on each. `pgsys` beside it has everything, with C's own names and types.
+**What can I call, and how?** `pgood show table_open` prints the signature, the rules in words, what nobody checks, and a call. A part of a name, as in `pgood show syscache`, lists what there is. It knows Postgres's functions, types and constants for your major, and those of pgood.
 
-**Agents:** a new project has an `AGENTS.md` with the commands, the exit codes and the rules of the code. `check`, `build`, `run`, `expand`, `install` and `upgrade` take `--json`.
+**Agents:** a new project has an `AGENTS.md` with the commands, the exit codes and the rules of the code. `show`, `check`, `build`, `run`, `expand`, `install` and `upgrade` take `--json`.
 
 ## How PGOOD is made
 

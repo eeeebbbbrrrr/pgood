@@ -194,3 +194,14 @@ test "a C symbol that package.blood does not name is told by check" {
         assert out.starts_with("code(1)") && out.contains("src/symbol.blood:3:35: package.blood does not name the C symbol `SignalHandlerForConfigReload`: add this to `Package` in package.blood: ffi: Ffi")
     }
 }
+
+test "show says how to use a name, and lists for a part of one" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv } {
+        let one = did(["show", "18", "table_open"])
+        assert one.contains("pgapi.table_close(move r, lockmode)") && one.contains("Only in a transaction") && one.contains("needs { pgapi.Transaction } fails { pgood.Error }")
+        assert did(["show", "18", "pgood.TimestampTz"]).contains("pub us: i64")
+        assert did(["show", "18", "syscache"]).contains("pgapi.Transaction.SearchSysCache1")
+        assert did(["show", "18", "ERRCODE_DIVISION_BY_ZERO", "--json"]).contains("\"kind\":\"constant\"")
+        assert did(["show", "18", "nonsense"]).starts_with("code(1)")
+    }
+}

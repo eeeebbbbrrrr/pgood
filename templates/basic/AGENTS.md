@@ -11,8 +11,9 @@ makes for each major.
     pgood test NAME                 # tests whose name contains NAME
     pgood run -c "select greet('you')"    # build, create the extension, run SQL, leave
     pgood expand                    # the SQL script made from the source
+    pgood show NAME                 # how to use a function, type or constant of Postgres or pgood; a part of a name lists
 
-- Add `--json` to `check`, `build`, `run`, `expand`, `install` or `upgrade` for one JSON object per line. Mistakes have the event `fault`.
+- Add `--json` to `show`, `check`, `build`, `run`, `expand`, `install` or `upgrade` for one JSON object per line. Mistakes have the event `fault`.
 - Exit codes: 0 done, 1 your code or a test failed, 2 wrong usage or pgood.toml, 3 something is not installed, 4 a bug in pgood.
 - `pgood build` and `pgood run` look only at code that SQL can reach. `pgood check` looks at all of it.
 - `pgood run` keeps tables and data as long as the SQL script stays the same. `--fresh` empties the database.
@@ -32,7 +33,9 @@ makes for each major.
 - Code for some majors only: `@pg.only(min: 17)` in front of a function, a statement or a field.
 - A value that stays for the session: a parameter `mut m: pgood.Session<T>` (or `pgood.Cache<T>`, for the query) and `m.get() { .. }`.
 - Code at the start of the library: `@pg.init`. Going on after a caught error takes `pgood.recover(e)?` and a subtransaction.
-- `pgsys` has all of Postgres's C API for the major being built, with Postgres's own names. To call it, add
+- Before you call something of Postgres, ask `pgood show NAME`. Do not search `.pgood/`: it has 100,000 lines.
+- `pgapi` has Postgres's functions with their rules in the types: what must be closed, what can be NULL, what needs a
+  transaction. Prefer it. `pgsys` has all of the C API, with C's pointers and no rules. To call either, add
   `ffi: Ffi {}` to `package.blood`, and `needs { pgsys.Raw } fails { pgood.Error }` to the function.
 
 ## Tests

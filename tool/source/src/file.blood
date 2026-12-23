@@ -53,6 +53,8 @@ priv fn defaults(mut items: Vec<Item>, mut problems: Vec<Problem>) {
 
 /// Whether Blood sees anything of the file for `major`.
 pub fn File.is_in(f: source.File, major: u64) -> bool { !(f.cuts.any { c => c.whole && !c.gate.has(major) }) }
+/// The bytes from and to that are not in the extension for `major`. An editor shows them pale.
+pub fn File.left_out(f: source.File, major: u64) -> Vec<(u64, u64)> { [(c.lo, c.hi) for c in f.cuts if !c.gate.has(major)] }
 /// The gates that leave their code out of every one of these majors.
 pub fn File.never(f: source.File, majors: Vec<u64>) -> Vec<Problem> {
     let out: Vec<Problem> = []

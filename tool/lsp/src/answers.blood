@@ -1,0 +1,154 @@
+/// Requests of an editor, answered from texts and names alone.
+namespace lsp
+
+/// `rel`: the file within the project.
+pub struct Open { pub root: str, pub rel: str, pub text: str }
+/// Everything that is known now. `names`: those of the bindings and of `std`, by major. `files`: the author's files as they
+/// are in the editor, or else on disk, by project.
+pub struct Desk { pub names: Map<str, index.Names> = Map.new(), pub files: Map<str, Vec<(str, str)>> = Map.new(), pub open: Map<str, Open> = Map.new() }
+
+priv fn Desk.scope(d: Desk, root: str, text: str) -> Scope {
+    let own = index.Names {}
+    for (rel, t) in d.files.get_cloned(root) ?? [] { if rel.ends_with(".blood") { own.read("$root/$rel", t, true) } }
+    let space = ""
+    for l in text.split("\n") { if l.starts_with("namespace ") { space = l[10..l.len()].trim().clone(); break } }
+    Scope { own, space }
+}
+priv const NULL: str = "null"
+/// The result of a request about a place, as JSON. None if there is no such request.
+pub fn Desk.answer(d: Desk, method: str, params: str) -> Option<str> {
+    if method == "workspace/symbol" {
+        let q: Query = std.json.decode(params) catch { _ => return .Some("[]") }
+        return .Some(d.symbols(q.query))
+    }
+    let known = ["textDocument/hover", "textDocument/definition", "textDocument/documentSymbol", "textDocument/completion", "textDocument/signatureHelp"].any { m => m == method }
+    if !known { return .None }
+    let p: At = std.json.decode(params) catch { _ => return .Some(NULL) }
+    let o = d.open.get_cloned(p.document.uri) ?? return .Some(NULL)
+    if d.names.get_view_str(o.root) is .Some(all) { return .Some(d.about(method, o, all, p.position)) }
+    .Some(d.about(method, o, index.Names {}, p.position))
+}
+priv fn Desk.about(d: Desk, method: str, o: Open, all: index.Names, place: Position) -> str {
+    let s = d.scope(o.root, o.text)
+    let at = offset_of(o.text, place)
+    match method {
+        "textDocument/hover" => hover(s, all, o.text, at)
+        "textDocument/definition" => definition(s, all, o.text, at)
+        "textDocument/documentSymbol" => outline(o)
+        "textDocument/completion" => std.json.encode(completions(s, all, o.text, at))
+        _ => signature(s, all, o.text, at)
+    }
+}
+
+priv fn hover(s: Scope, all: index.Names, text: str, at: u64) -> str {
+    let path = path_at(text, at)
+    if path.starts_with("pg.") {
+        let name = path[3..path.len()].clone()
+        let takes = source.arguments_of(name)
+        if source.place_of(name).is_empty() { return "null" }
+        return std.json.encode(Hover { contents: Markdown { value: "`@pg.$name` goes on: ${source.place_of(name).replace("/", ", ")}${if takes.is_empty() { "" } else { "\n\nIt takes: ${std.text.join(["`$a`" for a in takes], ", ")}" }}" } })
+    }
+    let n = s.meant(all, path, text, at) ?? return "null"
+    std.json.encode(Hover { contents: Markdown { value: "```blood\n${n.sig}\n```\n`${n.full}`${if n.doc.is_empty() { "" } else { "\n\n${n.doc}" }}" } })
+}
+priv fn place_in(n: index.Name) -> Location {
+    let p = Position { line: std.num.max(n.line, 1) - 1, character: 0 }
+    Location { uri: uri_of(n.file), range: Range { start: p, end: p } }
+}
+priv fn definition(s: Scope, all: index.Names, text: str, at: u64) -> str {
+    let n = s.meant(all, path_at(text, at), text, at) ?? return "null"
+    if n.file.is_empty() { "null" } else { std.json.encode(place_in(n)) }
+}
+priv fn outline(o: Open) -> str {
+    let x = index.Names {}
+    x.read(o.rel, o.text, true)
+    let lines = o.text.split("\n")
+    let out: Vec<Outline> = []
+    for n in x.all {
+        if n.kind is .Field | .Variant { continue }
+        let at = Range { start: Position { line: n.line - 1, character: 0 }, end: Position { line: n.line - 1, character: lines[n.line - 1].len() } }
+        out.push(Outline { name: if n.kind == .Test { n.full.clone() } else { n.last() }, detail: n.sig.clone(), kind: n.kind.for_symbol(), range: at, selection: at })
+    }
+    std.json.encode(out)
+}
+/// The first 200 names that contain the words, those of the author first.
+priv fn Desk.symbols(d: Desk, query: str) -> str {
+    let want = std.text.lower(query)
+    let out: Vec<Symbol> = []
+    let seen: Set<str> = Set.new()
+    for root in d.files.keys_view() {
+        let s = d.scope(root, "")
+        for n in s.own.all { if out.len() < 200 && std.text.lower(n.full).contains(want) && seen.insert(n.full.clone()) { out.push(symbol(n)) } }
+    }
+    if want.is_empty() { return std.json.encode(out) }
+    for root in d.names.keys_view() {
+        let .Some(all) = d.names.get_view_str(root) else { continue }
+        // Whole names first: `table_open` before `table_openrv`.
+        for whole in [true, false] { for n in all.all {
+            if out.len() >= 200 { break }
+            if n.file.is_empty() || (n.last() == query) != whole || !std.text.lower(n.full).contains(want) || !seen.insert(n.full.clone()) { continue }
+            out.push(symbol(n))
+        } }
+    }
+    std.json.encode(out)
+}
+priv fn symbol(n: index.Name) -> Symbol { Symbol { name: n.full.clone(), kind: n.kind.for_symbol(), location: place_in(n), container: n.space() } }
+
+/// The call that the cursor is in, and the argument that comes next.
+priv fn signature(s: Scope, all: index.Names, text: str, at: u64) -> str {
+    let (open, nth) = call_around(text, at) ?? return "null"
+    let path = path_before(text, open)
+    let n = s.meant(all, path, text, open) ?? return "null"
+    let from = n.sig.find("(") ?? return "null"
+    let end = index.closing(n.sig, from) ?? return "null"
+    let named = index.parts_in("{${n.sig[from + 1..end - 1]}}")
+    // `t.rel()`: the value in front of the dot is the first argument.
+    let dotted = path.contains(".") && s.find(all, path).is_none() && s.find(all, "${s.space}.$path").is_none() && !(n.space() == s.space)
+    std.json.encode(Signatures { signatures: [Signature { label: n.sig.clone(), documentation: n.doc.clone(), parameters: [Parameter { label: a.clone() } for a in named] }], active: 0, parameter: nth + (if dotted { 1 } else { 0 }) })
+}
+
+/// So many at once. An editor asks again when more is typed.
+priv const MOST: u64 = 300
+pub fn completions(s: Scope, all: index.Names, text: str, at: u64) -> Completions {
+    let path = path_before(text, at)
+    let from = at - path.len()
+    let dot = path.rfind(".")  ?? path.len()
+    let (owner, typed) = if path.contains(".") { (path[0..dot].clone(), path[dot + 1..path.len()].clone()) } else { ("", path.clone()) }
+    // `@pg.` and what is in its brackets.
+    if from > 0 && text.byte(from - 1) == '@' {
+        if owner != "pg" { return Completions { incomplete: false, items: [Completion { label: "pg", kind: 9, detail: "PGOOD's annotations", sort: "0" }] } }
+        return Completions { incomplete: false, items: [Completion { label: n.clone(), kind: 14, detail: "on: ${source.place_of(n).replace("/", ", ")}", sort: n.clone() } for n in source.known_names()] }
+    }
+    if note_around(text, at) is .Some(note) {
+        return Completions { incomplete: false, items: [Completion { label: a.split("=")[0].clone(), kind: 10, detail: if a.contains("=") { a.split("=")[1].clone() } else { "" }, sort: a.clone() } for a in source.arguments_of(note)] }
+    }
+    let spaces: Vec<str> = []
+    if owner.is_empty() { spaces = [s.space.clone(), ""] }
+    else {
+        for full in ["${s.space}.$owner", owner.clone(), "std.$owner"] { if !s.below(all, full).is_empty() { spaces.push(full.clone()) } }
+        if spaces.is_empty() { if s.type_of(all, owner, text, at, 0) is .Some(t) { spaces.push(t) } }
+    }
+    let want = std.text.lower(typed)
+    let first: Vec<Completion> = []
+    let then: Vec<Completion> = []
+    let seen: Set<str> = Set.new()
+    for space in spaces {
+        let below: Vec<str> = if space.is_empty() { ["pgapi", "pgood", "pgsys", "std"] } else { s.below(all, space) }
+        for name in below {
+            let low = std.text.lower(name)
+            let place = low.find(want) ?? continue
+            if name.contains(" ") || !seen.insert(name.clone()) { continue }
+            let c = match s.find(all, if space.is_empty() { name.clone() } else { "$space.$name" }) {
+                .Some(n) => { if n.kind == .Test { continue }; Completion { label: name.clone(), kind: n.kind.for_completion(), detail: n.sig.clone(), sort: "", documentation: n.doc.clone() } }
+                .None => Completion { label: name.clone(), kind: 9, detail: "", sort: "" }
+            }
+            c.sort = "${if place == 0 { "0" } else { "1" }}$name"
+            if place == 0 { first.push(c) } else { then.push(c) }
+        }
+    }
+    first.append_move(move then)
+    first.sort_by_key { c => c.sort.clone() }
+    let more = first.len() > MOST
+    first.truncate(MOST)
+    Completions { incomplete: more, items: first }
+}

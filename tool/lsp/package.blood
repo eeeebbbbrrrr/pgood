@@ -1,0 +1,12 @@
+/// The language server for editors and agents.
+Package {
+    name: "lsp"
+    src: "src"
+    deps: [
+        Dep { name: "base" }
+        Dep { name: "postgres", caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "source" }
+        Dep { name: "index" }
+        Dep { name: "project", caps: [.Clock, .Fs, .Net, .Random] }
+    ]
+}

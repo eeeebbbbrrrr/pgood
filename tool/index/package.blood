@@ -1,0 +1,10 @@
+/// What can be named in an extension, and what is known about each name: for `pgood show` and `pgood lsp`.
+Package {
+    name: "index"
+    src: "src"
+    deps: [
+        Dep { name: "base" }
+        Dep { name: "rules" }
+        Dep { name: "source" }
+    ]
+}

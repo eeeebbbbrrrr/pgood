@@ -175,6 +175,17 @@ pub enum Cmd {
         force: bool
         project: InProject
     }
+    /// Show how to use a function, type or constant of Postgres or pgood: its signature, its rules in words, and a call.
+    Show {
+        /// Names, whole (`table_open`) or in part (`syscache`), and a major. The default is the project's.
+        @cli.Command(positional: true) words: Vec<str>
+        project: InProject
+    }
+    /// Serve an editor or an agent in the Language Server Protocol, on standard input and output.
+    Lsp {
+        /// The major whose bindings and mistakes it shows. The default is the project's.
+        @cli.Command(positional: true) major: Option<str>
+    }
     /// Look at what pgood needs from this machine, and say how to get what is missing. Its output belongs in bug reports.
     Doctor {
         /// One JSON object for each finding, on standard output.
@@ -225,6 +236,8 @@ priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.task
         .Restart { majors, conf, mode, at } => restart_command(majors, conf, mode, at)?
         .Status { majors, all, at } => status_command(majors, all, at)?
         .Connect { words, command, psql, at } => connect_command(before_dashes(words), command, psql, at)?
+        .Show { words, project: o } => show_command(words, o)?
+        .Lsp { major } => lsp.serve(match major { .Some(m) => .Some((std.num.parse_u64(m.strip_prefix("pg") ?? m) catch { _ => fail base.Stop { code: 2, why: "`$m` is not a major version" } }).to_u32()), .None => .None })?
         .Doctor { json } => doctor_command(json)?
         .Clean { shared, dry_run, project: j } => clean_command(shared, dry_run, j)?
         .Env { major, at } => env_command(major, at)?

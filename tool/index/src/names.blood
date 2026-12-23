@@ -1,0 +1,215 @@
+/// What can be named: the declarations of the bindings, of `std` and of the author, read line by line. The bindings are
+/// generated, so their form is known, and reading 10 MB of them has to take no time.
+namespace index
+
+/// What an editor draws beside a name, by its numbers for symbols and for completions.
+@derive(Eq, Show, Copy) pub enum Kind { Fn, Method, Field, Struct, Enum, Variant, Const, Service, Module, Layer, Test }
+pub fn Kind.for_symbol(k: Kind) -> u32 { match k { .Fn | .Test => 12, .Method => 6, .Field => 8, .Struct => 23, .Enum => 10, .Variant => 22, .Const => 14, .Service => 11, .Module | .Layer => 2 } }
+pub fn Kind.for_completion(k: Kind) -> u32 { match k { .Fn | .Test => 3, .Method => 2, .Field => 5, .Struct => 22, .Enum => 13, .Variant => 20, .Const => 21, .Service => 8, .Module | .Layer => 9 } }
+
+/// `full`: `pgapi.Table.rel`. `sig`: the declaration without its body. `line` counts from 1.
+@derive(Eq, Show) pub struct Name { pub full: str, pub kind: Kind, pub sig: str, pub doc: str, pub file: str, pub line: u64 }
+pub fn Name.last(n: Name) -> str { let at = n.full.rfind(".") ?? return n.full.clone()
+    n.full[at + 1..n.full.len()].clone() }
+pub fn Name.space(n: Name) -> str { n.full[0..(n.full.rfind(".") ?? 0)].clone() }
+
+/// `under`: what each name has below it, also names that are only a part of others, such as `pgood.testing`.
+pub struct Names { pub all: Vec<Name> = [], by: Map<str, u64> = Map.new(), under: Map<str, Vec<str>> = Map.new() }
+pub fn Names.add(mut x: Names, move n: Name) {
+    let known = x.by.contains(n.full)
+    // A layer has the same operations as its service, and the first is the one to show.
+    if known { return }
+    let child = n.full.clone()
+    let linked = x.under.contains(child)
+    x.by.insert(child.clone(), x.all.len())
+    x.all.push(move n)
+    if linked { return }
+    loop {
+        let at = child.rfind(".") ?? break
+        let parent = child[0..at].clone()
+        let fresh = !x.under.contains(parent)
+        x.under.push_entry<str, str>(parent.clone(), child[at + 1..child.len()].clone())
+        if !fresh || x.by.contains(parent) { break }
+        child = parent
+    }
+}
+pub fn Names.find(x: Names, full: str) -> Option<Name> { match x.by.get_cloned(full) { .Some(i) => .Some(x.all[i].clone()), .None => .None } }
+pub fn Names.known(x: Names, full: str) -> bool { x.by.contains(full) }
+pub fn Names.below(x: Names, full: str) -> Vec<str> { x.under.get_cloned(full) ?? [] }
+
+priv const WORDS: str = "fn struct enum const service layer trait type union test"
+/// The names that a file declares. `own`: also what is private, for the author's files.
+pub fn Names.read(mut x: Names, file: str, text: str, own: bool) {
+    let space = ""
+    let doc: Vec<str> = []
+    // The service, trait, struct or enum whose body the lines are in.
+    let inside: Option<Name> = .None
+    let n: u64 = 0
+    for raw in text.split("\n") {
+        n += 1
+        let line = raw.trim()
+        if line.starts_with("///") { doc.push(line[3..line.len()].trim().clone()); continue }
+        let about = std.text.join(doc, "\n")
+        if inside is .Some(owner) {
+            if raw.starts_with("}") { inside = .None; doc = []; continue }
+            if raw.starts_with("    ") && !raw.starts_with("     ") { x.member(owner, line, about, file, n) }
+            if !line.starts_with("@") { doc = [] }
+            continue
+        }
+        if raw.starts_with("namespace ") { space = raw[10..raw.len()].trim().clone(); doc = []; continue }
+        if raw.starts_with(" ") || line.is_empty() || raw.starts_with("}") { doc = []; continue }
+        if after_notes(line) is .Some(rest) {
+            if rest.is_empty() { continue }
+            if declared(rest, own) is .Some((kind, name)) {
+                let full = if name.starts_with("$space.") || space.is_empty() || kind == .Test { name } else { "$space.$name" }
+                let here = Name { full, kind, sig: head_of(rest), doc: about, file: file.clone(), line: n }
+                let opens = line.ends_with("{")
+                if (kind == .Struct || kind == .Enum) && !opens { for part in parts_in(rest) { x.member(here, part, "", file, n) } }
+                if opens && (kind == .Service || kind == .Struct || kind == .Enum) { inside = .Some(here.clone()) }
+                // The C functions behind a wrapper are not for authors.
+                if own || !rest.contains("extern service") { x.add(here) } else { inside = .None }
+            }
+        }
+        doc = []
+    }
+}
+priv fn Names.member(mut x: Names, owner: Name, line: str, about: str, file: str, n: u64) {
+    let t = after_notes(line) ?? return
+    let end = t.len()
+    if t.starts_with("fn ") {
+        let name = t[3..(t.find("(") ?? return)].clone().split("<")[0].clone()
+        x.add(Name { full: "${owner.full}.$name", kind: .Method, sig: head_of(t), doc: about.clone(), file: file.clone(), line: n })
+        return
+    }
+    if t.starts_with("priv ") || t.starts_with("//") { return }
+    if owner.kind == .Struct && !t.contains(":") || owner.kind == .Service { return }
+    for c in [":", "(", "{", ",", " =", " "] { end = std.num.min(end, t.find(c) ?? end) }
+    let name = t[0..end].clone()
+    if t.starts_with("pub ") { let rest = t[4..t.len()].clone(); name = rest[0..(rest.find(":") ?? return)].clone() }
+    if name.is_empty() || !(std.bytes.of_str(name).all { c => source.word_byte(c) }) { return }
+    x.add(Name { full: "${owner.full}.$name", kind: if owner.kind == .Enum { .Variant } else { .Field }, sig: t.strip_suffix(",") ?? t, doc: about.clone(), file: file.clone(), line: n })
+}
+
+/// The kind and the name of a declaration.
+priv fn declared(line: str, own: bool) -> Option<(Kind, str)> {
+    if !own && !line.starts_with("pub ") { return .None }
+    let words = line.split(" ")
+    for i in 0..std.num.min(words.len(), 5) {
+        if !(WORDS.split(" ").any { w => w == words[i] }) {
+            if !("pub priv linear extern shareable inline".split(" ").any { w => w == words[i] }) { return .None }
+            continue
+        }
+        let at = (line.find("${words[i]} ") ?? return .None) + words[i].len() + 1
+        if words[i] == "test" {
+            let rest = line[at..line.len()].clone()
+            let quoted = rest.split("\"")
+            return if quoted.len() > 2 { .Some((.Test, quoted[1].clone())) } else { .None }
+        }
+        let end = at
+        while end < line.len() && (source.word_byte(line.byte(end)) || line.byte(end) == '.') { end += 1 }
+        if end == at { return .None }
+        return .Some((match words[i] { "fn" => .Fn, "enum" => .Enum, "const" => .Const, "service" | "trait" => .Service, "layer" => .Layer, _ => .Struct }, line[at..end].clone()))
+    }
+    .None
+}
+/// Without the annotations in front. None if one of them does not end on this line.
+priv fn after_notes(line: str) -> Option<str> {
+    let t = line.trim().clone()
+    while t.starts_with("@") {
+        let at: u64 = 1
+        while at < t.len() && (source.word_byte(t.byte(at)) || t.byte(at) == '.') { at += 1 }
+        if at < t.len() && t.byte(at) == '(' { at = closing(t, at) ?? return .None }
+        t = t[at..t.len()].trim().clone()
+    }
+    .Some(t)
+}
+/// Behind the bracket that closes the one at `at`.
+pub fn closing(t: str, at: u64) -> Option<u64> {
+    let depth: u64 = 0
+    let quoted = false
+    for i in at..t.len() {
+        let c = t.byte(i)
+        if c == '"' && t.byte(i - 1) != '\\' { quoted = !quoted }
+        if quoted { continue }
+        if c == '(' || c == '{' || c == '[' { depth += 1 }
+        if c == ')' || c == '}' || c == ']' { depth -= 1; if depth == 0 { return .Some(i + 1) } }
+    }
+    .None
+}
+/// The declaration without its body: up to a bracket that does not belong to `needs` or `fails`.
+priv fn head_of(line: str) -> str {
+    let from: u64 = 0
+    loop {
+        let at = std.text.find_from(line, "{", from) ?? break
+        let before = line[0..at].trim_end()
+        if !(["needs", "fails", "from"].any { w => before.ends_with(" $w") }) { return before.clone() }
+        from = closing(line, at) ?? return line.clone()
+    }
+    line.strip_suffix(";") ?? line.clone()
+}
+/// What stands between the outer brackets of a declaration on one line, split at its commas.
+pub fn parts_in(line: str) -> Vec<str> {
+    let at = line.find("{") ?? return []
+    let end = closing(line, at) ?? return []
+    let out: Vec<str> = []
+    let from = at + 1
+    let depth: u64 = 0
+    for i in from..end {
+        let c = line.byte(i)
+        if (c == ',' && depth == 0) || i == end - 1 { out.push(line[from..i].trim().clone()); from = i + 1; continue }
+        if c == '(' || c == '{' || c == '[' || c == '<' { depth += 1 }
+        if (c == ')' || c == '}' || c == ']' || (c == '>' && line.byte(i - 1) != '-')) && depth > 0 { depth -= 1 }
+    }
+    out
+}
+
+/// What `blood map --sig std` prints: a line for each file, and under it the declarations with full names.
+pub fn Names.read_map(mut x: Names, text: str) {
+    for l in text.split("\n") {
+        if !l.starts_with("  ") { continue }
+        if declared(l.trim(), false) is .Some((kind, name)) { x.add(Name { full: name, kind, sig: head_of(l.trim()), doc: "", file: "", line: 0 }) }
+    }
+}
+
+test "the declarations of a file" {
+    let x = Names {}
+    x.read("a.blood", """
+        namespace geo
+        /// A place.
+        @pg.type pub struct Point { pub x: f64, pub y: Option<(f64, f64)>, priv z: u8 }
+        /// How far.
+        /// In metres.
+        @pg.fn(immutable, name: "d(")
+        pub fn Point.distance(a: Point, b: Point) -> f64 needs { pgsys.Raw } fails { pgood.Error } { 0.0 }
+        pub enum Shape {
+            /// Round.
+            Circle { r: f64 }
+            Square,
+        }
+        pub service Store {
+            fn get(k: str) -> str fails { pgood.Error };
+        }
+        priv const N: u32 = 3
+        """, true)
+    assert [n.full.clone() for n in x.all] == ["geo.Point.x", "geo.Point.y", "geo.Point", "geo.Point.distance", "geo.Shape", "geo.Shape.Circle", "geo.Shape.Square", "geo.Store", "geo.Store.get", "geo.N"]
+    let d = x.find("geo.Point.distance") ?? return
+    assert (d.sig, d.doc, d.line) == ("pub fn Point.distance(a: Point, b: Point) -> f64 needs { pgsys.Raw } fails { pgood.Error }", "How far.\nIn metres.", 7)
+    assert x.below("geo.Point") == ["x", "y", "distance"]
+    assert x.below("geo") == ["Point", "Shape", "Store", "N"]
+}
+
+/// The names of the bindings in `dir`, and with `library` also those of Blood's own library, which it is asked once.
+pub fn names_in(dir: str, paths: base.Paths, library: bool) -> Names needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    let x = Names {}
+    if !std.sys.Fs.exists(dir)? { return x }
+    for f in base.files_in(dir)? { x.read("$dir/$f", base.read("$dir/$f")?, false) }
+    if !library { return x }
+    let version = base.output_of("blood --version", [paths.blood.clone(), "--version"], "")?
+    let kept = "${paths.shared}/names/${base.key_of([version])}.txt"
+    if !std.sys.Fs.exists(kept)? {
+        std.sys.Fs.make_dir_all(base.above(kept))?
+        base.put(kept, base.output_of("blood map std", [paths.blood.clone(), "map", "--sig", "std"], base.above(base.above(dir)))?)?
+    }
+    x.read_map(base.read(kept)?)
+    x
+}

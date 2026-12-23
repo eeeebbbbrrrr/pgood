@@ -1,0 +1,129 @@
+/// The Language Server Protocol, as far as `pgood lsp` speaks it.
+namespace lsp
+
+/// A request has an `id`, a notification has none. `params` stays as JSON until it is known what it should hold.
+@derive(std.Json) pub struct Message {
+    @std.Json(raw: true, omit_empty: true) id: str = ""
+    @std.Json(omit_empty: true) method: str = ""
+    @std.Json(raw: true, omit_empty: true) params: str = ""
+}
+@derive(std.Json, Copy, Eq, Show) pub struct Position { line: u64, character: u64 }
+@derive(std.Json, Copy, Eq, Show) pub struct Range { start: Position, end: Position }
+@derive(std.Json, Eq, Show) pub struct Location { uri: str, range: Range }
+
+@derive(std.Json) priv struct Document { uri: str, text: str = "" }
+@derive(std.Json) priv struct Change { text: str }
+@derive(std.Json) priv struct Opened { @std.Json(rename: "textDocument") document: Document }
+@derive(std.Json) priv struct Changed { @std.Json(rename: "textDocument") document: Document, @std.Json(rename: "contentChanges") changes: Vec<Change> }
+@derive(std.Json) priv struct At { @std.Json(rename: "textDocument") document: Document, position: Position = Position { line: 0, character: 0 } }
+@derive(std.Json) priv struct Query { query: str = "" }
+
+@derive(std.Json, Eq, Show) pub struct Diagnostic { range: Range, severity: u32, @std.Json(omit_empty: true) code: str, source: str = "pgood", message: str, @std.Json(omit_empty: true) tags: Vec<u32> = [] }
+@derive(std.Json) priv struct Published { uri: str, diagnostics: Vec<Diagnostic> }
+@derive(std.Json) priv struct Said { @std.Json(rename: "type") kind: u32, message: str }
+@derive(std.Json) priv struct Markdown { kind: str = "markdown", value: str }
+@derive(std.Json) priv struct Hover { contents: Markdown }
+@derive(std.Json, Eq, Show) pub struct Completion {
+    label: str, kind: u32
+    @std.Json(omit_empty: true) detail: str
+    @std.Json(rename: "sortText") sort: str
+    @std.Json(omit_empty: true) documentation: str = ""
+}
+@derive(std.Json) priv struct Completions { @std.Json(rename: "isIncomplete") incomplete: bool, items: Vec<Completion> }
+@derive(std.Json) priv struct Symbol { name: str, kind: u32, location: Location, @std.Json(rename: "containerName", omit_empty: true) container: str }
+@derive(std.Json) priv struct Outline { name: str, detail: str, kind: u32, range: Range, @std.Json(rename: "selectionRange") selection: Range }
+@derive(std.Json) priv struct Parameter { label: str }
+@derive(std.Json) priv struct Signature { label: str, @std.Json(omit_empty: true) documentation: str, parameters: Vec<Parameter> }
+@derive(std.Json) priv struct Signatures { signatures: Vec<Signature>, @std.Json(rename: "activeSignature") active: u64, @std.Json(rename: "activeParameter") parameter: u64 }
+
+/// The whole text comes with every change, and positions count UTF-16 units, which every editor can do.
+priv const ABILITIES: str = "{\"positionEncoding\":\"utf-16\",\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":true},\"hoverProvider\":true,\"definitionProvider\":true,\"documentSymbolProvider\":true,\"workspaceSymbolProvider\":true,\"completionProvider\":{\"triggerCharacters\":[\".\",\"@\"]},\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}}"
+
+priv fn answer(id: str, result: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":$result}" }
+priv fn refusal(id: str, code: i64, why: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":$code,\"message\":${std.json.encode(why)}}}" }
+priv fn notice(method: str, params: str) -> str { "{\"jsonrpc\":\"2.0\",\"method\":\"$method\",\"params\":$params}" }
+/// As it goes over the wire.
+priv fn framed(body: str) -> str { "Content-Length: ${body.len()}\r\n\r\n$body" }
+
+/// Takes the first whole message off `from`. A header without a length is skipped.
+priv fn next_body(mut from: std.bytes.Bytes) -> Option<str> {
+    let bytes = from.view_of()
+    let end = std.bytes.find(bytes, 0, bytes.len(), std.bytes.of_str("\r\n\r\n"))
+    if end == bytes.len() { return .None }
+    let head = std.text.from_utf8_lossy(bytes[0..end])
+    let length: u64 = 0
+    for l in head.split("\r\n") {
+        let at = l.find(":") ?? continue
+        if std.text.eq_ignore_ascii_case(l[0..at].trim(), "content-length") { length = std.num.parse_u64(l[at + 1..l.len()].trim()) ?? 0 }
+    }
+    if bytes.len() < end + 4 + length { return .None }
+    let body = std.text.from_utf8_lossy(bytes[end + 4..end + 4 + length])
+    let rest = bytes[end + 4 + length..bytes.len()].to_vec()
+    from.clear()
+    from.push_bytes(rest)
+    .Some(body)
+}
+
+/// The path of a `file:` address, and back.
+priv fn path_of(uri: str) -> str {
+    let bytes = std.bytes.of_str(uri.strip_prefix("file://") ?? uri)
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < bytes.len() {
+        if bytes[i] == '%' && i + 2 < bytes.len() { let v = std.num.parse_u64_radix(std.text.from_utf8_lossy(bytes[i + 1..i + 3]), 16) ?? 256; if v < 256 { out.push(v.to_u8()); i += 3; continue } }
+        out.push(bytes[i])
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+priv fn uri_of(path: str) -> str {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(path) {
+        if source.word_byte(b) && b < 128 || b == '/' || b == '-' || b == '.' || b == '~' { out.push(b) } else { out.push('%'); out.push_hex(b.to_u64(), 2, .Upper) }
+    }
+    "file://${std.text.from_utf8_lossy(out)}"
+}
+
+/// The byte at a position, and the position of a byte.
+pub fn offset_of(text: str, p: Position) -> u64 {
+    let at: u64 = 0
+    for _ in 0..p.line { at = (std.text.find_from(text, "\n", at) ?? return text.len()) + 1 }
+    let units: u64 = 0
+    while at < text.len() && units < p.character && text.byte(at) != '\n' {
+        let n = std.text.scalar_len(text.byte(at))
+        units += if n == 4 { 2 } else { 1 }
+        at += n
+    }
+    at
+}
+pub fn position_of(text: str, at: u64) -> Position {
+    let p = Position { line: 0, character: 0 }
+    let i: u64 = 0
+    while i < at && i < text.len() {
+        let c = text.byte(i)
+        let n = std.text.scalar_len(c)
+        if c == '\n' { p = Position { line: p.line + 1, character: 0 } } else { p.character += if n == 4 { 2 } else { 1 } }
+        i += n
+    }
+    p
+}
+
+test "messages come in pieces, or several at once" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("Content-Length: 4\r\n\r\n{\"a")
+    assert next_body(mut b) == .None
+    b.push_str("\"Content-Length: 2\r\n\r\n{}")
+    assert next_body(mut b) == .Some("{\"a\"")
+    assert next_body(mut b) == .Some("{}")
+    assert next_body(mut b) == .None
+}
+test "positions count UTF-16 units" {
+    let t = "ab\né😀x\n"
+    for p in [Position { line: 0, character: 1 }, Position { line: 1, character: 0 }, Position { line: 1, character: 3 }, Position { line: 1, character: 4 }] { assert position_of(t, offset_of(t, p)) == p }
+    assert offset_of(t, Position { line: 1, character: 3 }) == 9
+    assert offset_of(t, Position { line: 9, character: 0 }) == t.len()
+}
+test "addresses of files" {
+    assert uri_of("/a b/é.blood") == "file:///a%20b/%C3%A9.blood"
+    assert path_of(uri_of("/a b/é.blood")) == "/a b/é.blood"
+}

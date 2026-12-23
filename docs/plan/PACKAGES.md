@@ -34,6 +34,7 @@ tool/                    the `pgood` command; package.lock pins the Blood packag
   schema/                annotations -> SQL, upgrade scripts, glue code
   link/                  compile and link the extension library
   testing/               in-server tests, SQL regression, benchmarks, fault injection
+  index/                 what can be named, and what is known about each name
   lsp/                   editor support
 
 templates/               what `pgood new` copies; each is a project that is tested like any other
@@ -57,7 +58,9 @@ docs/
 | `rules/` | `core.txt`: the macros and functions that the runtime itself needs. `contracts.jsonl`: the contracts of five majors. `reviewed.jsonl`: answers to what they leave open, still empty |
 | `examples/` | One extension for each subject, each with tests: [the list](../../examples/README.md) |
 | `docs/functions.md`, `docs/callbacks.md` | For authors: functions and which type to write; hooks and callbacks |
-| `lsp`, `vendor` | Not started |
+| `tool/index` | Reads the names of the bindings, line by line because they are generated, and joins them with the contracts: `pgood show`. In 0.1 s, once the bindings are there |
+| `tool/lsp` | `pgood lsp` answers and shows mistakes; its documents and its test in a real session are to come |
+| `vendor` | Not started |
 
 New code goes into its package here from the first commit. If none fits, change this page first.
 

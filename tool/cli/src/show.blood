@@ -1,0 +1,53 @@
+/// `pgood show`: how to use one of the names that an extension can.
+namespace pgood
+
+/// How many names it lists when it is not sure.
+priv const LISTED: u64 = 40
+
+priv fn show_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
+    let majors = [w.clone() for w in words if major_in(w) is .Some(_)]
+    let asked = [w.clone() for w in words if major_in(w) is .None]
+    if asked.is_empty() { fail base.Stop { code: 2, why: "show what? For example: pgood show table_open" } }
+    let paths = base.paths()?
+    let i = install_to_show(majors, o.directory)?
+    let contracts = base.read("${base.above(paths.rules)}/contracts.jsonl")?
+    let dir = "${project.bindings(paths, i)?.dir}/src"
+    let x = index.names_in(dir, paths, (asked.any { a => a.starts_with("std.") }))?
+    let missing = false
+    for a in asked {
+        let these = x.named(a)
+        let near = if these.is_empty() { x.like(a) } else { [] }
+        if near.len() == 1 { these = near.clone() }
+        if !these.is_empty() {
+            let s = x.shown(these[0], contracts, i.major)
+            say(if o.json { "${std.json.encode(s)}\n" } else { s.text() })
+            let others = [n.full.clone() for n in these[1..these.len()] if !s.also.contains("${n.full}(")]
+            if !o.json && !others.is_empty() { say("\nOthers with this name: ${std.text.join(others[0..std.num.min(others.len(), 6)].to_vec(), ", ")}\n") }
+            continue
+        }
+        if near.is_empty() { missing = true; let _ = gave_up(1, "Postgres ${i.major} has no `$a`, and neither has pgood. A part of a name is enough: pgood show tuple"); continue }
+        for n in near[0..std.num.min(near.len(), LISTED)] {
+            if o.json { say("${std.json.encode(index.Candidate { name: n.full.clone(), kind: n.kind.word(), signature: n.sig.clone() })}\n") }
+            else { say("${wide(n.full, 44)}  ${short_sig(n.sig)}\n") }
+        }
+        if near.len() > LISTED && !o.json { note("${near.len() - LISTED} more. A longer part of the name shows fewer") }
+    }
+    if missing { 1 } else { 0 }
+}
+/// From the brackets on, and not longer than a line.
+priv fn short_sig(sig: str) -> str {
+    let s = sig[(sig.find("(") ?? return "")..sig.len()].clone()
+    if s.len() <= 90 { s } else { "${s[0..std.text.floor_char_boundary(s, 87)]}..." }
+}
+priv fn major_in(w: str) -> Option<u32> { let n = std.num.parse_u64(w.strip_prefix("pg") ?? w) ?? return .None
+    .Some(n.to_u32()) }
+/// The major that is named, or else that of the project here, or else the newest that is set up.
+priv fn install_to_show(majors: Vec<str>, directory: Option<str>) -> postgres.Install needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
+    if !majors.is_empty() { return installs_for([major_in(majors[0]) ?? 0])?[0].clone() }
+    if std.sys.Fs.exists("${directory ?? "."}/pgood.toml")? { return installs_for([project.find_project(directory ?? ".")?.settings.usual])?[0].clone() }
+    let have = postgres.installs(known_configs([])?)?
+    if have.is_empty() { fail base.Stop { code: 3, why: "no install of Postgres. Build one: pgood init 18" } }
+    let best = have[0].clone()
+    for i in have { if i.major > best.major && i.major < 19 { best = i.clone() } }
+    best
+}

@@ -46,6 +46,17 @@ src/geo.blood:4:31: cuont is not bound [unbound_name]
     |                               ^
 ```
 
+### What can I call, and how?
+
+```sh
+pgood show table_open               # its signature, its rules in words, what nobody checks, and a call
+pgood show syscache                 # a part of a name lists what there is
+pgood show pgood.TimestampTz        # a type, with its fields and operations
+pgood show 15 timestamp2tm --json   # for another major; for programs
+```
+
+It knows all of `pgapi` (Postgres's functions, with their rules in the types), `pgsys` (the same with C's pointers, and everything else in the headers) and `pgood`. With `std.` in front, as in `pgood show std.text.find`, also Blood's own library.
+
 `pgood.toml` says what the extension is. Only `[postgres]` is required:
 
 ```toml

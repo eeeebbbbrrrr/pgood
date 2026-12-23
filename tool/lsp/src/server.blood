@@ -1,0 +1,223 @@
+/// `pgood lsp`. One task reads what the editor says, one checks, and one answers, so that a check never holds up an answer.
+///
+/// `blood lsp` was tried first: it knows no `@pg` annotation and completes nothing, and after each change it reads all of
+/// the bindings again, which takes seconds and gigabytes. So mistakes come from `pgood check`, in a copy of the project with
+/// the text that is not saved yet, and names from the bindings themselves.
+namespace lsp
+
+/// A project whose text has changed.
+pub struct Job { root: str, files: Vec<(str, str)> }
+/// What `pgood check --json` prints on a line: a mistake, or why it could not check.
+@derive(std.Json) priv struct Finding { file: str, line: u64, column: u64, code: str, message: str, more: Vec<str> }
+@derive(std.Json) priv struct Trouble { event: str, message: str }
+pub enum News {
+    Said { message: Message }
+    Ended
+    /// `checked`: whether there is a result at all; `why` says why not.
+    Checked { root: str, files: Vec<(str, str)>, findings: Vec<Finding>, why: str }
+    Learned { root: str, names: index.Names }
+}
+
+pub fn serve(major: Option<u32>) -> u8 needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, std.sys.IoError } {
+    let paths = base.paths()?
+    let own = std.sys.Process.self_path()?
+    let news = std.sync.Channel.unbounded<News>()
+    let jobs = std.sync.Channel.unbounded<Job>()
+    scope {
+        let reading = fork { read_all(news) }
+        let checking = fork { check_all(jobs, news, own, paths, major) }
+        talk(news, jobs, major)
+        std.sync.Channel.close(jobs)
+        std.tasks.Task.join_ok(move reading)
+        std.tasks.Task.join_ok(move checking)
+    }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move news)
+    0
+}
+
+priv fn read_all(news: std.sync.Channel<News>) needs { std.sys.Stdio } {
+    let buffer = std.bytes.Bytes.new()
+    loop {
+        while next_body(mut buffer) is .Some(body) {
+            let message: Message = std.json.decode(body) catch { _ => continue }
+            let last = message.method == "exit"
+            let _ = news.send(News.Said { message })
+            if last { return }
+        }
+        let n = std.sys.Stdio.read_in(mut buffer) catch { _ => 0 }
+        if n == 0 { let _ = news.send(News.Ended); return }
+    }
+}
+priv fn send(body: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(framed(body)) catch { _ => {} } }
+
+/// What the editor shows of a project's mistakes, so that it can be taken back.
+priv fn talk(news: std.sync.Channel<News>, jobs: std.sync.Channel<Job>, major: Option<u32>) needs { std.sys.Fs, std.sys.Stdio } {
+    let d = Desk {}
+    let shown: Map<str, Set<str>> = Map.new()
+    let told = ""
+    loop {
+        let next = news.recv() catch { _ => return }
+        match move next {
+            .Ended => return
+            .Learned { root, names } => { d.names.insert(root, move names) }
+            .Checked { root, files, findings, why } => {
+                // Something that is not a mistake in the code, such as a Postgres that is missing, is said once.
+                if !why.is_empty() && why != told { send(notice("window/showMessage", std.json.encode(Said { kind: 2, message: "pgood: $why" }))) }
+                told = why
+                let before = shown.get_cloned(root) ?? Set.new()
+                let now: Set<str> = Set.new()
+                for (uri, all) in by_file(root, files, findings, d, major) {
+                    now.insert(uri.clone())
+                    send(notice("textDocument/publishDiagnostics", std.json.encode(Published { uri: uri.clone(), diagnostics: all.clone() })))
+                }
+                for uri in before.items() { if !now.contains(uri) { send(notice("textDocument/publishDiagnostics", std.json.encode(Published { uri: uri.clone(), diagnostics: [] }))) } }
+                shown.insert(root, now)
+            }
+            .Said { message: m } => {
+                if m.method == "exit" { return }
+                if m.id.is_empty() { heard(m, mut d, jobs); continue }
+                if m.method.is_empty() { continue }
+                send(match m.method {
+                    "initialize" => answer(m.id, "{\"capabilities\":$ABILITIES,\"serverInfo\":{\"name\":\"pgood\",\"version\":\"${base.VERSION}\"}}")
+                    "shutdown" => answer(m.id, "null")
+                    _ => match d.answer(m.method, m.params) { .Some(r) => answer(m.id, r), .None => refusal(m.id, -32601, "pgood lsp does not know ${m.method}") }
+                })
+            }
+        }
+    }
+}
+
+/// A notification: a text was opened, changed, saved or closed.
+priv fn heard(m: Message, mut d: Desk, jobs: std.sync.Channel<Job>) needs { std.sys.Fs } {
+    let uri = ""
+    let text: Option<str> = .None
+    try { match m.method {
+        "textDocument/didOpen" => { let o: Opened = std.json.decode(m.params)?; uri = o.document.uri.clone(); text = .Some(o.document.text.clone()) }
+        "textDocument/didChange" => { let c: Changed = std.json.decode(m.params)?; uri = c.document.uri.clone(); if !c.changes.is_empty() { text = .Some(c.changes[c.changes.len() - 1].text.clone()) } }
+        "textDocument/didClose" | "textDocument/didSave" => { let a: At = std.json.decode(m.params)?; uri = a.document.uri.clone() }
+        _ => return
+    } } catch { _ => return }
+    if m.method == "textDocument/didClose" {
+        let .Some(o) = d.open.remove(uri) else { return }
+        d.gather(o.root, jobs)
+        return
+    }
+    if d.open.get_cloned(uri) is .Some(o) {
+        if text is .Some(t) { if t == o.text { return }; d.open.insert(uri.clone(), Open { root: o.root.clone(), rel: o.rel.clone(), text: t }) }
+        d.gather(o.root, jobs)
+        return
+    }
+    let t = text ?? return
+    let path = path_of(uri)
+    let folder = std.sys.Fs.resolve(base.above(path)) catch { _ => return }
+    let root = folder.clone()
+    while !(std.sys.Fs.exists("$root/pgood.toml") ?? false) { let up = base.above(root); if up == root { return }; root = up }
+    let full = "$folder/${path[(path.rfind("/") ?? 0) + 1..path.len()]}"
+    // The bindings and other generated files can be read, and are not the author's.
+    if full.starts_with("$root/.pgood/") { return }
+    d.open.insert(uri, Open { root: root.clone(), rel: full[root.len() + 1..full.len()].clone(), text: t })
+    d.gather(root, jobs)
+}
+/// Reads the files of a project, takes those that are open from the editor, and has them checked.
+priv fn Desk.gather(mut d: Desk, root: str, jobs: std.sync.Channel<Job>) needs { std.sys.Fs } {
+    let files: Vec<(str, str)> = []
+    for rel in base.files_in(root) catch { _ => return } {
+        if !([".blood", ".toml", ".sql", ".lock"].any { e => rel.ends_with(e) }) { continue }
+        files.push((rel.clone(), std.sys.Fs.read_text("$root/$rel") catch { _ => continue }))
+    }
+    for o in d.open.values() { if o.root == root {
+        let there = false
+        for i in 0..files.len() { if files[i].0 == o.rel { files[i].1 = o.text.clone(); there = true } }
+        if !there { files.push((o.rel.clone(), o.text.clone())) }
+    } }
+    d.files.insert(root.clone(), files.clone())
+    let _ = jobs.send(Job { root: root.clone(), files })
+}
+
+/// The diagnostics of each file: the mistakes, and what is not in the extension for this major. Files that are open and
+/// have none are there too, with an empty list.
+priv fn by_file(root: str, files: Vec<(str, str)>, findings: Vec<Finding>, d: Desk, major: Option<u32>) -> Vec<(str, Vec<Diagnostic>)> {
+    let out: Vec<(str, Vec<Diagnostic>)> = []
+    let settings = ""
+    for (rel, text) in files { if rel == "pgood.toml" { settings = text.clone() } }
+    let m = match major { .Some(v) => v, .None => (project.settings_of(settings) catch { _ => project.Settings { versions: [], usual: 0 } }).usual }
+    for (rel, text) in files {
+        let all: Vec<Diagnostic> = []
+        for f in findings { if f.file == rel { all.push(diagnostic(f, text)) } }
+        if rel.ends_with(".blood") && m > 0 { try { for (lo, hi) in source.read(rel, text)?.left_out(m.to_u64()) {
+            all.push(Diagnostic { range: Range { start: position_of(text, lo), end: position_of(text, hi) }, severity: 4, code: "", message: "not in Postgres $m", tags: [1] })
+        } } catch { _ => {} } }
+        // The address as the editor wrote it: it can go through a link.
+        let uri = uri_of("$root/$rel")
+        for (u, o) in d.open.entries() { if o.root == root && o.rel == rel { uri = u.clone() } }
+        if !all.is_empty() || d.open.contains(uri) { out.push((uri, all)) }
+    }
+    // A mistake that has no place in a file of the project.
+    for f in findings { if !(files.any { x => x.0 == f.file }) { for i in 0..out.len() { if out[i].0.ends_with(".blood") { out[i].1.push(Diagnostic { range: Range { start: Position { line: 0, character: 0 }, end: Position { line: 0, character: 1 } }, severity: 1, code: "", message: f.message.clone() }); break } } } }
+    out
+}
+/// From the mistake to the end of the word there. Blood counts characters.
+priv fn diagnostic(f: Finding, text: str) -> Diagnostic {
+    let from: u64 = 0
+    for _ in 1..std.num.max(f.line, 1) { from = (std.text.find_from(text, "\n", from) ?? break) + 1 }
+    for _ in 1..std.num.max(f.column, 1) { if from < text.len() && text.byte(from) != '\n' { from += std.text.scalar_len(text.byte(from)) } }
+    let end = from
+    while end < text.len() && source.word_byte(text.byte(end)) { end += 1 }
+    if end == from && from < text.len() && text.byte(from) != '\n' { end += std.text.scalar_len(text.byte(from)) }
+    Diagnostic { range: Range { start: position_of(text, from), end: position_of(text, end) }, severity: 1, code: f.code.clone(), message: "${f.message}${std.text.join(["\n$m" for m in f.more], "")}" }
+}
+
+/// Checks the newest text of each project that has changed. The first check of a project also makes its bindings, and then
+/// their names are read.
+priv fn check_all(jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, own: str, paths: base.Paths, major: Option<u32>) needs { std.sys.Fs, std.sys.Process } {
+    let known: Set<str> = Set.new()
+    loop {
+        let waiting: Vec<Job> = [jobs.recv() catch { _ => return }]
+        // While typing goes on there is nothing to say yet.
+        while move jobs.recv_timeout(150_000_000) is .Ok(j) { waiting.push(j) }
+        for n in 0..waiting.len() {
+            let j = waiting[n].clone()
+            if (waiting[n + 1..waiting.len()].any { later => later.root == j.root }) { continue }
+            let none: Vec<Finding> = []
+            let (findings, why) = try { check(j, own, major)? } catch { base.Stop { why, .. } => (none, why), std.sys.IoError { kind, path } => (none, "$path: ${std.text.show(kind)}") }
+            let _ = news.send(News.Checked { root: j.root.clone(), files: j.files.clone(), findings, why })
+            if known.contains(j.root) { continue }
+            let names = names_for(j.root, paths, major) catch { _ => continue }
+            if names.all.is_empty() { continue }
+            known.insert(j.root.clone())
+            let _ = news.send(News.Learned { root: j.root.clone(), names: move names })
+        }
+    }
+}
+priv fn copy_of(root: str) -> str { "$root/.pgood/editor" }
+priv fn check(j: Job, own: str, major: Option<u32>) -> (Vec<Finding>, str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    let copy = copy_of(j.root)
+    std.sys.Fs.make_dir_all(copy)?
+    base.put("${j.root}/.pgood/.gitignore", "*\n")?
+    let names: Set<str> = Set.new()
+    for (rel, text) in j.files { names.insert(rel.clone()); std.sys.Fs.make_dir_all(base.above("$copy/$rel"))?; base.put("$copy/$rel", text)? }
+    for f in base.files_in(copy)? { if !names.contains(f) && f != "package.lock" { std.sys.Fs.remove("$copy/$f")? } }
+    let args: Vec<str> = [own.clone(), "check", "--json", "-C", copy]
+    if major is .Some(m) { args.push("$m") }
+    let c = std.sys.argv_command(args)
+    c.stdout = .Capture
+    c.stderr = .Capture
+    let r = std.sys.Process.run_status(c) catch { e => fail base.Stop { code: 3, why: "cannot run $own: ${std.text.show(e)}" } }
+    let out: Vec<Finding> = []
+    let why = ""
+    for l in r.stdout.split("\n") {
+        let f: Finding = std.json.decode(l) catch { _ => {
+            let t: Trouble = std.json.decode(l) catch { _ => continue }
+            if t.event == "error" { why = t.message.clone() }
+            continue
+        } }
+        out.push(f)
+    }
+    (out, why)
+}
+/// The names of the bindings in the copy's workspace, and those of `std`.
+priv fn names_for(root: str, paths: base.Paths, major: Option<u32>) -> index.Names needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    let m = match major { .Some(v) => v, .None => project.settings_of(base.read("$root/pgood.toml")?)?.usual }
+    index.names_in("${copy_of(root)}/.pgood/pg$m/ws/pgsys/src", paths, true)?
+}

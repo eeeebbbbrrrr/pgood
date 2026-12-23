@@ -1,0 +1,44 @@
+namespace lsp
+
+priv const TEXT: str = """
+    namespace geo
+    // A test of what is no declaration, and a fn of a comment.
+    /// Where, é😀.
+    @pg.type pub struct Point { pub x: f64, pub y: Vec<(f64, f64)> }
+    @pg.fn(immutable, cost: 3)
+    pub fn far(p: Point, q: Option<Point>) -> bool {
+        let r = p
+        r.x > near(q, p.y) && p.x >= 1.0
+    }
+    test "a > b" { assert far(p, .None) }
+    """
+priv fn desk(text: str) -> Desk {
+    let d = Desk {}
+    d.open.insert("file:///p/src/a.blood", Open { root: "/p", rel: "src/a.blood", text: text.clone() })
+    d.files.insert("/p", [("src/a.blood", text.clone())])
+    d
+}
+priv fn asked(d: Desk, what: str, line: u64, character: u64) -> str { d.answer("textDocument/$what", "{\"textDocument\":{\"uri\":\"file:///p/src/a.blood\"},\"position\":{\"line\":$line,\"character\":$character}}") ?? "no such request" }
+
+test "no torn text stops the server" {
+    let at: u64 = 0
+    while at < TEXT.len() {
+        at += std.text.scalar_len(TEXT.byte(at))
+        let d = desk(TEXT[0..at].clone())
+        let p = position_of(TEXT, at)
+        for what in ["hover", "definition", "documentSymbol", "completion", "signatureHelp"] { assert asked(d, what, p.line, p.character) != "no such request" }
+        assert asked(d, "hover", p.line + 9, 99).len() > 0
+    }
+}
+test "answers about the author's own names" {
+    let d = desk(TEXT)
+    let line = position_of(TEXT, TEXT.find("r.x")?).line
+    assert asked(d, "hover", line, 6).contains("geo.Point.x")
+    assert asked(d, "definition", line, 6) == "{\"uri\":\"file:///p/src/a.blood\",\"range\":{\"start\":{\"line\":3,\"character\":0},\"end\":{\"line\":3,\"character\":0}}}"
+    assert asked(d, "completion", line, 6).contains("\"label\":\"y\"")
+    assert asked(d, "documentSymbol", 0, 0).contains("\"name\":\"a > b\"")
+    assert !asked(d, "documentSymbol", 0, 0).contains("comment")
+    assert asked(d, "completion", 4, 7).contains("\"label\":\"immutable\"")
+    assert d.answer("textDocument/rename", "{}") == .None
+    assert (d.answer("workspace/symbol", "{\"query\":\"FAR\"}") ?? "").contains("geo.far")
+}
