@@ -26,12 +26,12 @@ About PGOOD:
 
 - **A whole extension.** A type, operators, casts, sets, an aggregate, and classes for btree and hash, in a few files.
 - **SQL of your own.** `@pg.sql` adds statements to the script, in the right place.
-- **Results that are not copied twice.** `->` returns a view of the value inside the map, and PGOOD copies it once, to Postgres.
+- **Reading a part of a value.** Postgres stores a large map outside its row. `->`, `?` and `defined` take it as `pgood.Bytea` and fetch the lengths, the keys and one value, not the rest (`lookup.blood`).
 
 About [Blood](https://blood-lang.org):
 
-- **Most of it needs no server.** `store.blood` and `syntax.blood` know nothing of Postgres, and are tested without it.
-- **Lifetimes.** `view str from { m }` says that the value lives in `m`. The compiler refuses to use it any longer than that.
+- **Most of it needs no server.** The search and the merging in `store.blood` and the parser in `syntax.blood` are plain functions, and are tested without one.
+- **Lifetimes.** `Store.value` returns a `view str` with `from { s }`: the value lives in the map `s`, and is not copied. The compiler refuses to use it any longer than that.
 - **Property tests.** Blood's `verify` package makes maps at random and looks for one that breaks a rule.
 
 ## Before you start
@@ -63,10 +63,40 @@ pgood stop                                       # stop the server
 pgood test
 ```
 
-This runs the tests in `src/pure_tests.blood`, `src/in_server.blood` and beside the code: those marked `test` without a server, and those marked `@pg.test` in a server that is made for the run and removed after it. The development server is not touched. The comparison with `hstore` runs only where Postgres has it.
+This runs the tests in `src/pure_tests.blood` and `src/in_server.blood`: those marked `test` without a server, and those marked `@pg.test` in a server that is made for the run and removed after it. The development server is not touched. The comparisons with `hstore` run only where Postgres has it.
 
 ```sh
 pgood test parallel   # only tests with "parallel" in their name
 pgood test all        # on Postgres 15 to 19, after `pgood init all`
 pgood test --release  # with the build that `pgood install` makes
+```
+
+## Benchmarks
+
+Against `hstore`, with the same maps in both. Medians of nine runs on PostgreSQL 18.7 and an Apple M4 Pro that had other work to do, one process, release build.
+
+| | `hstore` | `bloodstore` |
+|---|---|---|
+| `->` in 200 maps of 970 kB, stored uncompressed | 226 ms | 29 ms |
+| `?` in the same maps | 209 ms | 20 ms |
+| `->` in 1,000,000 maps of five pairs | 117 ms | 148 ms |
+| `@>` in the same maps | 107 ms | 136 ms |
+| `\|\|` with one pair | 199 ms | 358 ms |
+| as text | 359 ms | 502 ms |
+
+So it is faster where a map is large and one key is wanted, and slower where maps are small. Postgres decompresses a value from its start, so the gain is smaller for a compressed one. To store a column uncompressed, use `alter table t alter m set storage external`.
+
+To see the first row yourself, run `pgood run --release`, and then:
+
+```sql
+create extension hstore;
+create table h (m hstore);
+create table b (m bloodstore);
+alter table h alter m set storage external;
+alter table b alter m set storage external;
+insert into h select hstore(array_agg('key' || n), array_agg(repeat(md5((n * i)::text), 30))) from generate_series(1, 200) i, generate_series(1, 1000) n group by i;
+insert into b select m::text::bloodstore from h;
+\timing on
+select count(m -> 'key500') from h;
+select count(m -> 'key500') from b;
 ```

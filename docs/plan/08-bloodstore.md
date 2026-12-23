@@ -135,7 +135,7 @@ Subscripting is the awkward one. `SubscriptRoutines` has two function pointers, 
 | ID | Question | Expected | If not |
 |---|---|---|---|
 | STORE-P1 | Can 03's flat types describe a head, two arrays and bytes, read in place? | **RAN: yes**, once `FlatRef` gained `rest` ([`flat`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/types/flat)) | a hand-written view over `[u8]`, with no `Raw` |
-| STORE-P2 | Does the sliced lookup keep its advantage once parsing is included, for `EXTERNAL`, `pglz` and `lz4`? | **RAN on 18.7** for the first two, 200 maps of 970 kB: `EXTERNAL` 26 ms against hstore's 208, `?` 20 against 213, `pglz` 132 against 206. For 1,000,000 small maps, 153 against 111. `lz4` was not measured. | detoast fully under `lz4` |
+| STORE-P2 | Does the sliced lookup keep its advantage once parsing is included, for `EXTERNAL`, `pglz` and `lz4`? | **RAN on 18.7**, 200 maps of 970 kB, medians of nine: `EXTERNAL` 29 ms against hstore's 226, and `?` 20 against 209. With `pglz` 137 ms; hstore's 209 are for the same maps uncompressed, because Postgres gave up compressing those (193 MB against 12). For 1,000,000 small maps, 148 against 117. `lz4` was not measured. | detoast fully under `lz4` |
 | STORE-P3 | How large is the pair index, and where should the hash limit be? | up to twice hstore's | make `bloodstore_pair_ops` the recommendation for `@>` |
 | STORE-P4 | Can the rules express `SubscriptRoutines`? | yes, with one addition | raw, as in section 6 |
 
@@ -149,6 +149,6 @@ Subscripting is the awkward one. `SubscriptRoutines` has two function pointers, 
 | STORE-W4 | GIN and GiST classes, on generated bindings | STORE-W2, API-21 | waits for `internal` arguments and operator classes: index and sequential scans agree; no recheck for short pairs |
 | STORE-W5 | Sliced lookups | STORE-W2, TYPES-W4 | done; `lz4` is not measured: STORE-P2's gain holds |
 | STORE-W6 | Subscripting | STORE-W2, RULES-W7 | waits for `subscript` of `@pg.type`: hstore's subscript tests pass |
-| STORE-W7 | Benchmarks and README | STORE-W3 to STORE-W6 | results for every case in section 7 |
+| STORE-W7 | Benchmarks and README | STORE-W3 to STORE-W6 | begun; index build time and size are missing: results for every case in section 7 |
 
 pgrx's own examples stay the smaller cases, listed in [05, section 14](05-postgres-api.md#14-parity-with-pgrx).
