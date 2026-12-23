@@ -63,3 +63,11 @@ test "the index names no directory" {
     assert bindgen.without_place("union (unnamed union at /a (b)/c.h:1:2)[3]") == "union (unnamed union type)[3]"
     assert bindgen.without_place("void (*)(int)") == "void (*)(int)"
 }
+
+test "a type of the compiler's own has nothing behind it" {
+    let t: Map<str, str> = Map.new()
+    t.insert("__SVInt8_t", "__SVInt8_t")
+    t.insert("vector", "__SVInt8_t")
+    assert parse_type("vector *", t, "") is .Ptr(_)
+    assert parse_type("vector", t, "") is .Unsupported(_)
+}

@@ -100,6 +100,7 @@ priv fn specifier(mut x: Lex, typedefs: Map<str, str>, anon: str) -> CType {
         else if w.contains("va_list") { return .Unsupported(w) }
         else {
             let .Some(text) = typedefs.lookup(w) else { return .Unsupported(w) }
+            if text == w { return .Unsupported(w) }      // a type of the compiler's own: on ARM Linux, `typedef __SVInt8_t __SVInt8_t`
             return parse_type(text, typedefs, w)      // `typedef struct {..} X`: X names the record
         }
     }
