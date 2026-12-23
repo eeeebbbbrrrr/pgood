@@ -43,7 +43,7 @@ SQL has no numbers without a sign. A type that is not here is a mistake, which `
 
 **Another SQL type that is stored alike** can be named: `@pg.arg(type: "varchar") s: view str`, `@pg.fn(returns: "json")` with a `str`, `@pg.arg(type: "regclass") t: pgsys.Oid`. If it is stored differently, that is a mistake too.
 
-**Any other type**, such as `numeric`, `record` or `anyelement`, is a `pgsys.Datum`, and you say which: `@pg.arg(type: "anyelement") x: pgsys.Datum`. It is a bare word: you decide how to read it, with `pgsys`.
+**Any other type**, such as `numeric`, `record` or `anyelement`, is a `pgsys.Datum`, and you say which: `@pg.arg(type: "anyelement") x: pgsys.Datum`. It is a bare word: you decide how to read it, with `pgsys`. A row, whatever its type, is opened by `pgood.Tuple.open(cx, x)?`, which has its columns by name ([`tuple.blood`](../runtime/pgood/tuple.blood)).
 
 ## Arrays
 

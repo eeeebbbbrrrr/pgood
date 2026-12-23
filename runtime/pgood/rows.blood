@@ -31,16 +31,13 @@ pub struct Row { words: [u64], nulls: [bool] }
 /// Opens a composite. Fields are found by name, so that `ALTER TYPE ... ADD ATTRIBUTE` does not shift them.
 pub fn row_in(cx: Context, d: u64, names: [view str]) -> Row from { cx } needs { pgsys.Raw } fails { Error } {
     let p = pgsys.pg_detoast_datum(varlena(d))?.raw()
-    let head = std.ffi.MutPtr.from_raw<pgsys.HeapTupleHeaderData>(p)
-    let t = head.read().t_choice.t_datum
+    let t = std.ffi.MutPtr.from_raw<pgsys.HeapTupleHeaderData>(p).read().t_choice.t_datum
     let desc = pgsys.lookup_rowtype_tupdesc(t.datum_typeid, t.datum_typmod)?
     let n = desc.read().natts.to_u64()
     let m = names.len()
     let space = pgsys.palloc((n + m) * 9)?.raw()
     let (all, all_nulls, words, nulls) = (space, space + (n + m) * 8, space + n * 8, space + (n + m) * 8 + n)
-    let tuple = std.ffi.MutPtr.from_raw<pgsys.HeapTupleData>(pgsys.palloc0(std.mem.size_of<pgsys.HeapTupleData>())?.raw())
-    tuple.write(pgsys.HeapTupleData { t_len: varsize(p), t_data: head, ..tuple.read() })
-    pgsys.heap_deform_tuple(tuple, desc, std.ffi.MutPtr.from_raw(all), std.ffi.MutPtr.from_raw(all_nulls))?
+    deform(p, desc, all, all_nulls)?
     for i in 0..m {
         let k = column(desc, n, names[i])?
         std.ffi.MutPtr.from_raw<u64>(words).write_at(i, std.ffi.MutPtr.from_raw<u64>(all).read_at(k))
@@ -48,6 +45,12 @@ pub fn row_in(cx: Context, d: u64, names: [view str]) -> Row from { cx } needs {
     }
     unpin(desc)?
     Row { words: lend_slice<Context, u64>(cx, words, m), nulls: lend_slice<Context, bool>(cx, nulls, m) }
+}
+/// Takes the row at `p` apart: each value goes to `words`, and whether it is NULL to `nulls`.
+priv fn deform(p: u64, desc: std.ffi.MutPtr<pgsys.TupleDescData>, words: u64, nulls: u64) needs { pgsys.Raw } fails { Error } {
+    let tuple = std.ffi.MutPtr.from_raw<pgsys.HeapTupleData>(pgsys.palloc0(std.mem.size_of<pgsys.HeapTupleData>())?.raw())
+    tuple.write(pgsys.HeapTupleData { t_len: varsize(p), t_data: std.ffi.MutPtr.from_raw(p), ..tuple.read() })
+    pgsys.heap_deform_tuple(tuple, desc, std.ffi.MutPtr.from_raw(words), std.ffi.MutPtr.from_raw(nulls))?
 }
 pub fn Row.at(r: Row, i: u64) -> Option<u64> { if r.nulls[i] { .None } else { .Some(r.words[i]) } }
 /// For a field that is not an Option.

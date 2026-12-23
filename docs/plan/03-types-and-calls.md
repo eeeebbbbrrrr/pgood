@@ -512,7 +512,7 @@ match doc.read()?.get("city")? { .Some(.Text(name)) => .Some(name.to_owned()), _
 - The glue has one function for each direction and type, `Order_in` and `Order_out`, which are read with `pgood expand`. They use `pgood.row_in` and `pgood.record_of` ([`rows.blood`](../../runtime/pgood/rows.blood)): `heap_deform_tuple` once for a row, `heap_form_tuple` once for a result.
 - Text in a field is copied today. The glue that lends it instead is in work.
 
-**A row whose type is not known when compiling**, `record`, is a `pgsys.Datum` with `@pg.arg(type: "record")`, for the functions of Postgres. A `Tuple` with `get("column")?` belongs to the next version, with safe SPI, which needs the same thing.
+**A row whose type is not known when compiling**, `record`, is a `pgsys.Datum` with `@pg.arg(type: "record")`, for the functions of Postgres. `pgood.Tuple` opens it: `columns`, `get`, `set`, `text`, `parse`, and `datum` for the way back ([`tuple.blood`](../../runtime/pgood/tuple.blood)). A value of a column is a `pgsys.Datum`; reading it as a Blood type by name belongs to the next version, with safe SPI.
 
 ### 7.7 Ranges
 
@@ -955,7 +955,7 @@ Open:
 | TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | **done**: every storage form, three encodings, slices |
 | TYPES-W5 | Builders that write in place | TYPES-W4 | **done**: `TextBuilder`, `ByteaBuilder`, `NewArray` (6.2). Speed of `fill` is that of TYPES-P14 and was not measured again |
 | TYPES-W6 | The rest of `Array` (8.2), `AnyArray`, expanded arrays | TYPES-W4 | `Array` **done**. `AnyArray` and expanded arrays are open: P11 closed; the PL/pgSQL loop is linear on 18 and later |
-| TYPES-W7 | `Tuple`, `TupleBuilder`, `@pg.composite` support | TYPES-W4, CODEGEN-W5 | `@pg.composite` **done** (7.6): added and dropped columns are tested. `Tuple` waits for the version with safe SPI |
+| TYPES-W7 | `Tuple`, `TupleBuilder`, `@pg.composite` support | TYPES-W4, CODEGEN-W5 | `@pg.composite` **done** (7.6): added and dropped columns are tested. `Tuple` opens, changes and makes a row of any type; typed access waits for the version with safe SPI |
 | TYPES-W8 | Dates and times | TYPES-W3 | the types and their conversions **done** (7.2), and dates agree with Postgres from year 1 to 9999. What needs a time zone goes through `pgapi` |
 | TYPES-W9 | `Numeric`, `Decimal`: conversions | TYPES-W4 | round trips of generated values |
 | TYPES-W10 | `Json`, `Jsonb` reader and writer | TYPES-W4 | the reader **done**, in place (7.5): equal to what Postgres prints for documents of 1 to 400 keys. Writing goes through text |
