@@ -60,6 +60,22 @@ pub fn raw_code_can_enter_a_context(cx: pgood.Context) needs { pgood.Mem, pgsys.
     let entered = cx.scratch() { c => c.enter() { pgsys.Globals.CurrentMemoryContext().read().raw() } == c.raw().raw() }?
     assert entered && pgsys.Globals.CurrentMemoryContext().read().raw() == was
 }
+@pg.fn pub fn read_in_scratch(cx: pgood.Context, t: pgood.Text) -> bool needs { pgood.Mem } fails { pgood.Error } {
+    let c = cx.child()?
+    let s = {
+        defer c.delete()
+        let was = pgood.Mem.make_current(c.cx())
+        defer pgood.Mem.put_back(was)
+        t.as_str()?
+    }
+    let _ = cx.text("z".repeat(s.len()))?
+    s.starts_with("ab") && s.ends_with("ab")
+}
+@pg.test
+pub fn a_view_does_not_depend_on_the_context_that_was_current() needs { pgsys.Raw } fails { pgood.Error } {
+    let _ = query("create temp table toasted as select repeat('ab', 100000) as x")?
+    assert query("select read_in_scratch(x) from toasted")? == "t"
+}
 @pg.test(sqlstate: "XX000", error: "out of it")
 pub fn an_error_leaves_scratch_and_enter_tidy(cx: pgood.Context) needs { pgood.Mem } fails { pgood.Error } {
     cx.scratch() { c => c.enter() { fail pgood.Error.new(pgood.INTERNAL_ERROR, "out of it") }? }?

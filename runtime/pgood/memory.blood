@@ -112,10 +112,19 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
         defer left(was)
         Name { d: name_out(s)?, at: cx }
     }
-    fn str_of(move v: Contents) -> view str fails { Error } { let (p, n) = opened(v.d)?
-        text_in(v.at, p, n)? }
-    fn bytes_of(move v: Contents) -> [u8] fails { Error } { let (p, n) = opened(v.d)?
-        lend_slice<Context, u8>(v.at, p, n) }
+    // A copy that the reading operations must make lives as long as what they lend from, whatever context is current.
+    fn str_of(move v: Contents) -> view str fails { Error } {
+        let was = entered(v.at)
+        defer left(was)
+        let (p, n) = opened(v.d)?
+        text_in(v.at, p, n)?
+    }
+    fn bytes_of(move v: Contents) -> [u8] fails { Error } {
+        let was = entered(v.at)
+        defer left(was)
+        let (p, n) = opened(v.d)?
+        lend_slice<Context, u8>(v.at, p, n)
+    }
     fn size_of(move v: Contents) -> u64 fails { Error } { pgsys.toast_raw_datum_size(pgsys.Datum { v: v.d })? - 4 }
     fn slice(cx: Context, move v: Contents, from: u64, len: u64) -> Bytea fails { Error } {
         let was = entered(cx)
@@ -132,6 +141,14 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
         defer left(was)
         Contents { d: pgsys.pg_detoast_datum_packed(varlena(v.d))?.raw(), at: cx }
     }
-    fn str_of_name(move v: Name) -> view str fails { Error } { text_in(v.at, v.d, length_at(v.d))? }
-    fn elements(move v: Contents, s: Shape) -> Elements fails { Error } { elements_of(v, s)? }
+    fn str_of_name(move v: Name) -> view str fails { Error } {
+        let was = entered(v.at)
+        defer left(was)
+        text_in(v.at, v.d, length_at(v.d))?
+    }
+    fn elements(move v: Contents, s: Shape) -> Elements fails { Error } {
+        let was = entered(v.at)
+        defer left(was)
+        elements_of(v, s)?
+    }
 }
