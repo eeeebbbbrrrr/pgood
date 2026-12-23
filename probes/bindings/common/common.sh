@@ -11,8 +11,8 @@ assertions() { printf '%s\n' $FLAGS | cat - "$INC/pg_config.h" | grep -qE '^(-D|
 reference_build() { [ "$OS" = darwin ] && [ "$(uname -m)" = arm64 ] && assertions; }
 
 # generator OUT      bindgen, compiled once for all tests
-generator() { GEN=$(digest "$PROBES/bindings/common/gen"); once "generator-$GEN" compile_generator; ln -sf "$MADE/bindgen" "$1"; copy_generator "$WORK"; }
-copy_generator() { mkdir "$1/gen"; cp -R "$PROBES"/bindings/common/gen/* "$1/gen"; }       # not its .blood
+generator() { GEN=$(digest "$PROBES/../tool/bindgen"); once "generator-$GEN" compile_generator; ln -sf "$MADE/bindgen" "$1"; copy_generator "$WORK"; }
+copy_generator() { mkdir "$1/gen"; cp -R "$PROBES"/../tool/bindgen/* "$1/gen"; }       # not its .blood
 compile_generator() { copy_generator "$1"; (cd "$1/gen" && must blood build -o "$1/bindgen"); }
 server_id() { echo "$1 $(ls -lL "$1/postgres") $GEN" | cksum | tr ' ' -; }      # of the server in BIN and of the generator
 
@@ -23,7 +23,7 @@ server_exports() { if [ "$OS" = darwin ]; then nm -gU "$1" | awk '{ print substr
 bindings() { use_server "$1"; once "bindings-$(server_id "$1")-$(cat $([ -f rules ] && echo rules) < /dev/null | cksum | tr ' ' -)" write_bindings "$1"
   mkdir -p "$2"; cp -R "$MADE/." "$2"; FLAGS="$FLAGS -I$2 -ivfsoverlay $2/overlay.yaml -idirafter $2/missing"; }
 write_bindings() { mkdir -p "$2/src"; FLAGS="$FLAGS -I$2"
-  cp "$PROBES"/bindings/common/gen/base/*.blood "$2/src"; cp "$PROBES"/bindings/common/gen/base/pgood.? "$2"
+  cp "$PROBES"/../runtime/pgood/*.blood "$2/src"; cp "$PROBES"/../runtime/pgood/pgood.? "$2"
   cat $([ -f rules ] && echo rules) < /dev/null > "$2/rules"
   settle "$2"
   sort_macros "$2/all.h" "$2/macros"

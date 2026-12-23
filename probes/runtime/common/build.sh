@@ -3,7 +3,7 @@
 . "$PROBES/bindings/common/common.sh"
 C=$PROBES/runtime/common; HERE=$PWD
 [ -x "$WORK/bindgen" ] || generator "$WORK/bindgen"; use_server "$PG_BIN"; FLAGS="$FLAGS -I$PWD/pgsys"
-mkdir -p pgsys/src rt/src; cp "$PROBES"/bindings/common/gen/base/*.blood pgsys/src; cp "$PROBES"/bindings/common/gen/base/pgood.? pgsys
+mkdir -p pgsys/src rt/src; cp "$PROBES"/../runtime/pgood/*.blood pgsys/src; cp "$PROBES"/../runtime/pgood/pgood.? pgsys
 cat "$C/headers" $([ -f headers ] && echo headers) | umbrella > pgsys/all.h; cat "$C/rules" $([ -f rules ] && echo rules) > pgsys/rules
 # `chains` lists the hooks whose chain a probe calls.
 chains() { awk -v part="$1" -f "$PROBES/bindings/common/chains.awk" chains; }

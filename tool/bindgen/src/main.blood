@@ -15,7 +15,7 @@
 /// EXPORTS    file naming the symbols the server exports, one a line
 /// CONSTANTS  file naming the macros that are integer constants, one a line
 ///
-/// It stands in for `tool/headers` and `tool/bindgen` of docs/plan/01-bindings.md.
+/// The design is docs/plan/01-bindings.md. The fixed part of every package it writes is runtime/pgood.
 namespace bindgen
 
 pub fn main() -> u8 {

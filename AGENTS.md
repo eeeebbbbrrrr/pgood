@@ -2,14 +2,16 @@
 
 A framework and toolchain for writing PostgreSQL extensions in the Blood language.
 
-**Status: M0, evidence.** The design in `docs/plan/` is complete, and work follows the milestones in `PLAN.md`, in order. M0 turns the experiments behind the design into a suite that anyone can rerun.
+**Status: the experiments are done.** The design is in `docs/plan/`. Product code is moving out of `probes/`, and `pgood test` comes next.
 
 ## Where things are
 
 - `README.md`: what PGOOD is, for newcomers.
 - `docs/plan/REQUIREMENTS.md`: what the maintainer asked for. Only the maintainer changes it.
 - `docs/plan/PACKAGES.md`: one-page outline of every part of the project. Start here.
-- `docs/plan/PROBES.md`: what has been compiled and run. `probes/` holds the programs.
+- `docs/plan/PROBES.md`: what was learned by compiling and running small programs.
+- `tool/`: the command-line tools, in Blood. `tool/bindgen` generates bindings; `tool/analyze` infers how Postgres functions must be used.
+- `runtime/pgood`: the handwritten part of every extension.
 - `docs/plan/`: the design. `PLAN.md` is the entry point; numbered files are subsystem specs, and `90-review.md` is the review and what was done about each finding.
 
 Each decision lives in one document. Link to it instead of restating it. When a decision changes, update every document that depends on it in the same commit.
@@ -26,14 +28,22 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
 
 - Mark a claim about Blood's behavior **VERIFIED** (with the source that shows it) or **ASSUMED**.
 - "Verified" from reading source is not the same as run. Say which.
-- Every assumption the design relies on has a probe: an ID, the smallest program that settles it, the expected result, and the fallback if it fails.
+- Settle every assumption the design relies on with a probe before building on it.
 - Never record a probe as passed unless it was compiled and run. Record the Blood version used.
+
+## Testing
+
+- **Test the code we write, and only that.** Blood, Linux and macOS are trusted. Do not test Blood itself.
+- The command-line tool, the bindings generator and the analyzer have ordinary Blood tests: `test "..." { }` in `*_tests.blood` beside the code, run with `blood test`. Prefer small inputs and in-memory services to real files and servers.
+- The runtime, and generated bindings in a live server, are tested with `pgood test`. PGOOD is its own first user.
+- Setup is shared. No test compiles the generator, generates bindings or starts a server for itself unless that is what it tests.
 
 ## Probes
 
-- `probes/run` runs all of them. `probes/README.md` says how to write one.
-- A probe shows that something works and, wherever that is possible, has a control that shows the failure it guards against.
-- If a probe contradicts the plan, fix the plan in the same commit.
+- A probe is a throwaway program that answers a question about how something works. Write one whenever reading is not enough.
+- Record the answer in the document that needs it, with the Blood version, then delete the probe. Never collect probes or rerun them.
+- If a probe contradicts the plan, fix the plan in the same commit. When a change to Blood is merged, update what the plan says about Blood.
+- Product code never lives with probes. `probes/` is being emptied: what is left moves to product folders or is deleted.
 
 ## Design rules
 

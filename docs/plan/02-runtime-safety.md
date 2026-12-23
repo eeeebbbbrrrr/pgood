@@ -36,7 +36,7 @@ What stands between Postgres and Blood: how errors cross in each direction, what
 | Entry points | the glue generator, from annotations ([04](04-codegen-and-schema.md)) | no |
 | `pgood.h` and `pgood.c` | emitted unchanged with every extension | only how to catch and raise |
 
-[`pgood.h` and `pgood.c`](../../probes/bindings/common/gen/base/) are about 110 lines with comments. All of it RAN, over bindings made by the prototype generator.
+[`pgood.h` and `pgood.c`](../../runtime/pgood/) are about 110 lines with comments. All of it RAN, over bindings made by the prototype generator.
 
 ### 2.1 Wrappers and entry points
 
@@ -176,7 +176,7 @@ The questions that could have forced more C, each answered by a probe (`errors`,
 
 ### 2.4 What Blood does
 
-Everything else is about 150 lines of Blood, [`error.blood`](../../probes/bindings/common/gen/base/error.blood), which generated wrappers use, and [`rt.blood`](../../probes/runtime/common/src/rt.blood), over the same generated bindings that anyone can call.
+Everything else is about 150 lines of Blood, [`error.blood`](../../runtime/pgood/error.blood), which generated wrappers use, and [`rt.blood`](../../probes/runtime/common/src/rt.blood), over the same generated bindings that anyone can call.
 
 - `ok(e)` turns a wrapper's result into `fail Error`, and leaves the `ErrorData` waiting.
 - **The first error waits, and only a cancel replaces it.** A `defer` can fail while an error is on its way out. If the newer error took over, the reason for the cleanup would be lost. A cancel must win, or a translated cancel would be swallowed by a caller's `WHEN OTHERS` (RAN, both, as controls).

@@ -8,7 +8,7 @@ This spec covers R1, R4, R8 (the `pgsys` part), R9 (the generator), R11 (raw hoo
 - **VERIFIED**: read in source, at the symbol cited.
 - **ASSUMED**: neither. Each has a probe in [section 13](#13-probes).
 
-To measure the design at full scale, a small generator in Blood ([`probes/bindings/common/gen`](../../probes/bindings/common/gen/)) writes complete `pgsys` packages for all five majors from clang's output. BINDINGS-W2 starts from it. It binds every header that section 3.3 discovers, about 200 more than pgrx's lists. All counts and costs below come from it unless noted.
+To measure the design at full scale, a small generator in Blood ([`tool/bindgen`](../../tool/bindgen/)) writes complete `pgsys` packages for all five majors from clang's output. BINDINGS-W2 starts from it. It binds every header that section 3.3 discovers, about 200 more than pgrx's lists. All counts and costs below come from it unless noted.
 
 ## 0. Decisions
 
@@ -599,7 +599,7 @@ The generator needs only clang, which Blood needs already. Expect a few seconds,
   report.txt                         everything not bound, and why
 ```
 
-In the repository, `tool/bindgen/base/` holds the fixed part (`pgood.h`, `pgood.c`, `error.blood`, base types) and `rules/api/pg15.txt` to `pg19.txt` the index.
+In the repository, `runtime/pgood/` holds the fixed part (`pgood.h`, `pgood.c`, `error.blood`, base types) and `rules/api/pg15.txt` to `pg19.txt` the index.
 
 ### 9.1 The index
 
