@@ -10,6 +10,7 @@ Each is a complete extension with its tests. Its README says what it does, what 
 | [`stats`](stats) | aggregates, also in parallel and over windows |
 | [`version`](version) | types of your own, with operators, casts and indexes |
 | [`careful`](careful) | a hook |
+| [`stamps`](stamps) | trigger functions, for tables and for events |
 | [`bloodstore`](bloodstore) | all of it together: a map type like `hstore` |
 
 To begin one of your own: `pgood new my_extension`.
