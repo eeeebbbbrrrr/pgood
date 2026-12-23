@@ -247,7 +247,7 @@ In order of how much they would hurt.
 | 7 | **Build time or memory grows too large** with every struct and accessor | `pgapi` signatures: under 3 s and about 1 GB to check. Rebuild after an edit: 0.25 s. | TOOLING-P9 in M2; generate only the headers a project uses. |
 | 8 | **C on the wrong side of the boundary**: something throws that was listed as safe | The analyzer found that harmless-looking functions can throw. | Proof required for every such entry; an assertion in debug builds. |
 | 9 | **x86-64 libraries crash on older CPUs** | Blood targets AVX2 by default. | Packages always set the baseline; TOOLING-P5 checks it. |
-| 10 | **Scope** | 138 work items. | M4 is useful alone. M5's tracks are independent. M8 holds what the first implementation does not need. |
+| 10 | **Scope** | 140 work items, 22 of them for the next version. | M4 is useful alone. M5's tracks are independent. M8 is the next version. |
 
 ## 6. Open probes
 
