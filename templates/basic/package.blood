@@ -1,0 +1,6 @@
+/// The Blood package. What Postgres sees of it is in pgood.toml.
+Package {
+    name: "my_extension"
+    src: "src"
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}

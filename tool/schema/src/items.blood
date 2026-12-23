@@ -1,0 +1,127 @@
+/// From what the author wrote to what SQL gets: the entities of one major (04, sections 2 and 3).
+namespace schema
+
+/// Everything of the package that ends up in SQL. `sql`: the files that @pg.sql_file names, by their path in the project.
+pub fn entities(items: Vec<source.Item>, exports: Vec<source.Export>, sql: Map<str, str>, major: u32) -> Vec<Entity> fails { Problems } {
+    let all = items.filter { i => i.gate.has(major.to_u64()) }
+    let r = Reader { paths: Set.new(), schemas: Map.new(), sql: sql.clone(), major, out: [], problems: [] }
+    for i in all {
+        r.paths.insert(path_of(i))
+        if i.kind is .Namespace && i.note("schema") is .Some(n) { r.schemas.insert(i.namespace_.clone(), value(n)) }
+    }
+    for i in all {
+        for n in i.notes { match n.name {
+            "schema" => { let e = r.entity(i, .Schema { external: n.has("external") })
+                e.name = value(n)
+                r.out.push(e) }
+            "fn" => if (exports.find { e => e.full_name() == i.path }) is .Some(e) { r.function(i, n, e) }
+            "operator" => r.operator(i, n)
+            "cast" => r.out.push(r.entity(i, .Cast(Cast { by: .Function { path: i.path.clone() }, used: if n.has("implicit") { .Implicit } else if n.has("assignment") { .Assignment } else { .Explicit } })))
+            "sql" => r.custom(i, n, value(n))
+            "sql_file" => r.custom(i, n, sql.lookup(value(n)) ?? "")
+            _ => {}
+        } }
+    }
+    let Reader { out, problems, .. } = move r
+    if !problems.is_empty() { fail Problems { all: problems } }
+    out
+}
+priv struct Reader { paths: Set<str>, schemas: Map<str, str>, sql: Map<str, str>, major: u32, out: Vec<Entity>, problems: Vec<Problem> }
+
+/// Custom SQL without a name has its place for one, which nobody can require.
+priv fn path_of(i: source.Item) -> str {
+    if !(i.kind is .Alone) { return i.path.clone() }
+    "${i.namespace_}.${if i.path.is_empty() { "${i.span.file}:${i.span.line}" } else { i.path.clone() }}"
+}
+priv fn at_span(s: source.Span) -> At { At { file: s.file.clone(), line: s.line.to_u32(), col: s.col.to_u32() } }
+/// The value without a key, as in @pg.schema("geo").
+priv fn value(n: source.Note) -> str { n.text("") }
+priv fn some(s: str) -> Option<str> { if s.is_empty() { .None } else { .Some(s.clone()) } }
+priv fn number(n: source.Note, key: str) -> Option<str> { match n.get(key) { .Some(.Int(v)) => .Some("$v"), .Some(.Float(v)) => .Some("$v"), _ => .None } }
+
+priv fn Reader.entity(r: Reader, i: source.Item, what: What) -> Entity {
+    Entity { path: path_of(i), at: at_span(i.span), doc: i.doc.clone(), schema: r.schemas.lookup(i.namespace_) ?? "", name: i.name(), after: [], what: what.clone() }
+}
+/// What a name means where it is written: something of the same namespace, else a full path.
+priv fn Reader.resolve(r: Reader, i: source.Item, name: str) -> str {
+    let near = "${i.namespace_}.$name"
+    if r.paths.contains(near) { near } else { name.clone() }
+}
+priv fn Reader.names(r: Reader, i: source.Item, n: source.Note, key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if n.get(key) is .Some(.List(all)) { for a in all { if a.value is .Name(w) { out.push(r.resolve(i, w)) } } }
+    out
+}
+
+priv fn Reader.function(mut r: Reader, i: source.Item, n: source.Note, e: source.Export) {
+    let .Function(s) = i.kind else { return }
+    let args: Vec<Arg> = []
+    let strict = !s.params.any({ p => p.ty.text.starts_with("Option<") })
+    for p in s.params {
+        let .Some(k) = taken(p.ty.text, 0, strict) else { r.problems.push(no_type(p.ty)); continue }
+        if k.sql.is_empty() { continue }       // a pgood.Context
+        let a = Arg { name: p.name.clone(), ty: .Sql { text: k.sql } }
+        for m in p.notes { if m.name == "arg" {
+            if !m.text("name").is_empty() { a.name = m.text("name") }
+            if !m.text("type").is_empty() { a.ty = .Sql { text: m.text("type") } }
+            a.default = some(m.text("default"))
+            a.variadic = m.has("variadic")
+        } }
+        args.push(a)
+    }
+    let result = "void"
+    if s.result is .Some(t) { match given(t.text) { .Some(g) => result = g.sql, .None => r.problems.push(no_type(t)) } }
+    let nothing = result == "void"
+    if !n.text("returns").is_empty() { result = n.text("returns") }
+    let f = Function {
+        symbol: "entry_${e.symbol()}", args: args.clone()
+        returns: if nothing { .Nothing } else { .One { ty: .Sql { text: result } } }
+        volatility: if n.has("immutable") { .Immutable } else if n.has("stable") { .Stable } else { .Volatile }
+        parallel: if n.has("parallel_safe") { .Safe } else if n.has("parallel_restricted") { .Restricted } else { .Unsafe }
+        strict: strict && !args.is_empty()
+        leakproof: n.has("leakproof"), procedure: n.has("procedure"), security_definer: n.has("security_definer")
+        cost: number(n, "cost"), search_path: some(n.text("search_path"))
+        statement: match n.get("sql") { .Some(.Text(t)) => .Written { text: t.clone() }, .Some(.Bool(false)) => .Omitted, _ => .Made }
+    }
+    let out = r.entity(i, .Function(f))
+    if !n.text("name").is_empty() { out.name = n.text("name") }
+    if !n.text("schema").is_empty() { out.schema = n.text("schema") }
+    out.after = r.names(i, n, "requires")
+    r.out.push(out)
+}
+
+priv fn no_type(t: source.TypeText) -> Problem { let p = no_such(t)
+    Problem { code: "PG0201", at: at_span(p.span), why: p.why } }
+
+priv fn Reader.operator(mut r: Reader, i: source.Item, n: source.Note) {
+    let e = r.entity(i, .Operator(Operator { function: i.path.clone(), commutator: some(n.text("commutator")), negator: some(n.text("negator")), restrict: some(n.text("restrict")), join: some(n.text("join")), hashes: n.has("hashes"), merges: n.has("merges") }))
+    e.at = at_span(n.span)
+    e.name = n.text("name")
+    r.out.push(e)
+}
+
+priv fn Reader.custom(mut r: Reader, i: source.Item, n: source.Note, text: str) {
+    let creates: Vec<Created> = []
+    if n.get("creates") is .Some(.List(all)) {
+        for k in 0..all.len() {
+            let name = if k + 1 < all.len() && all[k + 1].key == "name" && all[k + 1].value is .Text(t) { t.clone() } else { "" }
+            match (all[k].key.clone(), all[k].value.clone()) {
+                ("table", .Text(t)) => creates.push(.Table { name: t })
+                ("function", .Name(p)) => creates.push(.Function { path: r.resolve(i, p) })
+                ("type", .Name(p)) if !name.is_empty() => creates.push(.Type { path: r.resolve(i, p), name })
+                ("name", .Text(_)) => {}
+                _ => r.problems.push(Problem { code: "PG0314", at: at_span(all[k].span), why: "`creates` takes `type: Path, name: \"sql_name\"`, `function: Path` and `table: \"name\"`" })
+            }
+        }
+    }
+    let position: Position = match n.text("position") { "first" => .First, "last" => .Last, _ => .Any }
+    // The lines of a file are gated as Blood is. An author's own block is gated as a whole.
+    let body = gated(text, r.major) catch { BadGate { line, why } => {
+        r.problems.push(Problem { code: "PG0315", at: At { file: value(n), line: line.to_u32(), col: 1 }, why })
+        return
+    } }
+    let e = r.entity(i, .Custom(Custom { text: dedent(body), creates, position }))
+    e.name = ""
+    e.after = r.names(i, n, "requires")
+    r.out.push(e)
+}

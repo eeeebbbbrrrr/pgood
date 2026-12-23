@@ -22,3 +22,7 @@ test "the source line of a failed assert" {
     assert source_line("Blood trap: assertion_failed in geo:geo.t at geo/src/a.blood:2: more", "geo", files) == .Some("assert x == 1")
     assert source_line("Blood trap: at geo/src/a.blood:9", "geo", files).is_none() && source_line("division by zero", "geo", files).is_none()
 }
+test "where an ordinary test failed comes first" {
+    assert tidy("blood failure: assert failed in geo:geo.a name (b)#91b4 (geo/src/geo.blood:15)\n1 != 2", "geo") == "src/geo.blood:15: assert failed\n1 != 2"
+    assert tidy("blood failure: assert failed in std.test.x (std/asserts.blood:8)", "geo").starts_with("blood failure") && tidy("", "geo") == ""
+}

@@ -3,7 +3,7 @@
 namespace schema
 
 /// `services`: what the author's functions may need, besides those that `provided` adds.
-pub struct Glue { pub services: str, pub blood: str, pub c: str, pub functions: str, pub tests: str, pub exports: Vec<str> }
+pub struct Glue { pub services: str, pub blood: str, pub c: str, pub tests: str, pub exports: Vec<str> }
 pub struct Twice { pub name: str, pub first: str, pub second: str }
 
 /// `body` with every service that an author can need. The layers of `pgood` need the others, so they are inside.
@@ -12,7 +12,7 @@ priv fn Glue.provided(g: Glue, body: str) -> str { "{ provide { ${g.services} } 
 /// `testing`: also what `pgood test` asks for: faults, and what a test left behind.
 pub fn glue(items: Vec<source.Export>, testing: bool) -> Glue fails { Twice, source.Problem } {
     let seen: Map<str, str> = Map.new()
-    let g = Glue { services: "std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core", blood: "", c: "", functions: "", tests: "", exports: ["Pg_magic_func"] }
+    let g = Glue { services: "std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core", blood: "", c: "", tests: "", exports: ["Pg_magic_func"] }
     g.blood = "/// Written by pgood. The exports of the library: C calls these.\nnamespace glue\n\n@export(\"pgood_trapped\") pub fn trapped(code: i32, msg: [u8]) { provide { ${g.services} } { pgood.trapped(code, msg) } }\n@export(\"pgood_report\") pub fn report() { provide { ${g.services} } { pgood.report() } }\n"
     g.c = "/* Written by pgood. */\n#include \"pgood.h\"\n#include \"utils/array.h\"\n\nPG_MODULE_MAGIC;\n"
     g.tests = "create schema pgood_tests;\n"
@@ -63,7 +63,7 @@ priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
     let symbol = i.symbol()
     let strict = !i.params.any({ p => p.ty.text.starts_with("Option<") })
     let (params, args): (Vec<str>, Vec<str>) = ([], [])
-    let (c_types, c_args, sql): (Vec<str>, Vec<str>, Vec<str>) = ([], [], [])
+    let (c_types, c_args): (Vec<str>, Vec<str>) = ([], [])
     let (before, checks) = ("", "")
     let nothing = source.TypeText { text: "()", span: source.Span { file: i.file.clone(), line: i.line, col: 0, len: 0 } }
     let result = i.result.clone() ?? nothing
@@ -79,7 +79,6 @@ priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
         args.push(k.value.clone())
         if k.fallible { fallible = true }
         if k.sql.is_empty() { continue }
-        sql.push(k.sql.clone())
         n += 1
         if !strict && !p.ty.text.starts_with("Option<") { fallible = true; checks.push("if ${k.null} { pgood.null_argument(\"${p.name}\")? }; ") }
     }
@@ -97,7 +96,6 @@ priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
     g.exports.push(entry.clone())
     g.exports.push("pg_finfo_$entry")
     if i.role == .Test { g.tests.push("create function pgood_tests.\"${i.name}\"() returns void language c as :library, '$entry';\n") }
-    else { g.functions.push("create function \"${i.name}\"(${std.text.join(sql, ", ")}) returns ${out.sql}${if strict { " strict" } else { "" }} language c as :library, '$entry';\n") }
 }
 
 /// A fault is a number that Blood sets and this C reads (runtime/testing/fault.blood).

@@ -76,7 +76,7 @@ test "what must not compile does not, for the reason that is written above it" {
     provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
         assert pgood("misuse", []).0 == "code(0)"            // Blood builds what is used. This has made the workspace.
         let c = std.sys.argv_command([std.sys.Env.var("PGOOD_BLOOD") ?? "blood", "check", "--all-errors"])
-        c.cwd = "misuse/.pgood/pg18/ws"
+        c.cwd = "misuse/.pgood/pg18/test-ws"
         c.stdout = .Capture
         c.stderr = .Capture
         let r = try { std.sys.Process.run_status(c)? } catch { _ => { assert false; return } }

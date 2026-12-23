@@ -28,9 +28,10 @@ priv fn letter(c: u8) -> bool { base.digit(c) || c == '_' || (c >= 'a' && c <= '
 
 pub fn Dev.host(d: Dev) -> str { if d.record.tcp { "localhost" } else { d.record.socket.clone() } }
 pub fn Dev.log(d: Dev) -> str { "${d.dir}/server.log" }
-pub fn Dev.url(d: Dev) -> str {
-    if d.record.tcp { "postgresql://${d.record.user}@localhost:${d.record.port}/${d.record.database}" }
-    else { "postgresql:///${d.record.database}?host=${d.record.socket}&port=${d.record.port}&user=${d.record.user}" }
+pub fn Dev.url(d: Dev) -> str { d.url_of(d.record.database) }
+pub fn Dev.url_of(d: Dev, database: str) -> str {
+    if d.record.tcp { "postgresql://${d.record.user}@localhost:${d.record.port}/$database" }
+    else { "postgresql:///$database?host=${d.record.socket}&port=${d.record.port}&user=${d.record.user}" }
 }
 
 /// What is known about one server. None if there has never been one.

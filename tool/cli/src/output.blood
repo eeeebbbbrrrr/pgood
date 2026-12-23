@@ -10,17 +10,37 @@ priv const FORMAT: u32 = 1
 @derive(std.Json) priv struct InstallEvent { format: u32, event: str, major: u32, version: str, origin: str, state: str, did: str, pg_config: str }
 @derive(std.Json) priv struct ServerEvent { format: u32, event: str, major: u32, state: str, did: str, version: str, host: str, port: u16, socket: str, pid: u32, database: str, user: str, url: str, log: str, checkout: str }
 
+@derive(std.Json) priv struct FaultEvent { format: u32, event: str, file: str, line: u64, column: u64, code: str, message: str, more: Vec<str>, majors: Vec<u32> }
+@derive(std.Json) priv struct BuildEvent { format: u32, event: str, major: u32, did: str, release: bool, library: str, files: Vec<str>, ms: u64 }
+@derive(std.Json) priv struct ExtensionEvent { format: u32, event: str, major: u32, name: str, database: str, did: str, url: str }
+@derive(std.Json) priv struct FileEvent { format: u32, event: str, major: u32, did: str, file: str }
+@derive(std.Json) priv struct PartEvent { format: u32, event: str, major: u32, file: str, text: str }
+
 /// An error has no command at hand, so it looks for the flag itself.
-priv fn gave_up(code: u8, why: str) -> u8 needs { std.sys.Stdio, std.sys.Env } {
-    note("pgood: $why")
+priv fn asked_for_json() -> bool needs { std.sys.Env } {
     let i: u64 = 1
     while std.sys.Env.arg(i) is .Some(a) {
-        if a == "--" { break }
-        if a == "--json" { say("${std.json.encode(ErrorEvent { format: FORMAT, event: "error", code, message: why.clone() })}\n"); break }
+        if a == "--" { return false }
+        if a == "--json" { return true }
         i += 1
     }
+    false
+}
+priv fn gave_up(code: u8, why: str) -> u8 needs { std.sys.Stdio, std.sys.Env } {
+    note("pgood: $why")
+    if asked_for_json() { say("${std.json.encode(ErrorEvent { format: FORMAT, event: "error", code, message: why.clone() })}\n") }
     code
 }
+
+/// `of` is how many majors were tried.
+priv fn show_faults(all: Vec<project.Fault>, of: u64, json: bool) needs { std.sys.Stdio } {
+    for f in all {
+        if json { say("${std.json.encode(FaultEvent { format: FORMAT, event: "fault", file: f.file.clone(), line: f.line, column: f.col, code: f.code.clone(), message: f.why.clone(), more: f.more.clone(), majors: f.majors.clone() })}\n") }
+        else { note(f.show(of)) }
+    }
+    if !json && !all.is_empty() { note("${all.len()} ${if all.len() == 1 { "mistake" } else { "mistakes" }}") }
+}
+priv fn seconds(ms: u64) -> str { "${ms / 1000}.${(ms % 1000) / 100} s" }
 
 priv fn show_install(e: InstallEvent, json: bool) needs { std.sys.Stdio } {
     if json { say("${std.json.encode(e)}\n"); return }

@@ -29,8 +29,8 @@ test "the settings of a server are read, and their order does not matter" {
     assert conf("fast") == "2:10 `conf` must be like \"work_mem=1MB, jit=off\""
 }
 test "what pgood understands but cannot build yet is an error that says so" {
-    assert refused("@pg.type\npub struct P { x: i32 }\n@pg.fn(immutable, cost: 5)\npub fn f() { }") == "2:1 @pg.type is not implemented yet: pgood understands it, but cannot build it | 4:8 `immutable` of @pg.fn is not implemented yet"
-    assert refused("@pg.fn\npub fn f(@pg.arg(default: \"1\") a: i32) { }") == "3:10 @pg.arg is not implemented yet: pgood understands it, but cannot build it"
+    assert refused("@pg.type\npub struct P { x: i32 }\n@pg.fn(window, cost: 5)\npub fn f() { }") == "2:1 @pg.type is not implemented yet: pgood understands it, but cannot build it | 4:8 `window` of @pg.fn is not implemented yet"
+    assert refused("@pg.cast\npub fn f(a: i32) -> i64 { 1 }") == "2:1 @pg.cast needs @pg.fn on the same function"
     assert refused("@pg.fn @pg.test\npub fn f() { }") == "2:8 @pg.fn and @pg.test cannot be on one function"
     assert refused("@pg.fn\npub fn P.f(p: i32) { }") == "3:1 a function that Postgres calls cannot be generic or a method"
 }

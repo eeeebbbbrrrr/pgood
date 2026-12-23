@@ -1,7 +1,13 @@
 /// The author's project: pgood.toml and package.blood (06, section 3.3).
 namespace project
 
-@derive(Eq, Show) pub struct Settings { pub versions: Vec<u32>, pub usual: u32, pub timeout: u64 = 30, pub jobs: u64 = 0 }
+/// `create`: extensions that `pgood run` creates first. `conf`: settings of the development server.
+@derive(Eq, Show) pub struct Settings {
+    pub versions: Vec<u32>, pub usual: u32
+    pub control: schema.Control = schema.Control { name: "", version: "0.1.0" }
+    pub database: str = "", pub create: Vec<str> = [], pub conf: Vec<str> = []
+    pub timeout: u64 = 30, pub jobs: u64 = 0
+}
 pub struct Project { pub root: str, pub name: str, pub settings: Settings }
 
 /// The nearest directory at or above `from` that has a pgood.toml.
@@ -9,11 +15,14 @@ pub fn find_project(from: str) -> Project needs { std.sys.Fs } fails { base.Stop
     let root = std.sys.Fs.resolve(from)?
     while !std.sys.Fs.exists("$root/pgood.toml")? {
         let up = base.above(root)
-        if up == root { fail base.Stop { code: 2, why: "no pgood.toml here or in any directory above" } }
+        if up == root { fail base.Stop { code: 2, why: "no pgood.toml here or in any directory above. Start a project with: pgood new my_extension" } }
         root = up
     }
     let settings = settings_of(base.read("$root/pgood.toml")?)?
     let .Some(name) = package_name(base.read("$root/package.blood")?) else { fail base.Stop { code: 2, why: "$root/package.blood has no name" } }
+    if settings.control.name.is_empty() { settings.control.name = name.clone() }
+    let bad = settings.control.problems()
+    if !bad.is_empty() { fail base.Stop { code: 2, why: "pgood.toml: [extension] ${std.text.join(bad, "\npgood.toml: [extension] ")}" } }
     Project { root, name, settings }
 }
 
@@ -26,29 +35,71 @@ pub fn package_name(manifest: str) -> Option<str> {
 }
 
 priv fn wrong(why: str) -> base.Stop { base.Stop { code: 2, why: "pgood.toml: $why" } }
-/// Unknown keys are errors. The sections of the plan that no command reads yet are unknown too.
+/// Unknown keys are errors.
 pub fn settings_of(text: str) -> Settings fails { base.Stop } {
-    let doc = toml.parse(text) catch { e => fail wrong("line ${e.line}, column ${e.col}: ${std.text.show(e)}") }
+    let doc = toml.parse(text) catch { e => fail wrong("line ${e.line}, column ${e.col}: ${e.msg}") }
     let s = Settings { versions: [], usual: 0 }
     let .Table { entries } = doc else { fail wrong("not a table") }
     for section in entries {
-        let .Table { entries: keys } = section.value else { fail wrong("unknown key `${section.key}`") }
-        for k in keys {
-            match ("${section.key}.${k.key}", k.value) {
-                ("postgres.versions", .Array { items }) => for i in items { s.versions.push(whole(k.key, i)?.to_u32()) }
-                ("postgres.default", v) => s.usual = whole(k.key, v)?.to_u32()
-                ("test.timeout", v) => s.timeout = whole(k.key, v)?
-                ("test.jobs", v) => s.jobs = whole(k.key, v)?
-                _ => fail wrong("unknown key `${k.key}` in [${section.key}]")
-            }
-        }
+        let .Table { entries: keys } = section.value else { fail unknown(section.key, [k.clone() for k in KEYS]) }
+        for k in keys { s.set("${section.key}.${k.key}", k.value) catch { base.Stop { why, .. } => fail base.Stop { code: 2, why: why.replace("pgood.toml:", "pgood.toml:${line_of(text, section.key, k.key)}:") } } }
+        if keys.is_empty() && !(KEYS.any { k => k.starts_with("${section.key}.") }) { fail unknown("[${section.key}]", ["[extension]", "[postgres]", "[run]", "[test]"]) }
     }
     if s.versions.is_empty() { fail wrong("[postgres] needs `versions`, such as [17, 18]") }
     if s.usual == 0 { s.usual = s.versions[s.versions.len() - 1] }
     if !s.versions.contains(s.usual) { fail wrong("`default` is not one of `versions`") }
     s
 }
+/// TOML's reader does not say where a value was. Looks for the key below its section.
+priv fn line_of(text: str, section: str, key: str) -> u64 {
+    let inside = false
+    let n: u64 = 0
+    for l in text.lines() {
+        n += 1
+        let t = l.trim()
+        if t.starts_with("[") { inside = t.starts_with("[$section]") } else if inside && t.starts_with(key) && t[key.len()..t.len()].trim().starts_with("=") { return n }
+    }
+    1
+}
+priv const KEYS: [str; 16] = ["extension.name", "extension.version", "extension.comment", "extension.relocatable", "extension.superuser", "extension.trusted", "extension.schema", "extension.requires", "extension.no_relocate"
+    "postgres.versions", "postgres.default", "run.database", "run.create", "run.conf", "test.timeout", "test.jobs"]
+priv fn Settings.set(mut s: Settings, key: str, v: toml.Value) fails { base.Stop } {
+    match key {
+        "extension.name" => s.control.name = words(key, v)?
+        "extension.version" => s.control.version = words(key, v)?
+        "extension.comment" => s.control.comment = words(key, v)?
+        "extension.relocatable" => s.control.relocatable = yes(key, v)?
+        "extension.superuser" => s.control.superuser = yes(key, v)?
+        "extension.trusted" => s.control.trusted = yes(key, v)?
+        "extension.schema" => s.control.schema = words(key, v)?
+        "extension.requires" => s.control.extensions = list(key, v)?
+        "extension.no_relocate" => s.control.no_relocate = list(key, v)?
+        "postgres.versions" => { let .Array { items } = v else { fail wrong("`$key` must be a list of majors, such as [17, 18]") }
+            for i in items { s.versions.push(whole(key, i)?.to_u32()) } }
+        "postgres.default" => s.usual = whole(key, v)?.to_u32()
+        "run.database" => s.database = words(key, v)?
+        "run.create" => s.create = list(key, v)?
+        "run.conf" => { let .Table { entries } = v else { fail wrong("`$key` must be settings, such as { work_mem = \"1MB\" }") }
+            for e in entries { s.conf.push("${e.key}=${plain(e.key, e.value)?}") } }
+        "test.timeout" => s.timeout = whole(key, v)?
+        "test.jobs" => s.jobs = whole(key, v)?
+        _ => fail unknown(key, [k.clone() for k in KEYS])
+    }
+}
+priv fn unknown(key: str, all: Vec<str>) -> base.Stop { wrong("unknown key `$key`${source.nearest(key, all)}") }
 priv fn whole(key: str, v: toml.Value) -> u64 fails { base.Stop } {
     if v is .Int { v: n } { if n > 0 && n < 100000 { return n.to_u64() } }
     fail wrong("`$key` must be a whole number above 0")
+}
+priv fn words(key: str, v: toml.Value) -> str fails { base.Stop } { if v is .Str { v: t } { t.clone() } else { fail wrong("`$key` must be a string") } }
+priv fn yes(key: str, v: toml.Value) -> bool fails { base.Stop } { if v is .Bool { v: b } { b } else { fail wrong("`$key` must be true or false") } }
+priv fn list(key: str, v: toml.Value) -> Vec<str> fails { base.Stop } {
+    let .Array { items } = v else { fail wrong("`$key` must be a list of strings") }
+    let out: Vec<str> = []
+    for i in items { out.push(words(key, i)?) }
+    out
+}
+/// A setting's value as Postgres reads it.
+priv fn plain(key: str, v: toml.Value) -> str fails { base.Stop } {
+    match v { .Str { v: t } => t.clone(), .Int { v: n } => "$n", .Float { v: f } => "$f", .Bool { v: b } => if b { "on" } else { "off" }, _ => fail wrong("the setting `$key` must be a string, a number, true or false") }
 }

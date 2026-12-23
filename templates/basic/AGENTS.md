@@ -1,0 +1,35 @@
+# Working on my_extension
+
+A PostgreSQL extension in Blood. `pgood` does everything: never call `blood`, a C compiler or `initdb` yourself.
+
+## The loop
+
+    pgood check                     # mistakes in all of the code, with file:line:column
+    pgood test                      # all tests on the default major; `pgood test all` on every major
+    pgood test NAME                 # tests whose name contains NAME
+    pgood run -c "select greet('you')"    # build, create the extension, run SQL, leave
+    pgood expand                    # the SQL script made from the source
+
+- Add `--json` to `check`, `build`, `run`, `expand` or `install` for one JSON object per line. Mistakes have the event `fault`.
+- Exit codes: 0 done, 1 your code or a test failed, 2 wrong usage or pgood.toml, 3 something is not installed, 4 a bug in pgood.
+- `pgood build` and `pgood run` look only at code that SQL can reach. `pgood check` looks at all of it.
+- `pgood run` keeps tables and data as long as the SQL script stays the same. `--fresh` empties the database.
+- The server belongs to this checkout. `pgood status` shows it, `pgood stop` stops it.
+
+## The code
+
+- `src/*.blood` is the source, `pgood.toml` the extension and the majors it is for. `.pgood/` is generated: never edit it.
+- `@pg.fn` makes a function callable from SQL. Its `///` comment becomes `COMMENT ON FUNCTION`. Options include
+  `immutable`, `stable`, `parallel_safe`, `name: "sql_name"` and `requires: [other_function]`.
+- An error for the user: put `fails { pgood.Error }` in the signature, then
+  `fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "what is wrong")`. Do not use `assert` or a trap for that.
+- SQL of your own: `@pg.sql(name: "tables", """ CREATE TABLE .. """)` or `@pg.sql_file("sql/tables.sql")` at the top level.
+- Code for some majors only: `@pg.only(min: 17)` in front of a function, a statement or a field.
+- `pgsys` has all of Postgres's C API for the major being built, with Postgres's own names.
+
+## Tests
+
+- `test "what is true" { assert .. }` for code that needs no Postgres. Prefer these: they are the fastest.
+- `@pg.test pub fn what_is_true() { .. }` runs inside a server, in a transaction that is rolled back.
+  `@pg.test(error: "message")` passes if exactly that error is raised.
+- A change is done when `pgood check all` and `pgood test all` both exit with 0.

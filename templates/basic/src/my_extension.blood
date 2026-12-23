@@ -1,0 +1,19 @@
+namespace my_extension
+
+/// Greets someone.
+@pg.fn(immutable, parallel_safe)
+pub fn greet(name: str) -> str { "Hello, $name!" }
+
+/// What each of `people` gets of `total`.
+@pg.fn(immutable, parallel_safe)
+pub fn share(total: i64, people: i64) -> i64 fails { pgood.Error } {
+    if people <= 0 { fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "nobody to share with") }
+    total / people
+}
+
+// An ordinary test needs no Postgres.
+test "a greeting has the name in it" { assert greet("world") == "Hello, world!" }
+
+/// This one runs in a server. It passes if the error arrives there.
+@pg.test(error: "nobody to share with")
+pub fn sharing_needs_people() fails { pgood.Error } { let _ = share(10, 0)? }

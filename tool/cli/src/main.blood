@@ -4,6 +4,73 @@ namespace pgood
 @derive(cli.Command)
 @cli.Command(name: "pgood", about: "PostgreSQL extensions in Blood")
 pub enum Cmd {
+    /// Start an extension: a directory with a function, its tests, and what to do next.
+    New {
+        /// The name of the extension, which is also that of the directory.
+        @cli.Command(positional: true) name: str
+        /// The majors that it is for. The default is what `pgood init` has set up.
+        @cli.Command(positional: true) majors: Vec<str>
+        /// The directory to make it in.
+        @cli.Command(short: "C") directory: Option<str>
+        /// One JSON object for each result, on standard output.
+        json: bool
+    }
+    /// Build the extension, create it in this checkout's development server, and open psql.
+    Run {
+        /// A major and a database, in any order. The defaults are the project's.
+        @cli.Command(positional: true) words: Vec<str>
+        /// Run this SQL and leave.
+        @cli.Command(short: "c") command: Vec<str>
+        /// Leave once the extension is there. This also allows several majors.
+        no_psql: bool
+        /// Another program that takes psql's arguments.
+        psql: Option<str>
+        /// Start with an empty database.
+        fresh: bool
+        release: bool
+        at: Where
+    }
+    /// Look for mistakes in all of the project's code, also what nothing calls yet. Builds nothing.
+    Check {
+        /// Majors: `17`, `pg17`, `all`, `default`.
+        @cli.Command(positional: true) majors: Vec<str>
+        project: InProject
+    }
+    /// Build the extension: its library, control file and SQL script, in .pgood/pgNN/out.
+    Build {
+        /// Majors: `17`, `pg17`, `all`, `default`.
+        @cli.Command(positional: true) majors: Vec<str>
+        release: bool
+        project: InProject
+    }
+    /// Print what pgood makes from the source: the SQL script, or other parts.
+    Expand {
+        /// A major, and parts of the names to show, in any order. Without a name: everything.
+        @cli.Command(positional: true) words: Vec<str>
+        /// The SQL script. This is the default.
+        sql: bool
+        /// Your source as Blood compiles it for this major.
+        source: bool
+        /// The Blood functions that Postgres's calls arrive at.
+        glue: bool
+        /// The C that Postgres calls.
+        @cli.Command(long: "c") c_code: bool
+        project: InProject
+    }
+    /// Build for release and copy the extension into the Postgres installs themselves.
+    Install {
+        /// Majors: `17`, `pg17`, `all`, `default`.
+        @cli.Command(positional: true) majors: Vec<str>
+        /// The pg_config program of the install to use, in place of a registered one.
+        pg_config: Option<str>
+        /// Copy with sudo. The build does not use it.
+        sudo: bool
+        /// Install the development build.
+        dev: bool
+        /// Show where the files would go, and stop.
+        dry_run: bool
+        project: InProject
+    }
     /// Set up the Postgres majors to develop with.
     Init {
         /// Majors or versions to download and build (`18`, `18.6`, `all`), and pg_config programs of installs that you
@@ -91,6 +158,12 @@ pub fn main() -> u8 {
 
 priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.tasks.Tasks } {
     try { match cmd {
+        .New { name, majors, directory, json } => new_command(name, majors, directory ?? ".", json)?
+        .Run { words, command, no_psql, psql, fresh, release, at } => run_command(words, RunOptions { sql: command.clone(), stay: no_psql, psql: psql.clone(), fresh, release }, at)?
+        .Check { majors, project: j } => check_command(majors, j)?
+        .Build { majors, release, project: j } => build_command(majors, release, j)?
+        .Expand { words, sql, source, glue, c_code, project: j } => expand_command(words, Parts { sql: sql || !(source || glue || c_code), source, glue, c_code }, j)?
+        .Install { majors, pg_config, sudo, dev, dry_run, project: j } => install_command(majors, InstallOptions { pg_config: pg_config.clone(), sudo, dev, dry_run }, j)?
         .Init { what, build } => init_command(what, build)?
         .Pg { what } => pg_command(what)?
         .Start { majors, conf, at } => start_command(majors, conf, at)?
@@ -110,6 +183,7 @@ priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.task
         }
     } } catch {
         base.Stop { code, why } => gave_up(code, why)
+        project.Faults { all } => { show_faults(all, 0, asked_for_json()); 1 }
         std.sys.IoError { kind, path } => gave_up(4, "$path: ${std.text.show(kind)}")
     }
 }
@@ -117,7 +191,7 @@ priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.task
 pub struct Options { list: bool, first: bool, release: bool, keep: bool, seed: u64, sessions: u64, timeout: u64 }
 
 /// 0 if everything passed, else 1.
-priv fn test_command(p: project.Project, s: project.Selection, o: Options, configs: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, std.sys.IoError } {
+priv fn test_command(p: project.Project, s: project.Selection, o: Options, configs: Vec<str>) -> u8 needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, project.Faults, std.sys.IoError } {
     let w = project.project(p)?
     let chosen: Vec<u64> = []
     for n in 0..w.items.len() { if w.items[n].role == .Test && s.wants(w.items[n].full_name()) { chosen.push(n) } }
@@ -128,24 +202,28 @@ priv fn test_command(p: project.Project, s: project.Selection, o: Options, confi
     let found = postgres.installs(configs)?
     let paths = base.paths()?
     let bad: u8 = 0
+    let faults: Vec<(u32, project.Fault)> = []
     for m in s.majors {
         let these = found.filter { i => i.major == m }
         if these.is_empty() { fail base.Stop { code: 3, why: "no install of Postgres $m: set it up with: pgood init $m" } }
         // A major that does not build is a failure like others: the rest still run.
         let good = one_major(p, w, chosen, s, o, paths, these[0]) catch {
-            base.Stop { code: 1, why } => { std.sys.Stdio.eprintln("pgood: $why"); false }
+            base.Stop { code: 1, why } => { note("pgood: $why"); false }
+            project.Faults { all } => { for f in all { faults.push((m, f.clone())) }; false }
             _ => ?
         }
         if !good { bad = 1; if o.first { break } }
     }
+    show_faults(project.merged(faults), s.majors.len(), false)
     bad
 }
 
-priv fn one_major(p: project.Project, w: project.Projected, chosen: Vec<u64>, s: project.Selection, o: Options, paths: base.Paths, i: postgres.Install) -> bool needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, std.sys.IoError } {
+priv fn one_major(p: project.Project, w: project.Projected, chosen: Vec<u64>, s: project.Selection, o: Options, paths: base.Paths, i: postgres.Install) -> bool needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, project.Faults, std.sys.IoError } {
     let home = "${p.root}/.pgood/pg${i.major}"
-    std.sys.Fs.make_dir_all(home)?
-    std.sys.Fs.with_lock("$home/lock", .Exclusive) {
-        let b = project.build(p, w, paths, i, project.bindings(paths, i)?, o.release)?
+    let m = project.plan(p, w, i, true)?
+    let bindings = project.bindings(paths, i)?
+    std.sys.Fs.with_lock(project.lock_for(p, i.major, true)?, .Exclusive) {
+        let b = project.build(p, w, m, paths, i, bindings, o.release)?
         let pure = testing.run_pure(paths.blood, b.workspace, p.name, w.files, s.filters, o.release)?
         let results: Vec<(testing.Ran, testing.Verdict)> = []
         let log: Map<u64, Vec<str>> = Map.new()
@@ -153,17 +231,19 @@ priv fn one_major(p: project.Project, w: project.Projected, chosen: Vec<u64>, s:
         let order: Vec<u64> = []
         for n in testing.shuffled(chosen.len(), o.seed) { order.push(chosen[n]) }
         postgres.clear("$home/test")?
+        let image = postgres.image_of(i, "$home/test-image")
+        let _ = image.prepare(i)?
+        image.add(b.library, b.files)?
+        let tests = b.tests.replace(":library", "'$$libdir/${p.settings.control.library_file()}'")
         // One server after the other, so that memory use stays bounded.
         let n: u64 = 0
-        for (conf, tests) in testing.groups(w.items, order) {
+        for (conf, some_tests) in testing.groups(w.items, order, i.major) {
             n += 1
-            let settings: Vec<str> = ["dynamic_library_path=${base.above(b.library)}:$$libdir"]
-            for c in conf { settings.push(c.clone()) }
             // The other groups still run. What this one has is reported as not run.
-            let server = postgres.start(paths, i, "$home/test/$n", o.sessions, settings) catch { base.Stop { why, .. } => { std.sys.Stdio.eprintln("pgood: $why"); continue }, _ => ? }
+            let server = postgres.start(paths, i, image, "$home/test/$n", o.sessions, conf) catch { base.Stop { why, .. } => { note("pgood: $why"); continue }, _ => ? }
             defer server.stop()
-            testing.install(server, b)?
-            let some = testing.run_all(server, testing.Plan { items: w.items.clone(), order: tests.clone(), sessions: o.sessions, limit_ms: o.timeout * 1000, first_only: o.first })?
+            testing.install(server, p.settings.control.name, p.settings.create, tests)?
+            let some = testing.run_all(server, testing.Plan { items: w.items.clone(), order: some_tests.clone(), sessions: o.sessions, limit_ms: o.timeout * 1000, first_only: o.first })?
             let text = std.sys.Fs.read_text(server.log) catch { _ => "" }
             for (r, v) in some { if !(v is .Passed) { log.insert(r.index, testing.log_of(text, r.pid)) }; results.push((r.clone(), v.clone())) }
             if o.first && (some.any { x => !(x.1 is .Passed) }) { break }
@@ -171,7 +251,7 @@ priv fn one_major(p: project.Project, w: project.Projected, chosen: Vec<u64>, s:
         let ms = (std.sys.Clock.now() - from) / 1_000_000
         say(testing.report(testing.Heading { files: w.files.clone(), major: i.major, project: p.name.clone(), release: o.release, seed: o.seed }, pure, w.items, results, chosen.len(), ms, log))
         let good = pure.failed.is_empty() && testing.counts(results).0 == chosen.len()
-        if good && !o.keep { std.sys.Fs.remove_tree("$home/test") catch { _ => {} } } else { say("  files   $home/test\n") }
+        if good && !o.keep { std.sys.Fs.remove_tree("$home/test") catch { _ => {} } } else if o.keep || testing.counts(results).0 != chosen.len() { say("\n  files   $home/test\n") }
         good
     }?
 }

@@ -6,10 +6,18 @@ test "settings and their defaults" {
     assert told("[postgres]\nversions = [15, 18]\ndefault = 15\n[test]\ntimeout = 5\njobs = 2\n") == "2 15 5 2"
 }
 test "mistakes in pgood.toml are named" {
-    assert told("[postgres]\nversion = 15\n") == "pgood.toml: unknown key `version` in [postgres]"
+    assert told("[postgres]\nversion = 15\n") == "pgood.toml:2: unknown key `postgres.version`. Did you mean `postgres.versions`?"
     assert told("[postgres]\nversions = [15]\ndefault = 16\n") == "pgood.toml: `default` is not one of `versions`"
-    assert told("[test]\njobs = 0\n") == "pgood.toml: `jobs` must be a whole number above 0"
+    assert told("[test]\njobs = 0\n") == "pgood.toml:2: `test.jobs` must be a whole number above 0"
+    assert told("# geo\n[postgres]\nversions = [15]\n[extension]\n  superuser = 1\n") == "pgood.toml:5: `extension.superuser` must be true or false"
+    assert told("[packages]\n") == "pgood.toml: unknown key `[packages]`"
+    assert told("pgood = 1\n") == "pgood.toml: unknown key `pgood`"
     assert told("") == "pgood.toml: [postgres] needs `versions`, such as [17, 18]"
+}
+test "what the extension is, and how its development server runs" {
+    let r = try { settings_of("[extension]\nversion = \"1.2\"\nrequires = [\"hstore\"]\nrelocatable = false\n[postgres]\nversions = [18]\n[run]\nconf = { jit = false, work_mem = \"1MB\", max_connections = 9 }\ncreate = [\"citext\"]\n")? } catch { _ => Settings { versions: [], usual: 0 } }
+    assert r.control.version == "1.2" && r.control.extensions == ["hstore"] && !r.control.relocatable && r.create == ["citext"]
+    assert r.conf == ["jit=off", "work_mem=1MB", "max_connections=9"]
 }
 test "the name of a package" { assert package_name("Package {\n    name: \"geo\"\n    src: \"src\" }") == .Some("geo") }
 test "the major of every kind of version" {
@@ -37,7 +45,7 @@ priv fn said(files: Vec<(str, str)>) -> str {
             for (name, text) in files { std.sys.write_text("/p/src/$name", text)? }
             let w = project(Project { root: "/p", name: "p", settings: Settings { versions: [16, 17], usual: 17 } })?
             std.text.join([f.1.clone() for f in w.at(16)], "|")
-        } catch { base.Stop { why, .. } => why, _ => "io" }
+        } catch { base.Stop { why, .. } => why, Faults { all } => std.text.join(["${f.file}:${f.line}:${f.col}: ${f.why}" for f in all], "\n"), _ => "io" }
     }
 }
 test "a project is read once, and written for each major" {
@@ -45,5 +53,5 @@ test "a project is read once, and written for each major" {
 }
 test "what is wrong in every file is told at once" {
     assert said([("a.blood", "namespace p\n@pg.fnn pub fn f() { }"), ("b.blood", "namespace p\n@pg.only(max: 15) fn f() { }")]) == "src/a.blood:2:1: there is no @pg.fnn. Did you mean `fn`?\nsrc/b.blood:2:1: no Postgres version of this project includes this: it builds for 16, 17"
-    assert said([("a_tests.blood", "namespace p\n@pg.test pub fn f() { }")]).starts_with("src/a_tests.blood:2: `f` cannot be here")
+    assert said([("a_tests.blood", "namespace p\n@pg.test pub fn f() { }")]).starts_with("src/a_tests.blood:2:1: `f` cannot be here")
 }

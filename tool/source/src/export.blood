@@ -42,7 +42,13 @@ pub fn Export.symbol(e: Export) -> str {
 
 /// The annotations that work, each with the arguments that do.
 priv const WORKS: str = """
-    fn
+    fn name schema immutable stable volatile strict parallel_safe parallel_restricted parallel_unsafe leakproof procedure cost security_definer search_path returns requires sql
+    arg name type default variadic
+    operator name commutator negator restrict join hashes merges
+    cast implicit assignment explicit
+    schema _ external
+    sql _ name requires creates position
+    sql_file _ name requires creates position
     test sqlstate error leaks conf
     init
     callback type
@@ -74,7 +80,7 @@ pub fn exports(f: source.File) -> Vec<Export> fails { Problems } {
             _ => {}
         }
         for n in notes { if unready(n) is .Some(p) { bad.push(p) } }
-        if bad.len() > from { continue }
+        if bad.len() > from || i.kind is .Namespace || i.kind is .Alone { continue }
         out.push(export_of(i) catch { p => { bad.push(move p); continue } })
     }
     if !bad.is_empty() { fail Problems { all: bad } }
@@ -82,8 +88,10 @@ pub fn exports(f: source.File) -> Vec<Export> fails { Problems } {
 }
 priv fn wrong(span: Span, why: str) -> Problem { Problem { span: span.clone(), why: why.clone() } }
 priv fn export_of(i: source.Item) -> Export fails { Problem } {
-    let n = i.notes[0]
-    if i.notes.len() > 1 { fail wrong(i.notes[1].span, "@pg.${n.name} and @pg.${i.notes[1].name} cannot be on one function") }
+    let roles = i.notes.filter { n => n.name != "operator" && n.name != "cast" }
+    if roles.is_empty() { fail wrong(i.notes[0].span, "@pg.${i.notes[0].name} needs @pg.fn on the same function") }
+    let n = roles[0]
+    if roles.len() > 1 { fail wrong(roles[1].span, "@pg.${n.name} and @pg.${roles[1].name} cannot be on one function") }
     let own = i.path[i.namespace_.len() + 1..i.path.len()].clone()
     let e = Export { role: .Addresses, name: own.clone(), namespace_: i.namespace_.clone(), file: i.span.file.clone(), line: i.span.line, params: [], result: .None, fallible: false, expects: Expect {}, gate: i.gate }
     let .Function(s) = i.kind else {

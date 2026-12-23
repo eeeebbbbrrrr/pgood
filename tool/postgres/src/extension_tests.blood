@@ -1,0 +1,9 @@
+namespace postgres
+
+test "where a script stopped, from what the log of each major says" {
+    let w = Wanted { name: "geo", script: "\\echo Use \"CREATE EXTENSION geo\" \\quit\n-- src/geo.blood:3 geo.f\nSELECT 'MODULE_PATHNAME';\nSELCT 1;\n", control: "", library: "", first: [] }
+    // 1 + 25 + 23 characters come before the bad statement.
+    assert stopped_at("ERROR:  old\n9 ERROR:  syntax error at or near \"SELCT\" at character 51\n9 QUERY:  ..", "syntax error at or near \"SELCT\"", w) == 4
+    assert stopped_at("9 ERROR:  bad\n9 CONTEXT:  SQL statement \"SELCT 1\"\n\textension script file \"geo--0.1.0.sql\", near line 4\n", "bad", w) == 4
+    assert stopped_at("9 ERROR:  bad\n", "bad", w) == 0 && stopped_at("", "bad", w) == 0
+}

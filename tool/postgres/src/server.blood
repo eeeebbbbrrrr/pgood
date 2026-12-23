@@ -36,7 +36,7 @@ pub fn clear(home: str) needs { std.sys.Host } fails { std.sys.IoError } {
 }
 
 /// A server with its files in `home`, which does not exist yet. `settings` are like `work_mem=1MB`.
-pub fn start(p: base.Paths, i: Install, home: str, sessions: u64, settings: Vec<str>) -> Server needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+pub fn start(p: base.Paths, i: Install, image: Image, home: str, sessions: u64, settings: Vec<str>) -> Server needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
     let empty = template(p, i)?
     let data = "$home/data"
     std.sys.Fs.make_dir_all(home)?
@@ -45,7 +45,7 @@ pub fn start(p: base.Paths, i: Install, home: str, sessions: u64, settings: Vec<
     let socket = "/tmp/pgood-${std.sys.Process.pid()}-${i.major}"
     std.sys.Fs.create_dir_mode(socket, 0o700)?
     let log = "$home/server.log"
-    let argv: Vec<str> = ["${i.bin}/postgres", "-D", data.clone(), "-k", socket.clone(), "-p", "$PORT"]
+    let argv: Vec<str> = ["${image.bin}/postgres", "-D", data.clone(), "-k", socket.clone(), "-p", "$PORT"]
     for s in ["listen_addresses=", "fsync=off", "full_page_writes=off", "restart_after_crash=on", "log_line_prefix=%p ", "max_connections=${sessions + 10}"] { argv.push("-c"); argv.push(s.clone()) }
     for s in settings { argv.push("-c"); argv.push(s.clone()) }
     let c = std.sys.argv_command(argv)

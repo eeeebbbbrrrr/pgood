@@ -1,0 +1,86 @@
+/// The extension in a development server's database, brought up to date with what was built (06, section 5.5).
+namespace postgres
+
+/// `script` decides whether SQL objects change, `library` names the build. `first`: other extensions to create before.
+pub struct Wanted { pub name: str, pub script: str, pub control: str, pub library: str, pub first: Vec<str> }
+@derive(Eq, Show) pub enum Outcome {
+    /// Nothing has changed.
+    Same
+    /// The SQL is as before, so every object and all data stay. New sessions load the new library.
+    NewLibrary
+    Created
+    Recreated
+}
+/// Postgres refused. `line` is that of the script where it stopped, or 0 if Postgres did not say.
+pub struct Refused { pub code: str, pub message: str, pub detail: str, pub hint: str, pub line: u64 }
+
+/// What was last created in a database: a file beside the server's data.
+@derive(std.Json) priv struct Last { sql: str, library: str }
+priv fn last_file(d: Dev, database: str) -> str { "${d.dir}/created-${base.key_of([database.clone()])[0..12]}.json" }
+
+/// The library that sessions of this server have been given last, to see whether a preloaded one is stale.
+pub fn Dev.has_library(d: Dev, database: str, library: str) -> bool needs { std.sys.Fs } {
+    try { std.json.decode<Last>(std.sys.Fs.read_text(last_file(d, database))?)?.library == library } catch { _ => false }
+}
+
+/// `fresh` starts over with an empty database.
+pub fn Dev.bring_up(d: Dev, database: str, w: Wanted, fresh: bool) -> Outcome needs { std.sys.Host } fails { Refused, base.Stop, std.sys.IoError } {
+    let now = Last { sql: base.key_of([w.script.clone(), w.control.clone(), w.name.clone()]), library: w.library.clone() }
+    let file = last_file(d, database)
+    let before = try { std.json.decode<Last>(std.sys.Fs.read_text(file)?)? } catch { _ => Last { sql: "", library: "" } }
+    let r: Result<Outcome, pg.Error> = try {
+        d.have_database(database, fresh)?
+        let c = dial_socket(d.record.socket, d.record.port, database)?
+        defer c.close()
+        let there = !c.simple_query("select 1 from pg_extension where extname = ${literal(w.name)}")?[0].rows.is_empty()
+        if there && before.sql == now.sql { if before.library == now.library { Outcome.Same } else { Outcome.NewLibrary } }
+        else {
+            let _ = c.simple_query("set client_min_messages = warning")?
+            for e in w.first { let _ = c.simple_query("create extension if not exists ${name(e)} cascade")? }
+            // In one transaction: if the new one is refused, the old one stays.
+            let _ = c.simple_query("begin")?
+            if there { let _ = c.simple_query("drop extension ${name(w.name)}")? }
+            let _ = c.simple_query("create extension ${name(w.name)} cascade")?
+            let _ = c.simple_query("commit")?
+            if there { Outcome.Recreated } else { Outcome.Created }
+        }
+    }
+    match r {
+        .Ok(o) => { std.sys.Fs.write_atomic(file, std.json.encode(now))?; o }
+        .Err(.Server(e)) => fail Refused { code: e.code.clone(), message: e.message.clone(), detail: e.detail.clone(), hint: e.hint.clone()
+            line: stopped_at(std.sys.Fs.read_text(d.log()) catch { _ => "" }, e.message, w) }
+        .Err(e) => fail base.Stop { code: 1, why: "pg${d.record.major}: ${std.text.show(e)}" }
+    }
+}
+priv fn Dev.have_database(d: Dev, database: str, fresh: bool) needs { std.sys.Host } fails { pg.Error } {
+    let c = dial_socket(d.record.socket, d.record.port, "postgres")?
+    defer c.close()
+    if fresh { let _ = c.simple_query("drop database if exists ${name(database)} with (force)")? }
+    if c.simple_query("select 1 from pg_database where datname = ${literal(database)}")?[0].rows.is_empty() {
+        let _ = c.simple_query("create database ${name(database)} owner ${name(d.record.user)}")?
+    }
+}
+
+/// Postgres tells its log more than it tells the client: from 18 on the line of the script, before that a character.
+pub fn stopped_at(log: str, message: str, w: Wanted) -> u64 {
+    let from = log.rfind("ERROR:  $message") ?? return 0
+    let end = log[from..log.len()].clone()
+    if number_after(end, "near line ") is .Some(n) { return n }
+    let first = end.split("\n")[0].clone()
+    let n = number_after(first, " at character ") ?? return 0
+    // Postgres empties lines that start with \echo, and puts the library's name in, before it counts.
+    let seen: u64 = 0
+    let lines = w.script.split("\n")
+    for i in 0..lines.len() {
+        let l = if lines[i].starts_with("\\echo") { "" } else { lines[i].replace("MODULE_PATHNAME", "$$libdir/${w.name}") }
+        for _ in l.chars() { seen += 1 }
+        seen += 1
+        if seen >= n { return i + 1 }
+    }
+    0
+}
+priv fn number_after(s: str, what: str) -> Option<u64> {
+    let at = (s.find(what) ?? return .None) + what.len()
+    let end = s.skip_bytes(at) { c => base.digit(c) }
+    try { .Some(std.num.parse_u64(s[at..end])?) } catch { _ => .None }
+}

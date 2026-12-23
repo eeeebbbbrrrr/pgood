@@ -25,7 +25,7 @@ priv fn while_taken(port: u16, p: base.Paths, at: Place, i: Install) -> Dev need
 }
 
 priv fn live(home: str) needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
-    let p = base.Paths { fixed: [], rules: "", testing: "", shared: home.clone(), blood: "" }
+    let p = base.Paths { fixed: [], rules: "", testing: "", templates: "", shared: home.clone(), blood: "" }
     // What a killed build leaves is swept, and is never taken for an install.
     std.sys.Fs.make_dir_all("$home/pg/18/.build/postgresql-18.7")?
     let wish = Wish { release: Release { major: 18, version: "18.7" } }

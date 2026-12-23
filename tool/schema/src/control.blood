@@ -1,7 +1,7 @@
 /// The control file (04, section 9): `[extension]` of pgood.toml as Postgres reads it.
 namespace schema
 
-pub struct Control {
+@derive(Eq, Show) pub struct Control {
     pub name: str
     pub version: str
     pub comment: str = ""

@@ -11,6 +11,15 @@ pub fn counts(all: Vec<(Ran, Verdict)>) -> (u64, u64, u64, u64) {
 priv fn seconds(ms: u64) -> str { "${ms / 1000}.${ms % 1000 / 100} s" }
 priv fn indented(s: str) -> str { s.trim().replace("\n", "\n  ") }
 
+/// Blood says `blood failure: assert failed in geo:geo.a name#91b4 (geo/src/geo.blood:15)`. The place comes first here.
+pub fn tidy(why: str, package: str) -> str {
+    let first = why.split("\n")[0].clone()
+    if !first.starts_with("blood failure: ") || !first.ends_with(")") { return why.clone() }
+    let open = first.rfind(" ($package/") ?? return why.clone()
+    let end = first.find(" in ") ?? open
+    "${first[open + package.len() + 3..first.len() - 1]}: ${first["blood failure: ".len()..end]}${why[first.len()..why.len()]}"
+}
+
 /// `log` holds the server's log lines for a test, by its index.
 pub fn report(h: Heading, pure: Pure, items: Vec<source.Export>, all: Vec<(Ran, Verdict)>, selected: u64, ms: u64, log: Map<u64, Vec<str>>) -> str {
     let out = "pg${h.major}  ${h.project}  ${if h.release { "release" } else { "dev" }}  seed ${h.seed}\n"
@@ -24,7 +33,7 @@ pub fn report(h: Heading, pure: Pure, items: Vec<source.Export>, all: Vec<(Ran, 
     if absent > 0 { out.push(", $absent not for pg${h.major}") }
     for (n, what) in [(failed, "failed"), (crashed, "crashed"), (hung, "timed out"), (selected - all.len(), "not run")] { if n > 0 { out.push(", $n $what") } }
     out.push("   ${seconds(ms)}\n")
-    for (name, why) in pure.failed { out.push("\nFAILED  $name\n  ${indented(why)}\n") }
+    for (name, why) in pure.failed { out.push("\nFAILED  $name\n  ${indented(tidy(why, h.project))}\n") }
     for (r, v) in all {
         let (word, why) = match v { .Passed => continue, .Failed(w) => ("FAILED", w.clone()), .Crashed(w) => ("CRASHED", w.clone()), .Hung(w) => ("TIMED OUT", w.clone()) }
         let i = items[r.index]

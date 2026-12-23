@@ -1,0 +1,70 @@
+/// `pgood new`: a project from templates/basic, which is itself a project that PGOOD's own tests build (06, section 13.1).
+namespace pgood
+
+/// The template's name for itself, in its files and in their names.
+priv const TEMPLATE_NAME: str = "my_extension"
+priv const TEMPLATE: [str; 6] = ["package.blood", "pgood.toml", "src/my_extension.blood", "AGENTS.md", "README.md", ".gitignore"]
+/// Names that mean something else to Blood's compiler or to the workspace that pgood makes.
+priv const TAKEN: [str; 27] = ["pgood", "pgsys", "glue", "std", "testing", "fn", "let", "if", "else", "match", "for", "while", "loop", "pub", "priv", "struct", "enum", "type", "test", "const", "use", "service", "provide", "needs", "fails", "namespace", "linear"]
+
+/// None if the name is good, else why not.
+priv fn bad_name(name: str) -> Option<str> {
+    let near: Vec<u8> = []
+    for c in std.bytes.of_str(name) {
+        if (c >= 'a' && c <= 'z') || (!near.is_empty() && (c == '_' || base.digit(c))) { near.push(c) }
+        else if c >= 'A' && c <= 'Z' { near.push(c + 32) }
+        else if !near.is_empty() && (c == '-' || c == ' ' || c == '.') { near.push('_') }
+    }
+    let good = (std.text.from_utf8_slice(near) ?? "").clone()
+    if (TAKEN.any { t => t == name }) { return .Some("`$name` is taken by Blood or pgood. Try: pgood new ${name}_ext") }
+    if name.starts_with("pg_") { return .Some("names that start with pg_ belong to Postgres. Try: pgood new ${name[3..name.len()]}") }
+    if name.len() > 40 { return .Some("a name can have at most 40 characters") }
+    if good == name && !name.is_empty() { return .None }
+    .Some("a name has lower-case letters, digits and `_`, and starts with a letter${if good.is_empty() { "" } else { ". Try: pgood new $good" }}")
+}
+
+@derive(std.Json) priv struct NewEvent { format: u32, event: str, name: str, directory: str, files: Vec<str>, majors: Vec<u32> }
+
+priv fn new_command(name: str, words: Vec<str>, under: str, json: bool) -> u8 needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    if bad_name(name) is .Some(why) { fail base.Stop { code: 2, why } }
+    let p = base.paths()?
+    let have: Vec<u32> = []
+    let released: Vec<u32> = []
+    for i in postgres.installs(known_configs([])?)? {
+        have.push(i.major)
+        // `18.6`, not `19rc1`.
+        if std.bytes.of_str(i.release()).filter({ c => !base.digit(c) && c != '.' }).is_empty() { released.push(i.major) }
+    }
+    have.sort()
+    let all: Vec<u32> = if have.is_empty() { postgres.majors() } else { have.clone() }
+    let s = project.select(if words.is_empty() { ["all"] } else { words.clone() }, if words.is_empty() { all.clone() } else { postgres.majors() }, all[all.len() - 1]) catch { project.BadSelector { word, .. } => fail base.Stop { code: 2, why: "pgood does not support Postgres $word" } }
+    if !s.filters.is_empty() { fail base.Stop { code: 2, why: "`${s.filters[0]}` is not a major version. Write 18 or all" } }
+    let dir = if under == "." { name.clone() } else { "$under/$name" }
+    if std.sys.Fs.exists(dir)? { fail base.Stop { code: 2, why: "$dir exists already" } }
+    let files: Vec<str> = []
+    for f in TEMPLATE {
+        let to = f.replace(TEMPLATE_NAME, name)
+        std.sys.Fs.make_dir_all(base.above("/$dir/$to")[1..base.above("/$dir/$to").len()])?
+        std.sys.write_text("$dir/$to", filled(f, base.read("${p.templates}/basic/$f")?, name, s.majors, released))?
+        files.push(to)
+    }
+    if json { say("${std.json.encode(NewEvent { format: FORMAT, event: "new", name: name.clone(), directory: std.sys.Fs.resolve(dir)?, files, majors: s.majors.clone() })}\n") }
+    else {
+        say("$dir/\n")
+        for f in files { say("  $f\n") }
+        note(if have.is_empty() { "Next: pgood init ${s.majors[s.majors.len() - 1]}, which builds a Postgres to work with, then: cd $dir && pgood run" } else { "Next: cd $dir && pgood run" })
+    }
+    0
+}
+/// A file of the template for this project. Versions that are still in development are not the default.
+priv fn filled(file: str, text: str, name: str, majors: Vec<u32>, released: Vec<u32>) -> str {
+    let out = text.replace(TEMPLATE_NAME, name)
+    if file != "pgood.toml" { return out }
+    let usual = majors[majors.len() - 1]
+    for m in majors { if released.contains(m) { usual = m } }
+    let lines: Vec<str> = []
+    for l in out.split("\n") {
+        lines.push(if l.starts_with("versions = ") { "versions = [${std.text.join(["$m" for m in majors], ", ")}]" } else if l.starts_with("default = ") { "default = $usual" } else { l.clone() })
+    }
+    std.text.join(lines, "\n")
+}

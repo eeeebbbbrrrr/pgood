@@ -1,0 +1,135 @@
+/// Mistakes in the author's code, at the author's places (06, section 6.5).
+namespace project
+
+/// `line` is as written, before pgood took the annotations out. `more`: hints and other places.
+@derive(Eq, Show) pub struct Fault { pub file: str, pub line: u64, pub col: u64, pub code: str = "", pub why: str, pub more: Vec<str> = [], pub text: str = "", pub majors: Vec<u32> = [] }
+pub struct Faults { pub all: Vec<Fault> }
+
+pub fn fault(file: str, line: u64, col: u64, code: str, why: str, text: str) -> Fault {
+    let lines = text.split("\n")
+    Fault { file: file.clone(), line, col, code: code.clone(), why: why.clone(), text: if line > 0 && line <= lines.len() { lines[line - 1].clone() } else { "" } }
+}
+priv fn fault_of(p: source.Problem, text: str) -> Fault { fault(p.span.file, p.span.line, p.span.col, "", p.why, text) }
+
+/// `src/geo.blood:12:5: what is wrong`, the line, and hints. `of` is how many majors were tried.
+pub fn Fault.show(f: Fault, of: u64) -> str {
+    let some = if f.majors.is_empty() || f.majors.len() == of { "" } else { " (${std.text.join(["pg$m" for m in f.majors], ", ")})" }
+    let out = "${f.file}:${f.line}:${f.col}: ${f.why}${if f.code.is_empty() { "" } else { " [${f.code}]" }}$some\n"
+    if !f.text.trim().is_empty() {
+        let number = "${f.line}"
+        let under = ""
+        let n: u64 = 1
+        for c in f.text.chars() { if n >= f.col { break }; under.push(if c == '\t' { "\t" } else { " " }); n += 1 }
+        out.push("  $number | ${f.text}\n  ${" ".repeat(number.len())} | $under^\n")
+    }
+    for m in f.more { out.push("  $m\n") }
+    out
+}
+
+/// The same mistake in several majors is told once.
+pub fn merged(all: Vec<(u32, Fault)>) -> Vec<Fault> {
+    let out: Vec<Fault> = []
+    for (major, f) in all {
+        let at: u64 = 0
+        while at < out.len() && !(out[at].file == f.file && out[at].line == f.line && out[at].col == f.col && out[at].why == f.why) { at += 1 }
+        if at == out.len() { out.push(f.clone()) }
+        if !out[at].majors.contains(major) { out[at].majors.push(major) }
+    }
+    out.sort_by_key { f => (f.file.clone(), f.line, f.col) }
+    out
+}
+
+@derive(std.Json) priv struct Said { diagnostics: Vec<str> = [], message: str = "" }
+/// From what `blood --json` prints. Mistakes in the glue are told only if there are none of the author's, whose
+/// consequences they usually are.
+priv fn faults_in(json: str, package: str, glue: str, w: Projected) -> Vec<Fault> {
+    let own: Vec<Fault> = []
+    let ours: Vec<Fault> = []
+    let said = std.json.decode<Said>(json.trim()) catch { _ => return [] }
+    for d in said.diagnostics {
+        let (f, authors) = fault_in(d, package, glue, w)
+        if own.contains(f) || ours.contains(f) { continue }
+        if authors { own.push(f) } else { ours.push(f) }
+    }
+    if own.is_empty() { ours } else { own }
+}
+
+/// `path:12:5` in three parts.
+priv fn place(s: str) -> Option<(str, u64, u64)> {
+    let parts = s.split(":")
+    if parts.len() < 3 { return .None }
+    try { .Some((parts[0].clone(), std.num.parse_u64(parts[1])?, std.num.parse_u64(parts[2])?)) } catch { _ => .None }
+}
+
+/// One diagnostic of Blood:
+///     [check] rejected type_mismatch: expected `i32`, found `str` (geo.f) at geo/src/geo.blood:3:5 (expr 1)
+///       --> geo/src/geo.blood:3:5
+///     and its excerpt; then other places, ` at path:3:1 (expr 0): borrowed here`, and `  hint: ..`
+/// Also whether Blood found it in the author's package, not in the glue.
+priv fn fault_in(d: str, package: str, glue: str, w: Projected) -> (Fault, bool) {
+    let lines = d.split("\n")
+    let head = lines[0].clone()
+    let at: (str, u64, u64) = ("", 0, 0)
+    let more: Vec<str> = []
+    for l in lines[1..lines.len()] {
+        let t = l.trim()
+        if at.0.is_empty() && t.starts_with("--> ") { at = place(t[4..t.len()].clone()) ?? at }
+        if t.starts_with("hint: ") { more.push(t.clone()) }
+        if l.starts_with(" at ") && t.split(" ").len() > 2 && t.contains("): ") {
+            let (path, line, col) = place(t.split(" ")[1].clone()) ?? continue
+            more.push("${path.strip_prefix("$package/") ?? path}:$line:$col: ${t[(t.find("): ") ?? 0) + 3..t.len()]}")
+        }
+    }
+    // `[check] rejected code: why (where) at place`
+    let code = ""
+    if head.starts_with("[") && head.contains(": ") {
+        let colon = head.find(": ") ?? 0
+        let words = head[0..colon].clone().split(" ")
+        code = words[words.len() - 1].clone()
+        head = head[colon + 2..head.len()].clone()
+    }
+    if !at.0.is_empty() { head = head[0..head.rfind(" at ${at.0}:${at.1}:${at.2}") ?? head.len()].clone() }
+    if head.ends_with(")") { head = head[0..head.rfind(" (") ?? head.len()].clone() }
+    if !head.contains(" ") { head = "${code.replace("_", " ")}: $head" }
+    if at.0.starts_with("$package/") {
+        let file = at.0[package.len() + 1..at.0.len()].clone()
+        return (Fault { more, ..fault(file, at.1, at.2, code, head, w.text(file)) }, true)
+    }
+    // Glue has one line for each function of the author.
+    let line = if at.0 == "glue/src/glue.blood" && at.1 > 0 { (glue.split("\n")[std.num.min(at.1, glue.split("\n").len()) - 1]).clone() } else { "" }
+    if !line.is_empty() && (w.items.find { i => line.contains("\"${i.symbol()}\"") }) is .Some(i) {
+        let quoted = head.split("`")
+        let why = if code == "service_wiring" && quoted.len() > 1 { "`${i.name}` needs `${quoted[1]}`, which functions that Postgres calls do not have" }
+            else if head.starts_with("expected `pgood.Error`, found `") { "`${i.name}` fails with `${quoted[3]}`, but Postgres can only be told a `pgood.Error`: catch the other one and make one of it" }
+            else { "`${i.name}` cannot be called from Postgres: $head" }
+        return (fault(i.file, i.line, 1, code, why, w.text(i.file)), false)
+    }
+    (Fault { file: "pgood", line: at.1, col: at.2, code, why: "this is a bug in PGOOD, not in your code: ${at.0}: $head", more }, false)
+}
+
+/// Where line `n` of a script is from: the last remark above it that names a place, `-- src/geo.blood:12 geo.f`.
+pub fn origin(script: str, n: u64) -> Option<(str, u64)> {
+    let lines = script.split("\n")
+    let i = std.num.min(n, lines.len())
+    while i > 0 {
+        i -= 1
+        if !lines[i].starts_with("-- ") { continue }
+        let parts = lines[i][3..lines[i].len()].clone().split(" ")[0].clone().split(":")
+        if parts.len() == 2 && (parts[0].ends_with(".blood") || parts[0].ends_with(".sql")) { return try { .Some((parts[0].clone(), std.num.parse_u64(parts[1])?)) } catch { _ => .None } }
+    }
+    .None
+}
+/// The first line from `from` on that reads like `wanted`, and its column. Finds a line of a script in custom SQL; for SQL
+/// that pgood made there is none, and `from` stays.
+pub fn same_line(text: str, from: u64, wanted: str) -> (u64, u64) {
+    let lines = text.split("\n")
+    for i in from - 1..lines.len() { if !wanted.trim().is_empty() && lines[i].trim() == wanted.trim() { return (i + 1, lines[i].skip_bytes(0) { c => c == ' ' || c == '\t' } + 1) } }
+    (from, 1)
+}
+/// The blocks between blank lines that contain one of the words, or all of the text if there are no words.
+pub fn slice(text: str, words: Vec<str>) -> str {
+    if words.is_empty() { return text.clone() }
+    let out: Vec<str> = []
+    for b in text.split("\n\n") { if (words.any { w => b.contains(w) }) { out.push(b.trim_end().clone()) } }
+    std.text.join(out, "\n\n")
+}

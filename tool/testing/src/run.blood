@@ -9,11 +9,12 @@ priv fn Job.drop(move j: Job) needs { std.sys.Net, std.sys.Poll } { let Job { co
 
 priv fn Plan.verdict(p: Plan, r: Ran) -> Verdict { judge(r, p.items[r.index].expects, p.limit_ms) }
 
-/// The tests in the order given, apart for each set of server settings. Those that need none come first.
-pub fn groups(items: Vec<source.Export>, order: Vec<u64>) -> Vec<(Vec<str>, Vec<u64>)> {
+/// The tests in the order given, apart for each set of server settings. Those that need none come first. A test that
+/// this major does not have is with them, to be counted: the major may not know its settings either.
+pub fn groups(items: Vec<source.Export>, order: Vec<u64>, major: u32) -> Vec<(Vec<str>, Vec<u64>)> {
     let out: Vec<(Vec<str>, Vec<u64>)> = [([], [])]
     for i in order {
-        let conf = items[i].expects.conf
+        let conf: Vec<str> = if items[i].gate.has(major.to_u64()) { items[i].expects.conf.clone() } else { [] }
         let at: u64 = 0
         while at < out.len() && out[at].0 != conf { at += 1 }
         if at == out.len() { out.push((conf.clone(), [])) }
@@ -137,9 +138,20 @@ priv fn ending_of(r: Result<(), pg.Error>, mut c: pg.Conn) -> Ending {
 }
 priv fn cell(row: Vec<Option<Vec<u8>>>, i: u64) -> str { match row[i] { .Some(b) => (std.text.from_utf8_slice(b) ?? "").clone(), .None => "" } }
 
-/// Creates the functions of a library in the database that every test uses.
-pub fn install(s: postgres.Server, b: project.Built) needs { std.sys.Host } fails { base.Stop } {
+/// Creates the extension and then its test functions, in the database that every test uses.
+pub fn install(s: postgres.Server, name: str, first: Vec<str>, tests: str) needs { std.sys.Host } fails { base.Stop } {
     let c = s.dial() catch { e => fail base.Stop { code: 1, why: "cannot connect: ${std.text.show(e)}" } }
     defer c.close()
-    let _ = c.simple_query("${b.functions}${b.tests}".replace(":library", "'${b.library.replace("'", "''")}'")) catch { e => fail base.Stop { code: 1, why: "creating the functions: ${std.text.show(e)}" } }
+    let r: Result<(), pg.Error> = try {
+        let _ = c.simple_query("set client_min_messages = warning")?
+        for e in first { let _ = c.simple_query("create extension if not exists \"$e\" cascade")? }
+        let _ = c.simple_query("create extension \"$name\" cascade")?
+        let _ = c.simple_query(tests)?
+        ()
+    }
+    match r {
+        .Ok(_) => {}
+        .Err(.Server(e)) => fail base.Stop { code: 1, why: "creating the extension: ${e.message}${if e.detail.is_empty() { "" } else { "\n${e.detail}" }}" }
+        .Err(e) => fail base.Stop { code: 1, why: "creating the extension: ${std.text.show(e)}" }
+    }
 }

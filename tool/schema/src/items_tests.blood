@@ -1,0 +1,45 @@
+namespace schema
+
+/// The script for 18, or what is wrong.
+priv fn sql_of(text: str, files: Map<str, str>) -> str {
+    try {
+        let f = source.read("src/geo.blood", text)?
+        let all = entities(f.items, source.exports(f)?, files, 18)?
+        script(Extension { name: "geo", major: 18, relocatable: false }, all, [])?
+    } catch {
+        source.Problems { all } => std.text.join([p.text() for p in all], "\n")
+        Problems { all } => std.text.join([p.report() for p in all], "\n")
+    }
+}
+priv fn sql_for(text: str) -> str { sql_of("namespace geo\n$text", Map.new()) }
+/// Without line breaks and indentation.
+priv fn flat(s: str) -> str { std.text.join(s.split("\n").filter { l => !l.starts_with("--") }.map { l => l.trim().clone() }, " ") }
+
+test "a function with its options, its doc and its arguments" {
+    let s = flat(sql_for("/// Twice as much.\n@pg.fn(name: \"double\", immutable, parallel_safe, cost: 5)\npub fn twice(@pg.arg(name: \"value\", default: \"1\") n: i32) -> i64 { 0 }"))
+    assert s.contains("value int4 DEFAULT 1") && s.contains("IMMUTABLE") && s.contains("PARALLEL SAFE") && s.contains("COST 5") && s.contains("STRICT") && s.contains("'entry_pgood_fn_twice'")
+    assert s.contains("'Twice as much.'")
+}
+test "a function belongs to the schema of its namespace, and to the majors of its gate" {
+    let s = sql_for("@pg.schema(\"geo_admin\")\nnamespace geo.admin\n@pg.fn pub fn a() { }\n@pg.only(max: 17) @pg.fn pub fn b() { }")
+    assert s.contains("CREATE SCHEMA geo_admin") && s.contains("geo_admin.a()") && !s.contains("geo_admin.b()")
+}
+test "an operator finds its function" {
+    assert flat(sql_for("@pg.fn(immutable) @pg.operator(name: \"<+>\", commutator: \"<+>\") pub fn add(a: i32, b: i32) -> i32 { a }")).contains("CREATE OPERATOR <+>")
+}
+test "custom SQL comes after what it requires, from the source and from files" {
+    let files: Map<str, str> = Map.new()
+    files.insert("sql/v.sql", "-- @pg.only(max: 17)\nSELECT 17;\n-- @pg.end\nCREATE VIEW v AS SELECT z();\n")
+    let s = sql_of("namespace geo\n@pg.sql_file(\"sql/v.sql\", requires: [z])\n@pg.sql(name: \"t\", creates: [table: \"t\"], \"\"\"\n    CREATE TABLE t ();\n    \"\"\")\n@pg.fn pub fn z() -> i32 { 1 }", files)
+    assert s.contains("CREATE TABLE t ();") && !s.contains("SELECT 17")
+    assert (s.find("z()") ?? 0) < (s.find("CREATE VIEW") ?? 0)
+}
+test "mistakes have the place of what is wrong" {
+    std.test.expect(sql_for("\n@pg.fn(requires: [nothing]) pub fn a() { }"), "src/geo.blood:3:29: nothing is called `nothing` [PG0303]")
+    assert sql_for("@pg.fn pub fn a(p: point) { }").starts_with("src/geo.blood:2:20: ")
+}
+test "types, contexts and NULL" {
+    let s = flat(sql_for("@pg.fn pub fn f(cx: pgood.Context, a: [f64], b: pgood.Array<pgood.Text>) -> Vec<Option<str>> { [] }\n@pg.fn pub fn g(a: i32, b: Option<i32>) { }"))
+    assert s.contains("f(a float8[], b text[]) RETURNS text[]") && s.contains("STRICT")
+    assert s.contains("g(a int4, b int4) RETURNS void") && s.split("STRICT").len() == 2
+}

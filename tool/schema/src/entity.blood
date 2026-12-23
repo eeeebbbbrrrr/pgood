@@ -2,7 +2,7 @@
 namespace schema
 
 /// Where the author wrote it.
-@derive(Eq, Show) pub struct At { pub file: str = "", pub line: u32 = 0 }
+@derive(Eq, Show) pub struct At { pub file: str = "", pub line: u32 = 0, pub col: u32 = 0 }
 
 /// One SQL object, or the group of objects that one annotation makes. An item with several annotations gives several
 /// entities with one `path`; whoever names the path means all of them.
@@ -155,6 +155,12 @@ pub struct Extension {
 pub fn Problem.text(p: Problem) -> str {
     let out = "error[${p.code}]: ${p.at.file}:${p.at.line}: ${p.why}"
     for m in p.more { out.push("\n   $m") }
+    out
+}
+/// As compilers and editors write a place.
+pub fn Problem.report(p: Problem) -> str {
+    let out = "${p.at.file}:${p.at.line}:${p.at.col}: ${p.why} [${p.code}]"
+    for m in p.more { out.push("\n    $m") }
     out
 }
 pub struct Problems { pub all: Vec<Problem> }

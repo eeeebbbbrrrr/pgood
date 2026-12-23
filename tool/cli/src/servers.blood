@@ -30,11 +30,22 @@ priv fn aim(p: base.Paths, words: Vec<str>, w: Where) -> Aim needs { std.sys.Fs 
             let j = project.find_project(w.directory ?? ".")?
             versions = j.settings.versions.clone()
             usual = j.settings.usual
-            postgres.place_of(p, j.root, j.name)
+            place_for(p, j, .None)?
         }
     }
     let s = project.select(words, versions, usual) catch { project.BadSelector { word, why } => fail base.Stop { code: 2, why: "$word: $why" } }
     Aim { at, majors: s.majors.clone(), named: s.filters.len() < words.len(), rest: s.filters.clone() }
+}
+/// The servers of a checkout, or a named set, with the project's database.
+priv fn place_for(p: base.Paths, j: project.Project, instance: Option<str>) -> postgres.Place fails { base.Stop } {
+    match instance {
+        .Some(name) => postgres.named_place(p, name)?
+        .None => {
+            let at = postgres.place_of(p, j.root, j.settings.control.name)
+            if !j.settings.database.is_empty() { at.database = j.settings.database.clone() }
+            at
+        }
+    }
 }
 priv fn only_majors(a: Aim) fails { base.Stop } {
     if !a.rest.is_empty() { fail base.Stop { code: 2, why: "`${a.rest[0]}` is not a major version. Write 18, all or default" } }
@@ -128,7 +139,6 @@ priv fn status_command(words: Vec<str>, all: bool, w: Where) -> u8 needs { std.s
     0
 }
 
-/// Without --command, psql takes the place of pgood, so the terminal and signals behave as they should.
 priv fn connect_command(words: Vec<str>, sql: Vec<str>, psql: Option<str>, w: Where) -> u8 needs { std.sys.Host, std.sys.ProcSys } fails { base.Stop, std.sys.IoError } {
     let p = base.paths()?
     let a = aim(p, words, w)?
@@ -137,11 +147,15 @@ priv fn connect_command(words: Vec<str>, sql: Vec<str>, psql: Option<str>, w: Wh
     let i = installs_for(a.majors)?[0].clone()
     let s = postgres.start_devs(p, a.at, [i.clone()], [])?[0].clone()
     if s.fresh { note("pg${i.major}  started on port ${s.dev.record.port}") }
+    open_psql(i, s.dev, if a.rest.is_empty() { s.dev.record.database.clone() } else { a.rest[0].clone() }, psql, sql)?
+}
+/// psql takes the place of pgood, so the terminal and signals behave as they should.
+priv fn open_psql(i: postgres.Install, d: postgres.Dev, database: str, psql: Option<str>, sql: Vec<str>) -> u8 needs { std.sys.Host, std.sys.ProcSys } fails { base.Stop, std.sys.IoError } {
     let program = psql.clone() ?? "${i.bin}/psql"
     if program.contains("/") && !std.sys.Fs.exists(program)? { program = "psql" }
     let argv: Vec<str> = ["env"]
     for (k, _) in std.sys.Env.vars() { if k.starts_with("PG") && !k.starts_with("PGOOD") && k != "PGPASSFILE" { argv.push("-u"); argv.push(k.clone()) } }
-    for x in [program, "-h", s.dev.host(), "-p", "${s.dev.record.port}", "-U", s.dev.record.user.clone(), "-d", if a.rest.is_empty() { s.dev.record.database.clone() } else { a.rest[0].clone() }] { argv.push(x.clone()) }
+    for x in [program, "-h", d.host(), "-p", "${d.record.port}", "-U", d.record.user.clone(), "-d", database.clone()] { argv.push(x.clone()) }
     for q in sql { argv.push("-c"); argv.push(q.clone()) }
     // `env` finds the program on PATH and drops the variables that would lead psql elsewhere.
     std.sys.exec_replace("/usr/bin/env", argv, std.sys.Env.snapshot()) catch { e => fail base.Stop { code: 3, why: "cannot run psql: ${std.text.show(e)}" } }
