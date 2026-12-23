@@ -3,7 +3,7 @@
 namespace schema
 
 /// `services`: what the author's functions may need, besides those that `provided` adds.
-pub struct Glue { pub services: str, own: Owns, kinds: Vec<str> = [], pub layers: Vec<str> = [], pub blood: str, pub c: str, pub tests: str, pub exports: Vec<str> }
+pub struct Glue { pub services: str, own: Owns, kinds: Vec<str> = [], pub typed: str = "", pub layers: Vec<str> = [], pub blood: str, pub c: str, pub tests: str, pub exports: Vec<str> }
 pub struct Twice { pub name: str, pub first: str, pub second: str }
 /// What the layers of the author add for callbacks, as bindgen.implement writes it. `entries`: a function up to its body, what is
 /// provided around the body in this order, and the body.
@@ -12,7 +12,7 @@ pub struct Added { pub blood: str = "", pub c: str = "", pub entries: Vec<(str, 
 /// `body` with every service that an author can need. The layers of `pgood` need the others, so they are inside.
 pub fn Glue.provided(g: Glue, body: str) -> str {
     let inside = if g.layers.is_empty() { "{ $body }" } else { "{ provide { ${std.text.join(g.layers, ", ")} } { $body } }" }
-    "{ provide { ${g.services} } { provide { pgood.Mem.Live, pgood.Log.Live, pgood.testing.Server.Live } $inside } }"
+    "{ provide { ${g.services} } { provide { pgood.Mem.Live, pgood.Log.Live, pgood.testing.Server.Live${g.typed} } $inside } }"
 }
 
 /// `all`: the items that make types. `testing`: also what `pgood test` asks for: faults, and what a test left behind.
@@ -24,6 +24,8 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
     g.tests = "create schema pgood_tests;\n"
     for i in items { if i.role == .Addresses { g.services.push(", ${i.full_name()}") } }
     if parks(items, all) { g.services.push(", Parked"); g.add_dropper() }
+    // The typed bindings are there for those who say that they need them.
+    for s in ["pgapi.Transaction", "pgapi.Backend", "pgapi.Fields"] { if all.any({ i => signature(i).needs.contains(s) }) { g.typed.push(", $s.Live") } }
     let hook = items.any { i => i.role == .LogHook }
     if !more.entries.is_empty() { g.services.push(", Joined"); g.blood.push(more.blood); g.c.push(more.c); g.layers = more.layers.clone() }
     for (head, around, body) in more.entries {
@@ -36,7 +38,7 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
         let symbol = i.symbol()
         if seen.lookup(symbol) is .Some(first) { fail Twice { name: i.name.clone(), first, second: "${i.file}:${i.line}" } }
         seen.insert(symbol, "${i.file}:${i.line}")
-        match i.role { .Init | .Addresses => {}, .Callback | .LogHook => g.add_callback(i), .Function | .Test => g.add(i)? }
+        match i.role { .Init | .Addresses => {}, .Callback | .LogHook => g.add_callback(i), .Function | .Test => g.add(i)?, .Trigger | .EventTrigger => g.add_trigger(i)? }
     }
     g.blood.push(g.own.functions())
     for i in all { if i.note("type").is_some() { g.add_type(i) }; if i.note("aggregate") is .Some(n) { g.add_aggregate(i, n)? }; if i.note("series").is_some() { g.add_series(i)? } }
@@ -128,6 +130,11 @@ pub fn Glue.passed(mut g: Glue, space: str, all: Vec<source.Param>, from: u64, s
             if home == "Cache" && !out.params.contains("site_: u64") { out.params.push("site_: u64"); out.types.push("uint64"); out.gives.push("(uint64) fcinfo->flinfo") }
             out.setup.push("let h${i}_: pgood.Held<$t> = $find${g.kind(t)}, Parked.dropper().raw())?; let c${i}_ = pgood.$home { value: h${i}_.take() }; defer h${i}_.put(move c${i}_.value); ")
             out.args.push("mut c${i}_")
+            continue
+        }
+        if typ == CALL {
+            out.params.push("f_: u64"); out.types.push("uint64"); out.gives.push("(uint64) fcinfo")
+            out.args.push("std.ffi.MutPtr.from_raw(f_)")
             continue
         }
         let .Some(k) = g.own.taken(typ, n, strict) else { fail no_such(p.ty) }

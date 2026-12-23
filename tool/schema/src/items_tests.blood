@@ -73,3 +73,7 @@ test "a series is a function that returns a set" {
     let s = flat(sql_for("@pg.series(returns_table: \"n, word\", stable, rows: 9) pub struct WordList { n: i32 }\npub fn WordList.start(line: str) -> WordList { WordList { n: 0 } }\npub fn WordList.next(mut s: WordList) -> Option<(i32, str)> { .None }"))
     assert s.contains("CREATE FUNCTION word_list(line text) RETURNS TABLE (n int4, word text)") && s.contains("STABLE") && s.contains("ROWS 9") && s.contains("'entry_pgood_series_geo_WordList'")
 }
+test "a trigger function takes nothing in SQL" {
+    let s = flat(sql_for("@pg.trigger(name: \"touch\") pub fn t(e: pgapi.TriggerData, cx: pgood.Context) -> pgood.TriggerResult { .Keep }\n@pg.event_trigger pub fn u(e: pgsys.EventTriggerData) { }"))
+    assert s.contains("CREATE FUNCTION touch() RETURNS trigger LANGUAGE c") && s.contains("'entry_pgood_trigger_t'") && s.contains("CREATE FUNCTION u() RETURNS event_trigger")
+}

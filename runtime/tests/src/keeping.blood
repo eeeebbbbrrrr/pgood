@@ -84,3 +84,14 @@ pub fn Gaps.next(mut s: Gaps) -> Option<Option<i32>> { if s.at == s.to { return 
     assert pgood.testing.Server.value("select count(*) from gaps(5, 1) g")? == "4"
     assert pgood.testing.Server.error("select * from gaps(5, null)")?.sqlstate() == "22004"
 }
+
+/// A function that says so gets the typed bindings.
+@pg.fn pub fn relation_name(oid: pgsys.Oid) -> Option<str> needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+    let here = pgood.here()
+    let n = pgapi.Transaction.get_rel_name(oid, pgapi.MemoryContext.lent(here.cx(), here.cx().raw()))?
+    match n { .Some(c) => .Some(pgood.label_at(here.cx(), c.raw().raw())?.to_owned()), .None => .None }
+}
+@pg.test pub fn typed_bindings_in_a_function() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select relation_name('pg_class'::regclass) || relation_name(1)::text is null")? == "t"
+    assert pgood.testing.Server.value("select relation_name(1259)")? == "pg_class"
+}

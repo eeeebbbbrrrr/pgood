@@ -21,6 +21,8 @@ pub fn entities(items: Vec<source.Item>, exports: Vec<source.Export>, sql: Map<s
             "enum" | "composite" | "domain" | "type" => r.own_type(i, n)
             "ordered" | "hashed" => r.class(i, n)
             "aggregate" => r.aggregate(i, n)
+            "trigger" => r.add_function(i, n, i.name(), "entry_pgood_trigger_${i.name()}", [], .Trigger, false)
+            "event_trigger" => r.add_function(i, n, i.name(), "entry_pgood_trigger_${i.name()}", [], .EventTrigger, false)
             "series" => r.series(i, n)
             "sql" => r.custom(i, n, value(n))
             "sql_file" => r.custom(i, n, sql.lookup(value(n)) ?? "")
@@ -66,7 +68,8 @@ priv fn Reader.function(mut r: Reader, i: source.Item, n: source.Note, e: source
     let args = r.args(i.namespace_, s.params.filter { p => r.own.columns(i.namespace_, p.ty).is_none() })
     let returns: Returns = .Nothing
     if s.result is .Some(t) { match r.own.given(r.own.full(i.namespace_, t.text)) { .Some(g) => returns = .One { ty: g.sql }, .None => r.problems.push(no_type(t)) } }
-    if !n.text("returns").is_empty() && !(returns is .Nothing) { returns = .One { ty: plain(n.text("returns")) } }
+    if !n.text("returns").is_empty() && !(returns is .Nothing) { if returns is .One { ty } { returns = .One { ty: r.chosen(ty, n.text("returns"), (s.result.clone() ?? source.TypeText { text: "", span: n.span.clone() }).text, n.span) } } }
+    if returns is .One { ty: .Sql { text } } && text.is_empty() { r.problems.push(Problem { code: source.CONTRADICTION, at: at_span(n.span), why: "a pgsys.Datum can be of any SQL type: say which with @pg.fn(returns: \"..\")" }); return }
     if rows is .Some(x) { returns = x } else if !n.text("returns_table").is_empty() { r.problems.push(Problem { code: source.CONTRADICTION, at: at_span(n.span), why: "`returns_table` names the columns of a set: let the last parameter take the rows, as in `row: (i32, str) -> () fails E`" }) }
     r.add_function(i, n, i.name(), "entry_${e.symbol()}", args, returns, strict)
 }
@@ -78,7 +81,7 @@ pub fn Reader.add_function(mut r: Reader, i: source.Item, n: source.Note, name: 
         volatility: if n.has("immutable") { .Immutable } else if n.has("stable") { .Stable } else { .Volatile }
         parallel: if n.has("parallel_safe") { .Safe } else if n.has("parallel_restricted") { .Restricted } else { .Unsafe }
         strict: strict && !args.is_empty()
-        leakproof: n.has("leakproof"), procedure: n.has("procedure"), security_definer: n.has("security_definer")
+        leakproof: n.has("leakproof"), window: n.has("window"), support: match n.get("support") { .Some(.Name(w)) => .Some(w.clone()), _ => .None }, procedure: n.has("procedure"), security_definer: n.has("security_definer")
         cost: number(n, "cost"), rows: number(n, "rows"), search_path: some(n.text("search_path"))
         statement: match n.get("sql") { .Some(.Text(t)) => .Written { text: t.clone() }, .Some(.Bool(false)) => .Omitted, _ => .Made }
     }
@@ -91,6 +94,12 @@ pub fn Reader.add_function(mut r: Reader, i: source.Item, n: source.Note, name: 
 }
 
 /// What SQL calls the parameters of a function, and their types.
+/// The SQL type that the author chose for a value that would be an `sql`.
+priv fn Reader.chosen(mut r: Reader, sql: Type, wanted: str, blood: str, at: source.Span) -> Type {
+    if stored_alike(sql, wanted) { return plain(wanted) }
+    r.problems.push(Problem { code: source.CONTRADICTION, at: at_span(at), why: "Postgres does not store a value of `$wanted` the way Blood reads and writes ${if blood.starts_with("O") { "an" } else { "a" }} `$blood`. With a `pgsys.Datum` there you decide what is in it" })
+    sql.clone()
+}
 pub fn Reader.args(mut r: Reader, space: str, params: Vec<source.Param>) -> Vec<Arg> {
     let args: Vec<Arg> = []
     for p in params {
@@ -99,10 +108,11 @@ pub fn Reader.args(mut r: Reader, space: str, params: Vec<source.Param>) -> Vec<
         let a = Arg { name: p.name.clone(), ty }
         for m in p.notes { if m.name == "arg" {
             if !m.text("name").is_empty() { a.name = m.text("name") }
-            if !m.text("type").is_empty() { a.ty = .Sql { text: m.text("type") } }
+            if !m.text("type").is_empty() { a.ty = r.chosen(a.ty, m.text("type"), p.ty.text, m.span) }
             a.default = some(m.text("default"))
             a.variadic = m.has("variadic")
         } }
+        if a.ty is .Sql { text } && text.is_empty() { r.problems.push(Problem { code: source.CONTRADICTION, at: at_span(p.span), why: "a pgsys.Datum can be of any SQL type: say which with @pg.arg(type: \"..\")" }); continue }
         args.push(a)
     }
     args

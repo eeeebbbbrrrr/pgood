@@ -14,6 +14,9 @@ namespace source
     Callback
     /// @pg.hook(emit_log, before)
     LogHook
+    /// @pg.trigger and @pg.event_trigger
+    Trigger
+    EventTrigger
     /// @pg.callback_addresses, on a `pub extern service` with the C entry points of callbacks: glue provides it.
     Addresses
 }
@@ -37,7 +40,7 @@ pub fn Export.full_name(e: Export) -> str { "${e.namespace_}.${e.name}" }
 /// The name in both languages. Postgres has functions with short names of its own. There is one `_PG_init`, and one body
 /// for each hook.
 pub fn Export.symbol(e: Export) -> str {
-    match e.role { .Function => "pgood_fn_${e.name}", .Test => "pgood_test_${e.name}", .Init => "pgood_init", .Callback => "pgood_callback_${e.name}", .LogHook => "pgood_hook_emit_log", .Addresses => e.full_name() }
+    match e.role { .Function => "pgood_fn_${e.name}", .Test => "pgood_test_${e.name}", .Init => "pgood_init", .Callback => "pgood_callback_${e.name}", .LogHook => "pgood_hook_emit_log", .Trigger | .EventTrigger => "pgood_trigger_${e.name}", .Addresses => e.full_name() }
 }
 
 /// The annotations that work, each with the arguments that do.
@@ -50,11 +53,13 @@ priv const WORKS: str = """
     type name schema align storage category preferred delimiter requires
     ordered
     hashed
-    fn returns_table rows name schema immutable stable volatile strict parallel_safe parallel_restricted parallel_unsafe leakproof procedure cost security_definer search_path returns requires sql
+    fn returns_table rows name schema immutable stable volatile strict parallel_safe parallel_restricted parallel_unsafe leakproof window support procedure cost security_definer search_path returns requires sql
     arg name type default variadic
     operator name commutator negator restrict join hashes merges
     aggregate name schema space hypothetical sort_operator parallel_safe parallel_restricted parallel_unsafe requires
     series name schema immutable stable volatile parallel_safe parallel_restricted parallel_unsafe cost rows returns_table requires
+    trigger name schema
+    event_trigger name schema
     cast implicit assignment explicit inout binary from to
     schema _ external
     sql _ name requires creates position
@@ -120,6 +125,8 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
         "fn" => .Function
         "test" => .Test
         "init" => .Init
+        "trigger" => .Trigger
+        "event_trigger" => .EventTrigger
         "callback" => { if n.text("type") != "MemoryContextCallbackFunction" { fail wrong(n.span, NOT_YET, "only @pg.callback(type: \"MemoryContextCallbackFunction\") is implemented so far") }
             .Callback }
         _ => { if [a.value.clone() for a in n.args] != [.Name("emit_log"), .Name("before")] { fail wrong(n.span, NOT_YET, "only @pg.hook(emit_log, before) is implemented so far") }
@@ -135,6 +142,12 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
     match e.role {
         .Function => {}
         .Callback | .LogHook => if e.params.len() != 1 || e.params[0].ty.text != "u64" || e.result.is_some() { fail wrong(i.span, UNFIT, "this callback takes one `u64` and returns nothing") }
+        .Trigger | .EventTrigger => {
+            let data = if e.role == .Trigger { "pgapi.TriggerData" } else { "pgsys.EventTriggerData" }
+            let result = (e.result.clone() ?? TypeText { text: "", span: i.span.clone() }).text
+            if e.params.any({ p => p.ty.text != data && p.ty.text != "pgood.Context" && p.ty.text != "pgapi.MemoryContext" }) || !(e.params.any { p => p.ty.text == data }) { fail wrong(i.span, UNFIT, "@pg.${n.name} takes a `$data`, and a `pgood.Context` or `pgapi.MemoryContext` if it makes a row. Postgres gives it nothing else: `create trigger .. execute function f('x')` puts 'x' into the `$data`") }
+            if !result.is_empty() && !(e.role == .Trigger && result == "pgood.TriggerResult") { fail wrong(i.span, UNFIT, if e.role == .Trigger { "a trigger returns a `pgood.TriggerResult`, or nothing if it leaves the row as it is" } else { "an event trigger returns nothing" }) }
+        }
         .Test => if e.params.any({ p => p.ty.text != "pgood.Context" }) || e.result.is_some() { fail wrong(i.span, UNFIT, "@pg.test takes nothing but a `pgood.Context`, and returns nothing") }
         _ => if !e.params.is_empty() || e.result.is_some() { fail wrong(i.span, UNFIT, "@pg.${n.name} takes nothing and returns nothing") }
     }

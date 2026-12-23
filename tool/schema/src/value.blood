@@ -41,6 +41,29 @@ priv fn element(t: str, made: bool) -> Option<str> {
     match t { "pgood.Text" => .Some("text"), "pgood.Bytea" => .Some("bytea"), "str" if made => .Some("text"), "Vec<u8>" if made => .Some("bytea"), _ => .None }
 }
 
+/// SQL types whose values are the same bytes in the same place. One can stand for another of its line.
+priv const ALIKE: str = """
+    text varchar bpchar json xml
+    int4 date
+    int8 timestamp timestamptz time money
+    oid regproc regprocedure regoper regoperator regclass regcollation regtype regrole regnamespace regconfig regdictionary
+    internal cstring
+    """
+/// Whether an author can write `wanted` for a value of Blood that is an `sql`. If not, Postgres would hand over an address
+/// where Blood reads a number, or the other way around, and the server would crash.
+pub fn stored_alike(sql: Type, wanted: str) -> bool {
+    let .Sql { text } = sql else { return false }
+    if text.is_empty() { return true }                   // a pgsys.Datum
+    let (a, b) = (folded(text), folded(wanted))
+    if a == b { return true }
+    if a.ends_with("[]") != b.ends_with("[]") { return false }
+    if a.ends_with("[]") { return stored_alike(plain(a[0..a.len() - 2].clone()), b[0..b.len() - 2].clone()) }
+    ALIKE.split("\n").any { l => let words = l.split(" "); words.contains(a) && words.contains(b) }
+}
+
+/// The call itself, for what no parameter stands for. It is no argument in SQL.
+priv const CALL: str = "std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>"
+
 /// One parameter. `c` and `gives` are the types and the values of what C passes, `abi` the types that Blood sees.
 /// `sql` is `.None` for a context, which is no argument in SQL.
 pub struct Taken {
@@ -54,7 +77,8 @@ pub struct Taken {
 /// `.None` if there is no such SQL type. `typ` has full names. `strict`: Postgres does not call the function if an argument is NULL.
 pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool) -> Option<Taken> {
     if typ == "pgood.Context" { return .Some(Taken { value: "cx_" }) }
-    if kept_type(typ).is_some() { return .Some(Taken {}) }          // Glue.passed knows more
+    if typ == "pgapi.MemoryContext" { return .Some(Taken { value: "pgapi.MemoryContext.lent(cx_, cx_.raw())" }) }
+    if kept_type(typ).is_some() || typ == CALL { return .Some(Taken {}) }          // Glue.passed knows more
     let own = inside(typ, "Option<", ">")
     let t = unviewed(own ?? typ)
     if t.starts_with("Option<") { return .None }
@@ -63,6 +87,11 @@ pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool) -> Option<Taken> {
     let unless_null = "${if strict { "" } else { "PG_ARGISNULL($n) ? 0 : " }}"
     if by_value(t) is .Some(v) {
         k = Taken { sql: .Some(plain(v.sql)), abi: [v.abi.clone()], c: [v.c.clone()], gives: ["PG_GETARG_${v.get}($n)"], value: if t == "pgsys.Oid" { "pgsys.Oid { v: a$n }" } else { "a$n" } }
+        if !strict { k.abi.push("bool"); k.c.push("bool"); k.gives.push("PG_ARGISNULL($n)"); k.null = "a${n}_1" }
+    } else if inside(t, "std.ffi.MutPtr<", ">").is_some() {
+        k = Taken { sql: .Some(plain("internal")), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_POINTER($n)"], value: "std.ffi.MutPtr.from_raw(a$n)", null: "a$n == 0" }
+    } else if t == "pgsys.Datum" {
+        k = Taken { sql: .Some(plain("")), abi: ["u64"], c: ["uint64"], gives: ["(uint64) PG_GETARG_DATUM($n)"], value: "pgsys.Datum { v: a$n }" }
         if !strict { k.abi.push("bool"); k.c.push("bool"); k.gives.push("PG_ARGISNULL($n)"); k.null = "a${n}_1" }
     } else if t == "str" || t == "[u8]" {
         let (sql, read) = if t == "str" { ("text", "pgood.text_in(cx_, a$n, a${n}_1)?") } else { ("bytea", "pgood.bytes_in(cx_, a$n, a${n}_1)") }
@@ -111,6 +140,8 @@ pub fn Owns.given(o: Owns, typ: str) -> Option<Given> {
     let t = unviewed(typ)
     if by_value(t) is .Some(v) { return .Some(Given { sql: plain(v.sql), abi: v.abi.clone(), c: v.c.clone(), made: "${v.made}GetDatum", zero: v.zero.clone(), value: if t == "pgsys.Oid" { "x.v" } else { "x" }, fallible: false }) }
     if handle(t) is .Some((sql, _, as_)) { return .Some(word(sql, if as_.is_empty() { "x.datum().v" } else { "x.text().datum().v" }, false)) }
+    if inside(t, "std.ffi.MutPtr<", ">").is_some() { return .Some(word("internal", "x.raw()", false)) }
+    if t == "pgsys.Datum" { return .Some(word("", "x.v", false)) }
     if t == "str" { return .Some(word("text", "pgood.text_out(x)?", true)) }
     if t == "[u8]" || t == "Vec<u8>" { return .Some(word("bytea", "pgood.bytes_out(x)?", true)) }
     if inside(t, "pgood.Array<", ">") is .Some(e) { return .Some(word("${element(e, false)?}[]", "x.datum().v", false)) }

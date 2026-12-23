@@ -1,0 +1,7 @@
+/// Trigger functions, over the bindings of Postgres's own trigger structs.
+Package {
+    name: "stamps"
+    src: "src"
+    ffi: Ffi {}
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}

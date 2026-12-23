@@ -1,0 +1,14 @@
+/// `@pg.trigger` and `@pg.event_trigger`: the function gets what Postgres knows about the event, typed and no more.
+namespace schema
+
+pub fn Glue.add_trigger(mut g: Glue, i: source.Export) fails { source.Problem } {
+    let (symbol, typ) = (i.symbol(), if i.role == .Trigger { "TriggerData" } else { "EventTriggerData" })
+    let own = if i.role == .Trigger { "pgapi" } else { "pgsys" }       // nothing in Postgres takes the second, so it has no typed form
+    let args: Vec<str> = []
+    for p in i.params { args.push(if p.ty.text == "$own.$typ" { "t" } else { (g.own.taken(p.ty.text, 0, false) ?? fail no_such(p.ty)).value.clone() }) }
+    let call = "${i.full_name()}(${std.text.join(args, ", ")})${if i.fallible { "?" } else { "" }}"
+    // Whoever may call functions can call this one without an event.
+    let body = "let p_ = pgood.fired<pgsys.$typ>(t_, pgsys.T_$typ)?; let t = ${if own == "pgapi" { "pgapi.$typ.lent(cx_, p_)" } else { "pgood.lend<pgood.Context, pgsys.$typ>(cx_, p_.raw())" }}; ${if i.role == .EventTrigger { "$call; 0" } else if i.result.is_some() { "pgood.row_of(p_, $call)" } else { "$call; pgood.row_of(p_, .Keep)" }}"
+    g.body(symbol, "t_: u64", "u64", body, "pgood.hand_over(e); 0")
+    g.entry(symbol, "uint64", ["uint64"], ["(uint64) fcinfo->context"], "(Datum) ", "", "", "")
+}
