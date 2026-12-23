@@ -96,6 +96,52 @@ A last parameter with `@pg.arg(variadic)`, such as `@pg.arg(variadic) all: [f64]
 
 A result `Vec<[T; 2]>` is an array of two dimensions. The length of a row is in its type, so rows cannot differ.
 
+## Dates and times
+
+`pgood.TimestampTz`, `Timestamp`, `Time` and `Date` are plain numbers, as Postgres stores them. You can compare and sort them, and reckon with the number inside:
+
+| Type | Field | Counts |
+|---|---|---|
+| `pgood.TimestampTz` | `us: i64` | microseconds since 2000-01-01 00:00 in **UTC** (not since 1970) |
+| `pgood.Timestamp` | `us: i64` | microseconds since 2000-01-01 00:00, wherever that is |
+| `pgood.Date` | `days: i32` | days since 2000-01-01 |
+| `pgood.Time` | `us: i64` | microseconds since midnight |
+| `pgood.Interval` | `us: i64`, `days: i32`, `months: i32` | each for itself, because days and months have no fixed length |
+
+```blood
+/// Hours from one time to another. NULL if one is infinite.
+@pg.fn(immutable, parallel_safe)
+pub fn hours_between(a: pgood.TimestampTz, b: pgood.TimestampTz) -> Option<f64> {
+    if a.is_finite() && b.is_finite() { .Some((b.us - a.us).to_f64() / 3.6e9) } else { .None }
+}
+
+/// The first day of the month.
+@pg.fn(immutable, parallel_safe)
+pub fn month_start(d: pgood.Date) -> pgood.Date {
+    let day = d.to_std() ?? return d
+    pgood.Date.from_std(std.time.Date { day: 1, ..day })
+}
+```
+
+- **`infinity`** is a value too: the largest number, and `-infinity` the smallest. Ask `t.is_finite()` before you reckon. `pgood.TimestampTz.infinity()` and `minus_infinity()` make them.
+- **`to_std`** gives Blood's own type, with year, month and day for a date, and `.None` for an infinity. `from_std` is the way back. `t.date()` is the day of a `Timestamp`.
+- **Local time** depends on the setting `TimeZone` and on the rules of the zone, which Postgres knows. Let its functions do it: `timestamp(timestamptz)` gives the local time in the session's zone, and `timestamptz(timestamp)` goes back. For another zone they are `timezone(text, timestamptz)` and `timezone(text, timestamp)`. A function that does this is `stable`, not `immutable`.
+
+```blood
+/// When the day of `t` begins, where the user of the session is.
+@pg.fn(stable, parallel_safe)
+pub fn day_of(cx: pgood.Context, mut found: pgood.Cache<pgood.Functions>, t: pgood.TimestampTz) -> Option<pgood.TimestampTz> needs { pgood.Mem } fails { pgood.Error } {
+    if !t.is_finite() { return .None }
+    let to_local = found.function(cx, "pg_catalog.timestamp(timestamptz)")?
+    let to_absolute = found.function(cx, "pg_catalog.timestamptz(timestamp)")?
+    let local: Option<pgood.Timestamp> = to_local.call((t,))?
+    let midnight = (local ?? return .None).date()
+    to_absolute.call((pgood.Timestamp { us: midnight.days.to_i64() * 86400000000 },))?
+}
+```
+
+`found` keeps the two functions from row to row: [Calling a function of SQL](server.md#calling-a-function-of-sql).
+
 ## Text and other long values
 
 | Write | You get |
@@ -175,6 +221,39 @@ impl pgood.Modified for NewWalk {
 `explicit` is true if the user wrote a cast, as in `w::walk(3)`: SQL's own types cut a value off then, and refuse it otherwise.
 
 Two other kinds of struct are types too. With `@repr(C) @derive(Copy)`, numbers alone are stored with a fixed size, as in [`version`](../examples/version). With `@derive(bind.Pack)` a struct can hold anything, such as a `Map`, but every use of a value unpacks all of it. Both have one trait for text, `pgood.InOut`.
+
+## Aggregates
+
+An aggregate is a struct, the state, and methods with fixed names. SQL's name for it is that of the struct in snake case, or `name:`.
+
+```blood
+/// The longest time between two rows: `longest_gap(at order by at)`.
+@pg.aggregate(immutable, parallel_safe)
+@derive(Copy) pub struct LongestGap { last: pgood.TimestampTz, longest: i64 }
+
+pub fn LongestGap.start() -> LongestGap { LongestGap { last: pgood.TimestampTz.minus_infinity(), longest: -1 } }
+pub fn LongestGap.step(mut s: LongestGap, at: pgood.TimestampTz) {
+    if s.last.is_finite() { s.longest = std.num.max(s.longest, at.us - s.last.us) }
+    s.last = at
+}
+pub fn LongestGap.finish(s: LongestGap) -> Option<pgood.Interval> { if s.longest < 0 { .None } else { .Some(pgood.Interval { us: s.longest }) } }
+```
+
+| Method | Needed | What it does |
+|---|---|---|
+| `start() -> T` | unless the struct is `Copy` and has only numbers, `bool` and arrays of those: all are 0 then | The state before the first row |
+| `step(mut s: T, ..)` | yes | Adds a row. What comes after `s` are the arguments of the aggregate |
+| `finish(s: T, ..) -> R` | yes | The result, also for no rows at all. What comes after `s` is given once for the group, before `within group` |
+| `combine(mut s: T, other: T)` | for parallel plans | Adds what another worker has. A state that is not `Copy` needs `@derive(bind.Pack)` for it |
+| `inverse(mut s: T, ..)` | no | Takes a row out again, which makes a moving window fast. It may return `false` for "I cannot": Postgres starts the window again |
+
+- **`step`, `finish` and the others are functions like any other**: they can take `cx: pgood.Context`, have `needs` and fail. SQL sees nothing of that.
+- **NULL.** A row with a NULL is skipped, unless that parameter of `step` is an `Option`.
+- **A state** that is `Copy` stays where Postgres has it. Any other, with a `Vec` or a `Map`, is a normal value of Blood, dropped with its group.
+- **`immutable`, `stable`, `volatile`** say what the result depends on, as for a function: `stable` if `step` or `finish` reads a setting, such as `TimeZone`, or a table. That goes on `step` and `finish`. Postgres marks every aggregate itself as immutable, its own too, and never evaluates one ahead of the query, so nothing goes wrong if you leave it out.
+- **The other options** are `name:`, `schema:`, `parallel_safe` (with `parallel_restricted` and `parallel_unsafe`), `space: 1000` for the bytes that you expect one state to take, `sort_operator: "pg_catalog.<"` for an aggregate that is the first of an order, as `min` is (an operator of yours needs no schema), `hypothetical` for a hypothetical set, and `requires:`.
+
+[`stats`](../examples/stats) has one of each kind.
 
 ## jsonb
 

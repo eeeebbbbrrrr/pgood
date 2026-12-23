@@ -48,7 +48,7 @@ pub fn priced(cx: pgood.Context, amount: f64, currency: view str) -> Option<f64>
 }
 ```
 
-- **The name** is written as in `'shop.rate(text)'::regprocedure`, with the types of the arguments. In a loop, call `cx.function` once before it.
+- **The name** is written as in `'shop.rate(text)'::regprocedure`, with the types of the arguments.
 - **The arguments** are a tuple of up to eight: `(a, b)`, `(a,)` for one, `()` for none. A number in it needs its type: `7i32`. NULL is a `.None`.
 - **The result** is an `Option`, because any function can return NULL. Its type says what you expect. If it, or an argument, is not of the type that the function has, that is an error which names both.
 - **Arrays** go in and out as `pgood.Array<T>`. One that you make is `a.finish()` of `cx.new_array`.
@@ -56,6 +56,19 @@ pub fn priced(cx: pgood.Context, amount: f64, currency: view str) -> Option<f64>
 - `f.collated(oid)` calls it with another collation than the database's.
 - Whether the user may call the function is not asked. Ask with `pgapi.Backend.object_aclcheck`, which is `pg_proc_aclcheck` on 15, if the name comes from the user.
 - Functions that return sets, aggregates, procedures, and arguments or results of types that you made need a query: `pgapi.Transaction.SPI_execute`.
+
+**In a loop, and for each row.** `cx.function` looks into the catalogs, which takes about ten times as long as a short call. In a loop, call it once before the loop. A function of yours that a query calls for each row keeps what it found in a `pgood.Cache`:
+
+```blood
+/// The words in capitals, by the rules of the database.
+@pg.fn(stable, parallel_safe)
+pub fn loud(cx: pgood.Context, mut found: pgood.Cache<pgood.Functions>, s: pgood.Text) -> Option<pgood.Text> from { cx } needs { pgood.Mem } fails { pgood.Error } {
+    let upper = found.function(cx, "pg_catalog.upper(text)")?
+    upper.call((s,))?
+}
+```
+
+One `found` is enough for any number of functions. It lasts as long as the query, for each place in it that calls yours, so a function that is replaced meanwhile is found by the next query. With two such functions, 200,000 rows took 0.2 s in place of 3.3 s.
 
 ## The address of a C function
 
@@ -106,6 +119,7 @@ pub struct Model { words: Vec<str> }
 | `pgood.Cache<T>` | as long as the query runs | the calls from one place in the query |
 | `pgood.Session<T>` | until the session ends | every function that names the same `T` |
 
+- It owns what it keeps: a `Vec<str>`, not a `view str` or a `[str]` of an argument, which Postgres frees after the call. `pgood check` tells which field it is.
 - `get` makes the value if there is none. `model.value` is the `Option` itself: set it to `.None` to forget.
 - It is a normal value of Blood, with its own memory, and is dropped at the end.
 - A rollback does not undo it. After a trap it is gone, and the next `get` makes it again.

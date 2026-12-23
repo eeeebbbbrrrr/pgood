@@ -328,7 +328,7 @@ Options: `commutator`, `negator`, `restrict`, `join` (strings, SQL names), `hash
 
 ### 7.4 Aggregates
 
-`@pg.aggregate(name:, space:, hypothetical, sort_operator:, parallel_safe)` stands on the struct that is the state, and the struct's methods are the functions: 03, section 11.3 has them, with an example. They are ordinary Blood, so `blood test` can call them.
+`@pg.aggregate(name:, space:, hypothetical, sort_operator:, stable, parallel_safe)` stands on the struct that is the state, and the struct's methods are the functions: 03, section 11.3 has them, with an example. They are ordinary Blood, so `blood test` can call them.
 
 The functions of an aggregate are not listed in the annotation. A misspelled `path:` was one more thing to get wrong, and names such as `centroid_step` only repeated what a method says.
 

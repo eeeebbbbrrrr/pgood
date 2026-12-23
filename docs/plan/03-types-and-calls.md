@@ -807,7 +807,7 @@ Both are `@pg.fn` functions; 04 owns the annotations. Nothing special crosses th
 3. Builds the `fcinfo` itself, because `FunctionCall1` and its kin raise an internal error on NULL.
 4. Checks no privileges, as `FunctionCallInvoke` does not. The documentation says so.
 
-A set, an aggregate, a window function and a procedure are refused. The collation is the database's, or that of `f.collated(oid)`. Arrays go in and out as `Array<T>`: the types agree if their elements do. Types of the author's own do not go through it. Blood does not know their OID, which is another in each database and after each `CREATE EXTENSION`, so a call would have to find it by name, in the schema where the extension is now, and keep it no longer than it is true.
+A set, an aggregate, a window function and a procedure are refused. The collation is the database's, or that of `f.collated(oid)`. Arrays go in and out as `Array<T>`: the types agree if their elements do. `mut found: pgood.Cache<pgood.Functions>` with `found.function(cx, "..")` looks a name up once for a call site: the `FmgrInfo` is then in `fn_mcxt`, where the cache is. Types of the author's own do not go through it. Blood does not know their OID, which is another in each database and after each `CREATE EXTENSION`, so a call would have to find it by name, in the schema where the extension is now, and keep it no longer than it is true.
 
 ## 11. Aggregates
 
@@ -862,6 +862,7 @@ pub fn Words.finish(s: Words) -> Option<str> { .. }
 | `combine(mut s: T, other: T)` | For parallel plans. |
 | `inverse(mut s: T, ..)` | Takes a row out, for the frame of a window. It may return a `bool`: `false` says that it cannot, and Postgres starts the frame again. |
 
+- **Volatility.** `immutable`, `stable` and `volatile` go on the functions of the aggregate. `CREATE AGGREGATE` has no such option: Postgres records every aggregate as immutable, and reads the word of a transition function nowhere. It is said for those who look, as `json_agg_transfn` is stable.
 - **State.** A `Copy` struct is a flat block in the aggregate's context, changed in place. Any other is held (11.2), and dropped with its group by one function for each library.
 - **Parallel.** The state goes from a worker to the leader as bytes: a flat one as it is, another with `bind.Pack`. The bytes start with a hash of the fields, because after an upgrade a worker can load a newer library than its leader (V7). A mismatch is an error.
 - **Ordered sets.** Parameters of `finish` after `s` are the direct arguments, as in `percentile(0.5) WITHIN GROUP (ORDER BY x)`. `hypothetical` marks a hypothetical set. The rows are collected and sorted in Blood, so they stay in memory.
