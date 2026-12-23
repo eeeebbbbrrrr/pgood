@@ -136,7 +136,7 @@ priv fn build(p: base.Paths, w: Wish, version: str, archive: str, home: str) nee
     if !icu { tell("pg$version  building without ICU, because pkg-config does not find it") }
     let jobs = if w.jobs == 0 { processors() } else { w.jobs }
     let log = "$home.log"
-    tell("pg$version  building with $jobs jobs; this takes a few minutes. Log: $log")
+    tell("pg$version  building with $jobs jobs; this takes a minute or more. Log: $log")
     let configure: Vec<str> = ["./configure"]
     for f in configure_flags(home, w.release.major, w, icu) { configure.push(f.clone()) }
     std.sys.Fs.write_atomic(log, "")?
