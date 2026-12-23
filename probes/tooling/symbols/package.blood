@@ -1,0 +1,1 @@
+Package { name: "tiny", src: "src", caps: [], ffi: Ffi { symbols: ["tiny_*"] } }

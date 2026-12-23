@@ -1,0 +1,10 @@
+/// Pulls in enough of std to matter: text, a vector, a sort and a search.
+namespace tiny
+
+@export("tiny_twice") pub fn twice(a: i32) -> i32 {
+    let v = [(i * 7919) % 1000 for i in 0..a]
+    v.sort()
+    let s = ""
+    for x in v { s = "$s,$x" }
+    s.len().to_i32() + if s.contains("77,78") { 1i32 } else { 0i32 }
+}

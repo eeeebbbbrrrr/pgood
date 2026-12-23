@@ -196,7 +196,7 @@ Postponed on purpose, because each is large or can be added without breaking any
 
 **Items:** TOOLING-8b, 16b, 18b, 23; CODEGEN-W13; API-18, 19, 20.
 
-That is: a launcher that picks the pinned release, editor extensions, `.deb`, `.rpm` and PGXN output, `[[library]]`, drafted upgrade scripts, DSA and parallel jobs, custom resource managers, and a table access method example. Also without an item yet: allocator interposition, `fill`, author-defined expanded objects, gates by feature, and cross-packaging.
+That is: a launcher that picks the pinned release, editor extensions, `.deb`, `.rpm` and PGXN output, `[[library]]`, drafted upgrade scripts, DSA and parallel jobs, custom resource managers, and a table access method example. Also without an item yet: allocator interposition, author-defined expanded objects, gates by feature, and cross-packaging.
 
 ### Critical path
 
@@ -232,9 +232,9 @@ Deduplicated from the specs, in the order they should run. "Decides" names the d
 
 | # | Probe | Question | Decides | By |
 |---|---|---|---|---|
-| 1 | **Linux link**: A11, TOOLING-P1, CODEGEN-P14 | Does the static library with an export list hide everything else, drop unused shims, and report missing symbols? | version script alone, or a relocatable link with `objcopy` | M0 |
+| 1 | **Linux link** | **Answered on x86-64.** The export list hides everything else, and comparing undefined symbols finds what the linker accepts | arm64 still to run | M0 |
 | 2 | **Linux behavior**: RUNTIME-P12, TYPES-P7, API-P10, BINDINGS-P1, CODEGEN-P10 | Do all results repeat on x86-64 and arm64, with distribution servers? | per-platform code, or none | M0 to M2 |
-| 3 | TOOLING-P5 | Does `BLOOD_CPU=generic` remove AVX2, std included? | rebuild std for packages, or require v3 and check at load | M0 |
+| 3 | TOOLING-P5 | Does a `BLOOD_CPU=generic` library run on a baseline CPU? (It contains no AVX2, std included: answered.) | require v3 and check at load | M0 |
 | 4 | RULES-P3 | How often is a drafted rule wrong? | agents draft with sampling, or much narrower rules and more `raw` | M0 |
 | 5 | RULES-P5 | How much do derived facts change between versions? (P2, whether they are right, is answered in 07.) | what to hash | M2 |
 | 6 | A15, A16, A13 | **Answered.** Anchors hold through every holder, but not through some generic functions; settings can be faked in tests; an external package cannot depend on `pgood` | the lint of 00 section 4.3 (AR-11); `[[library]]` | done |
@@ -249,7 +249,7 @@ Deduplicated from the specs, in the order they should run. "Decides" names the d
 | 15 | RUNTIME-P13, P19, TYPES-P12, P19, RULES-P6 | Is parked state right in caches, after `fork`, in parallel plans, and after an extension is recreated? | accessor form; which entries may own state | M3 to M4 |
 | 16 | TYPES-P10, P18 | Is the packed format stable? (P5, flat types as designed, is answered: yes.) | our own codec | M4 |
 | 17 | TYPES-P9, P11, P15, P16 | Is the `jsonb` reader right? Arrays in place? Other encodings? | fallbacks that cost a copy or a call | M3 to M5 |
-| 18 | TOOLING-P2, P3, P6 | Do sanitizers and Valgrind see Blood code? Can the editor proxy relay safely? | which memory tools CI trusts | M0 to M5 |
+| 18 | TOOLING-P3, P6 | Is Blood code clean in a `USE_VALGRIND` server? Can the editor proxy relay safely? (P2, ASan, is answered: yes.) | which memory tools CI trusts | M0 to M5 |
 | 19 | API-P6, P7, P8, P9, P11, P12, P13 | Cost per row of callbacks; parallel scans; recovery; tree walking; deep hooks; shared memory | batching; raw-only features | M4 to M5 |
 | 20 | RUNTIME-P14 | Do soft errors work with `COPY ... ON_ERROR`? | soft errors, or hard ones only | M5 |
 | 21 | TYPES-P8 | Can an author define expanded objects? | later, or never | M8 |

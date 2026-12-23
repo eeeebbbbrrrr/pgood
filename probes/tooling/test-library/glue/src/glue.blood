@@ -1,0 +1,15 @@
+/// What PGOOD would generate for the tests.
+namespace glue
+
+pub extern service C { fn note(ok: i32) = "note"; fn say(s: [u8]) = "say"; }
+/// An `Asserts` of our own, to see whether a failed `assert` can be caught with its values.
+pub layer Ours: std.test.Asserts needs { C } { fn check(_site: u64, ok: bool) { C.note(if ok { 1 } else { 0 }) } }
+
+@export("t_plain") pub fn plain(n: i32) { ext.server_test(n) }
+@export("t_ours") pub fn ours(n: i32) { provide { C } { provide { Ours } { ext.with_service(n) } } }
+@export("t_recorded") pub fn recorded(n: i32) { provide { std.test.RecordAsserts } { ext.with_service(n) } }
+@export("t_property") pub fn property(wrong: i32) -> i32 {
+    let said = if wrong == 0 { provide { ext.Srv.Good } { ext.property() } } else { provide { ext.Srv.Planted } { ext.property() } }
+    provide { C } { C.say(said) }
+    if said == "" { 1 } else { 0 }
+}

@@ -1,0 +1,29 @@
+/// Three functions that write `past` elements beyond the end: 0 is correct, more is the planted bug.
+namespace planted
+
+pub extern service C {
+    fn block(n: u64) -> u64 = "pl_block";
+    fn drop(p: u64) = "pl_drop";
+    fn fill(p: u64, n: u64) = "pl_fill";
+    fn address(s: [u8]) -> u64 = "pl_address";
+}
+
+priv fn heap(past: u64) -> i32 needs { std.Unsafe, C } {
+    let v: Vec<u8> = Vec.new()
+    for _ in 0..16u64 { v.push(1u8) }
+    std.ffi.MutPtr.from_raw<u8>(C.address(v)).write_at(v.cap() - 1 + past, 1u8)
+    v[1].to_i32()
+}
+
+priv fn raw(past: u64) -> i32 needs { std.Unsafe, C } {
+    let p = C.block(64)
+    std.ffi.MutPtr.from_raw<u64>(p).write_at(7 + past, 1u64)
+    C.drop(p)
+    1
+}
+
+priv fn shim(past: u64) -> i32 needs { std.Unsafe, C } { let p = C.block(64); C.fill(p, 64 + past); C.drop(p); 1 }
+
+@export("pl_run") pub fn run(which: i32, past: u64) -> i32 {
+    provide { std.Unsafe, C } { match which { 1 => heap(past), 2 => raw(past), _ => shim(past) } }
+}

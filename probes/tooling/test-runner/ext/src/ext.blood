@@ -1,0 +1,10 @@
+/// Server tests written with plain `assert`.
+namespace ext
+
+/// The function under test.
+pub fn places(rows: i64) -> i64 { rows }
+
+@export("t_true") pub fn holds(rows: i64) { assert places(rows) == rows }
+@export("t_false") pub fn fails(rows: i64) {
+    assert places(rows) == rows + 1
+}

@@ -4,11 +4,11 @@ This spec covers R1, R4, R8 (the `pgsys` part), R9 (the generator), R11 (raw hoo
 
 **Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1, all built with assertions, ICU on in 16 to 19. macOS arm64, Apple clang 17. **Nothing here has run on Linux.**
 
-- **RAN**: compiled and executed, or checked where the text says so.
+- **RAN**: compiled and executed. `probes/run bindings` repeats every such claim, except the few marked with where they came from.
 - **VERIFIED**: read in source, at the symbol cited.
 - **ASSUMED**: neither. Each has a probe in [section 13](#13-probes).
 
-To measure the design at full scale, a throwaway script (not Blood, not to be kept) generated complete `pgsys` packages for all five majors from the same clang output the real generator will use. Its header set was pgrx's wrapper headers. All counts and costs below come from that output unless noted. The parts that decide whether Blood can do the job (running clang, reading its output) were run as a Blood program.
+To measure the design at full scale, a small generator in Blood ([`probes/bindings/common/gen`](../../probes/bindings/common/gen/)) writes complete `pgsys` packages for all five majors from clang's output. BINDINGS-W2 starts from it. It binds every header that section 3.3 discovers, about 200 more than pgrx's lists. All counts and costs below come from it unless noted.
 
 ## 0. Decisions
 
@@ -29,52 +29,54 @@ To measure the design at full scale, a throwaway script (not Blood, not to be ke
 
 | | 15.19 | 16.15 | 17.11 | 18.6 | 19rc1 |
 |---|---|---|---|---|---|
-| Distinct functions | 9,368 | 9,692 | 9,887 | 10,275 | 10,503 |
+| Headers | 694 | 704 | 720 | 743 | 755 |
+| Distinct functions | 9,836 | 10,351 | 10,633 | 11,046 | 11,321 |
 | of these, SQL-callable `Datum f(FunctionCallInfo)` | 2,807 | 2,849 | 2,882 | 2,960 | 3,006 |
-| of these, `static inline` | 320 | 515 | 572 | 656 | 741 |
-| declared but not exported by `postgres` | 97 | 99 | 104 | 103 | 103 |
-| variadic / taking `va_list` | 30 / 7 | 30 / 7 | 30 / 7 | 31 / 7 | 31 / 7 |
-| `noreturn` | 30 | 29 | 34 | 35 | 36 |
-| **Shims generated** | 6,437 | 6,717 | 6,874 | 7,184 | 7,366 |
-| Struct definitions, nested included | 1,358 | 1,393 | 1,423 | 1,476 | 1,515 |
-| Union definitions | 34 | 34 | 34 | 38 | 36 |
-| Fields | 8,920 | 9,162 | 9,388 | 9,748 | 10,007 |
-| Records with a flexible array member | 77 | 79 | 79 | 83 | 87 |
-| Records with bitfields / bitfields | 7 / 24 | 7 / 24 | 7 / 24 | 9 / 30 | 10 / 34 |
+| of these, `static inline` | 374 | 613 | 665 | 751 | 855 |
+| declared but not exported by `postgres` | 128 | 132 | 136 | 136 | 146 |
+| variadic / taking `va_list` | 31 / 8 | 32 / 8 | 32 / 8 | 33 / 8 | 33 / 8 |
+| `noreturn` | 33 | 32 | 38 | 39 | 40 |
+| **Shims generated** | 6,889 | 7,346 | 7,591 | 7,925 | 8,133 |
+| Struct definitions, nested included | 1,442 | 1,481 | 1,514 | 1,571 | 1,613 |
+| Union definitions | 42 | 42 | 42 | 46 | 44 |
+| Fields | 9,380 | 9,636 | 9,874 | 10,265 | 10,544 |
+| Records with a flexible array member | 85 | 87 | 86 | 90 | 94 |
+| Records with bitfields / bitfields | 14 / 46 | 14 / 46 | 14 / 46 | 16 / 52 | 17 / 57 |
 | Records with an unnamed member | 0 | 0 | 0 | 0 | 4 |
-| Enums / enumerators | 249 / 2,937 | 263 / 2,534 | 275 / 2,600 | 289 / 2,697 | 304 / 2,799 |
-| Object-like macros, nonempty | 7,212 | 7,276 | 7,409 | 7,591 | 7,708 |
-| of these, integer constants | 6,983 | 7,043 | 7,174 | 7,348 | 7,453 |
-| of these, string literals | 85 | 87 | 86 | 91 | 98 |
-| of these, float or address constants | 33 | 33 | 33 | 33 | 34 |
-| of these, need code at run time | 76 | 78 | 83 | 85 | 87 |
-| Function-like macros | 1,524 | 1,407 | 1,421 | 1,374 | 1,337 |
-| Data globals bound | 573 | 593 | 611 | 664 | 730 |
+| Enums / enumerators | 275 / 3,113 | 290 / 2,720 | 306 / 2,866 | 320 / 2,968 | 337 / 3,085 |
+| Object-like macros, nonempty | 7,371 | 7,442 | 7,583 | 7,774 | 7,907 |
+| of these, integer constants | 7,130 | 7,197 | 7,332 | 7,513 | 7,632 |
+| of these, string literals | 91 | 93 | 95 | 101 | 111 |
+| of these, float or address constants | 34 | 34 | 34 | 34 | 35 |
+| of these, need code at run time | 79 | 81 | 84 | 86 | 88 |
+| of these, not expressions | 37 | 37 | 38 | 40 | 41 |
+| Function-like macros | 1,770 | 1,631 | 1,649 | 1,607 | 1,575 |
+| Data globals bound | 606 | 631 | 650 | 705 | 772 |
 
-[PROBES.md](PROBES.md) P5 counts functions with regular expressions over a different header set, so its totals differ by a few percent.
+[`probes/bindings/extract`](../../probes/bindings/extract/) repeats these counts (RAN). They hold for macOS arm64 with assertions; other builds differ slightly. [PROBES.md](PROBES.md) P5 counts functions with regular expressions over a different header set, so its totals differ by a few percent.
 
 What this says:
 
-- **The surface is large but plain.** Bitfields, unnamed members and `va_list` are rare enough to handle precisely. Flexible arrays and nested anonymous records (190 to 218 per major) are not.
+- **The surface is large but plain.** Bitfields, unnamed members and `va_list` are rare enough to handle precisely. Flexible arrays (85 to 94 records per major) and records without a name (101 to 122) are not.
 - **About 3,400 of the integer constants are `F_*` OIDs** from `utils/fmgroids.h`, and about 1,400 come from `catalog/pg_*.h`.
 - **Macros are shrinking.** Each major turns some into inline functions, which carry types.
-- **18.6 has 33 function-pointer globals**, 31 of them hooks, and 77 records with 382 function-pointer fields between them: `FdwRoutine` 45, `TableAmRoutine` 44, `IndexAmRoutine` 26.
+- **18.6 has 34 function-pointer globals**, most of them hooks, and 87 records with 423 function-pointer fields between them: `FdwRoutine` 45, `TableAmRoutine` 44, `IndexAmRoutine` 26.
 
 ### 1.1 Change between majors
 
 | | 15 to 16 | 16 to 17 | 17 to 18 | 18 to 19 |
 |---|---|---|---|---|
-| Functions removed / added (SQL-callable ones excluded) | 170 / 452 | 119 / 281 | 86 / 396 | 178 / 360 |
-| Functions whose type changed | 174 | 134 | 229 | 443 |
+| Functions removed / added (SQL-callable ones excluded) | 127 / 600 | 124 / 373 | 96 / 431 | 185 / 414 |
+| Functions whose type changed | 184 | 152 | 268 | 491 |
 | Extern to inline, or back | 2 | 11 | 0 | 13 |
-| Records common to both whose layout changed | 125 | 92 | 177 | 136 |
-| Fields removed / added in common records | 122 / 241 | 53 / 109 | 109 / 226 | 88 / 169 |
+| Records common to both whose layout changed | 131 | 94 | 188 | 148 |
+| Fields removed / added in common records | 124 / 241 | 52 / 113 | 110 / 242 | 96 / 199 |
 
-8,874 functions exist in all five majors, and 8,136 of those have one type throughout. 1,363 records exist in all five, and 1,026 have one layout throughout. So most author code needs no version gate, and the code that does cannot avoid it.
+9,372 functions exist in all five majors, and 8,566 of those have one type throughout. 1,349 records exist in all five, and 999 have one layout throughout (RAN, [`majors`](../../probes/bindings/majors/)). So most author code needs no version gate, and the code that does cannot avoid it.
 
 ### 1.2 Layout depends on more than the major
 
-The same 18.6 headers with `USE_ASSERT_CHECKING` turned off give different layouts for `JumbleState` (48 bytes, not 56) and `MemoryContextMethods` (72, not 80) (RAN). ICU support changes a union inside `pg_locale_struct`. Architecture matters too: `slock_t` is `unsigned char` on x86-64 and `int` on arm64 (VERIFIED, `storage/s_lock.h`), and structs embed it. Development servers are usually assert builds and packaged ones are not. **One set of bindings per major cannot be right for both.** That is the main reason for B2.
+The same headers with only `USE_ASSERT_CHECKING` turned off give different layouts for `MemoryContextMethods` in every major (72 bytes, not 80, in 18.6), `MemoryChunk` from 16 (8, not 16) and `JumbleState` from 18 (48, not 56). They also declare 13 to 18 fewer or different functions. ICU support changes a record inside `pg_locale_struct` (RAN, [`variants`](../../probes/bindings/variants/)). Architecture matters too: `slock_t` is `unsigned char` on x86-64 and `int` on arm64 (VERIFIED, `storage/s_lock.h`), and structs embed it. Development servers are usually assert builds and packaged ones are not. **One set of bindings per major cannot be right for both.** That is the main reason for B2.
 
 ## 2. Choosing an extractor
 
@@ -88,9 +90,18 @@ The same 18.6 headers with `USE_ASSERT_CHECKING` turned off give different layou
 | `pkg/tree_sitter` | A tested C grammar exists upstream | Blood ships no C table (it needs a prebuilt `.bstb`; VERIFIED, its README). A syntax tree resolves no typedefs. | Rejected |
 | `pkg/grammar` | In the Blood repository | It constrains generated text to a grammar. It is not a C front end. | Rejected |
 
-**Cost (RAN).** For 18.6 clang writes 155 MB of JSON in about 0.5 s. A Blood program that starts clang, reads the file and walks every top-level declaration takes under 1 s in total, using about as much memory as the file. Parsing alone took 0.07 s of CPU, because `Pull.skip_value` passes over bodies.
+**Cost (RAN).** Blood reads this output easily, so clang's output needs no filtering and the reader needs no streaming. For 18.6 clang writes 422 MB of JSON:
 
-**One trap.** `std.sys.Process.run` captures at most 128 MiB (`std.sys.MAX_CAPTURE_BYTES` in `std/sys/process.blood`) and fails with an `IoError` beyond it. 16, 17 and 18 exceed that. Send clang's output to a file with `Stream.File` (RAN).
+| Reading 422 MB in Blood 0.0.19, 22,388 top-level nodes | Time | Memory |
+|---|---|---|
+| `Fs.mmap_ro_os`, then `std.json.Pull` | 0.30 s | 32 MB, plus file pages the kernel can drop |
+| `Fs.read`, then `std.json.Pull` | 0.47 s | 455 MB |
+
+The whole generator (start clang, read, run the fact program, emit) takes 2.2 s on an idle machine and 7 s on a busy one. Clang takes over half of it. 15 writes 284 MB and 16 to 19 write 405 to 422 MB.
+
+**Use the pull parser, not `std.json` values.** A tree of this file would need many times its size. `Pull.skip_value` passes over function bodies, which are most of it.
+
+**One trap.** `std.sys.Process.run` captures at most 128 MiB (`std.sys.MAX_CAPTURE_BYTES` in `std/sys/process.blood`) and fails with an `IoError` beyond it (RAN: exactly 128 MiB succeeds, one byte more fails). Every major exceeds that. Send clang's output to a file with `Stream.File`, map it, and delete it after reading (RAN).
 
 ## 3. The generator
 
@@ -149,11 +160,11 @@ Pass 7 matters. About 100 declared functions per major are not in the server: co
 pgrx keeps a list of about 500 `#include` lines per major. R13 asks for something that is not maintained by hand. RAN on all five majors:
 
 1. Walk `includedir-server` (831 headers in 15, 910 in 19).
-2. Skip by pattern: `fe_utils/`, `port/`, `jit/`, `extension/`, `snowball/`, Unicode data tables, Windows headers, `parser/gram.h`. 702 to 770 remain.
-3. Compile each alone after `postgres.h`. 6 to 12 fail, all lists meant for inclusion inside a macro (`parser/kwlist.h`, `tcop/cmdtaglist.h`) or frontend headers. Drop them and record why.
-4. Compile the rest together. The few conflicts came from the regex library's private headers, `catalog/syscache_ids.h` (no include guard, already included by `utils/syscache.h`) and, in 19, one frontend header. `rules/headers.toml` names these.
+2. Skip by pattern: `fe_utils/`, `port/`, `jit/`, `extension/`, `snowball/`, Unicode data tables, Windows headers, `parser/gram.h`, and `storage/checksum_impl.h`, which defines a function and so would define it again in the shims. 703 to 771 remain.
+3. Compile each alone after `postgres.h`. 6 to 12 fail, all lists meant for inclusion inside a macro (`parser/kwlist.h`, `tcop/cmdtaglist.h`) or frontend headers. Drop them and record why. This took 7 to 20 s with four compiles at a time, so run it in CI and commit the list; on a user's machine, run it only if the headers fail together.
+4. Compile the rest together. The few conflicts are the regex library's private headers, `catalog/syscache_ids.h` (no include guard, already included by `utils/syscache.h`) and, in 19, `postgres_fe.h`, which defines `FRONTEND`. `rules/headers.toml` names these.
 
-This finds every header on pgrx's lists except `jit/jit.h`, `pg_config.h` and two catalog headers my trial pattern wrongly skipped (`pg_foreign_table.h`, `pg_partitioned_table.h`); the real pattern must be narrower. It adds about 200 more.
+This finds every header on pgrx's lists except `jit/jit.h` and `pg_config.h` (which `c.h` includes), and adds about 200 more. [`headers`](../../probes/bindings/headers/) checks the lists against each server.
 
 A header that passes alone but conflicts with the rest and is not in the policy file is an error in PGOOD's CI, and a warning that drops the header on a user's machine. A new minor release must not stop people building.
 
@@ -161,15 +172,19 @@ A header that passes alone but conflicts with the rest and is not in the policy 
 
 | Problem | Response |
 |---|---|
-| ICU headers are not installed, but the server was built with ICU. `utils/pg_locale.h` then cannot compile. | Put a stub `unicode/ucol.h` declaring only `UCollator` last on the search path (`-idirafter`). 18.6 parses with it (RAN). Real headers win if present. |
+| ICU headers are not installed, but the server was built with ICU. `utils/pg_locale.h` then cannot compile. | Put stubs for `unicode/ucol.h` and `unicode/ucasemap.h` last on the search path (`-idirafter`). They declare `UCollator`, `UCaseMap` and `UChar`. Every bound header of 16 to 19 parses with them (RAN). Real headers win if present. |
 | `pg_config --cppflags` names a macOS SDK that an update removed. | If the `-isysroot` path is missing, use `xcrun --show-sdk-path` and say so. |
 | Server headers are absent (no `-dev` package). | Name the missing package for the platform. |
 
 ### 3.4 Reading the AST
 
-- **File tracking is stateful.** Clang omits `loc.file` when it equals the previous one, so the reader must visit every location in document order, including those inside nodes it skips. `skip_value` alone is therefore not enough. Scan skipped values for `"file"`.
+- **File tracking is stateful.** Clang omits `loc.file` when it equals the previous one, so the reader must visit every location in document order, including those inside nodes it skips. `skip_value` alone is therefore not enough. Scan skipped values for `"file"`. Ignore the one inside `includedFrom`, which appears 762,764 times in 18.6 and does not change the current file (RAN).
 - **Types are text** (`"bool (*)(struct Node *, void *)"`). `ctype.blood` is a small recursive-descent parser for C type names: base type, pointers, arrays, function types, qualifiers. Typedefs resolve through the typedef table. Records keep their names.
 - **Unnamed records** are named `Parent__field`, for example `ExprEvalStep__d`. `typedef struct { .. } X` takes the name `X`.
+- **The text for an unnamed type varies.** Clang writes `struct Outer::(unnamed at ..)` or `(anonymous at ..)` with or without the outer name. The parser accepts all of them, and matches the record by position, not by text.
+- **Names can be hidden by macros.** `regex_t` is both a typedef and, after `regex/regex.h`, a macro. The fact program undefines a macro that hides a record's name.
+- **`noreturn` moves.** It is part of the type's text in 15 to 17 and an attribute from 18.
+- **Some types have no Blood form:** `__int128` and the SIMD vectors in `port/simd.h`. Functions that use them are reported, not bound.
 - **Schema changes.** A missing key that the reader depends on is an error naming the clang version, never a silently absent declaration. Section 10's witnesses catch a changed meaning.
 
 ```blood
@@ -191,13 +206,13 @@ This declaration is illustrative and has not been compiled.
 
 Clang decides; we read its diagnostics by line. Each candidate goes on its own line of a generated file compiled with `-ferror-limit=0`:
 
-1. `static inline void f_N(void) { (void)(M); }` fails for macros that are not expressions (34 to 36 per major).
+1. `static inline void f_N(void) { (void)(M); }` fails for macros that are not expressions (37 to 41 per major).
 2. `static const char s_N[] = "" M;` succeeds only for string literals.
 3. `enum { e_N = _Generic((M), int: 1, unsigned: 1, ..) + 0*!!(M) };` succeeds only for integer constants.
 4. `static const __typeof__(M) v_N = M;` succeeds for float and address constants.
 5. What is left needs a zero-argument shim: `ProcArrayLock`, `InHotStandby`, `FirstNormalFullTransactionId`.
 
-Four passes over 7,600 macros take about half a second (RAN, all five majors). Order matters: clang folds `!!"text"`, so strings must be removed before the integer test.
+Four passes over 7,800 macros take 1.1 s on an idle machine (RAN, all five majors). `_Generic` matters in step 3: clang folds `!!"text"` to a constant, so without it every string passes for an integer (RAN).
 
 ## 4. What may cross between Blood and C
 
@@ -221,12 +236,12 @@ A trap would be the worst outcome: Postgres returns `NULL` constantly, and a tra
 
 **The wire carries `bool`, integers, floats and `u64` addresses. Nothing else.** Wrappers convert with `.raw()` and `from_raw`. The author sees typed pointers and may pass null.
 
-- Record parameters arrive in C as `const T *` and are dereferenced there. 64 to 96 parameters per major.
-- Record results (123 to 138 functions, over 100 of them `ObjectAddress`) go into a `static` in the shim, whose address is returned and read at once.
+- Record parameters arrive in C as `const T *` and are dereferenced there. 64 to 98 parameters per major.
+- Record results (123 to 139 functions, over 100 of them `ObjectAddress`) go into a `static` in the shim, whose address is returned and read at once.
 - `char` maps to `u8` everywhere. C's `char` is signed on macOS and x86-64 and unsigned on Linux arm64; one mapping keeps source portable. Shims take `uint8` and cast.
 - `long` maps to `i64`, which is right for both supported platforms and wrong for Windows.
 
-It is also much cheaper. With typed pointers on the wire, a full check of the 18.6 package took 38 to 76 s and 3.4 GB. With `u64` it took 11 s and 1.5 GB, and with one service per header 6.4 s and 1.4 GB.
+It is also much cheaper. In the planning prototype, a full check of the 18.6 package took 38 to 76 s and 3.4 GB with typed pointers on the wire, 11 s and 1.5 GB with `u64`, and 6.4 s and 1.4 GB with one service per header. The first two forms were rejected, so no probe repeats them.
 
 ## 5. Generated Blood
 
@@ -239,14 +254,15 @@ pub extern service h_access_table {
     fn table_open(relationId: Oid, lockmode: i32, mut ret_: u64) -> i32 = "pgsys_table_open";
     fn table_close(relation: u64, lockmode: i32) -> i32 = "pgsys_table_close";
 }
-pub bundle Headers = { h_access_table, h_utils_lsyscache, .. }   // 471 in 18.6
+pub bundle Headers = { h_access_table, h_utils_lsyscache, .. }   // one per header that declares a function
 pub bundle Raw = { std.Unsafe, Shim, Headers, Globals }
 ```
 
 `Shim` stays what the other specs use: the short, hand-written service for `frame.c`, `agg_state` and similar.
 
-- A wrapper names only its own header. An author can write `needs { std.Unsafe, pgsys.h_utils_lsyscache }` for a function that only does lookups, and `needs { pgsys.Raw }` when it does not matter. Both forms ran in one extension on 15, 18 and 19.
-- A function's service is its header in the **newest supported** major that has it, for `pgsys` and `pgapi` alike. The committed index supplies it, so a build for 15 knows where 19 put the function. 96 functions moved between headers across the five majors (PROBES.md P5), and an author's `needs` row should not break because of that.
+- A wrapper names only its own header. An author can write `needs { std.Unsafe, pgsys.h_utils_lsyscache }` for a function that only does lookups, and `needs { pgsys.Raw }` when it does not matter. Both forms run in one extension on all five majors.
+- **`Raw` can be needed but not provided.** `provide { pgsys.Raw }` is refused (`unsupported construct: provide`), because the bundle holds `std.Unsafe`. Glue writes `provide { std.Unsafe, pgsys.Shim, pgsys.Headers, pgsys.Globals }` instead (RAN).
+- A function's service is its header in the **newest supported** major that has it, for `pgsys` and `pgapi` alike. The committed index supplies it, so a build for 15 knows where 19 put the function. 115 functions moved between headers across the five majors (RAN), and an author's `needs` row should not break because of that.
 
 ### 5.2 Functions
 
@@ -263,7 +279,7 @@ pub fn table_open(relationId: Oid, lockmode: i32) -> std.ffi.MutPtr<RelationData
 
 The doc comment carries the C spelling, because Blood has no plain type aliases and `Relation` becomes `MutPtr<RelationData>`.
 
-**This ran.** An extension over the full generated package opened `pg_class`, read `rd_refcnt` by both methods in 6.2, followed `rd_rel` to `relnatts`, read `work_mem`, received a null from `get_rel_name`, and turned `table_open(1)` into the original `XX000: could not open relation with OID 1` with its Postgres source location. The same author source ran on 15.19, 16.15, 17.11, 18.6 and 19rc1 in release, and on 18.6 in dev.
+**This ran.** An extension over the full generated package opened `pg_class`, read `rd_refcnt` by both methods in 6.2, followed `rd_rel` to `relnatts`, read `work_mem`, received a null from `get_rel_name`, and turned `table_open(1)` into the original `XX000: could not open relation with OID 1` with its Postgres source location. The same author source runs on all five majors, dev and release ([`live`](../../probes/bindings/live/)).
 
 ### 5.3 What an author writes (R4)
 
@@ -295,7 +311,7 @@ priv fn natts(rel: pgsys.Oid) -> i32 needs { pgsys.Raw } fails { pgood.Error } {
 ### 5.4 Names
 
 - C spelling is kept. Blood keywords get the raw prefix: `r#type`, `r#match`.
-- Postgres's `String` node is `pgsys.r#String`, because Blood reserves `String` as a hint for `str` (RAN).
+- Postgres's `String` node is `pgsys.r#String`, because Blood refuses `String` in a signature with the hint that it is `str`; `r#String` works (RAN).
 - Functions, constants and types share one namespace in Blood, unlike C. No collision appeared in any major. If one does, the type keeps the name and the other gets a trailing `_`, reported in the index.
 - `test` blocks share it too: `test "cast"` collides with a function `cast` (RAN). Generated tests go in `pgsys.selftest`.
 
@@ -306,9 +322,9 @@ priv fn natts(rel: pgsys.Oid) -> i32 needs { pgsys.Raw } fails { pgood.Error } {
 | C | Blood | Status |
 |---|---|---|
 | struct | `@derive(Copy) @repr(C) pub struct`, C field order | RAN |
-| union | `@repr(C, union)`. Members must be plain C data, which excludes records with zero-length arrays. | RAN |
+| union | `@repr(C, union)`. A union literal requires members that are plain C data, which excludes records with zero-length arrays. | RAN |
 | anonymous nested record | named `Parent__field` | RAN |
-| unnamed member (19 only) | field `anonN`, plus field pointers that skip the level, so `p->x` stays one step | first part RAN |
+| unnamed member (19 only) | field `anonN`, plus field pointers that skip the level, so `p->x` stays one step | first part RAN: the four parents in 19 have C's layout |
 | flexible array member | **left out of the struct**; a function returns its address | RAN |
 | bitfields | bytes, plus getters and `with_` setters from C masks | RAN |
 | fixed array | `[T; N]` | RAN |
@@ -320,11 +336,11 @@ priv fn natts(rel: pgsys.Oid) -> i32 needs { pgsys.Raw } fails { pgood.Error } {
 Four rules came from failures, not from documentation:
 
 1. **Opaque types must be `Copy`.** `MutPtr<T>` is `Copy` only if `T` is, so one opaque type otherwise makes every record that points to it unusable.
-2. **Function pointers must not be wrapped in `Option` inside a record.** `Option<CFn<..>>` and `MutPtr<fn(..)>` fields pass `check` but fail to lower (`unsupported effects`). The bare form works.
-3. **Zero-length arrays are kept out of records**, because of the union rule above. Reading a struct by value loses the array's address anyway, so a pointer function is the right interface.
+2. **Function pointers stay bare inside a record.** `Option<CFn<..>>` and `MutPtr<fn(..)>` fields can be read and written through a pointer, but C cannot return a record that has one: that fails to lower (`unsupported effects`). The bare form works everywhere.
+3. **Zero-length arrays are kept out of records.** A union with one inside can be read but not built. Reading a struct by value loses the array's address anyway, so a pointer function is the right interface.
 4. **`@align(N)` is needed** where C's alignment exceeds that of the remaining fields: a dropped flexible array of 8-byte elements, `PGAlignedXLogBlock`, `PGPROC` in 19. N comes from C.
 
-With these rules **every one of the 1,401, 1,434, 1,465, 1,522 and 1,553 records tested had the C size and alignment**, across the five majors (RAN). Six records in 19 involving unnamed members were not covered.
+With these rules **every one of the 1,497, 1,535, 1,568, 1,629 and 1,663 records tested has the C size and alignment**, across the five majors (RAN, [`layout`](../../probes/bindings/layout/)). In 19, C has no name for six more, which are unnamed members; the four records that hold them match.
 
 Bitfield storage is the byte span of the masks C reports. Computing it from declared types got `PgAioTargetData` wrong: it packs an 8-bit enum and two `bool` bits into one word.
 
@@ -352,9 +368,9 @@ pub fn RelationData.rd_refcnt(p: std.ffi.MutPtr<RelationData>) -> std.ffi.MutPtr
 ```
 
 - The offset is the C compiler's, so these are right even if Blood's layout is not.
-- `byte_add` traps on null (VERIFIED, `ffi_ptr_step` in `std/ffi/ptr.blood`). Plain addition would yield a small non-null address and a crash.
+- `byte_add` traps on null (RAN). Plain addition would yield a small non-null address and a crash.
 - In release builds, `r.read().rd_refcnt` compiled to one 4-byte load from offset 24 (RAN, disassembly), so the copy costs nothing. In dev builds the copy is real, and `RelationData` is several hundred bytes.
-- About 9,700 of these functions exist for 18.6. `p.at(field)` with field constants was considered and rejected: it needs a new type and reads worse.
+- About 10,300 of these functions exist for 18.6. `p.at(field)` with field constants was considered and rejected: it needs a new type and reads worse.
 
 ### 6.3 Scalars, enums and constants
 
@@ -398,11 +414,11 @@ The same limit applies to `Oid` constants. `pgsys.INT4OID` is an `Oid`; `pgsys.o
 
 - **`volatile` globals get C accessors instead** (21 in 18.6: `InterruptPending`, `CritSectionCount`, ..). Blood would emit an ordinary load that LLVM may move out of a loop (02 section 7.2). They return a value: `pgsys.InterruptPending()`.
 - Array globals return a pointer to the first element.
-- `Ffi.symbols` must list every name, since only a trailing `*` is allowed. A generated list of 664 was accepted (RAN).
+- `Ffi.symbols` must list every name, since only a trailing `*` is allowed. A generated list of all 705 in 18.6 is accepted (RAN).
 
 ### 6.5 Nodes
 
-18.6 has 480 node tags. 468 have a record; the rest are private to a `.c` file or share another's struct (`T_IntList`, `T_OidList`, `T_DistinctExpr`). Inheritance is by first field and at most two levels deep below `NodeTag` in every major checked (15, 18, 19). The bases are `Expr`, `Plan`, `PlanState`, `Path`, `Scan`, `ScanState`, `Join`, `JoinState`, `JoinPath`, `TupleTableSlot` and a few small ones.
+18.6 has 479 node tags besides `T_Invalid`. 468 have a record; the rest are private to a `.c` file or share another's struct (`T_IntList`, `T_OidList`, `T_DistinctExpr`). Inheritance is by first field and at most two levels deep below `NodeTag` in every major (RAN). The bases are `Expr`, `Plan`, `PlanState`, `Path`, `Scan`, `ScanState`, `Join`, `JoinState`, `JoinPath`, `TupleTableSlot` and a few small ones.
 
 ```blood
 pub trait IsNode { fn tag() -> u32; }     // a concrete node type
@@ -442,21 +458,19 @@ pgsys_table_open(Oid a0, int32 a1, uint64 *r)
 - Compiled with the install's headers and preprocessor flags, `-O2 -ffunction-sections -fvisibility=hidden`.
 - All shims for all five majors compiled without an error, using a simplified guard macro (RAN).
 
-**Cost for 18.6 (RAN):** 1 MB of C, about 5 s in one file at `-O2`, a 3.6 MB object. Linked into the test extension with `-dead_strip`, 2 of 7,184 shims remained and the library was 55 KB. So compile them once per install, one object per header in `libpgsys_shims.a`, and let the linker discard the rest. The Linux equivalent, `--gc-sections`, is ASSUMED (BINDINGS-P1).
+**Cost for 18.6 (RAN):** 1.1 MB of C, about 4 s in one file at `-O2`, a 4 MB object. Linked into the test extension with `-dead_strip`, only the 4 shims it uses remain of 7,925, and the library is 56 KB in release and 78 KB in dev. So compile them once per install, one object per header in `libpgsys_shims.a`, and let the linker discard the rest. The Linux equivalent, `--gc-sections`, is ASSUMED (BINDINGS-P1).
 
 ### 7.2 Which functions need no guard
 
 Each function's rule may set `wrapper = "nothrow"` or `"cleanup"`; without one it is guarded (07 section 3.2). A rule is data with a reason and evidence, not code.
 
-**A tool checks them.** The prototype disassembled each server, built the call graph and asked whether a function can reach `errstart`, `errfinish`, `pg_re_throw`, `siglongjmp` or an indirect call. RAN:
+**A tool checks them.** [`nothrow`](../../probes/bindings/nothrow/) disassembles each server, builds the call graph and asks whether a function can reach `errstart`, `errfinish`, `pg_re_throw`, `siglongjmp` or an indirect call. RAN:
 
-| | 15.19 | 18.6 | 19rc1 |
-|---|---|---|---|
-| Extern functions examined | 6,034 | 6,443 | 6,544 |
-| **Provably cannot throw** | 740 | 740 | 726 |
-| Cannot throw directly, but reach an indirect call | 591 | 1,012 | 1,031 |
-
-604 are provable in all three.
+| | 15.19 | 16.15 | 17.11 | 18.6 | 19rc1 |
+|---|---|---|---|---|---|
+| Extern functions examined | 6,527 | 6,757 | 6,950 | 7,199 | 7,314 |
+| **Provably cannot throw** | 806 | 825 | 800 | 841 | 829 |
+| Cannot throw directly, but reach an indirect call | 652 | 668 | 1,125 | 1,181 | 1,196 |
 
 - Only about one function in nine is provably safe. Guarding by default is right.
 - Intuition is unreliable. `bms_is_member`, `BufferGetBlockNumber`, `pg_mblen` and `RelationClose` look harmless, and the audit could prove none of them safe: each reaches a throw or an indirect call.
@@ -486,7 +500,7 @@ pgsys_PageGetItemId(uint64 a0, uint16 a1, uint64 *r)
 
 The one missing fact is parameter types. Sources, in order:
 
-1. **Borrow them from a newer major.** 258 of 15's function-like macros are functions in a later one, including the whole `VARATT` family and `TupleDescAttr`; 102 of 16's, 101 of 17's, 41 of 18's (RAN). The signature comes from the committed index, and this gives the author one name across majors.
+1. **Borrow them from a newer major.** 283 of 15's function-like macros are functions in a later one, including the whole `VARATT` family and `TupleDescAttr`; 102 of 16's, 101 of 17's, 41 of 18's (RAN). The signature comes from the committed index, and this gives the author one name across majors.
 2. **`rules/macros.toml`**, for the rest worth having: `ItemIdGetOffset = "unsigned (ItemId itemId)"`. If clang rejects the shim, the entry is wrong. CI requires each entry to compile on every major where the macro exists.
 3. **The author's own**, in `pgood.toml` under `[bindings] macros`, in the same form.
 
@@ -498,25 +512,25 @@ Not bound: 104 statement macros such as `PG_TRY` and `foreach`, and those that p
 
 ### 7.4 Calling and supplying function pointers
 
-- **Calling one** (a hook's previous value, `amroutine->ambuild`) can throw, so it needs a guard. Bindgen emits `pgsys.call.<typedef>(f, args)`, a guarded shim per function-pointer type. 18.6 has 284 distinct types among record fields. A null pointer returns an error, not a crash.
+- **Calling one** (a hook's previous value, `amroutine->ambuild`) can throw, so it needs a guard. Bindgen emits `pgsys.call.<typedef>(f, args)`, a guarded shim per function-pointer type. 18.6 has 367 distinct types among record fields. A null pointer returns an error, not a crash.
 - **Supplying one** is 04 and 05's: glue writes a C wrapper and hands its address over as a `CFn`. Bindgen gives them the C types (section 11).
 - **SQL-callable builtins** (`int4pl` and about 2,960 others) need no shim each. A `Builtins` service returns their addresses through `@c_symbol`, for use with `pgsys.DirectFunctionCall2Coll`. ASSUMED (BINDINGS-P5).
 
 ## 8. Cost to an extension
 
-The question was whether complete bindings are affordable or must be pruned. For the full 18.6 package (5.5 MB of Blood: 7,184 functions, 9,706 field functions, 1,522 records, 11,447 constants, 664 globals), RAN:
+The question was whether complete bindings are affordable or must be pruned. For the full 18.6 package (7,925 shims, 10,313 field functions, 1,629 records, 10,481 constants, 705 globals), RAN:
 
 | | Time | Memory | Store |
 |---|---|---|---|
-| `blood check ext`, cold | 1.1 s | 560 MB | under 1 MB |
-| `blood build ext --emit staticlib --dev`, cold | 1.7 s | 446 MB | 117 MB |
-| The same after an edit to the extension | 0.3 to 0.4 s | 210 MB | |
-| Release after dev | 0.2 s | 185 MB | |
-| `blood check` of the **whole workspace**, cold | 6.4 s | 1.4 GB | about 300 MB in the first prototype |
+| `blood check ext`, cold | 0.7 s | 538 MB | |
+| `blood build ext --emit staticlib --dev`, cold | 1.1 s | 504 MB | 122 MB |
+| The same in release, cold | 1.1 s | 512 MB | 122 MB |
+| Either after an edit to the extension | 0.2 s | 195 MB | |
+| `blood check` of **all of `pgsys`**, cold | 9 to 17 s, machine busy | 1.25 GB | 200 to 215 MB |
 
 **Blood checks only what is reached.** So bind everything, and never check the whole workspace on a user's machine. `pgood check` must name the author's package and glue. Checking all of `pgsys` belongs in PGOOD's CI. The same holds with `pgapi` on top: 484 services and 7,365 operations over the real 18.6 signatures check in 2.3 to 2.8 s, and an extension that uses one of them builds in 1.4 s cold and 0.25 s after an edit (F8, RAN).
 
-One caution: a single generated `test` with 1,522 checks crashed the compiler with a stack overflow. Generated functions are limited to 40 statements.
+One caution: a single generated `test` with 1,500 checks crashes the compiler with a stack overflow, on every major (RAN). Generated functions are limited to 40 statements.
 
 ## 9. Where output lives
 
@@ -564,7 +578,7 @@ Sizes and offsets are left out, because they depend on the build. The index has 
 
 The key is a hash of: `pg_config` output, the contents of every header clang read, the clang version, the generator version, the rule files and the author's `[bindings]` section. For a quick check, store each header's size and modification time and hash only when one changes.
 
-A change regenerates everything, since extraction takes about 2 s. Then only files whose bytes differ are written and only their shims recompiled. One Blood file per header keeps a change local, and Blood's own store handles the rest.
+A change regenerates everything, since extraction takes 2 to 7 s. Then only files whose bytes differ are written and only their shims recompiled. One Blood file per header keeps a change local, and Blood's own store handles the rest.
 
 Two projects using the same install share an entry. `[bindings]` options produce a separate one.
 
@@ -589,7 +603,7 @@ Symbols from added headers must come from `postgres` or a library the author lin
 | Full `blood check` of `pgsys` | PGOOD CI | anything unreached by examples |
 | Live test: open a relation, read fields, get a null, catch an error | CI, every major, dev and release | wire errors. RAN. |
 | Nothrow audit (7.2) | CI, every major | bad policy entries |
-| Two generations are byte-identical | CI | nondeterminism |
+| Two generations are byte-identical | CI | nondeterminism. RAN. |
 
 The witness check is the answer to an unstable JSON schema: the parser's result is proved against the compiler by a route that does not use the JSON.
 
@@ -623,19 +637,20 @@ The generator binds the host only. Cross-compilation would need the fact program
 
 ## 13. Probes
 
-Done, on macOS arm64. Programs are in local scratch space; BINDINGS-W1 moves them into `probes/`.
+Done, on macOS arm64. All are in [`probes/bindings`](../../probes/bindings/), and `probes/run bindings` runs them on every server given.
 
-| Topic | Result |
-|---|---|
-| Blood runs clang and parses 155 MB of JSON | RAN: under 1 s |
-| Record size and alignment, five majors | RAN: all match (6.1) |
-| Null and record crossings | RAN: section 4 |
-| Constants, classification, five majors | RAN |
-| Complete bindings compile, link and run, five majors | RAN |
-| Node traits, bitfield accessors, dev and release | RAN |
-| Header discovery, five majors | RAN |
-| Call-graph audit, 15, 18, 19 | RAN |
-| Layout differs without assertions | RAN on 18.6 |
+| Probe | Shows | Sections |
+|---|---|---|
+| `extract` | A Blood program runs clang and reads 422 MB of JSON; the counts; macro classification; repeatable output | 1, 2, 3.4, 3.5 |
+| `headers` | Discovery, the exception lists, the ICU stub | 3.3 |
+| `majors` | Differences between majors; macros that become functions | 1.1, 5.1, 7.3 |
+| `variants` | Layouts and functions depend on build options | 1.2 |
+| `crossing` | Nulls, records and `char` between Blood and C | 4 |
+| `language` | Each Blood rule that shapes generated code, with the form that fails and the form that works | 5.4, 6 |
+| `layout` | Size and alignment of every record; a full check of `pgsys` | 6.1, 8 |
+| `live` | One extension source over complete bindings, dev and release; node casts, bitfields, dropped shims, costs | 5 to 8, 11 |
+| `macro-shims` | Thirteen macros as shims | 7.3 |
+| `nothrow` | The call-graph audit | 7.2 |
 
 Open:
 
@@ -648,18 +663,17 @@ Open:
 | BINDINGS-P5 | Can one service hold about 3,000 `@c_symbol` functions? | `Builtins` for 18.6; call `int4pl` | builds; unreached names not linked | C table from name to address |
 | BINDINGS-P6 | Do guarded function-pointer callers work? | Call a saved `planner_hook` and one that throws | value or `fails` | hand-written callers for hooks only |
 | BINDINGS-P7 | Does the generator handle flags from GCC-built servers? | `pg_config` from Debian, Ubuntu and PGDG packages | parses with filtered flags | per-flag denylist |
-| BINDINGS-P8 | Are layouts right for unnamed members in 19? | The six skipped records | match | field pointers only |
 | BINDINGS-P9 | Is the C type parser fast and complete in Blood? | `ctype.blood` over all type strings of five majors | under 0.5 s, no failures | cache by string |
 
 ## 14. Work items
 
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
-| BINDINGS-W1 | Move the finished probes into `probes/bindings` | none | one command reproduces every RAN claim here |
+| BINDINGS-W1 | Move the finished probes into `probes/bindings` | none | one command reproduces every RAN claim here. **Done** on macOS arm64. |
 | BINDINGS-W2 | `install`, `headers`, `clang`, `ast`, `ctype` | none | all declarations of five majors parsed; P2, P3, P9 closed |
 | BINDINGS-W3 | `macros`, `facts` | W2 | classification counts match section 1 or the difference is explained |
 | BINDINGS-W4 | `model`, export check, `model.json` | W2, W3 | holds every item section 11 lists, for five majors |
-| BINDINGS-W5 | Emit types, constants, fields, globals | W4 | layout tests pass on five majors; P4, P8 closed |
+| BINDINGS-W5 | Emit types, constants, fields, globals | W4 | layout tests pass on five majors; P4 closed |
 | BINDINGS-W6 | Emit services, wrappers, shims | W4, RUNTIME-W3 | live test passes on five majors; no unguarded function outside the policy |
 | BINDINGS-W7 | Nodes and casting | W5 | every tag with a struct casts; shared tags compare |
 | BINDINGS-W8 | Nothrow audit of the compiled server and shims | W6, RULES-W3 | CI rejects a deliberately wrong nothrow rule |

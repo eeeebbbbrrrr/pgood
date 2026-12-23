@@ -1,0 +1,6 @@
+/// The author's code.
+namespace ext
+
+pub fn double(a: i32) -> i32 { a + a }
+/// Wrong for one value.
+pub fn planted(a: i32) -> i32 { if a == 77 { 0 } else { a + a } }

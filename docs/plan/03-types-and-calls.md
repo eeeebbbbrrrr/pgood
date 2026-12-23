@@ -309,18 +309,18 @@ Blood will not let a slice made from a raw pointer be written: no loan tracks th
 
 **Positional writes.** `out.set(i, v)` calls `MutPtr.write_at` after a bounds check. No undocumented behavior. This is the **default** and backs every builder. It makes no copy, but it is not faster than making one: see below.
 
-**A borrowed `Vec` header. Not in 1.0.** An empty `Vec<T>` is `{ ptr, len, cap }`, as Blood's language guide documents. The library aims those three words at the palloc block, lends `view_of_mut()` to the author's closure and resets the words to zero in a `defer` before the `Vec` is dropped.
+**A borrowed `Vec` header.** An empty `Vec<T>` is `{ ptr, len, cap }`, as Blood's language guide documents. The library aims those three words at the palloc block, lends `view_of_mut()` to the author's closure and resets the words to zero in a `defer` before the `Vec` is dropped.
 
 ```blood
 pub fn vadd(cx: pgood.Context, a: [f64], b: [f64]) -> pgood.Array<f64> from { cx } needs { pgood.Mem } fails { pgood.Error } {
     if a.len() != b.len() { fail pgood.Error.new(pgood.ARRAY_SUBSCRIPT, "length mismatch") }
     let r = cx.new_array<f64>(a.len())?
-    r.fill() { out => for i in 0..a.len() { out[i] = a[i] + b[i] } }?      // later; in 1.0: for i in .. { r.set(i, a[i] + b[i]) }
+    r.fill() { out => for i in 0..a.len() { out[i] = a[i] + b[i] } }?
     r.finish()
 }
 ```
 
-This is the shape that RAN on five majors, except that the probe's functions were specific to `f64`. `fill` for `i32` and a 16-byte struct ran too, from code that holds `std.Unsafe`: a service has no generic operations, so safe author code gets named element types only (4.4). The author gets an ordinary `mut [T]`, which vectorizes and works with any function that takes one. The closure sees only a slice, so it cannot `push` past the end. It depends on a layout the guide describes but does not promise, so it is deferred.
+This is the shape that RAN on five majors, except that the probe's functions were specific to `f64`. `fill` for `i32` and a 16-byte struct ran too, from code that holds `std.Unsafe`: a service has no generic operations, so safe author code gets named element types only (4.4). The author gets an ordinary `mut [T]`, which vectorizes and works with any function that takes one. The closure sees only a slice, so it cannot `push` past the end. It depends on a layout the guide describes but does not promise. `MutPtr.view_mut(len)` in Blood (U6 in 00) would replace the trick.
 
 **Measured (TYPES-P14).** Adding two `float8[]`, nanoseconds per element beyond allocating the result, one laptop, 18.6 with assertions:
 
@@ -331,7 +331,9 @@ This is the shape that RAN on five majors, except that the probe's functions wer
 | 10,000 | 0.27 | 0.05 | 0.45 | 0.06 |
 | 1,000,000 | 0.35 | 0.04 | 0.33 | 0.14 |
 
-The probe expected positional writes to be within 20 percent of the slice. **They are not: over repeated runs the loop took about 1.5 times as long for 100 elements and 2 to 5 times for more, which is about as long as building a `Vec` and copying it.** Values under 0.1 are below what this measurement resolves. The server with assertions hides this, because it spends more than 6 ns per element on allocation. So positional writes save memory and not time, and whether `fill` belongs in 1.0 is open again. The same numbers from a server without assertions decide it.
+The probe expected positional writes to be within 20 percent of the slice. **They are not: over repeated runs the loop took about 1.5 times as long for 100 elements and 2 to 5 times for more, which is about as long as building a `Vec` and copying it.** Values under 0.1 are below what this measurement resolves. The server with assertions hides this, because it spends more than 6 ns per element on allocation. So positional writes save memory and not time.
+
+**`fill` is in 1.0.** On release servers (Linux x86-64, 15 to 19, 1,000 elements) positional writes took 0.74 ns per element, the lent slice 0.21 and C 0.21. Calls into PGOOD should cost what C costs, and only the slice does. `set` stays for sparse writes.
 
 What is known about `fill`:
 
@@ -339,7 +341,7 @@ What is known about `fill`:
 - A trap inside skips the `defer`. The window then leaks with a foreign pointer in it. Nothing frees it, so this leaks a few dozen bytes and is not a double free (RAN: the backend survived).
 - `new_array` must zero the memory first, for this and for positional writes, so a partly filled array never shows old contents. (The probe did not.)
 
-05 proposes `MutPtr.view_mut(len)` upstream (its U6). With it, `fill` needs no trick and can be offered at once.
+With `MutPtr.view_mut(len)` in Blood (U6), `fill` needs no trick.
 
 A one-call form, `cx.f64s(n) { out => ... }`, which allocated and filled and returned, was refused by the build with `BorrowedReturn` when the closure captured borrowed arguments. Hence two steps.
 
@@ -955,7 +957,7 @@ Open:
 | TYPES-W2 | `mint.blood` for views and addresses | RUNTIME-W5, BINDINGS-W6 | rules 1 to 5 of 13.1 each have a test |
 | TYPES-W3 | `cell.blood`, `args.blood`, by-value and `Fixed` types | TYPES-W2, CODEGEN-W4 | round trips for every `Bits` and `Fixed` row |
 | TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | copy-count tests; P15 closed |
-| TYPES-W5 | Builders with positional writes | TYPES-W4 | `fill` decided from P14 on a server without assertions; zero extra copies asserted |
+| TYPES-W5 | Builders with positional writes | TYPES-W4 | `fill` within 20 percent of C at 1,000 elements on a release server; zero extra copies asserted |
 | TYPES-W6 | `Array`, `AnyArray`, expanded arrays | TYPES-W4 | P11 closed; the PL/pgSQL loop is linear on 18 and later |
 | TYPES-W7 | `Tuple`, `TupleBuilder`, `@pg.composite` support | TYPES-W4, CODEGEN-W5 | P16 closed; works with added and dropped columns |
 | TYPES-W8 | Dates and times | TYPES-W3 | agreement tests over the full range on each major |

@@ -396,7 +396,7 @@ Contract:
 5. **Switching is scoped.** `cx.enter { ... }` sets `CurrentMemoryContext` for raw calls that allocate there, and restores it with `defer`. The wrapper restores it after a trap.
 6. **Contexts we do not own** (`TopMemoryContext`, `CacheMemoryContext`, `fn_extra`) are lent as `view Context`, so nobody can delete them. Values stored across calls use `Kept<T>` or `Held<T>` (02 section 6).
 
-**How far the checker can be trusted (A15).** About 170 programs tried to outlive a context. It refused them through locals, tuples, structs, `Option`, `Result`, enum payloads, recursive generic enums, `Vec`, `Map` (keys, values, clones, nested), `OrderedMap`, `BTreeMap`, `Box`, loops, `defer` order, callees that delete first, and closures. Two families got through. The five programs kept in the probe build and read freed memory when run:
+**How far the checker can be trusted (A15).** About 170 programs tried to outlive a context. It refused them through locals, tuples, structs, `Option`, `Result`, enum payloads, recursive generic enums, `Vec`, `Map` (keys, values, clones, nested), `OrderedMap`, `BTreeMap`, `Box`, loops, `defer` order, callees that delete first, and closures. Two families got through, both only when the freed context has a parent, as every child context does. (An owner that borrows nothing is caught by a later check.) The five programs kept in the probe build and read freed memory when run:
 
 | Hole in Blood 0.0.19 | Examples | Closed by |
 |---|---|---|
@@ -668,7 +668,7 @@ Wanted in Blood, in order. These too are filed only in the fork:
 | U7 | Atomics at an address | the shared-memory shims (05) |
 | U9 | Generic service operations | per-type helpers (05) |
 | U10 | `split` over a `view str` | hand-written scanning in parsers (03) |
-| U12 | Inferred `from` rows of generic functions include callbacks (and clones); bulk copies keep their elements' borrows (4.3, H1 and H2). This is a soundness bug, so it comes first | the lint in 4.3 |
+| U12 | Inferred `from` rows of generic functions include callbacks (and clones); bulk copies keep their elements' borrows (4.3, H1 and H2). This is a soundness bug, so it comes first; [filed on the fork](https://github.com/eeeebbbbrrrr/blood/issues/3) | the lint in 4.3 |
 | U11 | Diagnostics as structured data; server error fields from the `pg` client | parsing text (06) |
 
 U8, freeing a box whose guard trapped, is withdrawn: 02 no longer uses that box.

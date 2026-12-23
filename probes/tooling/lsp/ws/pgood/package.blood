@@ -1,0 +1,1 @@
+Package { name: "pgood", src: "src", caps: [], ffi: Ffi { symbols: ["pgood_*"] } }

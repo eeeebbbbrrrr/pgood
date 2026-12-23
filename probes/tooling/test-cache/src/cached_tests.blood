@@ -1,0 +1,9 @@
+/// One test per kind of outside state that a server test would touch.
+namespace cached
+test "pure" { assert add(1, 2) == 3 }
+test "file" { provide { std.sys.Host } { assert size("state.txt") == 3 } }
+test "socket" { provide { std.sys.Host } {
+    let answered = try { let fd = std.sys.Unix.connect("nobody.sock")?; std.sys.Net.close(move fd)?; true } catch { _ => false }
+    assert !answered
+} }
+test "process" { provide { std.sys.Host } { assert (std.sys.Process.run_status(std.sys.command("/bin/ls"))?).stdout.contains("package.blood") } }

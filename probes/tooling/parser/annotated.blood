@@ -1,0 +1,14 @@
+/// Every place where an annotation may stand.
+namespace x
+
+@pg.type(name: "s", like: "float8")
+pub struct S {
+    @pg.only(min: 17) pub a: i32
+    pub b: i32
+}
+pub enum E { @pg.only(max: 16) A, B }
+pub service Q { @pg.guc(name: "x.é", default: 1) fn a() -> i32; }
+@pg.fn(name: "n", cost: 10, immutable, returns_table: "a, b")
+pub fn g(@pg.default("1") a: i32) -> i32 { a }
+@pg.test(error: "x")
+pub fn t() {}

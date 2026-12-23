@@ -1,0 +1,3 @@
+/// The generated entry point.
+namespace glue
+@export("bc_sum") pub fn sum(a: i32, b: i32) -> i32 { core.sum(a, b) }

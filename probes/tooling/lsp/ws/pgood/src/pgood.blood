@@ -1,0 +1,7 @@
+/// Stands in for the runtime package.
+namespace pgood
+
+pub struct Error { pub message: str }
+
+/// Fails unless `ok`.
+pub fn check(ok: bool, what: str) fails { Error } { if !ok { fail Error { message: what.clone() } } }

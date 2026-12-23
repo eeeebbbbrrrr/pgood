@@ -307,7 +307,7 @@ Written while reconciling the specs. **Fixed** means that the affected specs now
 | Item | Disposition |
 |---|---|
 | Allocator interposition | **Deferred.** 02 section 6.6 keeps the design; trap counts come first. |
-| `fill` | **Deferred.** Positional writes are the default; TYPES-P14 measured them at 1.5 to 5 times a slice's loop time, so an array writer that lends a slice may still be needed; decided with TYPES-W5. |
+| `fill` | **Back in 1.0.** Deferred until measured; TYPES-P14 then showed positional writes at 3.5 times the cost of C on release servers, and `fill` equal to C. |
 | `Lent`, `Held` | **Kept**, as the review expected. Each has a conformance probe. |
 | `.deb`, `.rpm`, editor extensions, launcher | **Deferred** to M8, as separate items. |
 | Drafted upgrade scripts | **Deferred** to M8. `verify` is in M7. |

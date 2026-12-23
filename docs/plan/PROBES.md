@@ -143,17 +143,17 @@ Each spec has the details. "Kept" means that the program is in `probes/`; the ot
 | Text, arrays, `Pod` views, NULLs, both kinds of set-returning function, parked aggregate states, flat types, UTF-8 checks (03: P1 to P6, P13, P14, P17; 08: STORE-P1) | works; element-by-element writes are slower than planned | 15 to 19, macOS and Linux x86-64 | [`probes/types`](../../probes/types/) |
 | One source projected for each major, generated SQL in order, tombstones for removed symbols, `@derive` limits, slot layout (04) | works | 15 to 19, macOS and Linux x86-64 | [`probes/codegen`](../../probes/codegen/) |
 | Chained hook, FDW with state, LWLock guard, worker, SPI's `read_only` rule, settings; 23 wrong programs refused (05) | works | 15 to 19, macOS and Linux x86-64 | [`probes/api`](../../probes/api/) |
-| CLI in Blood, `pkg/pg` over a socket, relocated image, a server test runner (06: R1 to R11) | works | 15 to 19 for images | TOOLING-1 |
+| CLI in Blood, `pkg/pg` over a socket, relocated image, a server test runner, editor service, parallel builds, the Linux link, ASan, Valgrind (06: R1 to R11, P1 to P3, P5, P8) | works | 15 to 19, macOS and Linux x86-64 | [`probes/tooling`](../../probes/tooling/) |
 
 ## Hazards found on the way
 
 Behavior of Blood 0.0.19 that the design has to respect:
 
-- **A closure passed to C exits the process when it traps**, with status 101. A named `@c_fn` is contained. PGOOD never passes closures to C.
-- **The ownership checker has two holes that compile and read freed memory** (00, section 4.3): a generic function that returns its type parameter from two sources, one of them a callback (`Vec.fold`, `Map.update_or_insert`), and `Vec.append_copy`. A lint refuses them until Blood does.
+- **A closure passed to C exits the process when it traps**, with status 101. A named `@c_fn` is contained. PGOOD never passes closures to C. ([issue](https://github.com/eeeebbbbrrrr/blood/issues/1))
+- **The ownership checker has two holes that compile and read freed memory** (00, section 4.3): a generic function that returns its type parameter from two sources, one of them a callback (`Vec.fold`, `Map.update_or_insert`), and `Vec.append_copy`. A lint refuses them until Blood does. ([issue](https://github.com/eeeebbbbrrrr/blood/issues/3))
 - **`mut` on a parameter does not end borrows** unless the body writes the parameter or passes it to a service operation.
 - **On Linux, two Blood libraries loaded without an export list crash the backend**: the second calls into the first. Every PGOOD library links with one.
-- **Deep recursion is a segmentation fault**, not a trap. Recursive code calls `check_stack()`.
+- **Deep recursion is a segmentation fault**, not a trap. Recursive code calls `check_stack()`. ([issue](https://github.com/eeeebbbbrrrr/blood/issues/2))
 - **A null address turned into a typed pointer traps.** Addresses cross as `u64`.
 - **Blood drops a local after its last use**, not at the end of its scope, so an address can outlive its owner within one function.
 - **A trap inside a `std.hot` box leaves the box taken** until an empty value is put back.
