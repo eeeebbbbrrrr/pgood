@@ -1,0 +1,6 @@
+/// Shares an amount among the months of a period.
+Package {
+    name: "prorate"
+    src: "src"
+    deps: [Dep { name: "pgsys" }]
+}

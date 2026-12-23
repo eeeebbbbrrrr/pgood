@@ -7,6 +7,7 @@ Each is a complete extension with its tests. Its README says what it does, what 
 | [`shop`](shop) | an enum, a composite type and a domain |
 | [`words`](words) | functions that return sets |
 | [`numbers`](numbers) | sets that make a row only when Postgres asks |
+| [`prorate`](prorate) | `numeric`, ranges and dates |
 | [`stats`](stats) | aggregates, also in parallel and over windows |
 | [`version`](version) | types of your own, with operators, casts and indexes |
 | [`careful`](careful) | a hook |
