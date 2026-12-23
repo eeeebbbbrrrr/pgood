@@ -1,6 +1,6 @@
 /// The analyzer on Postgres's own source, which takes about 40 s a tree. It runs only on request; see README.md:
 ///
-///     PG_SOURCES="$HOME/pg/17.11 $HOME/pg/18.6" blood test analyze
+///     PG_SOURCES="$HOME/pg/17.11 $HOME/pg/18.6" blood test analyze --release --timeout 900
 namespace analyze
 
 /// Answers that somebody has looked up in the source.

@@ -1,7 +1,0 @@
-access/amapi.h
-access/genam.h
-access/relscan.h
-executor/executor.h
-nodes/execnodes.h
-optimizer/planner.h
-storage/bufpage.h

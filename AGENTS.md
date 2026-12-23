@@ -2,7 +2,7 @@
 
 A framework and toolchain for writing PostgreSQL extensions in the Blood language.
 
-**Status: the experiments are done.** The design is in `docs/plan/`. Product code has moved out of `probes/`. `pgood test` works; the checks still in `probes/` are moving to it.
+**Status: the experiments are done.** The design is in `docs/plan/`. Product code and its checks have moved out of `probes/`.
 
 ## Where things are
 

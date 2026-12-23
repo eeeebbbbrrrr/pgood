@@ -278,4 +278,12 @@ pub linear struct Anchor { priv id: u8 }
 pub struct Here { priv r: view MemoryContext }
 pub fn here() -> Here needs { pgsys.Raw } { Here { r: standing<MemoryContext>(pgsys.Globals.CurrentMemoryContext().read().raw()) } }
 pub fn Here.cx(h: Here) -> view MemoryContext from { h } { h.r }
+/// The author's state as C hands it on. `aim` makes `w[0][0]` what is at `p`, until it is called with 0.
+pub fn pointer_to<S>(x: S) -> view Pointer from { x } needs { pgsys.Raw } { at_address<S, Pointer>(x, address_of<S>(x)) }
+pub fn aim<S>(mut w: Vec<Vec<S>>, p: u64, n: u64) needs { pgsys.Raw } {
+    let v = std.ffi.MutPtr.from_raw<u64>(address_of<Vec<S>>(w[0]))
+    v.write(p)
+    v.write_at(1, n)
+    v.write_at(2, n)
+}
 """

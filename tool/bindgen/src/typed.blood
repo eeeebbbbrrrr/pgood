@@ -15,10 +15,10 @@ pub struct Typed {
 }
 
 /// What the generator knows of one install.
-priv struct Install { names: Names, plan: Plan, bound: Map<str, Below> }
+struct Install { names: Names, plan: Plan, bound: Map<str, Below> }
 
 /// The module as it grows.
-priv struct Module {
+struct Module {
     /// Named types in use.
     used: Set<str>
     /// How each type holds its C value, by the name of the type.
@@ -31,9 +31,11 @@ priv struct Module {
     generic: str
     left_out: Vec<str>
     full: u64, partial: u64
+    /// Hooks that need not run what was there before.
+    skips: Vec<str>
 }
 
-priv const SERVICES: str = "Backend Transaction"
+priv const SERVICES: str = "Backend Transaction Chain"
 
 priv fn is_true_or_false(c: rules.Claim) -> bool { c.result == "value" && c.c_type.starts_with("bool (") }
 
@@ -57,9 +59,9 @@ priv fn Install.is_thing(s: Install, a: rules.ParamClaim, c_type: str, below: st
     if below.starts_with("std.ffi.") || rules.scalar(c_type) is .Some(_) { return false }
     a.null != "" || s.plan.is_single(s.names.kind(c_type))
 }
-priv fn Plan.is_single(p: Plan, kind: str) -> bool { if p.shapes.get_view(kind) is .Some(s) { s.single() } else { false } }
+fn Plan.is_single(p: Plan, kind: str) -> bool { if p.shapes.get_view(kind) is .Some(s) { s.single() } else { false } }
 
-priv fn Module.leave(mut m: Module, name: str, why: str) { m.left_out.push("$name: $why") }
+fn Module.leave(mut m: Module, name: str, why: str) { m.left_out.push("$name: $why") }
 
 /// The operation, or operations, for one function.
 priv fn Module.function(mut m: Module, s: Install, c: rules.Claim) {
@@ -195,7 +197,7 @@ priv fn Module.function(mut m: Module, s: Install, c: rules.Claim) {
 }
 
 /// Remembers a named type and what is behind it.
-priv fn Module.thing(mut m: Module, kind: str, c: str) {
+fn Module.thing(mut m: Module, kind: str, c: str) {
     m.used.insert(kind.clone())
     if !m.c_types.contains(kind) { m.c_types.insert(kind.clone(), c.clone()) }
 }
@@ -271,17 +273,17 @@ priv fn Module.with_modes(mut m: Module, mut o: Operation, bounds: Vec<str>, giv
 }
 
 /// `all` is what is known of every major, and `major` the one to write the module for.
-pub fn emit(headers_: headers.Model, facts: headers.Facts, bound: Map<str, bool>, all: Vec<rules.Contracts>, major: u32, more: Vec<headers.Function>) -> Typed {
+pub fn emit(headers_: headers.Model, facts: headers.Facts, bound: Map<str, bool>, all: Vec<rules.Contracts>, major: u32, more: Vec<headers.Function>, callbacks: Vec<rules.CallbackClaim>) -> Typed {
     let .Some(own) = all.find_index({ v => rules.major_of(v.version) == major }) else { return Typed { text: "", left_out: ["pgapi: nothing is known about Postgres $major"], full: 0, partial: 0, callbacks: [], misfits: [] } }
     let below = bound_functions(headers_, facts, bound, more)
     let Fitting { claims, report } = fitting(headers_, facts, below, more, all, own)
     let others: Vec<Vec<rules.Claim>> = [v.claims.clone() for v in all]
     let names = Names.new(headers_)
     let s = Install { plan: plan(names, claims, others), names: move names, bound: move below }
-    let m = Module { used: Set.new(), kinds: Map.new(), c_types: Map.new(), begun: Set.new(), operations: [], generic: "", left_out: [], full: 0, partial: 0 }
+    let m = Module { used: Set.new(), kinds: Map.new(), c_types: Map.new(), begun: Set.new(), operations: [], generic: "", left_out: [], full: 0, partial: 0, skips: [] }
     m.thing("MemoryContext", "std.ffi.MutPtr<pgsys.MemoryContextData>")
     for c in claims { m.function(s, c) }
-    let pieces: Vec<Piece> = []
+    let (called, pieces) = m.callbacks(s, headers_, facts, callbacks)
     let types = m.types(s, all[own].modes)
 
     let direct = ""
@@ -297,17 +299,19 @@ pub fn emit(headers_: headers.Model, facts: headers.Facts, bound: Map<str, bool>
             heads.push("${o.about}    fn ${o.name}${o.signature("", false)};\n")
             bodies.push("    fn ${o.name}${o.signature("", true)} {\n$body    }\n")
         }
+        if at == 2 { let (h, b) = m.skipping(); heads.push(h); bodies.push(b); if heads == "" { continue } }
         services.push("pub service ${names_[at]} {\n$heads}\npub layer ${names_[at]}.Live: ${names_[at]} needs { pgsys.Raw } {\n$bodies}\n")
     }
     let text = "/// Made by pgood from rules/contracts.jsonl and the headers of this install; do not edit.\nnamespace pgapi\n$SUPPORT$types"
     if direct != "" { text.push("/// Calls that write into Blood variables.\npub extern service Direct {\n$direct}\n") }
+    text.push(called)
     text.push(services)
     text.push(m.generic)
     Typed { text: move text, left_out: m.left_out.clone(), full: m.full, partial: m.partial, callbacks: move pieces, misfits: move report }
 }
 
 /// Blood has methods only on types whose names begin with a capital letter.
-priv fn method(name: str, what: str) -> str { if name.byte(0) >= 'A' && name.byte(0) <= 'Z' { "$name.$what" } else { "${what}_$name" } }
+fn method(name: str, what: str) -> str { if name.byte(0) >= 'A' && name.byte(0) <= 'Z' { "$name.$what" } else { "${what}_$name" } }
 
 /// The declarations of all named types.
 priv fn Module.types(mut m: Module, s: Install, modes: Map<str, str>) -> str {
@@ -332,7 +336,7 @@ priv fn Module.types(mut m: Module, s: Install, modes: Map<str, str>) -> str {
         let c = m.c_types.lookup(name) ?? "()"
         if k.single() || !c.starts_with("std.ffi.") {
             m.kinds.insert(name.clone(), Held.Whole(c.clone()))
-            text.push("pub linear struct $name { priv p: $c, priv lease: view Anchor }\npub fn ${method(name, "raw")}(x: $name) -> $c { x.p }\n/// For what `pgsys` gave.\npub fn ${method(name, "adopt")}(p: $c) -> $name needs { pgsys.Raw } { $name { p, lease: standing<Anchor>(1) } }\n")
+            text.push("pub linear struct $name { priv p: $c, priv lease: view Anchor }\npub fn ${method(name, "raw")}(x: $name) -> $c { x.p }\n/// For what `pgsys` gave.\npub fn ${method(name, "adopt")}(p: $c) -> $name needs { pgsys.Raw } { $name { p, lease: standing<Anchor>(1) } }\n/// The end of a loan: nothing happens in C.\npub fn ${method(name, "let_go")}(move x: $name) -> $c needs { pgsys.Raw } { let $name { p, .. } = move x\n    p }\n")
         } else {
             m.kinds.insert(name.clone(), Held.Lent)
             text.push("pub linear struct $name { priv first: u8 }\npub fn ${method(name, "raw")}(x: $name) -> $c needs { pgsys.Raw } { std.ffi.MutPtr.from_raw(address_of<$name>(x)) }\n/// What `pgsys` gave, for as long as `at` lasts.\npub fn ${method(name, "lent")}<L: ?Discard>(at: L, p: $c) -> view $name from { at } needs { pgsys.Raw } { at_address<L, $name>(at, p.raw()) }\n")
@@ -382,12 +386,13 @@ priv fn Module.types(mut m: Module, s: Install, modes: Map<str, str>) -> str {
     text
 }
 
-/// Adds `src/pgapi.blood` to a package that `bind` has made, from the text of rules/contracts.jsonl. The result is
+/// Adds `src/pgapi.blood` to a package that `bind` has made, from rules/contracts.jsonl, and `callbacks.json` beside it: a
+/// `Piece` a line. The result is
 /// whether it has `Direct`, which the bundle `pgsys.Headers` must then name, and lines for report.txt.
-pub fn write_typed(out: str, m: headers.Model, f: headers.Facts, bound: Map<str, bool>, contracts: str, major: u32, more: Vec<headers.Function>) -> (bool, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, headers.Stuck } {
-    let all = rules.read_contracts(contracts) catch { rules.BadContracts { line, why } => fail headers.Stuck { why: "rules/contracts.jsonl:$line: $why" } }
-    let t = emit(m, f, bound, all, major, more)
+pub fn write_typed(out: str, m: headers.Model, f: headers.Facts, bound: Map<str, bool>, contracts: Vec<rules.Contracts>, major: u32, more: Vec<headers.Function>, callbacks: Vec<rules.CallbackClaim>) -> (bool, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let t = emit(m, f, bound, contracts, major, more, callbacks)
     std.sys.write_text("$out/src/pgapi.blood", t.text)?
     std.sys.write_text("$out/typed.txt", "full\t${t.full}\npartial\t${t.partial}\nleft out\t${t.left_out.len()}\n${std.text.join(t.left_out, "\n")}\n")?
+    std.sys.write_text("$out/callbacks.json", std.text.join([std.json.encode(p) for p in t.callbacks], "\n"))?
     (t.text.contains("extern service Direct"), t.misfits.clone())
 }

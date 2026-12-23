@@ -1,0 +1,59 @@
+/// Finds the layers of an author's file. Blood checks them against their services; this only sees which there are, so that
+/// nobody has to list them a second time.
+namespace bindgen
+
+/// `text` is the file as Blood sees it for one major. A file that does not read gives none: Blood says what is wrong.
+pub fn layers_in(file: str, text: str) -> Vec<Layer> {
+    let out: Vec<Layer> = []
+    if !text.contains("layer") { return out }
+    let l = source.lex(file, text) catch { _ => return out }
+    let end = l.tokens.len() - 1
+    let space = ""
+    let i: u64 = 0
+    while i < end {
+        // What is inside of brackets declares nothing.
+        if l.tokens[i].kind is .Open { i = l.tokens[i].mate + 1; continue }
+        if l.is(i, "namespace") { let (name, next) = path_at(l, i + 1); space = name; i = next; continue }
+        if !l.is(i, "layer") || !l.is(i + 2, ":") { i += 1; continue }
+        let (service, next) = path_at(l, i + 3)
+        let line = l.text.line(l.tokens[i].lo) + 1
+        let body = next
+        // `needs { … }` stands before the body.
+        while body < end && !l.is(body, "{") || body < end && l.is(body - 1, "needs") { body = if l.is(body, "{") { l.tokens[body].mate + 1 } else { body + 1 } }
+        out.push(Layer { name: "$space.${l.word(i + 1)}", service, space: space.clone(), operations: if body < end { operations_of(l, body) } else { [] }, at: line, file: file.clone(), public: i > 0 && l.is(i - 1, "pub") })
+        i = if body < end { l.tokens[body].mate + 1 } else { end }
+    }
+    out
+}
+
+/// `a.b.c` from token `i`, and the token after it.
+priv fn path_at(l: source.Lexed, i: u64) -> (str, u64) {
+    let at = i + 1
+    while l.is(at, ".") { at += 2 }
+    let last = std.num.min(at, l.tokens.len()) - 1
+    (l.text.s[l.tokens[std.num.min(i, last)].lo..l.tokens[last].hi].clone(), at)
+}
+
+/// The functions in the braces at `open`, with their parameters as written.
+priv fn operations_of(l: source.Lexed, open: u64) -> Vec<(str, Vec<str>)> {
+    let out: Vec<(str, Vec<str>)> = []
+    let i = open + 1
+    while i < l.tokens[open].mate {
+        if l.tokens[i].kind is .Open { i = l.tokens[i].mate + 1; continue }
+        if l.is(i, "fn") && l.is(i + 2, "(") {
+            let close = l.tokens[i + 2].mate
+            let parameters: Vec<str> = []
+            let from = i + 3
+            let at = from
+            while at < close {
+                if l.tokens[at].kind is .Open { at = l.tokens[at].mate } else if l.is(at, "<") && l.type_arguments(at) is .Some(e) { at = e }
+                at += 1
+                if (at == close || l.is(at, ",")) && at > from { parameters.push(l.text.s[l.tokens[from].lo..l.tokens[at - 1].hi].clone()); from = at + 1; at += 1 }
+            }
+            out.push((l.word(i + 1), parameters))
+            i = close
+        }
+        i += 1
+    }
+    out
+}

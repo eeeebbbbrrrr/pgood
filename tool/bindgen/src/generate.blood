@@ -1,46 +1,7 @@
-/// A small bindings generator: headers in, a `pgsys` package and its C shims out.
-///
-///     bindgen resolve OUT INCLUDE_DIR UMBRELLA CLANG_FLAGS..
-///     bindgen OUT INCLUDE_DIR UMBRELLA EXPORTS CONSTANTS CLANG_FLAGS..
-///
-/// `pgood` does all of this for one install with `bind`, and does not run this program: the remaining probes do. The first
-/// form makes the headers compile where a library they include is not installed. Everything after that needs the flags
-/// `-ivfsoverlay OUT/overlay.yaml -idirafter OUT/missing`.
-///
-/// Bound are the declarations in INCLUDE_DIR, and the types from elsewhere that those mention. Nothing else.
-///
-/// OUT        directory to write; must exist, and be on the include path so that shims find pgood.h.
-///            OUT/rules says what headers do not: see rules.blood
-/// UMBRELLA   header that includes everything to bind
-/// EXPORTS    file naming the symbols the server exports, one a line
-/// CONSTANTS  file naming the macros that are integer constants, one a line
-///
-/// The design is docs/plan/01-bindings.md. The fixed part of every package it writes is in base/, runtime/c and runtime/pgood.
+/// From the declarations of an install to the package `pgsys`, its C wrappers and `pgapi`. Bound are the declarations in
+/// INCLUDE_DIR, and the types from elsewhere that those mention. The design is docs/plan/01-bindings.md. The fixed part of every
+/// package is in base/, runtime/c and runtime/pgood.
 namespace bindgen
-
-pub fn main() -> u8 {
-    provide { std.sys.Host } {
-        try { run(std.os.args())?; 0 } catch {
-            std.sys.IoError { path, .. } => complain("cannot use $path")
-            std.sys.Nonzero { output } => complain(output.stderr)
-            std.json.Bad { at, .. } => complain("clang's JSON is malformed at byte $at")
-            headers.Schema { key, at } => complain("clang's JSON has no \"$key\" at byte $at: unsupported clang version?")
-            std.Malformed { .. } => complain("unreadable input or fact")
-            std.Overflow { .. } => complain("a fact is out of range")
-            headers.Stuck { why } => complain(why)
-        }
-    }
-}
-
-priv fn complain(what: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bindgen: $what"); 1 }
-
-priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, headers.Schema, std.Malformed, std.Overflow, headers.Stuck } {
-    if args.len() > 3 && args[0] == "resolve" { headers.run_resolve(args[1], args[2], args[3], args.slice(4, args.len()))?; return }
-    if args.len() < 5 { std.sys.Stdio.eprintln("usage: bindgen [resolve] OUT INCLUDE_DIR UMBRELLA [EXPORTS CONSTANTS] CLANG_FLAGS.."); return }
-    let exports: Set<str> = Set.new()
-    for s in std.sys.Fs.read_text(args[3])?.lines() { exports.insert(s.clone()) }
-    for l in generate(args[0], args[1], args[2], exports, std.sys.Fs.read_text(args[4])?.lines(), args.slice(5, args.len()), "")? { std.sys.Stdio.eprintln(l) }
-}
 
 /// Writes the package. OUT must have `rules`, and `unresolved.txt` from `run_resolve`. The result is what was left out
 /// and why, for the user.
@@ -56,11 +17,20 @@ pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, co
     clang(flags, ["-O0", "$out/facts.c", "-o", "$out/facts"], .Capture)?
     let f = headers.read_facts(std.sys.Process.run(std.sys.command("$out/facts"))?.stdout)?
 
-    let rules = read_rules(std.sys.Fs.read_text("$out/rules")?)
+    let given = read_rules(std.sys.Fs.read_text("$out/rules")?)
 
     let need = Needed.new()
     for r in m.records.values_view() { if r.defined && !r.header.is_empty() { need.add(r.name) } }
-    let calls = emit_calls(m, f, exports, umbrella, rules, mut need)
+    let known = if contracts == "" { [] } else { rules.read_contracts(contracts) catch { rules.BadContracts { line, why } => fail headers.Stuck { why: "rules/contracts.jsonl:$line: $why" } } }
+    let major = major_in(f)
+    let misfits: Vec<str> = []
+    let callbacks: Vec<rules.CallbackClaim> = []
+    if known.find_index({ v => rules.major_of(v.version) == major }) is .Some(own) {
+        let (fit, why) = fitting_callbacks(m, f, known, own)
+        callbacks = fit; misfits = why
+        chain_calls(m, exports, callbacks, mut given)
+    }
+    let calls = emit_calls(m, f, exports, umbrella, given, mut need)
     let types = emit_types(m, f, mut need)
     let nodes = emit_nodes(m)
     let consts = emit_constants(m, f)
@@ -71,10 +41,9 @@ pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, co
     // In one file: Blood does not find the functions of a type with a small first letter from another package otherwise.
     std.sys.write_text("$out/src/types.blood", "${types.types}${types.fields}")?
     let services = calls.services.clone()
-    let misfits: Vec<str> = []
-    if contracts != "" {
-        let (direct, all) = write_typed(out, m, f, calls.bound, contracts, major_in(f), rules.macros)?
-        misfits = all
+    if !known.is_empty() {
+        let (direct, all) = write_typed(out, m, f, calls.bound, known, major, given.macros, callbacks)?
+        for l in all { misfits.push(l.clone()) }
         if direct { services = services.replace("bundle Headers = { ", "bundle Headers = { pgapi.Direct, ") }
     }
     std.sys.write_text("$out/src/services.blood", services)?

@@ -38,6 +38,7 @@ test "the types refuse known mistakes, and accept correct programs" {
         for l in text.lines() {
             if l.starts_with("// ") { reason = l[(l.rfind(": ") ?? 0) + 2..l.len()].clone() }
             if l.starts_with("pub fn ") { wanted.push("${l[7..l.find("(") ?? 7]}: $reason") }
+            if l.starts_with("pub layer ") { wanted.push("${l[10..l.find(":") ?? 10]}: $reason") }
         }
         let found: Vec<str> = []
         for l in said.lines() {

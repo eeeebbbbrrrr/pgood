@@ -22,6 +22,8 @@ extern Thing *other_kind(Other *a);
 extern Thing *other_number(Thing *a, int64 n);
 extern bool never_null(Thing *a);
 extern Thing *speaks_of_another(Thing *a);
+typedef void (*thing_hook_type)(Thing *a);
+extern thing_hook_type same_hook, changed_hook, backported_hook;
 """
 priv const OTHER_SERVER: str = """
 #include "access/things.h"
@@ -39,7 +41,12 @@ Thing *other_kind(Other *a) { return 0; }
 Thing *other_number(Thing *a, int64 n) { return a; }
 bool never_null(Thing *a) { return true; }
 Thing *speaks_of_another(Thing *a) { return a; }
+thing_hook_type same_hook, changed_hook, backported_hook;
 """
+priv fn hook(major: u32, name: str, c_type: str, params: str) -> str {
+    let all = [rules.ArgumentClaim { name: p.clone(), null: if p == "n" { "" } else { "never" } } for p in params.split(" ")]
+    std.json.encode(rules.CallbackClaim { majors: [major], callback: name.clone(), kind: "hook", header: "access/things.h", c_type: c_type.clone(), result: "void", state: "transaction", context: "several", critical: "not seen", interrupts_held: "not seen", lwlocks_held: "not seen", error: "may", params: all })
+}
 /// `result` may be NULL and is part of the first parameter, or is a plain value.
 priv fn contract(major: u32, name: str, c_type: str, params: str, lent: bool) -> str {
     let names = [p.clone() for p in params.split(" ")]
@@ -69,6 +76,10 @@ test "a contract that does not fit the headers is not used" {
             contract(18, "other_number", "Thing *(Thing *, int)", "a n", true)
             contract(18, "never_null", "bool (Thing *)", "a", true)
             contract(18, "speaks_of_another", "Thing *(Thing *)", "a", true)
+            hook(18, "same_hook", "void (Thing *)", "a")
+            hook(18, "changed_hook", "void (Thing *, int)", "a n")
+            hook(18, "backported_hook", "void (Thing *, int)", "a n")
+            hook(19, "backported_hook", "void (Thing *)", "a")
         ]
         let s = Small { headers: [("access/things.h", OTHER_HEADER)], server: OTHER_SERVER, contracts: std.text.join(lines, "\n") }
         let _ = bind_small(t.path(), s)?
@@ -79,8 +90,9 @@ test "a contract that does not fit the headers is not used" {
         let typed: Vec<str> = []
         for l in api.lines() { if l.starts_with("    fn ") && l.ends_with(";") { typed.push(l[7..l.find("(") ?? 7].clone()) } }
         typed.sort()
-        assert typed == ["backported", "renamed", "same"]
+        assert typed == ["backported", "backported_hook", "backported_hook_next", "backported_hook_skip", "renamed", "same", "same_hook", "same_hook_next", "same_hook_skip"]
         assert api.contains("fn backported(a: Thing) -> bool")
+        assert compile_wrappers(t.path(), s)? == ""
         let report = std.sys.Fs.read_text("${t.path()}/out/report.txt")?
         for (name, why) in [
             ("backported", "another result; the contract for `bool (Thing *)` of another major fits")
@@ -93,6 +105,8 @@ test "a contract that does not fit the headers is not used" {
             ("other_kind", "parameter 1 has another type; it is not in pgapi")
             ("other_number", "parameter 2 has another type; it is not in pgapi")
             ("never_null", "its result cannot be NULL; it is not in pgapi")
+            ("changed_hook", "does not fit the headers; it is not in pgapi")
+            ("backported_hook", "the one of another major does")
             ("speaks_of_another", "it speaks of b, which is no parameter; it is not in pgapi")
         ] { assert report.lines().any({ l => l.starts_with("$name: its contract is for ") && l.ends_with(why) }) }
     }

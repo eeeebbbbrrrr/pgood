@@ -83,7 +83,7 @@ WRITE_CORPUS=$PWD/analyze/corpus/contracts.jsonl blood test analyze
 Postgres's own source is read only on request, because each tree takes about 40 s. Name built trees as above:
 
 ```sh
-PG_SOURCES="$HOME/pg/17.11 $HOME/pg/18.6" blood test 'analyze.real source has no hole, and gives known answers' --timeout 600
+PG_SOURCES="$HOME/pg/17.11 $HOME/pg/18.6" blood test 'analyze.real source has no hole, and gives known answers' --release --timeout 900
 ```
 
-It fails if a file of the server was not read, or if a function that somebody has looked up in the source gets another answer. That the shipped contracts make types that accept correct code and refuse known mistakes is tested in [`tool/bindgen/tests`](../bindgen/tests/), which needs only installed servers. [`probes/rules/callbacks`](../../probes/rules/callbacks/) is still to become such a test.
+It fails if a file of the server was not read, or if a function that somebody has looked up in the source gets another answer. That the shipped contracts make types that accept correct code and refuse known mistakes is tested in [`tool/bindgen/tests`](../bindgen/tests/), which needs only installed servers.

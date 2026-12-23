@@ -1,0 +1,129 @@
+/// Joins the layers of one extension with Postgres: entries, installation, and types for the author's own state. A layer that
+/// fulfills the service of a callback is all that an author writes to have it called.
+namespace bindgen
+
+/// A layer in the author's code: `pub layer OnStart: pgapi.ExecutorStart_hook_calls`. `operations` have their parameters as
+/// written. `at` is the line.
+pub struct Layer { pub name: str, pub service: str, pub space: str, pub operations: Vec<(str, Vec<str>)>, pub at: u64, pub file: str = "", pub public: bool = true }
+
+/// What the glue of an extension gets. Everything is empty if it implements no callback.
+@derive(Eq, Show) pub struct Joined {
+    /// Top-level Blood and C.
+    pub blood: str = "", pub c: str = ""
+    /// Functions that C calls: up to the body, what has to be provided in this order, and the body.
+    pub entries: Vec<(str, Vec<str>, str)> = []
+    /// Layers for the author's own functions.
+    pub layers: Vec<str> = []
+    /// What `_PG_init` does after the author's own function.
+    pub init: str = ""
+    /// Functions of the server that are used by address.
+    pub symbols: Vec<str> = []
+    /// A file for the author's package.
+    pub callbacks: str = ""
+    /// The number of a layer, and what is wrong with it.
+    pub problems: Vec<(u64, str)> = []
+}
+
+/// Whether the service can be that of a callback. A name that is close but wrong is for Blood to refuse.
+pub fn Layer.implements(l: Layer) -> bool { l.service.starts_with("callbacks.") || l.service.starts_with("pgapi.") && (l.service.ends_with("_calls") || l.service.ends_with("_calls_anytime")) }
+
+/// `callbacks` is what `bind` wrote to callbacks.json.
+pub fn implement(callbacks: str, layers: Vec<Layer>) -> Joined fails { std.json.Bad } {
+    let j = Joined {}
+    if !layers.any({ l => l.implements() }) { return j }
+    let pieces: Vec<Piece> = []
+    for l in callbacks.lines() { if l != "" { pieces.push(std.json.decode<Piece>(l)?) } }
+    let (addresses, tables): (str, Vec<(str, u64, str)>) = ("", [])
+    let seen: Map<str, str> = Map.new()
+    for n in 0..layers.len() {
+        let l = layers[n]
+        let own = if l.service.starts_with("callbacks.") { find_argument(pieces, l.service[10..l.service.len()].clone()) } else if l.service.starts_with("pgapi.") { [i for i in 0..pieces.len() if pieces[i].service == l.service[6..l.service.len()]] } else { [] }
+        if own.is_empty() { continue }
+        if seen.lookup(l.service) is .Some(first) { j.problems.push((n, "Postgres can call only one layer for ${l.service}, and `$first` is one")); continue }
+        seen.insert(l.service.clone(), l.name.clone())
+        if !l.public { j.problems.push((n, "`${l.name}` must be `pub`: the code that pgood writes for it is in another package")); continue }
+        for i in own {
+            let p = pieces[i]
+            let name = if p.kind == "parameter" { l.service[10..l.service.len()].clone() } else { entry_name(p.callback) }
+            let state = if p.state == 0 { "" } else { l.state(p) }
+            if p.state > 0 && state == "" { j.problems.push((n, "the type of the author's state is not in the parameters of ${entry_name(p.callback)}")); continue }
+            addresses.push("    @c_symbol(\"entry_$name\") fn $name() -> std.ffi.MutPtr<()>;\n")
+            if p.header != "" { j.c.push("\n#include \"${p.header}\"") }
+            j.c.push(p.c.replace("@NAME@", name))
+            let provided: Vec<str> = []
+            if p.transaction { provided.push("pgapi.Transaction.Live") }
+            provided.push("pgapi.Backend.Live")
+            if p.kind == "hook" { provided.push("pgapi.Chain.Live") }
+            j.entries.push(("@export(\"pgood_on_$name\") pub fn on_$name${p.head}", [std.text.join(provided, ", "), l.name.clone()], p.body.replace("@NAME@", name).replace("@STATE@", state)))
+            if p.kind == "hook" {
+                addresses.push("    @c_symbol(\"pgood_before_$name\") fn before_$name() -> std.ffi.MutPtr<u64>;\n")
+                let before = "now"
+                if p.default != "" {
+                    addresses.push("    @c_symbol(\"${p.default}\") fn default_$name() -> std.ffi.MutPtr<()>;\n")
+                    j.symbols.push(p.default.clone())
+                    before = "if now == 0 { Joined.default_$name().raw() } else { now }"
+                }
+                j.init.push("\n    { let hook = std.ffi.MutPtr.from_raw<u64>(pgsys.Globals.${ident(p.callback)}().raw()); let now = hook.read(); Joined.before_$name().write($before); hook.write(Joined.$name().raw()) }")
+            }
+            if p.kind == "member" {
+                let sides = p.callback.split(".")
+                let line = "${ident(sides[1])}: std.ffi.CFn.from_raw(Joined.$name().raw()), "
+                if tables.find_index({ t => t.0 == sides[0] }) is .Some(at) { tables[at].2.push(line) } else { tables.push((sides[0].clone(), n, line)) }
+            }
+            if p.kind == "parameter" {
+                let function = p.callback[0..p.callback.find("(") ?? 0].clone()
+                let suffix = name[entry_name(p.callback).len()..name.len()].clone()
+                j.callbacks.push(p.typed.replace("@NAME@", name).replace("@STATE@", state).replace("@WITH@", "$function$suffix"))
+                j.blood.push("layer Given_$name: callbacks.${name}_given needs { std.Unsafe, Joined } { fn address() -> u64 { Joined.$name().raw() } }\n")
+                j.layers.push("Given_$name")
+            }
+        }
+    }
+    for (table, n, members) in tables {
+        // A table without a function that Postgres calls unasked would end the server.
+        let missing: Vec<str> = []
+        for p in pieces { if p.required && p.callback.starts_with("$table.") && !seen.contains("pgapi.${p.service}") { missing.push("${p.callback[table.len() + 1..p.callback.len()]} (pgapi.${p.service})") } }
+        if !missing.is_empty() { j.problems.push((n, "Postgres calls more of $table than this extension has: ${std.text.join(missing, ", ")}")) }
+        j.blood.push("layer Fill_$table: pgapi.${table}_table needs { std.Unsafe, Joined } { fn fill(r: pgsys.${ident(table)}) -> pgsys.${ident(table)} { pgsys.${ident(table)} { $members..r } } }\n")
+        j.layers.push("Fill_$table")
+    }
+    if addresses != "" { j.blood = "extern service Joined {\n$addresses}\n${j.blood}" }
+    if j.callbacks != "" { j.callbacks = "/// Written by pgood: the callbacks of this extension that are arguments, with the types of its own state.\nnamespace callbacks\n\n${j.callbacks}" }
+    j
+}
+
+/// `table_index_build_scan_callback`, or with a name of the author's behind it, for a second one: the longest that fits.
+priv fn find_argument(pieces: Vec<Piece>, service: str) -> Vec<u64> {
+    let best: Option<u64> = .None
+    let length: u64 = 0
+    for i in 0..pieces.len() {
+        if pieces[i].kind != "parameter" { continue }
+        let name = entry_name(pieces[i].callback)
+        if (service == name || service.starts_with("${name}_")) && name.len() > length { best = .Some(i); length = name.len() }
+    }
+    match best { .Some(i) => [i], .None => [] }
+}
+
+/// The type that the author gave the state, as other namespaces write it.
+priv fn Layer.state(l: Layer, p: Piece) -> str {
+    for (name, parameters) in l.operations {
+        if name != entry_name(p.callback) || parameters.len() < p.state { continue }
+        let text = parameters[p.state - 1].clone()
+        return seen_from_outside(text[(text.find(":") ?? return "") + 1..text.len()].trim().clone(), l.space)
+    }
+    ""
+}
+/// `Vec<Row>` in namespace `ext` is `Vec<ext.Row>`.
+pub fn seen_from_outside(t: str, space: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < t.len() {
+        let start = i
+        while i < t.len() && (std.text.is_ascii_alnum(t.byte(i)) || t.byte(i) == '_' || t.byte(i) == '.') { i += 1 }
+        let word = t[start..i].clone()
+        let known = word == "" || word.contains(".") || !(word.byte(0) >= 'A' && word.byte(0) <= 'Z') || "Vec Map Set Option Result".split_whitespace().contains(word)
+        out.push(if known { word } else { "$space.$word" })
+        if i < t.len() { out.push(t[i..i + 1]); i += 1 }
+    }
+    out
+}

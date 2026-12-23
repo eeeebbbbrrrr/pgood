@@ -132,3 +132,42 @@ pub fn unpinned_while_locked(r: view pgapi.Relation) needs { pgapi.Transaction, 
 pub fn left_locked(mut b: pgapi.Buffer) needs { pgapi.Backend } fails { pgood.Error } { let l = pgapi.Backend.LockBufferShare(mut b)? }
 // no relation, for a function that reads through it before it asks: type_mismatch
 pub fn no_relation() needs { pgapi.Transaction } fails { pgood.Error } { pgapi.Transaction.ReleaseBuffer(move pgapi.Transaction.ReadBufferExtended(.None, 0, 0, 0, .None)?) }
+
+// Callbacks: the contract is a service, and what an author writes is a layer for it.
+
+// a hook that forgets the one before it: linear_not_consumed
+pub layer Forgets: pgapi.ExecutorStart_hook_calls { fn ExecutorStart_hook(q: pgapi.QueryDesc, flags: i32, move before: pgapi.ExecutorStart_hook_before) { let _ = flags } }
+// a hook that forgets it on one path: linear_not_consumed
+pub layer ForgetsOnce: pgapi.ExecutorStart_hook_calls needs { pgapi.Chain } {
+    fn ExecutorStart_hook(q: pgapi.QueryDesc, flags: i32, move before: pgapi.ExecutorStart_hook_before) fails { pgood.Error } {
+        if flags == 1 { return }
+        pgapi.Chain.ExecutorStart_hook_next(move before, q, flags)?
+    }
+}
+// a hook that calls the one before it twice: use_after_move
+pub layer CallsTwice: pgapi.ExecutorStart_hook_calls needs { pgapi.Chain } {
+    fn ExecutorStart_hook(q: pgapi.QueryDesc, flags: i32, move before: pgapi.ExecutorStart_hook_before) fails { pgood.Error } {
+        pgapi.Chain.ExecutorStart_hook_next(move before, q, flags)?
+        pgapi.Chain.ExecutorStart_hook_next(move before, q, flags)?
+    }
+}
+// a hook with a parameter of another type: type_mismatch
+pub layer OtherType: pgapi.ExecutorStart_hook_calls needs { pgapi.Chain } { fn ExecutorStart_hook(q: pgapi.Relation, flags: i32, move before: pgapi.ExecutorStart_hook_before) { pgapi.Chain.ExecutorStart_hook_skip(move before) } }
+// a hook that raises an error without a word about the rest of the chain: linear_not_consumed
+pub layer RaisesSilently: pgapi.ExecutorStart_hook_calls needs { pgapi.Chain } {
+    fn ExecutorStart_hook(q: pgapi.QueryDesc, flags: i32, move before: pgapi.ExecutorStart_hook_before) fails { pgood.Error } {
+        if flags == 1 { fail pgood.Error.new(1, "no") }
+        pgapi.Chain.ExecutorStart_hook_next(move before, q, flags)?
+    }
+}
+// a step of a scan that does not say whether it found a row: type_mismatch
+pub layer NoAnswer: pgapi.IndexAmRoutine_amgettuple_calls { fn amgettuple(scan: pgapi.IndexScanDesc, dir: i32) {} }
+// a member that the table does not have: layer_service_mismatch
+pub layer Unknown: pgapi.IndexAmRoutine_amgettuple_calls {
+    fn amgettuple(scan: pgapi.IndexScanDesc, dir: i32) -> bool { false }
+    fn amgetnothing(scan: pgapi.IndexScanDesc) {}
+}
+// a table without a member that Postgres calls unasked: layer_service_mismatch
+pub layer Missing: pgapi.IndexAmRoutine_calls_anytime {}
+// an error where none may be raised: type_mismatch
+pub layer Raises: pgapi.IndexAmRoutine_calls_anytime { fn amvalidate(opclass: pgsys.Oid) -> bool fails { pgood.Error } { fail pgood.Error.new(1, "no") } }

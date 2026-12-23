@@ -67,11 +67,25 @@ pub fn Projected.text(w: Projected, file: str) -> str {
     w.sql.lookup(file) ?? ""
 }
 
+/// What the layers of the author implement of `pgapi`'s callbacks. The bindings are needed only if there are any.
+priv fn callbacks(w: Projected, i: postgres.Install, paths: base.Paths, sources: Vec<(str, str)>) -> bindgen.Joined needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { base.Stop, Faults, std.sys.IoError } {
+    let layers: Vec<bindgen.Layer> = []
+    for (name, text) in sources { if name.ends_with(".blood") && name != "package.blood" { for l in bindgen.layers_in(name, text) { if l.implements() { layers.push(l.clone()) } } } }
+    if layers.is_empty() { return bindgen.Joined {} }
+    let j = bindgen.implement(base.read("${bindings(paths, i)?.dir}/callbacks.json")?, layers) catch { _ => fail base.Stop { code: 4, why: "callbacks.json of ${i.version} cannot be read" } }
+    if !j.problems.is_empty() { fail Faults { all: [fault(layers[n].file, layers[n].at, 1, "PG0108", why, w.text(layers[n].file)) for (n, why) in j.problems] } }
+    j
+}
+
 /// Everything that is written for one major before any compiler runs. `testing` adds the @pg.test functions.
-pub struct Plan { pub major: u32, pub testing: bool, pub sources: Vec<(str, str)>, pub glue: schema.Glue, pub script: str, pub control: str }
-pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool) -> Plan needs { std.sys.Fs } fails { base.Stop, Faults } {
+pub struct Plan { pub major: u32, pub testing: bool, pub sources: Vec<(str, str)>, pub glue: schema.Glue, pub symbols: Vec<str>, pub script: str, pub control: str }
+pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths: base.Paths) -> Plan needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { base.Stop, Faults, std.sys.IoError } {
+    let sources = w.at(i.major.to_u64())
+    let j = callbacks(w, i, paths, sources)?
+    if j.callbacks != "" { sources.push(("src/pgood_callbacks.blood", j.callbacks.clone())) }
+    let more = schema.Added { blood: j.blood.clone(), c: j.c.clone(), entries: j.entries.clone(), layers: j.layers.clone(), init: j.init.clone() }
     let here = w.items.filter { e => e.gate.has(i.major.to_u64()) && (testing || e.role != .Test) }
-    let glue = schema.glue(here, testing) catch { schema.Twice { name, first, second } => {
+    let glue = schema.glue(here, testing, more) catch { schema.Twice { name, first, second } => {
         let at = second.split(":")
         let file = at[0].clone()
         fail Faults { all: [fault(file, std.num.parse_u64(at[at.len() - 1]) ?? 1, 1, "PG0302", "a second function called `$name`: two of one name cannot be in one extension. The first is at $first", w.text(file))] }
@@ -84,7 +98,7 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool) -> Pla
     let ext = schema.Extension { name: c.name.clone(), major: i.major, relocatable: c.relocatable, extensions: c.extensions.clone(), library: c.library() }
     let script = try { schema.script(ext, schema.entities(items, here, w.sql, i.major)?, builtins)? } catch { schema.Problems { all } =>
         fail Faults { all: [Fault { more: f.more.clone(), ..fault(f.at.file, f.at.line.to_u64(), f.at.col.to_u64(), f.code, f.why, w.text(f.at.file)) } for f in all] } }
-    Plan { major: i.major, testing, sources: w.at(i.major.to_u64()), glue, script, control: c.text(i.major) }
+    Plan { major: i.major, testing, sources, glue, symbols: j.symbols.clone(), script, control: c.text(i.major) }
 }
 
 /// `library` and `files`, the control file and the script, are what Postgres needs to create the extension.
@@ -108,7 +122,7 @@ pub fn assemble(p: Project, m: Plan, paths: base.Paths, b: Bindings) -> str need
     if m.testing { for f in base.files_in(paths.testing)? { generated.push(("src/$f", base.read("${paths.testing}/$f")?)) } }
     sync("$ws/pgsys", generated)?
     sync("$ws/${p.name}", m.sources)?
-    let manifest = "Package {\n    name: \"glue\"\n    src: \"src\"\n    deps: [Dep { name: \"pgsys\", allow_ffi: true }, Dep { name: \"${p.name}\", allow_ffi: true }]\n    ffi: Ffi { symbols: [\"pgood_*\", \"entry_*\"] }\n}\n"
+    let manifest = "Package {\n    name: \"glue\"\n    src: \"src\"\n    deps: [Dep { name: \"pgsys\", allow_ffi: true }, Dep { name: \"${p.name}\", allow_ffi: true }]\n    ffi: Ffi { symbols: [\"pgood_*\", \"entry_*\"${std.text.join([", \"$s\"" for s in m.symbols], "")}] }\n}\n"
     sync("$ws/glue", [("package.blood", manifest), ("src/glue.blood", m.glue.blood.clone())])?
     base.put("$ws/workspace.blood", "Workspace { members: [\"pgsys\", \"${p.name}\", \"glue\"] }\n")?
     dependencies(p, paths, ws)?

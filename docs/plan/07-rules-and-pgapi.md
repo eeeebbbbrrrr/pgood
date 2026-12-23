@@ -331,7 +331,7 @@ The earlier facts (ownership, borrows, NULL) were measured in the first run of P
 
 ### 4.4 Callbacks
 
-RAN on the five majors, on macOS arm64 and Linux x86-64; the probe is [`callbacks`](../../probes/rules/callbacks/). For every hook variable, function pointer in a struct and parameter that is a function, `--callbacks` says what Postgres guarantees when it calls and what it expects back. The **calls** are the evidence: what is passed, what is tested, what happens to the result. **Implementations** in core and contrib are habits and count from three on. Everything else is listed as open.
+RAN on the five majors, on macOS arm64 and Linux x86-64; the probe was [`callbacks`](https://github.com/eeeebbbbrrrr/pgood/tree/598b238597a49131d28935ab705170858d65c6af/probes/rules/callbacks). For every hook variable, function pointer in a struct and parameter that is a function, `--callbacks` says what Postgres guarantees when it calls and what it expects back. The **calls** are the evidence: what is passed, what is tested, what happens to the result. **Implementations** in core and contrib are habits and count from three on. Everything else is listed as open.
 
 What 18.6 has, settled with the other majors, and how many of the callbacks that core calls have an answer:
 
@@ -403,7 +403,7 @@ Seven more pairs have one caller each, such as `InitWalRecovery`; those are ques
 
 `pgapi` is one generated file, `src/pgapi.blood`, in the package `pgsys` that is made for each install (01, section 9). It is a namespace of its own, so an author writes `pgapi.table_open`. It is in that package because `pgsys` already contains the `pgood` types that its signatures name. `tool/bindgen` writes it from the headers and `rules/contracts.jsonl` (`plan.blood`, `join.blood`, `typed.blood`).
 
-**All headers of all five majors compile** (RAN: `blood check` of the whole package, macOS arm64). The calls that extensions need most also run in a server of each major: open and scan a table, look up and copy a catalog row, pin and lock a page, begin and roll back a subtransaction ([`typed.blood`](../../tool/bindgen/tests/src/typed.blood)). 27 known mistakes are refused, each for the reason that is written above it, and correct programs are accepted, on all five ([`programs`](../../tool/bindgen/tests/programs/)).
+**All headers of all five majors compile** (RAN: `blood check` of the whole package, macOS arm64). The calls that extensions need most also run in a server of each major: open and scan a table, look up and copy a catalog row, pin and lock a page, begin and roll back a subtransaction ([`typed.blood`](../../tool/bindgen/tests/src/typed.blood)). 36 known mistakes are refused, nine of them in callbacks, each for the reason that is written above it, and correct programs are accepted, on all five ([`programs`](../../tool/bindgen/tests/programs/)).
 
 | | 15.19 | 16.15 | 17.11 | 18.6 | 19rc1 |
 |---|---|---|---|---|---|
@@ -414,7 +414,7 @@ Seven more pairs have one caller each, such as `InitWalRecovery`; those are ques
 
 **A contract is used only for the signature that it was learned from.** Users have other minors than we read, and a fix can change a function: `remove_useless_self_joins` returns a list in 18.6 and a `bool` in 18.7. So `bindgen` compares `c_type` in each contract with the headers of the install: the result, and the number, order and types of the parameters. It also checks that the contract is possible for those types: a `bool` cannot be NULL. If the contract of this major does not fit, it takes that of the nearest major whose signature does, here 19's. If there is none, the function is only in `pgsys`. `report.txt` lists each case.
 
-`typed.txt` beside the package says why each function was left out. **Callbacks (5.4, 5.5) are not generated yet.**
+`typed.txt` beside the package says why each function was left out. The same goes for callbacks. `callbacks.json` holds the text that the build of an extension needs for each (5.4).
 
 ### 5.1 Types and services
 
@@ -471,41 +471,34 @@ Two ending functions that core uses for the same results give one type; two that
 
 ### 5.4 Hooks
 
-For every hook variable, from the function-pointer type:
+**The contract of a callback is a service in `pgapi`, and what an author writes is a layer for it.** Nothing else is needed: `pgood` finds the layer in the source of the project, writes the function that Postgres calls, and installs it when the library loads. RAN on five majors ([`callbacks.blood`](../../tool/bindgen/tests/src/callbacks.blood)).
 
 ```blood
-@derive(Copy) pub struct ExecutorStart { pub queryDesc: pgood.Ref<pgsys.QueryDesc>, pub eflags: i32 }
-pub struct ExecutorStartPrev { priv f: u64 }
-pub fn ExecutorStartPrev.call(move p: ExecutorStartPrev, a: ExecutorStart) needs { chain } fails { pgood.Error }
-```
-
-- The name is the variable without `_hook`. `planner_hook` gives `pgapi.planner` and `pgapi.plannerPrev`.
-- `Prev` is used once, because `call` takes it by `move`.
-- Each parameter carries the vocabulary of 3.3. A pointer borrowed for the call cannot be stored outside it (F7).
-- The chain calls the previous hook if there was one, else the function in `standard`, such as `standard_ExecutorStart`. A hook with `standard = "none"` does nothing in that case.
-- The rule also gives the entry kind, and the few hooks that cannot use the normal wrapper: `emit_log_hook` is `error_in_flight` (02, section 8.1).
-
-**Generated from source alone today** (RAN with Blood 0.0.19 on five majors; `--implement ExecutorStart_hook=OnStart`): a service with the contract, and the function through which Postgres calls it. The author writes the layer.
-
-```blood
+// generated, in pgapi
 pub service ExecutorStart_hook_calls {
     /// OPEN: whether the hook that was there before, or standard_ExecutorStart, must run
-    fn ExecutorStart_hook(queryDesc: QueryDesc, eflags: i32, move before: ExecutorStart_hook_before) fails { Error };
+    fn ExecutorStart_hook(queryDesc: QueryDesc, eflags: i32, move before: ExecutorStart_hook_before) fails { pgood.Error };
 }
-pub fn ExecutorStart_hook_entry(queryDesc: QueryDesc, eflags: i32, move before: ExecutorStart_hook_before)
-    needs { Transaction, Backend, Chain } fails { Error } { provide { OnStart } { .. } }
 
 // the author's
-layer OnStart: ExecutorStart_hook_calls needs { Chain } {
-    fn ExecutorStart_hook(q: QueryDesc, flags: i32, move before: ExecutorStart_hook_before) fails { Error } { Chain.ExecutorStart_hook_next(move before, q, flags)? }
+pub layer OnStart: pgapi.ExecutorStart_hook_calls needs { pgapi.Chain } {
+    fn ExecutorStart_hook(q: pgapi.QueryDesc, flags: i32, move before: pgapi.ExecutorStart_hook_before) fails { pgood.Error } {
+        pgapi.Chain.ExecutorStart_hook_next(move before, q, flags)?
+    }
 }
 ```
 
-- `before` is linear, so forgetting it does not compile. `Chain` has two functions that consume it: `_next` calls the one before, `_skip` says that this hook does all the work.
+- `before` is linear, so forgetting it does not compile, also on one path or when an error is raised. `Chain` has two functions that consume it: `_next` calls the hook that was there before, or `standard_ExecutorStart` if there was none, and `_skip` says that the rest does not run.
 - **The error is at the author's line**, and the compiler names a missing or an extra member. A service that Postgres does not provide at that point is refused too.
 - **An operation that cannot fail does not say `fails`.** One that may fail where the contract allows no error does not compile.
 - Each open question is a comment in the service, and the type is the strict one: `Option` for a pointer, no `fails`, only `Backend`.
-- The names and the struct argument above are still the plan; the service has the C names and separate parameters.
+- An error or a trap in the layer becomes a Postgres error. Where none is allowed it becomes a `WARNING`, and the result is zero.
+- A number that the callback has to write through a pointer is part of its result, so `amcostestimate` returns five numbers.
+- The layer must be `pub`. Two layers for one hook, or a missing layer of a table (5.5), are mistakes that `pgood` reports itself (PG0108).
+- The layer may need `pgsys.Raw`, `pgood.Mem`, `pgood.Log`, `pgapi.Backend`, `pgapi.Chain` and, if the contract says that a transaction is open, `pgapi.Transaction`. It cannot get services of the author's own.
+- `emit_log_hook` is not among these: the server calls it with an error in flight (02, section 8.1).
+
+The `@pg.hook` form with its modes is 05's, and would be written on top of this.
 
 The C side, one wrapper and one saved pointer per hook an extension uses, is emitted by 04. Modes such as `before`, `after` and `depth()` are 05's.
 
@@ -526,9 +519,15 @@ pub fn Places.IterateForeignScan(mut s: Places, node: pgood.Ref<pgsys.ForeignSca
 - Missing required members, a misspelled companion, and a wrong signature are errors at the author's line. A member that this major lacks is an error that names the range, unless gated.
 - 04 emits the C wrappers, the filled-in struct and the handler function. State is `Held` in 02's `Bound`.
 
-The same exists for tables, `--implement IndexAmRoutine=MyIndex:amgettuple`: one operation for each member that Postgres calls unasked, and for each optional member that is named. Members that may run without a transaction are in a second layer, `MyIndexAnytime`.
+**What exists for tables is the form of 5.4.** `IndexAmRoutine` gives several services: `IndexAmRoutine_calls` has the members that Postgres calls unasked, `IndexAmRoutine_calls_anytime` those of them that may run without a transaction, and each optional member has its own, such as `IndexAmRoutine_amgettuple_calls`. A layer for one of them needs the others that are required. The author's handler then writes the plain members and has the functions filled in:
 
-It exists for parameters too, and there **the state has the author's type**: `--implement 'table_index_build_scan(callback)=OnRow:Count'` gives the callback `mut state: Count`, and adds `table_index_build_scan_with_OnRow(.., mut callback_state: Count)`, which passes both. So the two sides agree or do not compile. The plain function stays, with an `OPEN` line. Where a callback must keep what it was given, nothing says so yet.
+```blood
+r.write(pgapi.IndexAmRoutine_table.fill(pgsys.IndexAmRoutine { type: pgsys.T_IndexAmRoutine, amstrategies: 1, ..r.read() }))
+```
+
+It exists for parameters too, and there **the state has the author's type**. A layer for `callbacks.table_index_build_scan_callback` whose operation takes `mut state: Rows` makes `pgood` write that service and the function `callbacks.table_index_build_scan(.., mut callback_state: Rows)`, which passes both. So the two sides agree or do not compile. A second one gets a name behind it: `callbacks.table_index_build_scan_callback_count` is used by `callbacks.table_index_build_scan_count`. The plain function stays in `pgapi`, with an `OPEN` line. Where a callback must keep what it was given, nothing says so yet.
+
+Not done: the annotation above, a handler as `@pg.fn` (`index_am_handler` is no type that it knows), and tables that must exist before the first connection.
 
 A row-producing member has a parameter that C does not: `SlotWriter`, from the rule `slot = "ss_ScanTupleSlot"`. The rule says which slot to fill; `pgood` does the filling.
 
@@ -710,7 +709,7 @@ P4 comes next.
 | RULES-W9 | Drafting and refutation workflow, sampling | RULES-W2, RULES-W3 | P3, first measured by hand in M0, repeated through the tools with the same or better result |
 | RULES-W10 | The rules themselves, all majors | RULES-W4, RULES-W7, RULES-W8, RULES-W9 | zero unreviewed, zero stale |
 | RULES-W11 | Generated contract tests | RULES-W5, TOOLING-11 | runs for each `wrapped` function whose arguments can be made; the leak check is clean |
-| RULES-W13 | Infer contracts, with proved facts, habits of callers and guesses kept apart. **Done** for signatures on five majors, macOS and Linux x86-64. Callback contracts are API-23 (4.4), and what begins and must end is in 4.5. Left: page lock assertions, joining platforms as majors are joined | RULES-W3 | [`refused.blood`](../../tool/bindgen/tests/programs/refused.blood) passes: a module generated from source alone compiles in five majors and refuses the misuses of section 6 that it covers |
+| RULES-W13 | Infer contracts, with proved facts, habits of callers and guesses kept apart. **Done** for signatures on five majors, macOS and Linux x86-64. Callback contracts are in 4.4, and layers fulfill them (5.4), and what begins and must end is in 4.5. Left: page lock assertions, joining platforms as majors are joined | RULES-W3 | [`refused.blood`](../../tool/bindgen/tests/programs/refused.blood) passes: a module generated from source alone compiles in five majors and refuses the misuses of section 6 that it covers |
 | RULES-W12 | Reference documentation from rules, with evidence links | RULES-W10 | every `pgapi` item says what it owns, needs and does not check |
 
 ## 11. Costs measured

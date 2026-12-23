@@ -1,3 +1,0 @@
-pub layer OnStart: pg.ExecutorStart_hook_calls needs { pg.Chain } {
-    fn ExecutorStart_hook(q: pg.QueryDesc, flags: i32, move before: pg.ExecutorStart_hook_before) fails { pgood.Error } { pg.Chain.ExecutorStart_hook_next(move before, q, flags)? }
-}

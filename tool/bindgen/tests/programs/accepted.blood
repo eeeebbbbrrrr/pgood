@@ -52,3 +52,14 @@ pub fn a_flush_under_a_weak_lock(oid: pgsys.Oid) needs { pgapi.Transaction } fai
     defer pgapi.table_close(move r, pgapi.AccessShareLock {})
     pgapi.Transaction.FlushRelationBuffers(r.rel())?
 }
+
+/// A hook that raises an error on one path, and says that the rest of the chain does not run then.
+pub layer RaisesAndSkips: pgapi.ExecutorStart_hook_calls needs { pgapi.Chain } {
+    fn ExecutorStart_hook(q: pgapi.QueryDesc, flags: i32, move before: pgapi.ExecutorStart_hook_before) fails { pgood.Error } {
+        if flags == 1 { pgapi.Chain.ExecutorStart_hook_skip(move before)
+            fail pgood.Error.new(1, "no") }
+        pgapi.Chain.ExecutorStart_hook_next(move before, q, flags)?
+    }
+}
+/// A hook that cannot fail does not have to say that it can.
+pub layer Replaces: pgapi.ExecutorStart_hook_calls needs { pgapi.Chain } { fn ExecutorStart_hook(q: pgapi.QueryDesc, flags: i32, move before: pgapi.ExecutorStart_hook_before) { pgapi.Chain.ExecutorStart_hook_skip(move before) } }

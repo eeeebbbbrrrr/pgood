@@ -1,0 +1,37 @@
+/// Layers of invented callbacks, and what the glue gets for them.
+namespace bindgen
+
+priv const AUTHOR: str = "namespace ext\npub layer OnStart: pgapi.start_hook_calls needs { pgapi.Chain, std.Unsafe } {\n    fn start_hook(q: u64, move before: pgapi.start_hook_before) { let f = { a: u64 => a }; other(q, 1) }\n}\npub layer Rows: callbacks.scan_callback_mine {\n    fn scan_callback(at: u64, pair: (u64, Map<str, u64>), mut state: Vec<Row>) { }\n}\nlayer Shown: Printing { fn print() { } }\n"
+
+priv fn piece(callback: str, kind: str, service: str, required: bool) -> str {
+    std.json.encode(Piece { callback: callback.clone(), kind: kind.clone(), service: service.clone(), required, transaction: true, default: if kind == "hook" { "standard_start" } else { "" }, header: "a.h", head: "(a0: u64)", body: "@NAME@ @STATE@", c: "entry_@NAME@;", typed: "@NAME@ @WITH@ @STATE@", state: if kind == "parameter" { 3 } else { 0 } })
+}
+priv fn joined(text: str) -> Joined {
+    let all: Vec<str> = [piece("start_hook", "hook", "start_hook_calls", false), piece("scan(callback)", "parameter", "@NAME@", true), piece("Table.open", "member", "Table_calls", true), piece("Table.check", "member", "Table_calls_anytime", true), piece("Table.extra", "member", "Table_extra_calls", false)]
+    try { implement(std.text.join(all, "\n"), layers_in("a.blood", text))? } catch { e => { assert std.text.show(e) == ""; Joined {} } }
+}
+
+test "layers are found with their service, line and parameters" {
+    let l = layers_in("a.blood", AUTHOR)
+    assert [x.name.clone() for x in l] == ["ext.OnStart", "ext.Rows", "ext.Shown"]
+    assert [x.service.clone() for x in l] == ["pgapi.start_hook_calls", "callbacks.scan_callback_mine", "Printing"]
+    assert [x.at for x in l] == [2, 5, 8]
+    assert l[1].operations == [("scan_callback", ["at: u64", "pair: (u64, Map<str, u64>)", "mut state: Vec<Row>"])]
+    assert !l[2].public
+}
+test "a hook and an argument are joined, with the author's own state" {
+    let j = joined(AUTHOR)
+    assert j.problems == []
+    assert j.entries == [("@export(\"pgood_on_start_hook\") pub fn on_start_hook(a0: u64)", ["pgapi.Transaction.Live, pgapi.Backend.Live, pgapi.Chain.Live", "ext.OnStart"], "start_hook "), ("@export(\"pgood_on_scan_callback_mine\") pub fn on_scan_callback_mine(a0: u64)", ["pgapi.Transaction.Live, pgapi.Backend.Live", "ext.Rows"], "scan_callback_mine Vec<ext.Row>")]
+    assert j.callbacks.ends_with("scan_callback_mine scan_mine Vec<ext.Row>")
+    assert j.symbols == ["standard_start"]
+    assert j.init.contains("pgsys.Globals.start_hook()")
+}
+test "an extension without callbacks gets nothing" { assert joined("namespace ext\nlayer Shown: Printing { }\n") == Joined {} }
+test "a table without a required member, a second layer and a private one are mistakes" {
+    let table = "namespace ext\npub layer T: pgapi.Table_calls { }\n"
+    assert joined(table).problems == [(0, "Postgres calls more of Table than this extension has: check (pgapi.Table_calls_anytime)")]
+    assert joined("${table}pub layer U: pgapi.Table_calls_anytime { }\n").problems == []
+    assert joined("${AUTHOR}pub layer Two: pgapi.start_hook_calls { }\n").problems[0].1.starts_with("Postgres can call only one layer")
+    assert joined("namespace ext\nlayer P: pgapi.start_hook_calls { }\n").problems[0].1.contains("must be `pub`")
+}

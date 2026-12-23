@@ -35,7 +35,7 @@ priv fn make(j: Job, release: bool, into: Option<postgres.Place>, json: bool) ->
     for i in j.installs {
         let from = std.sys.Clock.now()
         try {
-            let m = project.plan(j.p, j.w, i, false)?
+            let m = project.plan(j.p, j.w, i, false, j.paths)?
             if !std.sys.Fs.exists("${j.p.root}/.pgood/pg${i.major}")? && !json { note("pg${i.major}  building for the first time, which takes a minute") }
             let b = project.bindings(j.paths, i)?
             let built = std.sys.Fs.with_lock(project.lock_for(j.p, i.major, false)?, .Exclusive) {
@@ -74,7 +74,7 @@ priv fn check_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host 
     let bad: Vec<(u32, project.Fault)> = []
     for i in j.installs {
         try {
-            let m = project.plan(j.p, j.w, i, false)?
+            let m = project.plan(j.p, j.w, i, false, j.paths)?
             let b = project.bindings(j.paths, i)?
             let from = std.sys.Clock.now()
             let _ = std.sys.Fs.with_lock(project.lock_for(j.p, i.major, false)?, .Exclusive) { project.check(j.p, j.w, m, j.paths, b)? }?
@@ -157,7 +157,7 @@ priv fn refused(e: postgres.Refused, j: Job, m: Made, database: str) -> project.
 priv fn expand_command(words: Vec<str>, parts: Parts, o: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
     let j = job(words, o.directory)?
     for i in j.installs {
-        let m = project.plan(j.p, j.w, i, false)?
+        let m = project.plan(j.p, j.w, i, false, j.paths)?
         let out: Vec<(str, str)> = []
         if parts.source { for (name, text) in m.sources { if name != "package.blood" { out.push((name.clone(), text.clone())) } } }
         if parts.glue { out.push(("glue.blood", m.glue.blood.clone())) }

@@ -142,6 +142,7 @@ A code never changes its meaning, so that tools and agents can rely on it. `PG01
 | PG0105 | the item cannot be what its annotation says: not `pub`, generic, wrong signature |
 | PG0106 | options or annotations that exclude each other or need another |
 | PG0107 | something that PGOOD understands but cannot build yet |
+| PG0108 | layers for callbacks: not `pub`, two for one hook, or a table without a function that Postgres calls unasked (07, section 5.4) |
 | PG0201 | a type that SQL does not have |
 | PG0301 to PG0313 | SQL objects that cannot be created (section 8) |
 | PG0314, PG0315 | custom SQL: a wrong `creates`, or a wrong gate in a file |

@@ -38,7 +38,11 @@ pub fn declared(m: headers.Model, more: Vec<headers.Function>, name: str) -> Opt
 
 /// The result and the parameters of a C function type in Blood. A type that the headers do not have is its C text.
 priv fn shape_of(m: headers.Model, f: headers.Facts, c_type: str) -> Vec<str> {
-    let .Fn { params, ret, .. } = m.ctype(c_type, "") else { return [] }
+    shape_in(m, f, m.ctype(c_type, ""))
+}
+priv fn shape_in(m: headers.Model, f: headers.Facts, t: headers.CType) -> Vec<str> {
+    if t is .Ptr(to) { return shape_in(m, f, to.view()) }
+    let .Fn { params, ret, .. } = t else { return [] }
     let need = Needed.new()
     let out = [if ret.view() is .Void { "void" } else { blood_type(m, f, ret.view(), mut need) ?? "?" }]
     for p in params { out.push(blood_type(m, f, headers.decay(p.clone()), mut need) ?? "?") }
@@ -67,3 +71,29 @@ pub fn misfit(m: headers.Model, f: headers.Facts, c: rules.Claim, x: headers.Fun
 }
 /// A pointer, or a number for which 0 is none.
 priv fn can_be_missing(t: str) -> bool { let zero = zero_of(t); t.starts_with("std.ffi.") || zero != "" && zero != "false" && zero != "0.0" }
+
+/// The same for callbacks: a hook's variable, a member of a table or a parameter must still have the type.
+pub fn fitting_callbacks(m: headers.Model, f: headers.Facts, all: Vec<rules.Contracts>, own: u64) -> (Vec<rules.CallbackClaim>, Vec<str>) {
+    let out: Vec<rules.CallbackClaim> = []
+    let report: Vec<str> = []
+    for k in all[own].callbacks {
+        let .Some(here) = type_of_callback(m, k) else { continue }
+        let want = shape_in(m, f, here)
+        if fits(m, f, k, want) { out.push(k.clone()); continue }
+        let found = false
+        for v in all { for c in v.callbacks { if !found && c.callback == k.callback && fits(m, f, c, want) { out.push(c.clone()); found = true } } }
+        report.push("${k.callback}: its contract is for `${k.c_type}` and does not fit the headers; ${if found { "the one of another major does" } else { "it is not in pgapi" }}")
+    }
+    (out, report)
+}
+priv fn fits(m: headers.Model, f: headers.Facts, k: rules.CallbackClaim, want: Vec<str>) -> bool {
+    let s = shape_of(m, f, k.c_type)
+    !s.is_empty() && s == want && !s.contains("?") && k.params.len() + 1 == s.len()
+}
+priv fn type_of_callback(m: headers.Model, k: rules.CallbackClaim) -> Option<headers.CType> {
+    if k.kind == "hook" { return .Some(m.ctype(m.globals.get_view(k.callback)?.typ, "")) }
+    let sides = if k.kind == "member" { k.callback.split(".") } else { k.callback.replace(")", "").split("(") }
+    if k.kind == "member" { for x in m.records.get_view(sides[0])?.members { if x.name == sides[1] { return .Some(m.ctype(x.typ, x.anon)) } }; return .None }
+    if m.functions.get_view(sides[0]) is .Some(x) { for a in x.args { if a.name == sides[1] { return .Some(headers.decay(m.ctype(a.typ, ""))) } } }
+    .None
+}

@@ -51,7 +51,7 @@ docs/
 | `tool/schema` | The install script and the control file, made from the author's annotations (04, section 8): functions, operators, casts, schemas and custom SQL so far |
 | `tool/source` | Reads every annotation, gates and projection for all majors (06, section 4.4), with numbered mistakes |
 | `schema/src/glue.blood`, `value.blood` | A small stand-in for glue: six annotations. All of the types in [03](03-types-and-calls.md), section 3.5 |
-| `tool/headers`, `bindgen` | Complete `pgsys` for five majors, and `pgapi` for all functions with a full contract. No callbacks in it yet |
+| `tool/headers`, `bindgen` | Complete `pgsys` for five majors, and `pgapi` for all functions with a full contract, and services for hooks, callback tables and callbacks that are arguments (07, section 5.4). Finds the layers of an extension and writes what joins them to Postgres |
 | `tool/analyze` | A library, and a program that writes `rules/contracts.jsonl` for five majors. `pgood` does not call it |
 | `tool/rules` | Contracts. No hand-written rules yet |
 | `runtime/c`, `runtime/pgood` | Errors, traps, messages, memory contexts, and values: numbers, text, bytes, names, arrays, NULL. No builders. It is compiled into `pgsys`, because generated wrappers return `pgood.Error` |
