@@ -643,6 +643,16 @@ They also write what no type can say: the sentences in `documents` (3.5), and th
 
 `reviewed` records who did which. The order of work follows value: what `pgood` uses, hooks and callback tables, the headers that extensions include most, then the rest.
 
+**What audits found.** Auditors read functions in every major and looked for a program that the contract accepts and that breaks memory. A sample says nothing about functions outside its kind.
+
+| Audited | Functions | Accept a memory error |
+|---|---|---|
+| Reviewed answers, first round. The danger was mostly known, but only written in `documents` | 150 | up to 37 |
+| Reviewed answers, second round: the types must be safe by themselves, or the answer is `raw` | 103 | 4 |
+| Inferred contracts that `pgapi` offers, of functions with pointers that three or more files use | 97 | 22 |
+
+So `pgapi` does not make Postgres's API safe today. The inferred contracts are being corrected class by class: lists that change in place, owned objects in the current context, buffers that come back locked, arguments that a callee keeps.
+
 ### 8.1 Rules for drafters
 
 Decided by reading every caller in core and contrib of five majors, and by C tests. The analyzer now applies 2 and 7 by itself, and 1 through 4.2.
