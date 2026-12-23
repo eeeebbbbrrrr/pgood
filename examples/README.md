@@ -19,6 +19,7 @@ Each is a complete extension with its tests. Its README says what it does, what 
 | [`announce`](announce) | what happens when a transaction ends, and `NOTIFY` |
 | [`expire`](expire) | a background worker, with settings and a table of its own |
 | [`hits`](hits) | shared memory, locks and atomics |
+| [`changes`](changes) | an output plugin for logical decoding |
 | [`bloodstore`](bloodstore) | all of it together: a map type like `hstore` |
 
 To learn how one is made, follow [the tutorial](../docs/tutorial.md). To begin one of your own: `pgood new my_extension`.

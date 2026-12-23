@@ -1,0 +1,11 @@
+[extension]
+version = "0.1.0"
+comment = "Gives out every committed change as a line of JSON"
+
+[postgres]
+versions = [15, 16, 17, 18, 19]
+default = 18
+
+[run]
+# Postgres takes only the plugins that it is told about.
+conf = { wal_level = "logical", output_plugin_libraries = "changes" }

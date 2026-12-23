@@ -1,0 +1,73 @@
+/// Every change of every table as a line of JSON, for whoever reads a replication slot. Postgres reads its write-ahead log and
+/// calls this plugin for each change of a transaction that was committed.
+namespace changes
+
+/// Postgres looks for this function by its name in C, and wants its table filled.
+@pg.export(name: "_PG_output_plugin_init", type: "LogicalOutputPluginInit")
+pub fn plugin(table: std.ffi.MutPtr<pgsys.OutputPluginCallbacks>) needs { pgapi.OutputPluginCallbacks_table, pgsys.Raw } { table.write(pgapi.OutputPluginCallbacks_table.fill(table.read())) }
+
+pub layer Plugin: pgapi.OutputPluginCallbacks_calls_anytime needs { pgsys.Raw } {
+    fn startup_cb(ctx: pgapi.LogicalDecodingContext, opt: pgapi.OutputPluginOptions, is_init: bool) fails { pgood.Error } {
+        opt.raw().write(pgsys.OutputPluginOptions { output_type: pgsys.OUTPUT_PLUGIN_TEXTUAL_OUTPUT, receive_rewrites: false })
+    }
+    fn shutdown_cb(ctx: pgapi.LogicalDecodingContext) fails { pgood.Error } {}
+}
+pub layer Begin: pgapi.OutputPluginCallbacks_begin_cb_calls { fn begin_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN) fails { pgood.Error } {} }
+pub layer Commit: pgapi.OutputPluginCallbacks_commit_cb_calls { fn commit_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN, commit_lsn: pgsys.XLogRecPtr) fails { pgood.Error } {} }
+
+pub layer Filter: pgapi.OutputPluginCallbacks_calls {
+    fn filter_by_origin_cb(ctx: pgapi.LogicalDecodingContext, origin_id: u16) -> bool fails { pgood.Error } { false }
+    fn filter_prepare_cb(ctx: pgapi.LogicalDecodingContext, xid: pgsys.TransactionId, gid: pgapi.CString) -> bool fails { pgood.Error } { true }
+}
+
+pub layer Each: pgapi.OutputPluginCallbacks_change_cb_calls needs { pgapi.Transaction, pgapi.Backend, pgapi.Fields, pgood.Mem, pgsys.Raw } {
+    fn change_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN, relation: pgapi.Relation, change: pgapi.ReorderBufferChange) fails { pgood.Error } {
+        let c = change.get()
+        let (old, new) = (tuple(c.data.tp.oldtuple), tuple(c.data.tp.newtuple))
+        let what = match c.action { pgsys.REORDER_BUFFER_CHANGE_INSERT => "insert", pgsys.REORDER_BUFFER_CHANGE_UPDATE => "update", _ => "delete" }
+        pgood.here().cx().scratch() { cx => cx.enter() {
+            let line = "{\"${what}\":${std.json.encode(name_of(relation)?)}"
+            if !old.is_null() { line.push(",\"old\":${json(relation, old)?}") }
+            if !new.is_null() { line.push(",\"new\":${json(relation, new)?}") }
+            line.push("}")
+            pgapi.Backend.OutputPluginPrepareWrite(ctx, true)?
+            pgapi.Backend.appendStringInfoString(pgapi.StringInfo.lent(ctx, ctx.get().out), cx.c_string(line)?)?
+            pgapi.Transaction.OutputPluginWrite(ctx, true)?
+        }? }?
+    }
+}
+/// Up to 16 the tuple is in a buffer of its own.
+@pg.only(max: 16) fn tuple(t: std.ffi.MutPtr<pgsys.ReorderBufferTupleBuf>) -> std.ffi.MutPtr<pgsys.HeapTupleData> needs { pgsys.Raw } { if t.is_null() { std.ffi.MutPtr.null() } else { pgsys.ReorderBufferTupleBuf.tuple(t) } }
+@pg.only(min: 17) fn tuple(t: std.ffi.MutPtr<pgsys.HeapTupleData>) -> std.ffi.MutPtr<pgsys.HeapTupleData> { t }
+
+fn name_of(relation: pgapi.Relation) -> str needs { pgapi.Transaction, pgapi.Fields, pgsys.Raw } fails { pgood.Error } {
+    let r = relation.get().rd_rel
+    "${pgood.c_text(pgsys.get_namespace_name(r.read().relnamespace)?.raw())}.${pgood.c_text(pgsys.FormData_pg_class.relname(r).raw())}"
+}
+/// The row, as `row_to_json` makes it.
+fn json(relation: pgapi.Relation, t: std.ffi.MutPtr<pgsys.HeapTupleData>) -> str needs { pgapi.Transaction, pgapi.Fields, pgsys.Raw } fails { pgood.Error } {
+    let columns = relation.get().rd_att
+    let here = pgood.here()
+    let n = columns.read().natts.to_u64()
+    let values = here.cx().place_all([pgsys.Datum { v: 0 } for _ in 0..n])?
+    let nulls = here.cx().place_all([false for _ in 0..n])?
+    pgsys.heap_deform_tuple(t, columns, values, nulls)?
+    for i in 0..n { if !nulls.read_at(i) && elsewhere(columns, i, values.read_at(i))? { nulls.add(i).write(true) } }
+    let out = pgsys.OidFunctionCall1Coll(pgsys.Oid { v: pgsys.F_ROW_TO_JSON_RECORD.to_u32() }, pgsys.Oid { v: 0 }, pgsys.heap_copy_tuple_as_datum(pgsys.heap_form_tuple(columns, values, nulls)?, columns)?)?
+    pgood.c_text(pgsys.text_to_cstring(std.ffi.MutPtr.from_raw(out.v))?.raw())
+}
+/// An update does not log a long value that it left as it was. All there is then is where the table has it, and here the table
+/// cannot be read. It comes out as null.
+fn elsewhere(columns: std.ffi.MutPtr<pgsys.TupleDescData>, i: u64, value: pgsys.Datum) -> bool needs { pgsys.Raw } fails { pgood.Error } {
+    if pgsys.TupleDescAttr(columns, i.to_i32()).read().attlen != -1 { return false }
+    let v = std.ffi.MutPtr.from_raw<u8>(value.v)
+    v.read() == 1 && v.read_at(1) == pgsys.VARTAG_ONDISK.to_u8()
+}
+
+// ---- tests
+
+/// A plugin is given only what was committed, and a test commits nothing. This shows that Postgres finds and starts it.
+@pg.test(conf: "wal_level=logical, output_plugin_libraries=changes") pub fn it_is_a_plugin() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select slot_name from pg_create_logical_replication_slot('mine', 'changes')")? == "mine"
+    pgood.testing.Server.run("select pg_drop_replication_slot('mine')")?
+}

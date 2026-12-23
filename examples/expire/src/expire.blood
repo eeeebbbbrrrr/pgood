@@ -25,7 +25,7 @@ pub fn start() needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
     write(pgsys.BackgroundWorker.bgw_name(worker).raw(), "expire")
     write(pgsys.BackgroundWorker.bgw_type(worker).raw(), "expire")
     write(pgsys.BackgroundWorker.bgw_library_name(worker).raw(), "expire")
-    write(pgsys.BackgroundWorker.bgw_function_name(worker).raw(), "entry_pgood_fn_work")
+    write(pgsys.BackgroundWorker.bgw_function_name(worker).raw(), "expire_main")
     pgsys.BackgroundWorker.bgw_flags(worker).write(pgsys.BGWORKER_SHMEM_ACCESS | pgsys.BGWORKER_BACKEND_DATABASE_CONNECTION)
     pgsys.BackgroundWorker.bgw_start_time(worker).write(pgsys.BgWorkerStart_RecoveryFinished)
     pgsys.BackgroundWorker.bgw_restart_time(worker).write(10)
@@ -42,10 +42,9 @@ pub extern service Handlers {
     @c_symbol("SignalHandlerForConfigReload") fn reload() -> std.ffi.MutPtr<()>;
 }
 
-/// What the worker runs. `sql: false`: no SQL function, only the entry that Postgres looks for in the library. An error that
-/// leaves it ends the worker, and Postgres starts it again after ten seconds.
-@pg.fn(sql: false)
-pub fn work() needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgood.Log, pgsys.Raw, Handlers } fails { pgood.Error } {
+/// What the worker runs. Postgres looks for it in the library by its name. An error that leaves it ends the worker, and Postgres starts it again after ten seconds.
+@pg.export(name: "expire_main", type: "bgworker_main_type")
+pub fn work(arg: pgsys.Datum) needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgood.Log, pgsys.Raw, Handlers } fails { pgood.Error } {
     let reload = std.ffi.CFn.from_raw(Handlers.reload().raw())
     @pg.only(max: 17) let _ = pgsys.pqsignal(1, reload)?
     @pg.only(min: 18) pgsys.pqsignal_be(1, reload)?

@@ -1,0 +1,7 @@
+/// Every change of every table, as JSON lines.
+Package {
+    name: "changes"
+    src: "src"
+    ffi: Ffi {}
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}
