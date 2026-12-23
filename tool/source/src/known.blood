@@ -20,7 +20,7 @@ priv const KNOWN: str = """
     ordered struct
     hashed struct
     aggregate struct name=text schema=text space=int hypothetical sort_operator=text parallel_safe parallel_restricted parallel_unsafe requires=list
-    series struct name=text schema=text immutable stable volatile strict parallel_safe parallel_restricted parallel_unsafe cost=number rows=number returns_table=text requires=list
+    series struct name=text schema=text immutable stable volatile parallel_safe parallel_restricted parallel_unsafe cost=number rows=number returns_table=text requires=list
     label variant _=text
     other variant
     state struct/function

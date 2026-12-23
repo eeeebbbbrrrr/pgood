@@ -52,3 +52,35 @@ pub fn Kinds.finish(move s: Kinds) -> Amount { let Kinds { all } = move s
     assert pgood.testing.Server.value("select kinds(null, true) filter (where false)")? == "none"
     assert pgood.testing.Server.error("select kinds('bad', true)")?.message == "bad thing"
 }
+
+/// Rows of a composite, from a state that owns memory, and rows that are NULL.
+@pg.composite pub struct Step { at: i32, word: str }
+@pg.series pub struct Steps { at: i32, words: Vec<str>, fail_at: i32 }
+pub fn Steps.start(words: Vec<str>, fail_at: i32) -> Steps { Steps { at: 0, words: words.clone(), fail_at } }
+pub fn Steps.next(mut s: Steps) -> Option<Step> fails { pgood.Error } {
+    if s.at == s.fail_at { fail pgood.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, "stopped at ${s.at}") }
+    if s.at.to_u64() >= s.words.len() { return .None }
+    s.at += 1
+    .Some(Step { at: s.at, word: s.words[s.at.to_u64() - 1].clone() })
+}
+@pg.series(name: "gaps") pub struct Gaps { at: i32, to: i32 }
+pub fn Gaps.start(to: Option<i32>, @pg.arg(default: "0") from: i32) -> Gaps { Gaps { at: from, to: to ?? 3 } }
+pub fn Gaps.next(mut s: Gaps) -> Option<Option<i32>> { if s.at == s.to { return .None }
+    s.at += 1
+    .Some(if s.at % 2 == 0 { .None } else { .Some(s.at) }) }
+
+@pg.test pub fn a_series_of_a_composite() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select string_agg(at || word, ' ') from steps('{a,b,c}', -1)")? == "1a 2b 3c"
+    assert pgood.testing.Server.value("select string_agg((s).word, ' ') from (select steps(array[x, 'z'], -1) s from unnest('{p,q}'::text[]) x) y")? == "p z q z"
+}
+@pg.test pub fn a_series_that_fails_or_ends_early() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.error("select * from steps('{a,b,c}', 2)")?.message == "stopped at 2"
+    assert pgood.testing.Server.value("select string_agg(s::text, ' ') from (select steps('{a,b,c}', 2) s limit 2) x")? == "(1,a) (2,b)"
+    assert pgood.testing.Server.value("select count(*) from generate_series(1, 2000) n where exists (select steps(array_fill(n::text, '{50}'), -1))")? == "2000"
+    assert pgood.testing.Server.error("select 1 where gaps(1) = 1")?.sqlstate() == "0A000"
+}
+@pg.test pub fn a_series_with_nulls() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select string_agg(coalesce(g::text, '-'), ' ') from gaps(null) g")? == "1 - 3"
+    assert pgood.testing.Server.value("select count(*) from gaps(5, 1) g")? == "4"
+    assert pgood.testing.Server.error("select * from gaps(5, null)")?.sqlstate() == "22004"
+}

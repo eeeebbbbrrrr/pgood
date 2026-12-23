@@ -1,0 +1,6 @@
+/// Sets that make a row only when Postgres asks for one.
+Package {
+    name: "numbers"
+    src: "src"
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}

@@ -69,3 +69,7 @@ test "an aggregate is its state and that state's methods" {
     let ordered = flat(sql_for("@pg.aggregate @derive(Copy) pub struct P { n: i64 }\npub fn P.step(mut s: P, x: i32) { }\npub fn P.finish(move s: P, part: f64) -> i32 { 1 }\npub fn P.inverse(mut s: P, x: i32) { }"))
     assert ordered.contains("an ordered-set aggregate cannot have an `inverse`")
 }
+test "a series is a function that returns a set" {
+    let s = flat(sql_for("@pg.series(returns_table: \"n, word\", stable, rows: 9) pub struct WordList { n: i32 }\npub fn WordList.start(line: str) -> WordList { WordList { n: 0 } }\npub fn WordList.next(mut s: WordList) -> Option<(i32, str)> { .None }"))
+    assert s.contains("CREATE FUNCTION word_list(line text) RETURNS TABLE (n int4, word text)") && s.contains("STABLE") && s.contains("ROWS 9") && s.contains("'entry_pgood_series_geo_WordList'")
+}

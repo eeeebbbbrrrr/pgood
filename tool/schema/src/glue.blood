@@ -39,7 +39,7 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
         match i.role { .Init | .Addresses => {}, .Callback | .LogHook => g.add_callback(i), .Function | .Test => g.add(i)? }
     }
     g.blood.push(g.own.functions())
-    for i in all { if i.note("type").is_some() { g.add_type(i) }; if i.note("aggregate") is .Some(n) { g.add_aggregate(i, n)? } }
+    for i in all { if i.note("type").is_some() { g.add_type(i) }; if i.note("aggregate") is .Some(n) { g.add_aggregate(i, n)? }; if i.note("series").is_some() { g.add_series(i)? } }
     g.add_kinds()
     if testing { g.add_testing() }
     g

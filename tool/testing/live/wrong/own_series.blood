@@ -1,0 +1,25 @@
+namespace wrong
+
+@pg.series pub struct Stuck { n: i32 }
+pub fn Stuck.start() -> Stuck { Stuck { n: 0 } }
+@pg.series pub struct Unmade { n: i32 }
+pub fn Unmade.next(mut s: Unmade) -> Option<i32> { .None }
+@pg.series pub struct Plain { n: i32 }
+pub fn Plain.start() -> Plain { Plain { n: 0 } }
+pub fn Plain.next(mut s: Plain) -> i32 { 1 }
+@pg.series pub struct Pair { n: i32 }
+pub fn Pair.start() -> Pair { Pair { n: 0 } }
+pub fn Pair.next(mut s: Pair) -> Option<(i32, i32)> { .None }
+@pg.series pub struct Two { n: i32 }
+pub fn Two.start(mut c: pgood.Cache<Two>) -> Two { Two { n: 0 } }
+pub fn Two.next(mut s: Two) -> Option<i32> { .None }
+@pg.series pub struct Other { n: i32 }
+pub fn Other.start() -> i32 { 0 }
+pub fn Other.next(mut s: Other, n: i32) -> Option<i32> { .None }
+
+// check src/wrong.blood:3:12: @pg.series needs `pub fn Stuck.next(mut s: Stuck) -> Option<..>`: the next row, or .None at the end [PG0105]
+// check src/wrong.blood:5:12: @pg.series needs `pub fn Unmade.start(..) -> Unmade`: it takes the arguments of the SQL function and returns the state [PG0105]
+// check src/wrong.blood:9:36: `next` must return an Option: a row, or .None at the end [PG0105]
+// check src/wrong.blood:12:34: a row has 2 columns, and nothing names them: write @pg.series(returns_table: "a1, a2") with names of yours [PG0106]
+// check src/wrong.blood:14:18: Postgres keeps the state of a series where a pgood.Cache would be: put the value in `Two` [PG0105]
+// check src/wrong.blood:17:1: `start` must return the state, a `Other` [PG0105]

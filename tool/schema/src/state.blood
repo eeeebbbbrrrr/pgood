@@ -13,7 +13,7 @@ priv fn kept_type(t: str) -> Option<(str, str)> {
 }
 /// Whether glue needs the function that drops parked values.
 priv fn parks(items: Vec<source.Export>, all: Vec<source.Item>) -> bool {
-    (items.any { i => i.params.any { p => kept_type(p.ty.text).is_some() } }) || (all.any { i => i.note("aggregate").is_some() && !i.derives("Copy") })
+    (items.any { i => i.params.any { p => kept_type(p.ty.text).is_some() } }) || (all.any { i => (i.note("aggregate").is_some() && !i.derives("Copy")) || i.note("series").is_some() })
 }
 /// The number of a type that this library parks.
 pub fn Glue.kind(mut g: Glue, t: str) -> u64 {

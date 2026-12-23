@@ -1,0 +1,61 @@
+/// `@pg.series`: a set that makes a row when Postgres asks for one (03, section 10.4). `start` takes the arguments of the SQL
+/// function and returns the state, `next` returns a row or `.None` at the end.
+namespace schema
+
+priv struct Series { path: str, start: source.Item, next: source.Item, row: str, span: source.Span }
+
+priv fn unfit(at: source.Span, why: str) -> source.Problem { source.Problem { span: at.clone(), code: source.UNFIT, why: why.clone() } }
+/// Fails with what is missing, and where.
+priv fn Owns.series(o: Owns, i: source.Item) -> Series fails { source.Problem } {
+    let name = i.name()
+    let .Some(start) = o.functions.lookup("${i.path}.start") else { fail unfit(i.span, "@pg.series needs `pub fn $name.start(..) -> $name`: it takes the arguments of the SQL function and returns the state") }
+    let .Some(next) = o.functions.lookup("${i.path}.next") else { fail unfit(i.span, "@pg.series needs `pub fn $name.next(mut s: $name) -> Option<..>`: the next row, or .None at the end") }
+    let (s, n) = (signature(start), signature(next))
+    let made = match s.result { .Some(t) => o.full(start.namespace_, t.text), .None => "()" }
+    if made != i.path { fail unfit(start.span, "`start` must return the state, a `$name`") }
+    for p in s.params { if kept_type(o.full(start.namespace_, p.ty.text)) is .Some(("Cache", _)) { fail unfit(p.span, "Postgres keeps the state of a series where a pgood.Cache would be: put the value in `$name`") } }
+    if n.params.len() != 1 || n.params[0].mode != .Mut || o.full(next.namespace_, n.params[0].ty.text) != i.path { fail unfit(next.span, "`next` takes the state and nothing else: `(mut s: $name)`") }
+    let .Some(result) = n.result else { fail unfit(next.span, "`next` must return an Option: a row, or .None at the end") }
+    let .Some(row) = inside(o.full(next.namespace_, result.text), "Option<", ">") else { fail unfit(result.span, "`next` must return an Option: a row, or .None at the end") }
+    Series { path: i.path.clone(), start: start.clone(), next: next.clone(), row, span: result.span.clone() }
+}
+/// The columns, if a row is a tuple.
+priv fn Owns.tuple(o: Owns, s: Series) -> Option<Vec<str>> { if s.row.starts_with("(") { o.columns("", source.TypeText { text: "${s.row}->()", span: s.span.clone() }) } else { .None } }
+priv fn series_symbol(path: str) -> str { "pgood_series_${joined_name(path)}" }
+
+/// The entity: a function that returns a set.
+pub fn Reader.series(mut r: Reader, i: source.Item, n: source.Note) {
+    let s = r.own.series(i) catch { p => { r.problems.push(Problem { code: p.code, at: at_span(p.span), why: p.why }); return } }
+    let params = signature(s.start).params
+    let args = r.args(s.start.namespace_, params)
+    let returns = if r.own.tuple(s) is .Some(columns) { r.rows(n, s.span, columns) }
+        else if r.own.given(s.row) is .Some(g) { Returns.SetOf { ty: g.sql } }
+        else { r.problems.push(no_type(source.TypeText { text: s.row.clone(), span: s.span.clone() })); return }
+    r.add_function(i, n, type_name(i, n), "entry_${series_symbol(i.path)}", args, returns, !params.any({ p => p.ty.text.starts_with("Option<") }))
+}
+
+pub fn Glue.add_series(mut g: Glue, i: source.Item) fails { source.Problem } {
+    let s = g.own.series(i)?
+    let (all, symbol) = (signature(s.start).params, series_symbol(i.path))
+    let strict = !all.any({ p => p.ty.text.starts_with("Option<") })
+    let k = g.passed(s.start.namespace_, all, 0, strict, true)?
+    // The arguments are read when the first row is wanted. Later they may be gone.
+    let first = std.text.join(["if $null { pgood.null_argument(\"$name\")? }; " for (name, null) in k.nulls], "")
+    let begin = "let p_ = if pgood.first_row(f_) { $first${k.setup}pgood.begin_series<${s.path}>(f_, ${g.kind(s.path)}, Parked.dropper().raw(), ${called(s.start, k.args)})? } else { pgood.series_at(f_)? }; "
+    let step = "let s = pgood.held_at<${s.path}>(p_)?; let n_ = ${called(s.next, ["mut s"])}; pgood.hold(p_, move s); "
+    let out = Given { sql: plain("record"), abi: "u64", c: "uint64", made: "(Datum) ", zero: "0", value: "" }
+    if g.own.tuple(s) is .Some(columns) {
+        let names = std.text.join(["x$i" for i in 0..columns.len()], ", ")
+        out.value = "let ($names) = x; let r_ = pgood.series_row(f_)?; ${std.text.join([g.own.puts(columns[i], "x$i", "r_", i) for i in 0..columns.len()], "; ")}; r_.done()?"
+    } else { out = g.own.given(s.row) ?? fail no_such(source.TypeText { text: s.row.clone(), span: s.span.clone() }) }
+    let end = "match n_ { .Some(x) => { pgood.more_rows(f_); ${out.value} }, .None => { pgood.end_series(f_)?; pgood.set_null(); ${out.zero} } }"
+    let params: Vec<str> = ["f_: u64"]
+    let types: Vec<str> = ["uint64"]
+    let gives: Vec<str> = ["(uint64) fcinfo"]
+    for p in k.params { params.push(p.clone()) }
+    for x in k.types { types.push(x.clone()) }
+    for x in k.gives { gives.push(x.clone()) }
+    if out.typed { params.push("oid_: u32"); types.push("Oid"); gives.push("get_func_rettype(fcinfo->flinfo->fn_oid)") }
+    g.body(symbol, std.text.join(params, ", "), out.abi, "$begin$step$end", "pgood.hand_over(e); ${out.zero}")
+    g.entry(symbol, out.c, types, gives, out.made, k.before, "", "; fcinfo->isnull = c_.isnull")
+}

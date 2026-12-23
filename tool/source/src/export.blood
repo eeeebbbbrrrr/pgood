@@ -54,6 +54,7 @@ priv const WORKS: str = """
     arg name type default variadic
     operator name commutator negator restrict join hashes merges
     aggregate name schema space hypothetical sort_operator parallel_safe parallel_restricted parallel_unsafe requires
+    series name schema immutable stable volatile parallel_safe parallel_restricted parallel_unsafe cost rows returns_table requires
     cast implicit assignment explicit inout binary from to
     schema _ external
     sql _ name requires creates position
