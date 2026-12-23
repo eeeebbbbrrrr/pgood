@@ -148,7 +148,7 @@ Subscripting is the awkward one. `SubscriptRoutines` has two function pointers, 
 | STORE-W3 | btree and hash classes, `bloodstore_agg` | STORE-W2, CODEGEN-W8 | done: `amcheck` is clean; parallel and serial aggregates agree |
 | STORE-W4 | GIN and GiST classes, on generated bindings | STORE-W2, API-21 | done: index and sequential scans agree; no recheck for short pairs |
 | STORE-W5 | Sliced lookups | STORE-W2, TYPES-W4 | done; `lz4` is not measured: STORE-P2's gain holds |
-| STORE-W6 | Subscripting | STORE-W2, RULES-W7 | waits for `subscript` of `@pg.type`: hstore's subscript tests pass |
+| STORE-W6 | Subscripting | STORE-W2, RULES-W7 | waits for `transform`, `sbs_fetch` and `sbs_assign` that can raise an error: a wrong subscript has to be one: hstore's subscript tests pass |
 | STORE-W7 | Benchmarks and README | STORE-W3 to STORE-W6 | begun; index build time and size are missing: results for every case in section 7 |
 
 pgrx's own examples stay the smaller cases, listed in [05, section 14](05-postgres-api.md#14-parity-with-pgrx).
