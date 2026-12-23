@@ -27,7 +27,7 @@ pub layer Careful: pgapi.planner_hook needs { pgapi.Chain, pgapi.Fields, pgsys.R
 
   | `h.next()?` gives | If nothing was there before |
   |---|---|
-  | the hook's own type | There is a function of Postgres, and it ran. |
+  | the hook's own type | There is a function of Postgres, and it ran. Some hooks start with one, such as `ldap_password_hook`. |
   | `pgapi.Chained` | The function of Postgres ran. If it has none, nothing happens, which is what Postgres does without a hook. |
   | `Option<T>` | `.None`: say what the answer is. `h.next()? ?? true` for `ExecutorCheckPerms_hook`, `h.next()? ?? false` for `get_relation_stats_hook`. `pgood` does not guess, because it is not always false or 0. |
   | `Option<pgapi.Chained>` | `.None`: Postgres would do work of its own, which a hook replaces. Do that work, and return `pgapi.Chained.by_hand()`. So far only `ExplainOneQuery_hook` in 15 and 16. |

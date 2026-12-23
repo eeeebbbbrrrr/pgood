@@ -110,10 +110,10 @@ priv fn chain_of(base: str, k: rules.CallbackClaim, o: Operation, fields: Vec<st
         taken.push(", $name")
     }
     let cx = if o.in_context { ", cx: MemoryContext" } else { "" }
-    let out = "/// The parameters of a hook, and what ran here before${if k.default == "" { ", if anything did" } else { ", or `${k.default}`" }}.\npub struct $base { ${declared}priv before_: Before }\n"
+    let out = "/// The parameters of a hook, and what ran here before${if k.without == "never" { ", which may be the function that Postgres starts with" } else if k.default == "" { ", if anything did" } else { ", or `${k.default}`" }}.\npub struct $base { ${declared}priv before_: Before }\n"
     out.push("pub fn ${method(base, "given")}(before_: u64$given) -> $base needs { pgsys.Raw } { $base { before_: Before { p: std.ffi.MutPtr.from_raw(before_) }$taken } }\n")
     let call = "Chain.${o.name}(move before_$passed)${if raises { "?" } else { "" }}"
-    let alone = k.default == ""
+    let alone = k.default == "" && k.without != "never"
     let choice = alone && (answer != "Chained" || k.without == "work")
     let gives = if choice { "Option<$answer>" } else { answer.clone() }
     let why = if !alone { "" } else if !choice { "/// If nothing ran here before, this does nothing.\n" } else if answer == "Chained" { "/// `.None` if nothing ran here before. Postgres would do work of its own then, which a hook replaces: do it, and return\n/// `Chained.by_hand()`.\n" } else { "/// `.None` if nothing ran here before: say what the answer is then.\n" }

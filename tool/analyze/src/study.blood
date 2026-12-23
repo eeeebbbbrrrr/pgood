@@ -5,7 +5,7 @@ namespace analyze
 pub struct Sources { pub tree: str, pub index: str }
 
 /// One tree, compiled. `whole` is false if part of the server was left out.
-pub struct Read { pub graph: Graph, pub verdicts: Verdicts, pub version: str, pub summary: str, pub whole: bool, pub tree: str, pub index: str }
+pub struct Read { pub graph: Graph, pub verdicts: Verdicts, pub version: str, pub summary: str, pub whole: bool, pub tree: str, pub index: str, pub sources: Vec<str> }
 
 /// What the source of one version says, and what is needed to hold it against core.
 pub struct Studied { pub known: rules.Contracts, pub contracts: Contracts, pub habits: Habits, pub ids: Vec<Option<u64>>, pub found: Vec<Callback>, pub pairs: Vec<Pair>, pub changes: Staleness }
@@ -19,7 +19,7 @@ pub fn read_tree(s: Sources, clang: str, jobs: u64) -> Read needs { std.sys.Fs, 
     let v = g.verdicts(Externals.new())
     let said = summary(g, v, t, version)
     let whole = !t.skipped.any({ x => x.needs_attention() })
-    Read { graph: move g, verdicts: move v, version, summary: said, whole, tree: s.tree.clone(), index: s.index.clone() }
+    Read { graph: move g, verdicts: move v, version, summary: said, whole, tree: s.tree.clone(), index: s.index.clone(), sources: t.sources.clone() }
 }
 
 /// What this version shows by itself.
@@ -34,6 +34,8 @@ pub fn study(mut r: Read) -> Studied needs { std.sys.Fs } fails { std.sys.IoErro
     r.graph.name_constants(mut habits, r.tree, declarations)
     let found = r.graph.callbacks(r.index, declarations)
     let callbacks = r.graph.callback_claims(contracts, habits, r.verdicts, found, structs)
+    let started = started_with(r.tree, r.sources, [x.name.clone() for x in found if x.kind == "hook"])?
+    for i in 0..callbacks.len() { if callbacks[i].kind == "hook" && started.contains(callbacks[i].callback) { callbacks[i].without = "never" } }
     let claims = r.graph.claims(contracts, habits, r.verdicts, declarations, structs)
     let ids = [r.graph.declared(d) for d in declarations]
     let _ = withdraw(mut claims, r.graph.check(contracts, habits, claims, ids))
@@ -76,6 +78,33 @@ pub fn breaches(r: Read, s: Studied, known: rules.Contracts) -> str {
 
 /// Compiles every file of `t` and adds it to a graph. A file that fails joins the skipped ones.
 /// Files finish in any order but are added in order, so one tree always gives the same facts.
+/// The hooks that start with a function of Postgres, `ldap_password_hook = dummy_ldap_password_mutator;`, so that they are
+/// never NULL. It reads the text and not the compiled file, because a build without LDAP has no such variable.
+priv fn started_with(tree: str, sources: Vec<str>, hooks: Vec<str>) -> Set<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Set<str> = Set.new()
+    for file in sources {
+        let text = std.sys.Fs.read_text("$tree/$file")?
+        for line in text.lines() { if starts(line, hooks) is .Some(name) { out.insert(name) } }
+    }
+    out
+}
+fn starts(line: str, hooks: Vec<str>) -> Option<str> {
+    if line == "" || !line.ends_with(";") || line.starts_with(" ") || line.starts_with("\t") || line.starts_with("static ") { return .None }
+    let at = line.rfind(" = ") ?? return .None
+    let value = line[at + 3..line.len() - 1].trim().clone()
+    if value == "NULL" || value == "0" || value == "" || value.contains(" ") || value.contains("(") { return .None }
+    let before = line[0..at].clone()
+    for h in hooks { if before.ends_with(" $h") || before.contains("(*$h)") { return .Some(h.clone()) } }
+    .None
+}
+test "a hook that starts with a function is told from one that starts empty" {
+    let hooks: Vec<str> = ["ldap_password_hook", "pg_popcount_optimized", "planner_hook"]
+    assert starts("auth_password_hook_typ ldap_password_hook = dummy_ldap_password_mutator;", hooks) == .Some("ldap_password_hook")
+    assert starts("uint64\t\t(*pg_popcount_optimized) (const char *buf, int bytes) = pg_popcount_choose;", hooks) == .Some("pg_popcount_optimized")
+    assert starts("planner_hook_type planner_hook = NULL;", hooks) is .None
+    assert starts("\tldap_password_hook = rot13_passphrase;", hooks) is .None
+}
+
 priv fn compile(mut t: Tree, clang: str, jobs: u64, scratch: str) -> Graph needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let files: Vec<str> = []
     for file in t.sources { files.push(file.clone()) }

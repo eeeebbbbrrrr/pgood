@@ -120,7 +120,7 @@ pub struct CallbackClaim {
     /// What Postgres calls instead if there is none.
     @std.Json(omit_empty: true) pub default: str = ""
     /// For a hook without a default: "work" if Postgres does work of its own when there is none, and leaves that out when
-    /// there is one.
+    /// there is one; "never" if it starts with a function of Postgres, so that there always is one.
     @std.Json(omit_empty: true) pub without: str = ""
     /// For a hook: "must" if the previous one, or the default, has to run.
     @std.Json(omit_empty: true) pub chain: str = ""
