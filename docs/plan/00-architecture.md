@@ -286,7 +286,7 @@ let n = try { pgood.Spi.get_i64(sql)? } catch { _ => 0 }
 An author who means to go on says so:
 
 ```blood
-let n = try { pgood.Spi.get_i64(sql)? } catch { e => { pgood.Errors.recover(move e)?
+let n = try { pgood.Spi.get_i64(sql)? } catch { e => { pgood.recover(e)?
     0 } }
 ```
 
@@ -718,7 +718,7 @@ Open:
 | AR-2 | Run P1, P2 and A1 to A9 on Linux x86-64 and arm64, majors 15 to 19 | AR-1 | results recorded; A11 closed |
 | AR-3 | Close A13, A15 and A16 | AR-1 | **Done.** A13 and A16 have results; A15 adopted the lint in 4.3 |
 | AR-11 | The lint of 4.3 in `pgood check` | TOOLING-5 | the five hole programs in `probes/arch/lifetimes` are refused, and their fixed forms accepted |
-| AR-9 | Rejection suite | RUNTIME-W5 | every row of the 4.3 table, and every rejection in 07 section 6, is a test |
+| AR-9 | Rejection suite | RUNTIME-W5 | every row of the 4.3 table, and every rejection in 07 section 6, is a test . The 4.3 table is ([`misuse`](../../tool/testing/live/misuse/)); 07's rows are open |
 | AR-10 | File the wanted changes of section 8 in the maintainer's fork of Blood, never with the Blood project, each with a reproduction | AR-1 | issues in the fork linked from section 8 |
 | AR-12 | Models with Blood's `verify` package for what PGOOD itself introduces: crossing between C and Blood with nested calls, errors and traps; server instances, ports and shared builds in the tool | RUNTIME-W2 | every reachable state is explored; each model has a broken variant that is caught; the real code is checked against the model where that is possible. **Crossing: done** (02 section 2.4, [`runtime/tests`](../../runtime/tests/)). The tool's models are open |
 

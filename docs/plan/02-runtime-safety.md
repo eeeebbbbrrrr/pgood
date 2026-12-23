@@ -233,37 +233,35 @@ This compares every step of `AbortTransaction`, `AbortSubTransaction` and the er
 
 ### 3.1 Types
 
-```blood
-@derive(Copy, Eq) pub struct SqlState { pub packed: i32 }
-pub const INVALID_TEXT: SqlState = SqlState { packed: 33685634 }   // generated from errcodes.txt
+Built, in [`runtime/pgood`](../../runtime/pgood/) (`error.blood`, `raise.blood`, `log.blood`).
 
-pub struct Report {
-    pub message: str,
-    pub detail: str = "",
-    pub hint: str = "",
-    pub context: str = "",
-    pub schema: str = "", pub table: str = "", pub column: str = "",
-    pub datatype: str = "", pub constraint: str = "",
-}
-pub struct Error { priv state: SqlState, priv raised: bool, priv report: Box<Report>, .. }
+```blood
+fail pgood.Error.new(pgsys.ERRCODE_CHECK_VIOLATION, "a circle needs a radius")
+fail pgood.Error { state: pgsys.ERRCODE_CHECK_VIOLATION, message: "a circle needs a radius", hint: "Write <(x,y),r>.", column: "area" }
 ```
+
+`Error` is one plain struct with every field that Postgres has: message, detail, hint, context, the names of schema, table, column, type and constraint, query, positions and source location. Only `state` and `message` have no default. There is no separate `Report` and no `SqlState` type: a state is the `i32` that Postgres packs, so **every SQLSTATE has the name that it has in C**, `pgsys.ERRCODE_*`, and nobody writes a list of them.
 
 | Operation | Needs | Meaning |
 |---|---|---|
 | `Error.new(state, message)` | nothing | The common case. |
-| `Error.of(state, Report { .. })` | nothing | Every field. |
-| `e.state()`, `e.report()` | nothing | Work for both kinds. |
-| `Error.context(move e, line)` | nothing | Adds a `CONTEXT` line. |
-| `Errors.recover(move e)?`, `Errors.discard(move e)` | `Errors` | See 5. |
-| `Log.emit(level, report)?` | `Log` | `DEBUG` to `WARNING`, and `LOG`. |
+| `e.sqlstate()` | nothing | `"22012"`, as users see it. |
+| `pgood.sqlstate("MY001")` | nothing | The number for a state of your own. |
+| `e.during(line)` | nothing | Adds a `CONTEXT` line. |
+| `pgood.recover(e)?`, `pgood.discard(e)` | `pgsys.Raw` | See 5. |
+| `pgood.notice(m)?`, `debug`, `info`, `warning` | `Log` | A message and nothing else. |
+| `pgood.log(level, e)?` | `Log` | Every field, at a level from `.Debug5` to `.Warning`. |
+| `pgood.logs(level)` | `Log` | Whether anybody would see it. |
 
 A caught error is copied into Blood in full, table and constraint names included (RAN). So an `Error` stays valid after its `ErrorData` is gone, and no id or slot is needed.
 
 `Error.new` needs no service, so a pure function can fail without gaining a `needs` row. Adding context reads like this:
 
 ```blood
-let n = try { parse(row)? } catch { e => fail Error.context(move e, "while reading row $i") }
+let n = try { parse(row)? } catch { e => fail e.during("while reading row $i") }
 ```
+
+This also works for an error that Postgres raised. Its line is added to the waiting error, and nothing else of that changes. Postgres collected its own lines when it raised the error, so ours come after those of all outer statements.
 
 A closure form, `context(|| "...") { ... }`, is not available. Blood closures forward a generic `fails E` and cannot name a concrete failure type (RAN, `syntax_error`).
 
@@ -289,8 +287,8 @@ Blood strings are UTF-8. Server messages are in the database encoding.
 
 | Direction | Rule |
 |---|---|
-| Blood to server | `pg_any_to_server` from UTF-8. If it fails, non-ASCII bytes become `?`. An error about an error is worse than a lossy message. |
-| Server to Blood | `pg_server_to_any` to UTF-8. In a `SQL_ASCII` database, invalid sequences become U+FFFD. |
+| Blood to server | `pg_any_to_server` from UTF-8. If it fails, non-ASCII bytes become `?` (RAN). An error about an error is worse than a lossy message. |
+| Server to Blood | As it is, and U+FFFD for what is not UTF-8. A conversion may read catalogs, which is not safe right after an error. Only the copy in Blood is lossy: the error that waits keeps its bytes. |
 | NUL inside a Blood string | Replaced with `\0` as two characters. C would truncate the message. |
 
 ### 3.4 Why the waiting error is state and not a type
@@ -307,7 +305,7 @@ So the smallest state is **one pointer per call**.
 
 ### 3.5 FATAL and PANIC
 
-`FATAL` runs `proc_exit` on top of the live Blood frames and never returns. Exit callbacks may re-enter Blood, which is safe because the stack below is intact. `defer` does not run. `Log.emit` has no `Fatal` level.
+`FATAL` runs `proc_exit` on top of the live Blood frames and never returns. Exit callbacks may re-enter Blood, which is safe because the stack below is intact. `defer` does not run. `pgood.log` has no `Fatal` level.
 
 ## 4. Traps
 
@@ -364,7 +362,7 @@ This is what happens, on every major, and it is the same for a C function that c
 
 ```blood
 for row in rows {
-    try { load(row)? } catch { e => { Errors.recover(move e)?
+    try { load(row)? } catch { e => { pgood.recover(e)?
         skipped = skipped + 1 } }
 }
 ```
@@ -413,58 +411,59 @@ ReleaseCurrentSubTransaction(move s)?
 
 ### 6.1 API
 
-`Context` and its anchors are defined in architecture section 4.3. This is the full surface.
-
-| Operation | Wrapper class | Notes |
-|---|---|---|
-| `cx.child(kind) -> Context` | guarded | `kind`: `AllocSet`, `Small`, `Generation`, `Slab { chunk }`, `Bump` (17 and later) |
-| `cx.set_ident(s)` | guarded | Copied into the context. Shown in `pg_backend_memory_contexts`. |
-| `Mem.reset(mut cx)` | guarded | Rejected at compile time while a value from `cx` is live. |
-| `Mem.delete(move cx)` | guarded | Use with `defer`. |
-| `cx.reset()`, `cx.delete()` | guarded | Methods over the two above. `reset` must pass `mut cx` on; see below. |
-| `cx.enter { ... }` | nothrow | Sets `CurrentMemoryContext` for raw calls. |
-| `cx.alloc(n) -> std.ffi.MutPtr<u8>` | guarded | Raw block. Holding the pointer is safe; using it needs `std.Unsafe`. |
-| `cx.copy_bytes(s: [u8]) -> [u8] from { cx }` | guarded | One copy in. |
-| `cx.text(s) -> Text from { cx }` | guarded | One copy. 03 owns the builder that needs none. |
-| `cx.used() -> u64` | nothrow | `MemoryContextMemAllocated`, for tests and limits. |
-
-**`mut` on a parameter does not by itself end borrows.** Blood reads the callee's body, across packages: if the body never writes the parameter, views taken earlier still compile after the call. A service operation always counts as a write. So a method that invalidates memory must hand its `mut` parameter to a service operation, or write one of its fields. P10 shows it: `fn Context.reset(mut cx) { Mem.reset(mut cx) }` ends every borrow, and the same method written as `Mem.reset_at(cx.p)` lets a `Text` be read after the reset. `move` has no such gap: a borrowed value cannot be moved, whatever the body does. In this document the rule applies to `reset` and to every shim that takes the handle's address. `delete` and `keep_in` take `move`.
-
-A context's name must be a static C string: `MemoryContextCreate` keeps the pointer. A name built in Blood would dangle, so the name is always `"pgood"` and the author's label goes in the identifier.
-
-`Bump` on 15 and 16 falls back to `Generation`. That is the one place where the safe API hides a version difference, because the semantics are identical apart from `pfree`, which this API does not offer for either.
+Built, in `runtime/pgood/memory.blood`. A function that wants a context takes it as a parameter, which is no SQL argument:
 
 ```blood
-pub fn with_child<T>(cx: Context, body: Context -> T from { body } fails E) -> T
-    needs { Mem } fails { Error, E }
+@pg.fn
+pub fn joined(cx: pgood.Context, a: str, b: str) -> pgood.Text from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.text("$a$b")? }
 ```
 
-`with_child` creates, switches, calls and deletes. It covers most uses. Returning a `Text` made in the child is refused with `view_escapes`; returning a number computed from it is accepted (RAN, both checked).
+`Context` is the context that was current when Postgres called. There are only views of one. `Child` is a context of the author's own; it is `linear`, so forgetting it does not compile.
+
+| Operation | Notes |
+|---|---|
+| `cx.text(s)?`, `cx.bytes(b)?`, `cx.name(s)?` | One copy. The result borrows from `cx`. |
+| `cx.scratch() { c => ... }?` | A child for the length of a block. What is made there cannot leave it. |
+| `cx.child()? -> Child` | Then `defer c.delete()`. |
+| `c.cx() -> view Context` | To make things in the child. |
+| `c.reset()`, `c.delete()` | Refused while a value from `c` is in use. |
+| `c.keep(longer) -> view Context` | Puts the child under a context that lasts longer, with all that is in it. |
+| `cx.enter() { ... }?` | Makes `cx` current for raw calls. The block cannot give back a `view str`. |
+| `cx.used() -> u64` | `MemoryContextMemAllocated`, for tests and limits. |
+| `cx.raw()` | The C pointer. Needs `std.Unsafe`. |
+
+**A value is fetched into the context that it is lent from,** not into the current one. `t.as_str()?` inside `enter` would otherwise lend memory of a shorter life under the name of a longer one. The first version did (RAN: the test fails without the switch).
+
+Every child is an `AllocSet` with a small first block. Other kinds, and labels, are calls of `pgsys` until somebody needs more.
+
+**Two things about `linear` that authors meet.** Blood refuses `assert` while a `Child` waits for its `defer`: assert after the block, or use `scratch`. And with `errdefer c.delete()`, nothing after `c.keep(..)` in the same block may fail; put the fallible part in a block of its own.
+
+**`mut` on a parameter does not by itself end borrows.** Blood reads the callee's body, across packages: if the body never writes the parameter, views taken earlier still compile after the call. A service operation always counts as a write. So a method that invalidates memory must hand its `mut` parameter to a service operation, or write one of its fields. P10 shows it: `fn Context.reset(mut cx) { Mem.reset(mut cx) }` ends every borrow, and the same method written as `Mem.reset_at(cx.p)` lets a `Text` be read after the reset. `move` has no such gap: a borrowed value cannot be moved, whatever the body does. In this document the rule applies to `reset` and to every shim that takes the handle's address. `delete` and `keep_in` take `move`.
 
 ### 6.2 Per-row scratch
 
 ```blood
-let scratch = cx.child(.Small)?
-defer pgood.Mem.delete(move scratch)
+let scratch = cx.child()?
+defer scratch.delete()
 for row in rows {
-    let label = scratch.text(row)?
+    let label = scratch.cx().text(row)?
     out.push(label.as_str()?.len())
-    pgood.Mem.reset(mut scratch)
+    scratch.reset()
 }
 ```
 
-This shape type-checks (RAN, against stubs). Keeping `label` past the reset is a `live_view` error (architecture A7, RAN).
+RAN: a hundred rows of 100 kB never hold more than one. Keeping `label` past the reset is a `live_view` error (architecture A7, RAN).
 
 ### 6.3 Moving data
 
 | From | To | How | Copies |
 |---|---|---|---|
-| Blood `str`, `Vec<u8>` | context | `cx.text(s)`, `cx.copy_bytes(s)` | 1 |
+| Blood `str`, `Vec<u8>` | context | `cx.text(s)`, `cx.bytes(b)` | 1 |
 | Blood builder | context | build in place (03) | 0 |
 | Postgres bytes | Blood view | `t.as_str()`, `t.as_bytes()` | 0 |
 | Postgres bytes | Blood owner | `.to_owned()`, `.to_vec()` | 1 |
 | context | another context | `t.copy_to(cx2)` | 1 |
-| context | its parent | `MemoryContextSetParent` on the child, exposed as `cx.keep_in(parent)`, which takes `move cx` and returns the handle with its new anchor | 0 |
+| context | a longer one | `c.keep(longer)`, which is `MemoryContextSetParent` | 0 |
 | Blood owner | context-managed | `Held<T>`, section 6.4 | 0: what it owns stays on Blood's heap |
 
 **A Blood-owned buffer can never become a palloc chunk.** `pfree` and `repalloc` read a chunk header that `malloc` memory does not have. Handing Blood's buffer to Postgres as a `Datum` is therefore never offered, even where it would appear to work.
@@ -772,8 +771,8 @@ Open:
 | RUNTIME-W1 | Clean up P1 to P11 and move them to `probes/runtime/` with negative controls | AR-1 | **done**; the probes have since become [`runtime/tests`](../../runtime/tests/) or were deleted (13) |
 | RUNTIME-W2 | `pgood.h`, `pgood.c`: wrap, enter, catch, raise. In the generator's prototype already | W1 | P1 to P6 pass on assert builds of five majors (replaces AR-4) |
 | RUNTIME-W3 | `pgood_trapped` in Blood: message parser and SQLSTATE map | W2 | every trap kind has a test with the expected text |
-| RUNTIME-W4 | `Error`, `Report`, `SqlState`, `hand_over`, `recover`, `discard`, `Log`, encoding rules | W2, BINDINGS-W5 | every field round-trips in UTF-8, LATIN1 and SQL_ASCII databases; the model of AR-12 still agrees |
-| RUNTIME-W5 | The `pgood` skeleton: `Mem`, context kinds, `with_child`, `keep_in`, anchors (replaces AR-6) | W2, BINDINGS-W6 | the architecture 4.3 rejection table is a test; leaked contexts are counted after every test |
+| RUNTIME-W4 | `Error`, `hand_over`, `recover`, `discard`, `Log`, encoding rules | W2, BINDINGS-W5 | **done**: every field arrives, and text in UTF-8, LATIN1 and SQL_ASCII. The model of AR-12 still agrees |
+| RUNTIME-W5 | `Mem`, children, `scratch`, `keep`, anchors (replaces AR-6) | W2, BINDINGS-W6 | **done**: the rejection table is a test ([`misuse`](../../tool/testing/live/misuse/)), and leaked contexts are counted after every test. One kind of context |
 | RUNTIME-W6 | Take subtransactions out of the runtime | W1 | **done** in the probes: no file of the runtime names them, and `subtransactions` and `cancel` passed. The generator still has to emit the three signatures of 5.3 |
 | RUNTIME-W7 | `Held`, `CallSite`, `Session`, `Bound`, `Keep` | W5, CODEGEN-W5 | P13; P22; 100,000 queries show no growth; no value is dropped twice or reused under a second type |
 | RUNTIME-W8 | Stack lints: large local arrays, recursion without a check | W2 | each lint has a program it refuses |

@@ -10,7 +10,7 @@ namespace pgood
 /// SQL `varchar`. `t.varchar()` makes one of a `Text`, and `v.text()` is the way back.
 @derive(Copy) pub struct Varchar { priv v: Contents }
 /// SQL `char(n)`, with its padding.
-@derive(Copy) pub struct Bpchar { priv v: Contents }
+@derive(Copy) pub struct BpChar { priv v: Contents }
 /// SQL `bytea`.
 @derive(Copy) pub struct Bytea { priv v: Contents }
 /// SQL `name`: an identifier of at most 63 bytes.
@@ -25,9 +25,9 @@ pub fn Text.inline(move t: Text, cx: Context) -> Text from { cx, t } needs { Mem
 /// A copy that lives as long as `cx`.
 pub fn Text.copy_to(move t: Text, cx: Context) -> Text from { cx } needs { Mem } fails { Error } { Text { v: Mem.copy(cx, t.v)? } }
 pub fn Text.varchar(move t: Text) -> Varchar from { t } { Varchar { v: t.v } }
-pub fn Text.bpchar(move t: Text) -> Bpchar from { t } { Bpchar { v: t.v } }
+pub fn Text.bpchar(move t: Text) -> BpChar from { t } { BpChar { v: t.v } }
 pub fn Varchar.text(move t: Varchar) -> Text from { t } { Text { v: t.v } }
-pub fn Bpchar.text(move t: Bpchar) -> Text from { t } { Text { v: t.v } }
+pub fn BpChar.text(move t: BpChar) -> Text from { t } { Text { v: t.v } }
 
 pub fn Bytea.as_bytes(move b: Bytea) -> [u8] from { b } needs { Mem } fails { Error } { Mem.bytes_of(b.v)? }
 pub fn Bytea.size(move b: Bytea) -> u64 needs { Mem } fails { Error } { Mem.size_of(b.v)? }

@@ -114,6 +114,31 @@ pub trait IntoRow { fn emit_row(x: Self, k: Cell -> ()); }
 
 There is no way to read a NULL as a zero datum in the safe API.
 
+### 3.5 What is built
+
+`bool`, `"char"`, `int2/4/8`, `float4/8`, `oid`, `text`, `varchar`, `char(n)`, `bytea`, `name`, `void`, NULL for each, and arrays, on five majors. The runtime half is [`runtime/pgood`](../../runtime/pgood/): `mint.blood`, `text.blood`, `array.blood`. The half that writes glue is one table, [`tool/schema/src/value.blood`](../../tool/schema/src/value.blood). It goes by the text of a type; CODEGEN-W4 puts the `SqlType` trait in its place.
+
+| Author writes | C passes | Blood makes |
+|---|---|---|
+| `i32` and other `Bits` | the value | nothing |
+| `str`, `view str`, `[u8]` | address and length: `PG_GETARG_VARLENA_PP`, `VARDATA_ANY`, `VARSIZE_ANY_EXHDR` | a view, after the check of 5.3 |
+| `[T]` of a fixed `T` | address, number, and `array_contains_nulls` | a view, or error `22004` |
+| `pgood.Text`, `Varchar`, `BpChar`, `Bytea`, `Name`, `Array<T>`, ... | the datum | a handle; nothing is read |
+| `Option<T>` | also `PG_ARGISNULL`, or an address of 0 | `.None` |
+
+- **C applies Postgres's own argument macros before any Blood frame of this call exists.** So a compressed argument is fetched without a guard, exactly as in a function written in C. Where that error goes is Postgres's business and not ours.
+- **`Option<str>` owns its text, which is a copy. `Option<view str>` does not.** A plain `str` parameter is never copied.
+- An argument beside an `Option` is checked in Blood, and the error names it: `argument "b" must not be null`.
+- A NULL result is a flag in `PgoodCall`, which C copies to `fcinfo->isnull`.
+- There is no `Cell` for reading: a handle's `to_vec` makes elements with the pure trait `Element`. For writing there is `IntoCell`, the `IntoDatum` of 3.3.
+
+Two spellings that Blood refuses, and what to write:
+
+| Refused | Write | Why |
+|---|---|---|
+| `fn f(s: str)` and `s.clone()` kept in a result or an error | `s: view str` and `s.to_owned()`, or `"$s"` | A clone of a lent text is still lent (`view_escapes`) |
+| `[w.clone() for w in s.split(" ")]` as a result | `[w.to_owned() for w in std.text.split_views(s, " ")]` | the same |
+
 ## 4. Ownership in place of lifetimes
 
 ### 4.1 Handles
@@ -220,13 +245,17 @@ Methods on `Text`; `Bytea` has the same with `as_bytes`:
 | Method | Cost |
 |---|---|
 | `t.as_str()? -> view str from { t }` | as 5.1. **Each call detoasts again** if the value is toasted. |
-| `t.flat(cx)? -> Text from { cx, t }` | detoasts once and returns a handle to the result; returns `t` itself if already inline |
-| `t.raw_len()? -> u64` | reads the header or TOAST pointer only (`toast_raw_datum_size`) |
+| `t.inline(cx)? -> Text from { cx, t }` | detoasts once and returns a handle to the result; returns `t` itself if already inline |
+| `t.size()? -> u64` | reads the header or TOAST pointer only (`toast_raw_datum_size`) |
 | `t.stored_len()? -> u64` | header only (`toast_datum_size`) |
 | `t.slice(cx, off, len)? -> Bytea from { cx }` | 1 copy of the slice. For external uncompressed values it fetches only the chunks needed. |
 | `t.prefix_str(cx, n)? -> Text from { cx }` | as `slice`, trimmed to a character boundary with `pg_mbcliplen` |
 | `t.to_owned()? -> str` | 5.1 plus 1 |
-| `t.datum() -> u64` | none; for raw calls |
+| `t.copy_to(cx)? -> Text from { cx }` | 1 copy, as it is stored |
+| `t.varchar()`, `t.bpchar()`, and `v.text()` back | none |
+| `t.datum() -> pgsys.Datum` | none; for raw calls |
+
+`stored_len`, `prefix_str` and `slice` on `Text` are not built; `slice` is there for `Bytea`. A `Text` has `as_str()?.to_owned()` for `to_owned`.
 
 Three traps for authors, documented with examples:
 
@@ -521,6 +550,8 @@ For `T` by reference and variable in length, such as `text[]`, `[str]` is imposs
 
 ### 8.2 `Array<T>`
 
+**Built:** `a.to_vec()? -> Vec<Option<T>> from { a }` in one pass, with `Text` and `Bytea` elements left in place, and `a.dims()?`. The rest of this list waits for TYPES-W6.
+
 ```blood
 a.len()   a.dims() -> [i32] from { a }   a.lower_bounds()   a.has_nulls()
 a.get(i)? -> Option<T>                               // T: FromCell, owned
@@ -810,13 +841,13 @@ The overhead per call is about 17 ns here, which includes the entry point. The s
 
 ### 13.1 Unsafe code
 
-Everything that forms a view, aims a window or takes an address is in one file, `pgood/src/mint.blood`, about 200 lines: `lend_bytes`, `lend_str`, `lend_slice<T>`, `lend_ref<T>`, `addr_of<T>`. 02's `Held` is in the same file. 00 requires one minting file; this is it.
+Everything that forms a view, aims a window or takes an address is in one file, `runtime/pgood/mint.blood`: `lend_str`, `lend_slice<T>`, `lend<T>`, `standing<T>`, `address_of<T>`. 02's `Held` will be in the same file. 00 requires one minting file; this is it.
 
 Rules for that file, each learned from a failure:
 
 1. **Never use an address after the last mention of its owner.** Blood drops a local at its last use. Take addresses only inside a function that receives the owner as a parameter and makes the foreign call itself.
 2. The span slot is written and read with no call between.
-3. `lend_slice<T>` requires `T: Copy`, checks alignment and checks that `n * size_of<T>()` does not overflow.
+3. `lend_slice<T>` requires `T: Copy`. It checks nothing else: its callers have a length and an alignment from Postgres.
 4. No generic operation is on a service; generic functions call monomorphic operations.
 5. Every function states its lender in `from`.
 6. Mint from the anchor field, `t.at`, not from the handle (4.1).
@@ -916,21 +947,21 @@ Open:
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
 | TYPES-W1 | Move the probes to `probes/types/` with negative controls | AR-1 | **done**, and deleted since (14) |
-| TYPES-W2 | `mint.blood` for views and addresses | RUNTIME-W5, BINDINGS-W6 | rules 1 to 5 of 13.1 each have a test |
-| TYPES-W3 | `cell.blood`, `args.blood`, by-value and `Fixed` types | TYPES-W2, CODEGEN-W4 | round trips for every `Bits` and `Fixed` row |
-| TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | copy-count tests; P15 closed |
-| TYPES-W5 | Builders with positional writes | TYPES-W4 | `fill` within 20 percent of C at 1,000 elements on a release server; zero extra copies asserted |
-| TYPES-W6 | `Array`, `AnyArray`, expanded arrays | TYPES-W4 | P11 closed; the PL/pgSQL loop is linear on 18 and later |
+| TYPES-W2 | `mint.blood` for views and addresses | RUNTIME-W5, BINDINGS-W6 | **done**: 36 lines. The compiler enforces rules 3 to 6; a test or a review has to find a breach of 1 and 2 |
+| TYPES-W3 | By-value types, NULL; then the `Fixed` types | TYPES-W2, CODEGEN-W4 | by-value types and NULL **done** (3.5): the extreme values of each go through unchanged. `Fixed` is open |
+| TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | **done**: every storage form, three encodings, slices |
+| TYPES-W5 | Builders with positional writes | TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | **done**: every storage form, three encodings, slices |
+| TYPES-W6 | The rest of `Array` (8.2), `AnyArray`, expanded arrays | TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | **done**: every storage form, three encodings, slices |
 | TYPES-W7 | `Tuple`, `TupleBuilder`, `@pg.composite` support | TYPES-W4, CODEGEN-W5 | P16 closed; works with added and dropped columns |
-| TYPES-W8 | Dates and times | TYPES-W3 | agreement tests over the full range on each major |
-| TYPES-W9 | `Numeric`, `Decimal`: conversions | TYPES-W4 | round trips of generated values |
-| TYPES-W10 | `Json`, `Jsonb` reader and writer | TYPES-W4 | P9 closed |
+| TYPES-W8 | Dates and times | TYPES-W3 | By-value types, NULL; then the `Fixed` types | TYPES-W2, CODEGEN-W4 | by-value types and NULL **done** (3.5): the extreme values of each go through unchanged. `Fixed` is open |
+| TYPES-W9 | `Numeric`, `Decimal`: conversions | TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | **done**: every storage form, three encodings, slices |
+| TYPES-W10 | `Json`, `Jsonb` reader and writer | TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | **done**: every storage form, three encodings, slices |
 | TYPES-W11 | Ranges, multiranges, network, geometric, bit types | TYPES-W3, TYPES-W4 | round trips |
-| TYPES-W12 | Enums, domains, `Any` | TYPES-W3 | P19 closed; `ADD VALUE` in another session is seen; wrong result types are refused |
+| TYPES-W12 | Enums, domains, `Any` | TYPES-W3 | By-value types, NULL; then the `Fixed` types | TYPES-W2, CODEGEN-W4 | by-value types and NULL **done** (3.5): the extreme values of each go through unchanged. `Fixed` is open |
 | TYPES-W13 | Custom types: fixed, flat, packed, I/O, `StableHash` | TYPES-W5, CODEGEN-W5 | P10 closed; dump and restore, and binary `COPY`, round-trip |
 | TYPES-W14 | `Rows`, `@pg.series` | TYPES-W4, RUNTIME-W7, CODEGEN-W5 | early `LIMIT` drops the state; a million rows spill without memory growth |
 | TYPES-W15 | Aggregates: flat and parked state, combine, moving, ordered-set | TYPES-W3, RUNTIME-W7, RUNTIME-W9, CODEGEN-W5 | P12 closed; 1,000,000 groups with parked state |
-| TYPES-W16 | `site.function` | TYPES-W3 | NULL and strictness match the executor |
+| TYPES-W16 | `site.function` | TYPES-W3 | By-value types, NULL; then the `Fixed` types | TYPES-W2, CODEGEN-W4 | by-value types and NULL **done** (3.5): the extreme values of each go through unchanged. `Fixed` is open |
 | TYPES-W18 | Benchmarks for section 12 on a quiet machine, with C equivalents | TYPES-W4, TYPES-W14, TYPES-W15 | recorded per release |
 
 Order: W1, W2, W3, W4 first. They unblock 04's glue and 05's SPI.

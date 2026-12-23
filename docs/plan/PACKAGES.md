@@ -49,11 +49,11 @@ docs/
 | `tool/base`, `cli`, `project`, `link`, `testing` | What `pgood test` needs ([06](06-tooling-and-testing.md), section 8.7), and the commands of `tool/postgres` |
 | `tool/schema` | The install script and the control file, from plain values (04, section 8) |
 | `tool/source` | Reads every annotation, gates and projection for all majors (06, section 4.4) |
-| `schema/src/glue.blood` | A small stand-in: six annotations, four types |
+| `schema/src/glue.blood`, `value.blood` | A small stand-in for glue: six annotations. All of the types in [03](03-types-and-calls.md), section 3.5 |
 | `tool/headers`, `bindgen` | Complete `pgsys` for five majors, and `pgapi` for all functions with a full contract. No callbacks in it yet |
 | `tool/analyze` | A library, and a program that writes `rules/contracts.jsonl` for five majors. `pgood` does not call it |
 | `tool/rules` | Contracts. No hand-written rules yet |
-| `runtime/c`, `runtime/pgood` | Errors and traps. Part of `runtime/pgood` is compiled into `pgsys`, because generated wrappers return `pgood.Error` |
+| `runtime/c`, `runtime/pgood` | Errors, traps, messages, memory contexts, and values: numbers, text, bytes, names, arrays, NULL. No builders. It is compiled into `pgsys`, because generated wrappers return `pgood.Error` |
 | `rules/` | `core.txt`: the macros and functions that the runtime itself needs. `contracts.jsonl`: the contracts of five majors |
 | `lsp`, `vendor`, `examples/` | Not started |
 

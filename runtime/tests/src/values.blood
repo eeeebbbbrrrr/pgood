@@ -13,7 +13,7 @@ namespace runtime_tests
 @pg.fn pub fn same_bytes(x: [u8]) -> [u8] { x }
 @pg.fn pub fn same_text(x: pgood.Text) -> pgood.Text { x }
 @pg.fn pub fn same_varchar(x: pgood.Varchar) -> pgood.Varchar { x }
-@pg.fn pub fn same_bpchar(x: pgood.Bpchar) -> pgood.Bpchar { x }
+@pg.fn pub fn same_bpchar(x: pgood.BpChar) -> pgood.BpChar { x }
 @pg.fn pub fn same_bytea(x: pgood.Bytea) -> pgood.Bytea { x }
 @pg.fn pub fn same_name(x: pgood.Name) -> pgood.Name { x }
 

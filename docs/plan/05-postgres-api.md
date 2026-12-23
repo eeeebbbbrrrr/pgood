@@ -847,7 +847,7 @@ pgrx reaches these only through raw bindings. A search of `pgrx/src` and the exa
 | ID | From | Need |
 |---|---|---|
 | N1 | 02 | Releases that do nothing after an error. **There** (2.5). |
-| N2 | 02 | For a worker's loop: the generated `AbortCurrentTransaction`, restore the context, `Errors.discard`. **Ran** in [`callbacks`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api/callbacks). |
+| N2 | 02 | For a worker's loop: the generated `AbortCurrentTransaction`, restore the context, `pgood.discard`. **Ran** in [`callbacks`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api/callbacks). |
 | N3 | 02 | `Keep` (02, 6.6); `Error.log()`; an error level for `FATAL`; `CallbackSafe` extended with atomics and `set_latch`. |
 | N4 | 03 | A cell reader that detoasts in a service operation and hands a **pure** conversion trait the borrowed bytes. A trait method cannot detoast. `SlotWriter`, `Rows` and row deforming use the same trait. |
 | N5 | 04, 07 | Companion lookup, author services backed by C statics, hook wrappers, `_PG_init` ordering, vtable emission from 01's struct table, and error mapping for `service_wiring` in glue. |
