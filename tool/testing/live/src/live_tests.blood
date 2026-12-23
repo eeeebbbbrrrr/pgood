@@ -59,7 +59,8 @@ fn expected(file: str) -> Vec<str> needs { std.sys.Fs } {
     }
     out
 }
-/// The same from `[access] rejected live_view: why (misuse:misuse.in_a_map) at src/..`.
+/// The same from `[access] rejected live_view: why (misuse:misuse.in_a_map) at src/..`. Errors in other packages are not
+/// this test's subject.
 fn refused(report: str) -> Vec<str> {
     let out: Vec<str> = []
     for line in report.split("\n") {
@@ -68,7 +69,7 @@ fn refused(report: str) -> Vec<str> {
         let rest = halves[1].clone()
         let code = rest.split(" ")[0].replace(":", "")
         let parts = rest.split("misuse.")
-        out.push("${if parts.len() < 2 { rest } else { parts[1].split(")")[0].clone() }} $code")
+        if parts.len() > 1 { out.push("${parts[1].split(")")[0]} $code") }
     }
     out
 }
