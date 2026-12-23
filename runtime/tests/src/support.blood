@@ -1,0 +1,62 @@
+/// What the tests share: SQL from Blood, a block that can be rolled back, and a place that outlives a trap.
+namespace runtime_tests
+
+/// One statement; the first column of the first row, or "". An error leaves the SPI stack to the abort, so there is
+/// nothing to defer.
+pub fn query(sql: str) -> str needs { pgsys.Raw } fails { pgood.Error } {
+    let v = ""
+    let _ = pgsys.SPI_connect()?
+    let rc = pgsys.SPI_execute(pgood.c_string(sql)?, false, 0)?
+    if rc == pgsys.SPI_OK_SELECT && pgsys.Globals.SPI_processed().read() > 0 {
+        let t = pgsys.Globals.SPI_tuptable().read().read()
+        v = pgood.c_text(pgsys.SPI_getvalue(t.vals.read(), t.tupdesc, 1)?.raw())
+    }
+    let _ = pgsys.SPI_finish()?
+    v
+}
+
+/// Runs `body` as PL/pgSQL runs the block of an EXCEPTION clause. Postgres leaves its own context and owner current, so the
+/// caller puts back its own. The error still waits; whoever catches it says `pgood.recover`.
+pub fn attempt<T>(body: () -> T from { body } fails E) -> T needs { pgsys.Raw } fails { pgood.Error, E } {
+    let cxt = pgsys.Globals.CurrentMemoryContext().read()
+    let owner = pgsys.Globals.CurrentResourceOwner().read()
+    pgsys.BeginInternalSubTransaction(std.ffi.MutPtr.null())?
+    defer { pgsys.Globals.CurrentMemoryContext().write(cxt)
+        pgsys.Globals.CurrentResourceOwner().write(owner) }
+    pgsys.Globals.CurrentMemoryContext().write(cxt)
+    let r = {
+        errdefer { try { pgsys.RollbackAndReleaseCurrentSubTransaction()? } catch { _ => {} } }
+        body()?
+    }
+    pgsys.ReleaseCurrentSubTransaction()?
+    r
+}
+
+/// The error that `sql` ends with, which is recovered from. Fails if there is none.
+pub fn error_of(sql: str) -> pgood.Error needs { pgsys.Raw } fails { pgood.Error } {
+    let caught: Option<pgood.Error> = .None
+    try { let _ = attempt() { query(sql)? }? } catch { e => {
+        caught = .Some(e.clone())
+        pgood.recover(e)?
+    } }
+    match move caught { .Some(e) => e, .None => fail pgood.Error.new(pgood.INTERNAL_ERROR, "expected an error from: $sql") }
+}
+
+/// The five characters of a packed SQLSTATE.
+pub fn state(e: pgood.Error) -> str needs { pgsys.Raw } fails { pgood.Error } { pgood.c_text(pgsys.unpack_sql_state(e.state)?.raw()) }
+
+/// A number that neither a trap nor a rollback undoes. SQL passes its address on to the functions under test.
+pub fn counter() -> i64 needs { pgsys.Raw } fails { pgood.Error } {
+    pgsys.MemoryContextAllocZero(pgsys.Globals.TopTransactionContext().read(), 8)?.raw().to_i64()
+}
+priv fn at(c: i64) -> std.ffi.MutPtr<i64> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<i64>(c.to_u64()) }
+pub fn count(c: i64) -> i64 needs { std.Unsafe } { at(c).read() }
+/// What a `defer` under test does.
+pub fn note(c: i64) needs { std.Unsafe } { at(c).write(count(c) + 1) }
+
+/// Runs `sql` in a call of its own, from Postgres into Blood.
+@pg.fn
+pub fn run(sql: str, ran_defer: i64) -> str needs { pgsys.Raw } fails { pgood.Error } {
+    defer note(ran_defer)
+    query(sql)?
+}

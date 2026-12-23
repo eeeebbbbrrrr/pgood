@@ -2,7 +2,7 @@
 
 A framework and toolchain for writing PostgreSQL extensions in the Blood language.
 
-**Status: the experiments are done.** The design is in `docs/plan/`. Product code is moving out of `probes/`, and `pgood test` comes next.
+**Status: the experiments are done.** The design is in `docs/plan/`. Product code has moved out of `probes/`. `pgood test` works; the checks still in `probes/` are moving to it.
 
 ## Where things are
 
@@ -10,8 +10,8 @@ A framework and toolchain for writing PostgreSQL extensions in the Blood languag
 - `docs/plan/REQUIREMENTS.md`: what the maintainer asked for. Only the maintainer changes it.
 - `docs/plan/PACKAGES.md`: one-page outline of every part of the project. Start here.
 - `docs/plan/PROBES.md`: what was learned by compiling and running small programs.
-- `tool/`: the command-line tools, in Blood. `tool/bindgen` generates bindings; `tool/analyze` infers how Postgres functions must be used.
-- `runtime/pgood`: the handwritten part of every extension.
+- `tool/`: the command-line tools, in Blood. `tool/pgood` is the command that authors use, with `test` so far ([how to run it](tool/pgood/README.md)); `tool/bindgen` generates bindings; `tool/analyze` infers how Postgres functions must be used.
+- `runtime/pgood`: the handwritten part of every extension. `runtime/testing` is added to test builds only, and `runtime/tests` is the project that tests the runtime.
 - `docs/plan/`: the design. `PLAN.md` is the entry point; numbered files are subsystem specs, and `90-review.md` is the review and what was done about each finding.
 
 Each decision lives in one document. Link to it instead of restating it. When a decision changes, update every document that depends on it in the same commit.
@@ -34,8 +34,8 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
 ## Testing
 
 - **Test the code we write, and only that.** Blood, Linux and macOS are trusted. Do not test Blood itself.
-- The command-line tool, the bindings generator and the analyzer have ordinary Blood tests: `test "..." { }` in `*_tests.blood` beside the code, run with `blood test`. Prefer small inputs and in-memory services to real files and servers.
-- The runtime, and generated bindings in a live server, are tested with `pgood test`. PGOOD is its own first user.
+- The command-line tool, the bindings generator and the analyzer have ordinary Blood tests: `test "..." { }` in `*_tests.blood` beside the code, run with `blood test` in `tool/`. Prefer small inputs and in-memory services to real files and servers.
+- The runtime, and generated bindings in a live server, are tested with `pgood test` in `runtime/tests`. PGOOD is its own first user.
 - Setup is shared. No test compiles the generator, generates bindings or starts a server for itself unless that is what it tests.
 
 ## Probes

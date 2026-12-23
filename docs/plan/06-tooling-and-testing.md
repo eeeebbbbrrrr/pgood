@@ -604,6 +604,29 @@ FAILED  pg17  geo.finds_places   src/geo.blood:141
 
 Locking, visibility, invalidation and background workers need more than one connection. A test with `sessions: N` is a sequence of steps, each `(session, sql, expectation)`, run by the client, with "this step must block until that one finishes" as a possible expectation. The runner detects blocking through `pg_blocking_pids`, as Postgres's `isolationtester` does. A backend cannot drive other backends safely, so these tests are data and not code that runs in the server. Files ending in `.spec` under `tests/isolation/` are given to `isolationtester` when the install has it.
 
+### 8.7 What exists
+
+[`tool/pgood`](../../tool/pgood/) runs the tests of the runtime ([`runtime/tests`](../../runtime/tests/)): 22 in a server and one pure, on five majors, dev and release (RAN, macOS arm64 and Linux x86-64). It has `[SEL...] [FILTER...]`, `--list`, `-j`, `-x`, `--seed`, `--timeout`, `--release` and `--keep`, plus `--pg-config` and `-C`. A crash, a hang, a hang that ignores its cancel, a wrong SQLSTATE and interrupts left held were each reported for the right test, also with two tests crashing among eight sessions (RAN on macOS, by hand, on a project made to fail; no kept test covers that yet).
+
+| | Time on an M4 Pro, Postgres 18.6 |
+|---|---|
+| First run: bindings, wrappers, build, cluster | 12 s |
+| Nothing changed | 1.0 s |
+| One test edited | 1.5 s |
+| Five majors, nothing changed | 5 s |
+
+It differs from this section so far:
+
+- **Annotations are read by a stand-in for `tool/source`** (4.4, TOOLING-5): [`scan.blood`](../../tool/pgood/src/scan.blood), a small reader that knows Blood's strings, comments and brackets. It finds `@pg.test`, with `sqlstate` and `error`, and `@pg.fn`, on a `pub fn` whose parameters and result are `i32`, `i64`, `bool` or `str`. Any other `@pg.` annotation is an error, so nothing is ignored in silence. There are no gates: the same source must build on every major.
+- **`@pg.fn` gives a plain function, not a member of an extension.** There is no `CREATE EXTENSION` until 04 generates one, so 8.3 does not hold yet.
+- **Installs come from `--pg-config` or `PGOOD_PG_CONFIG`**, until `pgood init`. No image is made: the library is loaded by its path.
+- **The runner's own checks after a test** are `pgood_call`, the transaction level, the interrupt counts and saved errors. Memory growth and Postgres's leak warnings are not checked.
+- A cancel is the session's `statement_timeout`. After 5 s more the backend gets `SIGQUIT`, which restarts the server's other sessions; their tests run again.
+- The keys of `pgood.toml` are `[postgres] versions` and `default`, and `[test] timeout` and `jobs`. Others are refused.
+- No `--json`, `--junit`, `conf`, `isolated`, `serial`, `sessions` or `skip`.
+
+**Faults.** A test can make the runtime fail at two points, saving an error and reporting a trap, with `pgood.inject`. Shipped code has [a function that returns false](../../runtime/pgood/fault.blood) there; a test build replaces that file. Section 10 describes the general form.
+
 ## 9. Other suites
 
 ### 9.1 SQL regression
@@ -892,7 +915,7 @@ The tool is always built with plain `blood build`, never with `pgood`.
 | TOOLING-8b | Launcher, after 1.0 | TOOLING-8, TOOLING-22 | two projects pinned to two releases work from one `pgood` |
 | TOOLING-9 | `check`, `build`, `run`, `connect`, `expand`, `install` | TOOLING-4, TOOLING-7, TOOLING-8, CODEGEN-W5, CODEGEN-W6 | the `geo` example goes from `new` to a query with five commands on a clean machine |
 | TOOLING-10 | Diagnostic mapping | TOOLING-9 | for a corpus of 40 wrong programs, each error names the author's file, line and column |
-| TOOLING-11 | Server test runner | TOOLING-9 | pass, fail, wrong SQLSTATE, crash, hang, trap and leak are each reported correctly, with the right test blamed when 8 run at once |
+| TOOLING-11 | Server test runner. **First version works** (8.7) | TOOLING-9 | pass, fail, wrong SQLSTATE, crash, hang, trap and leak are each reported correctly, with the right test blamed when 8 run at once |
 | TOOLING-12 | Fault points, sweep, nothrow audit, controls | TOOLING-11, RUNTIME-W2 | every control is caught; the sweep passes on `runtime/pgood` for all majors |
 | TOOLING-13 | Regress, isolation, upgrade suites | TOOLING-11, CODEGEN-W14 | version-specific expected files resolve; a removed symbol is caught |
 | TOOLING-14 | Property helpers | TOOLING-11, TYPES-W3 | a planted conversion bug is found and shrunk; the token replays it |

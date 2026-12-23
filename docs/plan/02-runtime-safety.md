@@ -163,7 +163,7 @@ pgood_raise(void)
 }
 ```
 
-The questions that could have forced more C, each answered by a probe (`errors`, `traps`):
+The questions that could have forced more C, each answered by a program that ran. [`runtime/tests`](../../runtime/tests/) keeps the checks of our own code:
 
 - **After a trap, can C call Blood again?** Yes. Blood has unwound its own records up to the entry point before it calls C (VERIFIED, `__blood_export_unwind`). `pgood_trapped` is ordinary Blood: it chooses the SQLSTATE, builds the text and leaves an error.
 - **What if that traps too?** Blood calls `blood_host_trap` again, which finds `trapped` set and takes a fixed error (RAN, forced, in a function and in a callback).
@@ -735,14 +735,14 @@ Done, on five majors, macOS arm64 with assertions and Linux x86-64 without, with
 | ID | Question | Result, and program in `probes/runtime/` |
 |---|---|---|
 | RUNTIME-P1 | Does the runtime survive preload and `fork`, including a trap in the postmaster? | RAN: yes, and in 20 backends at once. `fork` |
-| RUNTIME-P2 | What happens if saving an error fails? | RAN: contained with the nested guard. Control: without it, `defer` is skipped and the SQLSTATE is lost. `errors` |
+| RUNTIME-P2 | What happens if saving an error fails? | RAN: contained with the nested guard. Control: without it, `defer` is skipped and the SQLSTATE is lost. [`errors`](https://github.com/eeeebbbbrrrr/pgood/tree/7059b96316ba5693135105c230ae15ccf6b9c20c/probes/runtime/errors), now in [`runtime/tests`](../../runtime/tests/) |
 | RUNTIME-P3 | Do nested subtransactions through bindings alone keep data, owner and context right? | RAN: yes. Three ways to leave one open or end it twice do not compile. `subtransactions` |
 | RUNTIME-P4 | What does a trap in an open subtransaction leave? | RAN: the same as an `ereport` there in C (4.3). `subtransactions` |
-| RUNTIME-P5 | Do recovered errors leak? | RAN: no stray contexts, in one call or in many. `errors`, `traps` |
-| RUNTIME-P6 | Do Blood-raised detail and hint survive, with no format injection? | RAN: yes. `errors` |
+| RUNTIME-P5 | Do recovered errors leak? | RAN: no stray contexts, in one call or in many. [`runtime/tests`](../../runtime/tests/) |
+| RUNTIME-P6 | Do Blood-raised detail and hint survive, with no format injection? | RAN: yes. [`runtime/tests`](../../runtime/tests/) |
 | RUNTIME-P7 | Can Blood state live across calls and be freed by a context? | RAN: yes, also after an error or a cancel. A trap inside strands the box. `state` |
 | RUNTIME-P8 | Can `malloc` be interposed at the final link? | RAN: yes. Slab blocks bypass it through `mmap`. `malloc` |
-| RUNTIME-P9 | Cancel, stack limit, impossible allocation, call costs | RAN: `57014`, `54001`, `53200`; costs in section 11. Controls: unchecked recursion, and a 4 MiB local under `max_stack_depth = 7MB` (H4), kill the backend. `cancel`, `stack`, `traps`, `cost` |
+| RUNTIME-P9 | Cancel, stack limit, impossible allocation, call costs | RAN: `57014`, `54001`, `53200`; costs in section 11. Controls: unchecked recursion, and a 4 MiB local under `max_stack_depth = 7MB` (H4), kill the backend. `cancel`, `stack`, [`traps`](https://github.com/eeeebbbbrrrr/pgood/tree/7059b96316ba5693135105c230ae15ccf6b9c20c/probes/runtime/traps), `cost` |
 | RUNTIME-P10 | Do the API shapes type-check, and is misuse refused? | RAN without a server: yes, with the expected codes, also for 3.4 and 5.1. Control: a `reset` that hands on only the address is accepted (6.1). `api` |
 | RUNTIME-P11 | Does `caps: []` block the thread pool? | RAN (checked): yes. With the cap, the same program compiles. `library` |
 | RUNTIME-P15 | Is a no-throw callback safe during abort, including a trap in it? | RAN: yes, a `WARNING` each. It found that the interrupt counts must be put back (8). `state` |

@@ -1,0 +1,140 @@
+/// Errors from Postgres and from Blood, across calls in both directions (02, sections 2 to 4).
+namespace runtime_tests
+
+@pg.test
+pub fn a_call_that_works_runs_its_defer() needs { pgsys.Raw } fails { pgood.Error } {
+    let c = counter()?
+    assert query("select run('select 41 + 1', $c)")? == "42"
+    assert count(c) == 1
+}
+
+@pg.test
+pub fn an_error_keeps_everything_that_postgres_said() needs { pgsys.Raw } fails { pgood.Error } {
+    let c = counter()?
+    let e = error_of("select run('select 1/0', $c)")?
+    assert state(e)? == "22012"
+    assert e.message == "division by zero"
+    assert e.context.contains("SQL statement \"select 1/0\"")
+    assert e.file.ends_with("int.c") && e.function == "int4div" && e.line > 0
+    assert count(c) == 1
+}
+
+@pg.test(sqlstate: "22012", error: "division by zero")
+pub fn an_error_leaves_a_test_as_it_is() needs { pgsys.Raw } fails { pgood.Error } { let _ = query("select 1/0")? }
+
+/// Drops the error, does something else, and returns as if nothing had happened.
+@pg.fn
+pub fn swallow(sql: str) needs { pgsys.Raw } {
+    let _ = try { query(sql)? } catch { _ => "" }
+    let _ = try { attempt() { query("insert into t values (99) returning 1")? }? } catch { _ => "" }
+}
+@pg.test
+pub fn an_error_dropped_without_recovering_is_raised_anyway() needs { pgsys.Raw } fails { pgood.Error } {
+    let _ = query("create temp table t(i int)")?
+    assert state(error_of("select swallow('select 1/0')")?)? == "22012"
+    assert query("select count(*) from t")? == "0"
+}
+
+@pg.test
+pub fn an_error_goes_through_three_calls() needs { pgsys.Raw } fails { pgood.Error } {
+    let c = counter()?
+    let sql = "select 1/0"
+    for _ in 0..3 { sql = "select run('${sql.replace("'", "''")}', $c)" }
+    let e = error_of(sql)?
+    assert state(e)? == "22012" && e.message == "division by zero"
+    assert count(c) == 3
+}
+
+@pg.test
+pub fn the_sqlstate_survives_a_failure_while_the_error_is_saved() needs { pgsys.Raw } fails { pgood.Error } {
+    let c = counter()?
+    pgood.inject(.Saving)
+    let e = error_of("select run('select 1/0', $c)")?
+    pgood.inject(.None)
+    assert state(e)? == "22012"
+    assert e.message == "error detail was lost while the error was being saved"
+    assert count(c) == 1
+    assert error_of("select 1/0")?.message == "division by zero"
+}
+
+@pg.test
+pub fn recovered_errors_do_not_pile_up_in_one_call() needs { pgsys.Raw } fails { pgood.Error } {
+    for _ in 0..20000 { let _ = error_of("select 1/0")? }
+    assert pgood.saved_errors() == 0
+}
+/// 1 if `sql` failed.
+@pg.fn
+pub fn fails_with(sql: str, _row: i64) -> i32 needs { pgsys.Raw } fails { pgood.Error } { let _ = error_of(sql)?
+    1 }
+@pg.test
+pub fn nor_over_many_calls() needs { pgsys.Raw } fails { pgood.Error } {
+    assert query("select sum(fails_with('select 1/0', i)) from generate_series(1, 20000) i")? == "20000"
+    assert pgood.saved_errors() == 0
+}
+
+/// Keeps the first error while `n` others come and go, and fails with it.
+@pg.fn
+pub fn first(n: i32) needs { pgsys.Raw } fails { pgood.Error } {
+    let _ = query("insert into u values (1)")?
+    try { let _ = attempt() { query("insert into u values (1)")? }? } catch { e => {
+        for _ in 0..n { try { let _ = attempt() { query("select 1/0")? }? } catch { other => pgood.discard(other) } }
+        fail e
+    } }
+}
+@pg.test
+pub fn an_error_held_while_a_thousand_others_are_dropped_comes_back_whole() needs { pgsys.Raw } fails { pgood.Error } {
+    let _ = query("create temp table u(i int constraint one primary key)")?
+    let e = error_of("select first(1000)")?
+    assert state(e)? == "23505"
+    assert e.message == "duplicate key value violates unique constraint \"one\""
+    assert e.detail == "Key (i)=(1) already exists."
+    assert e.table == "u" && e.constraint == "one" && e.schema.starts_with("pg_temp")
+}
+
+/// `n` cleanup calls fail while an error is on its way out.
+@pg.fn
+pub fn cleanups(n: i32) needs { pgsys.Raw } fails { pgood.Error } {
+    defer { for _ in 0..n { try { let _ = pgsys.MemoryContextAlloc(pgsys.Globals.CurrentMemoryContext().read(), 1 << 40)? } catch { _ => {} } } }
+    let _ = query("select 'x'::int")?
+}
+@pg.test
+pub fn failures_in_cleanup_do_not_hide_the_error() needs { pgsys.Raw } fails { pgood.Error } {
+    let e = error_of("select cleanups(9)")?
+    assert state(e)? == "22P02" && e.message == "invalid input syntax for type integer: \"x\""
+}
+
+/// Reports an error of Postgres as one of its own.
+@pg.fn
+pub fn translate(sql: str) needs { pgsys.Raw } fails { pgood.Error } {
+    let _ = query(sql) catch { e => fail pgood.Error.new(INVALID_TEXT, "bad row: ${e.message}") }
+}
+priv const INVALID_TEXT: i32 = 33685634     // 22P02
+@pg.test
+pub fn an_error_of_ours_replaces_the_one_it_was_made_from() needs { pgsys.Raw } fails { pgood.Error } {
+    let e = error_of("select translate('select 1/0')")?
+    assert state(e)? == "22P02" && e.message == "bad row: division by zero"
+    assert pgood.saved_errors() == 0
+}
+
+/// An error of our own, with everything in it.
+@pg.fn
+pub fn raise_it(m: str) needs { pgsys.Raw } fails { pgood.Error } {
+    fail pgood.Error { state: INVALID_TEXT, raised: false, message: m.clone(), detail: "detail of $m", hint: "hint of $m" }
+}
+@pg.test
+pub fn text_from_blood_is_never_a_format() needs { pgsys.Raw } fails { pgood.Error } {
+    let m = "bad point: %s 100%% %m %n"
+    let e = error_of("select raise_it('$m')")?
+    assert state(e)? == "22P02"
+    assert e.message == m && e.detail == "detail of $m" && e.hint == "hint of $m"
+}
+
+@pg.test
+pub fn context_is_added_once() needs { pgsys.Raw } fails { pgood.Error } {
+    let _ = query("create function pg_temp.ours() returns void language plpgsql as $$$$ begin perform raise_it('x'); end $$$$")?
+    let _ = query("create function pg_temp.theirs() returns void language plpgsql as $$$$ begin perform run('select 1/0', ${counter()?}); end $$$$")?
+    for f in ["ours", "theirs"] {
+        let e = error_of("select pg_temp.$f()")?
+        assert e.context.split("PL/pgSQL function").len() == 2
+    }
+}

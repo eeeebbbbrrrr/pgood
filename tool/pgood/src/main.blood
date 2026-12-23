@@ -69,7 +69,12 @@ priv fn test_command(p: Project, s: Selection, o: Options, configs: Vec<str>) ->
     for m in s.majors {
         let these = found.filter { i => i.major == m }
         if these.is_empty() { fail Stop { code: 3, why: "no install of Postgres $m: name its pg_config with --pg-config or PGOOD_PG_CONFIG" } }
-        if !one_major(p, w, chosen, s, o, paths, these[0])? { bad = 1; if o.first { break } }
+        // A major that does not build is a failure like others: the rest still run.
+        let good = one_major(p, w, chosen, s, o, paths, these[0]) catch {
+            Stop { code: 1, why } => { std.sys.Stdio.eprintln("pgood: $why"); false }
+            _ => ?
+        }
+        if !good { bad = 1; if o.first { break } }
     }
     bad
 }

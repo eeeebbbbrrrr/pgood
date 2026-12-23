@@ -9,6 +9,8 @@ Blood's unit of code is a **package** (a crate, in Rust terms). A **workspace** 
 ```text
 runtime/                 linked into every extension
   pgood/                 the core: errors, memory contexts, datums, varlena, TOAST, SPI
+  testing/               what a test build adds: faults, and a check for what a test left behind
+  tests/                 the tests of the runtime, run by `pgood test`
   c/                     one small C helper that catches a Postgres error; no logic
 
 (generated on the developer's machine, never committed)
@@ -17,7 +19,7 @@ runtime/                 linked into every extension
 
 rules/                   data        what cannot be inferred, with evidence
 
-tool/                    the `pgood` command
+tool/                    the `pgood` command; package.lock pins the Blood packages it uses
   cli/                   commands, arguments, output
   project/               pgood.toml, build plan, generated workspace, caching
   postgres/              install, run and stop several Postgres versions
@@ -30,7 +32,6 @@ tool/                    the `pgood` command
   link/                  compile and link the extension library
   testing/               in-server tests, SQL regression, benchmarks, fault injection
   lsp/                   editor support
-  vendor/                pinned copies of Blood packages we use
 
 examples/                complete extensions, tested on every major
 probes/                  evidence for design assumptions

@@ -676,7 +676,7 @@ Done, on macOS arm64, in dev and release where the mode can matter, on all five 
 |---|---|---|---|
 | A1 | Do the four packages, layers over `std.Unsafe`, borrowed text arguments (inline and compressed), palloc results, child contexts, subtransactions and nested SPI work in a server? | RAN: yes. 20,000 caught errors left no stray contexts. | `workspace`, `boundary` |
 | A2 | Who may hold `std.Unsafe`? | RAN (checked): `pgood`, if one unbroken chain of `allow_ffi` edges reaches it from the root. An author package without `ffi` is refused `pgsys.Raw` and accepted for a service without `std.Unsafe`. | `arch/authority` |
-| A3 | Does an error that waits work? | RAN: yes. An error that Blood swallows is still raised. AR-12 checks it in every state. | `workspace`, `runtime/traps`, `runtime/model` |
+| A3 | Does an error that waits work? | RAN: yes. An error that Blood swallows is still raised. AR-12 checks it in every state. | `workspace`, [`traps`](https://github.com/eeeebbbbrrrr/pgood/tree/7059b96316ba5693135105c230ae15ccf6b9c20c/probes/runtime/traps), `runtime/model` |
 | A4 | Can two libraries share a backend? | RAN on macOS and Linux x86-64: yes, with errors and traps nested three deep, both ways, 4,000 times. On Linux without an export list the second library calls into the first. | `runtime/two-libraries` |
 | A5 | What does a trap in a callback do? | RAN: a closure passed to C exits the process with 101. A named `@c_fn` is contained. | `arch/callback-traps` |
 | A5b | Can a borrowed slice be made from an address? | RAN: yes, through `Ptr<Lent>`. | `arch/borrowed-slice` |

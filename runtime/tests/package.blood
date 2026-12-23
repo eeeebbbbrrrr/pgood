@@ -1,0 +1,2 @@
+/// The tests of runtime/pgood. PGOOD is the first user of `pgood test`.
+Package { name: "runtime_tests", src: "src", ffi: Ffi {}, deps: [Dep { name: "pgsys", allow_ffi: true }] }
