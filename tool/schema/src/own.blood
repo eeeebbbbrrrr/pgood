@@ -14,13 +14,16 @@ namespace schema
     Domain { base: str }
     /// @pg.type with a fixed length: stored as it is in memory. `align` as SQL says it.
     Fixed { size: u64, align: str, fields: Vec<Field> }
-    /// @pg.type of any other struct: packed into bytes.
+    /// @pg.type of a struct of views, which is read where it lies.
+    Laid { layout: Layout }
+    /// @pg.type with @derive(bind.Pack): packed into bytes, and unpacked at every use.
     Packed { fields: Vec<Field> }
 }
 @derive(Eq, Show) pub struct Own { pub path: str, pub sql: str = "", pub form: Form, pub does: Vec<str> = [] }
 /// `does`: the traits that it has, by their last names. `derived`: its Ord is. By full name.
 /// `names`: of all types of the author. `functions`: what the author wrote as `pub fn`, by full name. An aggregate finds its step there.
-pub struct Owns { pub all: Map<str, Own>, names: Set<str>, pub functions: Map<str, source.Item>, problems: Vec<Problem> }
+/// `structs`: the fields of every struct. `made`: the types that hold in memory of their own what another, in SQL, has views of.
+pub struct Owns { pub all: Map<str, Own>, pub structs: Map<str, Vec<Field>>, made: Map<str, str>, names: Set<str>, pub functions: Map<str, source.Item>, problems: Vec<Problem> }
 
 /// The annotation that makes a type of an item, if one does.
 pub fn type_note(i: source.Item) -> Option<source.Note> { i.notes.find { n => n.name == "enum" || n.name == "composite" || n.name == "domain" || n.name == "type" } }
@@ -38,28 +41,32 @@ priv fn snake(name: str) -> str {
 pub fn type_name(i: source.Item, n: source.Note) -> str { if n.text("name").is_empty() { snake(i.name()) } else { n.text("name") } }
 
 pub fn owns(items: Vec<source.Item>) -> Owns {
-    let o = Owns { all: Map.new(), names: Set.new(), functions: Map.new(), problems: [] }
+    let o = Owns { all: Map.new(), structs: Map.new(), made: Map.new(), names: Set.new(), functions: Map.new(), problems: [] }
     for i in items { if i.kind is .Function(_) { o.functions.insert(i.path.clone(), i.clone()) } else if i.kind is .Struct { .. } | .Enum { .. } | .Refined(_) { o.names.insert(i.path.clone()) } }
+    for i in items { if i.kind is .Struct { fields, .. } { o.structs.insert(i.path.clone(), o.members(i, fields)) } }
     // Names first: a type can use one that comes later.
     for i in items { if type_note(i) is .Some(_) { o.all.insert(i.path.clone(), Own { path: i.path.clone(), form: .Domain { base: "" } }) } }
     for i in items { if type_note(i) is .Some(n) {
         let form: Form = match i.kind {
             .Enum { variants, .. } => .Enum { labels: o.labels(variants) }
-            .Struct { fields, .. } if n.name == "type" => o.base_form(i, fields)
-            .Struct { fields, .. } => .Composite { fields: [Field { name: f.name.clone(), typ: o.full(i.namespace_, field_type(f)), at: field_span(f) } for f in fields] }
+            .Struct { fields, .. } if n.name == "type" => o.base_form(i, n, fields)
+            .Struct { fields, .. } => .Composite { fields: o.members(i, fields) }
             .Refined(t) => .Domain { base: o.full(i.namespace_, base_of(t.text)) }
             _ => continue
         }
         let generic = match i.kind { .Enum { generic, .. } => generic, .Struct { generic, .. } => generic, _ => false }
         if generic { o.wrong(i.span, source.UNFIT, "a type of SQL cannot be generic") }
         let does = if i.derives("Ord") { ["Ord", "derived"].to_vec() } else { [] }
-        for x in items { if x.path == i.path && x.kind is .Impl { of } { does.push(of[(try { of.rfind(".")? + 1 } catch { _ => 0u64 })..of.len()].clone()) } }
+        let owned = if form is .Laid { layout } { layout.owned.clone() } else { "" }
+        if !owned.is_empty() { o.made.insert(owned.clone(), i.path.clone()) }
+        for x in items { if (x.path == i.path || x.path == owned) && x.kind is .Impl { of } { does.push(of[(try { of.rfind(".")? + 1 } catch { _ => 0u64 })..of.len()].clone()) } }
         o.all.insert(i.path.clone(), Own { path: i.path.clone(), sql: type_name(i, n), form, does })
     } }
     for k in o.all.keys() { let own = o.all.lookup(k) ?? Own { path: "", form: .Domain { base: "" } }
         if own.form is .Composite { fields } { for f in fields { if o.sql(f.typ) is .None { o.wrong(f.at, "PG0201", "no SQL type stands for `${f.typ}`${instead(f.typ)}") } } } }
     o
 }
+fn Owns.members(o: Owns, i: source.Item, members: Vec<source.Member>) -> Vec<Field> { [Field { name: f.name.clone(), typ: o.full(i.namespace_, field_type(f)), at: field_span(f) } for f in members] }
 pub fn Owns.wrong(mut o: Owns, at: source.Span, code: str, why: str) { o.problems.push(Problem { code: code.clone(), at: at_span(at), why: why.clone() }) }
 priv fn base_of(t: str) -> str { t[0..t.find(" where ") ?? t.len()].trim().clone() }
 priv fn field_type(f: source.Member) -> str { match f.kind { .Field(t) => t.text.clone(), _ => "" } }
@@ -93,6 +100,9 @@ pub fn Owns.full(o: Owns, space: str, text: str) -> str {
     }
     out
 }
+/// The struct of views, if `t` is the struct that owns the same fields.
+pub fn Owns.viewed_as(o: Owns, t: str) -> Option<str> { let of = o.made.lookup(inside(t, "Option<", ">") ?? t)?
+    .Some(of[(of.rfind(".") ?? 0) + 1..].clone()) }
 pub fn Owns.form(o: Owns, t: str) -> Option<Form> { match o.all.lookup(t) { .Some(w) => .Some(w.form.clone()), .None => .None } }
 /// What starts the names of a type's functions in glue: `geo.Color` has `geo_Color_in` and `geo_Color_out`.
 priv fn joined_name(path: str) -> str { path.replace(".", "_") }
@@ -102,6 +112,7 @@ pub fn Owns.sql(o: Owns, t: str) -> Option<Type> {
     if inside(t, "Option<", ">") is .Some(x) { return if x.starts_with("Option<") { .None } else { o.sql(x) } }
     let t = unviewed(t)
     if o.all.contains(t) { return .Some(.Owned { path: t.clone(), dims: 0 }) }
+    if o.made.lookup(t) is .Some(of) { return o.sql(of) }
     if t == "str" { return .Some(plain("text")) }
     if t == "[u8]" || t == "Vec<u8>" { return .Some(plain("bytea")) }
     if by_value(t) is .Some(v) { return .Some(plain(v.sql)) }
@@ -118,7 +129,7 @@ pub fn Owns.reads(o: Owns, typ: str, w: str) -> str {
     let lent = typ.starts_with("view ")
     if o.form(t) is .Some(f) {
         let name = joined_name(t)
-        return match f { .Fixed { .. } => "pgood.fixed_in<$t>($w)", .Packed { .. } => "pgood.packed_in<$t>(pgood.value<pgood.Bytea>(cx_, $w).as_bytes()?)?", .Enum { .. } => "${name}_in(pgood.label_in(cx_, $w)?)?", .Composite { .. } => "${name}_in(cx_, $w)?", .Domain { base } => "${name}_in(${o.reads(base, w)})?" }
+        return match f { .Fixed { .. } => "pgood.fixed_in<$t>($w)", .Laid { layout } => o.laid_word(t, layout, w), .Packed { .. } => "pgood.packed_in<$t>(pgood.value<pgood.Bytea>(cx_, $w).as_bytes()?)?", .Enum { .. } => "${name}_in(pgood.label_in(cx_, $w)?)?", .Composite { .. } => "${name}_in(cx_, $w)?", .Domain { base } => "${name}_in(${o.reads(base, w)})?" }
     }
     if t == "str" { return "pgood.value<pgood.Text>(cx_, $w).as_str()?${if lent { "" } else { ".to_owned()" }}" }
     if t == "[u8]" || t == "Vec<u8>" { return "pgood.value<pgood.Bytea>(cx_, $w).as_bytes()?${if t == "[u8]" { "" } else { ".to_vec()" }}" }
@@ -132,7 +143,8 @@ pub fn Owns.reads(o: Owns, typ: str, w: str) -> str {
 /// Blood that makes a word of `x`, which is a `t` and not an Option. `oid`: the SQL type that it must have.
 pub fn Owns.writes(o: Owns, typ: str, x: str, oid: str) -> str {
     let t = unviewed(typ)
-    if o.form(t) is .Some(f) { return match f { .Domain { base } => o.writes(base, x, oid), .Fixed { .. } => "pgood.fixed_out($x)?", .Packed { .. } => "pgood.packed_out($x)?", _ => "${joined_name(t)}_out($x, $oid)?" } }
+    if o.made.lookup(t) is .Some(of) { return o.writes(of, x, oid) }
+    if o.form(t) is .Some(f) { return match f { .Domain { base } => o.writes(base, x, oid), .Fixed { .. } => "pgood.fixed_out($x)?", .Laid { layout } => laid_out(layout, x), .Packed { .. } => "pgood.packed_out($x)?", _ => "${joined_name(t)}_out($x, $oid)?" } }
     if handle(t) is .Some((_, _, as_)) { return if as_.is_empty() { "$x.datum().v" } else { "$x.text().datum().v" } }
     if moment(t).is_some() { return "(pgood.word_of($x)? ?? 0)" }
     match t {
@@ -161,7 +173,7 @@ pub fn Owns.table(o: Owns, t: str) -> Option<Given> {
 /// Whether `writes` uses the SQL type's number: those of the author have a new one in each database.
 pub fn Owns.typed(o: Owns, typ: str) -> bool {
     let t = unviewed(inside(typ, "Option<", ">") ?? typ)
-    if o.form(t) is .Some(f) { return match f { .Domain { base } => o.typed(base), .Fixed { .. } | .Packed { .. } => false, _ => true } }
+    if o.form(t) is .Some(f) { return match f { .Domain { base } => o.typed(base), .Fixed { .. } | .Packed { .. } | .Laid { .. } => false, _ => true } }
     list_of(t).is_some()
 }
 

@@ -9,4 +9,4 @@ pub fn Collected.start() -> Collected { Collected { pairs: [] } }
 pub fn Collected.step(mut c: Collected, key: Option<str>, value: Option<str>) fails { pgood.Error } { c.pairs.push((key_of(key)?, value.clone())) }
 pub fn Collected.combine(mut c: Collected, other: Collected) { c.pairs.append_cloned(other.pairs) }
 /// A window asks more than once, so the pairs stay.
-pub fn Collected.finish(c: Collected) -> Option<Store> { if c.pairs.is_empty() { .None } else { .Some(Store.of(c.pairs.clone())) } }
+pub fn Collected.finish(c: Collected) -> Option<NewStore> { if c.pairs.is_empty() { .None } else { .Some(Store.of(c.pairs.clone())) } }

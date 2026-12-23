@@ -64,6 +64,48 @@ A result `Vec<[T; 2]>` is an array of two dimensions. The length of a row is in 
 
 `pgood.Bytea`, `pgood.Varchar`, `pgood.BpChar` and `pgood.Name` are handles too. A function that uses a handle `needs { pgood.Mem }`.
 
+## A type of your own
+
+Write what a value looks like to a function that reads it: numbers, `view str` for text, and `[T]` for a list. Beside it, write the struct that owns the same fields, which is what a function makes. In SQL they are one type.
+
+```blood
+/// A walk: its name and how high each step is.
+@pg.type(owned: NewWalk) @pg.ordered @pg.hashed
+@derive(Copy) pub struct Walk { pub heights: [f64], pub name: view str }
+pub struct NewWalk { pub heights: Vec<f64>, pub name: str }
+
+/// `pass 1 5 3`
+impl pgood.Parse for NewWalk {
+    fn parse(text: str) -> NewWalk fails { pgood.Error } {
+        let words = text.split(" ")
+        NewWalk { name: words[0].clone(), heights: [std.num.parse_f64(w) ?? fail pgood.bad_input("walk", text) for w in words[1..]] }
+    }
+}
+impl pgood.Print for Walk {
+    fn print(w: Walk) -> str { "${w.name}${std.text.join([" $h" for h in w.heights], "")}" }
+}
+
+@pg.fn(immutable, parallel_safe)
+pub fn highest(w: Walk) -> Option<f64> {
+    let top: Option<f64> = .None
+    for h in w.heights { if h > (top ?? h - 1.0) { top = .Some(h) } }
+    top
+}
+@pg.fn(immutable, parallel_safe)
+pub fn back(w: Walk) -> NewWalk { NewWalk { name: w.name.to_owned(), heights: [w.heights[w.heights.len() - 1 - i] for i in 0..w.heights.len()] } }
+```
+
+```sql
+select highest('pass 1 5 3'), back('pass 1 5 3');
+```
+
+- **Take a `Walk`.** Its fields are views of Postgres's memory. Nothing is copied, however long the value is. The exception is a short value with a list of numbers larger than a byte: up to 126 bytes are copied, to align them.
+- **Return a `NewWalk`**, or a `Walk` that you were given.
+- **`@pg.ordered` and `@pg.hashed`** give it `<`, `=` and the rest, `order by`, and indexes. The order is that of the fields.
+- **To read a part of a large value**, take a `pgood.Stored<Walk>`. All fields but the last are in `w.head`, and `w.text(cx, 0, 10)?` fetches a part of the last. So put what is searched first, and what is large last. [`lookup.blood`](../examples/bloodstore/src/lookup.blood) finds one key in a map that way.
+
+Two other kinds of struct are types too. With `@repr(C) @derive(Copy)`, numbers alone are stored with a fixed size, as in [`version`](../examples/version). With `@derive(bind.Pack)` a struct can hold anything, such as a `Map`, but every use of a value unpacks all of it. Both have one trait for text, `pgood.InOut`.
+
 ## jsonb
 
 `doc.read()?` gives a `pgood.Json`, an enum to match on. It lies over Postgres's bytes: nothing is parsed, and a key is found by halving. A document that is compressed or stored elsewhere is fetched first, once for each `read`:

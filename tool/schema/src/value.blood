@@ -126,6 +126,15 @@ pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool) -> Option<Taken> {
         k = Taken { sql: .Some(plain("$sql[]")), abi: ["u64", "i32", "bool"], c: ["uint64", "int", "bool"], before: "\tArrayType  *v$n = ${unless_null}PG_GETARG_ARRAYTYPE_P($n);\n", value: "pgood.elements_in<$e>(cx_, a$n, a${n}_1, a${n}_2)?", null: "a$n == 0", fallible: true }
         let gives: Vec<str> = ["(uint64) ARR_DATA_PTR(v$n)", "ArrayGetNItems(ARR_NDIM(v$n), ARR_DIMS(v$n))", "array_contains_nulls(v$n)"]
         k.gives = if strict { move gives } else { ["v$n ? $g : 0" for g in gives] }
+    } else if o.form(t) is .Some(.Laid { layout }) {
+        // `_P` also gives a value with a short header an aligned place, which lists of numbers need.
+        k = Taken { sql: o.sql(t), abi: ["u64", "u64"], c: ["uint64", "uint64"], before: "\tstruct varlena *v$n = ${unless_null}PG_GETARG_VARLENA_P${if layout.aligned() { "" } else { "P" }}($n);\n", null: "a$n == 0", fallible: true }
+        k.value = "{ let r_ = pgood.laid(a$n, a${n}_1, ${layout.fixed}, ${layout.lists()})?; ${o.laid_value(t, layout)} }"
+        k.gives = if strict { ["(uint64) VARDATA_ANY(v$n)", "VARSIZE_ANY_EXHDR(v$n)"] } else { ["v$n ? (uint64) VARDATA_ANY(v$n) : 0", "v$n ? VARSIZE_ANY_EXHDR(v$n) : 0"] }
+    } else if o.in_pieces(t) is .Some((of, layout)) {
+        k = Taken { sql: o.sql(of), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: o.laid_pieces(of, layout, "a$n"), null: "a$n == 0", fallible: true }
+    } else if o.made.contains(t) {
+        return .None
     } else if o.form(t) is .Some(.Domain { base }) {
         k = o.taken(base, n, strict)?
         k.sql = o.sql(t)

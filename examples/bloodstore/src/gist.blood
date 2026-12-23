@@ -24,7 +24,7 @@ fn siglen(call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>) -> u64 needs { p
 pub fn bloodstore_gist_compress(cx: pgood.Context, call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>, e: std.ffi.MutPtr<pgsys.GISTENTRY>) -> std.ffi.MutPtr<pgsys.GISTENTRY> needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
     let old = e.read()
     if !old.leafkey { return e }
-    let key = cx.bytes(signature(pgood.packed_in<Store>(bits(cx, e)?)?, siglen(call)?))?.datum()
+    let key = cx.bytes(signature(Store.from_datum(cx, old.key)?, siglen(call)?))?.datum()
     cx.place(pgsys.GISTENTRY { key, leafkey: false, ..old })?
 }
 /// Whether there can be a map below that fits.

@@ -3,7 +3,8 @@
 namespace schema
 
 /// `services`: what the author's functions may need, besides those that `provided` adds.
-pub struct Glue { pub services: str, own: Owns, kinds: Vec<str> = [], pub typed: str = "", pub layers: Vec<str> = [], pub blood: str, pub c: str, pub tests: str, pub exports: Vec<str> }
+/// `added`: Blood for the author's own namespace. `datums`: more of it, for a package that may call Postgres itself.
+pub struct Glue { pub added: str = "", pub datums: str = "", pub services: str, own: Owns, kinds: Vec<str> = [], pub typed: str = "", pub layers: Vec<str> = [], pub blood: str, pub c: str, pub tests: str, pub exports: Vec<str> }
 pub struct Twice { pub name: str, pub first: str, pub second: str }
 /// What the layers of the author add for callbacks, as bindgen.implement writes it. `entries`: a function up to its body, what is
 /// provided around the body in this order, and the body.
@@ -42,6 +43,8 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
         match i.role { .Init | .Addresses => {}, .Callback | .LogHook => g.add_callback(i), .Function | .Test => g.add(i)?, .Trigger | .EventTrigger => g.add_trigger(i)? }
     }
     g.blood.push(g.own.functions())
+    g.added = g.own.endings()
+    g.datums = g.own.from_datums()
     for i in all { if i.note("type").is_some() { g.add_type(i) }; if i.note("aggregate") is .Some(n) { g.add_aggregate(i, n)? }; if i.note("series").is_some() { g.add_series(i)? } }
     g.add_kinds()
     if testing { g.add_testing() }
@@ -81,6 +84,14 @@ priv fn no_such(t: source.TypeText) -> source.Problem {
     let hint = instead(t.text)
     if hint.is_empty() && yours(t.text) { hint = ". Give it one with @pg.composite, @pg.enum or @pg.type" }
     source.Problem { span: t.span.clone(), code: "PG0201", why: "no SQL type stands for `${t.text}`$hint" }
+}
+/// The same for a parameter, whose type is `typ` in full.
+pub fn Owns.not_taken(o: Owns, typ: str, t: source.TypeText) -> source.Problem {
+    if inside(typ, "pgood.Stored<", ">") is .Some(of) { if o.form(of) is .Some(.Laid { .. }) {
+        return source.Problem { span: t.span.clone(), code: "PG0201", why: "`${of[(of.rfind(".") ?? 0) + 1..]}` cannot be read in pieces: the last of its texts and lists must be a `view str` or a `[u8]`" }
+    } }
+    let .Some(v) = o.viewed_as(typ) else { return no_such(t) }
+    source.Problem { span: t.span.clone(), code: "PG0201", why: "`${t.text}` is for what a function makes. Take a `$v`: it is read where Postgres has it, without a copy" }
 }
 /// Whether it looks like a type of the author.
 priv fn yours(t: str) -> bool { let name = t[(t.rfind(".") catch { _ => { return !t.is_empty() && t.byte(0) >= 'A' && t.byte(0) <= 'Z' && !t.contains("<") } }) + 1..t.len()]
@@ -142,7 +153,8 @@ pub fn Glue.passed(mut g: Glue, space: str, all: Vec<source.Param>, from: u64, s
             out.args.push("std.ffi.MutPtr.from_raw(f_)")
             continue
         }
-        let .Some(k) = g.own.taken(typ, n, strict) else { fail no_such(p.ty) }
+        let .Some(k) = g.own.taken(typ, n, strict) else {
+fail g.own.not_taken(typ, p.ty) }
         for w in 0..k.abi.len() { out.params.push("a$n${if w == 0 { "" } else { "_$w" }}: ${k.abi[w]}") }
         for c in k.c { out.types.push(c.clone()) }
         for c in k.gives { out.gives.push(c.clone()) }

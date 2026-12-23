@@ -1,0 +1,30 @@
+namespace wrong
+
+@pg.type pub struct Bare { pub a: i32 }
+@pg.type @derive(Copy) pub struct Owning { pub a: view str, pub b: str, pub c: Vec<i32>, pub d: Map<str, i32> }
+@pg.type(owned: Nobody) @derive(Copy) pub struct Alone { pub a: view str }
+@pg.type(owned: NewShort) @derive(Copy) pub struct Short { pub a: view str, pub n: i32, pub l: [i32], pub o: Option<view str> }
+pub struct NewShort { pub a: str, pub l: Vec<i64>, pub o: Option<str> }
+@pg.type(owned: NewWord) @derive(Copy) pub struct Word { pub a: view str }
+pub struct NewWord { pub a: str }
+impl pgood.Parse for NewWord { fn parse(text: str) -> NewWord fails { pgood.Error } { NewWord { a: text.clone() } } }
+impl pgood.Print for Word { fn print(x: Word) -> str { x.a.to_owned() } }
+@pg.fn pub fn keep(w: NewWord) -> i64 { w.a.len().to_i64() }
+@pg.fn pub fn piece(w: pgood.Stored<Short>) -> i64 { w.len().to_i64() }
+
+// check src/wrong.blood:3:10: `Bare` needs `@derive(Copy)`: it only looks at what Postgres has. `@derive(bind.Pack)` is for a type that has to be unpacked at every use [PG0105]
+// check src/wrong.blood:3:10: `Bare` only looks at what Postgres has. What makes one is a struct that owns the same fields, `str` for `view str` and `Vec<T>` for `[T]`: name it here, as in `@pg.type(owned: NewBare)`, and write `impl pgood.Parse for NewBare` [PG0105]
+// check src/wrong.blood:3:10: `Bare` needs `impl pgood.Print for Bare`: how it is written as text [PG0105]
+// check src/wrong.blood:4:24: `Owning` only looks at what Postgres has. What makes one is a struct that owns the same fields, `str` for `view str` and `Vec<T>` for `[T]`: name it here, as in `@pg.type(owned: NewOwning)`, and write `impl pgood.Parse for NewOwning` [PG0105]
+// check src/wrong.blood:4:24: `Owning` needs `impl pgood.Print for Owning`: how it is written as text [PG0105]
+// check src/wrong.blood:4:68: `str` cannot be read where Postgres has it: write `view str`. A type that has to be unpacked at every use needs `@derive(bind.Pack)` [PG0105]
+// check src/wrong.blood:4:80: `Vec<i32>` cannot be read where Postgres has it: write `[i32]`. A type that has to be unpacked at every use needs `@derive(bind.Pack)` [PG0105]
+// check src/wrong.blood:4:97: `Map<str, i32>` cannot be read where Postgres has it. A type that has to be unpacked at every use needs `@derive(bind.Pack)` [PG0105]
+// check src/wrong.blood:5:39: there is no struct `Nobody`: it owns the same fields as `Alone`, `str` for `view str` and `Vec<T>` for `[T]` [PG0105]
+// check src/wrong.blood:5:39: `Alone` needs `impl pgood.Print for Alone`: how it is written as text [PG0105]
+// check src/wrong.blood:6:41: `Short` needs `impl pgood.Parse for NewShort`: how it is made from text [PG0105]
+// check src/wrong.blood:6:41: `Short` needs `impl pgood.Print for Short`: how it is written as text [PG0105]
+// check src/wrong.blood:6:84: `NewShort` needs the same field, `pub n: i32` [PG0105]
+// check src/wrong.blood:6:96: `NewShort` needs the same field, `pub l: Vec<i32>` [PG0105]
+// check src/wrong.blood:12:23: `NewWord` is for what a function makes. Take a `Word`: it is read where Postgres has it, without a copy [PG0201]
+// check src/wrong.blood:13:24: `Short` cannot be read in pieces: the last of its texts and lists must be a `view str` or a `[u8]` [PG0201]

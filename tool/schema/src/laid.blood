@@ -1,0 +1,133 @@
+/// @pg.type on a struct of views: how its fields are stored one by one, and the Blood that makes such a struct from a stored
+/// value without a copy, and a stored value from the struct (03, section 9.2). The form itself is in runtime/pgood/laid.blood.
+namespace schema
+
+/// A field, or one of a struct inside the struct: `path` is `.head.count`. A number is `at` bytes after the first one, and has
+/// `size` bytes. A text or a list has `at` 0, and `size` for each element. `flag`: where the byte is that says whether an Option has a value.
+@derive(Eq, Show) pub struct Slot { pub path: str, pub typ: str, pub list: bool, pub size: u64, pub at: u64, pub flag: Option<u64> }
+/// `fixed`: how many bytes the numbers have. `owned`: the struct that holds the same fields in memory of its own, if there is one.
+@derive(Eq, Show) pub struct Layout { pub slots: Vec<Slot> = [], pub fixed: u64 = 0, pub owned: str = "" }
+fn Layout.lists(l: Layout) -> u64 { l.slots.filter({ s => s.list }).len() }
+/// Whether a list needs its place in memory at a multiple of its size.
+pub fn Layout.aligned(l: Layout) -> bool { l.slots.any { s => s.list && s.size > 1 } }
+pub fn Layout.align(l: Layout) -> str { if l.slots.any({ s => s.list && s.size > 4 }) { "double" } else { "int4" } }
+
+/// The size of what is stored as it is.
+priv fn number_size(t: str) -> Option<u64> {
+    match t { "std.Uuid" | "pgood.Interval" => .Some(16), "pgood.Time" | "pgood.Timestamp" | "pgood.TimestampTz" => .Some(8), "pgood.Date" => .Some(4), _ => if t.starts_with("[") { .None } else { .Some(plain_size(t)?.0) } }
+}
+pub fn Owns.layout(mut o: Owns, fields: Vec<Field>, owned: str) -> Layout {
+    let l = Layout { owned: owned.clone() }
+    o.lay(mut l, fields, "", [])
+    l
+}
+/// `within`: the structs around these fields.
+priv fn Owns.lay(mut o: Owns, mut l: Layout, fields: Vec<Field>, prefix: str, within: Vec<str>) {
+    for f in fields {
+        let path = "$prefix.${f.name}"
+        let given = inside(f.typ, "Option<", ">")
+        let t = given ?? f.typ
+        let flag: Option<u64> = .None
+        if given.is_some() { flag = .Some(l.fixed); l.fixed += 1 }
+        if number_size(t) is .Some(size) { l.slots.push(Slot { path, typ: t.clone(), list: false, size, at: l.fixed, flag }); l.fixed += size; continue }
+        if t == "view str" { l.slots.push(Slot { path, typ: t.clone(), list: true, size: 1, at: 0, flag }); continue }
+        if inside(t, "[", "]") is .Some(e) && number_size(e) is .Some(size) && e != "bool" { l.slots.push(Slot { path, typ: e.clone(), list: true, size, at: 0, flag }); continue }
+        if o.structs.lookup(t) is .Some(more) && given.is_none() && !within.contains(t) { let deeper = within.clone()
+            deeper.push(t.clone())
+            o.lay(mut l, more, path, deeper)
+            continue }
+        o.wrong(f.at, source.UNFIT, "`${f.typ}` cannot be read where Postgres has it${if t == "str" { ": write `view str`" } else if inside(t, "Vec<", ">") is .Some(e) { ": write `[$e]`" } else { "" }}. A type that has to be unpacked at every use needs `@derive(bind.Pack)`")
+    }
+}
+
+/// Blood that makes a `t` of `r_`, a pgood.Laid.
+pub fn Owns.laid_value(o: Owns, t: str, l: Layout) -> str { let at: u64 = 0
+    o.laid_struct(t, l, mut at, false) }
+/// `head`: the last field stays empty.
+priv fn Owns.laid_struct(o: Owns, t: str, l: Layout, mut at: u64, head: bool) -> str {
+    let out: Vec<str> = []
+    for f in o.structs.lookup(t) ?? [] {
+        if o.structs.contains(f.typ) { out.push("${f.name}: ${o.laid_struct(f.typ, l, mut at, head)}"); continue }
+        if at >= l.slots.len() { break }
+        let s = l.slots[at]
+        at += 1
+        let last = !(l.slots[at..].any { s => s.list })
+        let one = if head && last && s.list { if s.typ == "view str" { "\"\"" } else { "[]" } } else if s.typ == "view str" { "pgood.laid_text(cx_, mut r_, $last)?" } else if s.list { "pgood.laid_list<${s.typ}>(cx_, mut r_, $last)?" } else if s.typ == "bool" { "pgood.laid_number<u8>(r_, ${s.at}) != 0" } else { "pgood.laid_number<${s.typ}>(r_, ${s.at})" }
+        out.push("${f.name}: ${match s.flag { .Some(n) => "{ let v_ = $one; if pgood.laid_number<u8>(r_, $n) != 0 { .Some(v_) } else { .None } }", .None => one }}")
+    }
+    "$t { ${std.text.join(out, ", ")} }"
+}
+pub fn Owns.laid_word(o: Owns, t: str, l: Layout, w: str) -> str { "{ let r_ = pgood.laid_in($w, ${l.fixed}, ${l.lists()}, ${l.aligned()})?; ${o.laid_value(t, l)} }" }
+/// The type in `pgood.Stored<geo.Path>`, if it is one that can be read in pieces.
+pub fn Owns.in_pieces(o: Owns, t: str) -> Option<(str, Layout)> {
+    let of = inside(t, "pgood.Stored<", ">")?
+    match o.form(of)? { .Laid { layout } => if layout.ending().is_empty() { .None } else { .Some((of, layout)) }, _ => .None }
+}
+/// Whether the last field is a text or bytes that are always there: the trait that says so.
+priv fn Layout.ending(l: Layout) -> str {
+    let last = Slot { path: "", typ: "", list: false, size: 0, at: 0, flag: .None }
+    for s in l.slots { if s.list { last = s.clone() } }
+    if last.flag.is_some() { "" } else if last.typ == "view str" { "Text" } else if last.typ == "u8" { "Bytes" } else { "" }
+}
+/// Blood that makes a pgood.Stored of the datum `w`, which nobody has fetched.
+pub fn Owns.laid_pieces(o: Owns, t: str, l: Layout, w: str) -> str {
+    let sizes = std.text.join(["${s.size}u64" for s in l.slots.filter({ s => s.list })], ", ")
+    let at: u64 = 0
+    "{ let r_ = pgood.laid_start($w, ${l.fixed}, [$sizes], ${l.aligned()})?; let head_ = ${o.laid_struct(t, l, mut at, true)}; pgood.in_pieces<$t>(cx_, head_, $w, r_)? }"
+}
+/// Blood that stores `x`, which can be the struct of views or the one that owns its fields.
+pub fn laid_out(l: Layout, x: str) -> str {
+    let parts: Vec<str> = []
+    let puts = ""
+    for s in l.slots {
+        let t = if s.typ == "view str" { "u8" } else { s.typ.clone() }
+        let put = if s.list { "" } else if t == "bool" { "pgood.laid_put<u8>(d_, ${s.at}, if v_ { 1u8 } else { 0u8 }); " } else { "pgood.laid_put<$t>(d_, ${s.at}, v_); " }
+        if s.list { parts.push(if s.flag.is_some() { "match $x${s.path} { .Some(v_) => pgood.part<$t>(v_), .None => pgood.no_part<$t>() }" } else { "pgood.part<$t>($x${s.path})" }) }
+        if s.flag is .Some(n) { puts.push("if $x${s.path} is .Some(v_) { pgood.laid_put<u8>(d_, $n, 1u8); $put}; ") } else if !s.list { puts.push("{ let v_ = $x${s.path}; $put}; ") }
+    }
+    "{ let d_ = pgood.laid_out(${l.fixed}, [${std.text.join(parts, ", ")}])?; ${puts}d_ }"
+}
+/// Blood that compares `x_` and `y_` field by field, in the order in which they are written.
+pub fn laid_order(l: Layout) -> str {
+    let out = ""
+    for s in l.slots {
+        let how = if s.typ == "view str" { "pgood.compare_text" } else if s.list { "pgood.compare_lists<${s.typ}>" } else { "pgood.compare<${s.typ}>" }
+        let (x, y) = ("x_${s.path}", "y_${s.path}")
+        out.push(if s.flag.is_some() { "match ($x, $y) { (.Some(a_), .Some(b_)) => $how(a_, b_), (.None, .None) => 0, (.None, _) => 1, _ => -1 }" } else { "$how($x, $y)" })
+        out.push("; if c_ != 0 { return c_ }; c_ = ")
+    }
+    "let c_ = ${out}0; c_"
+}
+/// Blood for the bytes that stand for `x` in a hash, which are equal if `laid_order` says so. Intervals can be equal and differ in every part.
+pub fn laid_key(l: Layout) -> Option<str> {
+    let out = ""
+    for s in l.slots {
+        if s.typ == "pgood.Interval" { return .None }
+        let add = if s.typ == "f64" || s.typ == "f32" { "pgood.key_${s.typ}(mut k_, ${if s.list { "v_" } else { "[v_]" }})" } else if s.typ == "view str" { "pgood.key_part<u8>(mut k_, v_)" } else { "pgood.key_part<${s.typ}>(mut k_, ${if s.list { "v_" } else { "[v_]" }})" }
+        out.push(if s.flag.is_some() { "if x${s.path} is .Some(v_) { $add } else { k_.push(0) }; " } else { "{ let v_ = x${s.path}; $add }; " })
+    }
+    .Some("{ let k_: Vec<u8> = []; ${out}k_ }")
+}
+/// Whether two values are equal exactly if their bytes are. `-0.0` is equal to `0.0`.
+pub fn Layout.exact(l: Layout) -> bool { !(l.slots.any { s => s.typ == "f64" || s.typ == "f32" || s.typ == "pgood.Interval" }) }
+
+/// What the author's namespace gets: which types can be read in pieces.
+pub fn Owns.endings(o: Owns) -> str {
+    let out = ""
+    for (p, layout) in o.all_laid() { let e = layout.ending()
+        if !e.is_empty() { out.push("impl pgood.EndsIn$e for $p { fn ends_in_${std.text.lower(e)}() -> bool { true } }\n") } }
+    out
+}
+/// And `Store.from_datum(cx, d)`, for code that has a Datum in its hands, such as an index method.
+pub fn Owns.from_datums(o: Owns) -> str {
+    let out = ""
+    for (p, layout) in o.all_laid() { out.push("/// `d` must be a `$p`, and last as long as `cx`.\npub fn ${p[(p.rfind(".") ?? 0) + 1..]}.from_datum(cx_: pgood.Context, d: pgsys.Datum) -> $p from { cx_ } needs { pgsys.Raw } fails { pgood.Error } { ${o.laid_word(p, layout, "d.v")} }\n") }
+    out
+}
+priv fn Owns.all_laid(o: Owns) -> Vec<(str, Layout)> {
+    let paths: Vec<str> = [k.clone() for k in o.all.keys()]
+    paths.sort()
+    let out: Vec<(str, Layout)> = []
+    for p in paths { if o.form(p) is .Some(.Laid { layout }) { out.push((p.clone(), layout)) } }
+    out
+}

@@ -229,7 +229,7 @@ Two rules, each with a rejection program and a control that shows the weak form 
 
 ### 5.1 The four forms
 
-| Form on arrival | Test | `str`, `[u8]` | `[T]`, flat types |
+| Form on arrival | Test | `str`, `[u8]`, own types without `[T]` | `[T]`, own types with it |
 |---|---|---|---|
 | 4-byte header, inline | nothrow | 0 copies | 0 copies |
 | 1-byte header | nothrow | 0 copies; contents may be unaligned | 1 copy, at most 126 bytes, to align |
@@ -590,53 +590,71 @@ Expanded objects of an author's own belong to the next version.
 
 ### 9.1 Storage classes
 
-| Class | Declared as | SQL | In | Out | Use for |
-|---|---|---|---|---|---|
-| **fixed** | `@pg.type` on a `@repr(C)`, `Copy`, padding-free struct | `INTERNALLENGTH = n`, `plain` | 0 (`view P`) | 1 | points, ids, small records |
-| **flat** | `@pg.type(flat)` on a `@repr(C)` head with an element type | `variable`, `extended` | 0* | builder 0 | vectors, bitmaps, sketches |
-| **packed** | `@pg.type` on any struct with `@derive(bind.Pack)` | `variable`, `extended` | 1, plus the decoder's allocations | 2: pack, then copy | structs with strings, maps, options |
+| Class | Declared as | SQL | Copies when read | Use for |
+|---|---|---|---|---|
+| **of views** | `@pg.type(owned: NewX) @derive(Copy)` on a struct with numbers, `view str` and `[T]` | `variable`, `extended` | none | anything with text or lists |
+| **fixed** | `@pg.type @repr(C) @derive(Copy)` on a struct of numbers without padding | `INTERNALLENGTH = n`, `plain` | none | points, ids, small records |
+| **packed** | `@pg.type @derive(bind.Pack)` on any struct | `variable`, `extended` | all of it, at every use | maps, recursive types |
 
-`packed` corresponds to pgrx's default CBOR storage. It is convenient and costs work on every call; the documentation says to measure before choosing it. That `bind.Pack` writes the same bytes on every platform and Blood version is ASSUMED (TYPES-P10). Because the bytes are on disk, PGOOD writes one format byte before them and freezes the encoding with golden files. If Blood changes `Pack`, we vendor the old codec. Changing the struct after values are stored is the author's responsibility, as with any base type.
+A struct of views is the default, and what a mistake in one of the others points to. `packed` corresponds to pgrx's CBOR storage. The author has to name it, because it costs work on every call. That `bind.Pack` writes the same bytes on every platform and Blood version is ASSUMED (TYPES-P10).
 
-### 9.2 Flat types
+A byte before the fields says which form a value has. Changing the struct after values are stored is the author's responsibility, as with any base type.
 
-**Not built in this form.** `@pg.type(flat)` is gone. The decision since is that every value of variable length is read where Postgres has it, by default. A type of the author's is then a struct with fields that are views, and this section's format and measurements are the base for it. In work.
-
-A flat value is a head, an array of elements, and any bytes that follow.
+### 9.2 Types that are read in place
 
 ```blood
-/// How many elements follow the head. Pure.
-pub trait Flat<T> { fn items(h: Self) -> u64; }
-@derive(Copy) pub struct FlatRef<H, T> { pub head: view H, pub items: [T], pub rest: [u8] }
+@pg.type(owned: NewPath) @pg.ordered @pg.hashed
+@derive(Copy) pub struct Path { pub closed: bool, pub xs: [f64], pub name: view str }
+pub struct NewPath { pub closed: bool, pub xs: Vec<f64>, pub name: str }
+impl pgood.Parse for NewPath { fn parse(text: str) -> NewPath fails { pgood.Error } { .. } }
+impl pgood.Print for Path { fn print(p: Path) -> str { .. } }
 
-@pg.type(name: "vec", flat)
-@repr(C, nopad) @derive(Copy)
-pub struct VecHead { pub dim: i32, pub flags: i32 }
-impl pgood.Flat<f32> for VecHead { fn items(h: VecHead) -> u64 { h.dim.to_u32().to_u64() } }
-
-@pg.fn(name: "vec_dot", immutable, parallel_safe)
-@pg.operator(name: "<*>", commutator: "<*>")
-pub fn dot(a: pgood.FlatRef<VecHead, f32>, b: pgood.FlatRef<VecHead, f32>) -> f64 { ... a.items[i] ... }
+@pg.fn(immutable, parallel_safe)
+pub fn longest(p: Path) -> f64 { .. p.xs[i] .. }
+@pg.fn(immutable, parallel_safe)
+pub fn doubled(p: Path) -> NewPath { NewPath { xs: [x * 2.0 for x in p.xs], name: p.name.to_owned(), closed: p.closed } }
 ```
 
-`FlatRef` is minted by glue as a parameter. Without the annotations, this RAN (TYPES-P5). The element type is the trait's parameter, because a Blood trait cannot have an associated type.
+- **Two structs, one type in SQL.** Blood has no type that is either a view or owned, so the two are named apart. A function takes a `Path`, which costs nothing. It returns a `Path` or a `NewPath`. A `NewPath` as a parameter is a mistake that says to take a `Path`.
+- **Fields** are numbers, `bool`, dates and times, `Uuid`, `view str`, `[T]` of these except `bool`, an `Option` of any of them, and structs of such fields. Anything else is a mistake at the field that says what to write.
+- **Order, equality and hash** are of the fields, in their order. pgood writes them. `impl std.Ord for Path` replaces the order; `@pg.hashed` then needs a `pgood.HashKey`.
+- **`Path.from_datum(cx, d)`** is there for code that holds a `pgsys.Datum`, such as an index method. It is made for packages with `ffi: Ffi {}`.
 
-**Two arrays (STORE-P1, RAN).** The format of [08](08-bloodstore.md), a head, two `u32` arrays, then keys and values, is read in place by author code with no `pgsys.Raw`, no `std.Unsafe` and no effects at all. Arrays of one element type are one array that the author splits, and `rest` holds the bytes:
+**The stored form.** After Postgres's header:
+
+| | |
+|---|---|
+| 1 byte | which form it is: 2 |
+| the numbers | one after another, without gaps. An `Option` has a byte before it |
+| 4 bytes for each text or list but the last | how many bytes it has |
+| the texts and lists | one after another, each list at a multiple of the size of its numbers |
+
+So every field is found without reading another. Numbers are read from any address. Lists are lent as they lie, so they must be aligned. The type has the alignment `int4`, or `double` if a list has numbers of 8 bytes.
+
+**A short header** (one byte) puts a value at an odd address. A type without lists of larger numbers does not care, and is read where it lies. For one with such lists, the glue uses `PG_GETARG_VARLENA_P`, which copies a value with a short header to an aligned place: at most 126 bytes, and what most functions in C do with every argument. An author who wants to avoid it stores small numbers in a `[u8]`, as `bloodstore` does with its lengths.
+
+**Damaged values.** The form, and the place and length of every text and list, are compared with the size of the value when it is opened: two comparisons for each field, whatever its size. What does not fit is `XX001`. RAN: a value with single bytes changed, and one cut short at every length. They cost about 8 ns for a `bloodstore`, which has two such fields: a million `->` took 178 ms with them and 170 without, on Debian x86-64 with Postgres 18. What an author stores inside a list, such as offsets into a text, is the author's to check; a bad one traps in a slice, which is an ERROR.
+
+**Large values.** A field can only be a view of something that is in memory, so a parameter `p: Path` fetches a value that Postgres keeps outside its row, all of it, once. `p: pgood.Stored<Path>` does not:
 
 ```blood
-impl pgood.Flat<u32> for StoreHead { fn items(h: StoreHead) -> u64 { h.pairs() * 2 } }
-Store { key_ends: m.items[..n], value_ends: m.items[n..], keys: m.rest[..k], values: m.rest[k..] }
+@pg.fn(immutable, parallel_safe)
+pub fn name_starts(cx: pgood.Context, p: pgood.Stored<Path>) -> Option<view str> from { cx, p } needs { pgood.Mem } fails { pgood.Error } {
+    if p.head.closed { .None } else { .Some(p.text(cx, 0, 8)?) }
+}
 ```
 
-- A lookup copied only the value it returned. A value with a 1-byte header is first copied, at most 126 bytes, to align it.
-- **Arrays of different element types are not covered.** Such a type reads the second one from `rest` as bytes.
-- The same lookup over a plain `[u8]` parameter, decoding each number with `std.bytes.load_u32_le`, ran at the same speed and needs no alignment copy. It is the way to read a slice of a toasted value, whose arrays may be cut short.
+- `p.head` is a `Path` whose last text or bytes are empty. All fields before that are read, and so fetched.
+- `p.len()` is the length of the last field, and `p.text(cx, from, len)` or `p.bytes(..)` a piece of it. Only a type that ends in a `view str` has `text`, and only one that ends in a `[u8]` has `bytes`. One that ends in anything else cannot be a `Stored`, and pgood says so.
+- A value that is in the row is read there: nothing is fetched or copied.
+- 2,000 bytes are fetched at first, which is what Postgres keeps in one piece. If the fields before the last need more, that much is fetched.
+- With `lz4`, Postgres decompresses the whole value for any piece of it, so it is done once and kept.
 
-**What glue checks before the author's code runs.** The value is long enough for the head. The count from `items` fits in what is left, by division, so it cannot overflow. The elements are aligned. Anything else is `XX001` (RAN). Offsets stored inside the elements are the author's to check. A bad one traps in a slice and becomes an ERROR: 20,000 random single-byte changes each gave an answer or an error, and no crash (RAN).
-
-The head must begin at an offset that suits its own alignment: with `align: "double"` the generator inserts 4 bytes after the length word. That case has not been run.
+So the order of fields matters for a type that is searched: what the search needs first, the bulk last.
 
 ### 9.3 Text and binary I/O
+
+A struct of views has these four, each with one function, because what makes a value is another struct: `pgood.Parse` and `pgood.Recv` for the one that owns its fields, `pgood.Print` and `pgood.Send` for the one of views. Types of the other classes have both directions in one trait:
 
 ```blood
 pub trait InOut {
@@ -662,6 +680,7 @@ All comparison functions come from one, `pgood.compare` over the author's `std.O
 
 **What is hashed** must never change, because hash indexes and partitions keep it. `std.Hash` promises nothing of that kind. So the glue hashes bytes with Postgres's own `hash_bytes` and `hash_bytes_extended`:
 
+- A struct of views hashes the stored bytes, or if it has fractions, its fields as in the next point.
 - For a type with a derived `Ord` over plain fields, `pgood` writes which bytes: all fields in their order, `-0.0` as `0.0`, and every NaN as one.
 - For another type the author says it: `impl pgood.HashKey for Label { fn key(l: Label) -> Vec<u8> { .. } }`. Values that are equal in SQL must have equal keys. Without it, `@pg.hashed` is a mistake at its line.
 
@@ -962,7 +981,7 @@ Open:
 | TYPES-W10 | `Json`, `Jsonb` reader and writer | TYPES-W4 | the reader **done**, in place (7.5): equal to what Postgres prints for documents of 1 to 400 keys. Writing goes through text |
 | TYPES-W11 | Ranges, multiranges, network, geometric, bit types | TYPES-W3, TYPES-W4 | round trips |
 | TYPES-W12 | Enums, domains, `Any` | TYPES-W3 | enums and domains **done** (7.8). `anyelement` is a `pgsys.Datum`; a typed `Any` is open |
-| TYPES-W13 | Custom types: fixed, laid out, packed, I/O, hashing | TYPES-W5, CODEGEN-W5 | fixed, packed, text and binary I/O, `HashKey`, subscripts and statistics **done** (9). Types that are read in place are in work; typmod is open |
+| TYPES-W13 | Custom types: fixed, laid out, packed, I/O, hashing | TYPES-W5, CODEGEN-W5 | fixed, packed and read in place, text and binary I/O, `HashKey`, subscripts and statistics **done** (9). Results are still copied once; typmod is open |
 | TYPES-W14 | Rows, `@pg.series` | TYPES-W4, RUNTIME-W7, CODEGEN-W5 | **done** (10.3, 10.4) |
 | TYPES-W15 | Aggregates: flat and held state, combine, moving, ordered-set | TYPES-W3, RUNTIME-W7, RUNTIME-W9, CODEGEN-W5 | **done** (11.3): parallel and moving results equal those of a plain query |
 | TYPES-W16 | `site.function` | TYPES-W3 | NULL and strictness match the executor |

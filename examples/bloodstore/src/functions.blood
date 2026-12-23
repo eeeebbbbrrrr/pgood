@@ -5,11 +5,11 @@ namespace bloodstore
 
 /// One pair.
 @pg.fn(name: "bloodstore", immutable, parallel_safe)
-pub fn of_pair(key: Option<str>, value: Option<str>) -> Option<Store> { if key is .Some(k) { .Some(Store.of([(k.clone(), value.clone())])) } else { .None } }
+pub fn of_pair(key: Option<str>, value: Option<str>) -> Option<NewStore> { if key is .Some(k) { .Some(Store.of([(k.clone(), value.clone())])) } else { .None } }
 
 /// Pairs from a list of keys and a list of their values. Without the second, all values are NULL.
 @pg.fn(name: "bloodstore", immutable, parallel_safe)
-pub fn of_lists(keys: Option<pgood.Array<pgood.Text>>, values: Option<pgood.Array<pgood.Text>>) -> Option<Store> needs { pgood.Mem } fails { pgood.Error } {
+pub fn of_lists(keys: Option<pgood.Array<pgood.Text>>, values: Option<pgood.Array<pgood.Text>>) -> Option<NewStore> needs { pgood.Mem } fails { pgood.Error } {
     let .Some(keys) = keys else { return .None }
     let names = listed(keys)?
     let given: Vec<Option<str>> = []
@@ -24,7 +24,7 @@ pub fn of_lists(keys: Option<pgood.Array<pgood.Text>>, values: Option<pgood.Arra
 
 /// Pairs from a list with keys and values in turn, or from an array of two columns.
 @pg.fn(name: "bloodstore", immutable, parallel_safe) @pg.cast
-pub fn of_array(items: pgood.Array<pgood.Text>) -> Store needs { pgood.Mem } fails { pgood.Error } {
+pub fn of_array(items: pgood.Array<pgood.Text>) -> NewStore needs { pgood.Mem } fails { pgood.Error } {
     let dims = items.dims()?
     if dims.len() > 2 { fail wrong_array("wrong number of array subscripts") }
     if dims.len() == 2 && dims[1] != 2 { fail wrong_array("array must have two columns") }
@@ -49,7 +49,7 @@ fn key_of(key: Option<str>) -> str fails { pgood.Error } {
 fn wrong_array(message: str) -> pgood.Error { pgood.Error.new(pgsys.ERRCODE_ARRAY_SUBSCRIPT_ERROR, message.clone()) }
 
 /// The keys that are not NULL, as a map.
-fn key_set(keys: [Option<str>]) -> Store {
+fn key_set(keys: [Option<str>]) -> NewStore {
     let pairs: Vec<(str, Option<str>)> = []
     for k in keys { if k is .Some(k) { pairs.push((k.clone(), .None)) } }
     Store.of(move pairs)
@@ -65,7 +65,7 @@ pub fn slice_array(m: Store, keys: [Option<str>]) -> Vec<Option<str>> {
 
 /// The pairs of some keys.
 @pg.fn(name: "slice", immutable, parallel_safe)
-pub fn slice_of(m: Store, keys: [Option<str>]) -> Store { m.slice(key_set(keys)) }
+pub fn slice_of(m: Store, keys: [Option<str>]) -> NewStore { m.slice(key_set(keys).view()) }
 
 /// Whether it has one of the keys.
 @pg.fn(immutable, parallel_safe) @pg.operator(name: "?|", restrict: "contsel", join: "contjoinsel")
@@ -99,15 +99,15 @@ pub fn each(m: Store, row: (view str, Option<view str>) -> () fails E) fails { E
 
 /// The pairs of both. If both have a key, the right one has the value.
 @pg.fn(name: "hs_concat", immutable, parallel_safe) @pg.operator(name: "||")
-pub fn concat(a: Store, b: Store) -> Store { a.with(b) }
+pub fn concat(a: Store, b: Store) -> NewStore { a.with(b) }
 
 @pg.fn(name: "delete", immutable, parallel_safe) @pg.operator(name: "-")
-pub fn delete_key(m: Store, key: view str) -> Store { m.without(Store.of([(key.to_owned(), .None)])) }
+pub fn delete_key(m: Store, key: view str) -> NewStore { m.without(Store.of([(key.to_owned(), .None)]).view()) }
 @pg.fn(name: "delete", immutable, parallel_safe) @pg.operator(name: "-")
-pub fn delete_keys(m: Store, keys: [Option<str>]) -> Store { m.without(key_set(keys)) }
+pub fn delete_keys(m: Store, keys: [Option<str>]) -> NewStore { m.without(key_set(keys).view()) }
 /// The pairs that the other does not have, or not with this value.
 @pg.fn(name: "delete", immutable, parallel_safe) @pg.operator(name: "-")
-pub fn delete_pairs(m: Store, pairs: Store) -> Store { m.minus(pairs) }
+pub fn delete_pairs(m: Store, pairs: Store) -> NewStore { m.minus(pairs) }
 
 // ---- compare it
 

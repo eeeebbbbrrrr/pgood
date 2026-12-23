@@ -10,7 +10,7 @@ fn declared(call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>) -> pgsys.Oid n
 
 /// The columns of a row and what is in them.
 @pg.fn(name: "bloodstore", stable, parallel_safe)
-pub fn of_record(cx: pgood.Context, call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>, @pg.arg(type: "record") row: Option<pgsys.Datum>) -> Store needs { pgsys.Raw } fails { pgood.Error } {
+pub fn of_record(cx: pgood.Context, call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>, @pg.arg(type: "record") row: Option<pgsys.Datum>) -> NewStore needs { pgsys.Raw } fails { pgood.Error } {
     let t = opened(cx, call, row)?
     let pairs: Vec<(str, Option<str>)> = []
     for c in t.columns()? { pairs.push((c.name.to_owned(), match t.text(c)? { .Some(s) => .Some(s.to_owned()), .None => .None })) }

@@ -38,9 +38,9 @@ pub fn bloodstore_wanted(cx: pgood.Context, @pg.arg(type: "bloodstore") right: p
 }
 fn wanted(cx: pgood.Context, right: pgsys.Datum, operator: i16) -> Vec<Vec<u8>> needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
     match operator {
-        CONTAINS => pair_entries(pgood.packed_in<Store>(pgood.Bytea.from_datum(cx, right).as_bytes()?)?)
+        CONTAINS => pair_entries(Store.from_datum(cx, right)?)
         HAS_KEY => [key_entry(pgood.Text.from_datum(cx, right).as_str()?)]
-        _ => key_entries(key_set(owned(pgood.array_in<pgood.Text>(cx, right.v))?))
+        _ => key_entries(key_set(owned(pgood.array_in<pgood.Text>(cx, right.v))?).view())
     }
 }
 /// Whether a map fits, going by what GIN knows of its entries. GIN needs no other function for this, and reads the map only

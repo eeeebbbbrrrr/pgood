@@ -1,8 +1,8 @@
 /// A map as text in the syntax of hstore, as JSON, and in the binary protocol.
 namespace bloodstore
 
-impl pgood.InOut for Store {
-    fn parse(text: str) -> Store fails { pgood.Error } { parsed(text)? }
+impl pgood.Parse for NewStore { fn parse(text: str) -> NewStore fails { pgood.Error } { parsed(text)? } }
+impl pgood.Print for Store {
     fn print(s: Store) -> str {
         let out = ""
         for i in 0..s.len() {
@@ -26,7 +26,7 @@ fn push_quoted(mut out: str, word: str) {
 
 /// `a=>1, "b c"=>"say \"x\"", d=>NULL`. A word needs quotes for spaces, commas and `=`, for no characters at all, and for the
 /// text "null". `\` takes the next character as it is.
-fn parsed(text: str) -> Store fails { pgood.Error } {
+fn parsed(text: str) -> NewStore fails { pgood.Error } {
     let p = Parser { text }
     let pairs: Vec<(str, Option<str>)> = []
     while p.word('=')? is .Some(key) {
@@ -79,7 +79,7 @@ fn Parser.word(mut p: Parser, stop: u8) -> Option<Word> fails { pgood.Error } {
 
 /// The binary form of hstore, so what reads one reads the other: how many pairs, then for each the length and the bytes of its
 /// key and of its value, with -1 for NULL. Numbers are i32, big-endian.
-impl pgood.Binary for Store {
+impl pgood.Send for Store {
     fn send(s: Store) -> Vec<u8> {
         let out: Vec<u8> = []
         out.push_u32_be(s.len().to_u32())
@@ -93,7 +93,9 @@ impl pgood.Binary for Store {
         }
         out
     }
-    fn recv(bytes: [u8]) -> Store fails { pgood.Error } {
+}
+impl pgood.Recv for NewStore {
+    fn recv(bytes: [u8]) -> NewStore fails { pgood.Error } {
         let r = std.bytes.Reader.new(bytes)
         let pairs: Vec<(str, Option<str>)> = []
         for _ in 0..number(mut r)?.to_u32() {

@@ -40,7 +40,7 @@ fn divided(all: Vec<Vec<u8>>) -> Vec<bool> {
 }
 
 test "a signature has the bits of what is in it" {
-    let (a, b) = (signature(Store.of([("a", .Some("1")), ("b", .None)]), 16), signature(Store.of([("c", .Some("2"))]), 16))
+    let (a, b) = (signature(Store.of([("a", .Some("1")), ("b", .None)]).view(), 16), signature(Store.of([("c", .Some("2"))]).view(), 16))
     for e in [key_entry("a"), key_entry("b"), entry('p', "a", "1"), entry('n', "b", "")] { assert has_bit(a, e) }
     assert !has_bit(a, entry('p', "a", "2")) && !has_bit(b, key_entry("a"))
     assert new_bits(a, b) + new_bits(b, a) == distance(a, b) && distance(a, a) == 0

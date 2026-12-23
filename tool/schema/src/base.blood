@@ -11,14 +11,26 @@ priv fn plain_size(t: str) -> Option<(u64, u64)> {
     }
     match t { "i8" | "u8" | "bool" => .Some((1, 1)), "i16" | "u16" => .Some((2, 2)), "i32" | "u32" | "f32" | "pgsys.Oid" => .Some((4, 4)), "i64" | "u64" | "f64" => .Some((8, 8)), _ => .None }
 }
+/// The type that owns what `t` is a view of.
+priv fn owning(t: str) -> str {
+    if inside(t, "Option<", ">") is .Some(x) { return "Option<${owning(x)}>" }
+    if t == "view str" { return "str" }
+    if t.contains(";") { t.clone() } else if inside(t, "[", "]") is .Some(e) { "Vec<$e>" } else { t.clone() }
+}
 /// Blood lays out a `@repr(C)` struct as C does, so its size is known here.
-pub fn Owns.base_form(mut o: Owns, i: source.Item, members: Vec<source.Member>) -> Form {
-    let fields = [Field { name: f.name.clone(), typ: o.full(i.namespace_, field_type(f)), at: field_span(f) } for f in members]
+pub fn Owns.base_form(mut o: Owns, i: source.Item, n: source.Note, members: Vec<source.Member>) -> Form {
+    let fields = o.members(i, members)
+    let owned = match n.get("owned") { .Some(.Name(w)) => o.full(i.namespace_, w), _ => "" }
     if i.derives("Pack") { return .Packed { fields } }
-    if !(i.attributes.any { a => a == "repr(C)" || a.starts_with("repr(C,") }) || !i.derives("Copy") {
-        o.wrong(i.span, source.UNFIT, "`${i.name()}` needs `@repr(C) @derive(Copy)` to be stored as it is in memory, or `@derive(bind.Pack)` to be packed into bytes")
-        return .Packed { fields }
+    if !(i.attributes.any { a => a == "repr(C)" || a.starts_with("repr(C,") }) {
+        if !i.derives("Copy") { o.wrong(i.span, source.UNFIT, "`${i.name()}` needs `@derive(Copy)`: it only looks at what Postgres has. `@derive(bind.Pack)` is for a type that has to be unpacked at every use") }
+        if o.structs.lookup(owned) is .Some(same) { for f in fields { if !o.structs.contains(f.typ) {
+            let want = owning(f.typ)
+            if !(same.any { x => x.name == f.name && x.typ == want }) { o.wrong(f.at, source.UNFIT, "`${owned[(owned.rfind(".") ?? 0) + 1..]}` needs the same field, `pub ${f.name}: $want`") }
+        } } }
+        return .Laid { layout: o.layout(fields, owned) }
     }
+    if !i.derives("Copy") { o.wrong(i.span, source.UNFIT, "`${i.name()}` needs `@derive(Copy)` to be stored as it is in memory") }
     let (at, most): (u64, u64) = (0, 1)
     for f in fields {
         let .Some((size, align)) = plain_size(f.typ) else { o.wrong(f.at, source.UNFIT, "a `@repr(C)` type of SQL holds numbers, `bool` and arrays of these: `${f.typ}` needs `@derive(bind.Pack)` in place of `@repr(C)`"); continue }
@@ -35,11 +47,23 @@ priv fn type_symbol(path: str) -> str { "pgood_type_${joined_name(path)}" }
 
 /// The entity of @pg.type.
 pub fn Reader.base_type(mut r: Reader, i: source.Item, n: source.Note, own: Own) -> What {
-    if !own.does.contains("InOut") { r.wrong(i, "`${i.name()}` needs `impl pgood.InOut for ${i.name()}`: how it is read from text, and written") }
-    let b = BaseType { symbol: "entry_${type_symbol(i.path)}", binary: own.does.contains("Binary"), category: some(n.text("category")), preferred: n.has("preferred"), delimiter: some(n.text("delimiter")), analyze: r.called(i, n, "analyze"), subscript: r.called(i, n, "subscript") }
+    let laid = own.form is .Laid { .. }
+    if !laid && !own.does.contains("InOut") { r.wrong(i, "`${i.name()}` needs `impl pgood.InOut for ${i.name()}`: how it is read from text, and written") }
+    if own.form is .Laid { layout } {
+        let of = layout.owned
+        if of.is_empty() { r.wrong(i, "`${i.name()}` only looks at what Postgres has. What makes one is a struct that owns the same fields, `str` for `view str` and `Vec<T>` for `[T]`: name it here, as in `@pg.type(owned: New${i.name()})`, and write `impl pgood.Parse for New${i.name()}`") }
+        else if !r.own.structs.contains(of) { r.wrong(i, "there is no struct `$of`: it owns the same fields as `${i.name()}`, `str` for `view str` and `Vec<T>` for `[T]`") }
+        else if !own.does.contains("Parse") { r.wrong(i, "`${i.name()}` needs `impl pgood.Parse for ${of[(of.rfind(".") ?? 0) + 1..]}`: how it is made from text") }
+        if !own.does.contains("Print") { r.wrong(i, "`${i.name()}` needs `impl pgood.Print for ${i.name()}`: how it is written as text") }
+        if own.does.contains("Recv") != own.does.contains("Send") { r.wrong(i, "`pgood.Recv` and `pgood.Send` go together") }
+    }
+    let b = BaseType { symbol: "entry_${type_symbol(i.path)}", binary: own.does.contains("Binary") || own.does.contains("Send"), category: some(n.text("category")), preferred: n.has("preferred"), delimiter: some(n.text("delimiter")), analyze: r.called(i, n, "analyze"), subscript: r.called(i, n, "subscript") }
     if own.form is .Fixed { size, align, .. } {
         b.length = .Some(size); b.align = align.clone(); b.storage = "plain"
         if !n.text("align").is_empty() && n.text("align") != align { r.wrong(i, "`${i.name()}` has the alignment \"$align\" in memory") }
+    } else if own.form is .Laid { layout } {
+        b.align = layout.align()
+        if !n.text("align").is_empty() && n.text("align") != b.align { r.wrong(i, "the lists of `${i.name()}` need the alignment \"${b.align}\"") }
     } else if !n.text("align").is_empty() { b.align = n.text("align") }
     if !n.text("storage").is_empty() { b.storage = n.text("storage") }
     .Base(b)
@@ -50,10 +74,10 @@ pub fn Reader.wrong(mut r: Reader, i: source.Item, why: str) { r.problems.push(P
 /// @pg.ordered and @pg.hashed.
 pub fn Reader.class(mut r: Reader, i: source.Item, n: source.Note) {
     let .Some(own) = r.own.all.lookup(i.path) else { r.wrong(i, "@pg.${n.name} needs @pg.type on the same struct"); return }
-    if !(own.form is .Fixed { .. } | .Packed { .. }) { r.wrong(i, "Postgres orders and hashes this type by itself: @pg.${n.name} is for @pg.type"); return }
+    if !(own.form is .Fixed { .. } | .Packed { .. } | .Laid { .. }) { r.wrong(i, "Postgres orders and hashes this type by itself: @pg.${n.name} is for @pg.type"); return }
     let symbol = "entry_${type_symbol(i.path)}"
     if n.name == "ordered" {
-        if !own.does.contains("Ord") { r.wrong(i, "@pg.ordered needs an order: add `Ord` and `Eq` to `@derive`, or write `impl std.Ord for ${i.name()}`") }
+        if !own.does.contains("Ord") && !(own.form is .Laid { .. }) { r.wrong(i, "@pg.ordered needs an order: add `Ord` and `Eq` to `@derive`, or write `impl std.Ord for ${i.name()}`") }
     } else if !own.does.contains("HashKey") && r.own.key(own) is .None {
         r.wrong(i, "@pg.hashed cannot tell which bytes of `${i.name()}` count: write `impl pgood.HashKey for ${i.name()}`")
     }
@@ -88,6 +112,7 @@ pub fn Reader.side(mut r: Reader, i: source.Item, n: source.Note, key: str) -> T
 /// The bytes that stand for `x` in a hash, in Blood, if its order is derived and all that it holds is plain: `(true, ..)` if
 /// they come from the value, `(false, _)` if the stored bytes serve.
 pub fn Owns.key(o: Owns, own: Own) -> Option<(bool, str)> {
+    if own.form is .Laid { layout } { return if own.does.contains("Ord") { .None } else if layout.exact() { .Some((false, "")) } else { .Some((true, laid_key(layout)?)) } }
     if !own.does.contains("derived") { return .None }
     match own.form {
         .Fixed { fields, .. } => {
@@ -112,30 +137,42 @@ pub fn Owns.key(o: Owns, own: Own) -> Option<(bool, str)> {
 /// The functions that Postgres calls for a type.
 pub fn Glue.add_type(mut g: Glue, i: source.Item) {
     let .Some(own) = g.own.all.lookup(i.path) else { return }
-    if !(own.form is .Fixed { .. } | .Packed { .. }) { return }
+    if !(own.form is .Fixed { .. } | .Packed { .. } | .Laid { .. }) { return }
     let (t, s) = (i.path.clone(), type_symbol(i.path))
-    let read = match g.own.taken(t, 0, true) { .Some(k) => k.value, .None => return }
+    let laid = if own.form is .Laid { layout } { Option.Some(layout.clone()) } else { Option<Layout>.None }
+    let read = if laid.is_some() { g.own.reads(t, "a0") } else { match g.own.taken(t, 0, true) { .Some(k) => k.value, .None => return } }
+    // What makes one gives it in memory of its own.
+    let made = match laid { .Some(l) => l.owned.clone(), .None => t.clone() }
+    let (parse, print, recv, send) = if laid.is_some() { ("Parse.parse", "Print.print", "Recv.recv", "Send.send") } else { ("InOut.parse", "InOut.print", "Binary.recv", "Binary.send") }
     let word: Vec<str> = ["uint64"]
     let first: Vec<str> = ["(uint64) PG_GETARG_DATUM(0)"]
     // `parse` gets text of its own: Blood does not let a function split text that it was lent.
-    g.body("${s}_in", "a0: u64, a0_1: u64, soft_: u64", "u64", "let t_ = pgood.text_in(cx_, a0, a0_1)?.to_owned(); let x: $t = pgood.InOut.parse(t_)?; ${g.own.writes(t, "x", "")}", "pgood.hand_over_softly(e, soft_); 0u64")
+    g.body("${s}_in", "a0: u64, a0_1: u64, soft_: u64", "u64", "let t_ = pgood.text_in(cx_, a0, a0_1)?.to_owned(); let x: $made = pgood.$parse(t_)?; ${g.own.writes(t, "x", "")}", "pgood.hand_over_softly(e, soft_); 0u64")
     g.entry("${s}_in", "uint64", ["uint64", "uint64", "uint64"], ["(uint64) s0", "strlen(s0)", "PGOOD_SOFT()"], "(Datum) ", "\tchar\t   *s0 = PG_GETARG_CSTRING(0);\n", "", "; fcinfo->isnull = c_.isnull")
-    g.body("${s}_out", "a0: u64", "u64", "pgood.cstring_out(pgood.InOut.print($read))?", "")
+    g.body("${s}_out", "a0: u64", "u64", "pgood.cstring_out(pgood.$print($read))?", "")
     g.entry("${s}_out", "uint64", word, first, "(Datum) ", "", "", "")
-    if own.does.contains("Binary") {
-        g.body("${s}_recv", "a0: u64, a0_1: u64", "u64", "let x: $t = pgood.Binary.recv(pgood.bytes_in(cx_, a0, a0_1))?; ${g.own.writes(t, "x", "")}", "")
+    if own.does.contains("Binary") || own.does.contains("Send") {
+        g.body("${s}_recv", "a0: u64, a0_1: u64", "u64", "let x: $made = pgood.$recv(pgood.bytes_in(cx_, a0, a0_1))?; ${g.own.writes(t, "x", "")}", "")
         g.entry("${s}_recv", "uint64", ["uint64", "uint64"], ["(uint64) (b0->data + b0->cursor)", "b0->len - b0->cursor"], "(Datum) ", "\tStringInfo\tb0 = (StringInfo) PG_GETARG_POINTER(0);\n", "", "; b0->cursor = b0->len")
-        g.body("${s}_send", "a0: u64", "u64", "pgood.bytes_out(pgood.Binary.send($read))?", "")
+        g.body("${s}_send", "a0: u64", "u64", "pgood.bytes_out(pgood.$send($read))?", "")
         g.entry("${s}_send", "uint64", word, first, "(Datum) ", "", "", "")
     }
     if i.note("ordered").is_some() {
         let second = read.replace("a0", "a1")
         let two: Vec<str> = ["uint64", "uint64"]
-        let both: Vec<str> = ["(uint64) PG_GETARG_DATUM(0)", "(uint64) PG_GETARG_DATUM(1)"]
+        let both_words: Vec<str> = ["(uint64) PG_GETARG_DATUM(0)", "(uint64) PG_GETARG_DATUM(1)"]
         for (name, is) in [("cmp", ""), ("lt", " < 0"), ("le", " <= 0"), ("eq", " == 0"), ("ne", " != 0"), ("ge", " >= 0"), ("gt", " > 0")] {
-            let (abi, c, made) = if name == "cmp" { ("i32", "int32", "Int32GetDatum") } else { ("bool", "bool", "BoolGetDatum") }
-            g.body("${s}_$name", "a0: u64, a1: u64", abi, "pgood.compare<$t>($read, $second)$is", "")
-            g.entry("${s}_$name", c, two, both, made, "", "", "")
+            let (abi, c, made_) = if name == "cmp" { ("i32", "int32", "Int32GetDatum") } else { ("bool", "bool", "BoolGetDatum") }
+            let both = "pgood.compare<$t>($read, $second)"
+            if laid is .Some(l) && !own.does.contains("Ord") {
+                if name == "cmp" { g.blood.push("fn ${s}_order(x_: $t, y_: $t) -> i32 { ${laid_order(l)} }\n") }
+                both = "${s}_order($read, $second)"
+                if l.exact() && (name == "eq" || name == "ne") { g.body("${s}_$name", "a0: u64, a1: u64", abi, "${if name == "ne" { "!" } else { "" }}pgood.laid_same(cx_, a0, a1)?", "")
+                    g.entry("${s}_$name", c, two, both_words, made_, "", "", "")
+                    continue }
+            }
+            g.body("${s}_$name", "a0: u64, a1: u64", abi, "$both$is", "")
+            g.entry("${s}_$name", c, two, both_words, made_, "", "", "")
         }
     }
     if i.note("hashed").is_some() {

@@ -51,9 +51,14 @@ pub fn Bytea.datum(b: Bytea) -> pgsys.Datum { pgsys.Datum { v: b.v.d } }
 pub fn Name.datum(n: Name) -> pgsys.Datum { pgsys.Datum { v: n.d } }
 
 priv fn varlena(d: u64) -> std.ffi.MutPtr<pgsys.varlena> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(d) }
-/// Where the contents are, and how long they are. A copy is made only of what is compressed or stored elsewhere, in the
+@inline priv fn low_byte(d: u64) -> u8 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u8>(d).read() }
+/// Where the contents are, and how long they are. The header says it alone if the value is here in one piece: of four bytes
+/// if its lowest two bits are 0, of one byte if it is odd and more than 1. Asking Postgres costs more than a short read. A copy is made only of what is compressed or stored elsewhere, in the
 /// current context.
 @inline priv fn opened(d: u64) -> (u64, u64) needs { pgsys.Raw } fails { Error } {
+    let b = low_byte(d)
+    if b & 3 == 0 { return (d + HEADER, (std.ffi.Ptr.from_raw<u32>(d).read() >> 2).to_u64() - HEADER) }
+    if b & 1 == 1 && b != 1 { return (d + 1, (b >> 1).to_u64() - 1) }
     let p = pgsys.pg_detoast_datum_packed(varlena(d))?
     // Untyped, because from 19 these are functions of a void pointer.
     (pgsys.VARDATA_ANY(std.ffi.MutPtr.from_raw(p.raw())).raw(), pgsys.VARSIZE_ANY_EXHDR(std.ffi.MutPtr.from_raw(p.raw())))

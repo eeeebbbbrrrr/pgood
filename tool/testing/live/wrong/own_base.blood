@@ -1,6 +1,6 @@
 namespace wrong
 
-@pg.type pub struct Bare { a: i32 }
+@pg.type @repr(C) @derive(Eq) pub struct Bare { a: i32 }
 @pg.type @repr(C) @derive(Copy) pub struct Gap { a: i8, b: i32 }
 @pg.type @repr(C) @derive(Copy) pub struct Tail { a: i32, b: i8 }
 @pg.type @repr(C) @derive(Copy) pub struct Holds { a: i32, b: str }
@@ -10,8 +10,8 @@ impl pgood.InOut for Deep { fn parse(text: str) -> Deep fails { pgood.Error } { 
 @pg.ordered pub struct Alone { a: i32 }
 @pg.enum @pg.cast(inout) pub enum Lamp { On }
 
-// check src/wrong.blood:3:10: `Bare` needs `@repr(C) @derive(Copy)` to be stored as it is in memory, or `@derive(bind.Pack)` to be packed into bytes [PG0105]
-// check src/wrong.blood:3:10: `Bare` needs `impl pgood.InOut for Bare`: how it is read from text, and written [PG0105]
+// check src/wrong.blood:3:31: `Bare` needs `@derive(Copy)` to be stored as it is in memory [PG0105]
+// check src/wrong.blood:3:31: `Bare` needs `impl pgood.InOut for Bare`: how it is read from text, and written [PG0105]
 // check src/wrong.blood:4:33: `Gap` needs `impl pgood.InOut for Gap`: how it is read from text, and written [PG0105]
 // check src/wrong.blood:4:60: 3 unused bytes come before `b`, and Postgres compares all bytes: put the largest fields first, or fill the gap with a field [PG0105]
 // check src/wrong.blood:5:33: 3 unused bytes come after the last field, and Postgres compares all bytes: fill them with a field [PG0105]

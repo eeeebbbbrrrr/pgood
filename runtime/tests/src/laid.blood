@@ -1,0 +1,88 @@
+/// Types with @pg.type that are structs of views (03 section 9.2): each kind of field, in each way that Postgres stores a value.
+namespace runtime_tests
+
+pub struct NewTrail { pub id: i64, pub closed: bool, pub xs: Vec<f64>, pub steps: Vec<i32>, pub note: Option<str>, pub name: str }
+/// Two lists of numbers, so a value with a short header is copied to an aligned place.
+@pg.type(owned: NewTrail) @pg.ordered @pg.hashed
+@derive(Copy) pub struct Trail { pub id: i64, pub closed: bool, pub xs: [f64], pub steps: [i32], pub note: Option<view str>, pub name: view str }
+/// `7 name note`: `7` steps, and as many places.
+impl pgood.Parse for NewTrail {
+    fn parse(text: str) -> NewTrail fails { pgood.Error } {
+        let w = text.split(" ")
+        let n = std.num.parse_i64(w[0]) catch { _ => fail pgood.bad_input("trail", text) }
+        NewTrail { id: -n, closed: n % 2 == 0, xs: [i.to_f64() / 2.0 for i in 0..n.to_u64()], steps: [i.to_i32() * 3 for i in 0..n.to_u64()], note: if w.len() > 2 { .Some(w[2].clone()) } else { .None }, name: if w.len() > 1 { w[1].clone() } else { "" } }
+    }
+}
+impl pgood.Print for Trail { fn print(t: Trail) -> str {
+    let (x, s) = (0.0f64, 0i64)
+    for v in t.xs { x += v }
+    for v in t.steps { s += v.to_i64() }
+    "${t.id} ${t.closed} ${t.xs.len()}:$x ${t.steps.len()}:$s ${t.note ?? "-"} ${t.name}"
+} }
+
+pub struct NewTag { pub at: NewPlace, pub text: str }
+pub struct NewPlace { pub row: i32, pub word: str }
+@derive(Copy) pub struct Place { pub row: i32, pub word: view str }
+/// No list of numbers, and a struct inside: never copied.
+@pg.type(owned: NewTag) @pg.ordered @pg.hashed @pg.cast(binary, from: pgood.Bytea)
+@derive(Copy) pub struct Tag { pub at: Place, pub text: view str }
+impl pgood.Parse for NewTag { fn parse(text: str) -> NewTag fails { pgood.Error } { NewTag { at: NewPlace { row: text.len().to_i32(), word: std.text.upper(text) }, text: text.clone() } } }
+impl pgood.Print for Tag { fn print(t: Tag) -> str { "${t.at.row}${t.at.word}${t.text}" } }
+
+@pg.fn pub fn trail_name(t: Trail) -> view str from { t } { t.name }
+@pg.fn pub fn tag_text(t: Option<Tag>) -> Option<view str> from { t } { if t is .Some(x) { .Some(x.text) } else { .None } }
+@pg.fn pub fn same_tag(t: Tag) -> Tag from { t } { t }
+@pg.fn pub fn renamed(t: Trail, name: view str) -> Trail from { t, name } { Trail { name, note: .None, ..t } }
+
+/// The end of the name, and all of what comes before it.
+@pg.fn pub fn trail_end(cx: pgood.Context, t: pgood.Stored<Trail>, n: i64) -> str needs { pgood.Mem } fails { pgood.Error } { "${pgood.Print.print(t.head)}${t.text(cx, t.len() - n.to_u64(), n.to_u64())?}" }
+@pg.fn pub fn tag_piece(cx: pgood.Context, t: Option<pgood.Stored<Tag>>, from: i64, len: i64) -> Option<view str> from { cx, t } needs { pgood.Mem } fails { pgood.Error } {
+    if t is .Some(x) { .Some(x.text(cx, from.to_u64(), len.to_u64())?) } else { .None }
+}
+
+@pg.test pub fn views_of_a_value_in_every_form() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select '3 ab c'::trail")? == "-3 false 3:1.5 3:9 c ab"
+    assert pgood.testing.Server.value("select '0'::trail")? == "0 true 0:0.0 0:0 - "
+    let _ = pgood.testing.Server.value("create temp table t (n int, a trail, b tag)")?
+    for how in ["plain", "main", "external", "extended"] { let _ = pgood.testing.Server.value("alter table t alter a set storage $how, alter b set storage $how; insert into t select n, (n || ' ab c')::trail, repeat('é', n)::tag from unnest('{0,1,5,100,500}'::int[]) n")? }
+    assert pgood.testing.Server.value("select count(*) from t where a::text = (n || ' ab c')::trail::text and trail_name(a) = 'ab' and tag_text(b) = repeat('é', n) and same_tag(b)::text = b::text and same_tag(b) = b and tag_hash(same_tag(b)) = tag_hash(b)")? == "20"
+    assert pgood.testing.Server.value("select string_agg(distinct renamed(a, 'x y')::text, ',') from t where n = 5")? == "-5 false 5:5.0 5:30 - x y"
+    assert pgood.testing.Server.value("select tag_text(null) is null")? == "t"
+}
+@pg.test pub fn views_are_ordered_field_by_field() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select string_agg(tag_text(x), ' ' order by x) from unnest('{b,ab,aa,\"\"}'::tag[]) x")? == " b aa ab"
+    assert pgood.testing.Server.value("select '2 a'::trail < '1 a' and '2 a c'::trail < '2 a' and '2 a'::trail < '2 b' and '2 b'::trail = '2 b' and '2 b'::trail <> '2 b x'")? == "t"
+}
+/// Values that are inline, compressed and outside the row, whose first fields are shorter and longer than what is fetched at first.
+@pg.test pub fn pieces_of_a_value_in_every_form() needs { pgood.testing.Server } fails { pgood.Error } {
+    let _ = pgood.testing.Server.value("create temp table p (n int, a trail, b tag)")?
+    let methods: [view str] = if pgood.testing.Server.value("select 'lz4' = any(enumvals) from pg_settings where name = 'default_toast_compression'")? == "t" { ["pglz", "lz4"] } else { ["pglz"] }
+    for m in methods { for how in ["plain", "main", "external", "extended"] { if how != "plain" || m == "pglz" {
+        let _ = pgood.testing.Server.value("alter table p alter a set storage $how, alter b set storage $how, alter a set compression $m, alter b set compression $m")?
+        let _ = pgood.testing.Server.value("insert into p select n, (n || ' ' || repeat('ab', n * 20 + 1) || ' c')::trail, repeat('é', n * 3)::tag from unnest('{0,1,5,100,400}'::int[]) n where '$how' <> 'plain' or n < 200")?
+    } } }
+    assert pgood.testing.Server.value("select bool_and(trail_end(a, 2) = replace(a::text, repeat('ab', n * 20 + 1), 'ab')) from p")? == "t"
+    assert pgood.testing.Server.value("select bool_and(tag_piece(b, 0, n * 6) = tag_text(b) and tag_piece(b, n * 6, 0) = '' and (n = 0 or tag_piece(b, n * 6 - 2, 2) = 'é' and tag_piece(b, 2, 4) = 'éé')) from p")? == "t"
+    assert pgood.testing.Server.value("select tag_piece(null, 0, 1) is null")? == "t"
+    assert pgood.testing.Server.error("select tag_piece('éa', 0, 1)")?.state == pgsys.ERRCODE_DATA_CORRUPTED
+    assert pgood.testing.Server.error("select tag_piece('éa', 2, 2)")?.state == pgsys.ERRCODE_DATA_CORRUPTED
+}
+/// `-0.0` for `0.0`, and another NaN.
+@pg.fn pub fn other_bits(t: Trail) -> NewTrail { NewTrail { id: t.id, closed: t.closed, xs: [if x == 0.0 { -0.0f64 } else { std.f64.from_bits(0x7ff8000000000001) } for x in t.xs], steps: t.steps.to_vec(), note: if t.note is .Some(n) { .Some(n.to_owned()) } else { .None }, name: t.name.to_owned() } }
+@pg.fn pub fn not_a_number(t: Trail) -> NewTrail { NewTrail { id: t.id, closed: t.closed, xs: [if x == 0.0 { 0.0f64 } else { 0.0f64 / 0.0f64 } for x in t.xs], steps: t.steps.to_vec(), note: .None, name: t.name.to_owned() } }
+@pg.test pub fn equal_values_have_one_hash() needs { pgood.testing.Server } fails { pgood.Error } {
+    let _ = pgood.testing.Server.value("create temp table z as select not_a_number(t::trail) a, other_bits(t::trail) b, t::trail c from unnest('{0,1 a,2 b,3 ab c}'::text[]) t")?
+    assert pgood.testing.Server.value("select string_agg((a = b)::text || (trail_hash(a) = trail_hash(b))::text, ' ') from z")? == "truetrue truetrue truetrue falsefalse"
+    assert pgood.testing.Server.value("select count(distinct trail_hash(c)) from (select c from z union all select t::trail from unnest('{1 ,3 a bc}'::text[]) t) x")? == "6"
+}
+
+/// `ab` as a tag: which form it is, the number 2, how long `AB` is, `AB`, `ab`. Then what damage can make of it.
+@pg.test pub fn damage_is_an_error() needs { pgood.testing.Server } fails { pgood.Error } {
+    let good = "'\\x02020000000200000041426162'::bytea"
+    assert pgood.testing.Server.value("select ($good::tag = 'ab')::text || ($good::tag)::text")? == "true2ABab"
+    let bad: Vec<str> = ["set_byte($good, 0, 1)", "set_byte($good, 0, 3)", "set_byte($good, 5, 5)", "set_byte($good, 5, 255)", "set_byte($good, 8, 128)", "set_byte($good, 8, 255)"]
+    for n in 0..11 { bad.push("substr($good, 1, $n)") }
+    for b in bad { for f in ["x::text", "tag_text(x)", "tag_piece(x, 0, 0)"] {
+        assert pgood.testing.Server.error("select $f from (select ($b)::tag) t(x)")?.state == pgsys.ERRCODE_DATA_CORRUPTED
+    } }
+}

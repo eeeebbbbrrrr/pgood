@@ -25,39 +25,39 @@ What will not be better: small inline values, where both are a binary search ove
 ## 2. Storage
 
 ```text
-varlena length      4 bytes, Postgres's
-form                1 byte, PGOOD's: a packed value
-ends' length        a varint
+varlena length      4 bytes, Postgres's, or 1 for a small map in a row
+form                1 byte, PGOOD's
+ends' length        u32
 key ends            u32 × count     offset of each key's end, from the start of the keys
 value ends          u32 × count     offset of each value's end, from the start of the values; top bit set means NULL
-text's length       a varint
 keys                all key bytes, sorted
 values              all value bytes, in key order
 ```
 
 - **Eight bytes of overhead per pair**, the same as hstore.
 - **Keys sort by length, then bytes**, as in hstore. Most steps of a binary search then compare two integers and never touch the key.
-- **Everything a search needs comes first.** For a toasted value, `->` reads a 2 kB slice. If the lengths or the keys go on after that, it reads up to their end. Then it reads one value. `?` stops after the keys. A value of up to 2 kB is read where it lies.
-- **Compression.** With `pglz`, Postgres can fetch only enough compressed data to cover a slice. With `lz4` it fetches all of it (VERIFIED, `detoast_attr_slice`), once for each piece, and PGOOD does not tell which method a value has. So the gain is largest for uncompressed values, then `pglz`. The README says so and shows `ALTER TABLE .. SET STORAGE EXTERNAL`.
+- **Everything a search needs comes first.** For a toasted value, `->` reads a 2 kB slice. If the lengths go on after that, it reads up to their end, and then the keys. Then it reads one value. `?` stops after the keys. A map that is in its row is read there.
+- **Compression.** With `pglz`, Postgres can fetch only enough compressed data to cover a slice. With `lz4` it decompresses all of it for any piece (VERIFIED, `detoast_attr_slice`), so PGOOD then asks for all of it, once. So the gain is largest for uncompressed values, then `pglz`. The README says so and shows `ALTER TABLE .. SET STORAGE EXTERNAL`.
 - **When not to slice.** A function that touches most of the value, such as `bloodstore_out` or `||`, detoasts once. Slicing is only for lookups on toasted values.
 - **Duplicate keys:** the first wins. hstore's documentation does not promise which one is kept, so comparisons with it leave duplicates out.
 - **Text is UTF-8**, whatever the encoding of the database.
 - **The binary protocol has hstore's form**, not this one, so a driver that reads hstore reads `bloodstore`. `recv` takes keys in any order and checks bounds, NULL keys and UTF-8. A malformed value is an ERROR, never a trap.
 
-This is what `@derive(bind.Pack)` makes of a struct with the two fields `ends` and `text`. The spec had a `flat` type here (03, section 9.2), read in place; STORE-P1 showed that it works, but the generator does not build flat types yet. Until it does, every call copies the value once, except for the lookups `->`, `?` and `defined`: they take the stored bytes as `pgood.Bytea` and read them in pieces (`lookup.blood`). That code knows how PGOOD packs a struct, which a flat type would make unnecessary.
+PGOOD lays out a struct of views like this (03, section 9.2), so the source has only the two fields. The lengths are a `[u8]` and not a `[u32]`: a small map in a row has a header of one byte, and Postgres would have to copy it to an aligned place.
 
 ## 3. What it looks like
 
 ```blood
-@pg.type(name: "bloodstore", storage: "extended") @pg.ordered @pg.hashed
-@derive(Eq, Ord, bind.Pack)
-pub struct Store { ends: Vec<u8>, text: str }
-
-@pg.fn(name: "fetchval", immutable, parallel_safe) @pg.operator(name: "->")
-pub fn value_of(m: Store, key: view str) -> Option<view str> from { m } { m.get(key) }
+@pg.type(name: "bloodstore", owned: NewStore) @pg.ordered @pg.hashed
+@derive(Copy) pub struct Store { pub ends: [u8], pub text: view str }
+pub struct NewStore { pub ends: Vec<u8>, pub text: str }
 
 @pg.fn(name: "hs_contains", immutable, parallel_safe) @pg.operator(name: "@>", commutator: "<@", restrict: "contsel", join: "contjoinsel")
 pub fn contains(a: Store, b: Store) -> bool { a.contains(b) }
+
+/// Of a large map, fetches the lengths, the keys and one value.
+@pg.fn(name: "fetchval", immutable, parallel_safe) @pg.operator(name: "->")
+pub fn value_of(cx: pgood.Context, m: pgood.Stored<Store>, key: view str) -> Option<view str> from { cx, m } needs { pgood.Mem } fails { pgood.Error } { .. }
 ```
 
 The parsing, search, merge and comparison code works on byte slices and needs no services. Its tests are ordinary ones and need no server.

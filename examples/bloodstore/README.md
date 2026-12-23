@@ -42,7 +42,8 @@ About PGOOD:
 - **SQL of your own.** `@pg.sql` adds statements to the script, in the right place.
 - **Index classes of your own.** `gin.blood` and `gist.blood` have the functions that GIN and GiST call. They take and give addresses, which are `internal` in SQL. What the indexes store and what follows from it are in `entries.blood` and `signature.blood`, which have no addresses. The GiST class has an option, `siglen`.
 - **Rows of any type.** `bloodstore(record)` and `#=` in `record.blood` take a `pgsys.Datum` and ask Postgres for its columns.
-- **Reading a part of a value.** Postgres stores a large map outside its row. `->`, `?` and `defined` take it as `pgood.Bytea` and fetch the lengths, the keys and one value, not the rest (`lookup.blood`).
+- **A type that is read in place.** `Store` in `store.blood` is a struct of two views. A function that takes one reads the map where Postgres has it, and copies nothing. `NewStore` has the same fields and owns them: that is what a function makes and returns. In SQL both are `bloodstore`.
+- **Reading a part of a value.** Postgres stores a large map outside its row. `->`, `?` and `defined` take a `pgood.Stored<Store>`, and fetch the lengths, the keys and one value, not the rest (`lookup.blood`).
 
 About [Blood](https://blood-lang.org):
 

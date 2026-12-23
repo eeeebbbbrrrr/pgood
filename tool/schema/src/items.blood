@@ -97,15 +97,13 @@ pub fn Reader.add_function(mut r: Reader, i: source.Item, n: source.Note, name: 
 /// The SQL type that the author chose for a value that would be an `sql`.
 priv fn Reader.chosen(mut r: Reader, sql: Type, wanted: str, blood: str, at: source.Span) -> Type {
     if stored_alike(sql, wanted) { return plain(wanted) }
-    // The bytes of a packed type of the author, for a function that needs only some of them.
-    if sql is .Sql { text } && text == "bytea" { for k in r.own.all.keys() { if r.own.all.lookup(k) is .Some(own) && own.form is .Packed { .. } && own.sql == wanted { return .Owned { path: own.path.clone(), dims: 0 } } } }
     r.problems.push(Problem { code: source.CONTRADICTION, at: at_span(at), why: "Postgres does not store a value of `$wanted` the way Blood reads and writes ${if blood.starts_with("O") { "an" } else { "a" }} `$blood`. With a `pgsys.Datum` there you decide what is in it" })
     sql.clone()
 }
 pub fn Reader.args(mut r: Reader, space: str, params: Vec<source.Param>) -> Vec<Arg> {
     let args: Vec<Arg> = []
     for p in params {
-        let .Some(k) = r.own.taken(r.own.full(space, p.ty.text), 0, true) else { r.problems.push(no_type(p.ty)); continue }
+        let .Some(k) = r.own.taken(r.own.full(space, p.ty.text), 0, true) else { r.problems.push(problem(r.own.not_taken(r.own.full(space, p.ty.text), p.ty))); continue }
         let .Some(ty) = k.sql else { continue }       // a pgood.Context
         let a = Arg { name: p.name.clone(), ty }
         for m in p.notes { if m.name == "arg" {
@@ -120,8 +118,8 @@ pub fn Reader.args(mut r: Reader, space: str, params: Vec<source.Param>) -> Vec<
     args
 }
 
-priv fn no_type(t: source.TypeText) -> Problem { let p = no_such(t)
-    Problem { code: p.code, at: at_span(p.span), why: p.why } }
+priv fn no_type(t: source.TypeText) -> Problem { problem(no_such(t)) }
+priv fn problem(p: source.Problem) -> Problem { Problem { code: p.code.clone(), at: at_span(p.span), why: p.why.clone() } }
 
 priv fn Reader.operator(mut r: Reader, i: source.Item, n: source.Note) {
     let e = r.entity(i, .Operator(Operator { function: i.path.clone(), commutator: some(n.text("commutator")), negator: some(n.text("negator")), restrict: some(n.text("restrict")), join: some(n.text("join")), hashes: n.has("hashes"), merges: n.has("merges") }))
@@ -178,7 +176,7 @@ priv fn Reader.own_type(mut r: Reader, i: source.Item, n: source.Note) {
         .Domain { base } => { let .Some(ty) = r.own.sql(base) else { if i.kind is .Refined(t) { r.problems.push(no_type(source.TypeText { text: base.clone(), span: t.span.clone() })) }
                 return }
             .Domain { base: ty, check: n.text("check"), not_null: n.has("not_null") } }
-        .Fixed { .. } | .Packed { .. } => r.base_type(i, n, own)
+        .Fixed { .. } | .Packed { .. } | .Laid { .. } => r.base_type(i, n, own)
     }
     let e = r.entity(i, what)
     e.name = type_name(i, n)

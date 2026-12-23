@@ -13,7 +13,7 @@ priv const KNOWN: str = """
     test function sqlstate=text error=text detail=text hint=text leaks=text conf=text skip=text isolated serial upgrade_from=text before=text sessions=int timeout=number
     bench function name=text
     arg parameter name=text default=text type=text variadic
-    type struct name=text schema=text align=text storage=text category=text preferred delimiter=text typmod=name analyze=name subscript=name requires=list
+    type struct name=text schema=text align=text storage=text category=text preferred delimiter=text typmod=name analyze=name subscript=name owned=name requires=list
     enum enum name=text schema=text requires=list
     composite struct name=text schema=text requires=list
     domain type name=text schema=text check=text not_null requires=list

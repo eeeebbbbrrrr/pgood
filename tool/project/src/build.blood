@@ -120,6 +120,8 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
         if here.any({ e => e.role == .Init && e.file == file && e.line == line }) { fail Faults { all: [fault(file, line, 1, "PG0302", "an extension has one @pg.init function, and the first is at $first", w.text(file))] } }
         fail Faults { all: [fault(file, line, 1, "PG0302", "a second function called `$name`: two of one name cannot be in one extension. The first is at $first", w.text(file))] }
     }, source.Problem { span, code, why } => fail Faults { all: [fault(span.file, span.line, span.col, code, why, w.text(span.file))] } }
+    let types = if base.read("${p.root}/package.blood")?.contains("ffi: Ffi") { "${glue.added}${glue.datums}" } else { glue.added.clone() }
+    if types != "" { sources.push(("src/pgood_types.blood", "namespace ${p.name}\n$types")) }
     let c = p.settings.control.clone()
     let builtins: Vec<schema.Builtin> = []
     schema.add_builtins(mut builtins, i.major, base.read("${i.share}/postgres.bki")?)

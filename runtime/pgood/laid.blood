@@ -1,0 +1,161 @@
+/// The stored form of an author's struct, which is read where it lies (03 section 9.2). Only generated code calls these.
+///
+/// After Postgres's header: a byte that says which form this is; then all numbers, one after another; then for each text or
+/// list but the last, how many bytes it has, as a u32; then all texts and lists. A list of numbers begins at a multiple of their
+/// size, counted from a header of four bytes. So every field is found without reading another, and nothing is unpacked.
+namespace pgood
+
+const LAID: u8 = 2
+
+/// A stored value whose texts and lists are being taken, in their order. Offsets are from `p`.
+@derive(Copy) pub struct Laid { p: u64, n: u64, lens: u64, at: u64 }
+/// Of `n` bytes at `p`, with `fixed` bytes of numbers and `vars` texts and lists.
+@inline pub fn laid(p: u64, n: u64, fixed: u64, vars: u64) -> Laid needs { std.Unsafe } fails { Error } {
+    let at = 1 + fixed + (if vars > 1 { (vars - 1) * 4 } else { 0 })
+    if n < at || low_byte(p) != LAID { damaged()? }
+    Laid { p, n, lens: 1 + fixed, at }
+}
+/// Of a datum. `aligned`: it has lists of numbers. In a value with a short header these are at odd addresses, so that is copied:
+/// at most 126 bytes, and what most of C does with every argument.
+@inline pub fn laid_in(d: u64, fixed: u64, vars: u64, aligned: bool) -> Laid needs { pgsys.Raw } fails { Error } {
+    let (p, n) = opened(if aligned && low_byte(d) & 3 != 0 { pgsys.pg_detoast_datum(varlena(d))?.raw() } else { d })?
+    laid(p, n, fixed, vars)?
+}
+@inline priv fn next_part<T>(mut r: Laid, last: bool) -> (u64, u64) needs { std.Unsafe, Core } fails { Error } {
+    let size = std.mem.size_of<T>()          // a constant, so nothing below divides
+    let from = aligned_at(r.at, size)
+    if from > r.n { damaged()? }
+    let len = if last { r.n - from } else { number<u32>(r.p + r.lens).to_u64() }
+    if len > r.n - from || len % size != 0 { damaged()? }
+    r.lens += 4
+    r.at = from + len
+    (r.p + from, len / size)
+}
+/// The next multiple of `size`, if a header of four bytes comes first.
+@inline priv fn aligned_at(at: u64, size: u64) -> u64 { if size == 1 { at } else { (at + HEADER + size - 1) / size * size - HEADER } }
+@inline pub fn laid_list<T: Copy>(cx: Context, mut r: Laid, last: bool) -> [T] from { cx } needs { std.Unsafe, Core } fails { Error } {
+    let (p, n) = next_part<T>(mut r, last)?
+    lend_slice<Context, T>(cx, p, n)
+}
+/// It was made from a `str`, so it is UTF-8, whatever the encoding of the database.
+@inline pub fn laid_text(cx: Context, mut r: Laid, last: bool) -> view str from { cx } needs { std.Unsafe, Core } fails { Error } {
+    let (p, n) = next_part<u8>(mut r, last)?
+    lend_str<Context>(cx, p, n)
+}
+/// The number at byte `at` of the numbers.
+@inline pub fn laid_number<T: Copy>(r: Laid, at: u64) -> T needs { std.Unsafe, Core } { number<T>(r.p + 1 + at) }
+/// A number at any address.
+@inline priv fn number<T: Copy>(p: u64) -> T needs { std.Unsafe, Core } {
+    let s = Core.slot().raw()
+    copy_words(s, p, std.mem.size_of<T>())
+    std.ffi.Ptr.from_raw<T>(s).read()
+}
+@cold priv fn damaged() fails { Error } { fail Error.new(pgsys.ERRCODE_DATA_CORRUPTED, NOT_IT) }
+
+/// A text or a list, to be stored. It borrows, so that what owns the bytes is there until they are copied.
+@derive(Copy) pub struct Part { b: [u8], size: u64 }
+@inline pub fn part<T: Copy>(v: [T]) -> Part from { v } needs { std.Unsafe, Core } { Part { b: lend_slice<[T], u8>(v, address_of<T>(v), v.len() * std.mem.size_of<T>()), size: std.mem.size_of<T>() } }
+@inline pub fn no_part<T>() -> Part from {} { Part { b: [], size: std.mem.size_of<T>() } }
+/// A new value in the current context, whose numbers are all 0: `laid_put` comes next.
+@inline pub fn laid_out(fixed: u64, parts: [Part]) -> u64 needs { pgsys.Raw } fails { Error } {
+    let first = 1 + fixed + (if parts.len() > 1 { (parts.len() - 1) * 4 } else { 0 })
+    let n = first
+    for x in parts { n = aligned_at(n, x.size) + x.b.len() }
+    if n > pgsys.MaxAllocSize - HEADER { too_long(n)? }
+    let d = pgsys.palloc(n + HEADER)?.raw()
+    let p = d + HEADER
+    std.ffi.MutPtr.from_raw<u32>(d).write(((n + HEADER) << 2).to_u32())
+    std.ffi.MutPtr.from_raw<u8>(p).write(LAID)
+    zero(p + 1, fixed)
+    let (at, lens) = (first, p + 1 + fixed)
+    for i in 0..parts.len() {
+        let x = parts[i]
+        let from = aligned_at(at, x.size)
+        zero(p + at, from - at)
+        copy_words(p + from, address_of<u8>(x.b), x.b.len())
+        at = from + x.b.len()
+        if i + 1 < parts.len() { put_number<u32>(lens + 4 * i, x.b.len().to_u32()) }
+    }
+    d
+}
+@inline priv fn zero(p: u64, n: u64) needs { std.Unsafe } { let to = std.ffi.MutPtr.from_raw<u8>(p)
+    for i in 0..n { to.write_at(i, 0) } }
+@inline pub fn laid_put<T: Copy>(d: u64, at: u64, move x: T) needs { std.Unsafe, Core } { put_number<T>(d + HEADER + 1 + at, x) }
+@inline priv fn put_number<T: Copy>(p: u64, move x: T) needs { std.Unsafe, Core } {
+    let s = Core.slot().raw()
+    std.ffi.MutPtr.from_raw<T>(s).write(x)
+    copy_words(p, s, std.mem.size_of<T>())
+}
+/// Whether two values have the same bytes.
+pub fn laid_same(cx: Context, a: u64, b: u64) -> bool needs { pgsys.Raw } fails { Error } {
+    let ((p, n), (q, m)) = (opened(a)?, opened(b)?)
+    n == m && std.bytes.cmp(lend_slice<Context, u8>(cx, p, n), lend_slice<Context, u8>(cx, q, m)) is .Equal
+}
+
+// ---- a part of a value
+
+/// A stored value of which the last field, a text or bytes, is read in pieces. The other fields are in `head`, where the last one
+/// is empty. Of a value that Postgres keeps outside the row, only these fields and the pieces are fetched. A struct that is
+/// searched has first what a search needs, so that a parameter `m: pgood.Stored<Store>` finds one thing in a large value fast.
+@derive(Copy) pub struct Stored<T> { pub head: T, priv rest: Rest }
+/// `n` bytes of the value are at `p`. The last field begins at `from` and has `len` bytes. `d`: the whole value, wherever it is.
+@derive(Copy) pub struct Rest { priv d: u64, priv p: u64, priv n: u64, priv from: u64, priv len: u64, priv at: view Context }
+/// What the last field is. pgood writes these for the types of an author.
+pub trait EndsInText { fn ends_in_text() -> bool; }
+pub trait EndsInBytes { fn ends_in_bytes() -> bool; }
+
+/// How many bytes the last field has.
+pub fn Stored.len<T>(m: Stored<T>) -> u64 { m.rest.len }
+/// `len` bytes of the last field, from `from`: where they lie if they are here, else fetched into `cx`. They begin and end between
+/// two characters.
+@inline pub fn Stored.text<T: EndsInText + Copy>(move m: Stored<T>, cx: Context, from: u64, len: u64) -> view str from { cx, m } needs { Mem } fails { Error } { let Stored { rest, .. } = m
+    Mem.piece_of_text(cx, rest, from, len)? }
+@inline pub fn Stored.bytes<T: EndsInBytes + Copy>(move m: Stored<T>, cx: Context, from: u64, len: u64) -> [u8] from { cx, m } needs { Mem } fails { Error } { let Stored { rest, .. } = m
+    Mem.piece(cx, rest, from, len)? }
+
+/// What Postgres keeps in one piece outside the row, about: so much is fetched at first.
+priv const FIRST: u64 = 2000
+/// The start of a value, up to its last field at least. `sizes`: of the elements of each text or list. With lz4 Postgres
+/// decompresses all of a value for any piece of it, so that is done once.
+@inline pub fn laid_start(d: u64, fixed: u64, sizes: [u64], aligned: bool) -> Laid needs { pgsys.Raw } fails { Error } {
+    let b = low_byte(d)
+    if b & 3 == 0 || b & 1 == 1 && b != 1 { laid_in(d, fixed, sizes.len(), aligned)? } else { fetched_start(d, fixed, sizes, aligned)? }
+}
+priv fn fetched_start(d: u64, fixed: u64, sizes: [u64], aligned: bool) -> Laid needs { pgsys.Raw } fails { Error } {
+    let size = raw_size(d)?
+    if size <= FIRST || pgsys.toast_get_compression_id(varlena(d))? == pgsys.TOAST_LZ4_COMPRESSION_ID { return laid_in(d, fixed, sizes.len(), aligned)? }
+    let r = laid_in(pgsys.pg_detoast_datum_slice(varlena(d), 0, FIRST.to_i32())?.raw(), fixed, sizes.len(), aligned)?
+    let need = r.at
+    for i in 0..sizes.len() { need = aligned_at(need, sizes[i])
+        if i + 1 < sizes.len() { need += number<u32>(r.p + r.lens + 4 * i).to_u64() } }
+    if need > size { damaged()? }
+    if need > r.n { laid_in(pgsys.pg_detoast_datum_slice(varlena(d), 0, need.to_i32())?.raw(), fixed, sizes.len(), aligned)? } else { r }
+}
+priv fn raw_size(d: u64) -> u64 needs { pgsys.Raw } fails { Error } { pgsys.toast_raw_datum_size(pgsys.Datum { v: d })? - HEADER }
+/// `head` has the fields that `r` gave.
+@inline pub fn in_pieces<T: Copy>(cx: Context, move head: T, d: u64, r: Laid) -> Stored<T> from { cx, head } needs { pgsys.Raw } fails { Error } {
+    let b = low_byte(d)
+    let size = if b & 3 == 0 || b & 1 == 1 && b != 1 { r.n } else { raw_size(d)? }
+    if r.at > size { damaged()? }
+    Stored { head, rest: Rest { d, p: r.p, n: r.n, from: r.at, len: size - r.at, at: cx } }
+}
+/// Address of a piece, and whether the field goes on after it.
+@inline priv fn piece_at(cx: Context, r: Rest, from: u64, len: u64) -> (u64, bool) needs { pgsys.Raw } fails { Error } {
+    if from > r.len || len > r.len - from { outside_field(r.len, from, len)? }
+    let more = from + len < r.len
+    if r.from + from + len + (if more { 1 } else { 0 }) <= r.n { (r.p + r.from + from, more) } else { (fetched_piece(cx, r.d, r.from + from, len + (if more { 1 } else { 0 }))?, more) }
+}
+priv fn fetched_piece(cx: Context, d: u64, from: u64, len: u64) -> u64 needs { pgsys.Raw } fails { Error } {
+    let was = entered(cx)
+    defer left(was)
+    let (p, n) = opened(pgsys.pg_detoast_datum_slice(varlena(d), from.to_i32(), len.to_i32())?.raw())?
+    if n != len { damaged()? }
+    p
+}
+@inline priv fn text_piece_at(cx: Context, r: Rest, from: u64, len: u64) -> u64 needs { pgsys.Raw } fails { Error } {
+    let (p, more) = piece_at(cx, r, from, len)?
+    if len > 0 && low_byte(p) & 0xc0 == 0x80 || more && low_byte(p + len) & 0xc0 == 0x80 { inside_character()? }
+    p
+}
+@cold priv fn outside_field(have: u64, from: u64, len: u64) fails { Error } { fail Error.new(pgsys.ERRCODE_DATA_CORRUPTED, "a stored field has $have bytes, and $len from $from were asked for") }
+@cold priv fn inside_character() fails { Error } { fail Error.new(pgsys.ERRCODE_DATA_CORRUPTED, "a piece of a stored text begins or ends inside a character") }

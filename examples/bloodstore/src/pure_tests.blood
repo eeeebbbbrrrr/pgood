@@ -1,9 +1,9 @@
 namespace bloodstore
 
-fn read(text: str) -> Store { parsed(text) catch { e => { assert e.message == ""; Store.of([]) } } }
+fn read(text: str) -> NewStore { parsed(text) catch { e => { assert e.message == ""; Store.of([]) } } }
 fn refused(text: str) -> str { let _ = parsed(text) catch { e => return e.message }; "" }
-fn received_as(bytes: [u8]) -> str { shown(pgood.Binary.recv(bytes) catch { e => return e.message }) }
-fn shown(s: Store) -> str { pgood.InOut.print(s) }
+fn received_as(bytes: [u8]) -> str { shown(pgood.Recv.recv(bytes) catch { e => return e.message }) }
+fn shown(s: NewStore) -> str { pgood.Print.print(s.view()) }
 
 test "words, quotes and escapes" {
     for (text, want) in [
@@ -26,9 +26,9 @@ test "what is wrong, and where" {
 }
 test "JSON, and what counts as a number" {
     let s = read("a=>\"q\\\"\", b=>t, c=>f, d=>NULL, e=>-1.5e3, f=>01, g=>1., h=>-, i=>0, j=>1e+")
-    assert s.json(false) == "{\"a\": \"q\\\"\", \"b\": \"t\", \"c\": \"f\", \"d\": null, \"e\": \"-1.5e3\", \"f\": \"01\", \"g\": \"1.\", \"h\": \"-\", \"i\": \"0\", \"j\": \"1e+\"}"
-    assert s.json(true) == "{\"a\": \"q\\\"\", \"b\": true, \"c\": false, \"d\": null, \"e\": -1.5e3, \"f\": \"01\", \"g\": \"1.\", \"h\": \"-\", \"i\": 0, \"j\": \"1e+\"}"
-    assert Store.of([]).json(true) == "{}"
+    assert s.view().json(false) == "{\"a\": \"q\\\"\", \"b\": \"t\", \"c\": \"f\", \"d\": null, \"e\": \"-1.5e3\", \"f\": \"01\", \"g\": \"1.\", \"h\": \"-\", \"i\": \"0\", \"j\": \"1e+\"}"
+    assert s.view().json(true) == "{\"a\": \"q\\\"\", \"b\": true, \"c\": false, \"d\": null, \"e\": -1.5e3, \"f\": \"01\", \"g\": \"1.\", \"h\": \"-\", \"i\": 0, \"j\": \"1e+\"}"
+    assert Store.of([]).view().json(true) == "{}"
 }
 test "binary input that is not a map" {
     let bad = "malformed binary bloodstore"
@@ -56,7 +56,8 @@ fn model(pairs: Vec<(str, Option<str>)>) -> std.Map<str, Option<str>> {
     for (k, v) in pairs { if !out.contains(k) { out.insert(k.clone(), v.clone()) } }
     out
 }
-fn same(s: Store, m: std.Map<str, Option<str>>) -> bool {
+fn same(new: NewStore, m: std.Map<str, Option<str>>) -> bool {
+    let s = new.view()
     for i in 0..s.len() {
         if i > 0 && !(key_order(s.key(i - 1), s.key(i)) is .Less) { return false }
         if !(m.lookup_str(s.key(i)) is .Some(v) && v == s.value(i).map { move v => v.to_owned() }) { return false }
@@ -67,6 +68,7 @@ test "maps do what the standard library's do" {
     verify.property(seed: 81, trials: 2000) { mut t =>
         let (p, q) = (pairs(mut t), pairs(mut t))
         let (a, b) = (Store.of(p.clone()), Store.of(q.clone()))
+        let (x, y) = (a.view(), b.view())
         let (m, n) = (model(p), model(q))
         let (joined, without, minus, slice) = (n.clone(), model([]), model([]), model([]))
         let contains = true
@@ -75,22 +77,22 @@ test "maps do what the standard library's do" {
             if !(n.lookup(k) is .Some(w) && w == v) { minus.insert(k.clone(), v.clone()) }
         }
         for (k, v) in n.entries() { if !(m.lookup(k) is .Some(w) && w == v) { contains = false } }
-        same(a, m) && same(a.with(b), joined) && same(a.without(b), without) && same(a.minus(b), minus) && same(a.slice(b), slice)
-            && a.contains(b) == contains && (a == b) == (m == n) && (a.cmp(b) is .Equal) == (m == n)
+        same(a, m) && same(x.with(y), joined) && same(x.without(y), without) && same(x.minus(y), minus) && same(x.slice(y), slice)
+            && x.contains(y) == contains && (a == b) == (m == n) && (a.cmp(b) is .Equal) == (m == n)
     }
 }
 test "text and binary go there and back" {
     verify.property(seed: 82, trials: 2000) { mut t =>
         let s = Store.of(pairs(mut t))
-        read(shown(s)) == s && received_as(pgood.Binary.send(s)) == shown(s)
+        read(shown(s)) == s && received_as(pgood.Send.send(s.view())) == shown(s)
     }
 }
 test "damaged binary input is refused, or a map" {
     verify.property(seed: 83, trials: 5000) { mut t =>
-        let bytes = pgood.Binary.send(Store.of(pairs(mut t)))
+        let bytes = pgood.Send.send(Store.of(pairs(mut t)).view())
         for _ in 0..t.pick(4) { let at = t.pick(bytes.len()); bytes[at] = t.draw<u8>() }
         bytes.truncate(t.pick(bytes.len() * 4))
-        let s = pgood.Binary.recv<Store>(bytes) catch { _ => return true }
+        let s = pgood.Recv.recv<NewStore>(bytes) catch { _ => return true }
         read(shown(s)) == s
     }
 }

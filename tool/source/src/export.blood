@@ -50,7 +50,7 @@ priv const WORKS: str = """
     other
     composite name schema requires
     domain name schema check not_null requires
-    type name schema align storage category preferred delimiter analyze subscript requires
+    type name schema align storage category preferred delimiter analyze subscript owned requires
     ordered
     hashed
     fn returns_table rows name schema immutable stable volatile strict parallel_safe parallel_restricted parallel_unsafe leakproof window support procedure cost security_definer search_path returns requires sql

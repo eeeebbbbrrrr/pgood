@@ -291,10 +291,11 @@ SQL names are quoted only when Postgres requires it. Every statement is preceded
 
 ### 7.1 Base types
 
-`@pg.type(name:, align:, storage:, category:, preferred:, delimiter:, analyze:, subscript:)`
+`@pg.type(owned:, name:, align:, storage:, category:, preferred:, delimiter:, analyze:, subscript:)`
 
-The author implements `pgood.InOut`, and `pgood.Binary` for the binary protocol (03, section 9.3). The order in SQL is: shell, support functions, full definition. How the type is stored follows from the struct:
+The author implements how a value is read from text and written, and if wanted the binary protocol (03, section 9.3). The order in SQL is: shell, support functions, full definition. How the type is stored follows from the struct:
 
+- `@derive(Copy)` alone, a struct of views: `INTERNALLENGTH = variable`, `STORAGE = extended`, and `ALIGNMENT = double` if it has a list of 8-byte numbers. It is read in place (03, section 9.2). `owned:` names the struct that owns the same fields. That both have the same fields is checked here, with the field that is missing.
 - `@repr(C) @derive(Copy)`: `INTERNALLENGTH` is the size of the struct, `ALIGNMENT` its alignment, `STORAGE = plain`. Only numbers, `bool` and arrays of these can be fields. **Padding is a mistake at the field**, because Postgres compares and hashes raw bytes in places. The message says how many bytes to fill.
 - `@derive(bind.Pack)`: `INTERNALLENGTH = variable`, `STORAGE = extended`.
 
