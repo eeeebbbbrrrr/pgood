@@ -1,0 +1,24 @@
+/// What the runner asks after each test: whether anything that belongs to the call was left behind.
+namespace pgood
+
+/// Memory contexts under `c` whose name starts with "pgood".
+pub fn contexts_under(c: std.ffi.MutPtr<pgsys.MemoryContextData>) -> i64 needs { std.Unsafe } {
+    let n: i64 = if c_text(c.read().name.raw()).starts_with("pgood") { 1 } else { 0 }
+    let child = c.read().firstchild
+    while !child.is_null() { n = n + contexts_under(child)
+        child = child.read().nextchild }
+    n
+}
+/// Saved errors that nobody has released.
+pub fn saved_errors() -> i64 needs { pgsys.Raw } { contexts_under(pgsys.Globals.TopMemoryContext().read()) }
+
+/// Empty if all is well. Called from SQL, outside any transaction block and any other Blood.
+pub fn left_behind() -> str needs { pgsys.Raw } {
+    let out: Vec<str> = []
+    if Core.current().read().read().outer != 0 { out.push("an entry point is still current") }
+    if pgsys.GetCurrentTransactionNestLevel() != 1 { out.push("transaction level ${pgsys.GetCurrentTransactionNestLevel()}") }
+    let (i, q) = (pgsys.InterruptHoldoffCount(), pgsys.QueryCancelHoldoffCount())
+    if i != 0 || q != 0 { out.push("interrupts held $i and $q times") }
+    if saved_errors() != 0 { out.push("${saved_errors()} saved errors") }
+    std.text.join(out, ", ")
+}

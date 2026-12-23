@@ -23,7 +23,7 @@ server_exports() { if [ "$OS" = darwin ]; then nm -gU "$1" | awk '{ print substr
 bindings() { use_server "$1"; once "bindings-$(server_id "$1")-$(cat $([ -f rules ] && echo rules) < /dev/null | cksum | tr ' ' -)" write_bindings "$1"
   mkdir -p "$2"; cp -R "$MADE/." "$2"; FLAGS="$FLAGS -I$2 -ivfsoverlay $2/overlay.yaml -idirafter $2/missing"; }
 write_bindings() { mkdir -p "$2/src"; FLAGS="$FLAGS -I$2"
-  cp "$PROBES"/../runtime/pgood/*.blood "$2/src"; cp "$PROBES"/../runtime/pgood/pgood.? "$2"
+  cp "$PROBES"/../runtime/pgood/*.blood "$2/src"; rm "$2/src/value.blood"; cp "$PROBES"/../runtime/pgood/pgood.? "$2"
   cat $([ -f rules ] && echo rules) < /dev/null > "$2/rules"
   settle "$2"
   sort_macros "$2/all.h" "$2/macros"
@@ -42,7 +42,7 @@ variant() { local n=$1 o edit=; shift; mkdir -p "$n/src"; cp built/*.h built/rul
    FLAGS="${MORE:-} $(printf '%s\n' $SERVER_FLAGS | sed -E $edit -e "s|^-I$SERVER_INC\$|-I$INC|" -e "s|$PWD/built|$PWD/$n|")"
    FLAGS=${FLAGS%%-ivfsoverlay*}; settle "$PWD/$n"; echo "$FLAGS" > "$n/flags"
    if [ -n "${MACROS:-}" ]; then sort_macros "$PWD/$n/all.h" "$n/macros"; else mkdir "$n/macros"; : > "$n/macros/integers"; fi
-   "$WORK/bindgen" "$PWD/$n" "$INC" "$PWD/$n/all.h" "$PWD/built/exports" "$n/macros/integers" $FLAGS > "$n/log" 2>&1 || { bad "bindgen $n" "$(head -30 "$n/log")"; exit 1; }) || exit 1; cp "$PROBES"/../runtime/pgood/*.blood "$n/src"; }
+   "$WORK/bindgen" "$PWD/$n" "$INC" "$PWD/$n/all.h" "$PWD/built/exports" "$n/macros/integers" $FLAGS > "$n/log" 2>&1 || { bad "bindgen $n" "$(head -30 "$n/log")"; exit 1; }) || exit 1; cp "$PROBES"/../runtime/pgood/*.blood "$n/src"; rm "$n/src/value.blood"; }
 
 # measure LABEL CMD..   runs CMD, which must succeed, and notes its time and peak memory
 measure() { local l=$1 t=$WORK/measure mem=; shift

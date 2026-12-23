@@ -1,0 +1,26 @@
+namespace pgood
+
+priv fn picked(words: Vec<str>) -> str {
+    try { let s = select(words, [15, 17, 18], 18)?
+        let majors: Vec<str> = []
+        for m in s.majors { majors.push("$m") }
+        "${std.text.join(majors, " ")} / ${std.text.join(s.filters, " ")}"
+    } catch { BadSelector { word, .. } => "refused $word" }
+}
+test "every spelling of a major" {
+    assert picked(["17"]) == "17 / "
+    assert picked(["pg17", "17.11", "15"]) == "17 15 / "
+    assert picked(["18rc1"]) == "18 / "
+    assert picked(["all"]) == "15 17 18 / "
+}
+test "no selector means the default major" {
+    assert picked([]) == "18 / "
+    assert picked(["places"]) == "18 / places"
+    assert picked(["default", "15"]) == "18 15 / "
+}
+test "a major that the project does not list is an error and not a filter" { assert picked(["16"]) == "refused 16" }
+test "names that only look like a major are filters" { assert picked(["17th", "pg_ok", "1", "17.x"]) == "18 / 17th pg_ok 1 17.x" }
+test "a test runs if any filter is in its name" {
+    let s = Selection { majors: [18], filters: ["alpha", "beta"] }
+    assert s.wants("x.alphabet") && s.wants("beta") && !s.wants("gamma")
+}

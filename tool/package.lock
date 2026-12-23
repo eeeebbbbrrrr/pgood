@@ -1,0 +1,41 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "pg"
+      url: "https://github.com/eeeebbbbrrrr/blood.git"
+      version: "0.1.0"
+      commit: "7b58148e39f53ac95334253e60abeb238814fc03"
+      hash: "blake3:9383bd3ee6f296b0e26c30dfc8fc4be3b29fee555c3923a4cf27a06f05ffc9d5"
+      path: "pkg/pg"
+      deps: ["tls", "tls.io"]
+      caps: [.Clock, .Fs, .Net, .Random]
+    }
+    LockedDep {
+      name: "tls"
+      url: "https://github.com/eeeebbbbrrrr/blood.git"
+      version: "0.1.0"
+      commit: "7b58148e39f53ac95334253e60abeb238814fc03"
+      hash: "blake3:2197276542d1a673e59b91ff6c6868edadd8310c4cd2d654ce5e3e87b24f7def"
+      path: "pkg/tls"
+      caps: [.Fs]
+    }
+    LockedDep {
+      name: "tls.io"
+      url: "https://github.com/eeeebbbbrrrr/blood.git"
+      version: "0.1.0"
+      commit: "7b58148e39f53ac95334253e60abeb238814fc03"
+      hash: "blake3:388f5e9fff997bec8a75a5bb8b56e900a03917fae84067d6526769357aa29368"
+      path: "pkg/tls/io"
+      deps: ["tls"]
+      caps: [.Fs, .Net]
+    }
+    LockedDep {
+      name: "toml"
+      url: "https://github.com/eeeebbbbrrrr/blood.git"
+      version: "0.1.0"
+      commit: "7b58148e39f53ac95334253e60abeb238814fc03"
+      hash: "blake3:f0aad1925d648c788bafea66f2ae4b56634b457c288f2f325191b99ee2632921"
+      path: "pkg/toml"
+    }
+  ]
+}

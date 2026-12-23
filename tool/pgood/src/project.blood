@@ -1,0 +1,54 @@
+/// The author's project: pgood.toml and package.blood (06, section 3.3).
+namespace pgood
+
+@derive(Eq, Show) pub struct Settings { pub versions: Vec<u32>, pub usual: u32, pub timeout: u64 = 30, pub jobs: u64 = 0 }
+pub struct Project { pub root: str, pub name: str, pub settings: Settings }
+
+/// The nearest directory at or above `from` that has a pgood.toml.
+pub fn find_project(from: str) -> Project needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    let root = std.sys.Fs.resolve(from)?
+    while !std.sys.Fs.exists("$root/pgood.toml")? {
+        let up = above(root)
+        if up == root { fail Stop { code: 2, why: "no pgood.toml here or in any directory above" } }
+        root = up
+    }
+    let settings = settings_of(read("$root/pgood.toml")?)?
+    let .Some(name) = package_name(read("$root/package.blood")?) else { fail Stop { code: 2, why: "$root/package.blood has no name" } }
+    Project { root, name, settings }
+}
+
+pub fn package_name(manifest: str) -> Option<str> {
+    for l in manifest.split("name:") {
+        let t = l.trim()
+        if t.starts_with("\"") { return .Some(t.split("\"")[1].clone()) }
+    }
+    .None
+}
+
+priv fn wrong(why: str) -> Stop { Stop { code: 2, why: "pgood.toml: $why" } }
+/// Unknown keys are errors. The sections of the plan that no command reads yet are unknown too.
+pub fn settings_of(text: str) -> Settings fails { Stop } {
+    let doc = toml.parse(text) catch { e => fail wrong("line ${e.line}, column ${e.col}: ${std.text.show(e)}") }
+    let s = Settings { versions: [], usual: 0 }
+    let .Table { entries } = doc else { fail wrong("not a table") }
+    for section in entries {
+        let .Table { entries: keys } = section.value else { fail wrong("unknown key `${section.key}`") }
+        for k in keys {
+            match ("${section.key}.${k.key}", k.value) {
+                ("postgres.versions", .Array { items }) => for i in items { s.versions.push(whole(k.key, i)?.to_u32()) }
+                ("postgres.default", v) => s.usual = whole(k.key, v)?.to_u32()
+                ("test.timeout", v) => s.timeout = whole(k.key, v)?
+                ("test.jobs", v) => s.jobs = whole(k.key, v)?
+                _ => fail wrong("unknown key `${k.key}` in [${section.key}]")
+            }
+        }
+    }
+    if s.versions.is_empty() { fail wrong("[postgres] needs `versions`, such as [17, 18]") }
+    if s.usual == 0 { s.usual = s.versions[s.versions.len() - 1] }
+    if !s.versions.contains(s.usual) { fail wrong("`default` is not one of `versions`") }
+    s
+}
+priv fn whole(key: str, v: toml.Value) -> u64 fails { Stop } {
+    if v is .Int { v: n } { if n > 0 && n < 100000 { return n.to_u64() } }
+    fail wrong("`$key` must be a whole number above 0")
+}

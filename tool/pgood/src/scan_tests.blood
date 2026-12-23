@@ -1,0 +1,38 @@
+namespace pgood
+
+priv fn names(text: str) -> str {
+    try { let out: Vec<str> = []
+        for i in scan("a.blood", text)?.items { out.push("${i.namespace_}.${i.name}:${i.line}") }
+        std.text.join(out, " ")
+    } catch { BadSource { line, why, .. } => "line $line: $why" }
+}
+priv fn projected(text: str) -> str { try { scan("a.blood", text)?.text } catch { BadSource { why, .. } => why } }
+
+test "tests and functions are found with their namespace and line" {
+    assert names("namespace a.b\n@pg.test\npub fn one() { }\nnamespace c\n@pg.fn pub fn two(x: i32, y: str) -> i64 fails { E } { 1 }\n") == "a.b.one:2 c.two:5"
+}
+test "annotations in strings and comments are not annotations" {
+    assert names("namespace a\n// @pg.test\nfn f() -> str { \"@pg.test $${g(\"@pg.fn\")} \\\"@pg.fn\" }\nfn q() -> u8 { '\"' }\n@pg.test pub fn t() {}") == "a.t:5"
+}
+test "what a function takes, returns and can do is read" {
+    let r = try { scan("a.blood", "namespace a\n@pg.fn\npub fn f(a: str, b: bool,\n    c: i64) -> str\n    needs { std.Unsafe, x.Y } // why\n    fails { E } { \"\" }")?.items } catch { _ => [] }
+    assert r.len() == 1
+    assert r[0].params == [.Text, .Bool, .Int8]
+    assert r[0].result == Kind.Text && r[0].fallible && r[0].expects.is_none()
+}
+test "what a test must end with" {
+    let r = try { scan("a.blood", "namespace a\n@pg.test(sqlstate: \"22P02\",\n         error: \"say \\\"no\\\"\")\npub fn f() fails { E } { }")?.items } catch { _ => [] }
+    assert r.len() == 1
+    assert r[0].expects == .Some(Expect { sqlstate: "22P02", error: "say \"no\"" })
+}
+test "what is not understood is an error with its line" {
+    assert names("namespace a\n\n@pg.type\nstruct A { }") == "line 3: @pg.type is not supported yet, only @pg.test and @pg.fn"
+    assert names("namespace a\n@pg.fn\npub fn f(a: Vec<u8>) { }") == "line 3: parameters of type `Vec<u8>` are not supported yet"
+    assert names("namespace a\n@pg.test\npub fn f() -> i32 { 1 }") == "line 3: a test takes nothing and returns nothing"
+    assert names("namespace a\n@pg.test\nfn f() { }").starts_with("line 3: expected `pub fn `")
+    assert names("namespace a\n@pg.test(slow: \"x\") pub fn f() { }").starts_with("line 2: @pg.test has no `slow`")
+}
+test "blanking moves nothing and keeps doc comments attached" {
+    let text = "namespace a\n/// Doc.\n@pg.test(error: \"x\")\npub fn f() { }\n@pg.fn pub fn g() { }\n"
+    assert projected(text) == "namespace a\n/// Doc.\n//                  \npub fn f() { }\n       pub fn g() { }\n"
+}

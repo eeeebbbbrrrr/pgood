@@ -13,7 +13,7 @@ bindings "$PG_BIN" "$PWD/pgsys"
 sed 's/^time /note bindgen: /' pgsys/log
 measure "bindgen, all steps" "$WORK/bindgen" "$PWD/pgsys" "$INC" "$PWD/pgsys/all.h" "$PWD/pgsys/exports" "$PWD/pgsys/macros/integers" $FLAGS
 
-cp -R pgsys again && rm -rf again/src/* && cp "$PROBES"/../runtime/pgood/*.blood again/src
+cp -R pgsys again && rm -rf again/src/* && cp "$PROBES"/../runtime/pgood/*.blood again/src && rm again/src/value.blood
 must "$WORK/bindgen" "$PWD/again" "$INC" "$PWD/pgsys/all.h" "$PWD/pgsys/exports" "$PWD/pgsys/macros/integers" $FLAGS
 for f in src shims.c package.blood index.txt; do cmp -s <(cat pgsys/$f pgsys/$f/* 2>/dev/null) <(cat again/$f again/$f/* 2>/dev/null) || echo "$f"; done > differ
 is "two generations are byte-identical" "" "$(cat differ)"

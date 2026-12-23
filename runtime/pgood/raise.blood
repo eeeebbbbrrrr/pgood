@@ -1,0 +1,81 @@
+/// How an error leaves Blood, and what a trap becomes (02, sections 2.4 and 4). Generated entry points call these.
+namespace pgood
+
+pub const OUT_OF_MEMORY: i32 = 8389
+pub const INTERNAL_ERROR: i32 = 2600
+priv const ERROR: i32 = 21
+priv const WARNING: i32 = 19
+
+/// A C string in `c`. NULL for an empty one.
+priv fn c_string_in(c: std.ffi.MutPtr<pgsys.MemoryContextData>, s: str) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error } {
+    if s.is_empty() { return std.ffi.MutPtr.null() }
+    let p = std.ffi.MutPtr.from_raw<u8>(pgsys.MemoryContextAlloc(c, s.len() + 1)?.raw())
+    for i in 0..s.len() { p.write_at(i, s.byte(i)) }
+    p.write_at(s.len(), 0u8)
+    p
+}
+/// A C string in the current memory context.
+pub fn c_string(s: str) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error } {
+    if s.is_empty() { return std.ffi.MutPtr.from_raw(c"".as_ptr()) }
+    c_string_in(pgsys.Globals.CurrentMemoryContext().read(), s)?
+}
+
+/// Builds an ErrorData in a context of its own.
+priv fn build(e: Error) -> std.ffi.MutPtr<pgsys.ErrorData> needs { pgsys.Raw } fails { Error } {
+    let c = pgsys.AllocSetContextCreateInternal(pgsys.Globals.TopMemoryContext().read(), std.ffi.MutPtr.from_raw(c"pgood error".as_ptr()), 0, 1024, 8192)?
+    errdefer { let _ = try { pgsys.MemoryContextDelete(c)? } catch { _ => {} } }
+    let d = std.ffi.MutPtr.from_raw<pgsys.ErrorData>(pgsys.MemoryContextAllocZero(c, std.mem.size_of<pgsys.ErrorData>())?.raw())
+    d.write(pgsys.ErrorData {
+        elevel: ERROR, sqlerrcode: e.state, assoc_context: c, output_to_server: true, output_to_client: true
+        message: c_string_in(c, e.message)?, detail: c_string_in(c, e.detail)?, detail_log: c_string_in(c, e.detail_log)?, hint: c_string_in(c, e.hint)?, context: c_string_in(c, e.context)?
+        schema_name: c_string_in(c, e.schema)?, table_name: c_string_in(c, e.table)?, column_name: c_string_in(c, e.column)?, datatype_name: c_string_in(c, e.datatype)?, constraint_name: c_string_in(c, e.constraint)?
+        internalquery: c_string_in(c, e.query)?, filename: c_string_in(c, e.file)?, funcname: c_string_in(c, e.function)?
+        lineno: e.line, cursorpos: e.cursor, internalpos: e.position, hide_stmt: e.hide_stmt, hide_ctx: e.hide_ctx
+        ..d.read()
+    })
+    d
+}
+
+/// The end of every fallible entry point: decides which error C raises.
+pub fn hand_over(e: Error) needs { pgsys.Raw } {
+    let now = waiting()
+    if !now.is_null() && e.raised { return }
+    if is_cancel(now) { return }
+    if !now.is_null() { set_waiting(std.ffi.MutPtr.null())
+        release(now) }
+    try {
+        let d = build(e)?
+        if e.raised { set_waiting(d) } else { defer release(d)
+            pgsys.ThrowErrorData(d)? }          // caught at once; adds CONTEXT, like any ereport
+    } catch { _ => {} }                         // that error, or the lack of memory for it, is waiting now
+}
+
+/// Blood names closures and generic functions by a 64-digit hash. A user has no use for it.
+pub fn without_hashes(m: [u8]) -> str {
+    let out: Vec<u8> = Vec.new()
+    let i: u64 = 0
+    while i < m.len() {
+        let n: u64 = 0
+        if m[i] == '#' { while i + 1 + n < m.len() && ((m[i + 1 + n] >= '0' && m[i + 1 + n] <= '9') || (m[i + 1 + n] >= 'a' && m[i + 1 + n] <= 'f')) { n = n + 1 } }
+        if n == 64 { i = i + 65 } else { out.push(m[i])
+            i = i + 1 }
+    }
+    (std.text.from_utf8_slice(out) ?? "").clone()
+}
+
+/// After a trap: the frames that would have cleaned up are gone.
+pub fn trapped(code: i32, msg: [u8]) needs { pgsys.Raw } {
+    if fault(.Reporting) { let _ = msg[msg.len()] }
+    let state = if code == 7 || code == 11 || code == 13 { OUT_OF_MEMORY } else { INTERNAL_ERROR }
+    hand_over(Error.new(state, "Blood ${without_hashes(msg)}"))
+}
+
+/// The waiting error becomes a warning, for a callback that must not raise.
+pub fn report() needs { pgsys.Raw } {
+    let e = waiting()
+    set_waiting(std.ffi.MutPtr.null())
+    pgsys.ErrorData.elevel(e).write(WARNING)
+    try { pgsys.ThrowErrorData(e)? } catch { _ => {} }
+    pgsys.ErrorData.elevel(e).write(ERROR)      // for the errors that are static in C
+    release(e)
+}

@@ -1,0 +1,14 @@
+/// SQL values that generated entry points convert by copying. The views of 03 replace these.
+namespace pgood
+
+/// One copy. NULL never gets here: such functions are strict.
+pub fn text_in(d: u64) -> str needs { pgsys.Raw } fails { Error } {
+    let p = pgsys.pg_detoast_datum_packed(std.ffi.MutPtr.from_raw(d))?
+    let v = std.ffi.MutPtr.from_raw<pgsys.varlena>(p.raw())
+    let from = std.ffi.MutPtr.from_raw<u8>(pgsys.VARDATA_ANY(v).raw())   // from 19 a function of a void pointer
+    let b: Vec<u8> = Vec.new()
+    for i in 0..pgsys.VARSIZE_ANY_EXHDR(v) { b.push(from.read_at(i)) }
+    (std.text.from_utf8_slice(b) ?? "").clone()
+}
+/// Two copies: to a C string, then to a text.
+pub fn text_out(s: str) -> u64 needs { pgsys.Raw } fails { Error } { pgsys.cstring_to_text(c_string(s)?)?.raw() }

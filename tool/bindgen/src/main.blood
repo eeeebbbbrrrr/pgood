@@ -2,9 +2,10 @@
 ///
 ///     bindgen resolve OUT INCLUDE_DIR UMBRELLA CLANG_FLAGS..
 ///     bindgen OUT INCLUDE_DIR UMBRELLA EXPORTS CONSTANTS CLANG_FLAGS..
+///     bindgen server OUT INCLUDE_DIR POSTGRES RUNTIME CPPFLAGS..
 ///
-/// The first makes the headers compile where a library they include is not installed; see resolve.blood.
-/// Everything after it, this program's second form included, needs the flags
+/// The last does everything for one install, as `pgood` does; see server.blood. The first makes the headers compile where
+/// a library they include is not installed; see resolve.blood. Everything after that, this program's second form included, needs the flags
 /// `-ivfsoverlay OUT/overlay.yaml -idirafter OUT/missing`.
 ///
 /// Bound are the declarations in INCLUDE_DIR, and the types from elsewhere that those mention. Nothing else.
@@ -34,39 +35,32 @@ pub fn main() -> u8 {
 
 priv fn complain(what: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bindgen: $what"); 1 }
 
-/// Times each step, for the measurements in the plan.
-@derive(Copy) priv struct Watch { last: u64 }
-priv fn Watch.lap(mut w: Watch, what: str) needs { std.sys.Clock, std.sys.Stdio } {
-    let now = std.sys.Clock.now()
-    std.sys.Stdio.eprintln("time $what ${(now - w.last) / 1_000_000} ms")
-    w.last = now
-}
-
-priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, Schema, std.Malformed, std.Overflow, Stuck } {
+priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, Schema, std.Malformed, std.Overflow, Stuck } {
     if args.len() > 3 && args[0] == "resolve" { run_resolve(args[1], args[2], args[3], args.slice(4, args.len()))?; return }
+    if args.len() > 4 && args[0] == "server" {
+        let r = Request { out: args[1].clone(), include_dir: args[2].clone(), postgres: args[3].clone(), fixed: args[4].clone(), rules: std.sys.Fs.read_text("${args[4]}/rules")?, cppflags: args.slice(5, args.len()) }
+        for l in bind(r)? { std.sys.Stdio.eprintln(l) }
+        return
+    }
     if args.len() < 5 { std.sys.Stdio.eprintln("usage: bindgen [resolve] OUT INCLUDE_DIR UMBRELLA [EXPORTS CONSTANTS] CLANG_FLAGS.."); return }
-    let out = args[0].clone()
-    let umbrella = args[2].clone()
-    let flags = args.slice(5, args.len())
     let exports: Set<str> = Set.new()
     for s in std.sys.Fs.read_text(args[3])?.lines() { exports.insert(s.clone()) }
-    let constants = std.sys.Fs.read_text(args[4])?.lines()
+    for l in generate(args[0], args[1], args[2], exports, std.sys.Fs.read_text(args[4])?.lines(), args.slice(5, args.len()))? { std.sys.Stdio.eprintln(l) }
+}
 
-    let w = Watch { last: std.sys.Clock.now() }
+/// Writes the package. OUT must have `rules`, and `unresolved.txt` from `run_resolve`. The result is what was left out
+/// and why, for the user.
+pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, constants: Vec<str>, flags: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, Schema, std.Malformed, std.Overflow, Stuck } {
     let ast = "$out/ast.json"
     clang(flags, ["-fsyntax-only", "-Xclang", "-ast-dump=json", umbrella.clone()], .File { path: ast.clone() })?
-    w.lap("clang")
     let tops = read_file(ast)?
-    w.lap("read")
     std.sys.Fs.remove(ast)?
     let lost = Lost.read(std.sys.Fs.read_text("$out/unresolved.txt")?)
-    let m = build_model(tops, args[1], lost.types.clone())
-    w.lap("model")
+    let m = build_model(tops, include_dir, lost.types.clone())
 
     std.sys.write_text("$out/facts.c", facts_program(m, umbrella, constants))?
     clang(flags, ["-O0", "$out/facts.c", "-o", "$out/facts"], .Capture)?
     let f = read_facts(std.sys.Process.run(std.sys.command("$out/facts"))?.stdout)?
-    w.lap("facts")
 
     let rules = read_rules(std.sys.Fs.read_text("$out/rules")?)
 
@@ -78,7 +72,7 @@ priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, 
     let constant_count: u64 = 0
     let consts = emit_constants(m, f, mut constant_count)
 
-    let symbols: Vec<str> = ["\"pgsys_*\"", "\"pgood_call\"", "\"pgood_slot\""]
+    let symbols: Vec<str> = ["\"pgsys_*\"", "\"pgood_call\"", "\"pgood_slot\"", "\"pgood_fault\""]
     for s in calls.symbols { symbols.push("\"$s\"") }
     std.sys.write_text("$out/package.blood", "Package { name: \"pgsys\", src: \"src\", ffi: Ffi { symbols: [${std.text.join(symbols, ", ")}] } }\n")?
     std.sys.write_text("$out/src/types.blood", types.types)?
@@ -95,8 +89,7 @@ priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, 
     let counts = count_model(m, exports)
     counts.push("shims\t${calls.shim_count}\nrecord parameters\t${calls.by_value}\nrecord results\t${calls.record_results}\nvolatile globals\t${calls.volatiles}\nfield functions\t${types.field_functions}\nrecords mapped\t${types.mapped}\nrecords checked against C\t${types.checked}\nrecords unmapped\t${types.unmapped.len()}\nleft out for a missing header\t${lost.total(calls.left_out, types.left_out)}\nconstants\t$constant_count\nnode tags\t${nodes.tags}\nnode tags with a record\t${nodes.with_record}\nlevels below NodeTag\t${nodes.depth}\n")
     std.sys.write_text("$out/counts.txt", counts)?
-    w.lap("emit")
-    for l in lost.warnings(calls.left_out, types.left_out) { std.sys.Stdio.eprintln(l) }
+    lost.warnings(calls.left_out, types.left_out)
 }
 
 /// Clang's output passes the 128 MiB that `Process.run` can capture, so it goes through a file. Mapping

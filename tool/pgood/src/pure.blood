@@ -1,0 +1,35 @@
+/// The project's ordinary tests, which `blood test` runs without a server.
+namespace pgood
+
+@derive(std.Json) priv struct Observation { stop: str, detail: str }
+@derive(std.Json) priv struct Choice { name: str, refusal: str, observation: Option<Observation> }
+@derive(std.Json) priv struct Answer { picked: u64, cached: u64, passed: u64, failed: u64, skipped: u64, refused: u64, choices: Vec<Choice> }
+
+@derive(Eq, Show) pub struct Pure { pub passed: u64, pub cached: u64, pub skipped: u64, pub failed: Vec<(str, str)> }
+
+/// Reads what `blood test --json` prints.
+pub fn pure_of(json: str) -> Pure fails { std.json.Bad } {
+    let a = std.json.decode<Answer>(json)?
+    let out = Pure { passed: a.passed, cached: a.cached, skipped: a.skipped, failed: [] }
+    for c in a.choices {
+        if !c.refusal.is_empty() { out.failed.push((c.name.clone(), c.refusal.clone())) }
+        else if c.observation is .Some(o) { if o.stop != "Complete" { out.failed.push((c.name.clone(), o.detail.trim().clone())) } }
+    }
+    out
+}
+
+/// `-k` gives Blood the filters. Blood looks only at the author's files: the other packages have tests of their own.
+pub fn run_pure(blood: str, workspace: str, package: str, files: Vec<(str, str)>, filters: Vec<str>, release: bool) -> Pure needs { std.sys.Process } fails { Stop } {
+    let argv: Vec<str> = [blood.clone(), "test"]
+    for (f, _) in files { if f.ends_with("_tests.blood") { argv.push("$package/$f") } }
+    if argv.len() == 2 { return Pure { passed: 0, cached: 0, skipped: 0, failed: [] } }
+    argv.push("--json")
+    argv.push(if release { "--release" } else { "--dev" })
+    for f in filters { argv.push("-k"); argv.push(f.clone()) }
+    let c = std.sys.argv_command(argv)
+    c.stdout = .Capture
+    c.stderr = .Capture
+    c.cwd = workspace.clone()
+    let r = std.sys.Process.run_status(c) catch { e => fail Stop { code: 3, why: "cannot run $blood: ${std.text.show(e)}" } }
+    pure_of(r.stdout) catch { _ => fail Stop { code: 1, why: "blood test failed\n${r.stdout}${r.stderr}" } }
+}

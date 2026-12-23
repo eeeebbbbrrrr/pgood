@@ -1,0 +1,74 @@
+/// The code between Postgres and an author's functions: Blood exports, C entry points and SQL (02 section 2.5, 04).
+/// It covers the types in `Kind`. CODEGEN-W4 to W6 replace it.
+namespace pgood
+
+pub struct Glue { pub blood: str, pub c: str, pub functions: str, pub tests: str, pub exports: Vec<str> }
+pub struct Twice { pub name: str, pub first: str, pub second: str }
+
+priv fn Kind.abi(k: Kind) -> str { match k { .Nothing => "()", .Int4 => "i32", .Int8 => "i64", .Bool => "bool", .Text => "u64" } }
+priv fn Kind.c(k: Kind) -> str { match k { .Nothing => "void", .Int4 => "int32", .Int8 => "int64", .Bool => "bool", .Text => "uint64" } }
+priv fn Kind.sql(k: Kind) -> str { match k { .Nothing => "void", .Int4 => "int4", .Int8 => "int8", .Bool => "bool", .Text => "text" } }
+priv fn Kind.get(k: Kind, i: u64) -> str { match k { .Int4 => "PG_GETARG_INT32($i)", .Int8 => "PG_GETARG_INT64($i)", .Bool => "PG_GETARG_BOOL($i)", _ => "(uint64) PG_GETARG_DATUM($i)" } }
+priv fn Kind.put(k: Kind, e: str) -> str { match k { .Nothing => e.clone(), .Int4 => "ret = Int32GetDatum($e)", .Int8 => "ret = Int64GetDatum($e)", .Bool => "ret = BoolGetDatum($e)", .Text => "ret = (Datum) $e" } }
+priv fn Kind.zero(k: Kind) -> str { match k { .Nothing => "()", .Int4 => "0i32", .Int8 => "0i64", .Bool => "false", .Text => "0u64" } }
+
+/// The name in both languages. Postgres has functions with short names of its own.
+pub fn Item.symbol(i: Item) -> str { if i.expects.is_some() { "pgood_test_${i.name}" } else { "pgood_fn_${i.name}" } }
+pub fn Item.full_name(i: Item) -> str { "${i.namespace_}.${i.name}" }
+
+/// `testing`: also what `pgood test` asks for: faults, and what a test left behind.
+pub fn glue(items: Vec<Item>, testing: bool) -> Glue fails { Twice } {
+    let seen: Map<str, str> = Map.new()
+    let g = Glue { blood: "", c: "", functions: "", tests: "", exports: ["Pg_magic_func"] }
+    g.blood = "/// Written by pgood. The exports of the library: C calls these.\nnamespace glue\n\n@export(\"pgood_trapped\") pub fn trapped(code: i32, msg: [u8]) { provide { std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core } { pgood.trapped(code, msg) } }\n@export(\"pgood_report\") pub fn report() { provide { std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core } { pgood.report() } }\n"
+    g.c = "/* Written by pgood. */\n#include \"pgood.h\"\n\nPG_MODULE_MAGIC;\n"
+    g.tests = "create schema pgood_tests;\n"
+    for i in items {
+        let symbol = i.symbol()
+        if seen.lookup(symbol) is .Some(first) { fail Twice { name: i.name.clone(), first, second: "${i.file}:${i.line}" } }
+        seen.insert(symbol, "${i.file}:${i.line}")
+        g.add(i)
+    }
+    if testing { g.add_testing() }
+    g
+}
+
+priv fn Glue.add(mut g: Glue, i: Item) {
+    let symbol = i.symbol()
+    let params: Vec<str> = []
+    let args: Vec<str> = []
+    let c_types: Vec<str> = []
+    let c_args: Vec<str> = []
+    let sql: Vec<str> = []
+    let fallible = i.fallible || i.result is .Text
+    for n in 0..i.params.len() {
+        let k = i.params[n]
+        if k is .Text { fallible = true }
+        params.push("a$n: ${k.abi()}")
+        args.push(if k is .Text { "pgood.text_in(a$n)?" } else { "a$n" })
+        c_types.push(k.c())
+        c_args.push(k.get(n))
+        sql.push(k.sql())
+    }
+    let call = "${i.full_name()}(${std.text.join(args, ", ")})${if i.fallible { "?" } else { "" }}"
+    if i.result is .Text { call = "pgood.text_out($call)?" }
+    let returns = if i.result is .Nothing { "" } else { " -> ${i.result.abi()}" }
+    let body = if fallible { "try { $call } catch { e => { pgood.hand_over(e); ${i.result.zero()} } }" } else { call }
+    g.blood.push("@export(\"$symbol\") pub fn $symbol(${std.text.join(params, ", ")})$returns { provide { std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core } { $body } }\n")
+
+    let entry = "entry_$symbol"
+    g.c.push("\nextern ${i.result.c()} $symbol(${if c_types.is_empty() { "void" } else { std.text.join(c_types, ", ") }});\nPG_FUNCTION_INFO_V1($entry);\nDatum\n$entry(PG_FUNCTION_ARGS)\n{\n\tDatum\t\tret = 0;\n\n\tPGOOD_ENTER(${i.result.put("$symbol(${std.text.join(c_args, ", ")})")}, pgood_raise);\n\treturn ret;\n}\n")
+    g.exports.push(entry.clone())
+    g.exports.push("pg_finfo_$entry")
+    if i.expects.is_some() { g.tests.push("create function pgood_tests.\"${i.name}\"() returns void language c as :library, '$entry';\n") }
+    else { g.functions.push("create function \"${i.name}\"(${std.text.join(sql, ", ")}) returns ${i.result.sql()} strict language c as :library, '$entry';\n") }
+}
+
+/// A fault is a number that Blood sets and this C reads (runtime/testing/fault.blood).
+priv fn Glue.add_testing(mut g: Glue) {
+    g.blood.push("@export(\"pgood_left_behind\") pub fn left_behind() -> u64 { provide { std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core } { try { pgood.text_out(pgood.left_behind())? } catch { e => { pgood.hand_over(e); 0u64 } } } }\n")
+    g.c.push("\nuint32\t\tpgood_fault;\nextern ErrorData *pgood_copy(void);\nErrorData *\npgood_copy(void)\n{\n\tif (pgood_fault == 1)\n\t\telog(ERROR, \"simulated failure while copying\");\n\treturn CopyErrorData();\n}\n")
+    g.c.push("\nextern uint64 pgood_left_behind(void);\nPG_FUNCTION_INFO_V1(entry_left_behind);\nDatum\nentry_left_behind(PG_FUNCTION_ARGS)\n{\n\tDatum\t\tret = 0;\n\n\tPGOOD_ENTER(ret = (Datum) pgood_left_behind(), pgood_raise);\n\treturn ret;\n}\n")
+    g.exports.push("entry_left_behind"); g.exports.push("pg_finfo_entry_left_behind")
+    g.tests.push("create function pgood_tests.pgood_left_behind() returns text language c as :library, 'entry_left_behind';\n")
+}

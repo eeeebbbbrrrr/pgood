@@ -1,0 +1,7 @@
+Workspace {
+    members: ["bindgen", "analyze", "pgood"]
+    grants: [
+        Grant { via: ["pg", "tls"], caps: [.Fs] }
+        Grant { via: ["pg", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

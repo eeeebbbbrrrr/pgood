@@ -1,0 +1,45 @@
+/// Which majors and which tests the words of a command name (06, section 2.2).
+namespace pgood
+
+@derive(Eq, Show) pub struct Selection { pub majors: Vec<u32>, pub filters: Vec<str> }
+pub struct BadSelector { pub word: str, pub why: str }
+
+@derive(Eq) priv enum Word { Major(u32), All, Default, Filter }
+
+/// `17`, `pg17`, `17.11`, `19rc1`, `all` and `default` select; any other word is a name filter.
+priv fn word_of(w: str) -> Word {
+    if w == "all" { return .All }
+    if w == "default" { return .Default }
+    let n: view str = if w.starts_with("pg") { w[2..w.len()] } else { w[0..w.len()] }
+    if n.len() < 2 || !digit(n.byte(0)) || !digit(n.byte(1)) { return .Filter }
+    if n.len() > 2 {
+        let rest: view str = n[2..n.len()]
+        if !(rest.starts_with(".") || rest.starts_with("rc") || rest.starts_with("beta") || rest.starts_with("devel")) { return .Filter }
+        for i in 1..rest.len() { let c = rest.byte(i)
+            if !digit(c) && rest.starts_with(".") { return .Filter } }
+    }
+    .Major((n.byte(0) - '0').to_u32() * 10 + (n.byte(1) - '0').to_u32())
+}
+priv fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+
+/// `configured` is `versions` in pgood.toml, in order. A selector outside it is an error, never a filter.
+pub fn select(words: Vec<str>, configured: Vec<u32>, usual: u32) -> Selection fails { BadSelector } {
+    let s = Selection { majors: [], filters: [] }
+    for w in words {
+        match word_of(w) {
+            .All => for m in configured { s.add(m) }
+            .Default => s.add(usual)
+            .Major(m) => if configured.contains(m) { s.add(m) } else { fail BadSelector { word: w.clone(), why: "pgood.toml does not list Postgres $m" } }
+            .Filter => s.filters.push(w.clone())
+        }
+    }
+    if s.majors.is_empty() { s.add(usual) }
+    s
+}
+priv fn Selection.add(mut s: Selection, major: u32) { if !s.majors.contains(major) { s.majors.push(major) } }
+/// A test runs if its name contains any of the filters, or if there are none.
+pub fn Selection.wants(s: Selection, name: str) -> bool {
+    if s.filters.is_empty() { return true }
+    for f in s.filters { if name.contains(f) { return true } }
+    false
+}
