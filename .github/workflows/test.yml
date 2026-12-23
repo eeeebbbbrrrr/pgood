@@ -15,4 +15,14 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: tool
+          file: tool/linux/Dockerfile
+          tags: pgood-linux
+          load: true
+          cache-from: "type=gha,scope=${{ matrix.os }}"
+          cache-to: "type=gha,scope=${{ matrix.os }},mode=max"
       - run: tool/linux/run
+        env: { PGOOD_IMAGE_READY: 1 }
