@@ -1,6 +1,6 @@
 # pgood
 
-The command that extension authors use. It sets up Postgres, runs development servers and runs tests; it does not build or install extensions yet. [06](../../docs/plan/06-tooling-and-testing.md) specifies the rest; [section 8.7](../../docs/plan/06-tooling-and-testing.md#87-what-exists) says where the program stands.
+The command that extension authors use. It starts projects, builds extensions, runs them in development servers, tests and installs them, and sets up Postgres. [06](../../docs/plan/06-tooling-and-testing.md) specifies it, with what is still to come.
 
 You need [the Blood that PGOOD needs](../../tool/blood/README.md) on your `PATH`, and clang. Postgres is optional: `pgood init` builds it.
 
@@ -16,10 +16,44 @@ cd ../runtime/tests                                # the first project that uses
 ../../.dev/bin/pgood test all trap --release       # every major, tests with "trap" in their name
 
 cd ../../tool/testing/live                         # the runner itself, on a project that goes wrong
-PGOOD=$PWD/../../../.dev/bin/pgood blood test
+PGOOD=$PWD/../../../.dev/bin/pgood blood test src/live_tests.blood --timeout 120
+PGOOD=$PWD/../../../.dev/bin/pgood blood test src/new_tests.blood --timeout 300     # from `new` to a query, and wrong programs
 ```
 
 [`tool/linux/run`](../linux/run) runs all of PGOOD's tests on Linux, in a container with Postgres 15 to 19. It needs only Docker. `PGOOD_LIVE=1 tool/linux/run` also builds a Postgres and runs development servers; without Docker: `PGOOD_LIVE=/an/empty/directory blood test --tag live`.
+
+## An extension
+
+```sh
+pgood new geo && cd geo
+pgood run                           # build, create the extension in a server of this checkout, open psql
+pgood run -c "select greet('you')"  # the same, for one statement
+pgood check all                     # mistakes in all of the code, on every major
+pgood test all                      # tests on every major
+pgood expand                        # the SQL script; --source, --glue and --c show the rest
+pgood install                       # a release build, into your own Postgres; --dry-run shows where
+```
+
+After an edit, `pgood run` takes under a second. It keeps tables and data as long as the SQL of the extension stays the same; `--fresh` starts with an empty database. A mistake is shown at its line in your file:
+
+```text
+src/geo.blood:4:31: cuont is not bound [unbound_name]
+  4 | pub fn a(count: i32) -> i32 { cuont + 1 }
+    |                               ^
+```
+
+`pgood.toml` says what the extension is. Only `[postgres]` is required:
+
+```toml
+[extension]
+version = "0.1.0"                   # also name, comment, schema, requires, relocatable, superuser, trusted
+[postgres]
+versions = [17, 18]
+default = 18
+[run]                               # the development server
+create = ["hstore"]                 # extensions to create first
+conf = { work_mem = "64MB" }
+```
 
 ## Postgres installs
 
@@ -56,7 +90,7 @@ With `--json`, every result is one JSON object on a line of standard output. Exi
 
 ## Tests
 
-A project has a `pgood.toml` with at least `[postgres] versions = [17, 18]`, a `package.blood` that depends on `pgsys`, and sources in `src/`. A test looks like this:
+`pgood test` runs the `test` blocks of your source with Blood, and `@pg.test` functions in a server where the extension has been created:
 
 ```blood
 @pg.test(sqlstate: "22012", error: "division by zero")

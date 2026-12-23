@@ -129,6 +129,25 @@ Architecture rule 6.3.1 turns each annotation line into `//` plus spaces. A clos
 
 That compiles (C2, RAN). The cost is that Blood's own hover text loses the doc in that file. The item model keeps it for SQL comments, and `pgood lsp` can restore it. The template style closes on the last argument line, which avoids the case.
 
+### 2.5 Codes of mistakes
+
+A code never changes its meaning, so that tools and agents can rely on it. `PG01..` are from `tool/source`, the others from `tool/schema` and `tool/project`.
+
+| Code | Mistake |
+|---|---|
+| PG0101 | a string, bracket or annotation that does not end or cannot be read |
+| PG0102 | no such annotation, argument or value |
+| PG0103 | an annotation where it cannot stand |
+| PG0104 | an `@pg.only` that is wrong, or leaves code in no version |
+| PG0105 | the item cannot be what its annotation says: not `pub`, generic, wrong signature |
+| PG0106 | options or annotations that exclude each other or need another |
+| PG0107 | something that PGOOD understands but cannot build yet |
+| PG0201 | a type that SQL does not have |
+| PG0301 to PG0313 | SQL objects that cannot be created (section 8) |
+| PG0314, PG0315 | custom SQL: a wrong `creates`, or a wrong gate in a file |
+| PG0316 | a file that `@pg.sql_file` names is not there |
+
+
 ## 3. The item model
 
 The collector reads the author's source once. It reads item headers, not bodies: parameter lists, result types, `fails`, field and variant lists. It is part of `tool/source` (06, section 4.4), in [`model.blood`](../../tool/source/src/model.blood). An item or member is in the model if it carries an annotation. An annotated item must be `pub`.
@@ -908,11 +927,11 @@ Open:
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
 | CODEGEN-W1 | Move P1 to P9 into `probes/`. Done, on macOS arm64 | AR-1 | one command reproduces them |
-| CODEGEN-W2 | Annotation parser and error codes. **Parser, names, keys, value types and places: done** ([`known.blood`](../../tool/source/src/known.blood)). Open: numbered error codes, and the rules between options, such as `security_definer` with `search_path` | TOOLING-5 | rejection suite for section 2 passes |
-| CODEGEN-W3 | Collector and item model | W2 | agrees with `blood map --sig` on every example |
+| CODEGEN-W2 | Annotation parser and error codes. **Parser, names, keys, value types and places: done** ([`known.blood`](../../tool/source/src/known.blood)). Numbered codes (2.5) and the rules between the options of `@pg.fn`: **done** | TOOLING-5 | rejection suite for section 2 passes |
+| CODEGEN-W3 | Collector and item model. **Done**; `items.blood` in `tool/schema` makes SQL objects of them | W2 | agrees with `blood map --sig` on every example |
 | CODEGEN-W4 | `SqlType` in `pgood`, sidecar, slot program, error mapping. Owns the trait; impls come with each type in 03 | W3 | missing impl is reported at the author's column |
 | CODEGEN-W5 | Glue, entry points, magic, export list, `<ext>_drop_state` | W4, RUNTIME-W4, RUNTIME-W5, TYPES-W3, TOOLING-7 | the example in 14 is generated and passes on 15 to 19 |
-| CODEGEN-W6 | Graph, order, renderer for functions, types, custom SQL, schemas | W4 | **done** for plain values, custom SQL included; not yet fed from annotations. Graph properties hold; golden SQL installs |
+| CODEGEN-W6 | Graph, order, renderer for functions, types, custom SQL, schemas | W4 | **done**; annotations feed functions, operators, casts, schemas and custom SQL. Graph properties hold; golden SQL installs |
 | CODEGEN-W7 | Operators, casts, ordering, hashing | W5, W6, TYPES-W13 | SQL **done**. `amvalidate` clean |
 | CODEGEN-W8 | The `@pg.aggregate` annotation and SQL, all options. TYPES-W15 owns state and glue helpers | W6, TYPES-W15 | SQL **done**, all options. P11 closed; parallel and moving results equal serial ones |
 | CODEGEN-W9 | Enums, composites, domains, and the SQL of triggers | W6, TYPES-W7, TYPES-W12 | SQL **done**. Round trips on every major |

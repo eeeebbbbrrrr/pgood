@@ -36,6 +36,7 @@ tool/                    the `pgood` command; package.lock pins the Blood packag
   testing/               in-server tests, SQL regression, benchmarks, fault injection
   lsp/                   editor support
 
+templates/               what `pgood new` copies; each is a project that is tested like any other
 examples/                complete extensions, tested on every major
 probes/                  being emptied (AGENTS.md); nothing new goes here
 docs/
@@ -46,9 +47,9 @@ docs/
 | Package | State |
 |---|---|
 | `tool/postgres` | Downloads and builds installs; runs test servers, and development servers with private images ([06](06-tooling-and-testing.md), section 5) |
-| `tool/base`, `cli`, `project`, `link`, `testing` | What `pgood test` needs ([06](06-tooling-and-testing.md), section 8.7), and the commands of `tool/postgres` |
-| `tool/schema` | The install script and the control file, from plain values (04, section 8) |
-| `tool/source` | Reads every annotation, gates and projection for all majors (06, section 4.4) |
+| `tool/base`, `cli`, `project`, `link`, `testing` | `new`, `run`, `check`, `build`, `expand`, `install` and `test`, on one cached build path ([06](06-tooling-and-testing.md), sections 6 and 8.7), and the commands of `tool/postgres` |
+| `tool/schema` | The install script and the control file, made from the author's annotations (04, section 8): functions, operators, casts, schemas and custom SQL so far |
+| `tool/source` | Reads every annotation, gates and projection for all majors (06, section 4.4), with numbered mistakes |
 | `schema/src/glue.blood`, `value.blood` | A small stand-in for glue: six annotations. All of the types in [03](03-types-and-calls.md), section 3.5 |
 | `tool/headers`, `bindgen` | Complete `pgsys` for five majors, and `pgapi` for all functions with a full contract. No callbacks in it yet |
 | `tool/analyze` | A library, and a program that writes `rules/contracts.jsonl` for five majors. `pgood` does not call it |
