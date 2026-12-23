@@ -18,12 +18,12 @@ note "shims: $(wc -c < pgsys/shims.c) bytes of C, $(wc -c < shims.o) of object"
 
 # Not -fvisibility=hidden: 15's PG_MODULE_MAGIC does not mark its function as exported. The export list hides the rest.
 shim ext.o ext.c
-EXPORTS="Pg_magic_func columns nodes pg_finfo_columns pg_finfo_nodes"
+EXPORTS="Pg_magic_func columns nodes owner_after_error pg_finfo_columns pg_finfo_nodes pg_finfo_owner_after_error"
 strip=; [ "$OS" = darwin ] && strip=-Wl,-dead_strip
 link_so ext.so ext.o shims.o ext.a $strip
 note "library: $(wc -c < ext.so) bytes"
 nm ext.so | grep -oE '_?pgsys_[A-Za-z_]+$' | sed 's/^_//' | sort -u > kept
-is "only the shims used are left, of $(grep -c '^int32 pgsys_' pgsys/shims.c)" "pgsys_InterruptPending pgsys_get_rel_name pgsys_table_close pgsys_table_open" "$(paste -s -d ' ' kept)"
+is "only the shims used are left, of $(grep -c '^int32 pgsys_' pgsys/shims.c)" "pgsys_InterruptPending pgsys_get_rel_name pgsys_nextval_internal pgsys_table_close pgsys_table_open" "$(paste -s -d ' ' kept)"
 
 is "the manifest accepts a list of every global" 1 "$(( $(grep -o '"[A-Za-z_][A-Za-z_0-9]*"' pgsys/package.blood | sort -u | wc -l) > 500 ))"
 
@@ -47,6 +47,17 @@ fi
 pg_up
 sql -v so="$PWD/ext.so" -f live.sql | plain > got
 same "a call, fields, a null, a global, an error, nodes and bitfields" expected got
+
+# A session that holds the sequence's lock, so that nextval waits and fails.
+sql -c "create sequence s" -c "create function owner_after_error(oid, bool) returns int language c as '$PWD/ext.so'" > /dev/null
+sql -c "begin; alter sequence s increment 1; select pg_sleep(60)" > /dev/null 2>&1 & blocker=$!
+held="select count(*) from pg_locks where relation = 's'::regclass and granted and mode = 'ShareRowExclusiveLock'"
+for i in $(seq 100); do [ "$(sql -c "$held")" = 1 ] && break; sleep 0.1; done
+owner() { sql -c "set lock_timeout = 100" -c "select owner_after_error('s'::regclass, $1)" | tail -1; }
+is "after a caught error the resource owner is the one from before" 1 "$(owner true)"
+is "control: if the shim does not restore it, it is another" 2 "$(owner false)"
+sql -c "select pg_terminate_backend(pid) from pg_locks where relation = 's'::regclass and granted" > /dev/null; wait $blocker
+has "a shim that can end the transaction passes no owner" 'pgsys_SPI_commit\(void\) \{ PGOOD_TRY_XACT\(\)' pgsys/shims.c
 no_crash
 
 # A library named without its suffix: the server adds the one it was built with.

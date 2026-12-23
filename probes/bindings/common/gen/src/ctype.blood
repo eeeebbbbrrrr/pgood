@@ -28,7 +28,6 @@ pub fn parse_type(text: str, typedefs: Map<str, str>, anon: str) -> CType {
 
 priv struct Lex { s: str, at: u64 }
 
-priv fn is_word(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' }
 
 /// The next byte that matters, or 0 at the end. Passes over spaces, qualifiers and attributes.
 priv fn Lex.peek(mut x: Lex) -> u8 {

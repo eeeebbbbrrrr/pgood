@@ -10,10 +10,10 @@ pub fn index(m: Model, f: Facts) -> str {
     }
     for r in m.records.values_view() {
         if r.header.is_empty() || !r.defined || r.nested { continue }
-        if m.guesses.contains(r.name) { s.push("rec\t${r.name}\topaque\n"); continue }
         let l = f.layouts.lookup(r.name) ?? Layout { size: 0, align: 0 }
         s.push("rec\t${r.name}\t${l.size}/${l.align}\n")
         for x in m.reachable(r) {
+            if !m.lacks(m.ctype(x.typ, x.anon)).is_empty() { continue }
             let at = if x.bitfield { std.text.show(if f.bits.lookup("${r.name}.${x.name}") is .Some(b) { b.mask } else { 0 }) } else { std.text.show(f.offsets.lookup("${r.name}.${x.name}") ?? 0) }
             s.push("field\t${r.name}.${x.name}\t$at\n")
         }

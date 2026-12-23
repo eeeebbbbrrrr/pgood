@@ -13,7 +13,12 @@ pub struct Calls {
     pub volatiles: u64
     pub not_exported: u64
     pub skipped: Vec<str>          // `name: reason`
+    pub left_out: Vec<(str, str)>  // function or global, and the type it lacks
 }
+
+/// Functions that can end the transaction or subtransaction they are called in. Stands in for the rules of 07:
+/// it is short, not complete.
+priv const ENDS_TRANSACTION: str = " AbortCurrentTransaction AbortOutOfAnyTransaction CommitTransactionCommand DefineIndex EndParallelWorkerTransaction ExecReindex ExecVacuum ExecuteCallStmt PortalRun PortalRunFetch ProcessUtility ReleaseCurrentSubTransaction RollbackAndReleaseCurrentSubTransaction SPI_commit SPI_commit_and_chain SPI_execute_extended SPI_execute_plan_extended SPI_rollback SPI_rollback_and_chain cluster cluster_rel index_drop standard_ProcessUtility vacuum "
 
 /// How one value crosses: what the author sees, what is on the wire, and the conversions.
 priv struct Crossing { author: str, wire: str, c: str }
@@ -29,14 +34,14 @@ priv fn crossing(m: Model, f: Facts, t: CType, mut need: Needed) -> Option<Cross
 }
 
 pub fn emit_calls(m: Model, f: Facts, exports: Set<str>, umbrella: str, mut need: Needed) -> Calls {
-    let o = Calls { services: "namespace pgsys\n", wrappers: "namespace pgsys\n", shims: "#include \"$umbrella\"\n#include \"guard.h\"\n", globals: "namespace pgsys\npub extern service Globals {\n", symbols: [], shim_count: 0, by_value: 0, record_results: 0, volatiles: 0, not_exported: 0, skipped: [] }
+    let o = Calls { services: "namespace pgsys\n", wrappers: "namespace pgsys\n", shims: "#include \"$umbrella\"\n#include \"guard.h\"\n", globals: "namespace pgsys\npub extern service Globals {\n", symbols: [], shim_count: 0, by_value: 0, record_results: 0, volatiles: 0, not_exported: 0, skipped: [], left_out: [] }
     let ops: Map<str, str> = Map.new()          // service to its operations
     for x in m.functions.values_view() {
         if x.header.is_empty() || x.name.starts_with("__") || x.typ == "Datum (FunctionCallInfo)" { continue }
         if !x.is_static && !exports.contains(x.name) { o.not_exported += 1; o.skipped.push("${x.name}: not in the server"); continue }
         if x.variadic { o.skipped.push("${x.name}: variadic"); continue }
-        let stub = stub_in(m, x)
-        if !stub.is_empty() { o.skipped.push("${x.name}: needs $stub, which only a stub declares"); continue }
+        let missing = lacks_in(m, x)
+        if !missing.is_empty() { o.left_out.push((x.name.clone(), missing)); continue }
         if !emit_function(m, f, x, mut need, mut ops, mut o) { o.skipped.push("${x.name}: type has no equivalent: ${x.typ}") }
     }
     for g in m.globals.values_view() {
@@ -48,8 +53,8 @@ pub fn emit_calls(m: Model, f: Facts, exports: Set<str>, umbrella: str, mut need
             continue
         }
         let t = m.ctype(g.typ, "")
-        let stub = m.mentions_stub(t)
-        if !stub.is_empty() { o.skipped.push("${g.name}: needs $stub, which only a stub declares"); continue }
+        let missing = m.lacks(t)
+        if !missing.is_empty() { o.left_out.push((g.name.clone(), missing)); continue }
         let target = match t { .Array { of, .. } => pointee(m, f, of.view(), mut need), _ => pointee(m, f, t, mut need) }
         o.globals.push("    @c_symbol(\"${g.name}\") fn ${ident(g.name)}() -> std.ffi.MutPtr<$target>;\n")
         o.symbols.push(g.name.clone())
@@ -61,10 +66,10 @@ pub fn emit_calls(m: Model, f: Facts, exports: Set<str>, umbrella: str, mut need
     o
 }
 
-/// A stubbed type in the signature of `x`, or empty.
-priv fn stub_in(m: Model, x: Function) -> str {
-    for a in x.args { let g = m.mentions_stub(m.ctype(a.typ, "")); if !g.is_empty() { return g } }
-    m.mentions_stub(m.ctype(x.typ, ""))
+/// The type that the signature of `x` lacks, or empty.
+priv fn lacks_in(m: Model, x: Function) -> str {
+    for a in x.args { let g = m.lacks(m.ctype(a.typ, "")); if !g.is_empty() { return g } }
+    m.lacks(m.ctype(x.typ, ""))
 }
 
 priv fn pointee(m: Model, f: Facts, t: CType, mut need: Needed) -> str {
@@ -75,7 +80,8 @@ priv fn pointee(m: Model, f: Facts, t: CType, mut need: Needed) -> str {
 priv fn is_volatile(typ: str) -> bool { typ.contains("volatile") && !typ.contains("*") }
 
 /// Writes the service operation, the wrapper and the shim. False if a type has no equivalent.
-priv fn emit_function(m: Model, f: Facts, x: Function, mut need: Needed, mut ops: Map<str, str>, mut o: Calls) -> bool {
+priv fn emit_function(m: Model, f: Facts, x: Function, mut all: Needed, mut ops: Map<str, str>, mut o: Calls) -> bool {
+    let need = Needed.new()          // nothing, if the function turns out to have no equivalent
     let author: Vec<str> = []
     let wire: Vec<str> = []
     let pass: Vec<str> = []
@@ -96,12 +102,13 @@ priv fn emit_function(m: Model, f: Facts, x: Function, mut need: Needed, mut ops
     }
     let .Fn { ret, .. } = m.ctype(x.typ, "") else { return false }
     let call = if x.is_data { x.name.clone() } else { "${x.name}(${std.text.join(c_args, ", ")})" }
+    let guard = if ENDS_TRANSACTION.contains(" ${x.name} ") { "PGOOD_TRY_XACT()" } else { "PGOOD_TRY()" }
     let service = service_of(x.header)
     let q = ident(x.name)
     let needs = "needs { std.Unsafe, $service } fails { pgood.Error }"
     if ret.view() is .Void {
         o.wrappers.push("pub fn $q(${std.text.join(author, ", ")}) $needs {\n    if $service.$q(${std.text.join(pass, ", ")}) != 0 { fail pgood.Error.caught() }\n}\n")
-        o.shims.push("int32 pgsys_${x.name}(${if c_params.is_empty() { "void" } else { std.text.join(c_params, ", ") }}) { GUARD($call); }\n")
+        o.shims.push("int32 pgsys_${x.name}(${if c_params.is_empty() { "void" } else { std.text.join(c_params, ", ") }}) { $guard; { $call; } PGOOD_END(); }\n")
     } else {
         let .Some(k) = crossing(m, f, ret.view(), mut need) else { return false }
         let (wt, zero, back, c, store) = match ret.view() {
@@ -115,10 +122,11 @@ priv fn emit_function(m: Model, f: Facts, x: Function, mut need: Needed, mut ops
         pass.push("mut ret_")
         c_params.push("$c *r")
         o.wrappers.push("pub fn $q(${std.text.join(author, ", ")}) -> ${k.author} $needs {\n    let ret_: $wt = $zero\n    if $service.$q(${std.text.join(pass, ", ")}) != 0 { fail pgood.Error.caught() }\n    $back\n}\n")
-        o.shims.push("int32 pgsys_${x.name}(${std.text.join(c_params, ", ")}) { GUARD($store); }\n")
+        o.shims.push("int32 pgsys_${x.name}(${std.text.join(c_params, ", ")}) { $guard; { $store; } PGOOD_END(); }\n")
     }
     let i = ops.ensure(service, "")
     ops.with_value_mut(i) { v => v.push("    fn $q(${std.text.join(wire, ", ")}) -> i32 = \"pgsys_${x.name}\";\n") }
+    all.add_all(need)
     o.shim_count += 1
     o.by_value += records
     true

@@ -1,9 +1,15 @@
 /// A small bindings generator: headers in, a `pgsys` package and its C shims out.
 ///
-///     bindgen OUT INCLUDE_DIR STUB_DIR UMBRELLA EXPORTS CONSTANTS CLANG_FLAGS..
+///     bindgen resolve OUT INCLUDE_DIR UMBRELLA CLANG_FLAGS..
+///     bindgen OUT INCLUDE_DIR UMBRELLA EXPORTS CONSTANTS CLANG_FLAGS..
+///
+/// The first makes the headers compile where a library they include is not installed; see resolve.blood.
+/// Everything after it, this program's second form included, needs the flags
+/// `-ivfsoverlay OUT/overlay.yaml -idirafter OUT/missing`.
+///
+/// Bound are the declarations in INCLUDE_DIR, and the types from elsewhere that those mention. Nothing else.
 ///
 /// OUT        directory to write; must exist, and be on the include path so that shims find guard.h
-/// STUB_DIR   stand-ins for headers of libraries that are not installed; what depends on one is refused
 /// UMBRELLA   header that includes everything to bind
 /// EXPORTS    file naming the symbols the server exports, one a line
 /// CONSTANTS  file naming the macros that are integer constants, one a line
@@ -20,6 +26,7 @@ pub fn main() -> u8 {
             Schema { key, at } => complain("clang's JSON has no \"$key\" at byte $at: unsupported clang version?")
             std.Malformed { .. } => complain("unreadable input or fact")
             std.Overflow { .. } => complain("a fact is out of range")
+            Stuck { why } => complain(why)
         }
     }
 }
@@ -34,14 +41,15 @@ priv fn Watch.lap(mut w: Watch, what: str) needs { std.sys.Clock, std.sys.Stdio 
     w.last = now
 }
 
-priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, Schema, std.Malformed, std.Overflow } {
-    if args.len() < 6 { std.sys.Stdio.eprintln("usage: bindgen OUT INCLUDE_DIR STUB_DIR UMBRELLA EXPORTS CONSTANTS CLANG_FLAGS.."); return }
+priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, Schema, std.Malformed, std.Overflow, Stuck } {
+    if args.len() > 3 && args[0] == "resolve" { run_resolve(args[1], args[2], args[3], args.slice(4, args.len()))?; return }
+    if args.len() < 5 { std.sys.Stdio.eprintln("usage: bindgen [resolve] OUT INCLUDE_DIR UMBRELLA [EXPORTS CONSTANTS] CLANG_FLAGS.."); return }
     let out = args[0].clone()
-    let umbrella = args[3].clone()
-    let flags = args.slice(6, args.len())
+    let umbrella = args[2].clone()
+    let flags = args.slice(5, args.len())
     let exports: Set<str> = Set.new()
-    for s in std.sys.Fs.read_text(args[4])?.lines() { exports.insert(s.clone()) }
-    let constants = std.sys.Fs.read_text(args[5])?.lines()
+    for s in std.sys.Fs.read_text(args[3])?.lines() { exports.insert(s.clone()) }
+    let constants = std.sys.Fs.read_text(args[4])?.lines()
 
     let w = Watch { last: std.sys.Clock.now() }
     let ast = "$out/ast.json"
@@ -50,7 +58,8 @@ priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, 
     let tops = read_file(ast)?
     w.lap("read")
     std.sys.Fs.remove(ast)?
-    let m = build_model(tops, args[1], args[2])
+    let lost = Lost.read(std.sys.Fs.read_text("$out/unresolved.txt")?)
+    let m = build_model(tops, args[1], lost.types.clone())
     w.lap("model")
 
     std.sys.write_text("$out/facts.c", facts_program(m, umbrella, constants))?
@@ -78,12 +87,13 @@ priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, 
     std.sys.write_text("$out/src/nodes.blood", nodes.code)?
     std.sys.write_text("$out/src/constants.blood", consts)?
     std.sys.write_text("$out/shims.c", calls.shims)?
-    std.sys.write_text("$out/report.txt", "${std.text.join(m.stubs, "\n")}\n${std.text.join(calls.skipped, "\n")}\n${std.text.join(types.unmapped, "\n")}\n${std.text.join(types.notes, "\n")}\n")?
+    std.sys.write_text("$out/report.txt", "${lost.report(calls.left_out, types.left_out)}${std.text.join(calls.skipped, "\n")}\n${std.text.join(types.unmapped, "\n")}\n${std.text.join(types.notes, "\n")}\n")?
     std.sys.write_text("$out/index.txt", index(m, f))?
     let counts = count_model(m, exports)
-    counts.push("shims\t${calls.shim_count}\nrecord parameters\t${calls.by_value}\nrecord results\t${calls.record_results}\nvolatile globals\t${calls.volatiles}\nfield functions\t${types.field_functions}\nrecords mapped\t${types.mapped}\nrecords checked against C\t${types.checked}\nrecords unmapped\t${types.unmapped.len()}\nrecords refused for a missing library\t${types.refused}\nconstants\t$constant_count\nnode tags\t${nodes.tags}\nnode tags with a record\t${nodes.with_record}\nlevels below NodeTag\t${nodes.depth}\n")
+    counts.push("shims\t${calls.shim_count}\nrecord parameters\t${calls.by_value}\nrecord results\t${calls.record_results}\nvolatile globals\t${calls.volatiles}\nfield functions\t${types.field_functions}\nrecords mapped\t${types.mapped}\nrecords checked against C\t${types.checked}\nrecords unmapped\t${types.unmapped.len()}\nleft out for a missing header\t${lost.total(calls.left_out, types.left_out)}\nconstants\t$constant_count\nnode tags\t${nodes.tags}\nnode tags with a record\t${nodes.with_record}\nlevels below NodeTag\t${nodes.depth}\n")
     std.sys.write_text("$out/counts.txt", counts)?
     w.lap("emit")
+    for l in lost.warnings(calls.left_out, types.left_out) { std.sys.Stdio.eprintln(l) }
 }
 
 /// Clang's output passes the 128 MiB that `Process.run` can capture, so it goes through a file. Mapping

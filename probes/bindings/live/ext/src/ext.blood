@@ -52,6 +52,16 @@ pub fn nodes_body(v: u64, id: u64) -> bool {
     provide { std.Unsafe } { casts(std.ffi.MutPtr.from_raw(v)) && bits(std.ffi.MutPtr.from_raw(id)) }
 }
 
+/// nextval sets another resource owner while it waits for the sequence's lock, and a timeout leaves it so.
+@export("ext_owner")
+pub fn owner_body(seq: u32) -> i32 {
+    provide { std.Unsafe, pgsys.Headers, pgsys.Globals } {
+        let before = pgsys.Globals.CurrentResourceOwner().read().raw()
+        let failed = try { let _ = pgsys.nextval_internal(pgsys.Oid { v: seq }, false)?; false } catch { pgood.Error { .. } => true }
+        if !failed { 0 } else if pgsys.Globals.CurrentResourceOwner().read().raw() == before { 1 } else { 2 }
+    }
+}
+
 /// For the disassembly: a field read through a copy of the whole record, and a global.
 @export("ext_refcnt")
 pub fn refcnt_body(rel: u64) -> i32 { provide { std.Unsafe } { std.ffi.MutPtr.from_raw<pgsys.RelationData>(rel).read().rd_refcnt } }

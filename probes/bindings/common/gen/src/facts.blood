@@ -37,7 +37,7 @@ static const struct { const char *n; unsigned long long a, b; } facts[] = {
     let bits = ""
     for name in m.records.keys_view() {
         let r = m.records.get_view(name) ?? continue
-        if !r.defined || r.c.is_empty() || m.guesses.contains(name) { continue }
+        if !r.defined || r.c.is_empty() { continue }
         s.push("S(\"$name\", ${r.c})\n")
         for f in m.reachable(r) {
             if f.bitfield { bits.push("B(\"$name.${f.name}\", ${f.name}, ${r.c})\n") }

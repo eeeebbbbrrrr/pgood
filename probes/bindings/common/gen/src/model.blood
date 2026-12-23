@@ -37,27 +37,21 @@ pub struct Model {
     pub enums: Map<str, Enumeration>
     pub functions: Map<str, Function>
     pub globals: Map<str, Global>
-    pub stubs: Vec<str>              // `header: stubbed`, for the report
-    pub guesses: Map<str, str>       // record to the stubbed type its layout depends on
+    pub unresolved: Map<str, str>    // type that a header which is not installed would declare, to that header
 }
 
 /// `include_dir` is where the server's headers are. A declaration from elsewhere gets an empty `header`.
-/// `stub_dir` holds stand-ins for libraries that are not installed. See `Model.guesses`.
-pub fn build_model(tops: Vec<Node>, include_dir: str, stub_dir: str) -> Model {
-    let m = Model { typedefs: Map.new(), records: Map.new(), enums: Map.new(), functions: Map.new(), globals: Map.new(), stubs: [], guesses: Map.new() }
-    let stubs: Set<str> = Set.new()
+pub fn build_model(tops: Vec<Node>, include_dir: str, move unresolved: Map<str, str>) -> Model {
+    let m = Model { typedefs: Map.new(), records: Map.new(), enums: Map.new(), functions: Map.new(), globals: Map.new(), unresolved: move unresolved }
     for i in 0..tops.len() {
         let n = tops.get_view(i) ?? continue
         let header = header_of(n.file, include_dir)
-        let stub = header_of(n.file, stub_dir)
-        if !stub.is_empty() && stubs.insert(stub.clone()) { m.stubs.push("$stub: stubbed, the library's headers are not installed") }
         match n.kind {
             .Typedef => m.typedefs.insert(n.name.clone(), n.typ.clone())
             .Record => {
                 let name = own_name(tops, i)
                 let c = if n.name.is_empty() { name.clone() } else { tag(n) }
                 add_record(mut m, n, name, c, header)
-                if !stub.is_empty() && n.complete { m.guesses.insert(name.clone(), name.clone()) }
             }
             .Enum => add_enum(mut m, n, own_name(tops, i), header)
             .Func => add_function(mut m, n, header)
@@ -65,45 +59,20 @@ pub fn build_model(tops: Vec<Node>, include_dir: str, stub_dir: str) -> Model {
             _ => {}
         }
     }
-    if !m.stubs.is_empty() { spread_guesses(mut m) }
     m
 }
 
-/// A record that holds a guessed one by value is a guess too, however deep.
-priv fn spread_guesses(mut m: Model) {
-    loop {
-        let found: Vec<(str, str)> = []
-        for r in m.records.values_view() {
-            if m.guesses.contains(r.name) { continue }
-            for x in r.members {
-                let g = m.guess(m.ctype(x.typ, x.anon))
-                if !g.is_empty() { found.push((r.name.clone(), g)); break }
-            }
-        }
-        if found.is_empty() { return }
-        for x in found { m.guesses.insert(x.0.clone(), x.1.clone()) }
-    }
-}
-
-/// The stubbed type that decides the size of `t`, or empty. A pointer has a size whatever it points at.
-pub fn Model.guess(m: Model, t: CType) -> str {
+/// The type in `t` that is not declared here, or empty. Looks behind pointers and into function types: what
+/// names such a type would change with what is installed. Records are named, not entered.
+pub fn Model.lacks(m: Model, t: CType) -> str {
     match t {
-        .Record(s) => m.guesses.lookup(s) ?? ""
-        .Array { of, .. } => m.guess(of.view())
-        _ => ""
-    }
-}
-
-/// The same, but looking behind pointers and into function types. A signature that names a stubbed type
-/// would change with what is installed. Records are named, not entered: `Port *` is `Port *` anywhere.
-pub fn Model.mentions_stub(m: Model, t: CType) -> str {
-    match t {
-        .Record(s) => if (m.guesses.lookup(s) ?? "") == s { s.clone() } else { "" }
-        .Array { of, .. } => m.mentions_stub(of.view())
-        .Ptr(to) => m.mentions_stub(to.view())
+        .Record(s) => if m.unresolved.contains(s) { s.clone() } else { "" }
+        .Enum(s) => if m.unresolved.contains(s) || !m.enums.contains(s) { s.clone() } else { "" }
+        .Array { of, .. } => m.lacks(of.view())
+        .Ptr(to) => m.lacks(to.view())
         .Fn { params, ret, .. } => {
-            for p in params { let g = m.mentions_stub(p); if !g.is_empty() { return g } }
-            m.mentions_stub(ret.view())
+            for p in params { let g = m.lacks(p); if !g.is_empty() { return g } }
+            m.lacks(ret.view())
         }
         _ => ""
     }

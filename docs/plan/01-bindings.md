@@ -29,7 +29,7 @@ To measure the design at full scale, a small generator in Blood ([`probes/bindin
 
 | | 15.19 | 16.15 | 17.11 | 18.6 | 19rc1 |
 |---|---|---|---|---|---|
-| Headers | 693 | 703 | 719 | 742 | 754 |
+| Headers | 694 | 704 | 720 | 743 | 755 |
 | Distinct functions | 9,836 | 10,351 | 10,633 | 11,046 | 11,321 |
 | of these, SQL-callable `Datum f(FunctionCallInfo)` | 2,807 | 2,849 | 2,882 | 2,960 | 3,006 |
 | of these, `static inline` | 374 | 613 | 665 | 751 | 855 |
@@ -160,37 +160,75 @@ Pass 7 matters. About 100 declared functions per major are not in the server: co
 pgrx keeps a list of about 500 `#include` lines per major. R13 asks for something that is not maintained by hand. RAN on all five majors:
 
 1. Walk `includedir-server` (831 headers in 15, 910 in 19).
-2. Skip by pattern: `fe_utils/`, `port/`, `jit/`, `extension/`, `snowball/`, Unicode data tables, Windows headers, `parser/gram.h`, the headers that PL/Perl, PL/Python and PL/Tcl install, `libpq/libpq-be-fe*.h` (for code that calls libpq), `common/openssl.h` (two macros whose values depend on OpenSSL's version), and `storage/checksum_impl.h`, which defines a function and so would define it again in the shims. 700 to 769 remain.
+2. Skip by pattern: `fe_utils/`, `port/`, `jit/`, `extension/`, `snowball/`, Unicode data tables, Windows headers, `parser/gram.h`, the headers that PL/Perl, PL/Python and PL/Tcl install, `libpq/libpq-be-fe*.h` (for code that calls libpq), and `storage/checksum_impl.h`, which defines a function and so would define it again in the shims. 700 to 769 remain.
 3. Leave out the fragments: lists meant for inclusion inside a macro, such as `parser/kwlist.h` and `tcop/cmdtaglist.h`.
 4. Leave out the few that conflict with the rest: the regex library's private headers, `catalog/syscache_ids.h` (no include guard, already included by `utils/syscache.h`) and `postgres_fe.h`, which defines `FRONTEND`.
-5. Compile the rest together: 693 to 754 headers, one compile, 0.2 s. If that fails, drop the header clang blames, record clang's reason in `report.txt`, and repeat.
+5. Compile the rest together: 694 to 755 headers, one compile, 0.2 s. If something they include is not installed, leave out what needs it (3.3.1). If two headers conflict, drop the later one. `report.txt` has clang's reason for each.
 
 The patterns of 2 to 4 come from upstream's sources and are the same for every packager. What a particular machine lacks is found by step 5, never listed. `rules/headers.toml` holds the patterns.
 
-[`headers`](../../probes/bindings/headers/) checks them on each server by compiling every candidate alone. One that fails must be a listed fragment, or need a header that is not installed here and has no stub. Anything else is an error. This takes 7 to 15 s with four compiles at a time, so it runs in PGOOD's CI, and on a user's machine only when step 5 has dropped something.
+[`headers`](../../probes/bindings/headers/) checks them on each server by compiling every candidate alone. One that fails must be a listed fragment, or include a header that is not installed here. Anything else is an error. This takes 7 to 15 s with four compiles at a time, so it runs in PGOOD's CI, and on a user's machine only when step 5 has dropped something.
 
 This finds every header on pgrx's lists except `jit/jit.h` and `pg_config.h` (which `c.h` includes), and adds about 200 more.
 
 A header that conflicts with the rest and is not in the policy file is an error in PGOOD's CI, and a warning that drops the header on a user's machine. A new minor release must not stop people building.
 
-**Libraries the server was built with.** A packaged server is built with GSSAPI, OpenSSL and ICU, and some of its headers include theirs. Installing the server's headers does not install those. On Debian `libpq/libpq-be.h` cannot compile without `gssapi/gssapi.h`, and takes `libpq/auth.h`, `Port` and `ClientAuthentication_hook` with it. An author who never touches GSSAPI should not need its headers, so PGOOD has stubs for the three libraries, last on the search path (`-idirafter`). Real headers win where they are installed.
+**What is bound.** Declarations in the server's include directory, and the types that those refer to. A declaration in any other header, the system's included, is bound only if one of Postgres's needs it. For 18.6 on macOS that is 12 records, such as `sockaddr_storage`, `timeval` and `dirent`, and no function, global or constant (RAN).
 
-A stub does not guess:
+#### 3.3.1 Headers that are not installed
 
-- A type Postgres uses only through a pointer (`SSL`, `X509`, `UCollator`) is an incomplete struct, so C itself refuses to look inside.
-- A type Postgres holds by value (`gss_buffer_desc`, `OM_uint32`, `UChar`) has a made-up size and is marked. The generator refuses every record whose layout depends on one, however deeply: it is an opaque type with no size, offsets or fields. It also refuses every function and global whose type mentions one. On Debian that is one record, `pg_gssinfo`, and the functions `pg_GSS_error` and `pg_store_delegated_credential`. `Port` holds only a pointer to `pg_gssinfo`, so its layout is sound.
-- `report.txt` names each stub used, each header dropped and each item refused, with the reason.
+A packaged server is built with other libraries, and some of its headers include theirs. Installing the server's headers does not install those. On Debian `libpq/libpq-be.h` cannot compile without a GSSAPI header, and takes `libpq/auth.h`, `Port` and `ClientAuthentication_hook` with it. An author who never touches that library should not need its headers.
 
-[`optional`](../../probes/bindings/optional/) proves it with all three libraries switched on. With neither stub nor real header the umbrella fails. Apart from the opaque records, types, fields and calls made from stubs equal those made from real headers: GSSAPI's on macOS, OpenSSL's and ICU's on Linux. Changing the made-up size from 1 to 64 bytes changes neither the generated Blood nor the compiled shims, so no inline function uses a guessed layout either (RAN). GSSAPI's stub was compared with Heimdal's header, not MIT's.
+The rule: a symbol that cannot be fully resolved is left out, with a warning, and nothing else is. PGOOD knows no library, header or type of one by name. `bindgen resolve` learns what is missing from clang, and repeats until clang accepts the headers:
 
-A header that needs any other missing library is dropped. On Debian these are `pg_trace.h` and `utils/probes.h`, which need `sys/sdt.h` (RAN).
+1. **A header is not found.** Put an empty one in its place, last on the search path (`-idirafter`), so that a real one wins.
+2. **A type name is unknown.** Declare it as a struct without a body. C can point at it, and refuses whatever needs its size.
+3. **Clang refuses a declaration.** Take out the whole declaration. The types it declared are then unknown, so step 2 applies to them, and what needs them goes in turn.
+4. **An `#if` asks about a macro that the missing header may define.** Take out the whole group, and the declaration around it. Clang would not complain, it would pick a branch.
+
+Nobody's files change: an overlay (`-ivfsoverlay`) shows clang the edited text under the original path. The shims are compiled with the same overlay, so **C itself checks that no guessed layout is in use**. No size is ever made up.
+
+A record that only holds a pointer to a missing type keeps its layout, so it is bound without that field. A dev build shows the gap as `left_out_N`.
+
+| What is missing | What happens |
+|---|---|
+| a type, used through a pointer | the record stays, the field goes; a function or global that names the type goes |
+| a type, used by value | the record goes, and what needs it by value or names it |
+| a type in a function pointer or a typedef | the same as a pointer to it; a typedef of it is itself unresolved |
+| a macro or enum constant used in a declaration, such as an array's length | the declaration goes |
+| a macro in the body of a macro | that macro is not a constant, so it is not bound; not counted in the warning |
+| an attribute macro after a struct's body | it reads as a variable, which `-Werror=missing-variable-declarations` refuses, so the record goes |
+| a type used only inside an inline function | the function goes |
+| headers that the missing one includes | they are never seen; one that Postgres also includes itself is found missing in its own round |
+| a type that a later header does declare | the later declaration stands; what used the name earlier goes |
+
+`-ferror-limit=0` shows all errors at once, so rounds grow with the depth of a chain, not with the number of errors. A missing header is fatal to clang, so each takes a round. 200 rounds are allowed, and running out is an error, not a partial result.
+
+**Warnings.** One line per missing header, with a count and the remedy. Everything else is in `report.txt`:
+
+```text
+warning: gssapi/gssapi.h is not installed: 3 to 4 left out of the bindings. To get them, install that library's headers. The list is in report.txt.
+```
+
+If one header of Postgres includes several missing ones, nothing says which would have declared a name, so the count is a range. An author who uses a symbol that was left out gets Blood's `unbound_name` at that line, not the reason. `pgood` could look the name up in `report.txt` and add it; 06 does not plan that yet.
+
+**Limits.** These would go unnoticed:
+
+- a missing header that has an effect without a name, such as `#pragma pack`;
+- a macro that starts with `_`. Those belong to compilers and are asked about everywhere, so `report.txt` notes the question and the answer is "not defined";
+- a macro whose name Postgres also defines, or also asks about elsewhere.
+
+`struct tag *` with a tag nobody declares is legal C, and stays an opaque pointer with or without the library.
+
+[`optional`](../../probes/bindings/optional/) tests the rule with an invented library, absent and present, and controls that show what a guessed size would have given. It then hides the headers of GSSAPI, OpenSSL and ICU from a server configured with all three.
+
+On Debian (RAN, all five majors) `gssapi/gssapi.h`, `gssapi/gssapi_ext.h` (from 16) and `sys/sdt.h` are missing. Left out are `pg_gssinfo`, `Port.gss`, `pg_GSS_error` and, from 16, `pg_store_delegated_credential`; and 114 macros and variables of the server's trace points, whose form depends on a macro that `sys/sdt.h` may define. No header is dropped. This adds about 4 s to a generation.
 
 **Failure modes seen:**
 
 | Problem | Response |
 |---|---|
-| Headers of GSSAPI, OpenSSL or ICU are not installed, but the server was built with them. | Stubs, as above. |
-| Headers of another library are not installed. | Drop the headers that need it, and say so. |
+| Headers of a library the server was built with are not installed. | Leave out what needs them (3.3.1). |
 | `pg_config --cppflags` names a macOS SDK that an update removed. | If the `-isysroot` path is missing, use `xcrun --show-sdk-path` and say so. |
 | Server headers are absent (no `-dev` package). | Name the missing package for the platform. |
 
@@ -475,9 +513,10 @@ pgsys_table_open(Oid a0, int32 a1, uint64 *r)
 - Casts use C's own spelling from the AST, so clang checks every call against the real prototype.
 - Compiled with the install's headers and preprocessor flags, `-O2 -ffunction-sections -fvisibility=hidden`.
 - Only shims may use `-fvisibility=hidden`. In 15 `PG_MODULE_MAGIC` does not mark its function as exported, so glue compiled that way has no magic block (RAN). An export list at link time hides what glue should not show.
-- All shims for all five majors compiled without an error, using a simplified guard macro (RAN).
+- All shims for all five majors compiled without an error (RAN). Their guard has the macros of 02 but only a small stand-in for its catch: it restores the resource owner and the holdoff counts after a failure.
+- A shim whose function can end the transaction uses `PGOOD_TRY_XACT`, since the old owner may be freed. 07's rules say which. The probe has a short list of its own; the call graph of 7.2 finds 180 bound functions in 18.6 from which one that ends a transaction can be reached (RAN), an upper bound that nobody has reviewed.
 
-**Cost for 18.6 (RAN):** 1.1 MB of C, about 4 s in one file at `-O2`, a 4 MB object. Linked into the test extension with `-dead_strip`, only the 4 shims it uses remain of 7,925, and the library is 56 KB in release and 78 KB in dev. So compile them once per install, one object per header in `libpgsys_shims.a`, and let the linker discard the rest. On Linux `--gc-sections` leaves the same 4, and the library is 84 KB in release and 102 KB in dev. The one-file compile takes 13 s there (RAN).
+**Cost for 18.6 (RAN):** 1.3 MB of C, about 4 s in one file at `-O2`, a 5 MB object. Linked into the test extension with `-dead_strip`, only the 5 shims it uses remain of 7,925, and the library is 74 KB in release and 79 KB in dev. So compile them once per install, one object per header in `libpgsys_shims.a`, and let the linker discard the rest. On Linux `--gc-sections` leaves the same 5, and the library is 93 KB in release and 108 KB in dev. The one-file compile takes 13 s there (RAN).
 
 ### 7.2 Which functions need no guard
 
@@ -623,7 +662,7 @@ Symbols from added headers must come from `postgres` or a library the author lin
 | Full `blood check` of `pgsys` | PGOOD CI | anything unreached by examples |
 | Live test: open a relation, read fields, get a null, catch an error | CI, every major, dev and release | wire errors. RAN. |
 | Nothrow audit (7.2) | CI, every major | bad policy entries |
-| A stubbed type's made-up size does not change the output or the shims (3.3) | PGOOD CI | a guessed layout in use |
+| An invented library's headers, absent and present (3.3.1) | PGOOD CI | a guessed layout in use; too much or too little left out |
 | Two generations are byte-identical | CI | nondeterminism. RAN. |
 
 The witness check is the answer to an unstable JSON schema: the parser's result is proved against the compiler by a route that does not use the JSON.
@@ -651,7 +690,7 @@ C does not say whether a callback is required. For 05's "missing required member
 | Discarding shims | `-dead_strip` | `--gc-sections` |
 | Undefined symbols | linker, with `-bundle_loader` | the tool, from pass 7's set |
 | Server built with GCC | no | yes. The generator takes `--cppflags` only and ignores `--cflags` (RAN) |
-| Missing library headers | none | GSSAPI stubbed, `sys/sdt.h` dropped (3.3) |
+| Missing library headers | none | `gssapi/gssapi.h`, `sys/sdt.h` (3.3.1) |
 
 `pkg/binfmt` has ELF and Mach-O readers (VERIFIED present; use for symbol tables ASSUMED). `nm` is the fallback, and comes with the compilers.
 
@@ -664,8 +703,8 @@ Done, on macOS arm64 and Linux x86-64. All are in [`probes/bindings`](../../prob
 | Probe | Shows | Sections |
 |---|---|---|
 | `extract` | A Blood program runs clang and reads 422 MB of JSON; the counts; macro classification; repeatable output | 1, 2, 3.4, 3.5 |
-| `headers` | Discovery, the exception lists, dropping what cannot compile | 3.3 |
-| `optional` | Stubs for libraries whose headers are missing: same bindings, less what depends on them | 3.3 |
+| `headers` | Discovery, the exception lists, dropping what conflicts | 3.3 |
+| `optional` | Headers of libraries that are missing: the same bindings, less what needs them | 3.3.1 |
 | `majors` | Differences between majors; macros that become functions | 1.1, 5.1, 7.3 |
 | `variants` | Layouts and functions depend on build options | 1.2 |
 | `crossing` | Nulls, records and `char` between Blood and C | 4 |

@@ -8,17 +8,17 @@ pub struct Types {
     pub mapped: u64            // records with every member mapped
     pub checked: u64           // of these, compared with C
     pub field_functions: u64
-    pub refused: u64           // records whose layout depends on a library that is not installed
+    pub left_out: Vec<(str, str)>      // field, and the type it lacks
     pub unmapped: Vec<str>     // `Record: reason`; emitted as bytes of the right size
-    pub notes: Vec<str>        // `Record: why it is opaque or not checked`
+    pub notes: Vec<str>        // `Record: why it is not checked`
 }
 
 /// One slot of a Blood struct: a member, or the bytes a run of bitfields occupies.
-priv struct Slot { name: str, typ: str }
+priv struct Slot { name: str, typ: str, hidden: bool }
 
 /// Emits every record in `need`, which grows as members mention others.
 pub fn emit_types(m: Model, f: Facts, mut need: Needed) -> Types {
-    let o = Types { types: "namespace pgsys\n", fields: "namespace pgsys\n", tests: "namespace pgsys\n", mapped: 0, checked: 0, field_functions: 0, refused: 0, unmapped: [], notes: [] }
+    let o = Types { types: "namespace pgsys\n", fields: "namespace pgsys\n", tests: "namespace pgsys\n", mapped: 0, checked: 0, field_functions: 0, left_out: [], unmapped: [], notes: [] }
     let i: u64 = 0
     while i < need.names.len() {
         let name = need.names[i].clone()
@@ -26,13 +26,6 @@ pub fn emit_types(m: Model, f: Facts, mut need: Needed) -> Types {
         let q = ident(name)
         let .Some(r) = m.records.get_view(name) else { o.types.push("@derive(Copy) @repr(C) pub struct $q { priv opaque_: u8 }\n"); continue }
         if !r.defined { o.types.push("@derive(Copy) @repr(C) pub struct $q { priv opaque_: u8 }\n"); continue }
-        if m.guesses.lookup(name) is .Some(guess) {
-            // Opaque: a pointer to it is all an author gets, and no size or offset is claimed.
-            o.types.push("@derive(Copy) @repr(C) pub struct $q { priv opaque_: u8 }\n")
-            o.refused += 1
-            o.notes.push("$name: opaque, its layout depends on $guess, which only a stub declares")
-            continue
-        }
         let layout = f.layouts.lookup(name)
         let align = if layout is .Some(l) { "@align(${l.align}) " } else { "" }
         let bad = ""
@@ -45,7 +38,7 @@ pub fn emit_types(m: Model, f: Facts, mut need: Needed) -> Types {
         }
         o.mapped += 1
         let parts: Vec<str> = []
-        for s in slots { parts.push("pub ${ident(s.name)}: ${s.typ}") }
+        for s in slots { parts.push("${if s.hidden { "priv" } else { "pub" }} ${ident(s.name)}: ${s.typ}") }
         o.types.push("@derive(Copy) ${align}@repr(C${if r.is_union { ", union" } else { "" }}) pub struct $q { ${std.text.join(parts, ", ")} }\n")
         emit_fields(m, f, r, mut need, mut o)
         if layout is .Some(l) {
@@ -67,7 +60,7 @@ priv fn record_slots(m: Model, f: Facts, r: Record, mut need: Needed, mut bad: s
         let x = r.members.get_view(i) ?? break
         if x.bitfield {
             let (first, end) = bit_run(f, r, i)
-            slots.push(Slot { name: "bits_$runs", typ: "[u8; ${end - first}]" })
+            slots.push(Slot { name: "bits_$runs", typ: "[u8; ${end - first}]", hidden: false })
             runs += 1
             while i < r.members.len() && r.members[i].bitfield { i += 1 }
             continue
@@ -76,11 +69,12 @@ priv fn record_slots(m: Model, f: Facts, r: Record, mut need: Needed, mut bad: s
         let t = m.ctype(x.typ, x.anon)
         if t is .Array { flexible: true, .. } { continue }          // its address comes from a field function
         match blood_type(m, f, t, mut need) {
-            .Some(b) => slots.push(Slot { name: x.name.clone(), typ: b })
+            // A pointer to a type that is not declared here: its place is kept, but it cannot be used.
+            .Some(b) => { let hidden = !m.lacks(t).is_empty(); slots.push(Slot { name: if hidden { "left_out_${slots.len()}" } else { x.name.clone() }, typ: b, hidden }) }
             .None => bad = "${x.name} has type ${x.typ}"
         }
     }
-    if slots.is_empty() { slots.push(Slot { name: "empty_", typ: "[u8; 0]" }) }
+    if slots.is_empty() { slots.push(Slot { name: "empty_", typ: "[u8; 0]", hidden: false }) }
     slots
 }
 
@@ -104,6 +98,8 @@ priv fn emit_fields(m: Model, f: Facts, r: Record, mut need: Needed, mut o: Type
         if x.bitfield { continue }
         let .Some(offset) = f.offsets.lookup("${r.name}.${x.name}") else { continue }
         let t = m.ctype(x.typ, x.anon)
+        let missing = m.lacks(t)
+        if !missing.is_empty() { o.left_out.push(("${r.name}.${x.name}", missing)); continue }
         let target = match t {
             .Array { of, flexible: true, .. } => blood_type(m, f, of.view(), mut need)
             _ => blood_type(m, f, t, mut need)

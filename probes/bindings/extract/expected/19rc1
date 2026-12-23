@@ -28,12 +28,12 @@ field functions	10578
 records mapped	1669
 records checked against C	1663
 records unmapped	0
-records refused for a missing library	0
+left out for a missing header	0
 constants	10717
 node tags	487
 node tags with a record	476
 levels below NodeTag	2
-headers	754
+headers	755
 macros, object-like and not empty	7907
 macros, integer constants	7632
 of these, OIDs named F_*	3419

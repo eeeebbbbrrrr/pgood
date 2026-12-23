@@ -4,17 +4,17 @@
 generator "$WORK/bindgen"
 (cd "$WORK/gen" && runs "the reader's own tests" blood test)
 use_server "$PG_BIN"
-settle all.h dropped
+settle "$PWD"
 
 note "its output: $(clang $FLAGS -fsyntax-only -Xclang -ast-dump=json all.h | wc -c | awk '{ printf "%d", $1 / 1000000 }') MB"
 start=$(now); sort_macros "$PWD/all.h" macros
 note "sort the macros: $(awk -v a="$start" -v b="$(now)" 'BEGIN { printf "%.1f", b - a }') s"
 bindings "$PG_BIN" "$PWD/pgsys"
 sed 's/^time /note bindgen: /' pgsys/log
-measure "bindgen, all steps" "$WORK/bindgen" "$PWD/pgsys" "$INC" "$STUBS" "$PWD/pgsys/all.h" "$PWD/pgsys/exports" "$PWD/pgsys/macros/integers" $FLAGS
+measure "bindgen, all steps" "$WORK/bindgen" "$PWD/pgsys" "$INC" "$PWD/pgsys/all.h" "$PWD/pgsys/exports" "$PWD/pgsys/macros/integers" $FLAGS
 
 cp -R pgsys again && rm -rf again/src/* && cp "$WORK"/gen/base/*.blood again/src
-must "$WORK/bindgen" "$PWD/again" "$INC" "$STUBS" "$PWD/pgsys/all.h" "$PWD/pgsys/exports" "$PWD/pgsys/macros/integers" $FLAGS
+must "$WORK/bindgen" "$PWD/again" "$INC" "$PWD/pgsys/all.h" "$PWD/pgsys/exports" "$PWD/pgsys/macros/integers" $FLAGS
 for f in src shims.c package.blood index.txt; do cmp -s <(cat pgsys/$f pgsys/$f/* 2>/dev/null) <(cat again/$f again/$f/* 2>/dev/null) || echo "$f"; done > differ
 is "two generations are byte-identical" "" "$(cat differ)"
 

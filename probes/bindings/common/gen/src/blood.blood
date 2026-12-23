@@ -15,6 +15,7 @@ pub fn service_of(header: str) -> str {
 
 /// Names of records that generated code mentions, in order of first mention.
 pub struct Needed { pub names: Vec<str>, priv seen: Set<str> }
+pub fn Needed.add_all(mut n: Needed, more: Needed) { for x in more.names { n.add(x) } }
 pub fn Needed.new() -> Needed { Needed { names: [], seen: Set.new() } }
 pub fn Needed.add(mut n: Needed, name: str) { if n.seen.insert(name.clone()) { n.names.push(name.clone()) } }
 
@@ -34,12 +35,12 @@ pub fn blood_type(m: Model, f: Facts, t: CType, mut need: Needed) -> Option<str>
         .Enum(s) => .Some(enum_word(m, f, s))
         .Record(s) => {
             let r = m.records.get_view(s)?
-            if !r.defined || m.guesses.contains(s) { return .None }
+            if !r.defined { return .None }
             need.add(s)
             .Some(ident(s))
         }
         .Array { of, len, .. } => { let e = blood_type(m, f, of.view(), mut need)?; .Some("[$e; $len]") }
-        .Ptr(_) => if !m.mentions_stub(t).is_empty() { .Some("std.ffi.MutPtr<()>") } else { blood_pointer(m, f, t, mut need) }
+        .Ptr(_) => if !m.lacks(t).is_empty() { .Some("std.ffi.MutPtr<()>") } else { blood_pointer(m, f, t, mut need) }
         _ => .None
     }
 }
