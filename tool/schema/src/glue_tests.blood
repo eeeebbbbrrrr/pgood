@@ -3,17 +3,49 @@ namespace schema
 priv fn exported(text: str) -> Vec<source.Export> { try { source.exports(source.read("a.blood", text)?)? } catch { _ => [] } }
 priv fn made(text: str) -> Glue { try { glue(exported(text), false)? } catch { _ => Glue { services: "", blood: "", c: "", functions: "", tests: "", exports: [] } } }
 
-test "a function that can fail hands its error over, and text is converted" {
-    let g = made("namespace a\n@pg.fn pub fn run(q: str, n: i64) -> i32 fails { E } { 1 }")
-    assert g.blood.contains("@export(\"pgood_fn_run\") pub fn pgood_fn_run(a0: u64, a1: i64) -> i32 { provide { std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core } { try { a.run(pgood.text_in(a0)?, a1)? } catch { e => { pgood.hand_over(e); 0i32 } } } }")
-    assert g.c.contains("extern int32 pgood_fn_run(uint64, int64);")
-    assert g.c.contains("PGOOD_ENTER(ret = Int32GetDatum(pgood_fn_run((uint64) PG_GETARG_DATUM(0), PG_GETARG_INT64(1))), pgood_raise);")
-    assert g.functions == "create function \"run\"(text, int8) returns int4 strict language c as :library, 'entry_pgood_fn_run';\n"
+/// The body of the only export, without what every body has around it.
+priv fn body_of(g: Glue) -> str {
+    let all = g.blood.split("pgood.Log.Live } { ")
+    let last = all[all.len() - 1]
+    last[0..last.len() - 7].clone()
+}
+priv fn fn_of(signature: str) -> Glue { made("namespace a\n@pg.fn pub fn f$signature { }") }
+
+test "a function that can fail hands its error over, and text is lent" {
+    let g = fn_of("(q: str, n: i64) -> i32 fails { E }")
+    assert body_of(g) == "let h_ = pgood.here(); let cx_ = h_.cx(); try { a.f(pgood.text_in(cx_, a0, a0_1)?, a1)? } catch { e => { pgood.hand_over(e); 0i32 } }"
+    assert g.c.contains("extern int32 pgood_fn_f(uint64, uint64, int64);")
+    assert g.c.contains("\tstruct varlena *v0 = PG_GETARG_VARLENA_PP(0);\n")
+    assert g.c.contains("PGOOD_ENTER(ret = Int32GetDatum(pgood_fn_f((uint64) VARDATA_ANY(v0), VARSIZE_ANY_EXHDR(v0), PG_GETARG_INT64(1))), pgood_raise);")
+    assert g.functions == "create function \"f\"(text, int8) returns int4 strict language c as :library, 'entry_pgood_fn_f';\n"
 }
 test "one that cannot fail has nothing to catch" {
-    let g = made("namespace a\n@pg.fn pub fn leaf(n: i32) -> i32 { n }")
-    assert g.blood.contains("{ provide { std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core } { a.leaf(a0) } }")
-    assert g.c.contains("pgood_raise")
+    assert body_of(fn_of("(n: i32) -> i32")) == "a.f(a0)"
+}
+test "with an Option the function sees NULL, and the other arguments must not be" {
+    let g = fn_of("(a: i32, b: Option<i32>)")
+    assert body_of(g) == "try { if a0_1 { pgood.null_argument(\"a\")? }; a.f(a0, (if a1_1 { .None } else { .Some(a1) })) } catch { e => { pgood.hand_over(e); () } }"
+    assert g.functions.contains("(int4, int4) returns void language c")
+    assert fn_of("(a: Option<str>)").c.contains("*v0 = PG_ARGISNULL(0) ? 0 : PG_GETARG_VARLENA_PP(0);")
+}
+test "a result can be NULL" {
+    let g = fn_of("(a: i32) -> Option<f64>")
+    assert body_of(g) == "let x = a.f(a0); match x { .Some(x) => x, .None => { pgood.set_null(); 0.0f64 } }"
+    assert g.c.contains("ret = Float8GetDatum(pgood_fn_f(PG_GETARG_INT32(0))); fcinfo->isnull = c_.isnull, pgood_raise)")
+}
+test "a context is no SQL argument, and handles live in it" {
+    let g = fn_of("(cx: pgood.Context, a: pgood.Bytea) -> pgood.Bytea from { a }")
+    assert body_of(g) == "let h_ = pgood.here(); let cx_ = h_.cx(); let x = a.f(cx_, pgood.Bytea.from_datum(cx_, pgsys.Datum { v: a0 })); x.datum().v"
+    assert g.functions.contains("\"f\"(bytea) returns bytea strict")
+}
+test "arrays" {
+    assert fn_of("(a: [f64], b: pgood.Array<pgood.Text>) -> Vec<Option<str>>").functions.contains("(float8[], text[]) returns text[] strict")
+}
+test "a type that SQL does not have is an error" {
+    for t in ["u64", "[pgood.Text]", "Option<Option<i32>>", "Vec<i32>", "Map<i32, i32>"] {
+        let r = try { let _ = glue(exported("namespace a\n@pg.fn pub fn f(a: $t) { }"), false)?; "" } catch { source.Problem { span, why } => "${span.line} $why", _ => "?" }
+        assert r == "2 no SQL type stands for `$t`"
+    }
 }
 test "tests are created apart from the functions" {
     let g = made("namespace a\n@pg.test pub fn t() { }")
@@ -21,7 +53,7 @@ test "tests are created apart from the functions" {
     assert g.tests.contains("create function pgood_tests.\"t\"() returns void")
 }
 test "two items of one name are refused" {
-    let r = try { let _ = glue(exported("namespace a\n@pg.fn pub fn t() { }\nnamespace b\n@pg.fn pub fn t() { }"), false)?; "" } catch { Twice { first, second, .. } => "$first $second" }
+    let r = try { let _ = glue(exported("namespace a\n@pg.fn pub fn t() { }\nnamespace b\n@pg.fn pub fn t() { }"), false)?; "" } catch { Twice { first, second, .. } => "$first $second", _ => "?" }
     assert r == "a.blood:2 a.blood:4"
 }
 test "only the test build has the support for tests" {
@@ -42,5 +74,5 @@ test "a library is initialized only if it asks for that" {
 }
 test "the addresses of callbacks are there for every function" {
     let g = made("namespace a\n@pg.callback_addresses\npub extern service Entries { }\n@pg.fn pub fn f() { }")
-    assert g.blood.contains("pgood_fn_f() { provide { std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core, a.Entries } { a.f() } }") && g.functions.contains("\"f\"") && !g.functions.contains("Entries")
+    assert g.blood.contains("pgood_fn_f() { provide { std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core, a.Entries } { provide { pgood.Mem.Live, pgood.Log.Live } { a.f() } } }") && g.functions.contains("\"f\"") && !g.functions.contains("Entries")
 }

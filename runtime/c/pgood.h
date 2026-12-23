@@ -9,6 +9,7 @@ typedef struct PgoodCall
 {
 	struct PgoodCall *outer;
 	ErrorData  *error;			/* raised when Blood returns */
+	bool		isnull;			/* the result is NULL */
 	sigjmp_buf *back;			/* where a trap goes in an entry point that must not raise */
 	bool		trapped;		/* a trap here is not reported, or not again */
 } PgoodCall;

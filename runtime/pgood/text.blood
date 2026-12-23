@@ -1,0 +1,105 @@
+/// Text and bytes. A parameter written `str` or `[u8]` is a view of Postgres's own memory, and is what most functions want.
+/// These types are for values that are passed on without being read, read in part, or made in a context (03 section 5).
+namespace pgood
+
+/// A value with a length, just as Postgres passed it: perhaps compressed, or stored elsewhere.
+@derive(Copy) pub struct Contents { priv d: u64, priv at: view Context }
+
+/// SQL `text`.
+@derive(Copy) pub struct Text { priv v: Contents }
+/// SQL `varchar`. `t.varchar()` makes one of a `Text`, and `v.text()` is the way back.
+@derive(Copy) pub struct Varchar { priv v: Contents }
+/// SQL `char(n)`, with its padding.
+@derive(Copy) pub struct Bpchar { priv v: Contents }
+/// SQL `bytea`.
+@derive(Copy) pub struct Bytea { priv v: Contents }
+/// SQL `name`: an identifier of at most 63 bytes.
+@derive(Copy) pub struct Name { priv d: u64, priv at: view Context }
+
+/// The text itself, without a copy if it is inline. If it is not, each call fetches it again: use `inline` to do so once.
+pub fn Text.as_str(move t: Text) -> view str from { t } needs { Mem } fails { Error } { Mem.str_of(t.v)? }
+/// Its length in bytes, for which nothing is fetched or decompressed.
+pub fn Text.size(move t: Text) -> u64 needs { Mem } fails { Error } { Mem.size_of(t.v)? }
+/// The same value, fetched and decompressed if it has to be.
+pub fn Text.inline(move t: Text, cx: Context) -> Text from { cx, t } needs { Mem } fails { Error } { Text { v: Mem.inline(cx, t.v)? } }
+/// A copy that lives as long as `cx`.
+pub fn Text.copy_to(move t: Text, cx: Context) -> Text from { cx } needs { Mem } fails { Error } { Text { v: Mem.copy(cx, t.v)? } }
+pub fn Text.varchar(move t: Text) -> Varchar from { t } { Varchar { v: t.v } }
+pub fn Text.bpchar(move t: Text) -> Bpchar from { t } { Bpchar { v: t.v } }
+pub fn Varchar.text(move t: Varchar) -> Text from { t } { Text { v: t.v } }
+pub fn Bpchar.text(move t: Bpchar) -> Text from { t } { Text { v: t.v } }
+
+pub fn Bytea.as_bytes(move b: Bytea) -> [u8] from { b } needs { Mem } fails { Error } { Mem.bytes_of(b.v)? }
+pub fn Bytea.size(move b: Bytea) -> u64 needs { Mem } fails { Error } { Mem.size_of(b.v)? }
+pub fn Bytea.inline(move b: Bytea, cx: Context) -> Bytea from { cx, b } needs { Mem } fails { Error } { Bytea { v: Mem.inline(cx, b.v)? } }
+pub fn Bytea.copy_to(move b: Bytea, cx: Context) -> Bytea from { cx } needs { Mem } fails { Error } { Bytea { v: Mem.copy(cx, b.v)? } }
+/// `len` bytes from `from`, or as many as there are. Of a value stored elsewhere without compression, only these are read.
+pub fn Bytea.slice(move b: Bytea, cx: Context, from: u64, len: u64) -> Bytea from { cx } needs { Mem } fails { Error } { Mem.slice(cx, b.v, from, len)? }
+
+pub fn Name.as_str(move n: Name) -> view str from { n } needs { Mem } fails { Error } { Mem.str_of_name(n)? }
+
+// ---- for code that has pgsys.Raw
+
+/// `d` must be of this SQL type, and last as long as `cx`.
+pub fn Text.from_datum(cx: Context, d: pgsys.Datum) -> Text from { cx } needs { std.Unsafe } { Text { v: Contents { d: d.v, at: cx } } }
+pub fn Bytea.from_datum(cx: Context, d: pgsys.Datum) -> Bytea from { cx } needs { std.Unsafe } { Bytea { v: Contents { d: d.v, at: cx } } }
+pub fn Name.from_datum(cx: Context, d: pgsys.Datum) -> Name from { cx } needs { std.Unsafe } { Name { d: d.v, at: cx } }
+pub fn Text.datum(t: Text) -> pgsys.Datum { pgsys.Datum { v: t.v.d } }
+pub fn Bytea.datum(b: Bytea) -> pgsys.Datum { pgsys.Datum { v: b.v.d } }
+pub fn Name.datum(n: Name) -> pgsys.Datum { pgsys.Datum { v: n.d } }
+
+priv fn varlena(d: u64) -> std.ffi.MutPtr<pgsys.varlena> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(d) }
+/// Where the contents are, and how long they are. A copy is made only of what is compressed or stored elsewhere, in the
+/// current context.
+priv fn opened(d: u64) -> (u64, u64) needs { pgsys.Raw } fails { Error } {
+    let p = pgsys.pg_detoast_datum_packed(varlena(d))?
+    // Untyped, because from 19 these are functions of a void pointer.
+    (pgsys.VARDATA_ANY(std.ffi.MutPtr.from_raw(p.raw())).raw(), pgsys.VARSIZE_ANY_EXHDR(std.ffi.MutPtr.from_raw(p.raw())))
+}
+priv fn length_at(p: u64) -> u64 needs { std.Unsafe } {
+    let at = std.ffi.Ptr.from_raw<u8>(p)
+    let n: u64 = 0
+    while at.read_at(n) != 0 { n += 1 }
+    n
+}
+
+/// Text of the server as UTF-8: no copy if it is that already.
+pub fn text_in(cx: Context, p: u64, n: u64) -> view str from { cx } needs { pgsys.Raw } fails { Error } {
+    let (q, m) = readable(p, n)?
+    lend_str<Context>(cx, q, m)
+}
+priv fn readable(p: u64, n: u64) -> (u64, u64) needs { pgsys.Raw } fails { Error } {
+    if pgsys.GetDatabaseEncoding() == pgsys.PG_UTF8.to_i32() || is_ascii(p, n) { return (p, n) }
+    // Checks the bytes of a SQL_ASCII database, and returns their own address.
+    let q = pgsys.pg_server_to_any(std.ffi.MutPtr.from_raw(p), n.to_i32(), pgsys.PG_UTF8.to_i32())?.raw()
+    (q, if q == p { n } else { length_at(q) })
+}
+priv fn is_ascii(p: u64, n: u64) -> bool needs { std.Unsafe, Core } { std.bytes.find_non_ascii(lend_slice<u64, u8>(p, p, n), 0, n) == n }
+pub fn bytes_in(cx: Context, p: u64, n: u64) -> [u8] from { cx } needs { std.Unsafe, Core } { lend_slice<Context, u8>(cx, p, n) }
+/// The address and length of `s` in the server's encoding, valid as long as `s` and the current context.
+priv fn to_server(s: str) -> (u64, u64) needs { pgsys.Raw } fails { Error } {
+    let (p, n) = (address_of<u8>(s), s.len())
+    if std.bytes.find_byte(s, 0, n, 0) != n { fail Error.new(pgsys.ERRCODE_CHARACTER_NOT_IN_REPERTOIRE, "a text of PostgreSQL cannot contain a zero byte") }
+    if pgsys.GetDatabaseEncoding() == pgsys.PG_UTF8.to_i32() { return (p, n) }
+    let q = pgsys.pg_any_to_server(std.ffi.MutPtr.from_raw(p), n.to_i32(), pgsys.PG_UTF8.to_i32())?.raw()
+    (q, if q == p { n } else { length_at(q) })
+}
+
+// ---- results: each makes the value in the current context, with one copy
+
+pub fn text_out(s: str) -> u64 needs { pgsys.Raw } fails { Error } { let (p, n) = to_server(s)?
+    varlena_of(p, n)? }
+/// A `bytea` has the form of a `text`.
+pub fn bytes_out(b: [u8]) -> u64 needs { pgsys.Raw } fails { Error } { varlena_of(address_of<u8>(b), b.len())? }
+priv fn varlena_of(p: u64, n: u64) -> u64 needs { pgsys.Raw } fails { Error } {
+    if n > pgsys.MaxAllocSize - 4 { fail Error.new(pgsys.ERRCODE_PROGRAM_LIMIT_EXCEEDED, "a value of $n bytes is too long") }
+    pgsys.cstring_to_text_with_len(std.ffi.MutPtr.from_raw(p), n.to_i32())?.raw()
+}
+pub fn name_out(s: str) -> u64 needs { pgsys.Raw } fails { Error } {
+    let (p, n) = to_server(s)?
+    if n >= pgsys.NAMEDATALEN.to_u64() { fail Error.new(pgsys.ERRCODE_NAME_TOO_LONG, "the name \"$s\" is longer than 63 bytes") }
+    let name = std.ffi.MutPtr.from_raw<u8>(pgsys.palloc0(pgsys.NAMEDATALEN.to_u64())?.raw())
+    let from = std.ffi.Ptr.from_raw<u8>(p)
+    for i in 0..n { name.write_at(i, from.read_at(i)) }
+    name.raw()
+}

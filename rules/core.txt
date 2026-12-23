@@ -11,3 +11,5 @@ nothrow VARDATA_ANY
 nothrow VARSIZE_ANY_EXHDR
 nothrow GetCurrentTransactionNestLevel
 nothrow IsTransactionState
+nothrow GetDatabaseEncoding
+nothrow message_level_is_interesting

@@ -6,12 +6,31 @@ pub const INTERNAL_ERROR: i32 = 2600
 priv const ERROR: i32 = 21
 priv const WARNING: i32 = 19
 
-/// A C string in `c`. NULL for an empty one.
+/// A C string in `c`, in the server's encoding. NULL for an empty one. A zero byte would end it, so that becomes `\0`.
 priv fn c_string_in(c: std.ffi.MutPtr<pgsys.MemoryContextData>, s: str) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error } {
     if s.is_empty() { return std.ffi.MutPtr.null() }
-    let p = std.ffi.MutPtr.from_raw<u8>(pgsys.MemoryContextAlloc(c, s.len() + 1)?.raw())
-    for i in 0..s.len() { p.write_at(i, s.byte(i)) }
-    p.write_at(s.len(), 0u8)
+    let b: [u8] = s
+    if std.bytes.find_byte(b, 0, b.len(), 0) < b.len() { return c_string_in(c, s.replace("\0", "\\0"))? }
+    if std.bytes.find_non_ascii(b, 0, b.len()) < b.len() && pgsys.GetDatabaseEncoding() != pgsys.PG_UTF8.to_i32() { return converted(c, s)? }
+    copied(c, address_of<u8>(b), b.len())?
+}
+/// An error about an error is worse than a lossy message: if it cannot be converted, `?` stands for what is not ASCII.
+priv fn converted(c: std.ffi.MutPtr<pgsys.MemoryContextData>, s: str) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error } {
+    let before = waiting()
+    try {
+        let (p, n) = to_server(s)?
+        copied(c, p, n)?
+    } catch { e => {
+        if before.is_null() { discard(move e) }
+        let plain: Vec<u8> = [if x < 128 { x } else { '?' } for x in std.bytes.of_str(s)]
+        copied(c, address_of<u8>(plain), plain.len())?
+    } }
+}
+priv fn copied(c: std.ffi.MutPtr<pgsys.MemoryContextData>, from: u64, n: u64) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error } {
+    let p = std.ffi.MutPtr.from_raw<u8>(pgsys.MemoryContextAlloc(c, n + 1)?.raw())
+    let at = std.ffi.Ptr.from_raw<u8>(from)
+    for i in 0..n { p.write_at(i, at.read_at(i)) }
+    p.write_at(n, 0u8)
     p
 }
 /// A C string in the current memory context.
@@ -21,12 +40,12 @@ pub fn c_string(s: str) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error 
 }
 
 /// Builds an ErrorData in a context of its own.
-priv fn build(e: Error) -> std.ffi.MutPtr<pgsys.ErrorData> needs { pgsys.Raw } fails { Error } {
+priv fn build(e: Error, level: i32) -> std.ffi.MutPtr<pgsys.ErrorData> needs { pgsys.Raw } fails { Error } {
     let c = pgsys.AllocSetContextCreateInternal(pgsys.Globals.TopMemoryContext().read(), std.ffi.MutPtr.from_raw(c"pgood error".as_ptr()), 0, 1024, 8192)?
     errdefer { let _ = try { pgsys.MemoryContextDelete(c)? } catch { _ => {} } }
     let d = std.ffi.MutPtr.from_raw<pgsys.ErrorData>(pgsys.MemoryContextAllocZero(c, std.mem.size_of<pgsys.ErrorData>())?.raw())
     d.write(pgsys.ErrorData {
-        elevel: ERROR, sqlerrcode: e.state, assoc_context: c, output_to_server: true, output_to_client: true
+        elevel: level, sqlerrcode: e.state, assoc_context: c, output_to_server: true, output_to_client: true
         message: c_string_in(c, e.message)?, detail: c_string_in(c, e.detail)?, detail_log: c_string_in(c, e.detail_log)?, hint: c_string_in(c, e.hint)?, context: c_string_in(c, e.context)?
         schema_name: c_string_in(c, e.schema)?, table_name: c_string_in(c, e.table)?, column_name: c_string_in(c, e.column)?, datatype_name: c_string_in(c, e.datatype)?, constraint_name: c_string_in(c, e.constraint)?
         internalquery: c_string_in(c, e.query)?, filename: c_string_in(c, e.file)?, funcname: c_string_in(c, e.function)?
@@ -36,15 +55,33 @@ priv fn build(e: Error) -> std.ffi.MutPtr<pgsys.ErrorData> needs { pgsys.Raw } f
     d
 }
 
+/// Adds to the CONTEXT of an error that Postgres raised. Its own text stays as it is, byte for byte. The errors that are
+/// static in C have no memory for more.
+priv fn annotate(d: std.ffi.MutPtr<pgsys.ErrorData>, added: str) needs { pgsys.Raw } {
+    let e = d.read()
+    if e.assoc_context.is_null() { return }
+    try {
+        let line = c_string_in(e.assoc_context, added)?
+        if e.context.is_null() { pgsys.ErrorData.context(d).write(line); return }
+        let (n, m) = (length_at(e.context.raw()), length_at(line.raw()))
+        let p = std.ffi.MutPtr.from_raw<u8>(pgsys.MemoryContextAlloc(e.assoc_context, n + m + 2)?.raw())
+        for i in 0..n { p.write_at(i, e.context.read_at(i)) }
+        p.write_at(n, '\n')
+        for i in 0..m + 1 { p.write_at(n + 1 + i, line.read_at(i)) }      // with the zero byte
+        pgsys.ErrorData.context(d).write(p)
+    } catch { _ => {} }
+}
+
 /// The end of every fallible entry point: decides which error C raises.
 pub fn hand_over(e: Error) needs { pgsys.Raw } {
     let now = waiting()
-    if !now.is_null() && e.raised { return }
+    if !now.is_null() && e.raised { if !e.added.is_empty() { annotate(now, e.added) }
+        return }
     if is_cancel(now) { return }
     if !now.is_null() { set_waiting(std.ffi.MutPtr.null())
         release(now) }
     try {
-        let d = build(e)?
+        let d = build(e, ERROR)?
         if e.raised { set_waiting(d) } else { defer release(d)
             pgsys.ThrowErrorData(d)? }          // caught at once; adds CONTEXT, like any ereport
     } catch { _ => {} }                         // that error, or the lack of memory for it, is waiting now
@@ -60,7 +97,7 @@ pub fn without_hashes(m: [u8]) -> str {
         if n == 64 { i = i + 65 } else { out.push(m[i])
             i = i + 1 }
     }
-    (std.text.from_utf8_slice(out) ?? "").clone()
+    std.text.from_utf8_lossy(out)
 }
 
 /// After a trap: the frames that would have cleaned up are gone.

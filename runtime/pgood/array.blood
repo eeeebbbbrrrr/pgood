@@ -1,0 +1,115 @@
+/// SQL arrays (03 section 8). A parameter written `[f64]` is a view of the elements, and a result written `Vec<f64>` makes an
+/// array. `Array<T>` is for NULLs, for elements like `Text`, and for more than one dimension.
+namespace pgood
+
+/// How Postgres stores a type, as in pg_type.
+@derive(Copy, Eq, Show) pub struct Shape { pub oid: i32, pub len: i32, pub by_value: bool, pub align: u8 }
+
+pub fn shape_of<T: Shaped>() -> Shape { T.shape() }
+/// A type that an array can have as elements.
+pub trait Shaped { fn shape() -> Shape; }
+/// One that can be read in place. What `from_word` makes lives as long as `cx`.
+pub trait Element { fn from_word(cx: Context, d: u64) -> Self from { cx }; }
+/// What a value becomes on its way to Postgres.
+@derive(Copy) pub enum Cell { Null, Word { w: u64 }, Bytes { b: [u8] }, Text { s: view str } }
+/// `k` gets the cell while the value is borrowed, so that nothing has to be copied for it.
+pub trait IntoCell { fn emit(x: Self, k: Cell -> ()); }
+
+impl Shaped for bool { fn shape() -> Shape { Shape { oid: pgsys.BOOLOID, len: 1, by_value: true, align: 'c' } } }
+impl Element for bool { fn from_word(cx: Context, d: u64) -> bool { d & 255 != 0 } }
+impl Shaped for i16 { fn shape() -> Shape { Shape { oid: pgsys.INT2OID, len: 2, by_value: true, align: 's' } } }
+impl Element for i16 { fn from_word(cx: Context, d: u64) -> i16 { (d & 65535).to_u16().to_i16() } }
+impl Shaped for i32 { fn shape() -> Shape { Shape { oid: pgsys.INT4OID, len: 4, by_value: true, align: 'i' } } }
+impl Element for i32 { fn from_word(cx: Context, d: u64) -> i32 { d.to_u32().to_i32() } }
+impl Shaped for i64 { fn shape() -> Shape { Shape { oid: pgsys.INT8OID, len: 8, by_value: true, align: 'd' } } }
+impl Element for i64 { fn from_word(cx: Context, d: u64) -> i64 { d.to_i64() } }
+impl Shaped for f32 { fn shape() -> Shape { Shape { oid: pgsys.FLOAT4OID, len: 4, by_value: true, align: 'i' } } }
+impl Element for f32 { fn from_word(cx: Context, d: u64) -> f32 { std.f32.from_bits(d.to_u32()) } }
+impl Shaped for f64 { fn shape() -> Shape { Shape { oid: pgsys.FLOAT8OID, len: 8, by_value: true, align: 'd' } } }
+impl Element for f64 { fn from_word(cx: Context, d: u64) -> f64 { std.f64.from_bits(d) } }
+impl Shaped for pgsys.Oid { fn shape() -> Shape { Shape { oid: pgsys.OIDOID, len: 4, by_value: true, align: 'i' } } }
+impl Element for pgsys.Oid { fn from_word(cx: Context, d: u64) -> pgsys.Oid { pgsys.Oid { v: d.to_u32() } } }
+impl Shaped for Text { fn shape() -> Shape { Shape { oid: pgsys.TEXTOID, len: -1, by_value: false, align: 'i' } } }
+impl Element for Text { fn from_word(cx: Context, d: u64) -> Text { Text { v: Contents { d, at: cx } } } }
+impl Shaped for Bytea { fn shape() -> Shape { Shape { oid: pgsys.BYTEAOID, len: -1, by_value: false, align: 'i' } } }
+impl Element for Bytea { fn from_word(cx: Context, d: u64) -> Bytea { Bytea { v: Contents { d, at: cx } } } }
+
+impl IntoCell for bool { fn emit(x: bool, k: Cell -> ()) { k(.Word(if x { 1 } else { 0 })) } }
+impl IntoCell for i16 { fn emit(x: i16, k: Cell -> ()) { k(.Word(x.to_i64().to_u64())) } }
+impl IntoCell for i32 { fn emit(x: i32, k: Cell -> ()) { k(.Word(x.to_i64().to_u64())) } }
+impl IntoCell for i64 { fn emit(x: i64, k: Cell -> ()) { k(.Word(x.to_u64())) } }
+impl IntoCell for f32 { fn emit(x: f32, k: Cell -> ()) { k(.Word(x.to_bits().to_u64())) } }
+impl IntoCell for f64 { fn emit(x: f64, k: Cell -> ()) { k(.Word(x.to_bits())) } }
+impl IntoCell for pgsys.Oid { fn emit(x: pgsys.Oid, k: Cell -> ()) { k(.Word(x.v.to_u64())) } }
+impl IntoCell for Text { fn emit(x: Text, k: Cell -> ()) { k(.Word(x.v.d)) } }
+impl IntoCell for Bytea { fn emit(x: Bytea, k: Cell -> ()) { k(.Word(x.v.d)) } }
+impl Shaped for str { fn shape() -> Shape { shape_of<Text>() } }
+impl IntoCell for str { fn emit(x: str, k: Cell -> ()) { k(.Text(x)) } }
+impl<T: IntoCell> IntoCell for Option<T> { fn emit(x: Option<T>, k: Cell -> ()) { match x { .Some(v) => IntoCell.emit(v, k), .None => k(.Null) } } }
+
+/// An array as Postgres passed it.
+@derive(Copy) pub struct Array<T> { priv v: Contents }
+/// The elements of an array, in the order in which they are stored: one word each, and which are NULL.
+@derive(Copy) pub struct Elements { pub words: [u64], pub nulls: [bool], pub dims: [i32], priv at: view Context }
+
+/// All elements at once: a list, with `.None` for NULL. Elements such as `Text` stay where they are, in the array.
+pub fn Array.to_vec<T: Element + Shaped + Copy>(move a: Array<T>) -> Vec<Option<T>> from { a } needs { Mem } fails { Error } {
+    let e = Mem.elements(a.v, shape_of<T>())?
+    let out: Vec<Option<T>> = []
+    for i in 0..e.words.len() { if e.nulls[i] { out.push(.None); continue }
+        let x: T = Element.from_word(e.at, e.words[i])
+        out.push(.Some(x)) }
+    out
+}
+/// The length of each dimension. An empty array has none.
+pub fn Array.dims<T: Shaped>(move a: Array<T>) -> [i32] from { a } needs { Mem } fails { Error } { Mem.elements(a.v, shape_of<T>())?.dims }
+pub fn array_in<T>(cx: Context, d: u64) -> Array<T> from { cx } needs { std.Unsafe } { Array { v: Contents { d, at: cx } } }
+pub fn Array.from_datum<T>(cx: Context, d: pgsys.Datum) -> Array<T> from { cx } needs { std.Unsafe } { Array { v: Contents { d: d.v, at: cx } } }
+pub fn Array.datum<T>(a: Array<T>) -> pgsys.Datum { pgsys.Datum { v: a.v.d } }
+
+/// Out parameters of one call.
+@derive(Copy) @repr(C) priv struct Outs { words: u64, nulls: u64, n: i32 }
+priv fn elements_of(move v: Contents, s: Shape) -> Elements from { v } needs { pgsys.Raw } fails { Error } {
+    let a = std.ffi.MutPtr.from_raw<pgsys.ArrayType>(pgsys.pg_detoast_datum(varlena(v.d))?.raw())
+    let out = std.ffi.MutPtr.from_raw<Outs>(pgsys.palloc0(24)?.raw())
+    pgsys.deconstruct_array(a, pgsys.Oid { v: s.oid.to_u32() }, s.len, s.by_value, s.align, std.ffi.MutPtr.from_raw(out.raw()), std.ffi.MutPtr.from_raw(out.raw() + 8), std.ffi.MutPtr.from_raw(out.raw() + 16))?
+    let (o, head) = (out.read(), a.read())
+    Elements {
+        words: lend_slice<Context, u64>(v.at, o.words, o.n.to_u64()), nulls: lend_slice<Context, bool>(v.at, o.nulls, o.n.to_u64())
+        dims: lend_slice<Context, i32>(v.at, a.raw() + std.mem.size_of<pgsys.ArrayType>(), head.ndim.to_u64()), at: v.at
+    }
+}
+
+/// The elements of an array argument, whose place and number C has found.
+pub fn elements_in<T: Copy>(cx: Context, p: u64, n: i32, nulls: bool) -> [T] from { cx } needs { pgsys.Raw } fails { Error } {
+    if nulls { fail Error.new(pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, "array must not contain nulls") }
+    lend_slice<Context, T>(cx, p, n.to_u64())
+}
+/// An array of one dimension in the current context. `T` is `E`, or `Option<E>` if elements can be NULL.
+pub fn array_out<T: IntoCell, E: Shaped>(v: [T]) -> u64 needs { pgsys.Raw } fails { Error } {
+    let s = shape_of<E>()
+    let words: Vec<u64> = Vec.with_capacity(v.len())
+    let nulls: Vec<bool> = Vec.with_capacity(v.len())
+    for x in v {
+        let problem: Option<Error> = .None
+        IntoCell.emit(x) { c => match c {
+            .Null => { words.push(0); nulls.push(true) }
+            .Word { w } => { words.push(w); nulls.push(false) }
+            .Text { s } => { try { words.push(text_out(s)?); nulls.push(false) } catch { e => problem = .Some(move e) } }
+            .Bytes { b } => { try { words.push(bytes_out(b)?); nulls.push(false) } catch { e => problem = .Some(move e) } }
+        } }
+        if problem is .Some(e) { fail move e }
+    }
+    construct(words, nulls, s)?
+}
+/// The lists are parameters, so they live until the call has returned.
+priv fn construct(words: [u64], nulls: [bool], s: Shape) -> u64 needs { pgsys.Raw } fails { Error } {
+    let oid = pgsys.Oid { v: s.oid.to_u32() }
+    if words.is_empty() { return pgsys.construct_empty_array(oid)?.raw() }
+    let bounds: [i32; 2] = [words.len().to_i32(), 1]
+    built(words, nulls, bounds, oid, s)?
+}
+priv fn built(words: [u64], nulls: [bool], bounds: [i32], oid: pgsys.Oid, s: Shape) -> u64 needs { pgsys.Raw } fails { Error } {
+    let (w, n, b) = (address_of<u64>(words), address_of<bool>(nulls), address_of<i32>(bounds))
+    pgsys.construct_md_array(std.ffi.MutPtr.from_raw(w), std.ffi.MutPtr.from_raw(n), 1, std.ffi.MutPtr.from_raw(b), std.ffi.MutPtr.from_raw(b + 4), oid, s.len, s.by_value, s.align)?.raw()
+}

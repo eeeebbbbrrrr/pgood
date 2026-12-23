@@ -5,7 +5,9 @@ priv fn refused(text: str) -> str { try { let _ = exports(read("a.blood", "names
 
 test "what a function takes, returns and can do" {
     let r = exported("namespace a\n@pg.fn @pg.only(min: 17)\npub fn f(a: str, b: bool,\n    c: i64) -> str\n    needs { std.Unsafe, x.Y } // why\n    fails { E } { \"\" }")
-    assert r == [Export { role: .Function, name: "f", namespace_: "a", file: "a.blood", line: 3, params: [.Text, .Bool, .Int8], result: .Text, fallible: true, expects: Expect {}, gate: Gate { min: 17 } }]
+    assert r.len() == 1 && r[0].full_name() == "a.f" && r[0].line == 3 && r[0].role == .Function && r[0].fallible && r[0].gate == Gate { min: 17 }
+    assert ["${p.name}: ${p.ty.text}" for p in r[0].params] == ["a: str", "b: bool", "c: i64"]
+    assert r[0].result is .Some(t) && t.text == "str"
 }
 test "what Postgres calls by itself" {
     let r = exported("namespace a\n@pg.init pub fn i() { }\n@pg.callback(type: \"MemoryContextCallbackFunction\") pub fn c(at: u64) { }\n@pg.hook(emit_log, before) pub fn h(e: u64) { }\n@pg.callback_addresses\npub extern service S { fn x() -> u64 }")
@@ -17,7 +19,7 @@ test "what Postgres calls by itself" {
 test "what a test must end with" {
     let r = exported("namespace a\n@pg.test(sqlstate: \"22P02\",\n         error: \"say \\\"no\\\"\")\npub fn f() fails { E } { }")
     assert r.len() == 1 && r[0].expects == Expect { sqlstate: "22P02", error: "say \"no\"" }
-    assert refused("@pg.test\npub fn f() -> i32 { 1 }") == "3:1 @pg.test takes nothing and returns nothing"
+    assert refused("@pg.test\npub fn f() -> i32 { 1 }") == "3:1 @pg.test takes nothing but a `pgood.Context`, and returns nothing"
 }
 priv fn conf(c: str) -> str { let r = exported("namespace a\n@pg.test(conf: \"$c\") pub fn f() { }")
     if r.is_empty() { refused("@pg.test(conf: \"$c\") pub fn f() { }") } else { std.text.join(r[0].expects.conf, " & ") } }
@@ -29,8 +31,6 @@ test "the settings of a server are read, and their order does not matter" {
 test "what pgood understands but cannot build yet is an error that says so" {
     assert refused("@pg.type\npub struct P { x: i32 }\n@pg.fn(immutable, cost: 5)\npub fn f() { }") == "2:1 @pg.type is not implemented yet: pgood understands it, but cannot build it | 4:8 `immutable` of @pg.fn is not implemented yet"
     assert refused("@pg.fn\npub fn f(@pg.arg(default: \"1\") a: i32) { }") == "3:10 @pg.arg is not implemented yet: pgood understands it, but cannot build it"
-    assert refused("@pg.fn\npub fn f(a: i32, b: Vec<u8>) { }") == "3:21 parameters of type `Vec<u8>` are not implemented yet, only bool, i32, i64 and str"
-    assert refused("@pg.fn\npub fn f(a: u64) { }") == "3:13 `u64` is not an SQL type"
     assert refused("@pg.fn @pg.test\npub fn f() { }") == "2:8 @pg.fn and @pg.test cannot be on one function"
     assert refused("@pg.fn\npub fn P.f(p: i32) { }") == "3:1 a function that Postgres calls cannot be generic or a method"
 }

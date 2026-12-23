@@ -17,18 +17,15 @@ namespace source
     /// @pg.callback_addresses, on a `pub extern service` with the C entry points of callbacks: glue provides it.
     Addresses
 }
-/// The types that glue can convert so far. An `Address` goes only to callbacks and hooks.
-@derive(Copy, Eq, Show) pub enum Kind { Nothing, Int4, Int8, Bool, Text, Address }
-priv fn kind_of(name: str) -> Option<Kind> { match name { "()" => .Some(.Nothing), "i32" => .Some(.Int4), "i64" => .Some(.Int8), "bool" => .Some(.Bool), "str" => .Some(.Text), "u64" => .Some(.Address), _ => .None } }
-
 /// One thing that glue is written for.
 @derive(Eq, Show) pub struct Export {
     pub role: Role
     pub name: str
     pub namespace_: str
     pub file: str, pub line: u64
-    pub params: Vec<Kind>
-    pub result: Kind
+    /// As they are written. Glue knows which types SQL has.
+    pub params: Vec<Param>
+    pub result: Option<TypeText>
     pub fallible: bool
     pub expects: Expect                // for @pg.test
     pub gate: Gate = Gate {}
@@ -88,7 +85,7 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
     let n = i.notes[0]
     if i.notes.len() > 1 { fail wrong(i.notes[1].span, "@pg.${n.name} and @pg.${i.notes[1].name} cannot be on one function") }
     let own = i.path[i.namespace_.len() + 1..i.path.len()].clone()
-    let e = Export { role: .Addresses, name: own.clone(), namespace_: i.namespace_.clone(), file: i.span.file.clone(), line: i.span.line, params: [], result: .Nothing, fallible: false, expects: Expect {}, gate: i.gate }
+    let e = Export { role: .Addresses, name: own.clone(), namespace_: i.namespace_.clone(), file: i.span.file.clone(), line: i.span.line, params: [], result: .None, fallible: false, expects: Expect {}, gate: i.gate }
     let .Function(s) = i.kind else {
         if i.kind is .Service { external: false, .. } { fail wrong(i.span, "@pg.callback_addresses goes on an `extern` service") }
         return e
@@ -104,21 +101,16 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
             .LogHook }
     }
     for p in s.params {
-        let .Some(k) = kind_of(p.ty.text) else { fail wrong(p.ty.span, "parameters of type `${p.ty.text}` are not implemented yet, only bool, i32, i64 and str") }
         if p.mode != .View { fail wrong(p.span, "`mut` and `move` parameters are not implemented yet") }
-        if k == .Address && e.role == .Function { fail wrong(p.ty.span, "`u64` is not an SQL type") }
-        e.params.push(k)
+        e.params.push(p.clone())
     }
-    if s.result is .Some(t) {
-        let .Some(k) = kind_of(t.text) else { fail wrong(t.span, "results of type `${t.text}` are not implemented yet, only bool, i32, i64 and str") }
-        if k == .Address && e.role == .Function { fail wrong(t.span, "`u64` is not an SQL type") }
-        e.result = k
-    }
+    e.result = s.result.clone()
     e.fallible = !s.fails.is_empty()
     match e.role {
         .Function => {}
-        .Callback | .LogHook => if e.params != [.Address] || e.result != .Nothing { fail wrong(i.span, "this callback takes one `u64` and returns nothing") }
-        _ => if !e.params.is_empty() || e.result != .Nothing { fail wrong(i.span, "@pg.${n.name} takes nothing and returns nothing") }
+        .Callback | .LogHook => if e.params.len() != 1 || e.params[0].ty.text != "u64" || e.result.is_some() { fail wrong(i.span, "this callback takes one `u64` and returns nothing") }
+        .Test => if e.params.any({ p => p.ty.text != "pgood.Context" }) || e.result.is_some() { fail wrong(i.span, "@pg.test takes nothing but a `pgood.Context`, and returns nothing") }
+        _ => if !e.params.is_empty() || e.result.is_some() { fail wrong(i.span, "@pg.${n.name} takes nothing and returns nothing") }
     }
     if e.role == .Test {
         e.expects = Expect { sqlstate: n.text("sqlstate"), error: n.text("error"), leaks: n.text("leaks") }

@@ -89,7 +89,7 @@ priv fn dependencies(p: Project, paths: base.Paths, ws: str) needs { std.sys.Fs,
 
 /// The test library of one major and mode.
 pub fn build(p: Project, w: Projected, paths: base.Paths, i: postgres.Install, b: Bindings, release: bool) -> Built needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
-    let g = schema.glue(w.items.filter { e => e.gate.has(i.major.to_u64()) }, true) catch { schema.Twice { name, first, second } => fail base.Stop { code: 1, why: "$second: a second `$name`; the first is at $first" } }
+    let g = schema.glue(w.items.filter { e => e.gate.has(i.major.to_u64()) }, true) catch { schema.Twice { name, first, second } => fail base.Stop { code: 1, why: "$second: a second `$name`; the first is at $first" }, p => fail base.Stop { code: 1, why: source.Problem.text(p) } }
     let home = "${p.root}/.pgood/pg${i.major}"
     let ws = "$home/ws"
     std.sys.Fs.make_dir_all(ws)?

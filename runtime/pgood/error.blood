@@ -2,7 +2,7 @@
 namespace pgood
 
 /// `PgoodCall` in pgood.h: one call from Postgres into Blood.
-@derive(Copy) @repr(C) pub struct Call { pub outer: u64, pub error: std.ffi.MutPtr<pgsys.ErrorData> }
+@derive(Copy) @repr(C) pub struct Call { pub outer: u64, pub error: std.ffi.MutPtr<pgsys.ErrorData>, pub isnull: bool }
 
 pub extern service Core {
     @c_symbol("pgood_call") fn current() -> std.ffi.MutPtr<std.ffi.MutPtr<Call>>;
@@ -13,19 +13,44 @@ pub extern service Core {
 
 pub const QUERY_CANCELED: i32 = 67371461
 
-/// A copy, in Blood memory, of an ErrorData. `raised` means that Postgres has raised it already.
+/// An error, with the fields that Postgres has for one. Most need two of them: `Error.new(pgsys.ERRCODE_CHECK_VIOLATION, "...")`.
+/// For more, write `Error { state: .., message: .., hint: .. }`. Every SQLSTATE is in `pgsys` under the name that it has in C.
+///
+/// An error that comes from Postgres is a copy, and `raised`. The original waits, and goes back unchanged if the copy does.
 pub struct Error {
     pub state: i32
-    pub raised: bool
-    pub message: str = "", pub detail: str = "", pub detail_log: str = "", pub hint: str = "", pub context: str = ""
+    pub raised: bool = false
+    pub message: str, pub detail: str = "", pub detail_log: str = "", pub hint: str = "", pub context: str = ""
     pub schema: str = "", pub table: str = "", pub column: str = "", pub datatype: str = "", pub constraint: str = ""
     pub query: str = "", pub file: str = "", pub function: str = ""
     pub line: i32 = 0, pub cursor: i32 = 0, pub position: i32 = 0
     pub hide_stmt: bool = false, pub hide_ctx: bool = false
+    /// What `during` added to an error from Postgres.
+    pub added: str = ""
 }
-pub fn Error.new(state: i32, message: str) -> Error { Error { state, raised: false, message: message.clone() } }
+pub fn Error.new(state: i32, message: view str) -> Error { Error { state, message: message.to_owned() } }
+/// The SQLSTATE as users see it: "22012".
+pub fn Error.sqlstate(e: Error) -> str {
+    let b: Vec<u8> = []
+    for i in 0u32..5u32 { b.push((((e.state.to_u32() >> (i * 6)) & 63) + 48).to_u8()) }
+    std.text.from_utf8_lossy(b)
+}
+/// The number for an SQLSTATE of your own, such as "MY001".
+pub fn sqlstate(code: str) -> i32 {
+    let n: u32 = 0
+    for i in 0..std.num.min(code.len(), 5) { n = n | (((code.byte(i).to_u32() - 48) & 63) << (i.to_u32() * 6)) }
+    n.to_i32()
+}
+/// Adds a line that says what was going on: `catch { e => fail e.during("while reading row $n") }`. Users see it as CONTEXT.
+pub fn Error.during(move e: Error, line: view str) -> Error {
+    if e.raised { e.added = joined(e.added, line) }
+    e.context = joined(e.context, line)
+    e
+}
+priv fn joined(a: view str, b: view str) -> str { if a.is_empty() { b.to_owned() } else { "$a\n$b" } }
 
-/// The text at `p`, which may be NULL.
+/// The text at `p`, which may be NULL. After an error it is not safe to ask Postgres for a conversion, which may read
+/// catalogs: what is not UTF-8 becomes U+FFFD. Only the copy has it; the original keeps its bytes.
 pub fn c_text(p: u64) -> str needs { std.Unsafe } {
     let b: Vec<u8> = Vec.new()
     if p == 0 { return "" }
@@ -35,7 +60,7 @@ pub fn c_text(p: u64) -> str needs { std.Unsafe } {
         if c == 0u8 { break }
         b.push(c)
         i += 1 }
-    (std.text.from_utf8_slice(b) ?? "").clone()
+    std.text.from_utf8_lossy(b)
 }
 
 pub fn read(p: std.ffi.MutPtr<pgsys.ErrorData>) -> Error needs { std.Unsafe } {
@@ -48,6 +73,11 @@ pub fn read(p: std.ffi.MutPtr<pgsys.ErrorData>) -> Error needs { std.Unsafe } {
         line: e.lineno, cursor: e.cursorpos, position: e.internalpos, hide_stmt: e.hide_stmt, hide_ctx: e.hide_ctx
     }
 }
+
+/// The result of this call is NULL.
+pub fn set_null() needs { std.Unsafe, Core } { let c = Core.current().read()
+    c.write(Call { isnull: true, ..c.read() }) }
+pub fn null_argument(name: str) fails { Error } { fail Error.new(pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, "argument \"$name\" must not be null") }
 
 /// The error that will be raised when Blood returns, or null.
 pub fn waiting() -> std.ffi.MutPtr<pgsys.ErrorData> needs { std.Unsafe, Core } { Core.current().read().read().error }

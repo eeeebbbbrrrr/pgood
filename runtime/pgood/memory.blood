@@ -1,0 +1,137 @@
+/// Memory contexts, and how long what is in them can be used (02 section 6).
+///
+///     pub fn longest(cx: pgood.Context, rows: [str]) -> pgood.Text from { cx } needs { pgood.Mem } fails { pgood.Error }
+///
+/// `cx` is the context that was current when Postgres called. What an author makes in a context borrows from it, so the
+/// compiler refuses to use it after the context is reset or deleted, and to return it from a place where it has ended.
+namespace pgood
+
+/// Memory that Postgres frees all at once. There are only views of one, and the address of a view is the C pointer.
+pub linear struct Context { priv unused: u8 }
+/// A context of your own, below another. It must be ended: with `delete`, or with `keep`.
+pub linear struct Child { priv p: u64, priv parent: view Context }
+
+pub service Mem {
+    fn child(cx: Context) -> Child from { cx } fails { Error };
+    fn reset(mut c: Child);
+    fn delete(move c: Child);
+    fn keep(move c: Child, longer: Context) -> view Context from { longer };
+    fn lent(c: Child) -> view Context from { c };
+    fn make_current(cx: Context) -> u64;
+    fn put_back(was: u64);
+    fn used(cx: Context) -> u64;
+    fn text(cx: Context, s: str) -> Text from { cx } fails { Error };
+    fn bytes(cx: Context, b: [u8]) -> Bytea from { cx } fails { Error };
+    fn name(cx: Context, s: str) -> Name from { cx } fails { Error };
+    fn str_of(move v: Contents) -> view str from { v } fails { Error };
+    fn bytes_of(move v: Contents) -> [u8] from { v } fails { Error };
+    fn size_of(move v: Contents) -> u64 fails { Error };
+    fn slice(cx: Context, move v: Contents, from: u64, len: u64) -> Bytea from { cx } fails { Error };
+    fn copy(cx: Context, move v: Contents) -> Contents from { cx } fails { Error };
+    fn inline(cx: Context, move v: Contents) -> Contents from { cx, v } fails { Error };
+    fn str_of_name(move v: Name) -> view str from { v } fails { Error };
+    fn elements(move v: Contents, s: Shape) -> Elements from { v } fails { Error };
+}
+
+/// A child context, for as long as you want: `let scratch = cx.child()?`, then `defer scratch.delete()`.
+pub fn Context.child(cx: Context) -> Child from { cx } needs { Mem } fails { Error } { Mem.child(cx)? }
+/// Runs `body` with a context that is deleted afterwards. What is made there cannot leave it; copy it to `cx` first.
+pub fn Context.scratch<T>(cx: Context, body: Context -> T from { body } fails E) -> T needs { Mem } fails { Error, E } {
+    let c = Mem.child(cx)?
+    defer Mem.delete(move c)
+    body(Mem.lent(c))?
+}
+/// Makes `cx` the current context while `body` runs, for functions of `pgsys` that allocate there.
+pub fn Context.enter<T>(cx: Context, body: () -> T from { body } fails E) -> T needs { Mem } fails { E } {
+    let was = Mem.make_current(cx)
+    defer Mem.put_back(was)
+    body()?
+}
+/// Bytes that Postgres has set aside for this context and its children.
+pub fn Context.used(cx: Context) -> u64 needs { Mem } { Mem.used(cx) }
+/// A `text` in this context: one copy.
+pub fn Context.text(cx: Context, s: str) -> Text from { cx } needs { Mem } fails { Error } { Mem.text(cx, s)? }
+/// A `bytea` in this context: one copy.
+pub fn Context.bytes(cx: Context, b: [u8]) -> Bytea from { cx } needs { Mem } fails { Error } { Mem.bytes(cx, b)? }
+/// A `name` in this context. More than 63 bytes are an error.
+pub fn Context.name(cx: Context, s: str) -> Name from { cx } needs { Mem } fails { Error } { Mem.name(cx, s)? }
+pub fn Context.raw(cx: Context) -> std.ffi.MutPtr<pgsys.MemoryContextData> needs { std.Unsafe, Core } { std.ffi.MutPtr.from_raw(address_of_one<Context>(cx)) }
+
+/// The context itself, to make things in.
+pub fn Child.cx(c: Child) -> view Context from { c } needs { Mem } { Mem.lent(c) }
+/// Frees what is in it, and keeps the context.
+pub fn Child.reset(mut c: Child) needs { Mem } { Mem.reset(mut c) }
+pub fn Child.delete(move c: Child) needs { Mem } { Mem.delete(move c) }
+/// Puts it under `longer`, with all that is in it. From now on it ends when `longer` does.
+pub fn Child.keep(move c: Child, longer: Context) -> view Context from { longer } needs { Mem } { Mem.keep(move c, longer) }
+
+/// What `cx` borrows from while an entry point runs. Generated code makes it.
+pub struct Here { priv r: view Context }
+pub fn here() -> Here needs { pgsys.Raw } { Here { r: standing<Context>(pgsys.Globals.CurrentMemoryContext().read().raw()) } }
+pub fn Here.cx(h: Here) -> view Context from { h } { h.r }
+
+priv fn pointer(p: u64) -> std.ffi.MutPtr<pgsys.MemoryContextData> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(p) }
+/// Makes `cx` current, and gives what was: `let was = entered(cx)`, then `defer left(was)`.
+priv fn entered(cx: Context) -> u64 needs { pgsys.Raw } {
+    let now = pgsys.Globals.CurrentMemoryContext()
+    let was = now.read()
+    now.write(cx.raw())
+    was.raw()
+}
+priv fn left(was: u64) needs { pgsys.Raw } { pgsys.Globals.CurrentMemoryContext().write(pointer(was)) }
+
+pub layer Mem.Live: Mem needs { pgsys.Raw } {
+    fn child(cx: Context) -> Child fails { Error } {
+        Child { parent: cx, p: pgsys.AllocSetContextCreateInternal(cx.raw(), std.ffi.MutPtr.from_raw(c"pgood".as_ptr()), 0, 1024, pgsys.ALLOCSET_DEFAULT_MAXSIZE.to_u64())?.raw() }
+    }
+    // An error in the next three is as rare as one can be. It waits, and is raised when Blood returns.
+    fn reset(mut c: Child) { try { pgsys.MemoryContextReset(pointer(c.p))? } catch { _ => {} } }
+    fn delete(move c: Child) { let Child { p, .. } = move c
+        try { pgsys.MemoryContextDelete(pointer(p))? } catch { _ => {} } }
+    fn keep(move c: Child, longer: Context) -> view Context {
+        let Child { p, .. } = move c
+        try { pgsys.MemoryContextSetParent(pointer(p), longer.raw())? } catch { _ => {} }
+        lend<Context, Context>(longer, p)
+    }
+    fn lent(c: Child) -> view Context { lend<Child, Context>(c, c.p) }
+    fn make_current(cx: Context) -> u64 { entered(cx) }
+    fn put_back(was: u64) { left(was) }
+    fn used(cx: Context) -> u64 { try { pgsys.MemoryContextMemAllocated(cx.raw(), true)? } catch { _ => 0 } }
+    fn text(cx: Context, s: str) -> Text fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Text { v: Contents { d: text_out(s)?, at: cx } }
+    }
+    fn bytes(cx: Context, b: [u8]) -> Bytea fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Bytea { v: Contents { d: bytes_out(b)?, at: cx } }
+    }
+    fn name(cx: Context, s: str) -> Name fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Name { d: name_out(s)?, at: cx }
+    }
+    fn str_of(move v: Contents) -> view str fails { Error } { let (p, n) = opened(v.d)?
+        text_in(v.at, p, n)? }
+    fn bytes_of(move v: Contents) -> [u8] fails { Error } { let (p, n) = opened(v.d)?
+        lend_slice<Context, u8>(v.at, p, n) }
+    fn size_of(move v: Contents) -> u64 fails { Error } { pgsys.toast_raw_datum_size(pgsys.Datum { v: v.d })? - 4 }
+    fn slice(cx: Context, move v: Contents, from: u64, len: u64) -> Bytea fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Bytea { v: Contents { d: pgsys.pg_detoast_datum_slice(varlena(v.d), from.to_i32(), len.to_i32())?.raw(), at: cx } }
+    }
+    fn copy(cx: Context, move v: Contents) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Contents { d: pgsys.datumCopy(pgsys.Datum { v: v.d }, false, -1)?.v, at: cx }
+    }
+    fn inline(cx: Context, move v: Contents) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Contents { d: pgsys.pg_detoast_datum_packed(varlena(v.d))?.raw(), at: cx }
+    }
+    fn str_of_name(move v: Name) -> view str fails { Error } { text_in(v.at, v.d, length_at(v.d))? }
+    fn elements(move v: Contents, s: Shape) -> Elements fails { Error } { elements_of(v, s)? }
+}

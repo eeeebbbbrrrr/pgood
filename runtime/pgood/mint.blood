@@ -1,0 +1,36 @@
+/// The one place where an address becomes a view, and a view an address (00 section 4.4, 03 section 13.1). `at` lends the
+/// view: it cannot be used once `at` is gone. That is all the compiler knows, so the caller must be right about it.
+///
+/// Blood has no function for this. A view in a C struct is an address and a length, so both are written to `pgood_slot`
+/// and read back as a view. Nothing may come between the two.
+namespace pgood
+
+@derive(Copy) @repr(C) priv struct Span { p: u64, n: u64 }
+@derive(Copy) @repr(C) priv struct Slice<T> { v: [T] }
+@derive(Copy) @repr(C) priv struct Str { v: view str }
+@derive(Copy) @repr(C) priv struct Ref<T> { v: view T }
+
+priv fn aim(p: u64, n: u64) -> u64 needs { std.Unsafe, Core } {
+    let s = Core.slot().raw()
+    std.ffi.MutPtr.from_raw<Span>(s).write(Span { p, n })
+    s
+}
+pub fn lend_slice<L: ?Discard, T: Copy>(at: L, p: u64, n: u64) -> [T] from { at } needs { std.Unsafe, Core } { std.ffi.Ptr.from_raw<Slice<T>>(aim(p, n)).read().v }
+/// The bytes must be UTF-8.
+pub fn lend_str<L: ?Discard>(at: L, p: u64, n: u64) -> view str from { at } needs { std.Unsafe, Core } { std.ffi.Ptr.from_raw<Str>(aim(p, n)).read().v }
+pub fn lend<L: ?Discard, T: ?Discard>(at: L, p: u64) -> view T from { at } needs { std.Unsafe, Core } { std.ffi.Ptr.from_raw<Ref<T>>(aim(p, 1)).read().v }
+/// For the private field of an owner, whose own methods say how long it lasts.
+pub fn standing<T: ?Discard>(p: u64) -> view T from {} needs { std.Unsafe, Core } { std.ffi.Ptr.from_raw<Ref<T>>(aim(p, 1)).read().v }
+
+/// Where the elements are. Use it while their owner is a parameter: Blood drops a local after its last use, which can be
+/// before a call that was given only the address.
+pub fn address_of<T: Copy>(v: [T]) -> u64 needs { std.Unsafe, Core } {
+    let s = Core.slot().raw()
+    std.ffi.MutPtr.from_raw<Slice<T>>(s).write(Slice { v })
+    std.ffi.MutPtr.from_raw<Span>(s).read().p
+}
+pub fn address_of_one<T: ?Discard>(x: view T) -> u64 needs { std.Unsafe, Core } {
+    let s = Core.slot().raw()
+    std.ffi.MutPtr.from_raw<Ref<T>>(s).write(Ref { v: x })
+    std.ffi.MutPtr.from_raw<Span>(s).read().p
+}

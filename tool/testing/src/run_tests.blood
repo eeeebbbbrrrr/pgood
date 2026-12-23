@@ -1,6 +1,6 @@
 namespace testing
 
-priv fn needing(move conf: Vec<str>) -> source.Export { source.Export { role: .Test, name: "t", namespace_: "a", file: "a.blood", line: 1, params: [], result: .Nothing, fallible: false, expects: source.Expect { conf } } }
+priv fn needing(move conf: Vec<str>) -> source.Export { source.Export { role: .Test, name: "t", namespace_: "a", file: "a.blood", line: 1, params: [], result: .None, fallible: false, expects: source.Expect { conf } } }
 priv fn shown(items: Vec<source.Export>, order: Vec<u64>) -> str {
     let out: Vec<str> = []
     for (conf, tests) in groups(items, order) { out.push("${std.text.join(conf, ",")}:${std.text.show(tests)}") }
