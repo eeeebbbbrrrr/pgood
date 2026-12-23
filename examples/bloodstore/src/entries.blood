@@ -1,0 +1,51 @@
+/// What the GIN index stores for a map, and what it can say about a search. Nothing here needs a server.
+///
+/// An entry is a letter and what follows it: `k` a key, `p` a key and its value with a zero byte between them, `n` a key whose
+/// value is NULL. No text in Postgres has a zero byte, so two pairs are never one entry.
+namespace bloodstore
+
+/// Longer entries are stored as `h` and a hash of 128 bits. Two of them can be the same, so what they find is looked at again.
+const LONGEST: u64 = 64
+
+fn entry(letter: u8, key: str, value: str) -> Vec<u8> {
+    let out: Vec<u8> = [letter]
+    out.push_str(key)
+    if letter == 'p' { out.push_byte(0); out.push_str(value) }
+    if out.len() <= LONGEST { return out }
+    let short: Vec<u8> = ['h']
+    short.push_bytes(std.hash.blake3(out)[0..16])
+    short
+}
+fn is_hashed(entry: [u8]) -> bool { entry[0] == 'h' }
+fn key_entry(key: str) -> Vec<u8> { entry('k', key, "") }
+fn pair_entries(s: Store) -> Vec<Vec<u8>> { [match s.value(i) { .Some(v) => entry('p', s.key(i), v), .None => entry('n', s.key(i), "") } for i in 0..s.len()] }
+fn key_entries(s: Store) -> Vec<Vec<u8>> { [key_entry(s.key(i)) for i in 0..s.len()] }
+
+/// What is known of an entry, or of a map. The numbers are those of GIN.
+@derive(Copy, Eq, Show) enum Answer { No, Yes, Maybe }
+/// Whether a map with these entries fits a search that wants all of them.
+fn all_there(n: u64, found: |u64| -> Answer from {}) -> Answer {
+    let answer = Answer.Yes
+    for i in 0..n { match found(i) { .No => return .No, .Maybe => answer = .Maybe, .Yes => {} } }
+    answer
+}
+/// The same for a search that wants one of them.
+fn one_there(n: u64, found: |u64| -> Answer from {}) -> Answer {
+    let answer = Answer.No
+    for i in 0..n { match found(i) { .Yes => return .Yes, .Maybe => answer = .Maybe, .No => {} } }
+    answer
+}
+
+test "an entry says what it was made of, or is a hash" {
+    assert entry('p', "ab", "c") != entry('p', "a", "bc")
+    assert key_entry("a") != entry('n', "a", "")
+    let long = std.text.repeat("x", 100)
+    assert !is_hashed(key_entry(std.text.repeat("x", 63))) && is_hashed(key_entry(long))
+    assert key_entry(long).len() == 17 && key_entry(long) != entry('n', long, "")
+}
+test "what is found decides, as far as it can" {
+    let known: Vec<Answer> = [.Yes, .Maybe, .No]
+    assert all_there(1) { i => known[i] } == .Yes && all_there(2) { i => known[i] } == .Maybe && all_there(3) { i => known[i] } == .No
+    assert one_there(3) { i => known[i] } == .Yes && one_there(2) { i => known[i + 1] } == .Maybe && one_there(1) { i => known[i + 2] } == .No
+    assert all_there(0) { i => known[i] } == .Yes && one_there(0) { i => known[i] } == .No
+}

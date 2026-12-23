@@ -69,7 +69,7 @@ fn of(name: str, e: str) -> str { "select i, (${e.replace("T", name)})::text r f
 
 /// Maps with many equals, in every index and join that compares or hashes them.
 @pg.test pub fn sorted_and_hashed() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert ask("select bool_and(amvalidate(oid)) and count(*) = 2 from pg_opclass where opcintype = 'bloodstore'::regtype")? == "t"
+    assert ask("select bool_and(amvalidate(oid)) and count(*) > 3 from pg_opclass where opcintype = 'bloodstore'::regtype")? == "t"
     let _ = ask("create temp table t as select i, bloodstore(array['n', 'long'], array[(i % 500)::text, repeat('x', i % 50)]) m from generate_series(1, 5000) i")?
     let _ = ask("create index by_order on t (m)")?
     let _ = ask("create index by_hash on t using hash (m)")?
@@ -114,4 +114,32 @@ pub fn collected_in_parallel() needs { pgood.testing.Server } fails { pgood.Erro
         assert ask("select bool_and($m -> ('é' || i) is not distinct from v) and count(*) = 1203 from (select n, $m, (each($m)).* from large) l(n, $m, key, v), lateral substr(key, 2) i")? == "t"
         assert ask("select bool_and($m ? 'é3' and not $m ? 'é0' and defined($m, 'é3') and not defined($m, 'é10') and $m -> 'nothing' is null) from large")? == "t"
     }
+}
+/// The rows of generated maps that a search finds are the same with an index and without. `index` is what follows `using`.
+fn index_and_scan_agree(index: str, operators: [str]) needs { pgood.testing.Server } fails { pgood.Error } {
+    let _ = ask("select setseed(0.5)")?
+    let _ = ask("create temp table word as select n, w from unnest(array['', 'a', 'b', 'é', 'aa', 'ab', 'null', 'a b', '=>', '1', repeat('long', 100), repeat('long', 100) || '!']) with ordinality u(w, n)")?
+    let _ = ask("create temp table t as select i, bloodstore(array_agg(w), array_agg((select w from word where n = v))) m, array_agg(w) k
+        from (select i, w, 1 + floor(random() * 14) v, row_number() over (partition by i order by random()) place from generate_series(1, 4000) i, word) x where place <= i % 6 group by i")?
+    let _ = ask("insert into t values (0, '', '{}')")?
+    let _ = ask("create index on t using $index")?
+    // What to look for: parts of maps that are there, and maps that are not.
+    let _ = ask("create temp table wanted as select row_number() over () n, m, k, k[1] one from (
+        select m, k from t where i % 40 = 0 union all select slice(m, k[1:1]), k[1:2] from t where i % 40 = 7 union all select slice(m, k[2:3]) || 'a=>b', k || null from t where i % 80 = 9
+        union all values (''::bloodstore, '{}'::text[]), ('', '{NULL}'), ('a=>NULL', '{a,NULL}'), ('none=>1', '{none}'), ('none=>1', '{none,a}')) x")?
+    for o in operators {
+        let right = match o { "@>" => "w.m", "?" => "w.one", _ => "w.k" }
+        let query = "select w.n, array_agg(t.i order by t.i) found from wanted w join t on t.m $o $right group by w.n"
+        let _ = ask("set local enable_indexscan = off")?
+        let _ = ask("set local enable_bitmapscan = off")?
+        let _ = ask("create temp table scanned as $query")?
+        let _ = ask("set local enable_bitmapscan = on")?
+        let _ = ask("set local enable_seqscan = off")?
+        assert "$index $o: ${ask("explain (format json) $query")?}".contains("Bitmap Index Scan")
+        assert "$o: ${ask("select count(*) from (select * from ($query) q except select * from scanned union all select * from scanned except select * from ($query) q) d")?}" == "$o: 0"
+        assert ask("select count(*) > 50 from scanned")? == "t"
+        let _ = ask("set local enable_seqscan = on")?
+        let _ = ask("drop table scanned")?
+    }
+    let _ = ask("drop table t, word, wanted")?
 }

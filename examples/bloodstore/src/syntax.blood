@@ -110,7 +110,9 @@ fn received(mut r: std.bytes.Reader) -> Option<str> fails { pgood.Error } {
     let n = number(mut r)?
     if n < 0 { return .None }
     let .Some(bytes) = r.take(n.to_u64()) else { fail malformed() }
-    .Some(std.text.from_utf8_slice(bytes) catch { _ => fail pgood.Error.new(pgsys.ERRCODE_CHARACTER_NOT_IN_REPERTOIRE, "text in a binary bloodstore is not UTF-8") })
+    let text = std.text.from_utf8_slice(bytes) catch { _ => fail pgood.Error.new(pgsys.ERRCODE_CHARACTER_NOT_IN_REPERTOIRE, "text in a binary bloodstore is not UTF-8") }
+    if text.contains("\0") { fail pgood.Error.new(pgsys.ERRCODE_CHARACTER_NOT_IN_REPERTOIRE, "text in a binary bloodstore has a zero byte") }
+    .Some(text)
 }
 
 /// `loose`: `t` and `f` become booleans, and what looks like a number becomes one.

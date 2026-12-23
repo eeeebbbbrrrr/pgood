@@ -40,6 +40,7 @@ test "binary input that is not a map" {
     assert received_as([0, 0, 0, 1, 0, 0, 0, 9, 'a']) == bad
     assert received_as([0, 0, 0, 1, 255, 255, 255, 255]) == "null value not allowed for bloodstore key"
     assert received_as([0, 0, 0, 1, 0, 0, 0, 1, 255, 255, 255, 255, 255]) == "text in a binary bloodstore is not UTF-8"
+    assert received_as([0, 0, 0, 1, 0, 0, 0, 1, 0, 255, 255, 255, 255]) == "text in a binary bloodstore has a zero byte"
 }
 
 /// Pairs over so few keys that two maps share some.
