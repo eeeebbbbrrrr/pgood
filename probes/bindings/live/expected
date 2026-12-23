@@ -1,7 +1,0 @@
-CREATE FUNCTION
-CREATE FUNCTION
-t
-ERROR:  XX000: could not open relation with OID 1
-LOCATION:  relation_open, relation.c:N
-t
-t

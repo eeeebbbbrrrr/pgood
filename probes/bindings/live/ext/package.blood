@@ -1,7 +1,0 @@
-Package {
-    name: "ext"
-    src: "src"
-    caps: []
-    deps: [Dep { name: "pgsys", allow_ffi: true }]
-    ffi: Ffi { symbols: ["ext_*", "sql_*", "pgood_*"] }
-}

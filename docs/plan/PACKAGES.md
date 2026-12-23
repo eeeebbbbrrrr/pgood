@@ -29,7 +29,7 @@ tool/                    the `pgood` command; package.lock pins the Blood packag
   headers/               read Postgres headers into a model
   analyze/               infer from Postgres's source how each function must be used: what it owns, borrows, needs and raises
   rules/                 load, check and report on the rules
-  bindgen/               model + inferred contracts + rules -> pgsys, pgapi and C wrappers; `base/` holds pgsys's few hand-written types
+  bindgen/               model + inferred contracts + rules -> pgsys, pgapi and C wrappers; `base/` holds pgsys's few hand-written types, `tests/` a project that runs over real bindings
   source/                read the author's Blood source and its @pg annotations
   schema/                annotations -> SQL, upgrade scripts, glue code
   link/                  compile and link the extension library

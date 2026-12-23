@@ -1,1 +1,0 @@
-Package { name: "capture", src: "src", entry: "capture.main" }

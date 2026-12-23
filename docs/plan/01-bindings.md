@@ -53,7 +53,7 @@ To measure the design at full scale, a small generator in Blood ([`tool/bindgen`
 | Function-like macros | 1,770 | 1,631 | 1,649 | 1,607 | 1,575 |
 | Data globals bound | 606 | 631 | 650 | 705 | 772 |
 
-[`probes/bindings/extract`](../../probes/bindings/extract/) repeats these counts (RAN). They hold for macOS arm64 with assertions, and only there does the probe compare them; other builds differ slightly. On Linux 18.7 gives 11,093 functions, 1,645 records and 712 globals. [PROBES.md](PROBES.md) P5 counts functions with regular expressions over a different header set, so its totals differ by a few percent.
+RAN ([`extract`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/extract)), for macOS arm64 with assertions; other builds differ slightly. On Linux 18.7 gives 11,093 functions, 1,645 records and 712 globals. [PROBES.md](PROBES.md) P5 counts functions with regular expressions over a different header set, so its totals differ by a few percent.
 
 What this says:
 
@@ -72,11 +72,11 @@ What this says:
 | Records common to both whose layout changed | 131 | 94 | 188 | 148 |
 | Fields removed / added in common records | 124 / 241 | 52 / 113 | 110 / 242 | 96 / 199 |
 
-9,372 functions exist in all five majors, and 8,566 of those have one type throughout. 1,349 records exist in all five, and 999 have one layout throughout (RAN, [`majors`](../../probes/bindings/majors/)). So most author code needs no version gate, and the code that does cannot avoid it.
+9,372 functions exist in all five majors, and 8,566 of those have one type throughout. 1,349 records exist in all five, and 999 have one layout throughout (RAN, [`majors`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/majors)). So most author code needs no version gate, and the code that does cannot avoid it.
 
 ### 1.2 Layout depends on more than the major
 
-The same headers with only `USE_ASSERT_CHECKING` turned off give different layouts for `MemoryContextMethods` in every major (72 bytes, not 80, in 18.6), `MemoryChunk` from 16 (8, not 16) and `JumbleState` from 18 (48, not 56). They also declare 13 to 18 fewer or different functions. ICU support changes a record inside `pg_locale_struct` (RAN, [`variants`](../../probes/bindings/variants/)). Architecture matters too: `slock_t` is `unsigned char` on x86-64 and `int` on arm64 (VERIFIED, `storage/s_lock.h`), and structs embed it. Development servers are usually assert builds and packaged ones are not. **One set of bindings per major cannot be right for both.** That is the main reason for B2.
+The same headers with only `USE_ASSERT_CHECKING` turned off give different layouts for `MemoryContextMethods` in every major (72 bytes, not 80, in 18.6), `MemoryChunk` from 16 (8, not 16) and `JumbleState` from 18 (48, not 56). They also declare 13 to 18 fewer or different functions. ICU support changes a record inside `pg_locale_struct` (RAN, [`variants`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/variants)). Architecture matters too: `slock_t` is `unsigned char` on x86-64 and `int` on arm64 (VERIFIED, `storage/s_lock.h`), and structs embed it. Development servers are usually assert builds and packaged ones are not. **One set of bindings per major cannot be right for both.** That is the main reason for B2.
 
 ## 2. Choosing an extractor
 
@@ -167,11 +167,11 @@ pgrx keeps a list of about 500 `#include` lines per major. R13 asks for somethin
 
 The patterns of 2 to 4 come from upstream's sources and are the same for every packager. What a particular machine lacks is found by step 5, never listed. `rules/headers.toml` holds the patterns.
 
-[`headers`](../../probes/bindings/headers/) checks them on each server by compiling every candidate alone. One that fails must be a listed fragment, or include a header that is not installed here. Anything else is an error. This takes 7 to 15 s with four compiles at a time, so it runs in PGOOD's CI, and on a user's machine only when step 5 has dropped something.
+Compiling every candidate alone gave the lists: one that fails is a fragment, or includes a header that is not installed (RAN, [`headers`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/headers), 7 to 15 s per major). The tests over real bindings fail if step 5 drops a header, which is how a new one that belongs on a list shows.
 
 This finds every header on pgrx's lists except `jit/jit.h` and `pg_config.h` (which `c.h` includes), and adds about 200 more.
 
-A header that conflicts with the rest and is not in the policy file is an error in PGOOD's CI, and a warning that drops the header on a user's machine. A new minor release must not stop people building.
+A header that conflicts with the rest and is not on the lists fails PGOOD's tests, and on a user's machine is dropped with a warning. A new minor release must not stop people building.
 
 **What is bound.** Declarations in the server's include directory, and the types that those refer to. A declaration in any other header, the system's included, is bound only if one of Postgres's needs it. For 18.6 on macOS that is 12 records, such as `sockaddr_storage`, `timeval` and `dirent`, and no function, global or constant (RAN).
 
@@ -220,7 +220,7 @@ If one header of Postgres includes several missing ones, nothing says which woul
 
 `struct tag *` with a tag nobody declares is legal C, and stays an opaque pointer with or without the library.
 
-[`optional`](../../probes/bindings/optional/) tests the rule with an invented library, absent and present, and controls that show what a guessed size would have given. It then hides the headers of GSSAPI, OpenSSL and ICU from a server configured with all three.
+[`missing_tests.blood`](../../tool/bindgen/src/missing_tests.blood) tests the rule with an invented library, absent and present. RAN once with the headers of GSSAPI, OpenSSL and ICU hidden from a server configured with all three ([`optional`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/optional)): `Port` stays without its GSSAPI field, and `ClientAuthentication_hook` stays.
 
 On Debian (RAN, all five majors) `gssapi/gssapi.h`, `gssapi/gssapi_ext.h` (from 16) and `sys/sdt.h` are missing. Left out are `pg_gssinfo`, `Port.gss`, `pg_GSS_error` and, from 16, `pg_store_delegated_credential`; and 114 macros and variables of the server's trace points, whose form depends on a macro that `sys/sdt.h` may define. No header is dropped. This adds about 4 s to a generation.
 
@@ -335,7 +335,7 @@ pub fn table_open(relationId: Oid, lockmode: i32) -> std.ffi.MutPtr<RelationData
 
 The doc comment carries the C spelling, because Blood has no plain type aliases and `Relation` becomes `MutPtr<RelationData>`.
 
-**This ran.** An extension over the full generated package opened `pg_class`, read `rd_refcnt` by both methods in 6.2, followed `rd_rel` to `relnatts`, read `work_mem`, received a null from `get_rel_name`, and turned `table_open(1)` into the original `XX000: could not open relation with OID 1` with its Postgres source location. The same author source runs on all five majors, dev and release ([`live`](../../probes/bindings/live/)).
+**This ran.** An extension over the full generated package opened `pg_class`, read `rd_refcnt` by both methods in 6.2, followed `rd_rel` to `relnatts`, read `work_mem`, received a null from `get_rel_name`, and turned `table_open(1)` into the original `XX000: could not open relation with OID 1` with its Postgres source location. The same author source runs on all five majors, dev and release ([`live`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/live)).
 
 ### 5.3 What an author writes (R4)
 
@@ -396,7 +396,9 @@ Four rules came from failures, not from documentation:
 3. **Zero-length arrays are kept out of records.** A union with one inside can be read but not built. Reading a struct by value loses the array's address anyway, so a pointer function is the right interface.
 4. **`@align(N)` is needed** where C's alignment exceeds that of the remaining fields: a dropped flexible array of 8-byte elements, `PGAlignedXLogBlock`, `PGPROC` in 19. N comes from C.
 
-With these rules **every one of the 1,497, 1,535, 1,568, 1,629 and 1,663 records tested has the C size and alignment**, across the five majors (RAN, [`layout`](../../probes/bindings/layout/)). In 19, C has no name for six more, which are unnamed members; the four records that hold them match.
+With these rules **every one of the 1,497, 1,535, 1,568, 1,629 and 1,663 records tested has the C size and alignment**, across the five majors (RAN, [`layout`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/layout)). In 19, C has no name for six more, which are unnamed members; the four records that hold them match. `tool/bindgen/tests` checks this for each server.
+
+Blood has no packed records, so one is bound as bytes of the right size, and the report says so. Postgres has none that needs it.
 
 Bitfield storage is the byte span of the masks C reports. Computing it from declared types got `PgAioTargetData` wrong: it packs an 8-bit enum and two `bool` bits into one word.
 
@@ -512,7 +514,7 @@ RAN, with `let v: Option<std.ffi.MutPtr<Var>> = pgsys.cast(p)` inferring both pa
 
 Each function's rule may set `wrapper = "nothrow"`; without one it is guarded (07 section 3.2). A rule is data with a reason and evidence, not code.
 
-**A tool checks them.** [`nothrow`](../../probes/bindings/nothrow/) disassembles each server, builds the call graph and asks whether a function can reach `errstart`, `errfinish`, `pg_re_throw`, `siglongjmp` or an indirect call. RAN:
+**A tool checks them.** [`nothrow`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/nothrow) disassembles each server, builds the call graph and asks whether a function can reach `errstart`, `errfinish`, `pg_re_throw`, `siglongjmp` or an indirect call. RAN:
 
 | | 15.19 | 16.15 | 17.11 | 18.6 | 19rc1 |
 |---|---|---|---|---|---|
@@ -544,7 +546,7 @@ ErrorData *pgsys_PageGetItemId(uint64 a0, uint32 a1, uint64 *ret) { PGOOD_WRAP(*
 The one missing fact is parameter types. Sources, in order:
 
 1. **Borrow them from a newer major.** 283 of 15's function-like macros are functions in a later one, including the whole `VARATT` family and `TupleDescAttr`; 102 of 16's, 101 of 17's, 41 of 18's (RAN). The signature comes from the committed index, and this gives the author one name across majors.
-2. **`rules/macros.toml`**, for the rest worth having: `ItemIdGetOffset = "unsigned (ItemId itemId)"`. If clang rejects the wrapper, the entry is wrong. CI requires each entry to compile on every major where the macro exists.
+2. **`rules/macros.toml`**, for the rest worth having: `ItemIdGetOffset = "unsigned (ItemId itemId)"`. If clang rejects the wrapper, the entry is wrong: the wrapper holds the result in the type the rule gives, so C checks that too. CI requires each entry to compile on every major where the macro exists.
 3. **The author's own**, in `pgood.toml` under `[bindings] macros`, in the same form.
 
 Thirteen common macros and macro-like calls, including `VARSIZE_ANY`, `GETSTRUCT`, `heap_getattr` and `PG_GETARG_TEXT_PP`, compiled this way from one source on all five majors (RAN). `__auto_type v = (0, MACRO(..))` finds the result type; the comma is needed because a bitfield cannot initialize `__auto_type` directly.
@@ -642,13 +644,14 @@ Symbols from added headers must come from `postgres` or a library the author lin
 | `_Static_assert` on size, alignment and every offset, in each wrapper file | every wrapper compile | stale cache, wrong flags |
 | **Type witnesses**: for each function, `_Static_assert(__builtin_types_compatible_p(__typeof__(&table_open), Relation (*)(Oid, LOCKMODE)))`, with the right side printed from **our** type tree | every generation | errors in the type parser, changes in clang's JSON |
 | The same for every field | every generation | same |
-| `size_of` and `align_of` in Blood against C | PGOOD CI, all majors | Blood layout changes. RAN, all pass. C has no name for 6 unnamed records in 19, and 14 inside glibc's `rusage` on Linux, so those are not compared; `report.txt` names them. |
+| `size_of` and `align_of` in Blood against C | `tool/bindgen/tests`, all majors | Blood layout changes. RAN, all pass. C has no name for 6 unnamed records in 19, and 14 inside glibc's `rusage` on Linux, so those are not compared; `report.txt` names them. |
 | C fills a record with a pattern and Blood reads each field, both ways | PGOOD CI | field order or offset errors. Not yet run. |
-| Full `blood check` of `pgsys` | PGOOD CI | anything unreached by examples |
-| Live test: open a relation, read fields, get a null, catch an error | CI, every major, dev and release | wire errors. RAN. |
+| Full `blood check` of `pgsys` | `tool/bindgen/tests`, all majors | anything unreached by examples. RAN. |
+| Live test: fields, a null, an error, globals, records by value, bitfields, nodes | `tool/bindgen/tests`, every major, dev and release | wire errors. RAN. |
 | Nothrow audit (7.2) | CI, every major | bad policy entries |
-| An invented library's headers, absent and present (3.3.1) | PGOOD CI | a guessed layout in use; too much or too little left out |
-| Two generations are byte-identical | CI | nondeterminism. RAN. |
+| Every kind of declaration, in a few lines of C, against the text it should become | `blood test` in `tool/` | mistakes in the generator. RAN. |
+| An invented library's headers, absent and present (3.3.1) | `blood test` in `tool/` | a guessed layout in use; too much or too little left out |
+| Two generations are byte-identical | `blood test` in `tool/` | nondeterminism. RAN. |
 
 The witness check is the answer to an unstable JSON schema: the parser's result is proved against the compiler by a route that does not use the JSON.
 
@@ -683,7 +686,7 @@ The generator binds the host only. Cross-compilation would need the fact program
 
 ## 13. Probes
 
-Done, on macOS arm64 and Linux x86-64. All are in [`probes/bindings`](../../probes/bindings/), and `probes/run bindings` runs them on every server given.
+Done, on macOS arm64 and Linux x86-64, and deleted. What could break by a mistake of ours is now tested in `tool/bindgen` (section 10); the rest are findings, recorded in the sections named. The links in those sections go to the last commit that had the programs.
 
 | Probe | Shows | Sections |
 |---|---|---|
@@ -716,7 +719,7 @@ Open:
 
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
-| BINDINGS-W1 | Move the finished probes into `probes/bindings` | none | one command reproduces every RAN claim here. **Done** on macOS arm64 and Linux x86-64. |
+| BINDINGS-W1 | Tests of the generator, in place of the probes | none | `blood test` in `tool/` and `pgood test` in `tool/bindgen/tests` pass on five majors. **Done** on macOS arm64 and Linux x86-64. |
 | BINDINGS-W2 | `install`, `headers`, `clang`, `ast`, `ctype` | none | all declarations of five majors parsed; P2, P3, P9 closed |
 | BINDINGS-W3 | `macros`, `facts` | W2 | classification counts match section 1 or the difference is explained |
 | BINDINGS-W4 | `model`, export check, `model.json` | W2, W3 | holds every item section 11 lists, for five majors |
