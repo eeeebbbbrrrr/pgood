@@ -1,0 +1,4 @@
+macro void ItemIdSetNormal(ItemId id, int off, int len)
+macro unsigned ItemIdGetLength(ItemId id)
+macro unsigned ItemIdGetOffset(ItemId id)
+macro bool ItemIdIsNormal(ItemId id)

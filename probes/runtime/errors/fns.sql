@@ -1,8 +1,10 @@
 create table t(i int);
+create table u(i int constraint one primary key);
 create function run(text) returns int language c as :'so';
 create function swallow(text) returns int language c as :'so';
-create function many(text, int) returns text language c as :'so';
+create function many(text, int) returns int language c as :'so';
 create function first(int) returns int language c as :'so';
 create function cleanups(int) returns int language c as :'so';
 create function raise_it(text) returns int language c as :'so';
-create function defers() returns int language c as :'so';
+create function translate(text) returns int language c as :'so';
+create function in_plpgsql(text) returns void language plpgsql as $$ begin perform raise_it($1); end $$;

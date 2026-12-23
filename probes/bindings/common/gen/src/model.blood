@@ -27,7 +27,7 @@ pub struct Function {
     pub is_static: bool
     pub variadic: bool
     pub noreturn: bool
-    pub is_data: bool      // stands for a volatile global, read rather than called
+    pub is_data: bool      // stands for a value: a volatile global, or a macro without parameters
 }
 pub struct Global { pub name: str, pub header: str, pub typ: str }
 

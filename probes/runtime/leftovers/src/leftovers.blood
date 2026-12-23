@@ -1,28 +1,134 @@
-/// Holds something, lets C code fail, and releases it in a `defer`: before the abort, or after it.
+/// Holds something, lets C code fail, and "releases" it in a `defer`. After an error the release does nothing.
 namespace rt
 
-pub extern service C {
-    fn take(what: i32) -> i32 = "rt_take";
-    fn give(what: i32) = "rt_give";
-    fn fail_in(how: i32) -> i32 = "rt_fail";
-    fn look() = "rt_look";
-    fn caught(state: i32) = "rt_caught";
+/// What a backend can hold, each with what its release needs.
+@derive(Copy) enum Held {
+    Pin { page: i32 }, Relation { rel: std.ffi.MutPtr<pgsys.RelationData> }, Tuple { tuple: std.ffi.MutPtr<pgsys.HeapTupleData> }
+    Scan { rel: std.ffi.MutPtr<pgsys.RelationData>, scan: std.ffi.MutPtr<pgsys.TableScanDescData> }
+    Active, Registered { snap: std.ffi.MutPtr<pgsys.SnapshotData> }, RowType { desc: std.ffi.MutPtr<pgsys.TupleDescData> }
+    File { file: u64 }, Spi, Lock, LockedPage { page: i32 }
 }
 
-fn hold(what: i32, how: i32) needs { Shim, C } fails { Error } {
-    ok(C.take(what))?
-    defer C.give(what)
-    errdefer C.look()
-    ok(C.fail_in(how))?
+fn pin(table: pgsys.Oid) -> i32 needs { std.Unsafe, Pg } fails { pgood.Error } {
+    let r = pgsys.table_open(table, pgsys.AccessShareLock)?
+    let b = pgsys.ReadBuffer(r, 0)?
+    pgsys.table_close(r, pgsys.AccessShareLock)?
+    b
+}
+fn take(what: i32, table: pgsys.Oid) -> Held needs { std.Unsafe, Pg } fails { pgood.Error } {
+    match what {
+        2 => Held.Relation { rel: pgsys.table_open(table, pgsys.AccessExclusiveLock)? }
+        3 => Held.Tuple { tuple: std.ffi.MutPtr.from_raw(pgsys.typeidType(pgsys.Oid { v: 23 })?.raw()) }
+        4 => { let rel = pgsys.table_open(table, pgsys.AccessShareLock)?
+            let scan = pgsys.table_beginscan_catalog(rel, 0, std.ffi.MutPtr.null())?
+            let _ = pgsys.heap_getnext(scan, pgsys.ForwardScanDirection)?
+            Held.Scan { rel, scan } }
+        5 => { pgsys.PushActiveSnapshot(pgsys.GetLatestSnapshot()?)?
+            Held.Active }
+        6 => Held.Registered { snap: pgsys.RegisterSnapshot(pgsys.GetLatestSnapshot()?)? }
+        7 => Held.RowType { desc: pgsys.lookup_rowtype_tupdesc(pgsys.get_rel_type_id(table)?, -1)? }
+        8 => Held.File { file: pgsys.AllocateFile(c_string("PG_VERSION")?, c_string("r")?)?.raw() }
+        9 => { let _ = pgsys.SPI_connect()?
+            Held.Spi }
+        10 => { let _ = pgsys.LWLockAcquire(pgsys.AutovacuumLock(), pgsys.LW_EXCLUSIVE)?
+            Held.Lock }
+        11 => { let page = pin(table)?
+            pgsys.LockBuffer(page, pgsys.BUFFER_LOCK_EXCLUSIVE)?
+            Held.LockedPage { page } }
+        _ => Held.Pin { page: pin(table)? }
+    }
+}
+/// Every release in PGOOD has this shape: one test, then the plain call. It has no way to fail, so an error in one
+/// waits until the end like any other.
+fn give(h: Held) needs { std.Unsafe, Pg } {
+    if failed() { return }
+    try { match h {
+        .Pin { page } => pgsys.ReleaseBuffer(page)?
+        .Relation { rel } => pgsys.table_close(rel, pgsys.AccessExclusiveLock)?
+        .Tuple { tuple } => pgsys.ReleaseSysCache(tuple)?
+        .Scan { rel, scan } => { pgsys.table_endscan(scan)?
+            pgsys.table_close(rel, pgsys.AccessShareLock)? }
+        .Active => pgsys.PopActiveSnapshot()?
+        .Registered { snap } => pgsys.UnregisterSnapshot(snap)?
+        .RowType { desc } => pgsys.ReleaseTupleDesc(desc)?
+        .File { file } => { let _ = pgsys.FreeFile(std.ffi.MutPtr.from_raw(file))? }
+        .Spi => { let _ = pgsys.SPI_finish()? }
+        .Lock => pgsys.LWLockRelease(pgsys.AutovacuumLock())?
+        .LockedPage { page } => { pgsys.LockBuffer(page, pgsys.BUFFER_LOCK_UNLOCK)?
+            pgsys.ReleaseBuffer(page)? }
+    } } catch { _ => {} }
+}
+fn fail_in(how: i32, h: Held, table: pgsys.Oid, sequence: pgsys.Oid) needs { std.Unsafe, Pg } fails { pgood.Error } {
+    match how { 0 => {}, 1 => { let _ = pgsys.nextval_internal(sequence, true)? }, 2 => pgsys.fail_locked(table)?
+        3 => if h is .Pin { page } { pgsys.fail_page(page)? }, _ => pgsys.fail_as_another()? }
 }
 
-@export("rt_hold_and_fail") pub fn hold_and_fail(what: i32, how: i32, place: i32) -> i32 { provide { Shim, C } {
-    if place == 0 { return try { hold(what, how)?
-            0i32 } catch { e => hand_over(e) } }
-    if place == 1 { try { subxact() { hold(what, how)? }? } catch { e => C.caught(e.state) }
-        return 0i32 }
-    try { ok(C.take(what))?
-        defer C.give(what)
-        try { subxact() { ok(C.fail_in(how))? }? } catch { e => C.caught(e.state) }
-        0i32 } catch { e => hand_over(e) }
+/// What must be as it was.
+@derive(Eq) struct Backend { owner: u64, snapshot: u64, user: u32, holdoff: u32 }
+fn look() -> Backend needs { std.Unsafe, Pg } fails { pgood.Error } {
+    Backend { owner: pgsys.Globals.CurrentResourceOwner().read().raw(), snapshot: pgsys.GetActiveSnapshot()?.raw(), user: pgsys.GetUserId()?.v, holdoff: pgsys.InterruptHoldoffCount() }
+}
+
+/// place 0: no subtransaction. 1: all of it inside one. 2: only the failure inside one.
+/// Returns the SQLSTATE that was recovered from, and whether everything is as it was.
+@export("sql_hold_and_fail") pub fn hold_and_fail(a0: i32, a1: i32, a2: i32, a3: u32, a4: u32) -> u64 { provide { std.Unsafe, Pg } {
+    let out: u64 = 0
+    let (what, how, place) = (a0, a1, a2)
+    let (table, sequence) = (pgsys.Oid { v: a3 }, pgsys.Oid { v: a4 })
+    let state: i32 = 0
+    try {
+        let before = look()?
+        if place == 1 {
+            try { subxact() { let h = take(what, table)?
+                defer give(h)
+                fail_in(how, h, table, sequence)? }? } catch { Aborted { error } => fail move error, e => { state = e.state } }
+        } else {
+            let h = take(what, table)?
+            defer give(h)
+            if place == 0 { fail_in(how, h, table, sequence)? }
+            else { try { subxact() { fail_in(how, h, table, sequence)? }? } catch { Aborted { error } => fail move error, e => { state = e.state } } }
+        }
+        let _ = exec("select 1")?
+        out = ret_text("${sqlstate(state)?} ${if look()? == before { "good" } else { "bad" }}")?
+    } catch { e => hand_over(e) }
+    out
+} }
+
+/// Can another backend have everything? Not if someone, dead or alive, still holds it.
+@export("sql_all_free") pub fn all_free(a0: u32) -> u64 { provide { std.Unsafe, Pg } {
+    let out: u64 = 0
+    try {
+        let table = pgsys.Oid { v: a0 }
+        let page = pin(table)?
+        let got = pgsys.ConditionalLockBuffer(page)?
+        if got { pgsys.LockBuffer(page, pgsys.BUFFER_LOCK_UNLOCK)? }
+        pgsys.ReleaseBuffer(page)?
+        let lw = pgsys.LWLockConditionalAcquire(pgsys.AutovacuumLock(), pgsys.LW_EXCLUSIVE)?
+        if lw { pgsys.LWLockRelease(pgsys.AutovacuumLock())? }
+        if got && lw && pgsys.ConditionalLockRelationOid(table, pgsys.AccessExclusiveLock)? { out = 1 }
+    } catch { e => hand_over(e) }
+    out
+} }
+
+/// A background worker that fails outside any transaction, so nothing can roll back: the process ends.
+@export("main_worker_main") pub fn worker(_: u64) { provide { std.Unsafe, Pg } {
+    try { let h = take(10, pgsys.Oid { v: 0 })?
+        defer give(h)
+        pgsys.probe_fail()? } catch { e => hand_over(e) }
+} }
+fn put(p: u64, s: str) needs { std.Unsafe } { let b = std.ffi.MutPtr.from_raw<u8>(p)
+    for i in 0..s.len() { b.write_at(i, s.byte(i)) } }
+@export("sql_run_worker") pub fn run_worker() -> u64 { provide { std.Unsafe, Pg } {
+    let out: u64 = 0
+    try {
+        let cxt = pgsys.Globals.CurrentMemoryContext().read()
+        let w = std.ffi.MutPtr.from_raw<pgsys.BackgroundWorker>(pgsys.MemoryContextAllocZero(cxt, std.mem.size_of<pgsys.BackgroundWorker>())?.raw())
+        w.write(pgsys.BackgroundWorker { bgw_flags: pgsys.BGWORKER_SHMEM_ACCESS, bgw_start_time: pgsys.BgWorkerStart_ConsistentState, bgw_restart_time: pgsys.BGW_NEVER_RESTART, bgw_notify_pid: pgsys.Globals.MyProcPid().read(), ..w.read() })
+        put(pgsys.BackgroundWorker.bgw_name(w).raw(), "probe")
+        put(pgsys.BackgroundWorker.bgw_library_name(w).raw(), "rt")
+        put(pgsys.BackgroundWorker.bgw_function_name(w).raw(), "worker_main")
+        let h = std.ffi.MutPtr.from_raw<std.ffi.MutPtr<pgsys.BackgroundWorkerHandle>>(pgsys.MemoryContextAllocZero(cxt, 8)?.raw())
+        if pgsys.RegisterDynamicBackgroundWorker(w, h)? && pgsys.WaitForBackgroundWorkerShutdown(h.read())? == pgsys.BGWH_STOPPED { out = 1 }
+    } catch { e => hand_over(e) }
+    out
 } }

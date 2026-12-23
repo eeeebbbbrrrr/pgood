@@ -1,12 +1,45 @@
 /// Blood that runs in the postmaster first and in its children afterwards.
 namespace rt
 
-@export("rt_run") pub fn run(q: [u8], mut out: i32) -> i32 { provide { Shim } {
-    let sql = text(q)
-    try { out = exec(sql)?
-        0i32 } catch { e => hand_over(e) }
+extern service Early { @c_symbol("trap") fn trap() -> std.ffi.MutPtr<()>; }
+
+@export("sql_run") pub fn run(a0: u64) -> u64 { provide { std.Unsafe, Pg } {
+    let out: u64 = 0
+    try { out = word(exec(text(a0)?)?.to_i64()) } catch { e => hand_over(e) }
+    out
 } }
-@export("rt_trap") pub fn trap(i: u64) -> i32 {
+@export("sql_trap") pub fn trap(a0: i32) -> u64 { provide { std.Unsafe } {
+    let out: u64 = 0
     let v: Vec<i32> = [1, 2, 3]
-    v[i]
-}
+    out = word(v[a0.to_u64()].to_i64())
+    out
+} }
+
+/// What the postmaster leaves in C statics: the box, its own pid, and what it saw. 4 to 7 of probe_counts.
+@export("pg_init") pub fn init() { provide { std.Unsafe, Pg, Entries, Early } {
+    if !pgsys.Globals.process_shared_preload_libraries_in_progress().read() { return }
+    let c = Counts.counts()
+    try {
+        let h = state_in(pgsys.Globals.TopMemoryContext().read())?
+        let _ = add(h, 1)
+        c.write_at(4, h.to_i64())
+        c.write_at(5, pgsys.Globals.MyProcPid().read().to_i64())
+        // Outside a transaction nothing rolls back, so this throws the caught errors away by hand.
+        try { let _ = pgsys.DirectFunctionCall1Coll(std.ffi.CFn.from_raw(Early.trap().raw()), pgsys.Oid { v: 0 }, pgsys.Datum { v: 9 })? } catch { e => c.write_at(6, e.state.to_i64()) }
+        forget()
+        try { pgsys.probe_fail()? } catch { e => c.write_at(7, (e.state + pgsys.GetCurrentTransactionNestLevel()).to_i64()) }
+        forget()
+    } catch { e => hand_over(e) }
+} }
+priv fn forget() needs { std.Unsafe, Pg } { let e = pgood.waiting()
+    pgood.set_waiting(std.ffi.MutPtr.null())
+    pgood.release(e) }
+
+@export("sql_add") pub fn add_x(a0: i32) -> u64 { provide { std.Unsafe, Pg } { word(add(Counts.counts().read_at(4).to_u64(), a0)) } }
+@export("sql_postmaster") pub fn postmaster() -> u64 { provide { std.Unsafe, Pg } {
+    let out: u64 = 0
+    let c = Counts.counts()
+    let me = pgsys.Globals.MyProcPid().read().to_i64()
+    try { out = ret_text("preloaded=${c.read_at(5) != 0 && c.read_at(5) != me} trapped=${sqlstate(c.read_at(6).to_i32())?} caught at level 0=${sqlstate(c.read_at(7).to_i32())?}")? } catch { e => hand_over(e) }
+    out
+} }

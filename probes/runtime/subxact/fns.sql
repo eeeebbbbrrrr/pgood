@@ -4,8 +4,6 @@ create function left_open() returns int language c as :'so';
 create function dropped_inside() returns int language c as :'so';
 create function trap_inside(int) returns int language c as :'so';
 create procedure commit_then_trap(int) language c as :'so';
-create function under_lock() returns int language c as :'so';
-create function was_held() returns int language c as :'so';
 create function traps(n int) returns text language plpgsql as $$
 declare c int := 0;
 begin

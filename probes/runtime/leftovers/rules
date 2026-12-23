@@ -1,0 +1,3 @@
+extern void fail_locked(Oid table)
+extern void fail_page(Buffer page)
+extern void fail_as_another()

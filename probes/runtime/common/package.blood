@@ -2,5 +2,6 @@ Package {
     name: "rt"
     src: "src"
     caps: []
-    ffi: Ffi { symbols: ["rt_*"] }
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+    ffi: Ffi { symbols: ["sql_*", "callback_*", "main_*", "pg_init", "pgood_*", "probe_*", "entry_*", "add_to", "trap"] }
 }

@@ -9,7 +9,8 @@
 ///
 /// Bound are the declarations in INCLUDE_DIR, and the types from elsewhere that those mention. Nothing else.
 ///
-/// OUT        directory to write; must exist, and be on the include path so that shims find guard.h
+/// OUT        directory to write; must exist, and be on the include path so that shims find pgood.h.
+///            OUT/rules says what headers do not: see rules.blood
 /// UMBRELLA   header that includes everything to bind
 /// EXPORTS    file naming the symbols the server exports, one a line
 /// CONSTANTS  file naming the macros that are integer constants, one a line
@@ -67,15 +68,17 @@ priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, 
     let f = read_facts(std.sys.Process.run(std.sys.command("$out/facts"))?.stdout)?
     w.lap("facts")
 
+    let rules = read_rules(std.sys.Fs.read_text("$out/rules")?)
+
     let need = Needed.new()
     for r in m.records.values_view() { if r.defined && !r.header.is_empty() { need.add(r.name) } }
-    let calls = emit_calls(m, f, exports, umbrella, mut need)
+    let calls = emit_calls(m, f, exports, umbrella, rules, mut need)
     let types = emit_types(m, f, mut need)
     let nodes = emit_nodes(m)
     let constant_count: u64 = 0
     let consts = emit_constants(m, f, mut constant_count)
 
-    let symbols: Vec<str> = ["\"pgsys_*\""]
+    let symbols: Vec<str> = ["\"pgsys_*\"", "\"pgood_call\""]
     for s in calls.symbols { symbols.push("\"$s\"") }
     std.sys.write_text("$out/package.blood", "Package { name: \"pgsys\", src: \"src\", ffi: Ffi { symbols: [${std.text.join(symbols, ", ")}] } }\n")?
     std.sys.write_text("$out/src/types.blood", types.types)?

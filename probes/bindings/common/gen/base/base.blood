@@ -8,7 +8,7 @@ namespace pgsys
 @derive(Copy, Eq) @repr(transparent) pub struct CommandId { pub v: u32 }
 @derive(Copy, Eq) @repr(transparent) pub struct XLogRecPtr { pub v: u64 }
 
-pub bundle Raw = { std.Unsafe, Headers, Globals }
+pub bundle Raw = { std.Unsafe, Headers, Globals, pgood.Core }
 
 /// A concrete node type.
 pub trait IsNode { fn tag() -> u32; }

@@ -1,67 +1,178 @@
-/// What the probes in this area share: the shims, `Error` and `subxact` of 02 sections 3 and 5.
+/// What the probes in this area share: 02 sections 3 and 5, over generated bindings.
 namespace rt
 
-pub extern service Shim {
-    fn last_error(mut id: u64) -> i32 = "rt_last_error";
-    fn hand_back(id: u64, state: i32) = "rt_return";
-    fn raise(state: i32, msg: [u8], detail: [u8], hint: [u8]) = "rt_raise";
-    fn sub_begin(mut at: i32) -> i32 = "rt_sub_begin";
-    fn sub_commit(at: i32) -> i32 = "rt_sub_commit";
-    fn sub_rollback(at: i32, any: i32) = "rt_sub_rollback";
-    fn interrupts() -> i32 = "rt_check_interrupts";
-    fn check_stack() -> i32 = "rt_check_stack";
-    fn hold() = "rt_hold";
-    fn resume() = "rt_resume";
-    fn spi(sql: [u8], mut out: i32) -> i32 = "rt_spi";
-    fn bad_cleanup() -> i32 = "rt_bad_cleanup";
-    fn now_ms() -> i64 = "rt_now_ms";
-    fn note() = "rt_note";
+pub bundle Pg = { pgsys.Headers, pgsys.Globals, pgood.Core, Counts }
+pub const OUT_OF_MEMORY: i32 = 8389
+pub const INTERNAL_ERROR: i32 = 2600
+pub const NO_TRANSACTION: i32 = 16908610
+priv const ERROR: i32 = 21
+priv const WARNING: i32 = 19
+
+/// `subxact` cannot start, because an error that nothing rolled back is waiting to be raised. A separate type, so that
+/// a `catch` written for bad rows does not compile until it says what happens to a cancel.
+pub struct Aborted { pub error: pgood.Error }
+
+/// True after a caught error until `subxact` has rolled it back. A release that an abort would do anyway asks this first.
+pub fn failed() -> bool needs { std.Unsafe, Pg } { !pgood.waiting().is_null() && !pgood.broken("skip-releases") }
+
+/// A C string in `c`. NULL for an empty one.
+pub fn c_string_in(c: std.ffi.MutPtr<pgsys.MemoryContextData>, s: str) -> std.ffi.MutPtr<u8> needs { std.Unsafe, Pg } fails { pgood.Error } {
+    if s.is_empty() { return std.ffi.MutPtr.null() }
+    let p = std.ffi.MutPtr.from_raw<u8>(pgsys.MemoryContextAlloc(c, s.len() + 1)?.raw())
+    for i in 0..s.len() { p.write_at(i, s.byte(i)) }
+    p.write_at(s.len(), 0u8)
+    p
+}
+pub fn c_string(s: str) -> std.ffi.MutPtr<u8> needs { std.Unsafe, Pg } fails { pgood.Error } { c_string_in(pgsys.Globals.CurrentMemoryContext().read(), s)? }
+
+/// Builds an ErrorData in a context of its own.
+priv fn build(e: pgood.Error) -> std.ffi.MutPtr<pgsys.ErrorData> needs { std.Unsafe, Pg } fails { pgood.Error } {
+    let c = pgsys.AllocSetContextCreateInternal(pgsys.Globals.TopMemoryContext().read(), std.ffi.MutPtr.from_raw(c"pgood error".as_ptr()), 0, 1024, 8192)?
+    errdefer { let _ = try { pgsys.MemoryContextDelete(c)? } catch { _ => {} } }
+    let d = std.ffi.MutPtr.from_raw<pgsys.ErrorData>(pgsys.MemoryContextAllocZero(c, std.mem.size_of<pgsys.ErrorData>())?.raw())
+    d.write(pgsys.ErrorData {
+        elevel: ERROR, sqlerrcode: e.state, assoc_context: c, output_to_server: true, output_to_client: true
+        message: c_string_in(c, e.message)?, detail: c_string_in(c, e.detail)?, detail_log: c_string_in(c, e.detail_log)?, hint: c_string_in(c, e.hint)?, context: c_string_in(c, e.context)?
+        schema_name: c_string_in(c, e.schema)?, table_name: c_string_in(c, e.table)?, column_name: c_string_in(c, e.column)?, datatype_name: c_string_in(c, e.datatype)?, constraint_name: c_string_in(c, e.constraint)?
+        internalquery: c_string_in(c, e.query)?, filename: c_string_in(c, e.file)?, funcname: c_string_in(c, e.function)?
+        lineno: e.line, cursorpos: e.cursor, internalpos: e.position, hide_stmt: e.hide_stmt, hide_ctx: e.hide_ctx
+        ..d.read()
+    })
+    d
+}
+/// The end of every fallible body: decides which error C raises.
+pub fn hand_over(e: pgood.Error) needs { std.Unsafe, Pg } {
+    let now = pgood.waiting()
+    if !now.is_null() && e.raised { return }
+    if pgood.uncatchable(now) && !pgood.broken("cancel-wins") { return }
+    if !now.is_null() { pgood.set_waiting(std.ffi.MutPtr.null())
+        pgood.release(now) }
+    try {
+        let d = build(e)?
+        if e.raised { pgood.set_waiting(d) } else { defer pgood.release(d)
+            pgsys.ThrowErrorData(d)? }          // caught at once; adds CONTEXT, like any ereport
+    } catch { _ => {} }                         // that error, or the lack of memory for it, is waiting now
 }
 
-/// `id` is 0 for an error raised by Blood; then the text is in `msg`, `detail` and `hint`.
-pub struct Error { pub state: i32, priv id: u64, priv msg: str, priv detail: str, priv hint: str }
+/// Undoes every level from `at` on, because failed C code may have left some open above ours.
+priv fn roll_back(at: i32) -> bool needs { std.Unsafe, Pg } {
+    while pgsys.GetCurrentTransactionNestLevel() >= at {
+        try { pgsys.RollbackAndReleaseCurrentSubTransaction()? } catch { _ => return false }
+        if pgood.broken("rollback-to-level") { break }
+    }
+    true
+}
+priv fn level() -> i32 needs { std.Unsafe, Pg } { pgood.Core.current().read().read().level }
+priv fn set_level(l: i32) needs { std.Unsafe, Pg } { let c = pgood.Core.current().read()
+    c.write(pgood.Call { level: l, ..c.read() }) }
 
-pub fn Error.new(state: i32, move msg: str, move detail: str, move hint: str) -> Error {
-    Error { state, id: 0, msg: move msg, detail: move detail, hint: move hint }
+priv struct Sub { at: i32, cxt: std.ffi.MutPtr<pgsys.MemoryContextData>, owner: std.ffi.MutPtr<pgsys.ResourceOwnerData>, outermost: bool }
+priv fn Sub.end(s: Sub) needs { std.Unsafe, Pg } {
+    pgsys.Globals.CurrentMemoryContext().write(s.cxt)
+    pgsys.Globals.CurrentResourceOwner().write(s.owner)
+    if s.outermost { set_level(0) }
 }
-/// Turns a shim's status into a value. Status 3 means that a cancel was ignored too often.
-pub fn ok(rc: i32) needs { Shim } fails { Error } {
-    if rc == 0 { return }
-    assert rc != 3
-    let id: u64 = 0
-    let state = Shim.last_error(mut id)
-    fail Error { state, id, msg: "", detail: "", hint: "" }
+priv fn Sub.undo(s: Sub, any: bool) needs { std.Unsafe, Pg } {
+    let done = roll_back(s.at)
+    s.end()
+    let e = pgood.waiting()
+    if done && !e.is_null() && (any || !pgood.uncatchable(e) || pgood.broken("cancel-stays")) { pgood.set_waiting(std.ffi.MutPtr.null())
+        pgood.release(e) }
 }
-/// The end of every exported body: records which error leaves.
-pub fn hand_over(e: Error) -> i32 needs { Shim } {
-    if e.id == 0 { Shim.raise(e.state, e.msg, e.detail, e.hint) } else { Shim.hand_back(e.id, e.state) }
-    1i32
+priv fn Sub.begin() -> Sub needs { std.Unsafe, Pg } fails { pgood.Error, Aborted } {
+    if !pgood.waiting().is_null() {
+        try { pgsys.CHECK_FOR_INTERRUPTS()? } catch { _ => {} }     // a loop that ignores this failure can still be terminated
+        fail Aborted { error: pgood.read(pgood.waiting()) }
+    }
+    let cxt = pgsys.Globals.CurrentMemoryContext().read()
+    let owner = pgsys.Globals.CurrentResourceOwner().read()
+    pgsys.BeginInternalSubTransaction(std.ffi.MutPtr.null())?
+    pgsys.Globals.CurrentMemoryContext().write(cxt)
+    let s = Sub { at: pgsys.GetCurrentTransactionNestLevel(), cxt, owner, outermost: level() == 0 }
+    if s.outermost { set_level(s.at) }
+    s
 }
-
-pub fn exec(sql: str) -> i32 needs { Shim } fails { Error } {
-    let out: i32 = 0
-    ok(Shim.spi(sql, mut out))?
-    out
+priv fn Sub.commit(s: Sub) needs { std.Unsafe, Pg } fails { pgood.Error } {
+    let e = pgood.waiting()
+    if !e.is_null() { fail pgood.read(e) }      // swallowed inside the body
+    pgsys.ReleaseCurrentSubTransaction()?
+    s.end()
 }
-pub fn check() needs { Shim } fails { Error } { ok(Shim.interrupts())? }
-
-pub fn subxact<T>(body: () -> T from { body } fails E) -> T needs { Shim } fails { Error, E } {
-    let at: i32 = 0
-    ok(Shim.sub_begin(mut at))?
-    errdefer Shim.sub_rollback(at, 0)
+/// The only way to recover from a Postgres error. A cancel is rolled back too, but stays, and is raised in the end.
+pub fn subxact<T>(body: () -> T from { body } fails E) -> T needs { std.Unsafe, Pg } fails { pgood.Error, Aborted, E } {
+    let s = Sub.begin()?
+    errdefer s.undo(false)
     let r = body()?
-    ok(Shim.sub_commit(at))?
+    s.commit()?
     r
 }
-/// The form that clears a cancel as well.
-pub fn subxact_any<T>(body: () -> T from { body } fails E) -> T needs { Shim } fails { Error, E } {
-    let at: i32 = 0
-    ok(Shim.sub_begin(mut at))?
-    errdefer Shim.sub_rollback(at, 1)
+/// The form that recovers from a cancel as well.
+pub fn subxact_any<T>(body: () -> T from { body } fails E) -> T needs { std.Unsafe, Pg } fails { pgood.Error, Aborted, E } {
+    let s = Sub.begin()?
+    errdefer s.undo(true)
     let r = body()?
-    ok(Shim.sub_commit(at))?
+    s.commit()?
     r
 }
 
-/// `[u8]` from C as text. The probes only send ASCII.
-pub fn text(b: [u8]) -> str { (std.text.from_utf8_slice(b) ?? "").clone() }
+/// Blood names closures and generic functions by a 64-digit hash. A user has no use for it.
+priv fn strip_hashes(m: [u8]) -> str {
+    let out: Vec<u8> = Vec.new()
+    let i: u64 = 0
+    while i < m.len() {
+        let n: u64 = 0
+        if m[i] == '#' { while i + 1 + n < m.len() && ((m[i + 1 + n] >= '0' && m[i + 1 + n] <= '9') || (m[i + 1 + n] >= 'a' && m[i + 1 + n] <= 'f')) { n = n + 1 } }
+        if n == 64 { i = i + 65 } else { out.push(m[i])
+            i = i + 1 }
+    }
+    utf8(out)
+}
+priv fn utf8(b: [u8]) -> str { (std.text.from_utf8_slice(b) ?? "").clone() }
+
+/// C calls this after a trap: the frames that would have cleaned up are gone.
+@export("pgood_trapped") pub fn trapped(code: i32, msg: [u8]) { provide { std.Unsafe, Pg } {
+    let l = level()
+    if l > 0 && !pgood.broken("rollback-after-trap") { let _ = roll_back(l) }
+    if pgood.broken("trap-again") { let _ = msg[msg.len()] }
+    let state = if code == 7 || code == 11 || code == 13 { OUT_OF_MEMORY } else { INTERNAL_ERROR }
+    let said = if pgood.broken("strip-hashes") { utf8(msg) } else { strip_hashes(msg) }
+    hand_over(pgood.Error.new(state, "Blood trap: $said"))
+} }
+
+/// C calls this instead of raising, in a callback that must not raise.
+@export("pgood_report") pub fn report() { provide { std.Unsafe, Pg } {
+    let e = pgood.waiting()
+    pgood.set_waiting(std.ffi.MutPtr.null())
+    pgsys.ErrorData.elevel(e).write(WARNING)
+    try { pgsys.ThrowErrorData(e)? } catch { _ => {} }
+    pgood.release(e)
+} }
+
+pub fn resume() needs { std.Unsafe, Pg } { if !failed() { pgsys.RESUME_INTERRUPTS() } }
+pub fn check() needs { std.Unsafe, Pg } fails { pgood.Error } { if pgsys.INTERRUPTS_PENDING_CONDITION() { pgsys.CHECK_FOR_INTERRUPTS()? } }
+/// One statement; the first column of the first row as an int. An error leaves the SPI stack to the abort, so there is nothing to defer.
+pub fn exec(sql: str) -> i32 needs { std.Unsafe, Pg } fails { pgood.Error } {
+    if !pgsys.IsTransactionState() { fail pgood.Error.new(NO_TRANSACTION, "no transaction is in progress") }
+    let v: i32 = 0
+    let _ = pgsys.SPI_connect()?
+    let rc = pgsys.SPI_execute(c_string(sql)?, false, 0)?
+    if rc == pgsys.SPI_OK_SELECT && pgsys.Globals.SPI_processed().read() > 0 {
+        let t = pgsys.Globals.SPI_tuptable().read().read()
+        v = (std.text.parse_i64(pgood.c_text(pgsys.SPI_getvalue(t.vals.read(), t.tupdesc, 1)?.raw())) ?? 0).to_i32()
+    }
+    let _ = pgsys.SPI_finish()?
+    v
+}
+
+// What glue would generate for arguments and results (03, 04).
+pub fn text(d: u64) -> str needs { std.Unsafe, Pg } fails { pgood.Error } {
+    let p = pgsys.pg_detoast_datum_packed(std.ffi.MutPtr.from_raw(d))?
+    let from = std.ffi.MutPtr.from_raw<u8>(pgsys.VARDATA_ANY(std.ffi.MutPtr.from_raw(p.raw())).raw())   // from 19 a function of a void pointer
+    let b: Vec<u8> = Vec.new()
+    for i in 0..pgsys.VARSIZE_ANY_EXHDR(std.ffi.MutPtr.from_raw(p.raw())) { b.push(from.read_at(i)) }
+    utf8(b)
+}
+pub fn ret_text(s: str) -> u64 needs { std.Unsafe, Pg } fails { pgood.Error } { pgsys.cstring_to_text(c_string(s)?)?.raw() }
+pub fn word(x: i64) -> u64 { if x >= 0 { x.to_u64() } else { std.u64.MAX - (0 - (x + 1)).to_u64() } }
+/// The five characters of a packed SQLSTATE.
+pub fn sqlstate(s: i32) -> str needs { std.Unsafe, Pg } fails { pgood.Error } { pgood.c_text(pgsys.unpack_sql_state(s)?.raw()) }

@@ -1,13 +1,15 @@
 /// Allocates `n` words and says how many bytes the library held at that moment.
 namespace rt
-extern service Count { fn held() -> i64 = "rt_held"; }
-@export("rt_alloc") pub fn alloc(n: i64) -> i64 { provide { Count } {
-    let v: Vec<u64> = Vec.with_capacity(n.to_u64())
+@export("sql_alloc") pub fn alloc(a0: i64) -> u64 { provide { std.Unsafe, Pg } {
+    let out: u64 = 0
+    let v: Vec<u64> = Vec.with_capacity(a0.to_u64())
     v.push(7)
-    let held = Count.held()
-    held + v.len().to_i64() - 1
+    out = word(pgsys.rt_held() + v.len().to_i64() - 1)
+    out
 } }
-@export("rt_trap") pub fn trap(i: u64) -> i32 {
+@export("sql_trap") pub fn trap(a0: i32) -> u64 { provide { std.Unsafe } {
+    let out: u64 = 0
     let v: Vec<i32> = [1, 2, 3]
-    v[i]
-}
+    out = word(v[a0.to_u64()].to_i64())
+    out
+} }

@@ -1,0 +1,2 @@
+namespace pgood
+pub fn catch_all_e(n: i64) -> i64 needs { Xact, Proc } fails { Error } { try { subxact() { load(n)? }? } catch { e => if e.state() == DIVISION_BY_ZERO { 0 } else { 1 } } }

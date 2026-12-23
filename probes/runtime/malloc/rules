@@ -1,0 +1,2 @@
+extern int64 rt_held()
+nothrow rt_held

@@ -20,10 +20,13 @@ pub struct Report {
     pub message: str, pub detail: str = "", pub hint: str = "", pub context: Vec<str> = Vec.new<str>()
     pub schema: str = "", pub table: str = "", pub column: str = "", pub datatype: str = "", pub constraint: str = ""
 }
-pub struct Error { priv state: SqlState, priv id: u64, priv own: Option<Box<Report>>, priv notes: Vec<str> }
+/// `raised`: Postgres has raised it once, so it has its CONTEXT already.
+pub struct Error { priv state: SqlState, priv raised: bool, priv report: Box<Report>, priv notes: Vec<str> }
+/// `subxact` cannot start: an error that nothing rolled back, or a cancel, is waiting to be raised.
+pub struct Aborted { pub error: Error }
 
 pub fn Error.new(state: SqlState, move message: str) -> Error { Error.of(state, Report { message: move message }) }
-pub fn Error.of(state: SqlState, move r: Report) -> Error { Error { state, id: 0, own: .Some(Box.new(move r)), notes: Vec.new() } }
+pub fn Error.of(state: SqlState, move r: Report) -> Error { Error { state, raised: false, report: Box.new(move r), notes: Vec.new() } }
 pub fn Error.state(e: Error) -> SqlState { e.state }
 pub fn Error.notes(e: Error) -> u64 { e.notes.len() }
 /// Adds a CONTEXT line to an error on its way out.

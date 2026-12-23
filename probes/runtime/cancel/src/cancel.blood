@@ -2,106 +2,88 @@
 /// `limit` milliseconds and returns 0, so that a swallowed cancel ends the test instead of hanging it.
 namespace rt
 
-pub const QUERY_CANCELED: i32 = 67371461
 pub const INVALID_TEXT: i32 = 33685634
 
-priv fn late(t0: i64, limit: i32) -> bool needs { Shim } { Shim.now_ms() - t0 > limit.to_i64() }
+priv fn now_ms() -> i64 needs { std.Unsafe, Pg } { (try { pgsys.GetCurrentTimestamp()? } catch { _ => 0 }) / 1000 }
+priv fn late(t0: i64, limit: i32) -> bool needs { std.Unsafe, Pg } { now_ms() - t0 > limit.to_i64() }
 
 /// Computes and checks.
-priv fn compute(t0: i64, limit: i32) needs { Shim } fails { Error } {
+priv fn compute(t0: i64, limit: i32) needs { std.Unsafe, Pg } fails { pgood.Error } {
     loop { check()?
         if late(t0, limit) { return } }
 }
-/// Recovers from every bad row in a subtransaction, cancels included.
-priv fn rows(t0: i64, limit: i32) needs { Shim } fails { Error } {
+/// Skips every bad row. The compiler asks for the `Aborted` arm.
+priv fn rows(t0: i64, limit: i32) needs { std.Unsafe, Pg } fails { pgood.Error } {
+    loop {
+        try { let _ = subxact() { check()?
+                exec("select 1/0")? }? } catch { Aborted { error } => fail move error, pgood.Error { .. } => {} }
+        if late(t0, limit) { return }
+    }
+}
+/// Refuses to be told.
+priv fn careless(t0: i64, limit: i32) needs { std.Unsafe, Pg } fails { pgood.Error } {
     loop {
         try { let _ = subxact() { check()?
                 exec("select 1/0")? }? } catch { _ => {} }
         if late(t0, limit) { return }
     }
 }
-/// The same with no subtransaction, and nothing but the check inside.
-priv fn careless(t0: i64, limit: i32) needs { Shim } fails { Error } {
-    loop {
-        try { check()? } catch { _ => {} }
-        if late(t0, limit) { return }
-    }
-}
-/// Works for 50 ms between checks, so that few of them are refused.
-priv fn slow(t0: i64, limit: i32) needs { Shim } fails { Error } {
-    loop {
-        try { check()? } catch { _ => {} }
-        let t = Shim.now_ms()
-        loop { if Shim.now_ms() - t > 50 { break } }
-        if late(t0, limit) { return }
-    }
-}
-/// The frame is already aborted by an ordinary error when the cancel arrives.
-priv fn aborted(t0: i64, limit: i32) needs { Shim } fails { Error } {
+/// An ordinary error is waiting already when the cancel arrives.
+priv fn after_error(t0: i64, limit: i32) needs { std.Unsafe, Pg } fails { pgood.Error } {
     try { let _ = exec("select 1/0")? } catch { _ => {} }
-    careless(t0, limit)?
+    try { compute(t0, limit)? } catch { _ => {} }
 }
 /// Cleanup fails after the cancel, inside the subtransaction.
-priv fn bad_cleanup(t0: i64, limit: i32) needs { Shim } fails { Error } {
+priv fn bad_cleanup(t0: i64, limit: i32) needs { std.Unsafe, Pg } fails { pgood.Error } {
     try { subxact() {
-        defer { for _ in 0..9 { let _ = Shim.bad_cleanup() } }
+        defer { for _ in 0..9 { try { pgsys.probe_fail()? } catch { _ => {} } } }
         compute(t0, limit)?
     }? } catch { _ => {} }
 }
 /// Reports the cancel as something else.
-priv fn translated(t0: i64, limit: i32) needs { Shim } fails { Error } {
-    try { compute(t0, limit)? } catch { _ => fail Error.new(INVALID_TEXT, "bad row", "", "") }
+priv fn translated(t0: i64, limit: i32) needs { std.Unsafe, Pg } fails { pgood.Error } {
+    try { compute(t0, limit)? } catch { _ => fail pgood.Error.new(INVALID_TEXT, "bad row") }
 }
 /// Has a bug in its error handling.
-priv fn trapped(t0: i64, limit: i32) needs { Shim } fails { Error } {
+priv fn trapped_late(t0: i64, limit: i32) needs { std.Unsafe, Pg } fails { pgood.Error } {
     let v: Vec<i32> = [1, 2, 3]
     try { compute(t0, limit)? } catch { e => { let _ = v[e.state.to_u64()] } }
 }
 /// Asks for cancels by name. The inner subxact sees the cancel first.
-priv fn any(t0: i64, limit: i32) needs { Shim } fails { Error } {
-    try { subxact_any() { subxact() { compute(t0, limit)? }? }? } catch { e => { assert e.state == QUERY_CANCELED } }
+priv fn any(t0: i64, limit: i32) needs { std.Unsafe, Pg } fails { pgood.Error } {
+    try { subxact_any() { subxact() { compute(t0, limit)? }? }? } catch { Aborted { error } => { assert error.state == pgood.QUERY_CANCELED }, e => { assert e.state == pgood.QUERY_CANCELED } }
     let _ = exec("select 1")?
 }
 /// The cancel arrives while SQL runs.
-priv fn in_sql(t0: i64, limit: i32) needs { Shim } fails { Error } {
+priv fn in_sql(sql: str, t0: i64, limit: i32) needs { std.Unsafe, Pg } fails { pgood.Error } {
     loop {
-        try { let _ = subxact() { exec("select 1 from pg_sleep(0.05)")? }? } catch { _ => {} }
-        if late(t0, limit) { return }
-    }
-}
-/// The cancel arrives in another Blood function, called through SQL and PL/pgSQL.
-priv fn through_sql(t0: i64, limit: i32) needs { Shim } fails { Error } {
-    loop {
-        try { let _ = subxact() { exec("select others('compute', 3000)")? }? } catch { _ => {} }
+        try { let _ = subxact() { exec(sql)? }? } catch { Aborted { error } => fail move error, pgood.Error { .. } => {} }
         if late(t0, limit) { return }
     }
 }
 /// Holds interrupts around a call that fails, as code under a lock does.
-priv fn held(t0: i64, limit: i32) needs { Shim } fails { Error } {
-    try { let _ = subxact() { Shim.hold()
-            defer Shim.resume()
+priv fn held(t0: i64, limit: i32) needs { std.Unsafe, Pg } fails { pgood.Error } {
+    try { let _ = subxact() { pgsys.HOLD_INTERRUPTS()
+            defer resume()
             exec("select 1/0")? }? } catch { _ => {} }
     compute(t0, limit)?
 }
 
-@export("rt_loop") pub fn run_loop(kind: [u8], limit: i32) -> i32 { provide { Shim } {
-    let t0 = Shim.now_ms()
-    let k = text(kind)
-    defer Shim.note()
-    try {
+@export("sql_loop") pub fn run_loop(a0: u64, a1: i32) { provide { std.Unsafe, Pg } {
+    let t0 = now_ms()
+    let limit = a1
+    try { let k = text(a0)?
         if k == "compute" { compute(t0, limit)? }
         else if k == "rows" { rows(t0, limit)? }
         else if k == "careless" { careless(t0, limit)? }
-        else if k == "slow" { slow(t0, limit)? }
-        else if k == "aborted" { aborted(t0, limit)? }
+        else if k == "after_error" { after_error(t0, limit)? }
         else if k == "bad_cleanup" { bad_cleanup(t0, limit)? }
         else if k == "translated" { translated(t0, limit)? }
-        else if k == "trapped" { trapped(t0, limit)? }
+        else if k == "trapped" { trapped_late(t0, limit)? }
         else if k == "any" { any(t0, limit)? }
-        else if k == "in_sql" { in_sql(t0, limit)? }
-        else if k == "through_sql" { through_sql(t0, limit)? }
+        else if k == "in_sql" { in_sql("select 1 from pg_sleep(0.05)", t0, limit)? }
+        else if k == "through_sql" { in_sql("select others('compute', 3000)", t0, limit)? }
         else if k == "held" { held(t0, limit)? }
-        else { fail Error.new(INVALID_TEXT, "no such loop", "", "") }
-        0i32
+        else { fail pgood.Error.new(INVALID_TEXT, "no such loop") }
     } catch { e => hand_over(e) }
 } }

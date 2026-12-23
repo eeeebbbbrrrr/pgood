@@ -1,4 +1,79 @@
-/// Stand-in for the error type of docs/plan/02-runtime-safety.md.
+/// The part of 02 sections 2 and 3 that generated wrappers use: a caught error becomes a value, and waits.
 namespace pgood
-pub struct Error { pub code: i32 }
-pub fn Error.caught() -> Error { Error { code: 1 } }
+
+/// `PgoodCall` in pgood.h: one call from Postgres into Blood.
+@derive(Copy) @repr(C) pub struct Call { pub outer: u64, pub error: std.ffi.MutPtr<pgsys.ErrorData>, pub level: i32 }
+
+pub extern service Core {
+    @c_symbol("pgood_call") fn current() -> std.ffi.MutPtr<std.ffi.MutPtr<Call>>;
+    fn context_delete(c: u64) -> u64 = "pgsys_MemoryContextDelete";
+}
+
+pub const QUERY_CANCELED: i32 = 67371461
+pub const ASSERT_FAILURE: i32 = 67108896
+
+/// A copy, in Blood memory, of an ErrorData. `raised` means that Postgres has raised it already.
+pub struct Error {
+    pub state: i32
+    pub raised: bool
+    pub message: str = "", pub detail: str = "", pub detail_log: str = "", pub hint: str = "", pub context: str = ""
+    pub schema: str = "", pub table: str = "", pub column: str = "", pub datatype: str = "", pub constraint: str = ""
+    pub query: str = "", pub file: str = "", pub function: str = ""
+    pub line: i32 = 0, pub cursor: i32 = 0, pub position: i32 = 0
+    pub hide_stmt: bool = false, pub hide_ctx: bool = false
+}
+pub fn Error.new(state: i32, message: str) -> Error { Error { state, raised: false, message: message.clone() } }
+
+/// The text at `p`, which may be NULL.
+pub fn c_text(p: u64) -> str needs { std.Unsafe } {
+    let b: Vec<u8> = Vec.new()
+    if p == 0 { return "" }
+    let at = std.ffi.Ptr.from_raw<u8>(p)
+    let i: u64 = 0
+    loop { let c = at.read_at(i)
+        if c == 0u8 { break }
+        b.push(c)
+        i += 1 }
+    (std.text.from_utf8_slice(b) ?? "").clone()
+}
+
+pub fn read(p: std.ffi.MutPtr<pgsys.ErrorData>) -> Error needs { std.Unsafe } {
+    let e = p.read()
+    Error {
+        state: e.sqlerrcode, raised: true
+        message: c_text(e.message.raw()), detail: c_text(e.detail.raw()), detail_log: c_text(e.detail_log.raw()), hint: c_text(e.hint.raw()), context: c_text(e.context.raw())
+        schema: c_text(e.schema_name.raw()), table: c_text(e.table_name.raw()), column: c_text(e.column_name.raw()), datatype: c_text(e.datatype_name.raw()), constraint: c_text(e.constraint_name.raw())
+        query: c_text(e.internalquery.raw()), file: c_text(e.filename.raw()), function: c_text(e.funcname.raw())
+        line: e.lineno, cursor: e.cursorpos, position: e.internalpos, hide_stmt: e.hide_stmt, hide_ctx: e.hide_ctx
+    }
+}
+
+/// The error that will be raised when Blood returns, or null.
+pub fn waiting() -> std.ffi.MutPtr<pgsys.ErrorData> needs { std.Unsafe, Core } { Core.current().read().read().error }
+pub fn set_waiting(e: std.ffi.MutPtr<pgsys.ErrorData>) needs { std.Unsafe, Core } { let c = Core.current().read()
+    c.write(Call { error: e, ..c.read() }) }
+pub fn release(e: std.ffi.MutPtr<pgsys.ErrorData>) needs { std.Unsafe, Core } {
+    let c = e.read().assoc_context.raw()
+    if c != 0 { let _ = Core.context_delete(c) }
+}
+/// PL/pgSQL's `WHEN OTHERS` leaves the same two alone.
+pub fn uncatchable(e: std.ffi.MutPtr<pgsys.ErrorData>) -> bool needs { std.Unsafe } { if e.is_null() { return false }
+    let s = e.read().sqlerrcode
+    s == QUERY_CANCELED || s == ASSERT_FAILURE }
+
+/// The first error waits; a cancel takes its place.
+pub fn keep(e: std.ffi.MutPtr<pgsys.ErrorData>) needs { std.Unsafe, Core } {
+    let now = waiting()
+    if now.is_null() { set_waiting(e) }
+    else if uncatchable(e) && !uncatchable(now) { release(now)
+        set_waiting(e) }
+    else { release(e) }
+}
+/// Turns the result of a wrapper into a failure.
+pub fn ok(e: u64) needs { std.Unsafe, Core } fails { Error } { if e != 0 { caught(e)? } }
+priv fn caught(e: u64) needs { std.Unsafe, Core } fails { Error } {
+    let p = std.ffi.MutPtr.from_raw<pgsys.ErrorData>(e)
+    let error = read(p)
+    keep(p)
+    fail move error
+}

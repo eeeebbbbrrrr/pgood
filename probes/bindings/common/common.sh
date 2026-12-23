@@ -15,10 +15,12 @@ generator() { cp -R "$PROBES/bindings/common/gen" "$WORK/gen"; (cd "$WORK/gen" &
 
 server_exports() { if [ "$OS" = darwin ]; then nm -gU "$1" | awk '{ print substr($3, 2) }'; else nm -D --defined-only "$1" | awk '{ sub(/@.*/, "", $3); print $3 }'; fi | sort -u; }
 
-# bindings BIN DIR   writes a complete pgsys package for one server into DIR
+# bindings BIN DIR   writes a complete pgsys package for one server into DIR. A file `rules` in the
+# current directory adds macros (gen/src/rules.blood).
 bindings() { use_server "$1"; mkdir -p "$2/src"
   FLAGS="$FLAGS -I$2"
-  cp "$PROBES"/bindings/common/gen/base/*.blood "$2/src"; cp "$PROBES/bindings/common/gen/base/guard.h" "$2"
+  cp "$PROBES"/bindings/common/gen/base/*.blood "$2/src"; cp "$PROBES"/bindings/common/gen/base/pgood.? "$2"
+  cat $([ -f rules ] && echo rules) < /dev/null > "$2/rules"
   settle "$2"
   sort_macros "$2/all.h" "$2/macros"
   server_exports "$1/postgres" > "$2/exports"
@@ -28,7 +30,7 @@ bindings() { use_server "$1"; mkdir -p "$2/src"
 # switched on, or off, would give. Expects $PWD/built from `bindings`, and SERVER_INC and SERVER_FLAGS, its INC and
 # FLAGS. If PREPARE is set, it is run with the copy of the server's headers, to change them. MORE is for more flags.
 # No constants unless MACROS is set: some exist only with an option.
-variant() { local n=$1 o edit=; shift; mkdir -p "$n/src"; cp built/*.h "$n"; cp -RL "$SERVER_INC" "$n/server"
+variant() { local n=$1 o edit=; shift; mkdir -p "$n/src"; cp built/*.h built/rules "$n"; cp -RL "$SERVER_INC" "$n/server"
   for o in "$@"; do edit="$edit -e /^-D${o#-}(=|\$)/d"; sed -i.bak -E "/^#define ${o#-} /d" "$n/server/pg_config.h"
     case $o in -*) ;; *) echo "#define $o 1" >> "$n/server/pg_config.h" ;; esac; done
   [ -z "${PREPARE:-}" ] || $PREPARE "$n/server"

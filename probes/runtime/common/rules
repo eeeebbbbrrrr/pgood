@@ -1,0 +1,17 @@
+macro void CHECK_FOR_INTERRUPTS()
+macro bool INTERRUPTS_PENDING_CONDITION()
+macro void HOLD_INTERRUPTS()
+macro void RESUME_INTERRUPTS()
+macro char *VARDATA_ANY(struct varlena *a)
+macro size_t VARSIZE_ANY_EXHDR(struct varlena *a)
+macro LWLock *AutovacuumLock
+macro void ReleaseTupleDesc(TupleDesc a)
+extern void probe_fail()
+nothrow INTERRUPTS_PENDING_CONDITION
+nothrow HOLD_INTERRUPTS
+nothrow RESUME_INTERRUPTS
+nothrow VARDATA_ANY
+nothrow VARSIZE_ANY_EXHDR
+nothrow AutovacuumLock
+nothrow GetCurrentTransactionNestLevel
+nothrow IsTransactionState

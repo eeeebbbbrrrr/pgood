@@ -1,71 +1,59 @@
 /// Subtransactions: what they undo, what they restore, and what is left when they are cut short.
 namespace rt
 
-pub extern service Own {
-    fn mark() = "rt_owner_mark";
-    fn same() -> i32 = "rt_owner_same";
-    fn leaves_one_open() -> i32 = "rt_leaves_one_open";
-    fn commit() -> i32 = "rt_commit";
-    fn lock() = "rt_lock";
-    fn unlock() = "rt_unlock";
-    fn locked() -> i32 = "rt_locked";
-}
-
-/// Rows 1 and 3 stay, row 2 goes. Returns the inner SQLSTATE, plus 1 if the owner was not restored.
-@export("rt_nested") pub fn nested(q: [u8], mut out: i32) -> i32 { provide { Shim, Own } {
-    let sql = text(q)
+/// Rows 1 and 3 stay, row 2 goes. Returns the inner SQLSTATE, and whether owner and context were restored.
+@export("sql_nested") pub fn nested(a0: u64) -> u64 { provide { std.Unsafe, Pg } {
+    let out: u64 = 0
     try {
-        out = subxact() {
+        let sql = text(a0)?
+        let before = here()
+        let (state, moved) = subxact() {
             let _ = exec("insert into t values (1)")?
-            Own.mark()
+            let inside = here()
             let state = try { subxact() {
                     let _ = exec("insert into t values (2)")?
                     exec(sql)?
-                }? } catch { e => e.state }
-            let moved = 1 - Own.same()
+                }? } catch { Aborted { error } => fail move error, e => e.state }
+            let moved = here() != inside
             let _ = exec("insert into t values (3)")?
-            state + moved
+            (state, moved)
         }?
-        0i32
-    } catch { e => hand_over(e) }
+        out = ret_text("${sqlstate(state)?} moved_inside=$moved moved_outside=${here() != before}")?
+    } catch { Aborted { error } => hand_over(error), e => hand_over(e) }
+    out
 } }
+/// The current resource owner and memory context.
+priv fn here() -> (u64, u64) needs { std.Unsafe, Pg } { (pgsys.Globals.CurrentResourceOwner().read().raw(), pgsys.Globals.CurrentMemoryContext().read().raw()) }
 
 /// C code fails and leaves a subtransaction of its own above ours.
-@export("rt_left_open") pub fn left_open() -> i32 { provide { Shim, Own } {
+@export("sql_left_open") pub fn left_open() -> u64 { provide { std.Unsafe, Pg } {
+    let out: u64 = 0
     try { subxact() { let _ = exec("insert into t values (4)")?
-            ok(Own.leaves_one_open())? }? } catch { _ => {} }
-    0i32
+            pgsys.leaves_one_open()? }? } catch { _ => {} }
+    out = word(pgsys.GetCurrentTransactionNestLevel().to_i64())
+    out
 } }
 
 /// An error dropped inside the body: the subtransaction must not commit.
-@export("rt_dropped_inside") pub fn dropped_inside() -> i32 { provide { Shim } {
+@export("sql_dropped_inside") pub fn dropped_inside() { provide { std.Unsafe, Pg } {
     try { subxact() { let _ = exec("insert into t values (5)")?
             let _ = try { exec("select 1/0")? } catch { _ => 0 }
-        }?
-        0i32 } catch { e => hand_over(e) }
+        }? } catch { Aborted { error } => hand_over(error), e => hand_over(e) }
 } }
 
-@export("rt_trap_inside") pub fn trap_inside(i: u64) -> i32 { provide { Shim } {
+@export("sql_trap_inside") pub fn trap_inside(a0: i32) { provide { std.Unsafe, Pg } {
     let v: Vec<i32> = [1, 2, 3]
+    let i = a0.to_u64()
     try { let _ = subxact() { let _ = exec("insert into t values (6)")?
-            subxact() { v[i] }? }?
-        0i32 } catch { e => hand_over(e) }
+            subxact() { v[i] }? }? } catch { Aborted { error } => hand_over(error), e => hand_over(e) }
 } }
 
 /// A procedure commits, opens a subtransaction and traps in it.
-@export("rt_commit_then_trap") pub fn commit_then_trap(i: u64) -> i32 { provide { Shim, Own } {
+@export("sql_commit_then_trap") pub fn commit_then_trap(a0: i32) { provide { std.Unsafe, Pg } {
     let v: Vec<i32> = [1, 2, 3]
-    try { ok(Own.commit())?
-        let _ = subxact() { v[i] }?
-        0i32 } catch { e => hand_over(e) }
-} }
-
-/// A failed subtransaction under a lock. `out` is 1 if the lock is still held after it.
-@export("rt_under_lock") pub fn under_lock(mut out: i32) -> i32 { provide { Shim, Own } {
-    Own.lock()
-    let r = try { let _ = subxact() { exec("select 1/0")? }?
-        0i32 } catch { e => hand_over(e) }
-    out = Own.locked()
-    if out == 1 { Own.unlock() }
-    r
+    let i = a0.to_u64()
+    try { let _ = pgsys.SPI_connect_ext(pgsys.SPI_OPT_NONATOMIC)?
+        pgsys.SPI_commit()?
+        let _ = pgsys.SPI_finish()?
+        let _ = subxact() { v[i] }? } catch { Aborted { error } => hand_over(error), e => hand_over(e) }
 } }

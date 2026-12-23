@@ -10,4 +10,11 @@ no after_delete  "a context cannot be deleted while text in it is in use" live_v
 cp after_weak_reset.blood src/; runs "control: a reset that hands on only the address ends no borrow" blood check .; rm src/after_weak_reset.blood
 no guard         "a guard on a catch-all arm"                            unsupported_pattern
 no closure_error "a closure that names a concrete error type"            syntax_error
+no no_aborted_arm "a catch that names bad rows and says nothing about a cancel" non_exhaustive_match
+no catch_all_e   "a catch-all that looks at the error"                     dot_call     
+no linear_error  "an error type that cannot be dropped"                  invalid_error_type
+cp drops_all.blood src/; runs "control: only a bare _ drops a cancel" blood check .; rm src/drops_all.blood
+cp linear_result.blood src/; runs "a result can hold an error that cannot be dropped" blood check .; rm src/linear_result.blood
+no linear_dropped "dropping that one"                                    linear_not_consumed
+no linear_catch  "but catch does not see it"                             unreachable_catch_arm
 no callback_spi  "a subtransaction in a callback"                        service_wiring

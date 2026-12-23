@@ -7,9 +7,8 @@ is "a hundred levels are no problem" 1 "$(q 'select deep(100, true)' | grep -cE 
 OUT=$(q 'select deep(100000000, true)' 'select frame_state()')
 is "P9: endless recursion that checks is 54001" "$E54 $CLEAN" "$(nth 1) $(echo "$OUT" | tail -1)"
 OUT=$(q 'select through_sql(1)' 'select defers_missing()' 'select frame_state()')
-is "endless recursion through SQL is 54001, by the wrapper's own check" "$E54 $CLEAN" "$(nth 1) $(echo "$OUT" | tail -1)"
-# The deepest call may have failed in the wrapper, before Blood ran.
-case $(echo "$OUT" | tail -2 | head -1) in 0|1) ok "every level ran its defer" ;; *) bad "every level ran its defer" "$OUT" ;; esac
+is "endless recursion through SQL is 54001" "$E54 $CLEAN" "$(nth 1) $(echo "$OUT" | tail -1)"
+is "every level ran its defer" 0 "$(echo "$OUT" | tail -2 | head -1)"
 no_crash
 
 q 'select deep(100000000, false)' > /dev/null
