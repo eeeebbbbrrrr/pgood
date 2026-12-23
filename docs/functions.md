@@ -123,7 +123,21 @@ select highest('pass 1 5 3'), back('pass 1 5 3');
 ```
 
 - **Take a `Walk`.** Its fields are views of Postgres's memory. Nothing is copied, however long the value is. The exception is a short value with a list of numbers larger than a byte: up to 126 bytes are copied, to align them.
-- **Return a `NewWalk`**, or a `Walk` that you were given.
+- **Return a `NewWalk`**, or a `Walk` that you were given. One that is unchanged is not copied.
+- **To make a large value, or many**, write it where Postgres will read it. pgood makes a `WalkBuilder` with a method for each field:
+
+  ```blood
+  @pg.fn(immutable, parallel_safe)
+  pub fn raised(cx: pgood.Context, w: Walk, by: f64) -> pgood.Made<Walk> from { cx } needs { pgood.Mem } fails { pgood.Error } {
+      let b = Walk.builder(cx, 8 * w.heights.len() + w.name.len())?
+      b.heights_in_place(w.heights.len()) { h => for i in 0..h.len() { h[i] = w.heights[i] + by } }?
+      b.name(w.name)?
+      b.name("!")?
+      b.finish()?
+  }
+  ```
+
+  The number is a guess at the bytes of all texts and lists. Texts and lists are written in the order of the fields, and each call adds to the field. Numbers can be set at any time.
 - **`@pg.ordered` and `@pg.hashed`** give it `<`, `=` and the rest, `order by`, and indexes. The order is that of the fields.
 - **To read a part of a large value**, take a `pgood.Stored<Walk>`. All fields but the last are in `w.head`, and `w.text(cx, 0, 10)?` fetches a part of the last. So put what is searched first, and what is large last. [`lookup.blood`](../examples/bloodstore/src/lookup.blood) finds one key in a map that way.
 - **A modifier**, as in `walk(3)`, is one more `impl` on the struct that is made. `modifier` makes a number of what is in the parentheses, and Postgres stores that with the column. `fit` gets every value that goes in there.

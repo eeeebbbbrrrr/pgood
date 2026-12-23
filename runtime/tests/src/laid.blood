@@ -34,12 +34,60 @@ impl pgood.Print for Tag { fn print(t: Tag) -> str { "${t.at.row}${t.at.word}${t
 @pg.fn pub fn same_tag(t: Tag) -> Tag from { t } { t }
 @pg.fn pub fn renamed(t: Trail, name: view str) -> Trail from { t, name } { Trail { name, note: .None, ..t } }
 
+@pg.fn pub fn next_trail(cx: pgood.Context, n: i64, t: Option<Trail>) -> Option<Trail> from { cx, t } { match t { .Some(t) => .Some(Trail { id: t.id + n, ..t }), .None => .None } }
+@pg.fn pub fn unnoted(t: Trail) -> Trail from { t } { Trail { note: .None, ..t } }
 /// The end of the name, and all of what comes before it.
 @pg.fn pub fn trail_end(cx: pgood.Context, t: pgood.Stored<Trail>, n: i64) -> str needs { pgood.Mem } fails { pgood.Error } { "${pgood.Print.print(t.head)}${t.text(cx, t.len() - n.to_u64(), n.to_u64())?}" }
 @pg.fn pub fn tag_piece(cx: pgood.Context, t: Option<pgood.Stored<Tag>>, from: i64, len: i64) -> Option<view str> from { cx, t } needs { pgood.Mem } fails { pgood.Error } {
     if t is .Some(x) { .Some(x.text(cx, from.to_u64(), len.to_u64())?) } else { .None }
 }
 
+/// The same trail, a list element at a time. With `room` 0 it moves as it grows.
+@pg.fn pub fn trail_again(cx: pgood.Context, t: Trail, room: i64) -> pgood.Made<Trail> from { cx } needs { pgood.Mem } fails { pgood.Error } {
+    let b = Trail.builder(cx, room.to_u64())?
+    for x in t.xs { b.xs([x])? }
+    b.steps(t.steps[0..t.steps.len() / 2])?
+    let half = t.steps.len() / 2
+    b.steps_in_place(t.steps.len() - half) { x => for i in 0..x.len() { x[i] = t.steps[half + i] } }?
+    b.id(t.id)?
+    if t.note is .Some(n) { b.note(n[0..n.len() / 2])?; b.note(n[n.len() / 2..])? }
+    b.name(t.name)?
+    b.closed(t.closed)?
+    b.finish()?
+}
+@pg.fn pub fn tag_again(cx: pgood.Context, t: Tag, whole: bool) -> Option<pgood.Made<Tag>> from { cx } needs { pgood.Mem } fails { pgood.Error } {
+    let b = Tag.builder(cx, 0)?
+    b.at_row(t.at.row)?
+    b.at_word(t.at.word)?
+    if whole { b.text(t.text)? } 
+    if t.text.is_empty() { .None } else { .Some(b.finish()?) }
+}
+@pg.fn pub fn trail_backwards(cx: pgood.Context) -> pgood.Made<Trail> from { cx } needs { pgood.Mem } fails { pgood.Error } { let b = Trail.builder(cx, 0)?
+    b.name("n")?
+    b.xs([1.0])?
+    b.finish()? }
+/// Whether `f` gives back the very datum that it is given.
+@pg.fn pub fn gives_back(f: pgsys.Oid, @pg.arg(type: "anyelement") x: pgsys.Datum) -> bool needs { pgsys.Raw } fails { pgood.Error } { pgsys.OidFunctionCall1Coll(f, pgsys.Oid { v: 0 }, x)?.v == x.v }
+@pg.test pub fn an_unchanged_argument_is_returned_as_it_is() needs { pgood.testing.Server } fails { pgood.Error } {
+    // From a table, because a header of one byte is only there. 126 bytes are the most that it can have.
+    let _ = pgood.testing.Server.value("create temp table w (s text, b bytea, t trail, g tag)")?
+    for c in ["s", "b", "t", "g"] { let _ = pgood.testing.Server.value("alter table w alter $c set storage plain")? }
+    let _ = pgood.testing.Server.value("insert into w select repeat('x', n), repeat('x', n)::bytea, ('3 a ' || repeat('n', n))::trail, repeat('x', n)::tag from unnest(array[0, 1, 50, 60, 61, 62, 63, 125, 126, 127, 128, 1500]) n")?
+    assert pgood.testing.Server.value("select bool_and(gives_back('same_str(text)'::regprocedure, s) and gives_back('same_bytes(bytea)'::regprocedure, b) and gives_back('same_tag(tag)'::regprocedure, g)) from w")? == "t"
+    assert pgood.testing.Server.value("select bool_and(same_str(s) = s and same_bytes(b) = b and same_tag(g) = g) from w")? == "t"
+    // A short value with lists of numbers was copied to an aligned place, and the copy is returned.
+    assert pgood.testing.Server.value("select bool_and(unnoted(t)::text = '-3 false 3:1.5 3:9 - a' and next_trail(0, t) = t and next_trail(1, t)::text = '-2' || substr(t::text, 3)) from w")? == "t"
+    assert pgood.testing.Server.value("select bool_or(gives_back('unnoted(trail)'::regprocedure, t)) from w")? == "f"
+    assert pgood.testing.Server.value("select gives_back('unnoted(trail)'::regprocedure, ('200 ' || repeat('n', 9))::trail)")? == "t"
+    assert pgood.testing.Server.value("select next_trail(1, null) is null")? == "t"
+}
+@pg.test pub fn a_value_written_in_place_is_the_same() needs { pgood.testing.Server } fails { pgood.Error } {
+    let made = "select (n || ' ab ' || repeat('c', n))::trail as t from generate_series(0, 60) n union all select '5'::trail union all select '4 x'::trail"
+    assert pgood.testing.Server.value("select bool_and(trail_again(t, room) = t and trail_again(t, room)::text = t::text) from ($made) q, unnest(array[0, 40, 5000]) room")? == "t"
+    assert pgood.testing.Server.value("select bool_and(tag_again(repeat('é', n)::tag, true) = repeat('é', n)::tag) from generate_series(1, 200) n")? == "t"
+    assert pgood.testing.Server.value("select format('%s %s', tag_again('abc', false), tag_again('', true) is null)")? == "3ABC t"
+}
+@pg.test(sqlstate: "XX000") pub fn fields_are_written_in_their_order() needs { pgood.testing.Server } fails { pgood.Error } { let _ = pgood.testing.Server.value("select trail_backwards()")? }
 @pg.test pub fn views_of_a_value_in_every_form() needs { pgood.testing.Server } fails { pgood.Error } {
     assert pgood.testing.Server.value("select '3 ab c'::trail")? == "-3 false 3:1.5 3:9 c ab"
     assert pgood.testing.Server.value("select '0'::trail")? == "0 true 0:0.0 0:0 - "

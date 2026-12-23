@@ -218,6 +218,9 @@ pub fn Owns.given(o: Owns, typ: str) -> Option<Given> {
     if t == "str" { return .Some(word("text", "pgood.text_out(x)?", true)) }
     if t == "[u8]" || t == "Vec<u8>" { return .Some(word("bytea", "pgood.bytes_out(x)?", true)) }
     if inside(t, "pgood.Array<", ">") is .Some(e) { return .Some(word("${element(e, false)?}[]", "x.datum().v", false)) }
+    if o.made_of(t) is .Some(of) { let made = word("", "x.datum().v", false)
+        made.sql = o.sql(of)?
+        return .Some(made) }
     if o.table(t) is .Some(g) { return .Some(g) }
     let e = inside(t, "Vec<", ">") ?? inside(t, "[", "]") ?? ""
     let one = inside(e, "Option<", ">") ?? e

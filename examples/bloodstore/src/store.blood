@@ -63,36 +63,47 @@ pub fn Store.find(s: Store, key: str) -> Option<u64> {
 /// The value of a key. `.None` if it is NULL or not there.
 pub fn Store.get(s: Store, key: str) -> Option<view str> from { s } { if s.find(key) is .Some(i) { s.value(i) } else { .None } }
 
-/// The pairs `from..to` of a map.
-@derive(Copy) pub struct Run { s: Store, from: u64, to: u64 }
-/// Where the text of its keys, or of its values, is.
-fn Run.span(r: Run, values: bool) -> (u64, u64) { let first = if values { r.s.len() } else { 0 }
-    (if r.from == 0 { 0 } else { r.s.after(first + r.from - 1) }, r.s.after(first + r.to - 1)) }
-fn Run.text(r: Run, values: bool) -> view str from { r } { let (from, to) = r.span(values)
-    let before = if values { r.s.keys_len() } else { 0 }
-    r.s.text[before + from..before + to] }
-
+/// The pairs `from..to` of a map, and where the text of their keys and of their values is.
+@derive(Copy) pub struct Run { s: Store, from: u64, to: u64, keys: (u64, u64), values: (u64, u64) }
 /// A map as the parts of others that it consists of, in the order of its keys.
-pub struct Runs { all: Vec<Run> = [] }
-fn Runs.add(mut r: Runs, s: Store, from: u64, to: u64) { if from < to { r.all.push(Run { s, from, to }) } }
-/// All keys come before all values. A run is copied in one piece, and only the places where its words end are counted anew.
-pub fn Runs.store(r: Runs) -> NewStore {
-    let (count, room): (u64, u64) = (0, 0)
-    for x in r.all { count += x.to - x.from
-        for values in [false, true] { let (from, to) = x.span(values)
-            room += to - from } }
-    let (ends, text): (Vec<u8>, str) = (Vec.with_capacity_u8(8 * count), std.text.with_capacity(room))
-    for values in [false, true] { let start = text.len()
-        for x in r.all {
-            let moved = (text.len() - start).to_u32().wrapping_sub(x.span(values).0.to_u32())
-            text.push(x.text(values))
-            let first = if values { x.s.len() } else { 0 }
-            for i in first + x.from..first + x.to { let end = x.s.end(i)
-                ends.push_u32_le((end & ~NULL).wrapping_add(moved) | (end & NULL)) }
-        }
-    }
-    NewStore { ends, text }
+pub struct Runs { all: Vec<Run> = [], count: u64 = 0, room: u64 = 0 }
+fn Runs.add(mut r: Runs, s: Store, from: u64, to: u64) {
+    if from >= to { return }
+    let (n, before) = (s.len(), s.keys_len())
+    let keys = (if from == 0 { 0 } else { s.after(from - 1) }, s.after(to - 1))
+    let values = (before + (if from == 0 { 0 } else { s.after(n + from - 1) }), before + s.after(n + to - 1))
+    r.count += to - from
+    r.room += keys.1 - keys.0 + values.1 - values.0
+    r.all.push(Run { s, from, to, keys, values })
 }
+/// All keys come before all values. A run is copied in one piece, and only the places where its words end are counted anew.
+pub fn Runs.store(r: Runs, cx: pgood.Context) -> pgood.Made<Store> from { cx } needs { pgood.Mem } fails { pgood.Error } {
+    let out = Store.builder(cx, 8 * r.count + r.room)?
+    out.ends_in_place(8 * r.count) { ends =>
+        let (key, value, keys_len, values_len) = (0u64, 4 * r.count, 0u64, 0u64)
+        for k in 0..r.all.len() {
+            // What was the start of the run's keys, and of its values, is now where the others end.
+            let (n, before) = (r.all[k].s.len(), r.all[k].s.keys_len())
+            let (keys_from, values_from) = (r.all[k].keys.0, r.all[k].values.0 - before)
+            for i in r.all[k].from..r.all[k].to {
+                std.bytes.store_u32_le_slice(mut ends, key, (r.all[k].s.after(i) - keys_from + keys_len).to_u32())
+                let end = r.all[k].s.end(n + i)
+                std.bytes.store_u32_le_slice(mut ends, value, ((end & ~NULL).to_u64() - values_from + values_len).to_u32() | (end & NULL))
+                key += 4
+                value += 4
+            }
+            keys_len += r.all[k].keys.1 - r.all[k].keys.0
+            values_len += r.all[k].values.1 - r.all[k].values.0
+        }
+    }?
+    for k in 0..r.all.len() { out.text(r.all[k].s.text[r.all[k].keys.0..r.all[k].keys.1])? }
+    for k in 0..r.all.len() { out.text(r.all[k].s.text[r.all[k].values.0..r.all[k].values.1])? }
+    out.finish()?
+}
+/// The pairs, for tests.
+pub fn Runs.pairs(r: Runs) -> Vec<(str, Option<str>)> { let out: Vec<(str, Option<str>)> = []
+    for x in r.all { for i in x.from..x.to { out.push((x.s.key(i).to_owned(), match x.s.value(i) { .Some(v) => .Some(v.to_owned()), .None => .None })) } }
+    out }
 
 /// Of a key that is there twice, the first counts.
 pub fn Store.of(move pairs: Vec<(str, Option<str>)>) -> NewStore {
@@ -119,7 +130,7 @@ fn Store.place(s: Store, from: u64, key: str) -> u64 {
 }
 /// The pairs of both. If both have a key, `b` has the value.
 pub fn Store.with(a: Store, b: Store) -> Runs from { a, b } {
-    let (out, i): (Runs, u64) = (Runs {}, 0)
+    let (out, i): (Runs, u64) = (Runs { all: Vec.with_capacity(2 * b.len() + 1) }, 0)
     for j in 0..b.len() {
         let at = a.place(i, b.key(j))
         out.add(a, i, at)
@@ -147,7 +158,9 @@ fn Store.except(s: Store, other: Store, drop: (u64, u64) -> bool) -> Runs from {
 }
 /// The pairs but the one with this key.
 pub fn Store.but(s: Store, key: str) -> Runs from { s } {
-    let .Some(i) = s.find(key) else { return Runs { all: [Run { s, from: 0, to: s.len() }] } }
+    let .Some(i) = s.find(key) else { let all = Runs {}
+        all.add(s, 0, s.len())
+        return all }
     let out = Runs {}
     out.add(s, 0, i)
     out.add(s, i + 1, s.len())

@@ -65,7 +65,7 @@ pub fn slice_array(m: Store, keys: [Option<str>]) -> Vec<Option<str>> {
 
 /// The pairs of some keys.
 @pg.fn(name: "slice", immutable, parallel_safe)
-pub fn slice_of(m: Store, keys: [Option<str>]) -> NewStore { m.slice(key_set(keys).view()).store() }
+pub fn slice_of(cx: pgood.Context, m: Store, keys: [Option<str>]) -> pgood.Made<Store> from { cx } needs { pgood.Mem } fails { pgood.Error } { m.slice(key_set(keys).view()).store(cx)? }
 
 /// Whether it has one of the keys.
 @pg.fn(immutable, parallel_safe) @pg.operator(name: "?|", restrict: "contsel", join: "contjoinsel")
@@ -99,15 +99,15 @@ pub fn each(m: Store, row: (view str, Option<view str>) -> () fails E) fails { E
 
 /// The pairs of both. If both have a key, the right one has the value.
 @pg.fn(name: "hs_concat", immutable, parallel_safe) @pg.operator(name: "||")
-pub fn concat(a: Store, b: Store) -> NewStore { a.with(b).store() }
+pub fn concat(cx: pgood.Context, a: Store, b: Store) -> pgood.Made<Store> from { cx } needs { pgood.Mem } fails { pgood.Error } { a.with(b).store(cx)? }
 
 @pg.fn(name: "delete", immutable, parallel_safe) @pg.operator(name: "-")
-pub fn delete_key(m: Store, key: view str) -> NewStore { m.but(key).store() }
+pub fn delete_key(cx: pgood.Context, m: Store, key: view str) -> pgood.Made<Store> from { cx } needs { pgood.Mem } fails { pgood.Error } { m.but(key).store(cx)? }
 @pg.fn(name: "delete", immutable, parallel_safe) @pg.operator(name: "-")
-pub fn delete_keys(m: Store, keys: [Option<str>]) -> NewStore { m.without(key_set(keys).view()).store() }
+pub fn delete_keys(cx: pgood.Context, m: Store, keys: [Option<str>]) -> pgood.Made<Store> from { cx } needs { pgood.Mem } fails { pgood.Error } { m.without(key_set(keys).view()).store(cx)? }
 /// The pairs that the other does not have, or not with this value.
 @pg.fn(name: "delete", immutable, parallel_safe) @pg.operator(name: "-")
-pub fn delete_pairs(m: Store, pairs: Store) -> NewStore { m.minus(pairs).store() }
+pub fn delete_pairs(cx: pgood.Context, m: Store, pairs: Store) -> pgood.Made<Store> from { cx } needs { pgood.Mem } fails { pgood.Error } { m.minus(pairs).store(cx)? }
 
 // ---- compare it
 

@@ -61,6 +61,12 @@ pub service Mem {
     fn room(cx: Context, s: Shape, n: u64) -> Room from { cx } fails { Error };
     fn window(mut r: Room, move like: Window) -> Window from {};
     fn window_back(move w: Window);
+    fn making(cx: Context, fixed: u64, sizes: [u64], room: u64) -> Making from { cx } fails { Error };
+    fn making_part(mut m: Making, sizes: [u64], part: u64, b: [u8]) fails { Error };
+    fn making_room(mut m: Making, sizes: [u64], part: u64, n: u64) -> Room from { m } fails { Error };
+    fn making_numbers(mut m: Making, sizes: [u64], part: u64, n: Numbers) fails { Error };
+    fn making_number(m: Making, at: u64, n: Numbers);
+    fn made(move m: Making, sizes: [u64]) -> u64 fails { Error };
 }
 
 /// A child context, for as long as you want: `let scratch = cx.child()?`, then `defer scratch.delete()`.
@@ -282,6 +288,12 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
     fn room(cx: Context, s: Shape, n: u64) -> Room fails { Error } { new_room(cx, s, n)? }
     fn window(mut r: Room, move like: Window) -> Window { lent_to(r, like) }
     fn window_back(move w: Window) { returned_from(move w) }
+    fn making(cx: Context, fixed: u64, sizes: [u64], room: u64) -> Making fails { Error } { new_making(cx, fixed, sizes, room)? }
+    fn making_part(mut m: Making, sizes: [u64], part: u64, b: [u8]) fails { Error } { making_add(mut m, sizes, part, b)? }
+    fn making_room(mut m: Making, sizes: [u64], part: u64, n: u64) -> Room fails { Error } { new_elements(mut m, sizes, part, n)? }
+    fn making_numbers(mut m: Making, sizes: [u64], part: u64, n: Numbers) fails { Error } { making_add(mut m, sizes, part, number_bytes(n))? }
+    fn making_number(m: Making, at: u64, n: Numbers) { put_numbers(m, at, n) }
+    fn made(move m: Making, sizes: [u64]) -> u64 fails { Error } { making_done(mut m, sizes)? }
     fn piece(cx: Context, move r: Rest, from: u64, len: u64) -> [u8] fails { Error } {
         lend_slice<Context, u8>(cx, piece_at(cx, r, from, len)?, len)
     }

@@ -49,7 +49,7 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
         match i.role { .Init | .Addresses => {}, .Callback | .LogHook => g.add_callback(i), .Function | .Test => g.add(i)?, .Trigger | .EventTrigger => g.add_trigger(i)?, .Named => g.add_named(i, index)? }
     }
     g.blood.push(g.own.functions())
-    g.added = g.own.endings()
+    g.added = "${g.own.endings()}${g.own.builders()}"
     g.datums = "${g.own.from_datums()}${g.own.field_places(all)}"
     for i in all { if i.note("type").is_some() { g.add_type(i) }; if i.note("aggregate") is .Some(n) { g.add_aggregate(i, n)? }; if i.note("series").is_some() { g.add_series(i)? } }
     g.add_kinds()
@@ -126,17 +126,34 @@ priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
         then = "\tInitMaterializedSRF(fcinfo, ${if columns.len() == 1 && g.own.fields(columns).is_none() { "MAT_SRF_USE_EXPECTED_DESC" } else { "0" }});\n"
     } }
     let call = "${i.full_name()}(${std.text.join(args, ", ")})$rows${if i.fallible { "?" } else { "" }}"
-    let left = lent_text(result.text) && given.all({ p => p.mode != .Mut && g.own.outlasts(g.own.full(i.namespace_, p.ty.text)) })
-    if left { out.value = out.value.replace("pgood.text_out(", "pgood.text_left(") }
+    // What lies in an argument is still there when Blood has returned. All of an argument is that argument.
+    let made = unviewed(inside(result.text, "Option<", ">") ?? result.text)
+    let lent = made != "str" || result.viewed || result.text.contains("view str")
+    let left = lent && (made == "str" || made == "[u8]") && given.all({ p => p.mode != .Mut && g.own.outlasts(g.own.full(i.namespace_, p.ty.text)) })
+    if left { out.value = out.value.replace("pgood.text_out(", "pgood.text_left(").replace("pgood.bytes_out(", "pgood.bytes_left(") }
+    let form = g.own.form(g.own.full(i.namespace_, made))
+    let layout: Option<Layout> = match form { .Some(.Laid { layout }) => .Some(layout), _ => .None }
+    let next: u64 = 0
+    if left || layout.is_some() { for p in given {
+        let typ = g.own.full(i.namespace_, p.ty.text)
+        if (g.own.taken(typ, 0, strict) ?? Taken {}).sql is .None { continue }          // a Context has no number
+        let n = next
+        next += 1
+        if unviewed(inside(p.ty.text, "Option<", ">") ?? p.ty.text) != made { continue }
+        let whole = match layout { .Some(l) => laid_whole(l, "x", "a$n"), .None => "pgood.whole(x, a$n, a${n}_1)" }
+        let from = if layout.is_some() { "{ let d_ = pgood.laid_out(" } else if made == "str" { "pgood.text_left(" } else { "pgood.bytes_left(" }
+        let at = out.value.find(from) ?? 0
+        let old = if layout is .Some(l) { laid_out(l, "x") } else { "${from}x)?" }
+        out.value = "${out.value[0..at]}(if $whole { pgood.datum_around(a$n, a${n}_1) } else { $old })${out.value[at + old.len()..]}"
+    } }
     if out.value != "x" { call = "let x = $call; ${out.value}" }
     if out.typed { params.push("oid_: u32"); c_types.push("Oid"); c_args.push("get_func_rettype(fcinfo->flinfo->fn_oid)") }
     let anchors = if args.any({ a => a.contains("cx_") }) { "let h_ = pgood.here(); let cx_ = h_.cx(); " } else { "" }
     let body = "$anchors${if fallible { "try { $setup$call } catch { e => { pgood.hand_over(e); ${out.zero} } }" } else { call }}"
     g.blood.push("@export(\"$symbol\") pub fn $symbol(${std.text.join(params, ", ")})${if out.abi == "()" { "" } else { " -> ${out.abi}" }} ${g.provided(body)}\n")
-    g.entry_with(symbol, out.c, c_types, c_args, out.made, before, then, if out.nullable { "; fcinfo->isnull = c_.isnull" } else { "" }, if !left { "" } else if out.nullable { "\tif (!fcinfo->isnull)\n\t\tret = PointerGetDatum(PGOOD_TEXT());\n" } else { "\tret = PointerGetDatum(PGOOD_TEXT());\n" })
+    g.entry_with(symbol, out.c, c_types, c_args, out.made, before, then, if out.nullable { "; fcinfo->isnull = c_.isnull" } else { "" }, if left { "\tif (ret == 1)\n\t\tret = PointerGetDatum(PGOOD_TEXT());\n" } else { "" })
     if i.role == .Test { g.tests.push("create ${if i.expects.isolated { "procedure" } else { "function" }} pgood_tests.\"${i.name}\"()${if i.expects.isolated { "" } else { " returns void" }} language c as :library, 'entry_$symbol';\n") }
 }
-priv fn lent_text(t: str) -> bool { t.trim() == "view str" || (inside(t.trim(), "Option<", ">") ?? "") == "view str" }
 /// Whether what a parameter of this type lends is still there when Blood has returned: it lies in Postgres's memory.
 priv fn Owns.outlasts(o: Owns, typ: str) -> bool {
     let t = unviewed(inside(typ, "Option<", ">") ?? typ)

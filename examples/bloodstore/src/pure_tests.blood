@@ -77,7 +77,7 @@ test "maps do what the standard library's do" {
             if !(n.lookup(k) is .Some(w) && w == v) { minus.insert(k.clone(), v.clone()) }
         }
         for (k, v) in n.entries() { if !(m.lookup(k) is .Some(w) && w == v) { contains = false } }
-        same(a, m) && same(x.with(y).store(), joined) && same(x.without(y).store(), without) && same(x.minus(y).store(), minus) && same(x.slice(y).store(), slice)
+        same(a, m) && same(Store.of(x.with(y).pairs()), joined) && same(Store.of(x.without(y).pairs()), without) && same(Store.of(x.minus(y).pairs()), minus) && same(Store.of(x.slice(y).pairs()), slice)
             && x.contains(y) == contains && (a == b) == (m == n) && (a.cmp(b) is .Equal) == (m == n)
     }
 }

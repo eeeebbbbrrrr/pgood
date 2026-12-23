@@ -18,9 +18,9 @@ pub fn held_at<T: std.Storable>(p: u64) -> T needs { pgsys.Raw } fails { Error }
 pub fn hold<T: std.Storable>(p: u64, move x: T) needs { pgsys.Raw } { let h: Held<T> = Held.at(p)
     h.put(.Some(move x)) }
 /// Lends the block at `p` as a `T` that `body` can change.
-pub fn in_place<T: Copy, R>(p: u64, body: (mut T) -> R fails E) -> R needs { std.Unsafe, Core } fails { E } {
-    let w: Vec<Vec<T>> = [aimed_at(p, 1)]
-    defer let_go(w.pop() ?? [])
+pub fn in_place<T: Copy + std.Storable, R>(p: u64, body: (mut T) -> R fails E) -> R needs { std.Unsafe, Core } fails { E } {
+    let w: [Vec<T>; 1] = [aimed_at(p, 1)]
+    defer let_go(std.mem.take(mut w[0]))
     let one = w[0].view_of_mut()
     body(mut one[0])?
 }

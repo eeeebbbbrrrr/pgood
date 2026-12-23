@@ -78,14 +78,122 @@ const LAID: u8 = 2
     }
     d
 }
-@inline priv fn zero(p: u64, n: u64) needs { std.Unsafe } { let to = std.ffi.MutPtr.from_raw<u8>(p)
-    for i in 0..n { to.write_at(i, 0) } }
+@inline priv fn zero(p: u64, n: u64) needs { std.Unsafe } {
+    let words = std.ffi.MutPtr.from_raw<[u8; 8]>(p)
+    for i in 0..n / 8 { words.write_at(i, [0u8; 8]) }
+    let to = std.ffi.MutPtr.from_raw<u8>(p)
+    for i in n / 8 * 8..n { to.write_at(i, 0) }
+}
 @inline pub fn laid_put<T: Copy>(d: u64, at: u64, move x: T) needs { std.Unsafe, Core } { put_number<T>(d + HEADER + 1 + at, x) }
 @inline(always) priv fn put_number<T: Copy>(p: u64, move x: T) needs { std.Unsafe, Core } {
     let s = Core.slot().raw()
     std.ffi.MutPtr.from_raw<T>(s).write(x)
     copy_words(p, s, std.mem.size_of<T>())
 }
+/// Whether the texts and lists `parts` are those of the value of `n` bytes at `p`, and lie in it.
+pub fn laid_is(p: u64, n: u64, fixed: u64, parts: [Part]) -> bool needs { std.Unsafe, Core } {
+    if p == 0 { return false }
+    let at = 1 + fixed + (if parts.len() > 1 { (parts.len() - 1) * 4 } else { 0 })
+    for x in parts { let from = aligned_at(at, x.size)
+        if x.b.len() > 0 && address_of<u8>(x.b) != p + from { return false }
+        at = from + x.b.len() }
+    at == n
+}
+/// Whether the number at byte `at` has these bytes.
+pub fn laid_has(p: u64, at: u64, b: [u8]) -> bool needs { std.Unsafe, Core } { std.bytes.cmp(lend_slice<[u8], u8>(b, p + 1 + at, b.len()), b) is .Equal }
+
+// ---- a value that is written where Postgres will read it
+
+/// A stored value of the type `T` that `T.builder(cx, room)?` made.
+@derive(Copy) pub struct Made<T> { priv d: u64, priv at: view Context }
+pub fn Made.datum<T>(move m: Made<T>) -> pgsys.Datum { pgsys.Datum { v: m.d } }
+/// What the generated builders have inside. Texts and lists are written in the order of the fields. `len` bytes are there after
+/// the header, and there is place for `room`. The text or list numbered `part` is being written, and began at `from`.
+pub struct Making { priv p: u64, priv len: u64, priv room: u64, priv part: u64, priv from: u64, priv lens: u64, priv at: view Context }
+/// Numbers and lengths are 0 at first. `sizes`: of the elements of each text or list.
+priv fn new_making(cx: Context, fixed: u64, sizes: [u64], room: u64) -> Making from { cx } needs { pgsys.Raw } fails { Error } {
+    let first = 1 + fixed + (if sizes.len() > 1 { (sizes.len() - 1) * 4 } else { 0 })
+    let all = first + std.num.min(room, pgsys.MaxAllocSize) + 8 * sizes.len()
+    if all > pgsys.MaxAllocSize - HEADER { too_long(all)? }
+    let p = pgsys.MemoryContextAlloc(cx.raw(), HEADER + all)?.raw()
+    std.ffi.MutPtr.from_raw<u8>(p + HEADER).write(LAID)
+    zero(p + HEADER + 1, first - 1)
+    let m = Making { p, len: first, room: all, part: 0, from: first, lens: 1 + fixed, at: cx }
+    if sizes.len() > 0 { begin(mut m, sizes[0])? }
+    m
+}
+priv fn begin(mut m: Making, size: u64) needs { pgsys.Raw } fails { Error } {
+    let from = aligned_at(m.len, size)
+    if from > m.room { widen(mut m, from)? }
+    zero(m.p + HEADER + m.len, from - m.len)
+    m.len = from
+    m.from = from
+}
+/// Ends the texts and lists before the one numbered `part`.
+priv fn making_reach(mut m: Making, sizes: [u64], part: u64) needs { pgsys.Raw } fails { Error } {
+    assert part >= m.part
+    while m.part < part {
+        put_number<u32>(m.p + HEADER + m.lens + 4 * m.part, (m.len - m.from).to_u32())
+        m.part += 1
+        begin(mut m, sizes[m.part])?
+    }
+}
+@inline priv fn making_add(mut m: Making, sizes: [u64], part: u64, b: [u8]) needs { pgsys.Raw } fails { Error } {
+    if part != m.part { making_reach(mut m, sizes, part)? }
+    if b.len() > m.room - m.len { widen(mut m, m.len + b.len())? }
+    copy_words(m.p + HEADER + m.len, address_of<u8>(b), b.len())
+    m.len += b.len()
+}
+@cold priv fn widen(mut m: Making, need: u64) needs { pgsys.Raw } fails { Error } {
+    let most = pgsys.MaxAllocSize - HEADER
+    if need > most { too_long(need)? }
+    m.room = std.num.min(std.num.max(need, 2 * m.room), most)
+    m.p = pgsys.repalloc(std.ffi.MutPtr.from_raw(m.p), HEADER + m.room)?.raw()
+}
+priv fn making_done(mut m: Making, sizes: [u64]) -> u64 needs { pgsys.Raw } fails { Error } {
+    if sizes.len() > 1 { making_reach(mut m, sizes, sizes.len() - 1)? }
+    std.ffi.MutPtr.from_raw<u32>(m.p).write(((m.len + HEADER) << 2).to_u32())
+    m.p
+}
+/// `n` more elements, of 0. They are lent as a `mut [T]`, and written where they are.
+pub fn fill_part<T: Flat + Copy + std.Storable>(mut m: Making, sizes: [u64], part: u64, n: u64, body: (mut [T]) -> () fails E) needs { Mem } fails { Error, E } {
+    let r = Mem.making_room(mut m, sizes, part, n)?
+    fill_room<T>(mut r) { x => body(mut x)? }?
+}
+priv fn new_elements(mut m: Making, sizes: [u64], part: u64, n: u64) -> Room from { m } needs { pgsys.Raw } fails { Error } {
+    if part != m.part { making_reach(mut m, sizes, part)? }
+    if n > (m.room - m.len) / sizes[part] { if n > pgsys.MaxAllocSize / sizes[part] { too_long(n)? }
+        widen(mut m, m.len + n * sizes[part])? }
+    let data = m.p + HEADER + m.len
+    zero(data, n * sizes[part])
+    m.len += n * sizes[part]
+    Room { d: m.p, data, n, at: m.at }
+}
+/// Numbers of any type that a stored value can have, because a service has no generic operations.
+@derive(Copy) pub enum Numbers { Bytes { v: [u8] }, Chars { v: [i8] }, Bools { v: [bool] }, I16s { v: [i16] }, I32s { v: [i32] }, I64s { v: [i64] }, F32s { v: [f32] }, F64s { v: [f64] }, Oids { v: [pgsys.Oid] }, Dates { v: [Date] }, Times { v: [Time] }, Timestamps { v: [Timestamp] }, Timestamptzs { v: [TimestampTz] }, Intervals { v: [Interval] }, Uuids { v: [std.Uuid] } }
+pub trait Plain { fn numbers(v: [Self]) -> Numbers from { v }; }
+impl Plain for u8 { fn numbers(v: [u8]) -> Numbers { .Bytes { v } } }
+impl Plain for i8 { fn numbers(v: [i8]) -> Numbers { .Chars { v } } }
+impl Plain for bool { fn numbers(v: [bool]) -> Numbers { .Bools { v } } }
+impl Plain for i16 { fn numbers(v: [i16]) -> Numbers { .I16s { v } } }
+impl Plain for i32 { fn numbers(v: [i32]) -> Numbers { .I32s { v } } }
+impl Plain for i64 { fn numbers(v: [i64]) -> Numbers { .I64s { v } } }
+impl Plain for f32 { fn numbers(v: [f32]) -> Numbers { .F32s { v } } }
+impl Plain for f64 { fn numbers(v: [f64]) -> Numbers { .F64s { v } } }
+impl Plain for pgsys.Oid { fn numbers(v: [pgsys.Oid]) -> Numbers { .Oids { v } } }
+impl Plain for Date { fn numbers(v: [Date]) -> Numbers { .Dates { v } } }
+impl Plain for Time { fn numbers(v: [Time]) -> Numbers { .Times { v } } }
+impl Plain for Timestamp { fn numbers(v: [Timestamp]) -> Numbers { .Timestamps { v } } }
+impl Plain for TimestampTz { fn numbers(v: [TimestampTz]) -> Numbers { .Timestamptzs { v } } }
+impl Plain for Interval { fn numbers(v: [Interval]) -> Numbers { .Intervals { v } } }
+impl Plain for std.Uuid { fn numbers(v: [std.Uuid]) -> Numbers { .Uuids { v } } }
+priv fn number_bytes(n: Numbers) -> [u8] from { n } needs { std.Unsafe, Core } { match n { .Bytes { v } => part<u8>(v).b, .Chars { v } => part<i8>(v).b, .Bools { v } => part<bool>(v).b, .I16s { v } => part<i16>(v).b, .I32s { v } => part<i32>(v).b, .I64s { v } => part<i64>(v).b, .F32s { v } => part<f32>(v).b, .F64s { v } => part<f64>(v).b, .Oids { v } => part<pgsys.Oid>(v).b, .Dates { v } => part<Date>(v).b, .Times { v } => part<Time>(v).b, .Timestamps { v } => part<Timestamp>(v).b, .Timestamptzs { v } => part<TimestampTz>(v).b, .Intervals { v } => part<Interval>(v).b, .Uuids { v } => part<std.Uuid>(v).b } }
+/// A number of those that come before all texts and lists.
+priv fn put_numbers(m: Making, at: u64, n: Numbers) needs { std.Unsafe, Core } { let b = number_bytes(n)
+    copy_words(m.p + HEADER + 1 + at, address_of<u8>(b), b.len()) }
+pub fn making_of<T>(move m: Making, sizes: [u64]) -> Made<T> from { m } needs { Mem } fails { Error } { let at = m.at
+    Made { d: Mem.made(move m, sizes)?, at } }
+
 /// Whether two values have the same bytes.
 pub fn laid_same(cx: Context, a: u64, b: u64) -> bool needs { pgsys.Raw } fails { Error } {
     let ((p, n), (q, m)) = (opened(a)?, opened(b)?)

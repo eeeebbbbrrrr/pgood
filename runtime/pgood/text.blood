@@ -135,6 +135,16 @@ priv fn converted_at(p: u64, n: u64) -> (u64, u64) needs { pgsys.Raw } fails { E
     let _ = aim(p, n)
     1
 }
+@inline pub fn bytes_left(b: [u8]) -> u64 needs { pgsys.Raw } fails { Error } {
+    if b.len() > pgsys.MaxAllocSize - 4 { too_long(b.len())? }
+    let _ = aim(address_of<u8>(b), b.len())
+    1
+}
+/// Whether `b` is all of an argument, whose `n` bytes are at `p`. The result is then that argument.
+@inline pub fn whole(b: [u8], p: u64, n: u64) -> bool needs { std.Unsafe, Core } { p != 0 && b.len() == n && address_of<u8>(b) == p }
+/// The datum whose contents are the `n` bytes at `p`. A header of one byte is odd, and says how long the value is. The byte
+/// before the contents of a short value with a header of four is 0.
+@inline pub fn datum_around(p: u64, n: u64) -> u64 needs { std.Unsafe } { if n < 127 && low_byte(p - 1).to_u64() == 2 * (n + 1) + 1 { p - 1 } else { p - HEADER } }
 /// A `bytea` has the form of a `text`.
 @inline pub fn bytes_out(b: [u8]) -> u64 needs { pgsys.Raw } fails { Error } { varlena_of(address_of<u8>(b), b.len())? }
 @inline priv fn varlena_of(p: u64, n: u64) -> u64 needs { pgsys.Raw } fails { Error } {
@@ -152,5 +162,9 @@ pub fn name_out(s: str) -> u64 needs { pgsys.Raw } fails { Error } {
 /// A C string, as the output function of a type gives.
 pub fn cstring_out(s: str) -> u64 needs { pgsys.Raw } fails { Error } {
     let (p, n) = to_server(s)?
-    pgsys.pnstrdup(std.ffi.MutPtr.from_raw(p), n)?.raw()
+    if n >= pgsys.MaxAllocSize { too_long(n)? }
+    let to = pgsys.palloc(n + 1)?.raw()
+    copy_words(to, p, n)
+    std.ffi.MutPtr.from_raw<u8>(to + n).write(0)
+    to
 }

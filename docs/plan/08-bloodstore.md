@@ -60,7 +60,7 @@ pub fn contains(a: Store, b: Store) -> bool { a.contains(b) }
 pub fn value_of(cx: pgood.Context, m: pgood.Stored<Store>, key: view str) -> Option<view str> from { cx, m } needs { pgood.Mem } fails { pgood.Error } { .. }
 ```
 
-The parsing, search, merge and comparison code works on byte slices and needs no services. Its tests are ordinary ones and need no server.
+The parsing, search, merge and comparison code works on byte slices and needs no services. Its tests are ordinary ones and need no server. A merge gives the runs of pairs that stay (`Runs`); only writing them is done in a server, straight into the result.
 
 ## 4. SQL surface
 

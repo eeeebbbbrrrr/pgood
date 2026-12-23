@@ -82,11 +82,23 @@ pub fn laid_out(l: Layout, x: str) -> str {
     for s in l.slots {
         let t = if s.typ == "view str" { "u8" } else { s.typ.clone() }
         let put = if s.list { "" } else if t == "bool" { "pgood.laid_put<u8>(d_, ${s.at}, if v_ { 1u8 } else { 0u8 }); " } else { "pgood.laid_put<$t>(d_, ${s.at}, v_); " }
-        if s.list { parts.push(if s.flag.is_some() { "match $x${s.path} { .Some(v_) => pgood.part<$t>(v_), .None => pgood.no_part<$t>() }" } else { "pgood.part<$t>($x${s.path})" }) }
+        if s.list { parts.push(part_of(s, t, x)) }
         if s.flag is .Some(n) { puts.push("if $x${s.path} is .Some(v_) { pgood.laid_put<u8>(d_, $n, 1u8); $put}; ") } else if !s.list { puts.push("{ let v_ = $x${s.path}; $put}; ") }
     }
     "{ let d_ = pgood.laid_out(${l.fixed}, [${std.text.join(parts, ", ")}])?; ${puts}d_ }"
 }
+/// Blood for whether `x` has the fields of the argument `a`, where they are there.
+pub fn laid_whole(l: Layout, x: str, a: str) -> str {
+    let (parts, same): (Vec<str>, str) = ([], "")
+    for s in l.slots {
+        let t = if s.typ == "view str" { "u8" } else { s.typ.clone() }
+        let has = if s.list { "true" } else if t == "bool" { "pgood.laid_has($a, ${s.at}, [if v_ { 1u8 } else { 0u8 }])" } else { "pgood.laid_has($a, ${s.at}, pgood.bytes_of<$t>(v_))" }
+        if s.list { parts.push(part_of(s, t, x)) }
+        if s.flag is .Some(n) { same.push(" && (match $x${s.path} { .Some(v_) => pgood.laid_has($a, $n, [1u8]) && $has, .None => pgood.laid_has($a, $n, [0u8]) })") } else if !s.list { same.push(" && { let v_ = $x${s.path}; $has }") }
+    }
+    "pgood.laid_is($a, ${a}_1, ${l.fixed}, [${std.text.join(parts, ", ")}])$same"
+}
+priv fn part_of(s: Slot, t: str, x: str) -> str { if s.flag.is_some() { "match $x${s.path} { .Some(v_) => pgood.part<$t>(v_), .None => pgood.no_part<$t>() }" } else { "pgood.part<$t>($x${s.path})" } }
 /// Blood that compares `x_` and `y_` field by field, in the order in which they are written.
 pub fn laid_order(l: Layout) -> str {
     let out = ""
@@ -124,6 +136,34 @@ pub fn Owns.from_datums(o: Owns) -> str {
     for (p, layout) in o.all_laid() { out.push("/// `d` must be a `$p`, and last as long as `cx`.\npub fn ${p[(p.rfind(".") ?? 0) + 1..]}.from_datum(cx_: pgood.Context, d: pgsys.Datum) -> $p from { cx_ } needs { pgsys.Raw } fails { pgood.Error } { ${o.laid_word(p, layout, "d.v")} }\n") }
     out
 }
+/// And `Store.builder(cx, room)`, which writes a value where Postgres will read it. It has a method for each field. Those for texts
+/// and lists add to the field, so they are called in the order of the fields.
+pub fn Owns.builders(o: Owns) -> str {
+    let out = ""
+    for (p, l) in o.all_laid() {
+        let name = "${p[(p.rfind(".") ?? 0) + 1..]}Builder"
+        let sizes = "[${std.text.join(["${s.size}u64" for s in l.slots if s.list], ", ")}]"
+        let does = "needs { pgood.Mem } fails { pgood.Error }"
+        out.push("/// A `$p` still being written. The fields that are not written are 0, empty, or `.None`.\npub struct $name { priv m: pgood.Making }\n/// `room`: a guess at the bytes of all texts and lists. One that is too low costs a move.\npub fn ${p[(p.rfind(".") ?? 0) + 1..]}.builder(cx_: pgood.Context, room: u64) -> $name from { cx_ } $does { $name { m: pgood.Mem.making(cx_, ${l.fixed}, $sizes, room)? } }\n")
+        let part: u64 = 0
+        for i in 0..l.slots.len() {
+            let s = l.slots[i].clone()
+            let method = s.path.clone().replace(".", "_")
+            let there = match s.flag { .Some(n) => "pgood.Mem.making_number(b.m, $n, pgood.Plain.numbers([1u8])); ", .None => "" }
+            let (x, add) = if !s.list { (s.typ.clone(), "pgood.Mem.making_number(b.m, ${s.at}, pgood.Plain.numbers([x]))") } else if s.size == 1 && (s.typ == "view str" || s.typ == "u8") { (if s.typ == "u8" { "[u8]" } else { "str" }, "pgood.Mem.making_part(mut b.m, $sizes, $part, x)?") } else { ("[${s.typ}]", "pgood.Mem.making_numbers(mut b.m, $sizes, $part, pgood.Plain.numbers(x))?") }
+            if s.list && (["u8", "bool", "i16", "i32", "i64", "f32", "f64", "pgsys.Oid", "pgood.Date", "pgood.Timestamp", "pgood.TimestampTz"].any { t => t == s.typ }) {
+                out.push("/// `n` more elements, which are 0 until `body` writes them.\npub fn $name.${method[1..]}_in_place(mut b: $name, n: u64, body: (mut [${s.typ}]) -> () fails E) needs { pgood.Mem } fails { pgood.Error, E } { ${there}pgood.fill_part<${s.typ}>(mut b.m, $sizes, $part, n) { x => body(mut x)? }? }\n")
+            }
+            if s.list { part += 1 }
+            out.push("@inline pub fn $name.${method[1..]}(mut b: $name, x: $x) $does { $there$add }\n")
+        }
+        out.push("pub fn $name.finish(move b: $name) -> pgood.Made<$p> from { b } $does { let $name { m } = move b\n    pgood.making_of<$p>(move m, $sizes)? }\n")
+    }
+    out
+}
+/// The type in `pgood.Made<geo.Path>`.
+pub fn Owns.made_of(o: Owns, t: str) -> Option<str> { let of = inside(t, "pgood.Made<", ">")?
+    if o.form(of) is .Some(.Laid { .. }) { .Some(of) } else { .None } }
 priv fn Owns.all_laid(o: Owns) -> Vec<(str, Layout)> {
     let paths: Vec<str> = [k.clone() for k in o.all.keys()]
     paths.sort()

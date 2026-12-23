@@ -685,7 +685,7 @@ Per call, PGOOD costs less than pgrx in every row but one. Per row, returning a 
 
 **What profiling removed.** Blood returns a view through memory as two halves, and the caller reads it as one 16-byte value. The processor cannot forward that and waits: 17 percent of returning a text. So the short path of `text_in` and `text_out` is inline. In a `SQL_ASCII` database each text is scanned as well, because its bytes may be anything: returning one then costs 62 ns, and pgrx 38.
 
-**A text that Blood only lends** (`-> view str`, `-> Option<view str>`) is not copied by Blood. It lies in an argument or a memory context, so it is still there when Blood has returned: Blood leaves its address and length in `pgood_slot`, and the C entry makes the `text` of them (`PGOOD_TEXT`). No frame of Blood is left then, so an error of `palloc` can go its way without a guard. That saves 9 ns. If a parameter's value may lie in Blood's memory (a `mut` one, or a list of texts), Blood makes the copy as before.
+**A text that Blood only lends** (`-> view str`, `-> Option<view str>`) is not copied by Blood. It lies in an argument or a memory context, so it is still there when Blood has returned: Blood leaves its address and length in `pgood_slot`, returns 1, and the C entry makes the `text` of them (`PGOOD_TEXT`). A `[u8]` goes the same way. No frame of Blood is left then, so an error of `palloc` can go its way without a guard. That saves 9 ns. If a parameter's value may lie in Blood's memory (a `mut` one, or a list of texts), Blood makes the copy as before.
 
 Generating the bindings costs a build about 6 s for this umbrella of 22 headers: generator 2, bindgen 1, compiling the wrappers 2 to 3. For all headers, compiling takes 4 to 6 s. The result can be cached per server.
 

@@ -2,7 +2,7 @@
 namespace source
 
 /// A type as written, without the word that says how it is passed.
-@derive(Eq, Show) pub struct TypeText { pub text: str, pub span: Span }
+@derive(Eq, Show) pub struct TypeText { pub text: str, pub span: Span, pub viewed: bool = false }
 @derive(Copy, Eq, Show) pub enum Mode { View, Mut, Move }
 /// `viewed`: its type begins with `view`, which `ty` leaves out.
 @derive(Eq, Show) pub struct Param { pub name: str, pub ty: TypeText, pub mode: Mode, pub notes: Vec<Note>, pub span: Span, pub viewed: bool = false }
@@ -224,6 +224,7 @@ priv fn Reading.signature(mut r: Reading, open: u64, generic: bool) -> Signature
     let end = r.l.tokens.len() - 1
     if r.l.is(at, "->") {
         let (ty, next) = r.type_text(if r.l.is(at + 1, "view") { at + 2 } else { at + 1 }, end)
+        ty.viewed = r.l.is(at + 1, "view")
         s.result = .Some(ty)
         at = next
     }

@@ -39,7 +39,7 @@ extern void pgood_raise(void) __attribute__((noreturn));
 	if (unlikely(c_.error)) { FAILED(); } \
 	pgood_call = c_.outer
 
-/* After PGOOD_ENTER, for a text that Blood only has a view of. No frame of Blood is left, so no guard is needed. */
+/* After PGOOD_ENTER, for a text that Blood only has a view of, which it says with 1. No frame of Blood is left, so no guard is needed. */
 #define PGOOD_TEXT() cstring_to_text_with_len((const char *) pgood_slot[0], (int) pgood_slot[1])
 
 /* For an input function: where its caller wants an error to be noted and not raised, or 0. */

@@ -301,10 +301,11 @@ A broken C extension can store invalid UTF-8 in a `text` column of a UTF-8 datab
 
 | Author returns | Copies after the author's own work |
 |---|---|
-| the argument handle | 0 |
+| the argument handle, or all of an argument as a view or a struct of views | 0 |
 | a handle to something in `cx` | 0 |
 | a finished builder | 0 |
-| `str`, `Vec<u8>`, `Vec<T>` | 1: one `memcpy` into palloc memory |
+| `str`, `Vec<u8>`, `Vec<T>`, a struct that owns its fields | 1: one `memcpy` into palloc memory |
+| a part of an argument, as `view str`, `[u8]` or a struct of views | 1, the same. Blood makes nothing of its own |
 | a by-value type | 0 |
 | a `Pod` struct | 1, of its size |
 
@@ -342,7 +343,7 @@ The memory is one palloc chunk with a 4-byte header, grown with `repalloc`, so g
 | `cx.text_builder(room)?` | `text`; `.varchar()` of the result for the others | `push(str)?`, `push_int(i64)?`, `len()`, `finish()?` |
 | `cx.bytea_builder(room)?` | `bytea` | `push([u8])?`, `set_at(from, bytes)` for a length that is known later, `len()`, `finish()` |
 | `cx.new_array<T>(n)?` | an array of `T`, all zero at first, no NULLs | `fill() { out => .. }?`, `finish()` |
-| `FlatBuilder<H, T>` | flat custom types, section 9.2; not built | `head(h)`, `push(t)` |
+| `Path.builder(cx, room)?` | a type of the author's that is a struct of views | a method for each field, `finish()?` (9.2) |
 | `TupleBuilder` | composites; not built | section 7.6 |
 
 `T` is `bool`, `i16`, `i32`, `i64`, `f32`, `f64`, `Oid`, `Date`, `Timestamp` or `TimestampTz`. Other arrays, and arrays with NULLs, are written as `Vec<Option<T>>`: elements such as `Text` are handles in it, so their bytes are copied once.
@@ -632,6 +633,25 @@ pub fn doubled(p: Path) -> NewPath { NewPath { xs: [x * 2.0 for x in p.xs], name
 So every field is found without reading another. Numbers are read from any address. Lists are lent as they lie, so they must be aligned. The type has the alignment `int4`, or `double` if a list has numbers of 8 bytes.
 
 **A short header** (one byte) puts a value at an odd address. A type without lists of larger numbers does not care, and is read where it lies. For one with such lists, the glue uses `PG_GETARG_VARLENA_P`, which copies a value with a short header to an aligned place: at most 126 bytes, and what most functions in C do with every argument. An author who wants to avoid it stores small numbers in a `[u8]`, as `bloodstore` does with its lengths.
+
+**Making a value in place.** A function that returns a `NewPath` makes each text and list in Blood's heap, and the glue copies them into one palloc'd value. To save that, pgood makes a `PathBuilder`:
+
+```blood
+let b = Path.builder(cx, room)?
+b.xs_in_place(n) { xs => for i in 0..n { xs[i] = .. } }?
+b.name(first)?
+b.name(second)?
+b.closed(true)?
+b.finish()?                      // a pgood.Made<Path>, which is a `path` in SQL
+```
+
+- **One palloc, no heap.** `room` is a guess at the bytes of all texts and lists; one that is too low costs a `repalloc`.
+- **A method for each field**, so a text stays a text and a number has its type. Those for texts and lists add to the field. They lie behind each other, so they are written in the order of the fields: one that comes too late is an assertion, `XX000`. The numbers have a fixed place and can be set at any time. A field that is not written is 0, empty or `.None`.
+- **`xs_in_place(n)`** lends `n` new elements as a `mut [f64]` (6.3). It is for lists with small elements: a call for each number costs more than the copy that it saves.
+- **What it gains** depends on the size. With maps of five pairs `||` takes as long as with a copy (323 and 325 ms for a million). With 60 pairs of 35 bytes it takes 119 ms instead of 131 for 100,000, and hstore 118. RAN: Debian x86-64, Postgres 18.
+- **Values of a megabyte** cost page faults, which has nothing to do with Blood: glibc gives a freed block of that size back to the kernel, and gets it anew for the next row. In 200 `||` of 1 MB that is 91,200 faults and 50 of 85 ms, the same number as with hstore.
+
+**An argument that comes back unchanged** is returned as it is. The glue compares addresses and numbers, not contents: the texts and lists of the result must be those of the argument, at their places. That holds for `view str` and `[u8]` too.
 
 **Damaged values.** The form, and the place and length of every text and list, are compared with the size of the value when it is opened: two comparisons for each field, whatever its size. What does not fit is `XX001`. RAN: a value with single bytes changed, and one cut short at every length. They cost about 8 ns for a `bloodstore`, which has two such fields: a million `->` took 178 ms with them and 170 without, on Debian x86-64 with Postgres 18. What an author stores inside a list, such as offsets into a text, is the author's to check; a bad one traps in a slice, which is an ERROR.
 
@@ -982,7 +1002,7 @@ Open:
 | TYPES-W10 | `Json`, `Jsonb` reader and writer | TYPES-W4 | the reader **done**, in place (7.5): equal to what Postgres prints for documents of 1 to 400 keys. Writing goes through text |
 | TYPES-W11 | Ranges, multiranges, network, geometric, bit types | TYPES-W3, TYPES-W4 | the six built-in ranges **done** (7.7): taken apart and made again, they are the same. The others are a `pgsys.Datum` |
 | TYPES-W12 | Enums, domains, `Any` | TYPES-W3 | enums and domains **done** (7.8). `anyelement` is a `pgsys.Datum` or a `pgood.Any` (7.9) |
-| TYPES-W13 | Custom types: fixed, laid out, packed, I/O, hashing | TYPES-W5, CODEGEN-W5 | fixed, packed and read in place, text and binary I/O, `HashKey`, subscripts and statistics **done** (9). modifiers **done** (9.3). Results are still copied once |
+| TYPES-W13 | Custom types: fixed, laid out, packed, I/O, hashing | TYPES-W5, CODEGEN-W5 | fixed, packed and read in place, text and binary I/O, `HashKey`, subscripts, statistics, results made in place (9) and modifiers (9.3) **done** |
 | TYPES-W14 | Rows, `@pg.series` | TYPES-W4, RUNTIME-W7, CODEGEN-W5 | **done** (10.3, 10.4) |
 | TYPES-W15 | Aggregates: flat and held state, combine, moving, ordered-set | TYPES-W3, RUNTIME-W7, RUNTIME-W9, CODEGEN-W5 | **done** (11.3): parallel and moving results equal those of a plain query |
 | TYPES-W16 | `site.function` | TYPES-W3 | NULL and strictness match the executor |
