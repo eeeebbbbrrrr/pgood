@@ -1,5 +1,5 @@
 /// Every state that a program can bring about, for up to three nested calls.
-namespace model
+namespace crossing
 
 @derive(Copy) struct Crossing { depth: u64, broken: Broken = Broken.Nothing }
 impl verify.Model<State, Act> for Crossing {

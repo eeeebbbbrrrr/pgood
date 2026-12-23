@@ -74,6 +74,7 @@ pub fn trapped(code: i32, msg: [u8]) needs { pgsys.Raw } {
 pub fn report() needs { pgsys.Raw } {
     let e = waiting()
     set_waiting(std.ffi.MutPtr.null())
+    if fault(.Warning) { let _ = [ERROR][e.raw()] }
     pgsys.ErrorData.elevel(e).write(WARNING)
     try { pgsys.ThrowErrorData(e)? } catch { _ => {} }
     pgsys.ErrorData.elevel(e).write(ERROR)      // for the errors that are static in C

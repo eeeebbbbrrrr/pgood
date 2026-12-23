@@ -1,8 +1,8 @@
 /// The test build's version of runtime/pgood/fault.blood: a test switches a fault on, in its own backend.
 namespace pgood
 
-@derive(Copy, Eq) pub enum Fault { None, Saving, Reporting }
-priv fn Fault.number(f: Fault) -> u32 { match f { .None => 0, .Saving => 1, .Reporting => 2 } }
+@derive(Copy, Eq) pub enum Fault { None, Saving, Reporting, Warning }
+priv fn Fault.number(f: Fault) -> u32 { match f { .None => 0, .Saving => 1, .Reporting => 2, .Warning => 3 } }
 
 pub fn fault(which: Fault) -> bool needs { std.Unsafe, Core } { Core.injected().read() == which.number() }
 /// Makes `which` happen from now on. `.None` switches it off. The next test starts without it.

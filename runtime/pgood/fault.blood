@@ -2,5 +2,5 @@
 /// runtime/testing/fault.blood in place of this file.
 namespace pgood
 
-pub enum Fault { None, Saving, Reporting }
+pub enum Fault { None, Saving, Reporting, Warning }
 pub fn fault(_which: Fault) -> bool needs { std.Unsafe, Core } { false }

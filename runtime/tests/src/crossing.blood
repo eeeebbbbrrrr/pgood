@@ -1,11 +1,13 @@
 /// Errors that cross between Postgres and Blood (02, sections 2 and 3), as a state machine.
 ///
+/// crossing_tests.blood proves what holds in every state, and replay.blood has the real code take every step.
+///
 /// A frame is one call from Postgres into Blood. The program in it may do anything, in any order: call a function that
 /// fails, call one that calls Blood again, make an error of its own, recover, forget to, return, trap, and trap again
 /// while the trap is reported. A trap does not return: Blood calls `blood_host_trap` in pgood.c, which has it reported
 /// and leaves the frame. Two other kinds of frame must not raise: a callback, whose error becomes a warning, and the log
 /// hook, which may only trap or return, and leaves Postgres's error stack alone.
-namespace model
+namespace crossing
 
 @derive(Eq, Hash, Show, Copy) pub enum Kind { None, Postgres, Cancel, Own, Trap, Twice }
 /// The error value that the program holds. `raised`: Postgres has raised it, so it was caught.
@@ -34,7 +36,7 @@ namespace model
 }
 @derive(Eq, Hash, Show, Copy) pub enum Act { Fail, Cancel, Make, Recover, Discard, Call, CallBack, CallLog, Return, Raise, Trap, TrapTwice }
 pub const ACTS: [Act; 12] = [Act.Fail, Act.Cancel, Act.Make, Act.Recover, Act.Discard, Act.Call, Act.CallBack, Act.CallLog, Act.Return, Act.Raise, Act.Trap, Act.TrapTwice]
-/// Rules that a variant of the code breaks. The first three can be broken in the real code as well.
+/// Rules that a variant of the code breaks.
 @derive(Eq, Copy) pub enum Broken { Nothing, CancelStays, CancelReplaces, CancelWins, TwiceUnnoticed, TrapRaises, LogReports }
 
 /// A wrapper returned an error: the first one waits, a cancel replaces it.
@@ -106,3 +108,40 @@ pub fn act_char(a: Act) -> str { match a { .Fail => "f", .Cancel => "c", .Make =
 pub fn kind_char(k: Kind) -> str { match k { .None => "-", .Postgres => "P", .Cancel => "C", .Own => "O", .Trap => "T", .Twice => "W" } }
 /// What the frame that runs after a step says: the error that waits, the one it holds, and after a callback its warning.
 pub fn seen(s: State) -> str { match s.ended { .Some(k) => " ${kind_char(k)}", .None => "${kind_char(s.top.waiting)}${kind_char(s.top.held.kind)}${if s.warned == Kind.None { "" } else { "~${kind_char(s.warned)}" }}" } }
+
+/// One line for each step that a program can take in up to `depth` calls: what the program does, from the start until
+/// all calls have returned, a space, and what the real code must say after each action.
+pub fn scripts(depth: u64) -> (Vec<str>, u64) {
+    let known: Map<State, u64> = Map.new()
+    let states: Vec<State> = [State {}]
+    let paths: Vec<Vec<Act>> = [[]]
+    let lines: Vec<str> = []
+    known.insert(State {}, 0)
+    let i: u64 = 0
+    while i < states.len() {
+        for a in ACTS { if step(states[i], a, depth, Broken.Nothing) is .Some(n) {
+            let path = paths[i].clone()
+            path.push(a)
+            lines.push(line(path, depth))
+            if !known.contains(n) { known.insert(n.clone(), states.len())
+                states.push(n)
+                paths.push(path) }
+        } }
+        i = i + 1
+    }
+    (lines, states.len())
+}
+priv fn line(path: Vec<Act>, depth: u64) -> str {
+    let script: str = ""
+    let want: str = ""
+    let s = State {}
+    let i: u64 = 0
+    while s.ended is .None {
+        let a = if i < path.len() { path[i] } else { Act.Return }
+        s = step(s, a, depth, Broken.Nothing) ?? State { ended: .Some(Kind.None) }
+        script.push(act_char(a))
+        want.push(seen(s))
+        i = i + 1
+    }
+    "$script $want"
+}

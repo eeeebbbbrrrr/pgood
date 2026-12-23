@@ -1,0 +1,126 @@
+/// The entry points for what Postgres calls by itself: `_PG_init`, a callback that must not raise, and the log hook (02,
+/// section 8).
+namespace runtime_tests
+
+priv const WARNING: i32 = 19
+@pg.callback(type: "MemoryContextCallbackFunction")
+pub fn traps(at: u64) { let _ = [1i32][at] }
+@pg.callback(type: "MemoryContextCallbackFunction")
+pub fn fails_late(_at: u64) needs { pgsys.Raw } fails { pgood.Error } { let _ = pgsys.MemoryContextAlloc(pgsys.Globals.CurrentMemoryContext().read(), 1 << 40)? }
+@pg.callback(type: "MemoryContextCallbackFunction")
+pub fn next_in_chain(_e: u64) needs { pgsys.Raw } { let k = kept()
+    k.write(Kept { next: k.read().next + 1, ..k.read() }) }
+
+/// A new context below `parent`; `f` runs when it goes away.
+pub fn context_with(parent: std.ffi.MutPtr<pgsys.MemoryContextData>, f: std.ffi.MutPtr<()>) -> std.ffi.MutPtr<pgsys.MemoryContextData> needs { pgsys.Raw } fails { pgood.Error } {
+    let c = pgsys.AllocSetContextCreateInternal(parent, std.ffi.MutPtr.from_raw(c"callback".as_ptr()), 0, 1024, 8192)?
+    let b = std.ffi.MutPtr.from_raw<pgsys.MemoryContextCallback>(pgsys.MemoryContextAlloc(c, std.mem.size_of<pgsys.MemoryContextCallback>())?.raw())
+    b.write(pgsys.MemoryContextCallback { func: std.ffi.CFn.from_raw(f.raw()), arg: std.ffi.MutPtr.from_raw(b.raw()), next: std.ffi.MutPtr.null() })
+    pgsys.MemoryContextRegisterResetCallback(c, b)?
+    c
+}
+priv const TRAPS: bool = true
+priv const FAILS: bool = false
+/// Makes a callback run, and gives the messages that came of it: how many, and the last one.
+priv fn call_back(traps: bool) -> (i32, str) needs { pgsys.Raw, Entries } fails { pgood.Error } {
+    let c = context_with(pgsys.Globals.CurrentMemoryContext().read(), if traps { Entries.traps() } else { Entries.fails_late() })?
+    let before = kept().read().messages
+    pgsys.MemoryContextDelete(c)?
+    let k = kept().read()
+    assert k.messages == before || k.level == WARNING
+    (k.messages - before, pgood.c_text(k.last.raw()))
+}
+
+@pg.test
+pub fn a_callback_that_traps_or_fails_gives_a_warning() needs { pgsys.Raw, Entries } fails { pgood.Error } {
+    let (n, text) = call_back(TRAPS)?
+    assert n == 1 && text.starts_with("Blood trap: bounds_check")
+    let (m, other) = call_back(FAILS)?
+    assert m == 1 && other.starts_with("invalid memory alloc request size")
+    assert pgood.saved_errors() == 0
+}
+@pg.test
+pub fn a_callback_that_fails_leaves_interrupts_held() needs { pgsys.Raw, Entries } fails { pgood.Error } {
+    pgsys.HOLD_INTERRUPTS()
+    for traps in [TRAPS, FAILS] { let _ = call_back(traps)?
+        assert pgsys.InterruptHoldoffCount() == 1 }
+    pgsys.RESUME_INTERRUPTS()
+}
+/// Both callbacks belong to the subtransaction that fails.
+@pg.fn
+pub fn fail_with_callbacks() needs { pgsys.Raw, Entries } fails { pgood.Error } {
+    let parent = pgsys.Globals.CurTransactionContext().read()
+    let _ = context_with(parent, Entries.traps())?
+    let _ = context_with(parent, Entries.fails_late())?
+    let _ = query("select 1/0")?
+}
+@pg.test
+pub fn callbacks_may_fail_while_a_transaction_aborts() needs { pgsys.Raw } fails { pgood.Error } {
+    let before = kept().read().messages
+    assert state(error_of("select fail_with_callbacks()")?)? == "22012"
+    assert kept().read().messages == before + 2
+}
+@pg.test
+pub fn a_callback_that_traps_while_its_trap_is_reported_gives_a_warning_too() needs { pgsys.Raw, Entries } fails { pgood.Error } {
+    pgood.inject(.Reporting)
+    let (n, text) = call_back(TRAPS)?
+    pgood.inject(.None)
+    assert n == 1 && text == "Blood trapped, and again while that was reported"
+}
+@pg.test(leaks: "a trap skips what would have freed the error that was being reported")
+pub fn a_trap_in_the_code_that_writes_the_warning_ends_there() needs { pgsys.Raw, Entries } fails { pgood.Error } {
+    pgood.inject(.Warning)
+    let n = call_back(FAILS)?.0 + call_back(TRAPS)?.0
+    pgood.inject(.None)
+    assert n == 0
+    assert call_back(TRAPS)?.0 == 1
+}
+
+priv const TWO: str = "do $$$$ begin raise warning 'first'; raise warning 'second'; end $$$$"
+@pg.test
+pub fn the_log_hook_sees_every_message() needs { pgsys.Raw } fails { pgood.Error } {
+    let before = kept().read().messages
+    let _ = query(TWO)?
+    let k = kept().read()
+    assert k.messages == before + 2 && k.level == WARNING && pgood.c_text(k.last.raw()) == "second"
+}
+@pg.test
+pub fn the_rest_of_the_chain_runs_also_when_the_log_hook_traps() needs { pgsys.Raw, Entries } fails { pgood.Error } {
+    Entries.chain().write(Entries.next_in_chain().raw())
+    let _ = query(TWO)?
+    log_hook_does(TRAP)
+    let _ = query(TWO)?
+    assert kept().read().next == 4
+}
+/// Each message is logged while the error stack holds more than it, and the log hook traps on every one.
+@pg.test
+pub fn a_trap_in_the_log_hook_loses_no_message() needs { pgsys.Raw } fails { pgood.Error } {
+    log_hook_does(TRAP)
+    let before = kept().read().messages
+    let _ = query("do $$$$ begin for i in 1..200 loop begin perform 1/0; exception when others then raise log 'line %', i; end; end loop; end $$$$")?
+    assert kept().read().messages == before + 200
+    assert query("select count(*) from regexp_split_to_table(pg_read_file(current_setting('data_directory') || '/../server.log'), '\n') l where l ~ ('^' || pg_backend_pid() || ' LOG:  line [0-9]+$$')")? == "200"
+    assert pgood.saved_errors() == 0
+}
+@pg.test
+pub fn a_warning_from_a_callback_is_whole_although_the_log_hook_traps_on_it() needs { pgsys.Raw, Entries } fails { pgood.Error } {
+    log_hook_does(TRAP)
+    let (n, text) = call_back(TRAPS)?
+    assert n == 1 && text.starts_with("Blood trap: bounds_check") && text.contains("src/hooks.blood:")
+}
+
+/// The postmaster ran `_PG_init`, where an error and a trap were caught. Its children go on from there.
+@pg.test(conf: "shared_preload_libraries=runtime_tests")
+pub fn a_library_works_in_backends_after_the_postmaster_loaded_it() needs { pgsys.Raw } fails { pgood.Error } {
+    let k = kept().read()
+    assert k.maker != 0 && k.maker != pgsys.Globals.MyProcPid().read()
+    assert k.early == 2
+    assert state(error_of("select 1/0")?)? == "22012"
+    assert error_of("select element(9, ${counter()?})")?.message.starts_with("Blood trap: bounds_check")
+    assert query("select leaf(5)")? == "5"
+    let _ = query(TWO)?
+    assert pgood.c_text(kept().read().last.raw()) == "second"
+}
+@pg.test
+pub fn a_library_loaded_by_a_backend_was_initialized_there() needs { pgsys.Raw } { let k = kept().read()
+    assert k.maker == pgsys.Globals.MyProcPid().read() && k.early == 0 }

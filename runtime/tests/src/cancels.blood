@@ -1,0 +1,50 @@
+/// A cancel or a timeout is raised in the end, whatever the author does with it (02, section 5.2). Every way to handle
+/// errors in up to two calls is in replay.blood; these are loops as authors write them.
+namespace runtime_tests
+
+/// Goes on until a cancel arrives, which it asks for itself.
+priv fn work() needs { pgsys.Raw } fails { pgood.Error } { while true { let _ = query("select pg_cancel_backend(pg_backend_pid())")? } }
+/// The SQLSTATE that `sql` ends with, also if it is a cancel, or "" if it does not fail.
+priv fn end_of(sql: str) -> str needs { pgsys.Raw } fails { pgood.Error } {
+    let s = ""
+    try { let _ = attempt() { query(sql)? }? } catch { e => { s = state(e)?
+        pgood.discard(e) } }
+    s
+}
+priv const CANCELED: str = "57014"
+
+/// Skips bad rows, of which the thousandth is a cancel.
+@pg.fn
+pub fn skip_bad_rows() -> i32 needs { pgsys.Raw } fails { pgood.Error } {
+    let n: i32 = 0
+    while true {
+        try { attempt() { if n < 1000 { let _ = query("select 1/0")? } else { work()? } }? } catch { e => pgood.recover(e)? }
+        n += 1
+    }
+    n
+}
+@pg.test
+pub fn a_loop_that_recovers_from_bad_rows_ends_with_the_cancel() needs { pgsys.Raw } fails { pgood.Error } { assert end_of("select skip_bad_rows()")? == CANCELED }
+
+@pg.fn
+pub fn drop_everything() needs { pgsys.Raw } { for _ in 0..3 { try { attempt() { work()? }? } catch { _ => {} } } }
+@pg.test
+pub fn a_cancel_that_is_dropped_is_raised_when_blood_returns() needs { pgsys.Raw } fails { pgood.Error } { assert end_of("select drop_everything()")? == CANCELED }
+
+/// PL/pgSQL's `others` does not match a cancel, so it must still be one.
+@pg.fn
+pub fn rename_errors() needs { pgsys.Raw } fails { pgood.Error } { work() catch { _ => fail pgood.Error.new(pgood.INTERNAL_ERROR, "bad row") } }
+@pg.test
+pub fn plpgsql_does_not_catch_a_cancel_that_was_renamed() needs { pgsys.Raw } fails { pgood.Error } {
+    let _ = query("create function pg_temp.others() returns void language plpgsql as $$$$ begin perform rename_errors(); exception when others then null; end $$$$")?
+    assert end_of("select pg_temp.others()")? == CANCELED
+}
+
+@pg.fn
+pub fn discard_the_cancel() -> i32 needs { pgsys.Raw } fails { pgood.Error } {
+    try { attempt() { work()? }? } catch { e => { assert e.state == pgood.QUERY_CANCELED
+        pgood.discard(e) } }
+    7
+}
+@pg.test
+pub fn discard_ends_a_cancel() needs { pgsys.Raw } fails { pgood.Error } { assert query("select discard_the_cancel()")? == "7" }
