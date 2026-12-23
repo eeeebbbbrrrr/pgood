@@ -1,0 +1,17 @@
+/// Where things are.
+namespace base
+
+pub struct Paths { pub fixed: Vec<str>, pub rules: str, pub testing: str, pub shared: str, pub blood: str }
+
+/// ~/.pgood or PGOOD_HOME; the blood to run; and the handwritten parts, in the repository above the program itself.
+pub fn paths() -> Paths needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Stop, std.sys.IoError } {
+    let shared = std.sys.Env.var("PGOOD_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.pgood"
+    let own = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
+    let at = above(own)
+    while !std.sys.Fs.exists("$at/runtime/c/pgood.h")? {
+        if at == "/" { fail Stop { code: 3, why: "no runtime/c in any directory above $own" } }
+        at = above(at)
+    }
+    Paths { fixed: ["$at/runtime/c", "$at/runtime/pgood", "$at/tool/bindgen/base"], rules: "$at/rules/core.txt", testing: "$at/runtime/testing", shared, blood: std.sys.Env.var("PGOOD_BLOOD") ?? "blood" }
+}
+

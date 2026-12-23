@@ -1,0 +1,8 @@
+/// Annotations to SQL and glue code.
+Package {
+    name: "schema"
+    src: "src"
+    deps: [
+        Dep { name: "source" }
+    ]
+}

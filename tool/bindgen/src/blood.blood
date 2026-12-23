@@ -20,7 +20,7 @@ pub fn Needed.new() -> Needed { Needed { names: [], seen: Set.new() } }
 pub fn Needed.add(mut n: Needed, name: str) { if n.seen.insert(name.clone()) { n.names.push(name.clone()) } }
 
 /// The integer an enum is held in: `i32` if any enumerator is negative.
-pub fn enum_word(m: Model, f: Facts, name: str) -> str {
+pub fn enum_word(m: headers.Model, f: headers.Facts, name: str) -> str {
     if m.enums.get_view(name) is .Some(e) {
         for i in e.items { if (f.enumerators.lookup(i) ?? 0) < 0 { return "i32" } }
     }
@@ -28,7 +28,7 @@ pub fn enum_word(m: Model, f: Facts, name: str) -> str {
 }
 
 /// The Blood type for `t`, or `.None` if it has no equivalent.
-pub fn blood_type(m: Model, f: Facts, t: CType, mut need: Needed) -> Option<str> {
+pub fn blood_type(m: headers.Model, f: headers.Facts, t: headers.CType, mut need: Needed) -> Option<str> {
     match t {
         .Scalar(s) => .Some(s.clone())
         .Newtype(s) => .Some(s.clone())
@@ -45,7 +45,7 @@ pub fn blood_type(m: Model, f: Facts, t: CType, mut need: Needed) -> Option<str>
     }
 }
 
-priv fn blood_pointer(m: Model, f: Facts, t: CType, mut need: Needed) -> Option<str> {
+priv fn blood_pointer(m: headers.Model, f: headers.Facts, t: headers.CType, mut need: Needed) -> Option<str> {
     match t {
         .Ptr(to) => match to.view() {
             .Fn { params, ret, variadic } => .Some(blood_fn(m, f, params, ret.view(), variadic, mut need) ?? "std.ffi.MutPtr<()>")
@@ -57,7 +57,7 @@ priv fn blood_pointer(m: Model, f: Facts, t: CType, mut need: Needed) -> Option<
     }
 }
 
-priv fn blood_fn(m: Model, f: Facts, params: Vec<CType>, ret: CType, variadic: bool, mut need: Needed) -> Option<str> {
+priv fn blood_fn(m: headers.Model, f: headers.Facts, params: Vec<headers.CType>, ret: headers.CType, variadic: bool, mut need: Needed) -> Option<str> {
     if variadic { return .None }
     let ps: Vec<str> = []
     for p in params { ps.push(blood_type(m, f, p, mut need)?) }
@@ -65,13 +65,13 @@ priv fn blood_fn(m: Model, f: Facts, params: Vec<CType>, ret: CType, variadic: b
     .Some("std.ffi.CFn<fn(${std.text.join(ps, ", ")})$r>")
 }
 
-pub fn is_function_pointer(t: CType) -> bool { match t { .Ptr(to) => to.view() is .Fn { .. }, _ => false } }
+pub fn is_function_pointer(t: headers.CType) -> bool { match t { .Ptr(to) => to.view() is .Fn { .. }, _ => false } }
 
 /// The C type that carries a Blood scalar or newtype across the boundary.
 pub fn c_wire(blood: str) -> str {
     if blood == "f32" { return "float" }
     if blood == "f64" { return "double" }
     if blood == "bool" { return "bool" }
-    if is_newtype(blood) { return blood.clone() }
+    if headers.is_newtype(blood) { return blood.clone() }
     if blood.starts_with("u") { "uint${blood[1..blood.len()]}" } else { "int${blood[1..blood.len()]}" }
 }

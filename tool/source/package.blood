@@ -1,0 +1,5 @@
+/// Reads the author's Blood source and its @pg annotations.
+Package {
+    name: "source"
+    src: "src"
+}

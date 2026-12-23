@@ -1,0 +1,6 @@
+/// Files, running programs, and how the tool stops.
+Package {
+    name: "base"
+    src: "src"
+    ffi: Ffi {}
+}

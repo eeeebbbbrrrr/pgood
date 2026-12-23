@@ -1,0 +1,41 @@
+/// From one Postgres install to a complete `pgsys` package.
+namespace bindgen
+
+/// What bindings are made from. Two requests that are equal, for the same install, give the same package.
+pub struct Request {
+    pub out: str                // the directory to fill; must not exist yet, or be empty
+    pub include_dir: str        // pg_config --includedir-server
+    pub postgres: str           // the server's executable
+    pub cppflags: Vec<str>      // pg_config --cppflags
+    pub fixed: Vec<str>         // directories of the handwritten part
+    pub rules: str              // see rules.blood
+}
+
+/// The flags that every later compile against these bindings needs.
+pub fn Request.flags(r: Request) -> Vec<str> {
+    let out = r.cppflags.clone()
+    for a in ["-w", "-I${r.include_dir}", "-I${r.out}", "-ivfsoverlay", "${r.out}/overlay.yaml", "-idirafter", "${r.out}/missing"] { out.push(a.clone()) }
+    out
+}
+
+/// Writes a complete `pgsys` package and its C wrappers for one install.
+pub fn bind(r: Request) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, headers.Schema, std.Malformed, std.Overflow, headers.Stuck } {
+    std.sys.Fs.make_dir_all("${r.out}/src")?
+    for d in r.fixed { for e in std.sys.Fs.list(d)? {
+        if e.name.ends_with("_tests.blood") { continue }
+        if e.name.ends_with(".blood") { let _ = std.sys.Fs.copy_file("$d/${e.name}", "${r.out}/src/${e.name}")? }
+        if e.name.ends_with(".c") || e.name.ends_with(".h") { let _ = std.sys.Fs.copy_file("$d/${e.name}", "${r.out}/${e.name}")? }
+    } }
+    std.sys.write_text("${r.out}/rules", r.rules)?
+    let umbrella = "${r.out}/all.h"
+    let found = headers.headers_in(r.include_dir)?
+    std.sys.write_text(umbrella, headers.umbrella_of(found.filter { h => headers.is_bound(h) }))?
+    let plain = r.cppflags.clone()
+    for a in ["-w", "-I${r.include_dir}", "-I${r.out}"] { plain.push(a.clone()) }
+    headers.run_resolve(r.out, r.include_dir, umbrella, plain)?
+    let flags = r.flags()
+    let constants = headers.integer_macros(r.out, umbrella, r.include_dir, flags)?
+    let exports: Set<str> = Set.new()
+    for s in headers.exports_of(r.postgres)? { exports.insert(s.clone()) }
+    generate(r.out, r.include_dir, umbrella, exports, constants, flags)?
+}

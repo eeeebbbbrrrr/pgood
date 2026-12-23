@@ -1,0 +1,29 @@
+namespace schema
+
+priv fn made(text: str) -> Glue { try { glue(source.scan("a.blood", text)?.items, false)? } catch { _ => Glue { blood: "", c: "", functions: "", tests: "", exports: [] } } }
+
+test "a function that can fail hands its error over, and text is converted" {
+    let g = made("namespace a\n@pg.fn pub fn run(q: str, n: i64) -> i32 fails { E } { 1 }")
+    assert g.blood.contains("@export(\"pgood_fn_run\") pub fn pgood_fn_run(a0: u64, a1: i64) -> i32 { provide { std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core } { try { a.run(pgood.text_in(a0)?, a1)? } catch { e => { pgood.hand_over(e); 0i32 } } } }")
+    assert g.c.contains("extern int32 pgood_fn_run(uint64, int64);")
+    assert g.c.contains("PGOOD_ENTER(ret = Int32GetDatum(pgood_fn_run((uint64) PG_GETARG_DATUM(0), PG_GETARG_INT64(1))), pgood_raise);")
+    assert g.functions == "create function \"run\"(text, int8) returns int4 strict language c as :library, 'entry_pgood_fn_run';\n"
+}
+test "one that cannot fail has nothing to catch" {
+    let g = made("namespace a\n@pg.fn pub fn leaf(n: i32) -> i32 { n }")
+    assert g.blood.contains("{ provide { std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core } { a.leaf(a0) } }")
+    assert g.c.contains("pgood_raise")
+}
+test "tests are created apart from the functions" {
+    let g = made("namespace a\n@pg.test pub fn t() { }")
+    assert g.functions.is_empty()
+    assert g.tests.contains("create function pgood_tests.\"t\"() returns void")
+}
+test "two items of one name are refused" {
+    let r = try { let _ = glue(source.scan("a.blood", "namespace a\n@pg.fn pub fn t() { }\nnamespace b\n@pg.fn pub fn t() { }")?.items, false)?; "" } catch { Twice { first, second, .. } => "$first $second", _ => "?" }
+    assert r == "a.blood:2 a.blood:4"
+}
+test "only the test build has the support for tests" {
+    let g = try { glue([], true)? } catch { _ => made("") }
+    assert g.exports.contains("entry_left_behind") && !made("namespace a").exports.contains("entry_left_behind")
+}

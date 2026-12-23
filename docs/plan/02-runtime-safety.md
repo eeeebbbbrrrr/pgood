@@ -36,7 +36,7 @@ What stands between Postgres and Blood: how errors cross in each direction, what
 | Entry points | the glue generator, from annotations ([04](04-codegen-and-schema.md)) | no |
 | `pgood.h` and `pgood.c` | emitted unchanged with every extension | only how to catch and raise |
 
-[`pgood.h` and `pgood.c`](../../runtime/pgood/) are about 110 lines with comments. All of it RAN, over bindings made by the prototype generator.
+[`pgood.h` and `pgood.c`](../../runtime/c/) are about 110 lines with comments. All of it RAN, over bindings made by the prototype generator.
 
 ### 2.1 Wrappers and entry points
 

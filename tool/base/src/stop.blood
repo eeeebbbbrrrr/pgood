@@ -1,0 +1,71 @@
+/// How a stage gives up, and the few things that every stage does.
+namespace base
+
+/// `code` is the exit status of 06, section 2.2: 1 failures found, 2 usage or configuration, 3 something is missing, 4 internal.
+pub struct Stop { pub code: u8, pub why: str }
+
+/// Runs a program and gives its standard output. `what` names the step for the reader.
+pub fn output_of(what: str, argv: Vec<str>, cwd: str) -> str needs { std.sys.Process } fails { Stop } {
+    let c = std.sys.argv_command(argv)
+    c.stdout = .Capture
+    c.stderr = .Capture
+    if !cwd.is_empty() { c.cwd = cwd.clone() }
+    let r = std.sys.Process.run_status(c) catch { e => fail Stop { code: 3, why: "$what: cannot run ${argv[0]}: ${std.text.show(e)}" } }
+    if !(r.status is .Code { code: 0 }) { fail Stop { code: 1, why: "$what failed\n${r.stdout}${r.stderr}" } }
+    r.stdout
+}
+
+/// A name for something made from `parts`.
+pub fn key_of(parts: Vec<str>) -> str {
+    let h = std.hash.Blake3.new()
+    for p in parts { h.update(std.bytes.of_str("${p.len()}:$p")) }
+    let out: Vec<u8> = Vec.new()
+    for b in h.finish()[0..12] { out.push_hex(b.to_u64(), 2, .Lower) }
+    (std.text.from_utf8_slice(out) ?? "").clone()
+}
+
+pub fn read(path: str) -> str needs { std.sys.Fs } fails { Stop } {
+    std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, .. } => fail Stop { code: 2, why: "cannot read $path: ${std.text.show(kind)}" }
+        _ => fail Stop { code: 2, why: "$path is not UTF-8" }
+    }
+}
+/// Leaves a file that is already right alone.
+pub fn put(path: str, text: str) needs { std.sys.Fs } fails { Stop, std.sys.IoError } {
+    if std.sys.Fs.exists(path)? && (try { std.sys.Fs.read_text(path)? == text } catch { _ => false }) { return }
+    std.sys.write_text(path, text)?
+}
+/// Every file under `dir`, relative to it, in order.
+pub fn files_in(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    walk(dir, "", mut out)?
+    out.sort()
+    out
+}
+priv fn walk(dir: str, under: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for e in std.sys.Fs.list("$dir/$under")? {
+        if e.name.starts_with(".") { continue }
+        let path = if under.is_empty() { e.name.clone() } else { "$under/${e.name}" }
+        if e.kind is .Dir { walk(dir, path, mut out)? } else { out.push(path) }
+    }
+}
+
+/// Makes `dir` once for everyone who asks. It keeps its name from the start, because generated files hold it; the file
+/// `dir`.made says that it is complete.
+pub fn once(dir: str, make: () -> () fails E) -> bool needs { std.sys.Fs } fails { std.sys.IoError, E } {
+    if std.sys.Fs.exists("$dir.made")? { return false }
+    std.sys.Fs.make_dir_all(above(dir))?
+    std.sys.Fs.with_lock("$dir.lock", .Exclusive) {
+        if std.sys.Fs.exists("$dir.made")? { false } else {
+            if std.sys.Fs.exists(dir)? { std.sys.Fs.remove_tree(dir)? }
+            make()?
+            std.sys.write_text("$dir.made", "")?
+            true
+        }
+    }?
+}
+/// The directory that holds `path`, which is absolute.
+pub fn above(path: str) -> str { let at = path.rfind("/") ?? 0
+    if at == 0 { "/" } else { path[0..at].clone() } }
+
+pub fn digit(c: u8) -> bool { c >= '0' && c <= '9' }

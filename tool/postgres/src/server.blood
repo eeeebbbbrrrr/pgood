@@ -1,0 +1,98 @@
+/// A private Postgres server for one run: a new cluster, one Unix socket, stopped and deleted at the end.
+namespace postgres
+
+pub struct Server { pub dir: str, pub socket: str, pub log: str, pub pid: u32 }
+priv const PORT: u16 = 5432        // only the name of the socket
+
+/// Everything but PG*, which would change what the server and initdb do.
+priv fn child_env() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for (k, v) in std.sys.Env.vars() { if !k.starts_with("PG") { out.push("$k=$v") } }
+    out
+}
+
+/// An empty cluster, made once per install and copied for each run.
+priv fn template(p: base.Paths, i: Install) -> str needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    let dir = "${p.shared}/cache/initdb/${base.key_of(["1", i.identity()?])}"
+    let _ = base.once(dir) { let _ = base.output_of("initdb", ["${i.bin}/initdb", "-D", dir.clone(), "-U", "postgres", "--no-sync", "-A", "trust", "--no-locale", "-E", "UTF8"], "")? }?
+    dir
+}
+
+/// Shares blocks with the original where the filesystem can.
+priv fn copy_tree(from: str, to: str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    let quick: Vec<str> = if std.os.target() is .MacOs { ["cp", "-Rc", from.clone(), to.clone()] } else { ["cp", "-R", "--reflink=auto", from.clone(), to.clone()] }
+    let _ = base.output_of("cp", quick, "") catch { _ => {
+        if std.sys.Fs.exists(to)? { std.sys.Fs.remove_tree(to)? }
+        base.output_of("copying the empty cluster", ["cp", "-R", from.clone(), to.clone()], "")?
+    } }
+}
+
+/// `home` is .pgood/pgNN/test. The caller holds its lock. What an earlier run left there goes away.
+pub fn start(p: base.Paths, i: Install, home: str, sessions: u64) -> Server needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let empty = template(p, i)?
+    let data = "$home/data"
+    if std.sys.Fs.exists(home)? { end_left_over(data)?; std.sys.Fs.remove_tree(home)? }
+    std.sys.Fs.make_dir_all(home)?
+    copy_tree(empty, data)?
+    // Not in .pgood: a socket's path has room for about 100 bytes.
+    let socket = "/tmp/pgood-${std.sys.Process.pid()}-${i.major}"
+    std.sys.Fs.create_dir_mode(socket, 0o700)?
+    let log = "$home/server.log"
+    let argv: Vec<str> = ["${i.bin}/postgres", "-D", data.clone(), "-k", socket.clone(), "-p", "$PORT"]
+    for s in ["listen_addresses=", "fsync=off", "full_page_writes=off", "restart_after_crash=on", "log_line_prefix=%p ", "max_connections=${sessions + 10}"] { argv.push("-c"); argv.push(s.clone()) }
+    let c = std.sys.argv_command(argv)
+    c.env = .Some(child_env())
+    // In our process group, so that an interrupt from the terminal stops it too.
+    let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: log.clone() }, stderr: .MergeStdout, own_group: false, reset_sigpipe: true, detached: false })?
+    let pid: u32 = 0
+    match move child.detach() {
+        .Ok(n) => pid = n
+        .Err(e) => { let std.sys.IoDetachError { child: c, error } = move e; c.abort(); fail error }
+    }
+    let s = Server { dir: home.clone(), socket, log, pid }
+    if !s.ready() { s.stop(); fail base.Stop { code: 1, why: "the server did not start; see ${s.log}" } }
+    s
+}
+
+/// `pkg/pg` opens TCP only, but takes a descriptor that is already connected.
+pub fn Server.dial(s: Server) -> pg.Conn needs { std.sys.Host } fails { pg.Error } {
+    let fd = std.sys.Unix.connect("${s.socket}/.s.PGSQL.$PORT") catch { e => fail pg.Error.Io(std.text.show(e)) }
+    pg.connect_with_stream(pg.Config { host: "localhost", port: PORT, user: "postgres", database: "postgres", sslmode: .Disable }, pg.TcpTransport.new(move fd))?
+}
+/// Waits until the server takes connections, also after a crash.
+pub fn Server.ready(s: Server) -> bool needs { std.sys.Host } {
+    for i in 0..1500 {
+        let up = try { let c = s.dial()?; c.close(); true } catch { _ => false }
+        if up { return true }
+        if i > 50 && !(std.sys.Fs.exists("${s.dir}/data/postmaster.pid") ?? false) { return false }       // it gave up
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    false
+}
+
+priv const SIGINT: i32 = 2
+pub const SIGQUIT: i32 = 3
+/// A fast shutdown, then an immediate one.
+pub fn Server.stop(s: Server) needs { std.sys.Host } {
+    end(s.pid, "${s.dir}/data/postmaster.pid")
+    std.sys.Fs.remove_tree(s.socket) catch { _ => {} }
+}
+priv fn end(pid: u32, file: str) needs { std.sys.Host } {
+    for signal in [SIGINT, SIGQUIT] {
+        std.sys.Process.kill(pid.to_u64(), signal) catch { _ => return }
+        for _ in 0..500 {
+            if !(std.sys.Fs.exists(file) ?? false) { return }      // the last thing that a postmaster does
+            std.sys.Clock.sleep(std.time.millis(10))
+        }
+    }
+}
+/// A run that was killed leaves its server. That one is ours if it still answers on the socket that its file names.
+priv fn end_left_over(data: str) needs { std.sys.Host } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists("$data/postmaster.pid")? { return }
+    let lines = (std.sys.Fs.read_text("$data/postmaster.pid") catch { _ => return }).split("\n")
+    if lines.len() < 5 { return }
+    let old = Server { dir: base.above(data), socket: lines[4].clone(), log: "", pid: (std.num.parse_u64(lines[0]) ?? 0).to_u32() }
+    if old.pid == 0 || !old.socket.starts_with("/tmp/pgood-") { return }
+    let answers = try { let c = old.dial()?; c.close(); true } catch { _ => false }
+    if answers { old.stop() }
+}

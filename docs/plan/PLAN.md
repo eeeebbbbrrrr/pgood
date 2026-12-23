@@ -221,6 +221,10 @@ Designed by hand on top of a boundary that works. Until then, extensions reach a
 
 That is: SPI, settings, triggers, workers, shared memory, WAL and row writes, caches, planner trees, foreign data wrappers, custom scans, access methods, decoding and parallel scans. Also postponed: a launcher that picks the pinned release, editor extensions, `.deb`, `.rpm` and PGXN output, `[[library]]`, and drafted upgrade scripts.
 
+### Order of work
+
+`pgood test` (TOOLING-11) came first, before the server tooling and the projector that it was planned after, because everything else is tested with it. It stands on small stand-ins for TOOLING-4, 5, 6 and 7 and CODEGEN-W3 to W5; each is replaced when its item is done, in this order: finish moving checks out of `probes/`; join inferred contracts to the bindings (M2); then the projector and the rest of M1 and M3.
+
 ### Critical path
 
 ```text

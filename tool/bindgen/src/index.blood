@@ -23,7 +23,7 @@ pub fn without_place(c: str) -> str {
 }
 
 /// Tab-separated: kind, name, then what must match for the item to be unchanged.
-pub fn index(m: Model, f: Facts) -> str {
+pub fn index(m: headers.Model, f: headers.Facts) -> str {
     let s = ""
     for x in m.functions.values_view() {
         if x.header.is_empty() { continue }
@@ -31,7 +31,7 @@ pub fn index(m: Model, f: Facts) -> str {
     }
     for r in m.records.values_view() {
         if r.header.is_empty() || !r.defined || r.nested { continue }
-        let l = f.layouts.lookup(r.name) ?? Layout { size: 0, align: 0 }
+        let l = f.layouts.lookup(r.name) ?? headers.Layout { size: 0, align: 0 }
         s.push("rec\t${r.name}\t${l.size}/${l.align}\n")
         for x in m.reachable(r) {
             if !m.lacks(m.ctype(x.typ, x.anon)).is_empty() { continue }
@@ -51,7 +51,7 @@ pub fn index(m: Model, f: Facts) -> str {
     s
 }
 
-pub fn count_model(m: Model, exports: Set<str>) -> str {
+pub fn count_model(m: headers.Model, exports: Set<str>) -> str {
     let (functions, sql, inline, missing, variadic, va_list, noreturn) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
     for x in m.functions.values_view() {
         if x.header.is_empty() { continue }

@@ -2,10 +2,9 @@
 ///
 ///     bindgen resolve OUT INCLUDE_DIR UMBRELLA CLANG_FLAGS..
 ///     bindgen OUT INCLUDE_DIR UMBRELLA EXPORTS CONSTANTS CLANG_FLAGS..
-///     bindgen server OUT INCLUDE_DIR POSTGRES RUNTIME CPPFLAGS..
 ///
-/// The last does everything for one install, as `pgood` does; see server.blood. The first makes the headers compile where
-/// a library they include is not installed; see resolve.blood. Everything after that, this program's second form included, needs the flags
+/// `pgood` does all of this for one install with `bind`, and does not run this program: the remaining probes do. The first
+/// form makes the headers compile where a library they include is not installed. Everything after that needs the flags
 /// `-ivfsoverlay OUT/overlay.yaml -idirafter OUT/missing`.
 ///
 /// Bound are the declarations in INCLUDE_DIR, and the types from elsewhere that those mention. Nothing else.
@@ -16,7 +15,7 @@
 /// EXPORTS    file naming the symbols the server exports, one a line
 /// CONSTANTS  file naming the macros that are integer constants, one a line
 ///
-/// The design is docs/plan/01-bindings.md. The fixed part of every package it writes is runtime/pgood.
+/// The design is docs/plan/01-bindings.md. The fixed part of every package it writes is in base/, runtime/c and runtime/pgood.
 namespace bindgen
 
 pub fn main() -> u8 {
@@ -25,23 +24,18 @@ pub fn main() -> u8 {
             std.sys.IoError { path, .. } => complain("cannot use $path")
             std.sys.Nonzero { output } => complain(output.stderr)
             std.json.Bad { at, .. } => complain("clang's JSON is malformed at byte $at")
-            Schema { key, at } => complain("clang's JSON has no \"$key\" at byte $at: unsupported clang version?")
+            headers.Schema { key, at } => complain("clang's JSON has no \"$key\" at byte $at: unsupported clang version?")
             std.Malformed { .. } => complain("unreadable input or fact")
             std.Overflow { .. } => complain("a fact is out of range")
-            Stuck { why } => complain(why)
+            headers.Stuck { why } => complain(why)
         }
     }
 }
 
 priv fn complain(what: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bindgen: $what"); 1 }
 
-priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, Schema, std.Malformed, std.Overflow, Stuck } {
-    if args.len() > 3 && args[0] == "resolve" { run_resolve(args[1], args[2], args[3], args.slice(4, args.len()))?; return }
-    if args.len() > 4 && args[0] == "server" {
-        let r = Request { out: args[1].clone(), include_dir: args[2].clone(), postgres: args[3].clone(), fixed: args[4].clone(), rules: std.sys.Fs.read_text("${args[4]}/rules")?, cppflags: args.slice(5, args.len()) }
-        for l in bind(r)? { std.sys.Stdio.eprintln(l) }
-        return
-    }
+priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, headers.Schema, std.Malformed, std.Overflow, headers.Stuck } {
+    if args.len() > 3 && args[0] == "resolve" { headers.run_resolve(args[1], args[2], args[3], args.slice(4, args.len()))?; return }
     if args.len() < 5 { std.sys.Stdio.eprintln("usage: bindgen [resolve] OUT INCLUDE_DIR UMBRELLA [EXPORTS CONSTANTS] CLANG_FLAGS.."); return }
     let exports: Set<str> = Set.new()
     for s in std.sys.Fs.read_text(args[3])?.lines() { exports.insert(s.clone()) }
@@ -50,17 +44,17 @@ priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
 
 /// Writes the package. OUT must have `rules`, and `unresolved.txt` from `run_resolve`. The result is what was left out
 /// and why, for the user.
-pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, constants: Vec<str>, flags: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, Schema, std.Malformed, std.Overflow, Stuck } {
+pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, constants: Vec<str>, flags: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, headers.Schema, std.Malformed, std.Overflow, headers.Stuck } {
     let ast = "$out/ast.json"
     clang(flags, ["-fsyntax-only", "-Xclang", "-ast-dump=json", umbrella.clone()], .File { path: ast.clone() })?
     let tops = read_file(ast)?
     std.sys.Fs.remove(ast)?
-    let lost = Lost.read(std.sys.Fs.read_text("$out/unresolved.txt")?)
-    let m = build_model(tops, include_dir, lost.types.clone())
+    let lost = headers.Lost.read(std.sys.Fs.read_text("$out/unresolved.txt")?)
+    let m = headers.build_model(tops, include_dir, lost.types.clone())
 
-    std.sys.write_text("$out/facts.c", facts_program(m, umbrella, constants))?
+    std.sys.write_text("$out/facts.c", headers.facts_program(m, umbrella, constants))?
     clang(flags, ["-O0", "$out/facts.c", "-o", "$out/facts"], .Capture)?
-    let f = read_facts(std.sys.Process.run(std.sys.command("$out/facts"))?.stdout)?
+    let f = headers.read_facts(std.sys.Process.run(std.sys.command("$out/facts"))?.stdout)?
 
     let rules = read_rules(std.sys.Fs.read_text("$out/rules")?)
 
@@ -94,10 +88,10 @@ pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, co
 
 /// Clang's output passes the 128 MiB that `Process.run` can capture, so it goes through a file. Mapping
 /// that file keeps it out of this process's own memory.
-priv fn read_file(path: str) -> Vec<Node> needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, Schema } {
+priv fn read_file(path: str) -> Vec<headers.Node> needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, headers.Schema } {
     let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(path))?
     defer { let _ = (try std.ReadMap.close(move map)).ok() }
-    read_ast(map.view_of())?
+    headers.read_ast(map.view_of())?
 }
 
 priv fn clang(flags: Vec<str>, args: Vec<str>, stdout: std.sys.Stream) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {

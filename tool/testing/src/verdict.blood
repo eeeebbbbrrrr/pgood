@@ -1,0 +1,72 @@
+/// What a test did, and what that means. Pure, so that every case has a test.
+namespace testing
+
+@derive(Eq, Show) pub enum Ending {
+    Done
+    Raised { code: str, message: str, detail: str = "" }
+    /// The connection broke. `told`: the server said first that another backend had crashed.
+    Lost { told: bool }
+}
+/// One run of one test. `index` is its place in the list of items.
+@derive(Eq, Show) pub struct Ran { pub index: u64, pub pid: u32, pub ms: u64, pub ending: Ending, pub left: str = "" }
+
+@derive(Eq, Show) pub enum Verdict { Passed, Failed(str), Crashed(str), Hung(str) }
+
+/// How long after its cancel a backend may go on before it is killed.
+pub const GRACE_MS: u64 = 5000
+
+pub fn judge(r: Ran, want: source.Expect, limit_ms: u64) -> Verdict {
+    match r.ending {
+        .Lost { .. } => if r.ms >= limit_ms + GRACE_MS { .Hung("ran for ${limit_ms / 1000} s and ignored the cancel, so the backend was killed; a loop probably lacks CHECK_FOR_INTERRUPTS") }
+            else { .Crashed("the backend died") }
+        .Raised { code: "57014", .. } if r.ms >= limit_ms => .Hung("canceled after ${limit_ms / 1000} s")
+        .Raised { code, message, detail } => {
+            let said = if detail.is_empty() { "$code: $message" } else { "$code: $message\n$detail" }
+            if want.sqlstate.is_empty() && want.error.is_empty() { return .Failed(said) }
+            if !want.sqlstate.is_empty() && want.sqlstate != code { return .Failed("expected SQLSTATE ${want.sqlstate}, got $said") }
+            if !message.contains(want.error) { return .Failed("expected an error with `${want.error}`, got $said") }
+            clean(r)
+        }
+        .Done => {
+            if !want.sqlstate.is_empty() || !want.error.is_empty() { return .Failed("expected an error (${want.sqlstate}${if want.sqlstate.is_empty() || want.error.is_empty() { "" } else { ", " }}${want.error}), but it passed") }
+            clean(r)
+        }
+    }
+}
+priv fn clean(r: Ran) -> Verdict { if r.left.is_empty() { .Passed } else { .Failed("left behind: ${r.left}") } }
+
+/// After a round in which connections broke: which test is to blame, and which must run again, alone.
+@derive(Eq, Show) pub struct Blame { pub guilty: Option<u64>, pub again: Vec<u64> }
+pub fn blame(round: Vec<Ran>, limit_ms: u64) -> Blame {
+    let lost: Vec<u64> = []
+    let suspects: Vec<u64> = []
+    let killed = false
+    for r in round {
+        if r.ending is .Lost { told } {
+            if r.ms >= limit_ms + GRACE_MS { killed = true; continue }
+            lost.push(r.index)
+            if !told { suspects.push(r.index) }
+        }
+    }
+    let guilty: Option<u64> = if killed { .None } else if suspects.len() == 1 { .Some(suspects[0]) } else if lost.len() == 1 { .Some(lost[0]) } else { .None }
+    let again: Vec<u64> = []
+    for i in lost { if guilty != .Some(i) { again.push(i) } }
+    Blame { guilty, again }
+}
+
+/// The order of the tests, from the seed alone.
+pub fn shuffled(n: u64, seed: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..n { out.push(i) }
+    let state = seed
+    let i = n
+    while i > 1 {
+        state = (state % 4294967296 * 1103515245 + 12345) % 2147483648
+        let j = state / 65536 % i
+        i -= 1
+        let t = out[i]
+        out[i] = out[j]
+        out[j] = t
+    }
+    out
+}

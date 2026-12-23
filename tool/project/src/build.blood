@@ -1,0 +1,84 @@
+/// The stages between an author's sources and a library that Postgres loads (06, section 6).
+namespace project
+
+pub struct Bindings { pub dir: str, pub flags: Vec<str> }
+pub struct Built { pub library: str, pub functions: str, pub tests: str, pub workspace: str }
+
+/// The bindings of one install, with their C compiled. Everyone who has the same install, runtime and tool shares them.
+pub fn bindings(p: base.Paths, i: postgres.Install) -> Bindings needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { base.Stop, std.sys.IoError } {
+    let parts: Vec<str> = [i.identity()?, std.sys.Process.self_path()?]
+    let tool = std.sys.Fs.stat(parts[1])?
+    parts.push("${tool.len} ${tool.modified.ns}")
+    for d in p.fixed { for f in base.files_in(d)? { parts.push(f.clone()); parts.push(base.read("$d/$f")?) } }
+    parts.push(base.read(p.rules)?)
+    let dir = "${p.shared}/bindings/${base.key_of(parts)}"
+    let r = bindgen.Request { out: dir.clone(), include_dir: i.include_dir.clone(), postgres: "${i.bin}/postgres", cppflags: i.cppflags.clone(), fixed: p.fixed.clone(), rules: base.read(p.rules)? }
+    let b = Bindings { dir: dir.clone(), flags: r.flags() }
+    let _ = base.once(dir) {
+        std.sys.Stdio.eprintln("making bindings for ${i.version}")
+        for l in bindgen.bind(r) catch {
+            std.sys.Nonzero { output } => fail base.Stop { code: 4, why: "cannot make bindings for ${i.version}; see $dir\n${output.stderr}" }
+            headers.Stuck { why } => fail base.Stop { code: 4, why: "cannot make bindings for ${i.version}; see $dir\n$why" }
+            _ => fail base.Stop { code: 4, why: "cannot make bindings for ${i.version}: clang's output is not what was expected; see $dir" }
+        } { std.sys.Stdio.eprintln(l) }
+        link.compile(b.flags, "$dir/shims.c", "$dir/wrappers.o", [])?
+        link.compile(b.flags, "$dir/pgood.c", "$dir/pgood.o", [])?
+        link.compile(b.flags, "$dir/pgood.c", "$dir/pgood-test.o", ["-DCopyErrorData=pgood_copy"])?      // see schema.Glue.add_testing
+    }?
+    b
+}
+
+/// The author's package with its annotations blanked, and what was annotated.
+pub struct Projected { pub items: Vec<source.Item>, pub files: Vec<(str, str)> }
+pub fn project(p: Project) -> Projected needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
+    let out = Projected { items: [], files: [("package.blood", base.read("${p.root}/package.blood")?)] }
+    for f in base.files_in("${p.root}/src")? {
+        if !f.ends_with(".blood") { continue }
+        let text = base.read("${p.root}/src/$f")?
+        let s = source.scan("src/$f", text) catch { source.BadSource { file, line, why } => fail base.Stop { code: 1, why: "$file:$line: $why" } }
+        for i in s.items { out.items.push(i.clone()) }
+        out.files.push(("src/$f", s.text.clone()))
+    }
+    out
+}
+
+/// Makes `dir` hold these files and no other Blood sources.
+priv fn sync(dir: str, files: Vec<(str, str)>) needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir/src")?
+    let wanted: Set<str> = Set.new()
+    for (name, text) in files {
+        wanted.insert(name.clone())
+        std.sys.Fs.make_dir_all(base.above("$dir/$name"))?
+        base.put("$dir/$name", text)?
+    }
+    for f in base.files_in(dir)? { if !wanted.contains(f) { std.sys.Fs.remove("$dir/$f")? } }
+}
+
+/// The test library of one major and mode.
+pub fn build(p: Project, w: Projected, paths: base.Paths, i: postgres.Install, b: Bindings, release: bool) -> Built needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    let g = schema.glue(w.items, true) catch { schema.Twice { name, first, second } => fail base.Stop { code: 1, why: "$second: a second `$name`; the first is at $first" } }
+    let home = "${p.root}/.pgood/pg${i.major}"
+    let ws = "$home/ws"
+    std.sys.Fs.make_dir_all(ws)?
+    base.put("${p.root}/.pgood/.gitignore", "*\n")?
+
+    let generated: Vec<(str, str)> = [("package.blood", base.read("${b.dir}/package.blood")?)]
+    for f in base.files_in("${b.dir}/src")? { if f != "fault.blood" { generated.push(("src/$f", base.read("${b.dir}/src/$f")?)) } }
+    for f in base.files_in(paths.testing)? { generated.push(("src/$f", base.read("${paths.testing}/$f")?)) }
+    sync("$ws/pgsys", generated)?
+    sync("$ws/${p.name}", w.files)?
+    let manifest = "Package {\n    name: \"glue\"\n    src: \"src\"\n    deps: [Dep { name: \"pgsys\", allow_ffi: true }, Dep { name: \"${p.name}\", allow_ffi: true }]\n    ffi: Ffi { symbols: [\"pgood_*\"] }\n}\n"
+    sync("$ws/glue", [("package.blood", manifest), ("src/glue.blood", g.blood.clone())])?
+    base.put("$ws/workspace.blood", "Workspace { members: [\"pgsys\", \"${p.name}\", \"glue\"] }\n")?
+
+    let mode = if release { "release" } else { "dev" }
+    let out = "$home/out/test-$mode"
+    std.sys.Fs.make_dir_all(out)?
+    let archive = "$out/${p.name}.a"
+    let _ = base.output_of("pg${i.major}: blood build", [paths.blood.clone(), "build", "glue", "--emit", "staticlib", "--host-trap", "--$mode", "-o", archive.clone()], ws)?
+    base.put("$out/entries.c", g.c)?
+    link.compile(b.flags, "$out/entries.c", "$out/entries.o", [])?
+    let library = "$out/${p.name}.so"
+    link.link("${i.bin}/postgres", g.exports, ["${b.dir}/pgood-test.o", "${b.dir}/wrappers.o", "$out/entries.o", archive], library)?
+    Built { library, functions: g.functions, tests: g.tests, workspace: ws }
+}

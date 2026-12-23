@@ -1,0 +1,169 @@
+/// C type text, such as `bool (*)(struct Node *, void *)`, to a tree. Typedefs are followed.
+namespace headers
+
+pub enum CType {
+    Void,
+    Scalar(str),                 // the Blood spelling: i32, bool, f64
+    Newtype(str),                // Oid, Datum: a distinct type in Blood
+    Enum(str),
+    Record(str),
+    Ptr(Box<CType>),
+    Array { of: Box<CType>, len: u64, flexible: bool },
+    Fn { params: Vec<CType>, ret: Box<CType>, variadic: bool },
+    Unsupported(str),            // the C spelling
+}
+
+/// Typedefs that become distinct Blood types. `base/base.blood` defines them.
+pub fn is_newtype(name: str) -> bool {
+    name == "Oid" || name == "Datum" || name == "TransactionId" || name == "MultiXactId" || name == "CommandId" || name == "XLogRecPtr"
+}
+
+/// `anon` names the record or enum that an `(unnamed ..)` in the text stands for.
+pub fn parse_type(text: str, typedefs: Map<str, str>, anon: str) -> CType {
+    if text.contains("vector_type") || text.contains("vector_size") { return .Unsupported(text.clone()) }      // SIMD
+    let x = Lex { s: text.clone(), at: 0 }
+    let t = full(mut x, typedefs, anon)
+    if x.peek() == 0 { t } else { .Unsupported(text.clone()) }
+}
+
+priv struct Lex { s: str, at: u64 }
+
+
+/// The next byte that matters, or 0 at the end. Passes over spaces, qualifiers and attributes.
+priv fn Lex.peek(mut x: Lex) -> u8 {
+    while x.at < x.s.len() {
+        let b = x.s.byte(x.at)
+        if b == ' ' { x.at += 1; continue }
+        if !is_word(b) { return b }
+        let end = x.word_end()
+        let w = x.s[x.at..end]
+        if w == "__attribute__" { x.at = end; let _ = x.peek(); x.skip_parens(); continue }
+        if w == "const" || w == "volatile" || w == "restrict" || w == "__restrict" || w == "_Nonnull" || w == "_Nullable" || w == "_Null_unspecified" { x.at = end; continue }
+        return b
+    }
+    0
+}
+
+priv fn Lex.word_end(x: Lex) -> u64 {
+    let i = x.at
+    while i < x.s.len() && is_word(x.s.byte(i)) { i += 1 }
+    i
+}
+
+priv fn Lex.word(mut x: Lex) -> str {
+    let _ = x.peek()
+    let end = x.word_end()
+    let w = x.s[x.at..end].clone()
+    x.at = end
+    w
+}
+
+/// From `(` to just past its `)`.
+priv fn Lex.skip_parens(mut x: Lex) {
+    let depth: u64 = 0
+    while x.at < x.s.len() {
+        let b = x.s.byte(x.at)
+        x.at += 1
+        if b == '(' { depth += 1 } else if b == ')' { depth -= 1; if depth == 0 { return } }
+    }
+}
+
+priv fn full(mut x: Lex, typedefs: Map<str, str>, anon: str) -> CType {
+    let base = specifier(mut x, typedefs, anon)
+    declarator(mut x, move base, typedefs, anon)
+}
+
+priv fn specifier(mut x: Lex, typedefs: Map<str, str>, anon: str) -> CType {
+    let unsigned = false
+    let signed = false
+    let longs: u64 = 0
+    let base = ""
+    loop {
+        let b = x.peek()
+        if !is_word(b) { break }
+        let from = x.at
+        let w = x.word()
+        if w == "unsigned" { unsigned = true }
+        else if w == "signed" { signed = true }
+        else if w == "long" { longs += 1 }
+        else if w == "int" { if base.is_empty() { base = w } }
+        else if w == "char" || w == "short" || w == "float" || w == "double" || w == "void" || w == "bool" || w == "_Bool" || w == "__int128" || w == "_Complex" { base = w }
+        else if unsigned || signed || longs > 0 || !base.is_empty() { x.at = from; break }
+        else if w == "struct" || w == "union" || w == "enum" {
+            // `struct Name`, `struct (unnamed at ..)`, or for an unnamed member `union Outer::(anonymous at ..)`
+            let name = if x.peek() == '(' { "" } else { x.word() }
+            while x.peek() == ':' { x.at += 1 }
+            if x.peek() == '(' && x.s[x.at..x.s.len()].contains(" at ") { x.skip_parens(); name = anon.clone() }
+            return if w == "enum" { .Enum(name) } else { .Record(name) }
+        }
+        else if is_newtype(w) { return .Newtype(w) }
+        else if w.contains("va_list") { return .Unsupported(w) }
+        else {
+            let .Some(text) = typedefs.lookup(w) else { return .Unsupported(w) }
+            return parse_type(text, typedefs, w)      // `typedef struct {..} X`: X names the record
+        }
+    }
+    if base == "void" { return .Void }
+    if base == "bool" || base == "_Bool" { return .Scalar("bool") }
+    if base == "float" { return .Scalar("f32") }
+    if base == "double" && longs == 0 { return .Scalar("f64") }
+    if base == "char" { return .Scalar(if signed { "i8" } else { "u8" }) }      // plain `char` is u8 everywhere
+    if base == "short" { return .Scalar(if unsigned { "u16" } else { "i16" }) }
+    if longs > 0 && (base.is_empty() || base == "int") { return .Scalar(if unsigned { "u64" } else { "i64" }) }
+    if base == "int" || (base.is_empty() && (unsigned || signed)) { return .Scalar(if unsigned { "u32" } else { "i32" }) }
+    .Unsupported(x.s.clone())
+}
+
+priv fn declarator(mut x: Lex, move base: CType, typedefs: Map<str, str>, anon: str) -> CType {
+    let t = move base
+    while x.peek() == '*' { x.at += 1; t = .Ptr(Box.new(move t)) }
+    if x.peek() == '(' && x.at + 1 < x.s.len() && x.s.byte(x.at + 1) == '*' {
+        // `(*..)suffix`: the suffix belongs to what the inner declarator points at
+        let open = x.at
+        x.skip_parens()
+        t = suffix(mut x, move t, typedefs, anon)
+        let end = x.at
+        x.at = open + 1
+        t = declarator(mut x, move t, typedefs, anon)
+        x.at = end
+        return t
+    }
+    suffix(mut x, move t, typedefs, anon)
+}
+
+priv fn suffix(mut x: Lex, move base: CType, typedefs: Map<str, str>, anon: str) -> CType {
+    let b = x.peek()
+    if b == '[' {
+        x.at += 1
+        let flexible = x.peek() == ']'
+        let len: u64 = 0
+        while x.at < x.s.len() && x.s.byte(x.at) != ']' { len = len * 10 + (x.s.byte(x.at) - '0').to_u64(); x.at += 1 }
+        x.at += 1
+        let of = suffix(mut x, move base, typedefs, anon)
+        return .Array { of: Box.new(move of), len, flexible: flexible || len == 0 }
+    }
+    if b == '(' {
+        x.at += 1
+        let params: Vec<CType> = []
+        let variadic = false
+        loop {
+            let c = x.peek()
+            if c == ')' || c == 0 { x.at += 1; break }
+            if c == ',' { x.at += 1; continue }
+            if c == '.' { variadic = true; x.at += 3; continue }
+            let p = full(mut x, typedefs, "")
+            if !(p is .Void) { params.push(decay(move p)) }
+        }
+        return .Fn { params: move params, ret: Box.new(move base), variadic }
+    }
+    move base
+}
+
+/// A parameter of array or function type is really a pointer.
+pub fn decay(move t: CType) -> CType {
+    match move t {
+        .Array { of, .. } => .Ptr(move of)
+        .Fn { params, ret, variadic } => .Ptr(Box.new(CType.Fn { params: move params, ret: move ret, variadic }))
+        other => other
+    }
+}

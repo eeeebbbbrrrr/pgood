@@ -599,7 +599,7 @@ The generator needs only clang, which Blood needs already. Expect a few seconds,
   report.txt                         everything not bound, and why
 ```
 
-In the repository, `runtime/pgood/` holds the fixed part (`pgood.h`, `pgood.c`, `error.blood`, base types) and `rules/api/pg15.txt` to `pg19.txt` the index.
+In the repository, `runtime/c` holds `pgood.h` and `pgood.c`, `runtime/pgood` the Blood side of errors, `tool/bindgen/base` the base types, and `rules/api/pg15.txt` to `pg19.txt` the index.
 
 ### 9.1 The index
 

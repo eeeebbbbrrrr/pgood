@@ -1,0 +1,45 @@
+/// Compiles C and links the library that Postgres loads (06, section 6.3).
+namespace link
+
+priv const C_FLAGS: [str; 5] = ["-g0", "-O2", "-fPIC", "-ffunction-sections", "-c"]
+/// Compiles one C file with the flags of an install.
+pub fn compile(flags: Vec<str>, from: str, to: str, more: Vec<str>) needs { std.sys.Process } fails { base.Stop } {
+    let argv: Vec<str> = ["clang"]
+    for f in flags { argv.push(f.clone()) }
+    for f in C_FLAGS { argv.push(f.clone()) }
+    for f in more { argv.push(f.clone()) }
+    argv.push("-o"); argv.push(to.clone()); argv.push(from.clone())
+    let _ = base.output_of("compiling $from", argv, "")?
+}
+
+/// Links a library that exports only `exports`. On Linux a symbol that nobody defines links in silence, so it is looked for.
+pub fn link(server: str, exports: Vec<str>, objects: Vec<str>, out: str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    let mac = std.os.target() is .MacOs
+    let argv: Vec<str> = ["clang", "-o", out.clone()]
+    for o in objects { argv.push(o.clone()) }
+    base.put("$out.exports", export_list(exports, mac))?
+    if mac { for f in ["-bundle", "-bundle_loader", "$server", "-Wl,-dead_strip", "-Wl,-exported_symbols_list,$out.exports"] { argv.push(f.clone()) } }
+    else { for f in ["-shared", "-Wl,--gc-sections", "-Wl,--version-script=$out.exports"] { argv.push(f.clone()) } }
+    if std.sys.Fs.exists(out)? { std.sys.Fs.remove(out)? }     // macOS remembers the signature of the old file
+    let _ = base.output_of("linking $out", argv, "")?
+    if mac { return }
+    let has: Set<str> = Set.new()
+    for s in headers.exported(base.output_of("nm", ["nm", "-D", "--defined-only", "$server"], "")?, false) { has.insert(s.clone()) }
+    let lacking = undefined(base.output_of("nm", ["nm", "-D", "--undefined-only", out.clone()], "")?).filter { s => !has.contains(s) }
+    if !lacking.is_empty() { fail base.Stop { code: 1, why: "$out uses symbols that Postgres does not export: ${std.text.join(lacking, ", ")}" } }
+}
+pub fn export_list(exports: Vec<str>, mac: bool) -> str {
+    let out = if mac { "" } else { "{ global:\n" }
+    for e in exports { out.push(if mac { "_$e\n" } else { "$e;\n" }) }
+    if !mac { out.push("local: *; };\n") }
+    out
+}
+/// From `nm -D --undefined-only`: strong symbols without a version. The versioned ones are from libc.
+pub fn undefined(nm: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in nm.lines() {
+        let t = l.trim()
+        if t.starts_with("U ") && !t.contains("@") { out.push(t[2..t.len()].clone()) }
+    }
+    out
+}

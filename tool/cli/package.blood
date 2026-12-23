@@ -1,0 +1,14 @@
+/// The `pgood` command. See docs/plan/06-tooling-and-testing.md.
+Package {
+    name: "pgood"
+    src: "src"
+    entry: "pgood.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "base" }
+        Dep { name: "postgres", caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "source" }
+        Dep { name: "project", caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "testing", caps: [.Clock, .Fs, .Net, .Random] }
+    ]
+}

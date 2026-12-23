@@ -1,0 +1,334 @@
+/// Makes a set of headers compile where libraries that they include are not installed.
+///
+/// Nothing is known here about any library. Clang says what is missing:
+///
+/// 1. A header that is not found is replaced by an empty one, last on the search path.
+/// 2. A type name that is then unknown is declared as a struct without a body. C can point at it, and
+///    refuses everything that needs its size.
+/// 3. A declaration that clang refuses is taken out, whole. The types it declared are then unknown, so 2
+///    applies to them in turn.
+/// 4. An `#if` that asks about a macro which the missing header may define is taken out whole, with the
+///    declaration it is in. Clang would not complain: it would silently pick a branch.
+///
+/// Repeats until clang accepts the headers. So no size is ever made up, and anything compiled against the
+/// result, shims included, is checked by C itself. The server's files are not touched: an overlay
+/// (`-ivfsoverlay`) shows clang the edited text under the original path.
+///
+/// An error that has nothing to do with a missing header is a conflict between two headers. The later one is dropped.
+namespace headers
+
+pub const MAX_ROUNDS: u64 = 200
+
+priv struct Missing { header: str, users: Set<str> }          // users: files that include it, directly or not
+priv struct Problem { path: str, at: Span, message: str, root: u64 }      // at: line and column; root: line of the umbrella
+
+priv struct Repair {
+    out: str
+    umbrella: str
+    include_dir: str
+    missing: Vec<Missing>
+    types: Map<str, str>          // unknown type to the headers it may come from
+    refused: Set<str>             // names that turned out to be declared later
+    edited: Map<str, str>         // file to its new text
+    files: Map<str, Scan>         // the server's headers, read when the first one is missing
+    gone: Set<str>                // what was taken out
+    report: Vec<str>              // see `run_resolve`
+    conditions_done: u64          // for how many missing headers step 4 is done
+}
+
+/// Writes OUT/missing/, OUT/overlay.yaml and OUT/unresolved.txt, and removes dropped headers from UMBRELLA.
+/// unresolved.txt has a line for each thing done, tab-separated: `header NAME`, `type NAME CAUSE`,
+/// `decl NAME CAUSE WHERE REASON`, `condition NAME CAUSE WHERE`, `drop HEADER REASON`. A cause is one or more missing headers.
+pub fn run_resolve(out: str, include_dir: str, umbrella: str, flags: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed, std.Overflow, Stuck } {
+    let r = Repair { out: out.clone(), umbrella: umbrella.clone(), include_dir: include_dir.clone(), missing: [], types: Map.new(), refused: Set.new(), edited: Map.new(), files: Map.new(), gone: Set.new(), report: [], conditions_done: 0 }
+    std.sys.Fs.make_dir_all("$out/missing")?
+    let args: Vec<str> = []
+    // With warnings off, one that would be an error is off too.
+    for f in flags { if f != "-w" { args.push(f.clone()) } }
+    for a in ["-ivfsoverlay", "$out/overlay.yaml", "-idirafter", "$out/missing"] { args.push(a.clone()) }
+    for round in 0..MAX_ROUNDS {
+        r.write()?
+        let text = errors_of(args, umbrella)?
+        let problems = parse_problems(text, umbrella)?
+        let absent = first_absent(problems)
+        if absent is .Some(p) { r.add_missing(p)?; continue }
+        if r.conditions_done < r.missing.len() {
+            r.conditions_done = r.missing.len()
+            if r.take_out_conditions(args)? { continue }
+        }
+        if text.is_empty() { return }
+        if problems.is_empty() { fail Stuck { why: text } }
+        if r.fix_types(problems)? { continue }
+        // One at a time: dropping a header can settle other conflicts.
+        let conflict = r.first_conflict(problems)
+        if conflict is .Some(p) { r.drop_header(p)?; continue }
+        let progress = false
+        for p in problems { if r.take_out(p)? { progress = true } }
+        if !progress { r.drop_header(problems[0])? }
+    }
+    fail Stuck { why: "the headers still do not compile after $MAX_ROUNDS rounds" }
+}
+
+pub struct Stuck { pub why: str }
+
+/// Clang's errors, or empty if it accepts the headers.
+priv fn errors_of(flags: Vec<str>, umbrella: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.command("clang")
+    for a in flags { std.sys.arg(mut c, a) }
+    // A macro that is missing after a struct's body, such as a packing attribute, would read as a variable.
+    for a in ["-fsyntax-only", "-ferror-limit=0", "-fno-caret-diagnostics", "-Werror=missing-variable-declarations", umbrella.clone()] { std.sys.arg(mut c, a) }
+    try { let _ = std.sys.Process.run(c)?; "" } catch {
+        std.sys.Nonzero { output } => output.stderr
+        _ => ?
+    }
+}
+
+priv fn parse_problems(text: str, umbrella: str) -> Vec<Problem> fails { std.Malformed, std.Overflow } {
+    let out: Vec<Problem> = []
+    let root: u64 = 0
+    let head = "In file included from $umbrella:"
+    for l in text.lines() {
+        if l.starts_with(head) { root = std.text.parse_u64(word_at(l, head.len()))?; continue }
+        let .Ok(mark) = try l.find("error: ") else { continue }
+        // PATH:LINE:COLUMN: [fatal ]error: MESSAGE
+        let place = l[0..mark].clone().split(":")
+        if place.len() < 4 { continue }
+        let line = std.text.parse_u64(place[1])?
+        out.push(Problem { path: place[0].clone(), at: Span { start: line, end: std.text.parse_u64(place[2])? }, message: l[mark + 7..l.len()].clone(), root: if place[0] == umbrella { line } else { root } })
+    }
+    out
+}
+
+/// An error in a file that does not see a missing header, and that does not name anything we took out.
+priv fn Repair.first_conflict(r: Repair, ps: Vec<Problem>) -> Option<Problem> {
+    for p in ps {
+        let name = quoted(p.message)
+        if r.types.contains(name) || r.gone.contains(name) || p.path.starts_with("${r.out}/missing/") { continue }
+        if !r.sees_missing(p.path) { return .Some(p.clone()) }
+    }
+    .None
+}
+
+priv fn Repair.sees_missing(r: Repair, path: str) -> bool {
+    for m in r.missing { if m.users.contains(path) { return true } }
+    false
+}
+
+priv fn first_absent(ps: Vec<Problem>) -> Option<Problem> {
+    for p in ps { if p.message.ends_with("' file not found") { return .Some(p.clone()) } }
+    .None
+}
+
+priv fn quoted(s: str) -> str { let p = s.split("'"); if p.len() > 2 { p[1].clone() } else { "" } }
+
+priv fn Repair.write(r: Repair) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let roots: Vec<str> = []
+    for i in 0..r.edited.len() {
+        let copy = "${r.out}/missing/edited-$i"
+        std.sys.write_text(copy, r.edited.values_view()[i])?
+        roots.push("{ \"type\": \"file\", \"name\": \"${r.edited.keys_view()[i]}\", \"external-contents\": \"$copy\" }")
+    }
+    std.sys.write_text("${r.out}/overlay.yaml", "{ \"version\": 0, \"use-external-names\": false, \"roots\": [${std.text.join(roots, ",\n")}] }\n")?
+    let types = "#pragma once\n"
+    for t in r.types.keys_view() { types.push("typedef struct $t $t;\n") }
+    std.sys.write_text("${r.out}/missing/unknown-types", types)?
+    let lines: Vec<str> = []
+    for m in r.missing { lines.push("header\t${m.header}\n") }
+    for i in 0..r.types.len() { lines.push("type\t${r.types.keys_view()[i]}\t${r.types.values_view()[i]}\n") }
+    for l in r.report { lines.push("$l\n") }
+    std.sys.write_text("${r.out}/unresolved.txt", std.text.join(lines, ""))?
+}
+
+// ---- step 1
+
+priv fn Repair.add_missing(mut r: Repair, p: Problem) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, Stuck } {
+    let header = quoted(p.message)
+    for m in r.missing { if m.header == header { fail Stuck { why: "${p.path} includes $header in a way that cannot be replaced" } } }
+    let file = "${r.out}/missing/$header"
+    let dir = file[0..file.rfind("/") ?? 0].clone()
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text(file, "#include \"${r.out}/missing/unknown-types\"\n")?
+    if r.files.is_empty() {
+        for f in std.sys.Process.run(find_headers(r.include_dir))?.stdout.lines() { r.files.insert(f.clone(), scan(read_lossy(f)?)) }
+    }
+    r.missing.push(Missing { header: header.clone(), users: users_of(r.files, header, p.path) })
+}
+
+priv fn find_headers(dir: str) -> std.sys.Command {
+    let c = std.sys.command("find")
+    for a in ["-L", dir.clone(), "-name", "*.h"] { std.sys.arg(mut c, a) }
+    c
+}
+
+priv fn read_lossy(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { let b = std.sys.Fs.read(path)?; std.text.from_utf8_lossy(b[0..b.len()]) }
+
+/// The files that include `header`, or include one that does. `first` is where clang noticed.
+priv fn users_of(files: Map<str, Scan>, header: str, first: str) -> Set<str> {
+    let by: Map<str, Vec<str>> = Map.new()
+    for i in 0..files.len() { for x in files.values_view()[i].includes { by.push_entry(x.clone(), files.keys_view()[i].clone()) } }
+    let seen: Set<str> = Set.new()
+    let queue: Vec<str> = [first.clone()]
+    let _ = seen.insert(first.clone())
+    for f in by.lookup(header) ?? [] { if seen.insert(f.clone()) { queue.push(f.clone()) } }
+    let at: u64 = 0
+    while at < queue.len() {
+        let path = queue[at].clone()
+        at += 1
+        for i in 0..path.len() {
+            if path.byte(i) != '/' { continue }
+            for f in by.lookup(path[i + 1..path.len()].clone()) ?? [] { if seen.insert(f.clone()) { queue.push(f.clone()) } }
+        }
+    }
+    seen
+}
+
+/// The missing headers that `path` can see.
+priv fn Repair.cause(r: Repair, path: str) -> str {
+    let out: Vec<str> = []
+    for m in r.missing { if m.users.contains(path) { out.push(m.header.clone()) } }
+    if out.is_empty() { for m in r.missing { out.push(m.header.clone()) } }
+    std.text.join(out, " or ")
+}
+
+// ---- step 2
+
+/// Declares unknown types, and takes back those that C declares after all. False if there were none.
+priv fn Repair.fix_types(mut r: Repair, ps: Vec<Problem>) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let progress = false
+    for p in ps {
+        let .Some(at) = r.offset(p)? else { continue }
+        let text = r.text(p.path)?
+        let name = word_at(text, at)
+        if name.is_empty() || name.byte(0) <= '9' { continue }
+        if r.types.contains(name) {
+            // The real declaration comes later. What needed it earlier is taken out instead.
+            if p.message.contains("redefinition") { let _ = r.types.remove(name); let _ = r.refused.insert(name); progress = true }
+            continue
+        }
+        // `T (*f)(int)` with T unknown has a message of its own.
+        let unknown = p.message.starts_with("unknown type name") || p.message.starts_with("must use '")
+            || (p.message.contains("requires a specifier") || p.message.contains("type specifier missing")) && points_at_function(text, at + name.len())
+        if unknown && !r.refused.contains(name) && (r.sees_missing(p.path) || r.gone.contains(name)) { let c = r.cause(p.path); r.types.insert(name, c); progress = true }
+    }
+    progress
+}
+
+priv fn points_at_function(s: str, from: u64) -> bool {
+    let i = from
+    while i < s.len() && s.byte(i) == ' ' { i += 1 }
+    s[i..s.len()].starts_with("(*")
+}
+
+priv fn Repair.text(r: Repair, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if r.edited.lookup(path) is .Some(t) { t } else { read_lossy(path)? }
+}
+
+priv fn Repair.offset(r: Repair, p: Problem) -> Option<u64> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if p.path.starts_with("${r.out}/missing/") || p.path == r.umbrella { return .None }
+    let s = r.text(p.path)?
+    let line: u64 = 1
+    let i: u64 = 0
+    while line < p.at.start && i < s.len() { if s.byte(i) == '\n' { line += 1 }; i += 1 }
+    let at = i + p.at.end - 1
+    if at < s.len() { .Some(at) } else { .None }
+}
+
+// ---- step 3
+
+/// Takes out the declaration that `p` is in. False if there is none, or it is out already.
+priv fn Repair.take_out(mut r: Repair, p: Problem) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(at) = r.offset(p)? else { return false }
+    let s = r.text(p.path)?
+    for d in scan(s).decls {
+        if at < d.start || at >= d.end { continue }
+        r.edited.insert(p.path.clone(), blank(s, d, false))
+        let known = r.types.lookup(quoted(p.message))
+        let cause = if known is .Some(c) { c } else { r.cause(p.path) }
+        r.record(s[d.start..d.end].clone(), cause, "${r.short(p.path)}:${p.at.start}", p.message)
+        return true
+    }
+    false
+}
+
+priv fn Repair.short(r: Repair, path: str) -> str { if path.starts_with(r.include_dir) { path[r.include_dir.len() + 1..path.len()].clone() } else { path.clone() } }
+
+priv fn Repair.record(mut r: Repair, text: str, cause: str, place: str, why: str) {
+    let n = declared(text)
+    let name = if n.name.is_empty() || !n.tag.is_empty() && !text.starts_with("typedef") { n.tag.clone() } else { n.name.clone() }
+    // `struct Tag *` needs no declaration, so clang will not say that Tag is gone.
+    if !n.tag.is_empty() { let _ = r.gone.insert(n.tag.clone()); let _ = r.gone.insert("struct ${n.tag}"); let _ = r.gone.insert("union ${n.tag}"); let _ = r.gone.insert("enum ${n.tag}") }
+    let _ = r.gone.insert(name.clone())
+    if !n.tag.is_empty() { r.report.push("tag\t${n.tag}\t$cause") }
+    r.report.push("decl\t$name\t$cause\t$place\t$why")
+}
+
+priv fn Repair.drop_header(mut r: Repair, p: Problem) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, Stuck } {
+    if p.root <= 1 { fail Stuck { why: "${p.path}:${p.at.start}: ${p.message}" } }
+    let out = ""
+    let line: u64 = 0
+    for l in std.sys.Fs.read_text(r.umbrella)?.lines() {
+        line += 1
+        if line == p.root { r.report.push("drop\t${l.split("\"")[1]}\t${p.message}") } else { out.push(l); out.push("\n") }
+    }
+    std.sys.write_text(r.umbrella, out)?
+}
+
+// ---- step 4
+
+/// True if it changed anything.
+priv fn Repair.take_out_conditions(mut r: Repair, flags: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    // A name is not in doubt if Postgres defines or undefines it anywhere, or asks about it where the
+    // missing header cannot be seen, or if it is defined already.
+    let known: Set<str> = Set.new()
+    let inside: Set<str> = Set.new()
+    for m in r.missing { for u in m.users.items_view() { let _ = inside.insert(u.clone()) } }
+    for name in r.files.keys_view() {
+        let f = r.files.get_view(name) ?? continue
+        for d in f.defines { let _ = known.insert(d.clone()) }
+        if inside.contains(name) { continue }
+        for g in f.groups { for t in g.tests { let _ = known.insert(t.clone()) } }
+    }
+    for d in scan(macros_of(flags, r.umbrella)?).defines { let _ = known.insert(d.clone()) }
+    let changed = false
+    for path in inside.items_view() {
+        if !r.files.contains(path) { continue }
+        loop {
+            let s = r.text(path)?
+            let x = scan(s)
+            let hit: Option<(Span, str)> = .None
+            for g in x.groups {
+                for t in g.tests {
+                    if known.contains(t) || t.starts_with("PG") { continue }
+                    // Names that begin with `_` belong to the compiler. Too common to act on, so only noted.
+                    let line = "condition\t$t\t${r.cause(path)}\t${r.short(path)}"
+                    if t.starts_with("_") { if !r.report.contains(line) { r.report.push(line) }; continue }
+                    hit = .Some((g.span, t.clone()))
+                    break
+                }
+                if hit is .Some(_) { break }
+            }
+            let .Some(h) = hit else { break }
+            changed = true
+            let why = "whether ${h.1} is defined cannot be known"
+            let place = r.short(path)
+            let text = blank(s, h.0, true)
+            for d in x.decls {
+                if h.0.start <= d.start && d.start < h.0.end || d.start < h.0.start && h.0.start < d.end {
+                    r.record(s[d.start..d.end].clone(), r.cause(path), place, why)
+                    text = blank(text, d, false)
+                }
+            }
+            let once: Set<str> = Set.new()
+            for name in scan(s[h.0.start..h.0.end].clone()).defines { if once.insert(name.clone()) { let _ = r.gone.insert(name.clone()); r.report.push("decl\t$name\t${r.cause(path)}\t$place\t$why") } }
+            r.edited.insert(path.clone(), text)
+        }
+    }
+    changed
+}
+
+priv fn macros_of(flags: Vec<str>, umbrella: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.command("clang")
+    for a in flags { std.sys.arg(mut c, a) }
+    for a in ["-E", "-dM", umbrella.clone()] { std.sys.arg(mut c, a) }
+    try { std.sys.Process.run(c)?.stdout } catch { std.sys.Nonzero { output } => output.stdout, _ => ? }
+}

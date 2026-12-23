@@ -1,0 +1,2 @@
+/// Reads Postgres headers into a model, with clang.
+Package { name: "headers", src: "src" }

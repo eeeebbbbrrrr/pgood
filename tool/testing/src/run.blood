@@ -1,0 +1,123 @@
+/// Runs server tests: each in its own session and in a transaction that is rolled back.
+namespace testing
+
+pub struct Plan { pub items: Vec<source.Item>, pub order: Vec<u64>, pub sessions: u64, pub limit_ms: u64, pub first_only: bool }
+priv linear struct Job { conn: pg.Conn, index: u64, name: str }
+
+priv fn Job.drop(move j: Job) needs { std.sys.Net, std.sys.Poll } { let Job { conn, index: _, name: _ } = move j
+    conn.close() }
+
+priv fn expect_of(i: source.Item) -> source.Expect { match i.expects { .Some(e) => e.clone(), .None => source.Expect {} } }
+priv fn Plan.verdict(p: Plan, r: Ran) -> Verdict { judge(r, expect_of(p.items[r.index]), p.limit_ms) }
+
+/// Every test of the plan with its verdict, in the order they ended.
+pub fn run_all(s: postgres.Server, p: Plan) -> Vec<(Ran, Verdict)> needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop } {
+    let out: Vec<(Ran, Verdict)> = []
+    let waiting = p.order.clone()
+    let done: Set<u64> = Set.new()
+    while !waiting.is_empty() {
+        let round = one_round(s, p, waiting, p.sessions)
+        let b = blame(round, p.limit_ms)
+        let broke = false
+        for r in round {
+            if r.ending is .Lost { .. } { broke = true }
+            if r.ending is .Lost { .. } && r.ms < p.limit_ms + GRACE_MS && b.guilty != .Some(r.index) { continue }
+            done.insert(r.index)
+            out.push((r.clone(), p.verdict(r)))
+        }
+        if (broke || round.is_empty()) && !s.ready() { fail base.Stop { code: 1, why: "the server went away and did not come back; see ${s.log}" } }
+        for i in b.again {
+            for r in one_round(s, p, [i], 1) { done.insert(i); out.push((r.clone(), p.verdict(r))) }
+            if !s.ready() { fail base.Stop { code: 1, why: "the server went away and did not come back; see ${s.log}" } }
+        }
+        if p.first_only && (out.any { x => !(x.1 is .Passed) }) { return out }
+        waiting = waiting.filter { i => !done.contains(i) }
+    }
+    out
+}
+
+/// Runs tests on `sessions` workers until all are done, or the server stops taking connections.
+priv fn one_round(s: postgres.Server, p: Plan, order: Vec<u64>, sessions: u64) -> Vec<Ran> needs { std.sys.Host, std.tasks.Tasks } {
+    let jobs = std.sync.Channel.new<Job>(1)
+    defer std.sync.Channel.close_drain(move jobs) { move j => j.drop() }
+    let ended = std.sync.Channel.unbounded<Ran>()
+    defer std.sync.Channel.close_drain(move ended) { move r => { let _ = move r } }
+    let out: Vec<Ran> = []
+    scope {
+        let crew: Vec<u64> = []
+        for n in 0..std.num.min(sessions, order.len()) { crew.push(n) }
+        let working = fork { std.tasks.par_for(crew) { _ => work(jobs, ended, p.limit_ms) } }
+        // This thread opens the connections: std.sys.Unix is not shareable, and pkg/pg has no connect of its own for it.
+        for i in order {
+            let _ = ended.drain(mut out)
+            if p.first_only && (out.any { r => !(p.verdict(r) is .Passed) }) { break }
+            let conn = s.dial() catch { _ => break }
+            if jobs.send(Job { conn, index: i, name: p.items[i].name.clone() }) is .Err(e) {
+                let (.Full { item } | .Closed { item }) = e
+                item.drop()
+            }
+        }
+        jobs.close()
+        std.tasks.Task.join_ok(move working)
+    }
+    let _ = ended.drain(mut out)
+    out
+}
+
+priv fn work(jobs: std.sync.Channel<Job>, ended: std.sync.Channel<Ran>, limit_ms: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    loop {
+        let job = jobs.recv() catch { _ => return }
+        let Job { conn, index, name } = move job
+        let r = one(mut conn, index, name, limit_ms)
+        conn.close()
+        let _ = ended.send(r)
+    }
+}
+
+/// Kills a backend that a cancel did not stop. Ends early when canceled itself.
+priv fn watchdog(pid: u32, ms: u64) needs { std.sys.Process, std.tasks.Tasks } {
+    std.tasks.sleep(std.time.millis(ms.to_i64())) catch { _ => return }
+    std.sys.Process.kill(pid.to_u64(), postgres.SIGQUIT) catch { _ => {} }
+}
+
+priv fn one(mut c: pg.Conn, index: u64, name: str, limit_ms: u64) -> Ran needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    let pid = c.backend_pid()
+    let from = std.sys.Clock.now()
+    let left = ""
+    let ending: Ending = scope {
+        let dog = fork { watchdog(pid, limit_ms + GRACE_MS) }
+        let r: Result<(), pg.Error> = try {
+            let _ = c.simple_query("set application_name = '$name'; set statement_timeout = $limit_ms")?
+            let _ = c.simple_query("begin")?
+            let _ = c.simple_query("select pgood_tests.\"$name\"()")?
+            ()
+        }
+        std.tasks.Task.cancel(move dog)
+        ending_of(r, mut c)
+    }
+    let ms = ((std.sys.Clock.now() - from) / 1_000_000)
+    if !(ending is .Lost { .. }) {
+        left = try {
+            let _ = c.simple_query("rollback")?
+            let r = c.simple_query("select pgood_tests.pgood_left_behind()")?
+            cell(r[0].rows[0], 0)
+        } catch { e => "a session that cannot go on: ${std.text.show(e)}" }
+    }
+    Ran { index, pid, ms, ending, left }
+}
+priv fn ending_of(r: Result<(), pg.Error>, mut c: pg.Conn) -> Ending {
+    match r {
+        .Ok(_) => .Done
+        .Err(.Server(e)) if e.code != "57P02" && e.severity != "FATAL" => .Raised { code: e.code.clone(), message: e.message.clone(), detail: e.detail.clone() }
+        .Err(.Server(_)) => .Lost { told: true }
+        .Err(_) => .Lost { told: c.drain_notices().any { n => n.code == "57P02" } }
+    }
+}
+priv fn cell(row: Vec<Option<Vec<u8>>>, i: u64) -> str { match row[i] { .Some(b) => (std.text.from_utf8_slice(b) ?? "").clone(), .None => "" } }
+
+/// Creates the functions of a library in the database that every test uses.
+pub fn install(s: postgres.Server, b: project.Built) needs { std.sys.Host } fails { base.Stop } {
+    let c = s.dial() catch { e => fail base.Stop { code: 1, why: "cannot connect: ${std.text.show(e)}" } }
+    defer c.close()
+    let _ = c.simple_query("${b.functions}${b.tests}".replace(":library", "'${b.library.replace("'", "''")}'")) catch { e => fail base.Stop { code: 1, why: "creating the functions: ${std.text.show(e)}" } }
+}

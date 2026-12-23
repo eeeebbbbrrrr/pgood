@@ -20,7 +20,7 @@ pub struct Calls {
 priv struct Crossing { author: str, wire: str, c: str }
 
 /// Pointers cross as addresses and everything else as itself; `.None` if the type has no equivalent.
-priv fn crossing(m: Model, f: Facts, t: CType, mut need: Needed) -> Option<Crossing> {
+priv fn crossing(m: headers.Model, f: headers.Facts, t: headers.CType, mut need: Needed) -> Option<Crossing> {
     let author = blood_type(m, f, t, mut need)?
     match t {
         .Ptr(_) => .Some(Crossing { author, wire: "u64", c: "uint64" })
@@ -29,7 +29,7 @@ priv fn crossing(m: Model, f: Facts, t: CType, mut need: Needed) -> Option<Cross
     }
 }
 
-pub fn emit_calls(m: Model, f: Facts, exports: Set<str>, umbrella: str, rules: Rules, mut need: Needed) -> Calls {
+pub fn emit_calls(m: headers.Model, f: headers.Facts, exports: Set<str>, umbrella: str, rules: Rules, mut need: Needed) -> Calls {
     let o = Calls { services: "namespace pgsys\n", wrappers: "namespace pgsys\n", shims: "#include \"$umbrella\"\n#include \"pgood.h\"\n${rules.prototypes}", globals: "namespace pgsys\npub extern service Globals {\n", symbols: [], shim_count: 0, by_value: 0, record_results: 0, volatiles: 0, not_exported: 0, skipped: [], left_out: [] }
     let ops: Map<str, str> = Map.new()          // service to its operations
     for x in m.functions.values_view() {
@@ -48,7 +48,7 @@ pub fn emit_calls(m: Model, f: Facts, exports: Set<str>, umbrella: str, rules: R
         if g.header.is_empty() || !exports.contains(g.name) { continue }
         if is_volatile(g.typ) {
             // Blood would load it once and keep the value, so C reads it.
-            let x = Function { name: g.name.clone(), header: g.header.clone(), typ: "${g.typ} (void)", args: [], is_static: false, variadic: false, noreturn: false, is_data: true }
+            let x = headers.Function { name: g.name.clone(), header: g.header.clone(), typ: "${g.typ} (void)", args: [], is_static: false, variadic: false, noreturn: false, is_data: true }
             if emit_function(m, f, x, true, mut need, mut ops, mut o) { o.volatiles += 1 }
             continue
         }
@@ -67,12 +67,12 @@ pub fn emit_calls(m: Model, f: Facts, exports: Set<str>, umbrella: str, rules: R
 }
 
 /// The type that the signature of `x` lacks, or empty.
-priv fn lacks_in(m: Model, x: Function) -> str {
+priv fn lacks_in(m: headers.Model, x: headers.Function) -> str {
     for a in x.args { let g = m.lacks(m.ctype(a.typ, "")); if !g.is_empty() { return g } }
     m.lacks(m.ctype(x.typ, ""))
 }
 
-priv fn pointee(m: Model, f: Facts, t: CType, mut need: Needed) -> str {
+priv fn pointee(m: headers.Model, f: headers.Facts, t: headers.CType, mut need: Needed) -> str {
     if t is .Record(s) { need.add(s); return ident(s) }
     blood_type(m, f, t, mut need) ?? "()"
 }
@@ -81,7 +81,7 @@ priv fn is_volatile(typ: str) -> bool { typ.contains("volatile") && !typ.contain
 
 /// Writes the service operation, the wrapper and the shim. False if a type has no equivalent.
 /// A shim returns the error that Postgres raised, or NULL. One for a function that cannot raise is a plain call.
-priv fn emit_function(m: Model, f: Facts, x: Function, nothrow: bool, mut all: Needed, mut ops: Map<str, str>, mut o: Calls) -> bool {
+priv fn emit_function(m: headers.Model, f: headers.Facts, x: headers.Function, nothrow: bool, mut all: Needed, mut ops: Map<str, str>, mut o: Calls) -> bool {
     let need = Needed.new()          // nothing, if the function turns out to have no equivalent
     let author: Vec<str> = []
     let wire: Vec<str> = []
@@ -91,7 +91,7 @@ priv fn emit_function(m: Model, f: Facts, x: Function, nothrow: bool, mut all: N
     let records: u64 = 0
     for i in 0..x.args.len() {
         let a = x.args.get_view(i) ?? break
-        let t = decay(m.ctype(a.typ, ""))
+        let t = headers.decay(m.ctype(a.typ, ""))
         let .Some(k) = crossing(m, f, t, mut need) else { return false }
         let name = ident(if a.name.is_empty() { "a$i" } else { a.name.clone() })
         author.push("$name: ${k.author}")

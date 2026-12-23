@@ -1,0 +1,9 @@
+/// Compiles C and links the extension library.
+Package {
+    name: "link"
+    src: "src"
+    deps: [
+        Dep { name: "base" }
+        Dep { name: "headers" }
+    ]
+}

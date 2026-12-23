@@ -9,15 +9,15 @@ pub struct Types {
     pub checked: u64           // of these, compared with C
     pub field_functions: u64
     pub left_out: Vec<(str, str)>      // field, and the type it lacks
-    pub unmapped: Vec<str>     // `Record: reason`; emitted as bytes of the right size
-    pub notes: Vec<str>        // `Record: why it is not checked`
+    pub unmapped: Vec<str>     // `headers.Record: reason`; emitted as bytes of the right size
+    pub notes: Vec<str>        // `headers.Record: why it is not checked`
 }
 
 /// One slot of a Blood struct: a member, or the bytes a run of bitfields occupies.
 priv struct Slot { name: str, typ: str, hidden: bool }
 
 /// Emits every record in `need`, which grows as members mention others.
-pub fn emit_types(m: Model, f: Facts, mut need: Needed) -> Types {
+pub fn emit_types(m: headers.Model, f: headers.Facts, mut need: Needed) -> Types {
     let o = Types { types: "namespace pgsys\n", fields: "namespace pgsys\n", tests: "namespace pgsys\n", mapped: 0, checked: 0, field_functions: 0, left_out: [], unmapped: [], notes: [] }
     let i: u64 = 0
     while i < need.names.len() {
@@ -52,7 +52,7 @@ pub fn emit_types(m: Model, f: Facts, mut need: Needed) -> Types {
     o
 }
 
-priv fn record_slots(m: Model, f: Facts, r: Record, mut need: Needed, mut bad: str) -> Vec<Slot> {
+priv fn record_slots(m: headers.Model, f: headers.Facts, r: headers.Record, mut need: Needed, mut bad: str) -> Vec<Slot> {
     let slots: Vec<Slot> = []
     let runs: u64 = 0
     let i: u64 = 0
@@ -79,7 +79,7 @@ priv fn record_slots(m: Model, f: Facts, r: Record, mut need: Needed, mut bad: s
 }
 
 /// First byte and end of the run of bitfields that starts at member `at`.
-priv fn bit_run(f: Facts, r: Record, at: u64) -> (u64, u64) {
+priv fn bit_run(f: headers.Facts, r: headers.Record, at: u64) -> (u64, u64) {
     let first = std.u64.MAX
     let end: u64 = 0
     for i in at..r.members.len() {
@@ -92,7 +92,7 @@ priv fn bit_run(f: Facts, r: Record, at: u64) -> (u64, u64) {
 }
 
 /// A function per member that returns its address, and a getter and setter per bitfield.
-priv fn emit_fields(m: Model, f: Facts, r: Record, mut need: Needed, mut o: Types) {
+priv fn emit_fields(m: headers.Model, f: headers.Facts, r: headers.Record, mut need: Needed, mut o: Types) {
     let q = ident(r.name)
     for x in m.reachable(r) {
         if x.bitfield { continue }
@@ -120,7 +120,7 @@ priv fn emit_fields(m: Model, f: Facts, r: Record, mut need: Needed, mut o: Type
     }
 }
 
-priv fn emit_bitfield(q: str, name: str, slot: str, at: u64, b: Bits, word: str, mut out: str) {
+priv fn emit_bitfield(q: str, name: str, slot: str, at: u64, b: headers.Bits, word: str, mut out: str) {
     let shift = b.mask.trailing_zeros()
     let load: Vec<str> = []
     let store = ""
@@ -135,7 +135,7 @@ priv fn emit_bitfield(q: str, name: str, slot: str, at: u64, b: Bits, word: str,
     out.push("pub fn $q.with_$name(s: $q, v: $typ) -> $q { let w = ($write << $shift) & ${b.mask}; let b = s.$slot$store; $q { $slot: b, ..s } }\n")
 }
 
-pub fn emit_constants(m: Model, f: Facts, mut count: u64) -> str {
+pub fn emit_constants(m: headers.Model, f: headers.Facts, mut count: u64) -> str {
     let s = "namespace pgsys\n"
     let seen: Set<str> = Set.new()
     for k in f.constants { if seen.insert(k.name.clone()) { s.push("pub const ${ident(k.name)}: ${k.typ} = ${k.value}\n"); count += 1 } }
@@ -154,7 +154,7 @@ pub fn emit_constants(m: Model, f: Facts, mut count: u64) -> str {
 pub struct Nodes { pub code: str, pub tags: u64, pub with_record: u64, pub depth: u64 }
 
 /// `T_Var` has the record `Var`. A node begins with its base, or with the tag itself.
-pub fn emit_nodes(m: Model) -> Nodes {
+pub fn emit_nodes(m: headers.Model) -> Nodes {
     let o = Nodes { code: "namespace pgsys\n", tags: 0, with_record: 0, depth: 0 }
     let .Some(tags) = m.enums.get_view("NodeTag") else { return o }
     let done: Set<str> = Set.new()
@@ -196,7 +196,7 @@ priv fn base_trait(b: str, mut done: Set<str>, mut code: str) {
 }
 
 /// The types `name` begins with, outermost first, ending in `NodeTag`. Empty if it is not a node.
-priv fn bases_of(m: Model, name: str) -> Vec<str> {
+priv fn bases_of(m: headers.Model, name: str) -> Vec<str> {
     let out: Vec<str> = []
     let at = name.clone()
     loop {

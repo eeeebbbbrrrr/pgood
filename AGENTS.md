@@ -10,7 +10,7 @@ A framework and toolchain for writing PostgreSQL extensions in the Blood languag
 - `docs/plan/REQUIREMENTS.md`: what the maintainer asked for. Only the maintainer changes it.
 - `docs/plan/PACKAGES.md`: one-page outline of every part of the project. Start here.
 - `docs/plan/PROBES.md`: what was learned by compiling and running small programs.
-- `tool/`: the command-line tools, in Blood. `tool/pgood` is the command that authors use, with `test` so far ([how to run it](tool/pgood/README.md)); `tool/bindgen` generates bindings; `tool/analyze` infers how Postgres functions must be used.
+- `tool/`: the command-line tools, in Blood. `tool/cli` is the command that authors use, with `test` so far ([how to run it](tool/cli/README.md)); `tool/bindgen` generates bindings; `tool/analyze` infers how Postgres functions must be used.
 - `runtime/pgood`: the handwritten part of every extension. `runtime/testing` is added to test builds only, and `runtime/tests` is the project that tests the runtime.
 - `docs/plan/`: the design. `PLAN.md` is the entry point; numbered files are subsystem specs, and `90-review.md` is the review and what was done about each finding.
 

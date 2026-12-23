@@ -8,10 +8,12 @@ Blood's unit of code is a **package** (a crate, in Rust terms). A **workspace** 
 
 ```text
 runtime/                 linked into every extension
-  pgood/                 the core: errors, memory contexts, datums, varlena, TOAST, SPI
+  pgood/                 the core, four things only: errors, SQL values, memory contexts, SQL generation
   testing/               what a test build adds: faults, and a check for what a test left behind
   tests/                 the tests of the runtime, run by `pgood test`
   c/                     one small C helper that catches a Postgres error; no logic
+  testing/               added to test builds only: faults on demand, and what a test left behind
+  tests/                 the tests of the runtime, a PGOOD project like any other
 
 (generated on the developer's machine, never committed)
   pgsys/                 raw Postgres: structs, constants, globals, functions
@@ -20,7 +22,8 @@ runtime/                 linked into every extension
 rules/                   data        what cannot be inferred, with evidence
 
 tool/                    the `pgood` command; package.lock pins the Blood packages it uses
-  cli/                   commands, arguments, output
+  base/                  files, running programs, where things are
+  cli/                   commands, arguments, output; the package is named `pgood`
   project/               pgood.toml, build plan, generated workspace, caching
   postgres/              install, run and stop several Postgres versions
   headers/               read Postgres headers into a model
@@ -34,9 +37,23 @@ tool/                    the `pgood` command; package.lock pins the Blood packag
   lsp/                   editor support
 
 examples/                complete extensions, tested on every major
-probes/                  evidence for design assumptions
+probes/                  being emptied (AGENTS.md); nothing new goes here
 docs/
 ```
+
+## What exists
+
+| Package | State |
+|---|---|
+| `tool/base`, `cli`, `project`, `postgres`, `link`, `testing` | What `pgood test` needs ([06](06-tooling-and-testing.md), section 8.7) |
+| `tool/source`, `schema` | Small stand-ins: two annotations, four types, no version gates |
+| `tool/headers`, `bindgen` | Complete `pgsys` for five majors. Inferred contracts are not joined yet |
+| `tool/analyze` | Works on five majors; still a program of its own, not linked into `pgood` |
+| `runtime/c`, `runtime/pgood` | Errors and traps. Part of `runtime/pgood` is compiled into `pgsys`, because generated wrappers return `pgood.Error` |
+| `rules/` | `core.txt`: the macros and functions that the runtime itself needs |
+| `tool/rules`, `lsp`, `vendor`, `examples/`, generated `pgapi` | Not started |
+
+New code goes into its package here from the first commit. If none fits, change this page first.
 
 ## What an extension uses
 
@@ -48,7 +65,7 @@ docs/
 
 | Package | An author uses it for | Typical extension |
 |---|---|---|
-| `pgood` | SQL functions, types, errors, memory contexts, SPI, zero-copy data | always |
+| `pgood` | SQL functions, types, errors, memory contexts, zero-copy data | always |
 | `pgapi` | calling Postgres internals through types that refuse misuse; hooks; access methods; foreign data wrappers | often |
 | `pgsys` | raw pointers and structs, when nothing else will do | rarely |
 

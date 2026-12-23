@@ -606,7 +606,7 @@ Locking, visibility, invalidation and background workers need more than one conn
 
 ### 8.7 What exists
 
-[`tool/pgood`](../../tool/pgood/) runs the tests of the runtime ([`runtime/tests`](../../runtime/tests/)): 22 in a server and one pure, on five majors, dev and release (RAN, macOS arm64 and Linux x86-64). It has `[SEL...] [FILTER...]`, `--list`, `-j`, `-x`, `--seed`, `--timeout`, `--release` and `--keep`, plus `--pg-config` and `-C`. A crash, a hang, a hang that ignores its cancel, a wrong SQLSTATE and interrupts left held were each reported for the right test, also with two tests crashing among eight sessions (RAN on macOS, by hand, on a project made to fail; no kept test covers that yet).
+[`tool/cli`](../../tool/cli/) runs the tests of the runtime ([`runtime/tests`](../../runtime/tests/)): 22 in a server and one pure, on five majors, dev and release (RAN, macOS arm64 and Linux x86-64). It has `[SEL...] [FILTER...]`, `--list`, `-j`, `-x`, `--seed`, `--timeout`, `--release` and `--keep`, plus `--pg-config` and `-C`. A crash, a hang, a hang that ignores its cancel, a wrong SQLSTATE and interrupts left held were each reported for the right test, also with two tests crashing among eight sessions (RAN on macOS, by hand, on a project made to fail; no kept test covers that yet).
 
 | | Time on an M4 Pro, Postgres 18.6 |
 |---|---|
@@ -617,7 +617,7 @@ Locking, visibility, invalidation and background workers need more than one conn
 
 It differs from this section so far:
 
-- **Annotations are read by a stand-in for `tool/source`** (4.4, TOOLING-5): [`scan.blood`](../../tool/pgood/src/scan.blood), a small reader that knows Blood's strings, comments and brackets. It finds `@pg.test`, with `sqlstate` and `error`, and `@pg.fn`, on a `pub fn` whose parameters and result are `i32`, `i64`, `bool` or `str`. Any other `@pg.` annotation is an error, so nothing is ignored in silence. There are no gates: the same source must build on every major.
+- **Annotations are read by a stand-in for `tool/source`** (4.4, TOOLING-5): [`scan.blood`](../../tool/source/src/scan.blood), a small reader that knows Blood's strings, comments and brackets. It finds `@pg.test`, with `sqlstate` and `error`, and `@pg.fn`, on a `pub fn` whose parameters and result are `i32`, `i64`, `bool` or `str`. Any other `@pg.` annotation is an error, so nothing is ignored in silence. There are no gates: the same source must build on every major.
 - **`@pg.fn` gives a plain function, not a member of an extension.** There is no `CREATE EXTENSION` until 04 generates one, so 8.3 does not hold yet.
 - **Installs come from `--pg-config` or `PGOOD_PG_CONFIG`**, until `pgood init`. No image is made: the library is loaded by its path.
 - **The runner's own checks after a test** are `pgood_call`, the transaction level, the interrupt counts and saved errors. Memory growth and Postgres's leak warnings are not checked.
