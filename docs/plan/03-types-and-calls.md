@@ -654,7 +654,7 @@ pub trait Binary {
 - A type with `impl pgood.Binary` gets `RECEIVE` and `SEND`. No word in the annotation is needed. By custom, integers are big-endian.
 - `parse` takes an owned `str`, so the glue makes one copy: Blood refuses to split a lent text that a function calls `str` (`view_escapes`).
 - **Typmod**, as in `vec(3)`, is not built. `pgood` says so for `typmod:`.
-- **Subscripts and statistics.** `@pg.type(subscript: f, analyze: g)` name functions with an `internal` argument (7.9). `f` returns a `pgsys.SubscriptRoutines` that `pgapi.SubscriptRoutines_table.fill` has filled with the author's layers: `runtime/tests/src/subscripts.blood` is a complete one. The inferred contract of `transform` has no `fails` yet, so a subscript of a wrong type cannot be reported well.
+- **Subscripts and statistics.** `@pg.type(subscript: f, analyze: g)` name functions with an `internal` argument (7.9). `f` returns a `pgsys.SubscriptRoutines` that `pgapi.SubscriptRoutines_table.fill` has filled with the author's layers: `runtime/tests/src/subscripts.blood` is a complete one, with its errors.
 
 ### 9.4 Comparison and hashing
 

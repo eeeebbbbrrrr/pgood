@@ -20,14 +20,16 @@ pub fn six_subscript(cx: pgood.Context, _unused: std.ffi.MutPtr<()>) -> std.ffi.
 }
 pub layer SixSubscript: pgapi.SubscriptRoutines_calls needs { pgapi.SubscriptExecSteps_table, pgsys.Raw } {
     /// The subscript becomes an int4, and so does the result.
-    fn transform(sbsref: pgapi.SubscriptingRef, indirection: pgapi.List, pstate: pgapi.ParseState, isSlice: bool, isAssignment: bool) {
-        let (s, p) = (sbsref.raw(), pstate.raw())
-        try {
-            let i = std.ffi.MutPtr.from_raw<pgsys.A_Indices>(pgsys.list_nth(indirection.raw(), 0)?.raw()).read()
-            let e = pgsys.transformExpr(p, i.uidx, p.read().p_expr_kind)?
-            let e = pgsys.coerce_to_target_type(p, e, pgsys.exprType(e)?, pgsys.Oid { v: pgsys.INT4OID.to_u32() }, -1, pgsys.COERCION_ASSIGNMENT, pgsys.COERCE_IMPLICIT_CAST, -1)?
-            s.write(pgsys.SubscriptingRef { refupperindexpr: pgsys.lappend(std.ffi.MutPtr.null(), std.ffi.MutPtr.from_raw(e.raw()))?, refrestype: pgsys.Oid { v: pgsys.INT4OID.to_u32() }, reftypmod: -1, ..s.read() })
-        } catch { _ => {} }
+    fn transform(sbsref: pgapi.SubscriptingRef, indirection: pgapi.List, pstate: pgapi.ParseState, isSlice: bool, isAssignment: bool) fails { pgood.Error } {
+        let (s, p, int4) = (sbsref.raw(), pstate.raw(), pgsys.Oid { v: pgsys.INT4OID.to_u32() })
+        if isSlice { fail pgood.Error.new(pgsys.ERRCODE_FEATURE_NOT_SUPPORTED, "a six has no slices") }
+        if indirection.raw().read().length != 1 { fail pgood.Error.new(pgsys.ERRCODE_ARRAY_SUBSCRIPT_ERROR, "a six has one subscript") }
+        let i = std.ffi.MutPtr.from_raw<pgsys.A_Indices>(pgsys.list_nth(indirection.raw(), 0)?.raw()).read()
+        let e = pgsys.transformExpr(p, i.uidx, p.read().p_expr_kind)?
+        let e = pgsys.coerce_to_target_type(p, e, pgsys.exprType(e)?, int4, -1, pgsys.COERCION_ASSIGNMENT, pgsys.COERCE_IMPLICIT_CAST, -1)?
+        // Null says that there is no cast.
+        if e.is_null() { fail pgood.Error.new(pgsys.ERRCODE_DATATYPE_MISMATCH, "the subscript of a six must be an integer") }
+        s.write(pgsys.SubscriptingRef { refupperindexpr: pgsys.lappend(std.ffi.MutPtr.null(), std.ffi.MutPtr.from_raw(e.raw()))?, refrestype: int4, reftypmod: -1, ..s.read() })
     }
     fn exec_setup(sbsref: pgapi.SubscriptingRef, sbsrefstate: pgapi.SubscriptingRefState, methods: pgapi.SubscriptExecSteps) {
         let m = methods.raw()
@@ -60,6 +62,14 @@ pub layer SixCheck: pgapi.SubscriptExecSteps_calls needs { pgsys.Raw } {
     assert pgood.testing.Server.value("select sum(x[2]) from sixes where x[1] > 4")? == "40"
 }
 @pg.test(error: "a six has no element 5", sqlstate: "2202E") pub fn a_subscript_can_be_wrong() needs { pgood.testing.Server } fails { pgood.Error } { pgood.testing.Server.run("select ('10'::six)[5]")? }
+priv fn refused(sql: str) -> str needs { pgood.testing.Server } fails { pgood.Error } { let e = pgood.testing.Server.error(sql)?
+    "${e.sqlstate()} ${e.message}" }
+@pg.test pub fn a_statement_can_have_a_wrong_subscript() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert refused("select ('10'::six)[point '(1,2)']")? == "42804 the subscript of a six must be an integer"
+    assert refused("select ('10'::six)[1:2]")? == "0A000 a six has no slices"
+    assert refused("select ('10'::six)[1][2]")? == "2202E a six has one subscript"
+    assert refused("select ('10'::six)[nothing]")? == "42703 column \"nothing\" does not exist"
+}
 @pg.test pub fn a_type_can_have_its_own_statistics() needs { pgood.testing.Server } fails { pgood.Error } {
     pgood.testing.Server.run("create table sixes as select n::text::six as x, n from generate_series(1, 9) n")?
     pgood.testing.Server.run("analyze sixes")?
