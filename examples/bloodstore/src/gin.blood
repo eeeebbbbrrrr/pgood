@@ -9,20 +9,20 @@ const HAS_ALL: i16 = 4
 
 /// The entries of a stored map.
 @pg.fn(immutable, parallel_safe)
-pub fn bloodstore_entries(m: Store, n: std.ffi.MutPtr<i32>) -> std.ffi.MutPtr<pgsys.Datum> needs { pgsys.Raw } fails { pgood.Error } {
+pub fn bloodstore_entries(cx: pgood.Context, m: Store, n: std.ffi.MutPtr<i32>) -> std.ffi.MutPtr<pgsys.Datum> needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
     let all = pair_entries(m)
     for k in key_entries(m) { all.push(k.clone()) }
-    listed_for_gin(all, n)?
+    listed_for_gin(cx, all, n)?
 }
 /// Its pairs alone.
 @pg.fn(immutable, parallel_safe)
-pub fn bloodstore_pairs(m: Store, n: std.ffi.MutPtr<i32>) -> std.ffi.MutPtr<pgsys.Datum> needs { pgsys.Raw } fails { pgood.Error } { listed_for_gin(pair_entries(m), n)? }
+pub fn bloodstore_pairs(cx: pgood.Context, m: Store, n: std.ffi.MutPtr<i32>) -> std.ffi.MutPtr<pgsys.Datum> needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } { listed_for_gin(cx, pair_entries(m), n)? }
 
-fn listed_for_gin(entries: Vec<Vec<u8>>, n: std.ffi.MutPtr<i32>) -> std.ffi.MutPtr<pgsys.Datum> needs { pgsys.Raw } fails { pgood.Error } {
-    let out = std.ffi.MutPtr.from_raw<pgsys.Datum>(pgsys.palloc(8 * entries.len())?.raw())
-    for i in 0..entries.len() { out.write_at(i, pgsys.Datum { v: pgood.bytes_out(entries[i])? }) }
+fn listed_for_gin(cx: pgood.Context, entries: Vec<Vec<u8>>, n: std.ffi.MutPtr<i32>) -> std.ffi.MutPtr<pgsys.Datum> needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
     n.write(entries.len().to_i32())
-    out
+    let all: Vec<pgsys.Datum> = []
+    for e in entries { all.push(cx.bytes(e)?.datum()) }
+    cx.place_all(all)?
 }
 
 /// The entries to look for. What is on the right of the operator is a map, a key or a list of keys. `hashed` says of each entry
@@ -32,10 +32,9 @@ pub fn bloodstore_wanted(cx: pgood.Context, @pg.arg(type: "bloodstore") right: p
     let entries = wanted(cx, right, operator)?
     // Every map has all of nothing.
     if entries.is_empty() && operator != HAS_ONE { mode.write(pgsys.GIN_SEARCH_MODE_ALL) }
-    let flags = std.ffi.MutPtr.from_raw<u64>(pgsys.palloc(8 * entries.len())?.raw())
-    for i in 0..entries.len() { flags.write_at(i, if is_hashed(entries[i]) { 1 } else { 0 }) }
-    hashed.write(flags)
-    listed_for_gin(entries, n)?
+    let flags: Vec<u64> = [if is_hashed(e) { 1u64 } else { 0 } for e in entries]
+    hashed.write(cx.place_all(flags)?)
+    listed_for_gin(cx, entries, n)?
 }
 fn wanted(cx: pgood.Context, right: pgsys.Datum, operator: i16) -> Vec<Vec<u8>> needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
     match operator {

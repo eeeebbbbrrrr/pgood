@@ -73,6 +73,25 @@ pub fn Context.bytes(cx: Context, b: [u8]) -> Bytea from { cx } needs { Mem } fa
 pub fn Context.name(cx: Context, s: str) -> Name from { cx } needs { Mem } fails { Error } { Mem.name(cx, s)? }
 pub fn Context.raw(cx: Context) -> std.ffi.MutPtr<pgsys.MemoryContextData> needs { std.Unsafe, Core } { std.ffi.MutPtr.from_raw(address_of_one<Context>(cx)) }
 
+// ---- memory that Postgres gets: for a function whose result or argument is a pointer
+
+/// Copies `x` into the context, for Postgres to keep: `cx.place(pgsys.GISTENTRY { key, ..old })?`.
+pub fn Context.place<T: Copy>(cx: Context, move x: T) -> std.ffi.MutPtr<T> needs { pgsys.Raw } fails { Error } {
+    let p = std.ffi.MutPtr.from_raw<T>(pgsys.MemoryContextAlloc(cx.raw(), std.mem.size_of<T>())?.raw())
+    p.write(move x)
+    p
+}
+/// Copies a list, one element after the other, as C wants an array.
+pub fn Context.place_all<T: Copy>(cx: Context, xs: [T]) -> std.ffi.MutPtr<T> needs { pgsys.Raw } fails { Error } {
+    let p = std.ffi.MutPtr.from_raw<T>(pgsys.MemoryContextAlloc(cx.raw(), std.mem.size_of<T>() * xs.len())?.raw())
+    copy_words(p.raw(), address_of<T>(xs), std.mem.size_of<T>() * xs.len())
+    p
+}
+/// A struct of which every byte is 0.
+pub fn Context.zeroed<T: Copy>(cx: Context) -> std.ffi.MutPtr<T> needs { pgsys.Raw } fails { Error } {
+    std.ffi.MutPtr.from_raw(pgsys.MemoryContextAllocZero(cx.raw(), std.mem.size_of<T>())?.raw())
+}
+
 /// The context itself, to make things in.
 pub fn Child.cx(c: Child) -> view Context from { c } needs { Mem } { Mem.lent(c) }
 /// Frees what is in it, and keeps the context.

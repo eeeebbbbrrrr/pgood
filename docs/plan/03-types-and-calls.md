@@ -545,6 +545,7 @@ A result needs no check in the glue: a refined value has passed the Blood rule. 
 - **`internal` is `std.ffi.MutPtr<T>`**, as an argument and as a result. Postgres has these for the functions that its own parts call: index support, planner support, subscripts, statistics. SQL cannot call a function with such an argument, so it is safe that the address is not checked.
 - **`std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>` is the call itself**, and no argument in SQL. A window function needs it.
 - `runtime/tests/src/inward.blood` has a GIN class, a planner support function and a window function in this form.
+- **What Postgres gets by pointer is made with the context**: `cx.place(x)?` for a struct, `cx.place_all(xs)?` for a list, `cx.zeroed<T>()?` for one that Postgres fills. The functions of [`bloodstore`](../../examples/bloodstore) for GIN and GiST use them.
 
 A typed `Any`, which knows its type and checks it on `get`, would be better for authors. It needs a test of the type for each value, so it is a library on top and not part of the glue. It is open.
 

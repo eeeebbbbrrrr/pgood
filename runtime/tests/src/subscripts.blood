@@ -13,8 +13,8 @@ impl pgood.InOut for Six {
 
 /// Postgres asks what `x[i]` is, and then how it is worked out.
 @pg.fn(immutable, parallel_safe, strict)
-pub fn six_subscript(_unused: std.ffi.MutPtr<()>) -> std.ffi.MutPtr<pgsys.SubscriptRoutines> needs { pgapi.SubscriptRoutines_table, pgsys.Raw } fails { pgood.Error } {
-    let r = std.ffi.MutPtr.from_raw<pgsys.SubscriptRoutines>(pgsys.palloc0(std.mem.size_of<pgsys.SubscriptRoutines>())?.raw())
+pub fn six_subscript(cx: pgood.Context, _unused: std.ffi.MutPtr<()>) -> std.ffi.MutPtr<pgsys.SubscriptRoutines> needs { pgapi.SubscriptRoutines_table, pgsys.Raw } fails { pgood.Error } {
+    let r = cx.zeroed<pgsys.SubscriptRoutines>()?
     r.write(pgapi.SubscriptRoutines_table.fill(pgsys.SubscriptRoutines { fetch_strict: true, ..r.read() }))
     r
 }

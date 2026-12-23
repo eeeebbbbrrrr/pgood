@@ -6,7 +6,6 @@ const SIGLEN: i32 = 16
 
 /// What an entry of the index stores. One of a leaf that was not compressed yet has a map in this place.
 fn bits(cx: pgood.Context, e: std.ffi.MutPtr<pgsys.GISTENTRY>) -> [u8] from { cx } needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } { pgood.Bytea.from_datum(cx, e.read().key).as_bytes()? }
-fn stored(bits: [u8]) -> pgsys.Datum needs { pgsys.Raw } fails { pgood.Error } { pgsys.Datum { v: pgood.bytes_out(bits)? } }
 
 /// Makes `siglen` known: Postgres stores it after the four bytes of a length.
 @pg.fn(immutable, parallel_safe)
@@ -25,10 +24,8 @@ fn siglen(call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>) -> u64 needs { p
 pub fn bloodstore_gist_compress(cx: pgood.Context, call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>, e: std.ffi.MutPtr<pgsys.GISTENTRY>) -> std.ffi.MutPtr<pgsys.GISTENTRY> needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
     let old = e.read()
     if !old.leafkey { return e }
-    let key = stored(signature(pgood.packed_in<Store>(bits(cx, e)?)?, siglen(call)?))?
-    let out = std.ffi.MutPtr.from_raw<pgsys.GISTENTRY>(pgsys.palloc(std.mem.size_of<pgsys.GISTENTRY>())?.raw())
-    out.write(pgsys.GISTENTRY { key, leafkey: false, ..old })
-    out
+    let key = cx.bytes(signature(pgood.packed_in<Store>(bits(cx, e)?)?, siglen(call)?))?.datum()
+    cx.place(pgsys.GISTENTRY { key, leafkey: false, ..old })?
 }
 /// Whether there can be a map below that fits.
 @pg.fn(immutable, parallel_safe)
@@ -63,22 +60,20 @@ pub fn bloodstore_gist_picksplit(cx: pgood.Context, entries: std.ffi.MutPtr<pgsy
     let all: Vec<Vec<u8>> = []
     for i in 1..entries.read().n.to_u64() { all.push(bits(cx, first.add(i))?.to_vec()) }
     let second = divided(all)
-    let (left, spl_nleft, spl_ldatum) = half(all, second, false)?
-    let (right, spl_nright, spl_rdatum) = half(all, second, true)?
+    let (left, spl_nleft, spl_ldatum) = half(cx, all, second, false)?
+    let (right, spl_nright, spl_rdatum) = half(cx, all, second, true)?
     split.write(pgsys.GIST_SPLITVEC { spl_left: left, spl_nleft, spl_ldatum, spl_right: right, spl_nright, spl_rdatum, ..split.read() })
     split
 }
 /// One of the two pages: which entries, how many, and the bits of all of them.
-fn half(all: Vec<Vec<u8>>, second: Vec<bool>, which: bool) -> (std.ffi.MutPtr<u16>, i32, pgsys.Datum) needs { pgsys.Raw } fails { pgood.Error } {
-    let numbers = std.ffi.MutPtr.from_raw<u16>(pgsys.palloc(2 * all.len())?.raw())
-    let n: u64 = 0
+fn half(cx: pgood.Context, all: Vec<Vec<u8>>, second: Vec<bool>, which: bool) -> (std.ffi.MutPtr<u16>, i32, pgsys.Datum) needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
+    let numbers: Vec<u16> = []
     let of_all = Vec.filled(all[0].len(), 0u8)
     for i in 0..all.len() { if second[i] == which {
-        numbers.write_at(n, (i + 1).to_u16())
-        n += 1
+        numbers.push((i + 1).to_u16())
         add_bits(mut of_all, all[i])
     } }
-    (numbers, n.to_i32(), stored(of_all)?)
+    (cx.place_all(numbers)?, numbers.len().to_i32(), cx.bytes(of_all)?.datum())
 }
 
 @pg.sql(name: "gist", requires: [bloodstore_gist_options, bloodstore_gist_compress, bloodstore_gist_consistent, bloodstore_gist_union, bloodstore_gist_penalty, bloodstore_gist_same, bloodstore_gist_picksplit, contains, exist, exists_any, exists_all], """
