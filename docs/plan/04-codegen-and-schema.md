@@ -391,7 +391,7 @@ SQL names are quoted only when Postgres requires it. Every statement is preceded
 
 ### 7.1 Base types
 
-`@pg.type(name:, align:, storage:, category:, preferred:, delimiter:, like:, binary, typmod:, analyze:, subscript:)`
+`@pg.type(name:, align:, storage:, category:, preferred:, delimiter:, like:, binary, typmod_in:, typmod_out:, analyze:, subscript:)`
 
 The author implements `pgood.InOut` (03). `binary` adds `RECEIVE` and `SEND`. The tool generates bodies `<type>_in`, `<type>_out`, `<type>_recv`, `<type>_send`, and this SQL order: shell, support functions, full definition. For a `Pod` type, `INTERNALLENGTH` is the slot's size, `ALIGNMENT` its alignment and `STORAGE = plain`. A written `align:` that disagrees with the compiler is an error. Alignment 16 is rejected: Postgres has nothing above `double`. For other types `INTERNALLENGTH = variable` and `STORAGE = extended` unless given.
 
@@ -468,13 +468,15 @@ Glue for step reads the block, calls the function and writes it back. That form 
 
 - A script has headed parts: schemas, types, functions, operators and casts, ordering and hashing, aggregates, the author's SQL. Within a part, statements sort by schema and name, and the functions of a type or an aggregate stay with it. A part repeats where a dependency requires it.
 - `requires: [Point]` means everything that the item makes. A table with an index on `Point` then comes after the operator class.
-- `creates: [type: Shape]` must also give the SQL name, because nothing else knows it.
+- `creates: [type: Shape, name: "shape"]` gives the SQL name as well, because nothing else knows it.
 - A comment in SQL comes from the item's doc, once: on the function rather than on its operator. `\do` in psql shows the function's comment for an operator without one.
 - Postgres replaces `MODULE_PATHNAME` and `@extschema@` and drops lines that start with `\echo` before it parses a script, inside strings as well. Names and strings that contain these are written with escapes, so a doc comment or a label cannot be changed by it.
 - Postgres makes an operator family with its class, so no family is written.
 - Scripts for the example of section 14 and for one with every kind of object installed on 15.19, 16.15, 17.11, 18.6 and 19rc1 against stub libraries. `amvalidate` accepted the classes, and `DROP EXTENSION` left nothing (RAN by hand; `pgood test` cannot install an extension yet).
 
-**Open:** an unqualified name finds `pg_catalog` first. A type that an author calls `point` is created, and every use of it then means the built-in type.
+**Names of built-in types.** An unqualified name finds `pg_catalog` first, so a type that an author calls `point` would be created, and every use of it would mean the built-in type. `script` refuses such a name (`PG0313`) on the majors that have the type, unless the item is in an `@pg.schema`, where names are always qualified. The names come from `share/postgres.bki` of each configured install (`add_builtins`): 257 on 15 to 19, row types of the system catalogs included.
+
+**Spellings of one type.** `int`, `INTEGER` and `int4` are one type. Two functions, operators or casts are compared after folding what only Postgres's grammar knows, without `(n)` (`folded`). The script keeps the author's spelling.
 
 ### 8.1 Nodes and edges
 

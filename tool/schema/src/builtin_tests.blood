@@ -1,0 +1,24 @@
+namespace schema
+
+test "spellings of one type fold together" {
+    for s in ["int", "integer", "INT4", " int4 ", "pg_catalog.int4", "\"int4\""] { assert folded(s) == "int4" }
+    for s in ["varchar", "varchar(10)", "character varying", "CHARACTER  VARYING ( 10 )", "national character varying(3)"] { assert folded(s) == "varchar" }
+    for s in ["timestamp with time zone", "timestamp(3) with time zone", "timestamptz"] { assert folded(s) == "timestamptz" }
+    for s in ["numeric(10, 2)", "decimal", "dec(3)"] { assert folded(s) == "numeric" }
+    for s in ["int[]", "int4[3][4]", "integer ARRAY", "integer array[3]"] { assert folded(s) == "int4[]" }
+    assert folded("float") == "float8" && folded("float(24)") == "float4" && folded("float(25)") == "float8" && folded("double precision") == "float8"
+    assert folded("interval day to second(3)") == "interval" && folded("numeric(3)[]") == "numeric[]"
+}
+test "different types stay apart" {
+    assert folded("char") == "bpchar" && folded("\"char\"") == "\"char\"" && folded("\"integer\"") == "\"integer\""
+    assert folded("\"A \"\"b\"\" (c)\"") == "\"A \"\"b\"\" (c)\"" && folded("home.\"X\"") == "home.\"X\"" && folded("\"é\"[]") == "\"é\"[]"
+    assert folded("timestamp without time zone") == "timestamp" && folded("bit") == "bit"
+}
+test "types are read from postgres.bki" {
+    let old = "# PostgreSQL 15\ncreate pg_proc 1255 bootstrap\n (\n oid = oid\n )\ninsert ( 31 byteaout )\nclose pg_proc\ncreate pg_type 1247 bootstrap\n (\n oid = oid\n )\ninsert ( 16 bool 11 )\ninsert ( 600 point 11 )\nclose pg_type\n"
+    assert types_in(old) == ["pg_proc", "pg_type", "bool", "point"]
+    let all: Vec<Builtin> = []
+    add_builtins(mut all, 15, old)
+    add_builtins(mut all, 19, "create pg_type 1247\ninsert ( 16 bool 11 )\ninsert ( 7 new 11 )\n")
+    assert all == [Builtin { name: "pg_proc", majors: [15] }, Builtin { name: "pg_type", majors: [15, 19] }, Builtin { name: "bool", majors: [15, 19] }, Builtin { name: "point", majors: [15] }, Builtin { name: "new", majors: [19] }]
+}

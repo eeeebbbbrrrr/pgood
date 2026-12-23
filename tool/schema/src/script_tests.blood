@@ -15,7 +15,7 @@ priv fn block(line: u32, path: str, text: str, after: Vec<str>) -> Entity {
     e
 }
 priv fn told(x: Extension, all: Vec<Entity>) -> str {
-    try { script(x, all)? } catch { Problems { all: found } => { let out: Vec<str> = []; for p in found { out.push(p.text()) }; std.text.join(out, "\n") } }
+    try { script(x, all, [Builtin { name: "point", majors: [15, 18] }])? } catch { Problems { all: found } => { let out: Vec<str> = []; for p in found { out.push(p.text()) }; std.text.join(out, "\n") } }
 }
 
 /// The extension of 04, section 14.
@@ -537,6 +537,22 @@ test "types without SQL, and types of other extensions" {
     assert told(x, uses).contains("f(p @extschema:postgis@.geometry)")
     x.major = 15
     assert told(x, uses).contains("f(p geometry)")
+}
+test "a type named like one of Postgres" {
+    let clash = entity(3, "geo.Point", "point", .Enum { labels: ["a"] })
+    assert told(ext(), [clash.clone()]).starts_with("error[PG0313]: src/geo.blood:3: Postgres has a type `point` itself (in 15, 18)")
+    let x = ext()
+    x.major = 17
+    assert !told(x, [clash.clone()]).contains("error")
+    let shape = entity(4, "geo.shape", "", .Custom(Custom { text: "CREATE DOMAIN point AS text;", creates: [Created.Type { path: "geo.Shape", name: "point" }] }))
+    assert told(ext(), [shape]).starts_with("error[PG0313]: src/geo.blood:4:")
+    clash.schema = "all admin"
+    assert !told(fixed(), [clash, entity(1, "all.admin", "all admin", .Schema { external: false })]).contains("error")
+}
+test "two spellings of one type are one type" {
+    assert told(ext(), [simple(1, "geo.a", "f", [arg("x", sql("int"))], sql("int4")), simple(2, "geo.b", "f", [arg("y", sql("INTEGER"))], sql("int8"))]).starts_with("error[PG0302]: src/geo.blood:2: two items make function f(INTEGER)")
+    let mixed = simple(1, "geo.same", "same", [arg("a", sql("int4")), arg("b", sql("integer"))], sql("bool"))
+    assert !told(ext(), [mixed, op(2, "=", Operator { function: "same", commutator: .Some("=") })]).contains("error")
 }
 test "arguments" {
     let int4 = sql("int4")
