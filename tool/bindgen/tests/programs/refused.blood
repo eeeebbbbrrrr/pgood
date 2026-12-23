@@ -66,15 +66,15 @@ pub fn copy_released(t: view pgapi.HeapTuple, cx: view pgapi.MemoryContext) need
     pgapi.Transaction.ReleaseSysCache(move c)
 }
 // a relation closed under its scan: live_view
-pub fn closed_under_its_scan(oid: pgsys.Oid) needs { pgapi.Transaction } fails { pgood.Error } {
+pub fn closed_under_its_scan(oid: pgsys.Oid, cx: view pgapi.MemoryContext) needs { pgapi.Transaction } fails { pgood.Error } {
     let r = pgapi.table_open(oid, pgapi.AccessShareLock {})?
-    let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None)?
+    let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None, cx)?
     pgapi.table_close(move r, pgapi.AccessShareLock {})
     pgapi.Transaction.systable_endscan(move s)
 }
 // a scan ended by the function for the other kind: type_mismatch
-pub fn wrong_end(r: view pgapi.Relation, oid: pgsys.Oid) needs { pgapi.Transaction } fails { pgood.Error } {
-    let s = pgapi.Transaction.systable_beginscan(r, oid, true, .None, 0, .None)?
+pub fn wrong_end(r: view pgapi.Relation, oid: pgsys.Oid, cx: view pgapi.MemoryContext) needs { pgapi.Transaction } fails { pgood.Error } {
+    let s = pgapi.Transaction.systable_beginscan(r, oid, true, .None, 0, .None, cx)?
     pgapi.Transaction.systable_endscan_ordered(move s)
 }
 // a pin never released: linear_not_consumed
@@ -98,7 +98,7 @@ pub fn row_overwritten(s: view pgapi.TableScanDesc, mut slot: pgapi.Exclusive<pg
 pub fn row_before_the_last(oid: pgsys.Oid, cx: view pgapi.MemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
     let r = pgapi.table_open(oid, pgapi.AccessShareLock {})?
     defer pgapi.table_close(move r, pgapi.AccessShareLock {})
-    let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None)?
+    let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None, cx)?
     defer pgapi.Transaction.systable_endscan(move s)
     let .Some(first) = pgapi.Transaction.systable_getnext(mut s.sysscan, cx)? else { return }
     let _ = pgapi.Transaction.systable_getnext(mut s.sysscan, cx)? is .Some(_)
@@ -117,7 +117,7 @@ pub fn tid_before_the_last(mut s: pgapi.Exclusive<pgapi.IndexScanDesc>) -> bool 
     a is .Some(_)
 }
 // 10. a directory entry kept over the next: live_view
-pub fn entry_before_the_last(mut d: pgapi.DIR, name: view pgapi.CString) -> bool needs { pgapi.Backend } fails { pgood.Error } {
+pub fn entry_before_the_last(mut d: Option<pgapi.DIR>, name: view pgapi.CString) -> bool needs { pgapi.Backend } fails { pgood.Error } {
     let a = pgapi.Backend.ReadDir(mut d, name)?
     let _ = pgapi.Backend.ReadDir(mut d, name)? is .Some(_)
     a is .Some(_)
@@ -162,6 +162,41 @@ pub fn unpinned_while_locked(r: view pgapi.Relation) needs { pgapi.Transaction, 
 pub fn left_locked(mut b: pgapi.Buffer) needs { pgapi.Backend } fails { pgood.Error } { let l = pgapi.Backend.LockBufferShare(mut b)? }
 // no relation, for a function that reads through it before it asks: type_mismatch
 pub fn no_relation() needs { pgapi.Transaction } fails { pgood.Error } { pgapi.Transaction.ReleaseBuffer(move pgapi.Transaction.ReadBufferExtended(.None, 0, 0, 0, .None)?) }
+
+// What a result still depends on: 4.1.2 of docs/plan/07-rules-and-pgapi.md.
+
+// a list used after it grew, and perhaps moved: use_after_move
+pub fn list_before_it_grew(cx: view pgapi.MemoryContext) -> i32 needs { pgapi.Backend } fails { pgood.Error } {
+    let one = pgapi.Backend.lappend_int_from_none(1, cx)?
+    let two = pgapi.Backend.lappend_int(move one, 2, cx)?
+    pgapi.Backend.list_nth_int(one.list(), 0)
+}
+// a set used after a member was added: use_after_move
+pub fn set_before_it_grew(cx: view pgapi.MemoryContext) -> bool needs { pgapi.Backend } fails { pgood.Error } {
+    let one = pgapi.Backend.bms_add_member_from_none(1, cx)?
+    let two = pgapi.Backend.bms_add_member(move one, 200, cx)?
+    pgapi.Backend.bms_is_member(1, .Some(one.required_outer()))?
+}
+// a list used after it was freed: use_after_move
+pub fn freed_list(cx: view pgapi.MemoryContext) -> i32 needs { pgapi.Backend } fails { pgood.Error } {
+    let one = pgapi.Backend.lappend_int_from_none(1, cx)?
+    pgapi.Backend.list_free(move one)
+    pgapi.Backend.list_nth_int(one.list(), 0)
+}
+// a flat copy that outlives the list whose elements it has: view_escapes
+pub fn flat_copy(all: view pgapi.List, cx: view pgapi.MemoryContext) -> Option<pgapi.OwnedList> from { cx } needs { pgapi.Backend } fails { pgood.Error } { pgapi.Backend.list_copy(.Some(all), cx)? }
+// an open file that outlives the context it is in: view_escapes
+pub fn file_without_its_context(set: view pgapi.FileSet, name: view pgapi.CString, cx: view pgapi.MemoryContext) -> Option<pgapi.BufFile> from { set } needs { pgapi.Transaction } fails { pgood.Error } { pgapi.Transaction.BufFileOpenFileSet(set, name, 0, true, cx)? }
+// a slot that outlives the executor state that will drop it: view_escapes
+pub fn slot_without_its_estate(estate: view pgapi.EState, ops: view pgapi.TupleTableSlotOps, cx: view pgapi.MemoryContext) -> view pgapi.TupleTableSlot from { cx, ops } needs { pgapi.Transaction } fails { pgood.Error } { pgapi.Transaction.ExecInitExtraTupleSlot(estate, .None, ops, cx)? }
+// an index scan ended by a function that also closes what this one never opened: type_mismatch
+pub fn ended_by_too_much(index: view pgapi.Relation, cx: view pgapi.MemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } { pgapi.Transaction.index_endscan(move pgapi.Backend.RelationGetIndexScan(index, 1, 0, cx)?) }
+// a page that comes back locked, which no type says: dot_call
+pub fn comes_back_locked(r: view pgapi.Relation) needs { pgapi.Transaction } fails { pgood.Error } { let _ = pgapi.Transaction._bt_getbuf(r, 0, 1)? }
+// a portal, which SQL can close by its name: dot_call
+pub fn known_by_name(plan: view pgapi.SPIPlanPtr) needs { pgapi.Transaction } fails { pgood.Error } { let _ = pgapi.Transaction.SPI_cursor_open(.None, plan, .None, .None, true)? }
+// a buffer that must stay pinned until the record is written: dot_call
+pub fn kept_as_a_number(state: view pgapi.GenericXLogState, b: view pgapi.Buffer) needs { pgapi.Transaction } fails { pgood.Error } { let _ = pgapi.Transaction.GenericXLogRegisterBuffer(state, b, 0)? }
 
 // Callbacks: the contract is a service, and what an author writes is a layer for it.
 

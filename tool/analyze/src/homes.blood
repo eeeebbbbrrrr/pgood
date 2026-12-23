@@ -1,0 +1,138 @@
+/// In which memory context the new memory is that a function returns.
+namespace analyze
+
+/// `Current` is the one that was current at the call, `Given` is an argument, `Held` is one that an argument leads to, or
+/// that the argument is in itself. Nobody can say of `Unknown` how long it lasts.
+@derive(std.Eq, Copy)
+pub enum Home { Current, Given(u64), Held(u64), Unknown }
+
+/// These make a context under the one in their first argument, which ends it too.
+priv const UNDER: str = "AllocSetContextCreateInternal GenerationContextCreate SlabContextCreate BumpContextCreate"
+/// These stay in the context that their first argument is in.
+priv const STAYS: str = "repalloc repalloc0 repalloc_extended repalloc_huge"
+
+priv struct Homes {
+    /// By function.
+    of: Vec<Vec<Home>>
+    /// The calls that the result comes from, and what may have made the context current that they find.
+    held: Vec<Vec<u64>>
+    before: Vec<Vec<Vec<u64>>>
+    /// Places of contexts that somebody empties while their owner lives on, such as the one for each row.
+    emptied: Set<str>
+    given: Set<str>
+    under: Set<str>
+    stays: Set<str>
+}
+
+priv fn add_home(mut list: Vec<Home>, h: Home) -> bool { if list.contains(h) { false } else { list.push(h); true } }
+
+/// `seen` has the calls that were looked at already: around a loop nothing new comes.
+/// The context that a value is, or the one that it is in if `inside`.
+priv fn Graph.context_of(g: Graph, hs: Homes, id: u64, roots: Vec<Rooted>, gives: Vec<str>, inside: bool, mut seen: Set<(u64, u64)>) -> Vec<Home> {
+    let f = g.functions[id]
+    if roots.is_empty() || !inside && gives.any({ p => hs.emptied.contains(p) }) { return [Home.Unknown] }
+    let out: Vec<Home> = []
+    for r in roots {
+        match r.root {
+            .Param(p) => { let _ = add_home(mut out, if inside || r.reach != .Itself { .Held(p) } else { .Given(p) }) },
+            .Null => {},
+            .Value(at) => {
+                let .Some(i) = f.site(at) else { let _ = add_home(mut out, .Unknown); continue }
+                let name = g.functions[f.sites[i].to].name
+                if inside { for h in g.home_at(hs, id, i, mut seen) { let _ = add_home(mut out, h) } }
+                // Puts back what was current before.
+                else if name == "MemoryContextSwitchTo" { for h in g.current_at(hs, id, i, mut seen) { let _ = add_home(mut out, h) } }
+                else if name == "GetMemoryChunkContext" && f.sites[i].args.find_index({ x => x.at == 0 }) is .Some(a) {
+                    for h in g.context_of(hs, id, f.sites[i].args[a].made_of, f.sites[i].args[a].gives, true, mut seen) { let _ = add_home(mut out, h) }
+                }
+                else if hs.under.contains(name) && f.sites[i].args.find_index({ x => x.at == 0 }) is .Some(a) {
+                    for h in g.context_of(hs, id, f.sites[i].args[a].made_of, f.sites[i].args[a].gives, false, mut seen) { let _ = add_home(mut out, h) }
+                }
+                else { let _ = add_home(mut out, .Unknown) }
+            },
+            _ => { let _ = add_home(mut out, .Unknown) },
+        }
+    }
+    out
+}
+
+/// The contexts that may be current just before call `i` of a function.
+priv fn Graph.current_at(g: Graph, hs: Homes, id: u64, i: u64, mut seen: Set<(u64, u64)>) -> Vec<Home> {
+    let f = g.functions[id]
+    if !seen.insert((i, 1)) { return [] }
+    let out: Vec<Home> = []
+    let before = hs.before[id][i].clone()
+    if before.is_empty() { return [Home.Current] }
+    for s in before {
+        if s == AS_CALLED { let _ = add_home(mut out, .Current); continue }
+        let .Some(a) = f.sites[s].args.find_index({ x => x.at == 0 }) else { let _ = add_home(mut out, .Unknown); continue }
+        for h in g.context_of(hs, id, f.sites[s].args[a].made_of, f.sites[s].args[a].gives, false, mut seen) { let _ = add_home(mut out, h) }
+    }
+    out
+}
+
+/// Where the memory is that call `i` returns.
+priv fn Graph.home_at(g: Graph, hs: Homes, id: u64, i: u64, mut seen: Set<(u64, u64)>) -> Vec<Home> {
+    let s = g.functions[id].sites[i]
+    let name = g.functions[s.to].name
+    let out: Vec<Home> = []
+    if !seen.insert((i, 0)) { return [] }
+    if hs.stays.contains(name) {
+        let .Some(a) = s.args.find_index({ x => x.at == 0 }) else { return [Home.Unknown] }
+        return g.context_of(hs, id, s.args[a].made_of, s.args[a].gives, true, mut seen)
+    }
+    for h in hs.of[s.to] {
+        match h {
+            .Current => for x in g.current_at(hs, id, i, mut seen) { let _ = add_home(mut out, x) },
+            .Unknown => { let _ = add_home(mut out, .Unknown) },
+            .Given(p) | .Held(p) => {
+                let .Some(a) = s.args.find_index({ x => x.at == p }) else { let _ = add_home(mut out, .Unknown); continue }
+                for x in g.context_of(hs, id, s.args[a].made_of, s.args[a].gives, false, mut seen) { let _ = add_home(mut out, if h is .Held(_) && x is .Given(q) { .Held(q) } else { x }) }
+            },
+        }
+    }
+    out
+}
+
+/// Where the new memory in each function's result is. Empty if it returns none.
+pub fn Graph.homes(g: Graph) -> Vec<Vec<Home>> {
+    let hs = Homes { of: [[] for _ in g.functions], held: [f.held() for f in g.functions], before: [g.switches_before(id) for id in 0..g.functions.len()], emptied: Set.new(), given: Set.new(), under: Set.new(), stays: Set.new() }
+    for n in IN_GIVEN.split_whitespace() { let _ = hs.given.insert(n.clone()) }
+    for n in UNDER.split_whitespace() { let _ = hs.under.insert(n.clone()) }
+    for n in STAYS.split_whitespace() { let _ = hs.stays.insert(n.clone()) }
+    for f in g.functions { for s in f.sites { if g.functions[s.to].name == "MemoryContextReset" { for a in s.args { if a.at == 0 { for p in a.gives { let _ = hs.emptied.insert(p.clone()) } } } } } }
+    let fixed: Set<u64> = Set.new()
+    for name in IN_CURRENT.split_whitespace() { if g.ids.lookup(name) is .Some(id) { hs.of[id] = [Home.Current]; let _ = fixed.insert(id) } }
+    for name in IN_GIVEN.split_whitespace() { if g.ids.lookup(name) is .Some(id) { hs.of[id] = [if hs.stays.contains(name) { Home.Held(0) } else { Home.Given(0) }]; let _ = fixed.insert(id) } }
+    // What only passes its first argument on to one of these stays there too, such as `repalloc_mul`.
+    for _ in 0..2 {
+        for id in 0..g.functions.len() {
+            let f = g.functions[id]
+            if fixed.contains(id) || hs.held[id].is_empty() || !f.public { continue }
+            if hs.held[id].all({ at => f.site(at) is .Some(i) && hs.stays.contains(g.functions[f.sites[i].to].name) && f.sites[i].args.any({ a => a.at == 0 && a.made_of.all({ r => r.root == Root.Param(0) && r.reach == .Itself }) }) }) {
+                hs.stays.insert(f.name.clone())
+                hs.of[id] = [Home.Held(0)]
+                fixed.insert(id)
+            }
+        }
+    }
+    let callers: Vec<Vec<u64>> = [[] for _ in g.functions]
+    for id in 0..g.functions.len() { for i in hs.held[id] { if g.functions[id].site(i) is .Some(k) { let to = g.functions[id].sites[k].to; if !callers[to].contains(id) { callers[to].push(id) } } } }
+    let queue: Vec<u64> = [id for id in 0..g.functions.len() if !fixed.contains(id) && !hs.held[id].is_empty()]
+    let waiting = [false for _ in g.functions]
+    for id in queue { waiting[id] = true }
+    let done: u64 = 0
+    while done < queue.len() {
+        let id = queue[done]
+        done += 1
+        waiting[id] = false
+        let grown = false
+        for at in hs.held[id].clone() {
+            let .Some(i) = g.functions[id].site(at) else { continue }
+            let seen: Set<(u64, u64)> = Set.new()
+            for h in g.home_at(hs, id, i, mut seen) { if add_home(mut hs.of[id], h) { grown = true } }
+        }
+        if grown { for c in callers[id] { if !waiting[c] && !fixed.contains(c) { waiting[c] = true; queue.push(c) } } }
+    }
+    hs.of.clone()
+}

@@ -284,7 +284,8 @@ fn Graph.claim_changes(g: Graph, c: Contracts, mut claims: Vec<rules.Claim>, ids
         let .Some(id) = ids[i] else { continue }
         if claims[i].result == "value" || claims[i].result == "void" || claims[i].params.len() != g.functions[id].params.len() { continue }
         for (p, what) in k.lent[id].items_view() {
-            if what == "@" || p >= claims[i].params.len() || !claims[i].from.contains(claims[i].params[p].name) { continue }
+            // An argument that only leads to the context of the result is not where the result is.
+            if what == "@" || p >= claims[i].params.len() || !claims[i].from.contains(claims[i].params[p].name) || !c.made[id].any({ m => m is .Param { at, .. } && at == p }) { continue }
             let key = "${claims[i].params[p].c_type} $what"
             let known = lenders.remove(key) ?? []
             if !known.contains((i, p)) { known.push((i, p)) }

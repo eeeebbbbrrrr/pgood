@@ -422,9 +422,19 @@ priv fn Graph.run_levels(g: Graph, id: u64, counter: str, start: u64, effects: V
     end
 }
 
+/// Functions that return with the counter one higher than they were called.
+fn Graph.left_higher(g: Graph, counter: str, callers: Vec<Vec<(u64, u64)>>) -> Vec<bool> { [e == 1u64 << (GROUND + 1) for e in g.effects_on(counter, callers)] }
+
 /// The levels of a counter at every call, from the start of the function that makes it. A function that can end at several
 /// levels does so on a condition that its callers know, and most tidy up: it counts as one that changes nothing if it can.
 priv fn Graph.levels(g: Graph, counter: str, callers: Vec<Vec<(u64, u64)>>) -> Map<(u64, u64), u64> {
+    let effects = g.effects_on(counter, callers)
+    let out: Map<(u64, u64), u64> = Map.new()
+    for id in 0..effects.len() { let _ = g.run_levels(id, counter, 1u64 << GROUND, effects, mut out) }
+    out
+}
+/// What each function does to a counter.
+priv fn Graph.effects_on(g: Graph, counter: str, callers: Vec<Vec<(u64, u64)>>) -> Vec<u64> {
     let ground = 1u64 << GROUND
     let effects: Vec<u64> = [ground for _ in g.functions]
     let none: Map<(u64, u64), u64> = Map.new()
@@ -444,9 +454,7 @@ priv fn Graph.levels(g: Graph, counter: str, callers: Vec<Vec<(u64, u64)>>) -> M
         now = [id for id in next.items_view()]
         now.sort()
     }
-    let out: Map<(u64, u64), u64> = Map.new()
-    for id in 0..effects.len() { let _ = g.run_levels(id, counter, ground, effects, mut out) }
-    out
+    effects
 }
 
 /// Whether something is held at a call, in this function or in one of its callers nearby: bits for no, for yes, and for a
@@ -482,7 +490,7 @@ priv fn Graph.held_at(g: Graph, sc: Scene, levels: Map<(u64, u64), u64>, id: u64
 const AS_CALLED: u64 = 1u64 << 40
 
 /// For each call, the switches of memory context that may come last before it, by place in `sites`.
-priv fn Graph.switches_before(g: Graph, id: u64) -> Vec<Vec<u64>> {
+fn Graph.switches_before(g: Graph, id: u64) -> Vec<Vec<u64>> {
     let f = g.functions[id]
     let t = f.trace
     let out: Vec<Vec<u64>> = [[] for _ in f.sites]

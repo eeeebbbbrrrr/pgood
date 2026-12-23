@@ -118,3 +118,22 @@ fn	register_tidy	void (TidyCallback, void *)	extern	callbacks.h
 fn	at_last	void (LastCallback)	extern	callbacks.h
 typedef	TidyCallback	void (*)(TidyEvent, void *)
 typedef	LastCallback	void (*)(int)
+fn	chain_append	Chain *(Chain *, void *)	extern	ties.h
+fn	chain_copy	Chain *(const Chain *)	extern	ties.h
+fn	chain_free	void (Chain *)	extern	ties.h
+fn	chain_first	void *(const Chain *)	extern	ties.h
+fn	coat_pocket	Pocket *(Coat *, int)	extern	ties.h
+fn	pocket_in	Pocket *(MemoryContext, int)	extern	ties.h
+fn	box_take_locked	int (int, int)	extern	ties.h
+fn	coat_find	int (const Coat *, const char *)	extern	ties.h
+fn	coat_ask	int (const Coat *, const char *)	extern	ties.h
+fn	coat_has	int (const Coat *, const char *)	extern	ties.h
+fn	coat_sure	int (const Coat *, const char *, int)	extern	ties.h
+fn	coat_through	int (const Coat *, const char *)	extern	ties.h
+fn	coat_without	Rack *(Rack *, int)	extern	ties.h
+fn	coat_sizes	int (int, int *, int *)	extern	ties.h
+fn	coat_made	int (Rack *, int)	extern	ties.h
+fn	coat_as_number	int (const Coat *, const char *)	extern	ties.h
+field	Chain.length	0
+field	Coat.pockets	0
+field	Pocket.size	0

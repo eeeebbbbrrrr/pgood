@@ -36,10 +36,12 @@ pub fn study(mut r: Read) -> Studied needs { std.sys.Fs } fails { std.sys.IoErro
     let callbacks = r.graph.callback_claims(contracts, habits, r.verdicts, found, structs)
     let started = started_with(r.tree, r.sources, [x.name.clone() for x in found if x.kind == "hook"])?
     for i in 0..callbacks.len() { if callbacks[i].kind == "hook" && started.contains(callbacks[i].callback) { callbacks[i].without = "never" } }
-    let claims = r.graph.claims(contracts, habits, r.verdicts, declarations, structs)
+    let ties = r.graph.ties(contracts, habits)
+    let claims = r.graph.claims(contracts, habits, ties, r.verdicts, declarations, structs)
     let ids = [r.graph.declared(d) for d in declarations]
     let _ = withdraw(mut claims, r.graph.check(contracts, habits, claims, ids))
     r.graph.claim_pairs(pairs, unclear, mut claims, ids)
+    for i in 0..claims.len() { if ids[i] is .Some(id) && ties.lwlock[id] && claims[i].begins == "" && claims[i].finishes == "" { claims[i].open.push("how the LWLock is released that it returns with") } }
     let changes = r.graph.claim_changes(contracts, mut claims, ids)
     let known = rules.Contracts { version: r.version.clone(), claims, callbacks, modes: habits.mode_names.clone() }
     Studied { known, contracts, habits, ids, found, pairs, changes }

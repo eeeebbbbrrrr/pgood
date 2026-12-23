@@ -55,7 +55,7 @@ pub layer OnStart: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
 
 `x.get()` copies the C struct behind `x`. It needs `pgapi.Fields`, and is safe. Pointers inside the copy are raw, because nothing says how long they last: following one needs `pgsys.Raw`, and `ffi: Ffi {}` in `package.blood`. A parameter that may be NULL is an `Option`, so the compiler asks you to test it.
 
-A function that wants a C string gets one from a context: `pgapi.Transaction.SPI_execute(cx.c_string(sql)?, true, 0)?`. In a hook, `pgood.here().cx()` is the current one.
+A function that wants a C string gets one from a context: `pgapi.Transaction.SPI_execute(.Some(cx.c_string(sql)?), true, 0)?`. In a hook, `pgood.here().cx()` is the current one.
 
 To return a struct, put it where Postgres can keep it:
 
@@ -131,4 +131,4 @@ They come from Postgres's own source: who calls the function, with what, and wha
 
 A layer must be `pub`, and each hook can have one.
 
-**Do not use `emit_log_hook` yet.** Postgres calls it while it reports an error, when hardly anything may be called, and the compiler does not stop you.
+**Do not use `emit_log_hook` yet.** Postgres calls it with its message still on the error stack. Every guarded call into Postgres clears that stack, so the message is lost or the server crashes, and the compiler does not stop you ([02, section 8.1](plan/02-runtime-safety.md)).

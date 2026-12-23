@@ -1,0 +1,146 @@
+/// What a result still depends on after the call, and what a function leaves held.
+namespace analyze
+
+pub struct Ties {
+    /// Arguments that the function changes and gives back, or something new in their place: whoever goes on with the old one
+    /// may have nothing.
+    pub replaced: Vec<Vec<u64>>
+    /// Arguments of which the result holds parts: a copied list has the elements of the first.
+    pub parts: Vec<Vec<u64>>
+    /// Arguments from which memory is copied into the result. If both have the same type, that copies the pointers in it.
+    pub copied: Vec<Vec<u64>>
+    /// Arguments that refer to the new result.
+    pub linked: Vec<Vec<u64>>
+    /// Functions that may return with their result locked, by an argument that says how.
+    pub locked: Vec<bool>
+    /// Functions that return with one more LWLock than they were called with.
+    pub lwlock: Vec<bool>
+    /// Arguments that may be NULL as far as the source says: it tests them, or hands them to a function that does.
+    pub tested: Vec<Vec<bool>>
+    /// Why a test does not mean that, "" if it does.
+    pub unsure: Vec<Vec<str>>
+}
+
+priv fn note(mut list: Vec<u64>, p: u64) -> bool { if list.contains(p) { false } else { list.push(p); true } }
+
+pub fn Graph.ties(g: Graph, c: Contracts, h: Habits) -> Ties {
+    let none: Vec<Vec<u64>> = [[] for _ in g.functions]
+    let t = Ties { replaced: none.clone(), parts: none.clone(), copied: none.clone(), linked: c.linked.clone(), locked: [false for _ in g.functions], lwlock: [], tested: [[u.tested for u in f.uses] for f in g.functions], unsure: [["" for _ in f.uses] for f in g.functions] }
+    let held: Vec<Vec<u64>> = []
+    for id in 0..g.functions.len() { let all = g.functions[id].held(); for at in c.inside[id] { if !all.contains(at) { all.push(at) } }; held.push(move all) }
+    // Arguments that something is written to, or part of which is freed.
+    let written: Vec<Vec<bool>> = [[u.written for u in f.uses] for f in g.functions]
+    for id in 0..g.functions.len() {
+        for d in c.disposals[id] { if d.param < written[id].len() && d.how == .Memory && d.sure { written[id][d.param] = true } }
+        for p in g.functions[id].puts { for r in p.place { if r.root is .Param(q) && q < written[id].len() && r.reach != .Keyed { written[id][q] = true } } }
+    }
+    // The functions that lock an argument in the way that another argument says.
+    let locks: Set<(u64, u64)> = Set.new()
+    let callers: Vec<Vec<(u64, u64)>> = [[] for _ in g.functions]
+    for id in 0..g.functions.len() { for i in 0..g.functions[id].sites.len() { callers[g.functions[id].sites[i].to].push((id, i)) } }
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..g.functions.len() {
+            let f = g.functions[id]
+            if f.is_detour() { continue }
+            for p in f.puts {
+                if !p.place.any({ r => r.root is .Value(at) && held[id].contains(at) }) { continue }
+                for r in p.value { if r.root is .Param(q) && r.reach == .Loaded && note(mut t.parts[id], q) { changed = true } }
+            }
+            for p in f.copies {
+                if !p.place.any({ r => r.root is .Value(at) && held[id].contains(at) }) { continue }
+                for r in p.value { if r.root is .Param(q) && r.reach is .Inside | .Loaded && note(mut t.copied[id], q) { changed = true } }
+            }
+            for s in f.sites {
+                let to = g.functions[s.to]
+                let ours = held[id].contains(s.at)
+                for a in s.args {
+                    // The size that an allocator gets is no part of the object.
+                    let kept = ours && s.to != INDIRECT && a.at < to.pointers.len() && to.pointers[a.at] && c.keeps[s.to].any({ k => k.param == a.at && k.place == .Result })
+                    let part = ours && t.parts[s.to].contains(a.at)
+                    // What refers to the object that a callee made refers to ours.
+                    if t.linked[s.to].contains(a.at) && f.result.any({ r => r.root == Root.Value(s.at) && r.reach == .Itself }) {
+                        for r in a.made_of { if r.root is .Param(q) && r.reach != .Keyed && note(mut t.linked[id], q) { changed = true } }
+                    }
+                    for r in a.made_of {
+                        match r.root {
+
+                            .Param(q) => {
+                                if (part && r.reach != .Keyed || kept && r.reach == .Loaded) && note(mut t.parts[id], q) { changed = true }
+                                if r.reach != .Itself || q >= f.uses.len() { continue }
+                                if ours && t.copied[s.to].contains(a.at) && note(mut t.copied[id], q) { changed = true }
+                                if a.at < written[s.to].len() && written[s.to][a.at] && !written[id][q] { written[id][q] = true; changed = true }
+                                if a.at < t.tested[s.to].len() && t.tested[s.to][a.at] && !t.tested[id][q] { t.tested[id][q] = true; changed = true }
+                                if locks.contains((s.to, a.at)) && !locks.contains((id, q)) { let _ = locks.insert((id, q)); changed = true }
+                            },
+                            .Value(at) => {
+                                if r.reach != .Itself || t.locked[id] || !f.result.any({ x => x.root == r.root && x.reach == .Itself }) { continue }
+                                if locks.contains((s.to, a.at)) { t.locked[id] = true; changed = true }
+                            },
+                            _ => {},
+                        }
+                    }
+                    // The function that locks: with a constant it is known what comes out.
+                    for x in h.switches {
+                        if s.to != x.function || a.at != x.arg { continue }
+                        let .Some(by) = s.args.find_index({ y => y.at == x.by }) else { continue }
+                        if s.args[by].constant != "" || !s.args[by].made_of.any({ r => r.root is .Param(_) && r.reach == .Itself }) { continue }
+                        for r in a.made_of {
+                            if r.reach != .Itself { continue }
+                            if r.root is .Param(q) && locks.insert((id, q)) { changed = true }
+                            if r.root is .Value(_) && !t.locked[id] && f.result.any({ y => y.root == r.root && y.reach == .Itself }) { t.locked[id] = true; changed = true }
+                        }
+                    }
+                }
+                if t.locked[s.to] && !t.locked[id] && f.result.any({ r => r.root == Root.Value(s.at) && r.reach == .Itself }) { t.locked[id] = true; changed = true }
+            }
+        }
+    }
+    for id in 0..g.functions.len() {
+        let made = c.made[id]
+        if !made.any({ m => m == .Fresh }) && !(c.nulls[id] is .Maybe { .. }) { continue }
+        for m in made { if m is .Param { at, reach: .Itself } && at < written[id].len() && written[id][at] { let _ = note(mut t.replaced[id], at) } }
+    }
+    t.lwlock = g.left_higher(LWLOCKS, callers)
+    // A test on one path proves nothing about another: `SPI_fnumber` compares the name with each column, which takes NULL, and
+    // then asks for a system column of that name.
+    let past = g.past_the_test(c.needed)
+    for id in 0..g.functions.len() { for p in 0..t.tested[id].len() { if t.tested[id][p] && past[id][p] != "" { t.tested[id][p] = false; t.unsure[id][p] = past[id][p].clone() } } }
+    t
+}
+
+const READ: str = "it is read without one"
+const UNSEEN: str = "it goes where nobody can see what is done with it"
+
+/// What becomes of each parameter on a path that NULL can take: `READ`, here or in a function that gets it, `UNSEEN`, or "" if
+/// nothing does.
+priv fn Graph.past_the_test(g: Graph, needed: Vec<Vec<bool>>) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = [[if u.trips || u.needed { READ.clone() } else if u.stored { UNSEEN.clone() } else { "" } for u in f.uses] for f in g.functions]
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..g.functions.len() {
+            let f = g.functions[id]
+            for p in 0..f.uses.len() {
+                if out[id][p] == READ || f.uses[p].onward.is_empty() { continue }
+                let now = out[id][p].clone()
+                for s in f.sites {
+                    if !f.uses[p].onward.contains(s.at) { continue }
+                    let to = g.functions[s.to]
+                    for a in s.args {
+                        for r in a.made_of {
+                            if r.root != Root.Param(p) || r.reach is .Loaded | .Keyed { continue }
+                            if r.reach == .Itself && a.at < needed[s.to].len() && needed[s.to][a.at] { now = READ.clone(); continue }
+                            // What is not defined here, a pointer into it, and more arguments than there are parameters.
+                            let there = if r.reach != .Itself || !to.defined || a.at >= out[s.to].len() { UNSEEN.clone() } else { out[s.to][a.at].clone() }
+                            if there == READ || now == "" { now = move there }
+                        }
+                    }
+                }
+                if now != out[id][p] { out[id][p] = move now; changed = true }
+            }
+        }
+    }
+    out
+}

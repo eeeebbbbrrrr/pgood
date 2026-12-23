@@ -12,3 +12,5 @@ void *(*allocate) (size_t);
 void (*release) (void *);
 void *palloc(size_t n) { return allocate(n); }
 void pfree(void *p) { release(p); }
+struct MemoryContextData;
+void *MemoryContextAlloc(struct MemoryContextData *context, size_t n) { return allocate(n); }

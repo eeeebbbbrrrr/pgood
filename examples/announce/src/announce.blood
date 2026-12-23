@@ -80,7 +80,7 @@ pub layer Send: callbacks.RegisterXactCallback_callback_pre_commit needs { pgapi
         let all = given(first)
         let here = pgood.here()
         for (channel, message) in messages(all)? {
-            pgapi.Transaction.Async_Notify(.Some(here.cx().c_string(channel)?), .Some(here.cx().c_string(message)?))?
+            pgapi.Transaction.Async_Notify(here.cx().c_string(channel)?, .Some(here.cx().c_string(message)?))?
         }
         all.first.write(std.ffi.MutPtr.null())
     }

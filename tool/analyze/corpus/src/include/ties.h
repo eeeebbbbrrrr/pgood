@@ -1,0 +1,32 @@
+typedef struct Chain { int length; void **items; } Chain;
+typedef struct MemoryContextData *MemoryContext;
+extern void *MemoryContextAlloc(MemoryContext context, size_t n);
+/* It may be another chain afterwards, and it keeps the item. */
+extern Chain *chain_append(Chain *chain, void *item);
+/* The copy has the items of the original. */
+extern Chain *chain_copy(const Chain *chain);
+extern void chain_free(Chain *chain);
+extern void *chain_first(const Chain *chain);
+/* The new pocket is in the coat's list too. */
+typedef struct MemoryContextData { void *blocks; } MemoryContextData;
+typedef struct Pocket { int size; struct Pocket *next; } Pocket;
+typedef struct Coat { Pocket *pockets; } Coat;
+extern Pocket *coat_pocket(Coat *coat, int size);
+extern Pocket *pocket_in(MemoryContext context, int size);
+/* How it is locked depends on the caller. */
+extern int box_take_locked(int id, int mode);
+/* They ask whether the name is there on one path. Another path reads it, or gives it to what nobody can see; the last asks on all. */
+extern int coat_find(const Coat *coat, const char *name);
+extern int coat_ask(const Coat *coat, const char *name);
+extern int coat_has(const Coat *coat, const char *name);
+/* They say that somebody else must have looked, and give it to whoever is behind a pointer. */
+extern int coat_sure(const Coat *coat, const char *name, int strict);
+extern int coat_through(const Coat *coat, const char *name);
+/* Neither reads what is NULL, though clang merges the tests. */
+typedef struct Rack { int length; int *sizes; } Rack;
+extern Rack *coat_without(Rack *rack, int size);
+extern int coat_sizes(int which, int *left, int *right);
+/* What a conversion returns is the name again. */
+extern int coat_as_number(const Coat *coat, const char *name);
+/* Makes what it was not given. */
+extern int coat_made(Rack *rack, int size);

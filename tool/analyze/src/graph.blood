@@ -47,6 +47,8 @@ pub struct Function {
     pub nulls: Vec<NullPoint> = []
     /// Each pointer written to memory that is not a local variable: what it is, and where it goes.
     pub puts: Vec<Put> = []
+    /// Memory that it copies as it is: from what, and to where.
+    pub copies: Vec<Put> = []
     /// Where its result points, and what it writes, as in `changes.blood`.
     pub lent: Vec<Spot> = []
     pub wrote: Vec<Wrote> = []
@@ -162,12 +164,14 @@ pub fn Graph.add(mut g: Graph, m: Module, outside: bool) {
         private.insert(move name, id)
     }
     let tests: Set<str> = Set.new()
+    let echoes: Set<str> = Set.new()
     let own_nulls: Map<str, u64> = Map.new()
     let below: Map<str, Vec<str>> = Map.new()
     let start: u64 = 0
     for i in 0..lines.len() {
         if lines[i].starts_with("define ") { start = i }
         if lines[i] == "}" && lines[start].contains(" i1 @") && validity_test(lines.view_of()[start..i]) is .Some(name) { tests.insert(name.clone()) }
+        if lines[i] == "}" && echo(lines.view_of()[start..i]) is .Some(name) { echoes.insert(name.clone()) }
         if lines[i] == "}" && callee_at(lines[start], 0) is .Some((at, end)) && copies.contains(plain_name(lines[start], at, end)) {
             let name = plain_name(lines[start], at, end)
             own_nulls.insert(name.clone(), nulls_in(lines.view_of()[start..i]))
@@ -184,7 +188,7 @@ pub fn Graph.add(mut g: Graph, m: Module, outside: bool) {
     }
     for i in 0..lines.len() {
         if lines[i].starts_with("define ") { start = i }
-        if lines[i] == "}" { g.add_function(m, private, copies, nulls, lines.view_of()[start..i], tests, outside) }
+        if lines[i] == "}" { g.add_function(m, private, copies, nulls, lines.view_of()[start..i], tests, echoes, outside) }
     }
 }
 
@@ -295,14 +299,27 @@ priv fn validity_test(lines: [str]) -> Option<str> {
     .None
 }
 
-priv fn Graph.add_function(mut g: Graph, m: Module, private: Map<str, u64>, copies: Map<str, Vec<str>>, nulls: Map<str, u64>, lines: [str], tests: Set<str>, outside: bool) {
+/// The name of a function that returns its first argument, as another type perhaps, such as `CStringGetDatum`.
+priv fn echo(lines: [str]) -> Option<str> {
+    let define = lines[0]
+    let (at, end) = callee_at(define, 0)?
+    let params = rules.split_args(define[end + 1..rules.bracket_end(define, end) - 1])
+    if params.is_empty() { return .None }
+    let given = arg_value(params[0])
+    let returned = ""
+    for line in lines { if line.starts_with("  ret ") { returned = arg_value(rules.split_args(line)[0]) } }
+    if returned == given && given != "" { return .Some(plain_name(define, at, end)) }
+    if lines.any({ line => (line.starts_with("  $returned = ptrtoint ") || line.starts_with("  $returned = inttoptr ")) && line.contains(" $given to ") }) { .Some(plain_name(define, at, end)) } else { .None }
+}
+
+priv fn Graph.add_function(mut g: Graph, m: Module, private: Map<str, u64>, copies: Map<str, Vec<str>>, nulls: Map<str, u64>, lines: [str], tests: Set<str>, echoes: Set<str>, outside: bool) {
     let define = lines[0]
     let .Some((at, end)) = callee_at(define, 0) else { return }
     let name = plain_name(define, at, end)
     let id = g.resolve(private, name)
     let (file, line) = m.origin(define)
     let layout = layout_of(define)
-    let flow = Flow.new(Body.parse(lines), tests, m.constants)
+    let flow = Flow.new(Body.parse(lines), tests, echoes, m.constants)
     let body = flow.body
     let f = Function { name, line, defined: true, outside, params: layout.names.clone(), pointers: layout.pointers.clone(), addresses: layout.addresses.clone(), places: layout.places.clone(), nulls_passed: nulls_in(lines) }
     f.shape = shape_of(define)
@@ -381,7 +398,11 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
             }
         }
         if parse_call(step.text) is .Some(call) {
+            if call.callee is .Named(name) && (name.starts_with("llvm.memcpy.") || name.starts_with("llvm.memmove.")) && call.args.len() > 1 {
+                f.copies.push(Put { value: flow.roots(arg_value(call.args[1])), place: flow.roots(arg_value(call.args[0])) })
+            }
             let to = match call.callee {
+
                 .Assembly => continue,
                 .Indirect => if call.through == "" { INDIRECT } else { g.through(flow.places_of(m, private, mut g, id, call.through), call.shape) },
                 .Named(callee) => if callee.starts_with("llvm.") || reports.contains(callee) { continue } else { g.resolve(private, callee) },
@@ -411,7 +432,9 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
         } else if step.text.starts_with("  store ptr %") || step.text.starts_with("  store i64 %") || step.text.starts_with("  store i32 %") {
             let args = rules.split_args(step.text)
             let value = flow.roots(arg_value(args[0]))
-            value.retain({ r => r.root is .Param(_) | .Value(_) && r.reach is .Itself | .Inside })
+            // Of a number that was read somewhere nobody can say that it is part of an object. A pointer is.
+            let pointer = step.text.starts_with("  store ptr ")
+            value.retain({ r => r.root is .Param(_) | .Value(_) && (r.reach is .Itself | .Inside || pointer && r.reach == .Loaded) })
             if value.is_empty() { continue }
             let place = flow.roots(arg_value(args[1]))
             if place.all({ r => r.root is .Local }) { continue }

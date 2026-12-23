@@ -305,6 +305,20 @@ The analysis of 18.6 alone gives 48 functions, and 54 with what the other majors
 
 **A result in a static buffer stays `raw`** (`timestamptz_to_str`, `pg_localtime`). Any other function may call it again, the error report included, so no argument could stand for it.
 
+#### 4.1.2 What a result still depends on
+
+Two people read 97 functions that `pgapi` offered and that core uses often. 22 of them accepted a memory error. What was missing falls into seven rules, in [`ties.blood`](../../tool/analyze/src/ties.blood) and [`homes.blood`](../../tool/analyze/src/homes.blood), and none names a function that it is about:
+
+- **An argument that comes back changed is used up.** `lappend` and `bms_add_member` may move their first argument. The old one is moved into the call, and the result takes its place.
+- **A flat copy holds the same elements.** What is copied by `memcpy`, or member by member, still points where the original pointed, so the result borrows the argument too. A type without pointers in it, such as `Bitmapset`, does not count.
+- **New memory names its context** as well as what else the result borrows. A context that an argument leads to is that argument's; if the source does not say which one it is, the function stays open.
+- **A function that returns with a lock held stays out**, if no type says so: a page locked by an argument, or one more LWLock than before.
+- **What a callee keeps, the caller keeps**, also if it is a number that stands for something, such as a `Buffer`.
+- **What a table knows by name stays out.** SQL, or the end of the transaction, can end a portal while an extension still holds it.
+- **A release must undo what this constructor did.** Whoever gives back memory only may not end what also holds a relation: a scan from `RelationGetIndexScan` ends with `IndexScanEnd`, not with `index_endscan`.
+
+Not found this way, and left to the answers of 2.4: a lock that only some paths take (`_bt_allocbuf`, `SearchSysCacheLocked1`), and what is kept through the parent of an argument (`ExecInitExpr`).
+
 ### 4.2 Grades, and three tests that need no judge
 
 | Grade | Means |
@@ -342,7 +356,9 @@ A second agent read 30 of the 120 that were left before NULL was settled too: 15
 
 Following pointers through members and arguments (4.4) came after these tables. Compared with the analyzer before it, on 18.6: no lock demand changed, `state` changed for 140 functions, open questions for 112 and the kind of result for 11, and core breaks no kind of claim more often. The sample of 4.3 was not judged again.
 
-**clang leaves an argument out of a file's own copy of an inline function if the file always passes the same constant.** The call then does not show it. Until callbacks were typed, the analyzer took that for "never NULL", and the core check could not see it either: `table_tuple_insert(rel, slot, cid, 0, NULL)`, the usual call, would have been refused. It now compares the copy with the full definition: a NULL that only the copy passes on is that argument. This changed 17 NULL claims on 18.6: 10 are now proved, and 7 are open because the file leaves out two pointers at once.
+**clang leaves an argument out of a file's own copy of an inline function if the file always passes the same constant.** The call then does not show it. Until callbacks were typed, the analyzer took that for "never NULL", and the core check could not see it either: `table_tuple_insert(rel, slot, cid, 0, NULL)`, the usual call, would have been refused. It now compares the copy with the full definition: a NULL that only the copy passes on is that argument. This changed 17 NULL claims on 18.6: 10 are now proved, and 7 are "not NULL" with a comment that says it is not known, because the file leaves out two pointers at once.
+
+**A test for NULL counts only if no path goes past it.** An argument may be NULL if one of Postgres's own callers passes NULL, or if every path that reads through it has tested it first, also in the functions that get it. `SPI_fnumber(tupdesc, fname)` compares `fname` with each column, which takes NULL, and then asks for a system column of that name, which does not. An assertion is a demand, not a test. The analyzer follows the argument through conversions, merges and functions that return it, and leaves out paths that cannot be: clang writes "no list" and "the end of the list" as one block. If a path reads it without a test, or gives it to something that nobody can see into, it is "not NULL", and the comment says that it is not known. An author who knows better calls `pgsys`.
 
 **Two limits of the core check.** A caller that passes NULL has already made the answer "may be NULL", so the zero in the first row tests only the proved claims. And 87 of the functions that need a transaction are also reached from processes without one; the claim stays, because it can only refuse.
 
@@ -716,6 +732,7 @@ These compile. Each is a sentence in the documentation of the functions it names
 | Advance a scan inside a subtransaction that began after it | Postgres raises an ERROR if the scan has to move to another page | Nothing ties the scan to the subtransaction it began in |
 | Pass `InvalidBlockNumber` to `ReadBufferExtended` | RAN: it adds a block to the relation. `Storage.extend` is the operation for that | A block number is any `u32` |
 | Read the active snapshot, user ID or a setting between a caught error and its abort | the failed code's value (02) | State of the backend, not of a value |
+| Allocate in the current context, store the result in an argument that lives longer, then reset that context | the argument points at freed memory (`transformWindowFuncCall`) | An author would have to reset a context in the middle of the work. The argument's type does not say which contexts it leads to |
 | Values, TID and row type that do not match the relation | wrong index entries or misread columns | Known only at run time |
 
 ### 8.3 A new major

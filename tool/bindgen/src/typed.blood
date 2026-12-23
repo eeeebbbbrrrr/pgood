@@ -87,12 +87,15 @@ priv fn Module.function(mut m: Module, s: Install, c: rules.Claim) {
     if c.result == "owned" && !is_pointer && !shape.single() { problems.push("it gives a number that must be given back, and others give the same type without that") }
     if !problems.is_empty() { m.leave(c.function, std.text.join(problems, "; ")); return }
 
+    // It takes an object of memory and gives it back, perhaps moved: `lappend`. The result is the owner from then on.
+    let replaced = if is_pointer && shape.frees != "" && (c.result == "same" || c.result == "borrowed") && c.params.find_index({ a => a.ends == "memory" && c.from.contains(a.name) && s.names.kind(a.c_type) == base }) is .Some(i) { c.params[i].name.clone() } else { "" }
     let ender = s.plan.ends_with.lookup(c.function) ?? ""
     let moded = ender != "" && shape.moded.contains(ender)
-    let o = Operation { service: if c.state == "anytime" { 0 } else { 1 }, name: c.function.clone(), function: c.function.clone(), throws: c.throws != "no" && !c.params.any({ a => a.ends != "" }), runs: c.after_error == "runs", ends: c.finishes != "" }
+    let o = Operation { service: if c.state == "anytime" { 0 } else { 1 }, name: c.function.clone(), function: c.function.clone(), throws: c.throws != "no" && (replaced != "" || !c.params.any({ a => a.ends != "" })), runs: c.after_error == "runs", ends: c.finishes != "" }
     let bounds: Vec<str> = []
     let c_changes = ""
     let ends_moded = ""
+    let from_none: Option<u64> = .None
     let kept = c.result != "value" && c.result != "void"
     for i in 0..types.len() {
         let a = c.params[i]
@@ -112,8 +115,11 @@ priv fn Module.function(mut m: Module, s: Install, c: rules.Claim) {
             t = kind.clone()
             if a.ends != "" {
                 how = "move "
-                o.ends = true
-                if k.enders.contains(c.function) || k.single() {
+                o.ends = replaced == ""
+                if a.name == replaced {
+                    t = s.plan.owned(kind, k.frees)
+                    m.kinds.insert(t.clone(), Held.Owner { inner: kind.clone(), modes: [], linear: false, only: "" })
+                } else if k.enders.contains(c.function) || k.single() {
                     t = s.plan.owned(kind, c.function)
                     if t != kind { m.owner(s, t, kind, c.function) }
                     if k.moded.contains(c.function) { ends_moded = t.clone(); t = "$t<AnyLock>" }
@@ -128,7 +134,11 @@ priv fn Module.function(mut m: Module, s: Install, c: rules.Claim) {
                 else if a.changes is .Some(true) { c_changes = name.clone() }
                 else if a.filled == "filled" { t = "${kind}Filled" }
             }
-            if a.null == "maybe" && !t.starts_with("Exclusive<") { t = if how == "" && !k.single() { "Option<view $t>" } else { "Option<$t>" } }
+            // Blood copies an owner of plain memory into an `Option`, so that both could be used. Such an argument is never
+            // an `Option`: there is no need to free nothing, and what grows from nothing has an operation of its own.
+            let plainly = how == "move " && m.kinds.lookup(t) is .Some(.Owner { linear: false, .. })
+            if plainly && a.null == "maybe" && a.name == replaced && c.from.contains("(the context)") { from_none = .Some(o.arguments.len()) }
+            if a.null == "maybe" && !plainly && !t.starts_with("Exclusive<") { t = if how == "" && !k.single() { "Option<view $t>" } else { "Option<$t>" } }
             if a.kept.contains("session") && how != "move " {
                 let inner = if t.starts_with("Option<") { t[7..t.len() - 1].clone().replace("view ", "") } else { "" }
                 if inner != "" { t = "Option<Lasting<$inner>>" } else { t = "Lasting<$t>" }
@@ -162,6 +172,11 @@ priv fn Module.function(mut m: Module, s: Install, c: rules.Claim) {
             m.thing(base, below.result)
             o.core = "view $base"
             if shape.frees != "" { o.core = s.plan.owned(base, shape.frees); m.kinds.insert(o.core.clone(), Held.Owner { inner: base.clone(), modes: [], linear: false, only: "" }) }
+        }
+        _ if replaced != "" => {
+            m.thing(base, below.result)
+            o.core = s.plan.owned(base, shape.frees)
+            m.kinds.insert(o.core.clone(), Held.Owner { inner: base.clone(), modes: [], linear: false, only: "" })
         }
         _ => if below.result == "pgsys.Datum" { o.core = "LentDatum" } else if is_pointer { m.thing(base, below.result); o.core = "view $base" } else { o.core = below.result.clone(); borrows = false }
     }
@@ -201,6 +216,15 @@ priv fn Module.function(mut m: Module, s: Install, c: rules.Claim) {
         again.lenders = []
         again.about = "    /// For a caller that can end it in another way: if this fails, the error waits and the answer is what was to be ended.\n"
         m.operations.push(again)
+    }
+    if from_none is .Some(at) {
+        let first = o.clone()
+        first.name = "${c.function}_from_none"
+        first.about = "    /// The first of a chain: ${c.function} with nothing in place of ${o.arguments[at].name}.\n"
+        first.arguments = [o.arguments[i].clone() for i in 0..o.arguments.len() if i != at]
+        first.lenders = [l.clone() for l in o.lenders if l != o.arguments[at].name]
+        first.gives = [match g { .Given(i) => if i == at { Give.Null } else if i > at { Give.Given(i - 1) } else { Give.Given(i) }, _ => g.clone() } for g in o.gives]
+        m.operations.push(first)
     }
     if moded || ends_moded != "" { m.with_modes(mut o, bounds, moded, ends_moded) }
     m.operations.push(o)

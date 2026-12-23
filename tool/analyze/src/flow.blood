@@ -58,6 +58,7 @@ pub struct Flow {
     /// Edges taken only when a value is zero or NULL, and only when it is not.
     zero: Map<str, Vec<(u64, u64)>>
     nonzero: Map<str, Vec<(u64, u64)>>
+    echoes: Set<str>
 }
 
 /// The operation of an instruction, without the name of its result.
@@ -78,9 +79,9 @@ priv fn used_names(text: str) -> Vec<str> {
     out
 }
 
-/// `tests` names the functions that say whether their argument is valid, that is, not zero.
-pub fn Flow.new(move body: Body, tests: Set<str>, constants: Set<str>) -> Flow {
-    let f = Flow { body: move body, constants: constants.clone(), names: Map.new(), first: [], next: [], block_of: [], ends: [], users: Map.new(), zero: Map.new(), nonzero: Map.new() }
+/// `tests` names the functions that say whether their argument is valid, that is, not zero, and `echoes` those that return it.
+pub fn Flow.new(move body: Body, tests: Set<str>, echoes: Set<str>, constants: Set<str>) -> Flow {
+    let f = Flow { body: move body, constants: constants.clone(), echoes: echoes.clone(), names: Map.new(), first: [], next: [], block_of: [], ends: [], users: Map.new(), zero: Map.new(), nonzero: Map.new() }
     let block = ""
     for i in 0..f.body.instructions.len() {
         if i == 0 || f.body.instructions[i].block != block {
@@ -137,6 +138,9 @@ priv fn Flow.learn(mut f: Flow, condition: str, truth: bool, edge: (u64, u64), t
         let other = if truth { arg_value(args[1]) } else { arg_value(args[2]) }
         f.learn(arg_value(args[0]), truth, edge, tests, depth + 1)
         f.learn(other, truth, edge, tests, depth + 1)
+    } else if op.starts_with("or i1 ") && !truth || op.starts_with("and i1 ") && truth {
+        f.learn(arg_value(args[0]), truth, edge, tests, depth + 1)
+        f.learn(arg_value(args[1]), truth, edge, tests, depth + 1)
     } else if parse_call(f.body.instructions[at].text) is .Some(call) && call.callee is .Named(name) && tests.contains(name) && call.args.len() > 0 {
         f.note(arg_value(call.args[0]), !truth, edge)
     }
@@ -250,6 +254,37 @@ priv fn Flow.addresses_in(f: Flow, name: str) -> Set<str> {
             let op = op_of(text)
             if op.starts_with("getelementptr ") && arg_value(rules.split_args(op)[1]) == value { queue.push(result) }
         }
+    }
+    out
+}
+
+/// Parameter `p`, the addresses computed from it, and what else is NULL where it is: a conversion, what a function returns
+/// that returns its argument, and a merge that it comes into from a block in `open`. With each is the value that a test would
+/// be of: an address is good if what it was computed from is.
+priv fn Flow.handed_on(f: Flow, p: u64, open: Option<Set<u64>>) -> Vec<(str, str)> {
+    let name = f.body.params[p]
+    let out: Vec<(str, str)> = []
+    let queue: Vec<(str, str)> = [(name.clone(), name.clone())]
+    while (try queue.pop()).ok() is .Some((value, tested)) {
+        if out.any({ x => x.0 == value }) { continue }
+        for at in f.users.lookup(value) ?? [] {
+            let text = f.body.instructions[at].text
+            let .Some(result) = defined_value(text) else { continue }
+            let op = op_of(text).to_owned()
+            let args = rules.split_args(op)
+            let to = f.block_of[at]
+            let computed = op.starts_with("getelementptr ") || op.starts_with("ptrtoint ") || op.starts_with("inttoptr ") || op.starts_with("freeze ")
+            let goes = if op.starts_with("getelementptr ") { arg_value(args[1]) == value }
+                else if op.starts_with("ptrtoint ") || op.starts_with("inttoptr ") || op.starts_with("freeze ") { true }
+                else if op.starts_with("phi ") { phi_inputs(op).any({ x => x.1 == value && f.names.lookup(x.0) is .Some(from) && (open is .None || open is .Some(o) && o.contains(from)) && !f.guarded(tested, from) && !(f.nonzero.lookup(tested) ?? []).contains((from, to)) && !(f.nonzero.lookup(name) ?? []).contains((from, to)) }) }
+                else if op.starts_with("select ") {
+                    let truth = f.truth_of(arg_value(args[0]), f.block_of[at], f.block_of[at], name, false, 0)
+                    arg_value(args[1]) == value && truth != .Some(false) || arg_value(args[2]) == value && truth != .Some(true)
+                } else if parse_call(text) is .Some(call) && call.callee is .Named(callee) { f.echoes.contains(callee) && call.args.len() > 0 && arg_value(call.args[0]) == value }
+                else { false }
+            if goes { queue.push(if computed { (result, tested.clone()) } else { (result.clone(), result) }) }
+        }
+        out.push((move value, move tested))
     }
     out
 }
@@ -474,12 +509,70 @@ priv fn Flow.reachable_if(f: Flow, p: u64, value: bool) -> Set<u64> {
     let name = f.body.params[p]
     let closed = (if value { f.zero.lookup(name) } else { f.nonzero.lookup(name) }) ?? []
     let seen: Set<u64> = Set.new()
-    let queue: Vec<u64> = [0]
     seen.insert(0)
-    while (try queue.pop()).ok() is .Some(b) {
-        for n in f.next[b] { if !closed.contains((b, n)) && seen.insert(n) { queue.push(n) } }
+    // Where control goes can depend on where it came from: the end of a loop over a list is one block for "there is no list"
+    // and for "this was the last", and clang writes the difference as a phi.
+    let came: Set<(u64, u64)> = Set.new()
+    let queue: Vec<(u64, u64)> = [(0, 0)]
+    while (try queue.pop()).ok() is .Some((from, b)) {
+        let only = f.only_way(from, b, name, value)
+        for n in f.next[b] {
+            if closed.contains((b, n)) || only is .Some(o) && o != n || !came.insert((b, n)) { continue }
+            seen.insert(n)
+            queue.push((b, n))
+        }
     }
     seen
+}
+
+/// The one block that follows `b` if control came from `from` and `name` is zero, or is not, where that settles it.
+priv fn Flow.only_way(f: Flow, from: u64, b: u64, name: str, value: bool) -> Option<u64> {
+    let text = f.body.instructions[f.first[b + 1] - 1].text.clone()
+    if !text.starts_with("  br i1 %") { return .None }
+    let .Some(truth) = f.truth_of(text[8..name_end(text, 8)].clone(), from, b, name, value, 0) else { return .None }
+    let targets = labels(text)
+    f.names.lookup(if truth { targets[0] } else { targets[1] })
+}
+
+/// Whether `condition` holds in block `b` after block `from`, if that and `name` settle it.
+priv fn Flow.truth_of(f: Flow, condition: str, from: u64, b: u64, name: str, value: bool, depth: u64) -> Option<bool> {
+    if condition == "true" { return .Some(true) }
+    if condition == "false" { return .Some(false) }
+    if depth > 8 { return .None }
+    let .Some(at) = f.body.definitions.lookup(condition) else { return .None }
+    let op = op_of(f.body.instructions[at].text).to_owned()
+    if op.starts_with("phi i1 ") {
+        let .Some(incoming) = f.arrives(op, at, from, b) else { return .None }
+        // What arrives was computed before, where another way in may have counted.
+        return if incoming == "true" { .Some(true) } else if incoming == "false" { .Some(false) } else { .None }
+    }
+    let args = rules.split_args(op)
+    if op.starts_with("icmp eq ") || op.starts_with("icmp ne ") {
+        let left = arg_value(args[0])
+        let right = arg_value(args[1])
+        let equal = op.starts_with("icmp eq ")
+        if left == name && (right == "null" || right == "0") { return .Some(value != equal) }
+        let .Some(made) = f.body.definitions.lookup(left) else { return .None }
+        let .Some(incoming) = f.arrives(op_of(f.body.instructions[made].text).to_owned(), made, from, b) else { return .None }
+        if incoming == right && (right == "null" || (try std.num.parse_i64(right)).ok() is .Some(_)) { return .Some(equal) }
+        return if (try std.num.parse_i64(incoming)).ok() is .Some(x) && (try std.num.parse_i64(right)).ok() is .Some(y) && x != y { .Some(!equal) } else { .None }
+    }
+    if op.starts_with("xor i1 ") && arg_value(args[1]) == "true" { return if f.truth_of(arg_value(args[0]), from, b, name, value, depth + 1) is .Some(t) { .Some(!t) } else { .None } }
+    let either = op.starts_with("or i1 ") || op.starts_with("select ") && args.len() > 2 && arg_value(args[1]) == "true"
+    let both = op.starts_with("and i1 ") || op.starts_with("select ") && args.len() > 2 && arg_value(args[2]) == "false"
+    if !either && !both { return .None }
+    let other = if op.starts_with("select ") && either { arg_value(args[2]) } else { arg_value(args[1]) }
+    let one = f.truth_of(arg_value(args[0]), from, b, name, value, depth + 1)
+    let two = f.truth_of(other, from, b, name, value, depth + 1)
+    if one == .Some(either) || two == .Some(either) { return .Some(either) }
+    if one == .Some(!either) && two == .Some(!either) { .Some(!either) } else { .None }
+}
+
+/// What the phi `op` at `at` takes from block `from`, if it is one of block `b`.
+priv fn Flow.arrives(f: Flow, op: str, at: u64, from: u64, b: u64) -> Option<str> {
+    if !op.starts_with("phi ") || f.block_of[at] != b { return .None }
+    for (source, incoming) in phi_inputs(op) { if f.names.lookup(source) == .Some(from) { return .Some(incoming.clone()) } }
+    .None
 }
 
 /// Adds the ways `value` can be NULL at the end of `block`, or on the edge from there to `to`.
@@ -545,7 +638,6 @@ priv fn Flow.may_be_zero_at(f: Flow, value: str, home: str, edge: Edge) -> bool 
 }
 
 /// What the function does with each of its parameters before anything else is known.
-@derive(Copy)
 pub struct ParamUse {
     /// It is compared with NULL or zero.
     pub tested: bool
@@ -554,16 +646,31 @@ pub struct ParamUse {
     /// Memory that it points at is written, or read.
     pub written: bool
     pub read: bool
+    /// It is read through somewhere that NULL gets to, and the instructions that do something else with it there.
+    pub trips: bool
+    /// It is stored there, so that others may read through it later.
+    pub stored: bool
+    pub onward: Vec<u64>
 }
 
 pub fn Flow.param_uses(f: Flow, unavoidable: Vec<bool>) -> Vec<ParamUse> {
     let out: Vec<ParamUse> = []
     for name in f.body.params {
-        let use = ParamUse { tested: f.zero.contains(name) || f.nonzero.contains(name), needed: false, written: false, read: false }
+        let use = ParamUse { tested: f.zero.contains(name) || f.nonzero.contains(name), needed: false, written: false, read: false, trips: false, stored: false, onward: [] }
+        // An assertion says that NULL never gets here: a server without assertions would go on and read it.
+        if (f.zero.lookup(name) ?? []).any({ e => f.only_asserts(e.1) }) { use.trips = true }
+        let with_null: Option<Set<u64>> = if use.tested && f.names.len() > 0 { .Some(f.reachable_if(out.len(), false)) } else { .None }
         if use.tested && f.names.len() > 0 {
             // A test that only an assertion or an error follows is a demand.
             let open = f.reachable_if(out.len(), false)
             use.needed = !open.items_view().any({ b => f.returns(b) })
+        }
+        for (value, tested) in f.handed_on(out.len(), with_null) {
+            for at in f.users.lookup(value) ?? [] {
+                if with_null is .Some(open) && !open.contains(f.block_of[at]) || tested != name && (f.guarded(value, f.block_of[at]) || f.guarded(tested, f.block_of[at])) { continue }
+                let text = f.body.instructions[at].text
+                if accessed(text) is .Some(read) && read == value || text.contains("@llvm.mem") { use.trips = true } else if op_of(text).starts_with("store ") { use.stored = true } else if !use.onward.contains(at) { use.onward.push(at) }
+            }
         }
         let (same, inside) = f.aliases(name)
         let direct = f.addresses_in(name)
@@ -584,6 +691,20 @@ pub fn Flow.param_uses(f: Flow, unavoidable: Vec<bool>) -> Vec<ParamUse> {
         out.push(use)
     }
     out
+}
+
+/// Whether nothing but a failed assertion follows block `from`.
+priv fn Flow.only_asserts(f: Flow, from: u64) -> bool {
+    let asserts = false
+    let seen: Set<u64> = Set.new()
+    let queue: Vec<u64> = [from]
+    while (try queue.pop()).ok() is .Some(b) {
+        if !seen.insert(b) { continue }
+        if f.returns(b) { return false }
+        for i in f.first[b]..f.first[b + 1] { if f.body.instructions[i].text.contains("@ExceptionalCondition(") { asserts = true } }
+        for n in f.next[b] { queue.push(n) }
+    }
+    asserts
 }
 
 /// What the function does where `value` is NULL or zero.

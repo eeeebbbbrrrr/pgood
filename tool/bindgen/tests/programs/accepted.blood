@@ -20,10 +20,10 @@ pub fn change_a_page(r: view pgapi.Relation) needs { pgapi.Transaction, pgapi.Ba
     let _ = pgapi.Backend.BufferGetLSNAtomic(l.share)?
 }
 pub fn a_strategy(kind: u32, cx: view pgapi.MemoryContext, r: view pgapi.Relation) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
-    let s = pgapi.Backend.GetAccessStrategy(kind, cx)?
+    let .Some(s) = pgapi.Backend.GetAccessStrategy(kind, cx)? else { return }
     defer pgapi.Backend.FreeAccessStrategy(move s)
-    if s is .Some(t) { let b = pgapi.Transaction.ReadBufferExtended(r, 0, 0, 0, .Some(t.strategy()))?
-        pgapi.Transaction.ReleaseBuffer(move b) }
+    let b = pgapi.Transaction.ReadBufferExtended(r, 0, 0, 0, .Some(s.strategy()))?
+    pgapi.Transaction.ReleaseBuffer(move b)
 }
 pub fn all_rows(s: view pgapi.TableScanDesc, mut slot: pgapi.Exclusive<pgapi.TupleTableSlot>, null: view pgapi.bool_pointer) -> i32 needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
     let n: i32 = 0
@@ -43,7 +43,7 @@ pub fn only_if_it_got_the_lock(lock: view pgapi.LWLockId) -> bool needs { pgapi.
 pub fn all_catalog_rows(oid: pgsys.Oid, cx: view pgapi.MemoryContext) -> i32 needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
     let r = pgapi.table_open(oid, pgapi.AccessShareLock {})?
     defer pgapi.table_close(move r, pgapi.AccessShareLock {})
-    let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None)?
+    let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None, cx)?
     defer pgapi.Transaction.systable_endscan(move s)
     let n: i32 = 0
     while pgapi.Transaction.systable_getnext(mut s.sysscan, cx)? is .Some(t) {
@@ -80,4 +80,16 @@ pub layer Changes: pgapi.planner_hook needs { pgapi.Chain, pgapi.Fields } {
         if plan.get().parallelModeNeeded { fail pgood.Error.new(1, "no") }
         plan
     }
+}
+/// `lappend` takes the list and gives it back.
+pub fn a_list_that_grows(cx: view pgapi.MemoryContext) -> Option<pgapi.OwnedList> from { cx } needs { pgapi.Backend } fails { pgood.Error } {
+    let all = pgapi.Backend.lappend_int_from_none(0, cx)?
+    for i in 1i32..3i32 { all = pgapi.Backend.lappend_int(move all, i, cx)? }
+    .Some(all)
+}
+pub fn a_set_that_grows(cx: view pgapi.MemoryContext) -> bool needs { pgapi.Backend } fails { pgood.Error } {
+    let set = pgapi.Backend.bms_add_member_from_none(1, cx)?
+    set = pgapi.Backend.bms_add_member(move set, 200, cx)?
+    let some = pgapi.Backend.bms_del_member(move set, 1)?
+    if some is .Some(left) { pgapi.Backend.bms_is_member(200, .Some(left.required_outer()))? } else { false }
 }

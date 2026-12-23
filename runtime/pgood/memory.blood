@@ -96,7 +96,7 @@ pub fn Context.used(cx: Context) -> u64 needs { Mem } { Mem.used(cx) }
 pub fn Context.text(cx: Context, s: str) -> Text from { cx } needs { Mem } fails { Error } { Mem.text(cx, s)? }
 /// A `bytea` in this context: one copy.
 pub fn Context.bytes(cx: Context, b: [u8]) -> Bytea from { cx } needs { Mem } fails { Error } { Mem.bytes(cx, b)? }
-/// A C string in this context, in the server's encoding, for a function of `pgapi`: `pgapi.Transaction.SPI_execute(cx.c_string(sql)?, true, 0)?`.
+/// A C string in this context, in the server's encoding, for a function of `pgapi`: `pgapi.Transaction.SPI_execute(.Some(cx.c_string(sql)?), true, 0)?`.
 /// A zero byte would end it, so that becomes `\0`.
 pub fn Context.c_string(cx: Context, s: str) -> view pgapi.CString from { cx } needs { Mem } fails { Error } { Mem.c_string(cx, s)? }
 /// A `name` in this context. More than 63 bytes are an error.

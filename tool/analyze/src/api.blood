@@ -54,10 +54,24 @@ pub fn read_structs(index: str) -> Set<str> {
 /// Integers for which zero means "none", as their `Invalid..` macros say.
 const NONE_IS_ZERO: str = "Oid RegProcedure Buffer TransactionId MultiXactId XLogRecPtr SubTransactionId regproc"
 
-pub fn Graph.claims(g: Graph, c: Contracts, h: Habits, v: Verdicts, declarations: Vec<Declaration>, structs: Set<str>) -> Vec<rules.Claim> {
+pub fn Graph.claims(g: Graph, c: Contracts, h: Habits, t: Ties, v: Verdicts, declarations: Vec<Declaration>, structs: Set<str>) -> Vec<rules.Claim> {
     let owners = g.owned(c)
     let allocates = g.allocates()
     let handles = g.handles(c, owners, declarations)
+    // Types that hold what they are given: an argument is kept in one, or an element comes out of one.
+    let holders: Set<str> = Set.new()
+    for d in declarations {
+        let (_, types) = rules.split_type(d.c_type)
+        let .Some(id) = g.declared(d) else { continue }
+        for k in c.keeps[id] { if k.place is .Param(q) && q < types.len() && k.param < g.functions[id].pointers.len() && g.functions[id].pointers[k.param] { holders.insert(rules.base_type(types[q])) } }
+        if g.functions[id].returns_pointer { for m in c.made[id] { if m is .Param { at, reach: .Loaded } && at < types.len() { holders.insert(rules.base_type(types[at])) } } }
+    }
+    // Types of objects that some function frees, so that somebody can own one.
+    let freed: Set<str> = Set.new()
+    for d in declarations {
+        let (result, types) = rules.split_type(d.c_type)
+        if result == "void" && types.len() == 1 && g.declared(d) is .Some(id) && c.ends(id, 0) == .Some(.Memory) { freed.insert(rules.base_type(types[0])) }
+    }
     let out: Vec<rules.Claim> = []
     for d in declarations {
         let (result, types) = rules.split_type(d.c_type)
@@ -69,10 +83,10 @@ pub fn Graph.claims(g: Graph, c: Contracts, h: Habits, v: Verdicts, declarations
         let n = c.counts[id]
         claim.callers = [n.calls, n.released, n.partly, n.dropped, n.handed_on, n.tested, n.untested]
         if d.c_type.contains("...") || d.c_type.contains("va_list") { claim.open.push("variadic") }
-        g.claim_result(c, id, result, types, handles, owners, allocates[id].0 == .Always, structs, mut claim)
+        g.claim_result(c, t, id, result, types, handles, owners, allocates[id].0 == .Always, structs, mut claim)
         types.retain({ t => t != "..." })
         if f.params.len() != types.len() { claim.open.push("its arguments do not line up with the C declaration") }
-        else { for p in 0..types.len() { g.claim_param(c, h, id, p, types, handles, structs, mut claim) } }
+        else { for p in 0..types.len() { g.claim_param(c, h, t, id, p, types, handles, structs, mut claim) } }
         let (need, grade) = match c.transaction[id] { .Always => ("transaction", Grade.Proved), .Sometimes => ("transaction", if c.steps[id] is .Some(n) && n <= NEAR { Grade.Shown } else { Grade.Strict }), .Nothing => if c.open_ended[id] { ("transaction", Grade.Strict) } else { ("anytime", Grade.Shown) } }
         if grade == .Strict && h.outside[id] { need = "anytime"; grade = .Shown }
         claim.state = need.clone()
@@ -84,6 +98,7 @@ pub fn Graph.claims(g: Graph, c: Contracts, h: Habits, v: Verdicts, declarations
             claim.switches = [f.params[x.arg].clone(), f.params[x.by].clone(), "${x.off} ${h.name_of(id, x.off)}"]
             for on in x.on { claim.switches.push("$on ${h.name_of(id, on)}") }
         }
+        g.tie(t, id, types, result, structs, holders, freed, mut claim)
         claim.snapshot = match c.snapshot[id] { .Always => "always", .Sometimes => if c.snapshot_steps[id] is .Some(n) && n <= NEAR { "sometimes" } else { "" }, .Nothing => "" }
         out.push(move claim)
     }
@@ -94,6 +109,9 @@ pub fn Graph.claims(g: Graph, c: Contracts, h: Habits, v: Verdicts, declarations
 pub struct Handles {
     /// Integers, such as `Buffer`: most functions that return one return a duty with it.
     pub numbers: Set<str>
+    /// For each of those, the functions that write one down where the function that ends it looks it up: what Postgres has
+    /// noted there goes when the duty ends, so it is no other use.
+    pub books: Map<str, Set<u64>>
     /// Pointers that some function ends for good, though no caller shows whose duty that is: the type and the function.
     pub orphans: Map<str, str>
     /// For each pointer type, the functions that free the object and also give up something that it holds, such as a
@@ -103,10 +121,11 @@ pub struct Handles {
     pub twins: Map<str, str>
 }
 
-pub struct Ender { pub name: str, pub header: str, pub demands: bool }
+/// `gives_up` if it always makes a resource owner forget something that the object holds.
+pub struct Ender { pub name: str, pub header: str, pub demands: bool, pub gives_up: bool = false }
 
 priv fn Graph.handles(g: Graph, c: Contracts, owners: Vec<Option<Owned>>, declarations: Vec<Declaration>) -> Handles {
-    let out = Handles { numbers: Set.new(), orphans: Map.new(), enders: Map.new(), twins: Map.new() }
+    let out = Handles { numbers: Set.new(), books: Map.new(), orphans: Map.new(), enders: Map.new(), twins: Map.new() }
     // For each result type: functions that own, and that do not.
     let seen: Map<str, (u64, u64)> = Map.new()
     let pointers: Set<str> = Set.new()
@@ -118,7 +137,7 @@ priv fn Graph.handles(g: Graph, c: Contracts, owners: Vec<Option<Owned>>, declar
         let (result, types) = rules.split_type(d.c_type)
         for p in 0..types.len() { if p < g.functions[id].params.len() && result == "void" && types.len() <= 2 && c.ends(id, p) is .Some(how) && how != .Pointer {
             if how != .Memory && c.demands(id, p) { enders.insert(types[p].clone(), d.name.clone()) }
-            if how != .Owner { let known = out.enders.lookup(types[p]) ?? []; known.push(Ender { name: d.name.clone(), header: d.header.clone(), demands: c.demands(id, p) }); out.enders.insert(types[p].clone(), move known) }
+            if how != .Owner { let known = out.enders.lookup(types[p]) ?? []; known.push(Ender { name: d.name.clone(), header: d.header.clone(), demands: c.demands(id, p), gives_up: g.functions[id].sites.any({ s => s.always && s.args.any({ a => a.made_of.any({ r => r.root == Root.Param(p) && r.reach == .Loaded }) && c.disposals[s.to].any({ d => d.param == a.at && d.how == .Owner }) }) }) }); out.enders.insert(types[p].clone(), move known) }
         } }
         if g.functions[id].returns_pointer { pointers.insert(result.clone()) }
         let (back, left) = habit.lookup(result) ?? (0u64, 0u64)
@@ -131,6 +150,15 @@ priv fn Graph.handles(g: Graph, c: Contracts, owners: Vec<Option<Owned>>, declar
     seen.for_each { t, n =>
         if n.0 >= ENOUGH && n.0 >= n.1 && !pointers.contains(t) { let _ = out.numbers.insert(t.clone()) }
     }
+    for d in declarations {
+        let (result, _) = rules.split_type(d.c_type)
+        if !out.numbers.contains(result) { continue }
+        let .Some(id) = g.declared(d) else { continue }
+        let .Some(o) = owners[id] else { continue }
+        let known = out.books.remove(result) ?? Set.new<u64>()
+        for r in o.release { for p in 0..g.functions[r].params.len() { if c.ends(r, p) is .Some(_) { g.writers(c, r, p, false, mut known) } } }
+        out.books.insert(result.clone(), move known)
+    }
     // Of a type that serves many ends, such as a list, core leaves most to the context.
     // And where nobody shows who gives it back, that is left open.
     habit.for_each { t, n =>
@@ -139,6 +167,25 @@ priv fn Graph.handles(g: Graph, c: Contracts, owners: Vec<Option<Owned>>, declar
     }
     enders.for_each { t, name => if (seen.lookup(t) ?? (0u64, 0u64)).0 == 0 { out.orphans.insert(t.clone(), name.clone()) } }
     out
+}
+
+/// Adds the functions that argument `p` of `id` reaches and that store it where it stays, or, unless `keeping`, all that it
+/// reaches.
+priv fn Graph.writers(g: Graph, c: Contracts, id: u64, p: u64, keeping: bool, mut out: Set<u64>) {
+    let seen: Set<(u64, u64)> = Set.new()
+    let queue: Vec<(u64, u64)> = [(id, p)]
+    while (try queue.pop()).ok() is .Some((f, q)) {
+        if !seen.insert((f, q)) { continue }
+        if !keeping || g.functions[f].puts.any({ x => x.value.any({ r => r.root == Root.Param(q) && r.reach is .Itself | .Inside }) }) { out.insert(f) }
+        for s in g.functions[f].sites {
+            if s.to == INDIRECT { continue }
+            for a in s.args {
+                if !a.made_of.any({ r => r.root == Root.Param(q) && r.reach is .Itself | .Inside }) { continue }
+                if keeping && !c.keeps[s.to].any({ k => k.param == a.at && k.place == .Elsewhere }) { continue }
+                queue.push((s.to, a.at))
+            }
+        }
+    }
 }
 
 /// The function that each declaration names, if the build has its source.
@@ -192,13 +239,37 @@ priv fn Graph.owned(g: Graph, c: Contracts) -> Vec<Option<Owned>> {
     out
 }
 
-priv fn Graph.claim_result(g: Graph, c: Contracts, id: u64, c_type: str, types: Vec<str>, handles: Handles, owners: Vec<Option<Owned>>, fresh: bool, structs: Set<str>, mut claim: rules.Claim) {
+/// What the new memory of a result depends on: arguments, and "(the context)". None if some of it is where nobody can say.
+priv fn Graph.housed(g: Graph, c: Contracts, id: u64) -> Option<Vec<str>> {
+    let f = g.functions[id]
+    let out: Vec<str> = []
+    if c.homes[id].is_empty() { return .None }
+    for h in c.homes[id] {
+        let name = match h {
+            .Current => "(the context)",
+            .Given(p) | .Held(p) => if p < f.params.len() && f.pointers[p] { f.params[p].clone() } else { return .None },
+            .Unknown => return .None,
+        }
+        if !out.contains(name) { out.push(name) }
+    }
+    .Some(move out)
+}
+
+priv fn Graph.claim_result(g: Graph, c: Contracts, t: Ties, id: u64, c_type: str, types: Vec<str>, handles: Handles, owners: Vec<Option<Owned>>, fresh: bool, structs: Set<str>, mut claim: rules.Claim) {
     let f = g.functions[id]
     if c_type == "void" { claim.result = "void"; return }
     if owners[id] is .Some(o) {
         claim.result = "owned"
         claim.result_grade = o.grade.text()
         claim.release = [g.functions[r].name.clone() for r in o.release]
+        // Something that is counted, such as a relation, stays as long as this reference does.
+        if c.shared[id] && !c.acquires[id] && !f.file.contains("/utils/mmgr/") { claim.open.push("what else refers to its result") }
+        // Until then it needs the memory that it is in.
+        if f.returns_pointer && c.made[id].contains(.Fresh) && !g.functions[id].file.contains("/utils/mmgr/") {
+            if g.housed(c, id) is .Some(places) { claim.from = move places }
+            // Nobody can say where it is, so it is held to the shortest that it can be.
+            else if !c.shared[id] && !c.acquires[id] { claim.from = ["(the context)"] }
+        }
     } else if c.acquires[id] {
         claim.open.push("something remembers its result, and no caller shows how it is released")
     } else if !f.returns_pointer && (c_type != "Datum" || c.made[id].all({ m => m is .Param { at, .. } && !f.pointers[at] && at < types.len() && types[at] != "Datum" })) {
@@ -223,11 +294,16 @@ priv fn Graph.claim_result(g: Graph, c: Contracts, id: u64, c_type: str, types: 
         else if made.all({ m => m == .Fresh }) || fresh {
             claim.result = "allocated"
             claim.result_grade = "proved"
-            if c.elsewhere[id] { claim.open.push("which context its new memory is in") }
+            let places = g.housed(c, id)
+            if places is .Some(all) { if all != ["(the context)"] { claim.result = "borrowed"; claim.from = all.clone() } } else { claim.open.push("which context its new memory is in") }
             if c.shared[id] { claim.open.push("what else refers to its result") }
-            if handles.enders.lookup(c_type) is .Some(enders) && claim.open.is_empty() {
+            if handles.enders.lookup(c_type) is .Some(all) && claim.open.is_empty() {
+                // One that gives up what this function never took is for the objects of another.
+                let enders = [e.clone() for e in all if !e.gives_up || g.remembers(id, 3)]
+                if enders.is_empty() { claim.open.push("which function its result must go to"); return }
                 claim.result = "owned"
                 claim.result_grade = "strict"
+                if places is .Some(all) { claim.from = all.clone() }
                 let near = [e.name.clone() for e in enders if e.header == claim.header]
                 claim.release = if near.is_empty() { [e.name.clone() for e in enders] } else { move near }
             } else if handles.orphans.lookup(c_type) is .Some(ender) { claim.open.push("whether its result must go to $ender") }
@@ -240,8 +316,7 @@ priv fn Graph.claim_result(g: Graph, c: Contracts, id: u64, c_type: str, types: 
             // It may be new memory instead, so it cannot outlive that either.
             if made.contains(.Fresh) {
                 claim.result = "borrowed"
-                claim.from.push("(the context)")
-                if c.elsewhere[id] { claim.open.push("which context its new memory is in") }
+                if g.housed(c, id) is .Some(all) { for n in all { if !claim.from.contains(n) { claim.from.push(n.clone()) } } } else { claim.from.push("(the context)"); claim.open.push("which context its new memory is in") }
             }
         } else if made.all({ m => m is .Static }) { claim.result = "static"; claim.result_grade = "proved" }
         else {
@@ -266,7 +341,50 @@ priv fn Graph.claim_result(g: Graph, c: Contracts, id: u64, c_type: str, types: 
     claim.null_grade = grade.text()
 }
 
-priv fn Graph.claim_param(g: Graph, c: Contracts, h: Habits, id: u64, p: u64, types: Vec<str>, handles: Handles, structs: Set<str>, mut claim: rules.Claim) {
+/// Whether a function makes a resource owner remember anything, at most so many calls away.
+priv fn Graph.remembers(g: Graph, id: u64, depth: u64) -> bool {
+    g.functions[id].sites.any({ s => g.functions[s.to].name.starts_with("ResourceOwnerRemember") || depth > 0 && s.to != INDIRECT && !g.functions[s.to].is_detour() && g.remembers(s.to, depth - 1) })
+}
+
+/// Adds what else the result depends on.
+priv fn Graph.tie(g: Graph, t: Ties, id: u64, types: Vec<str>, result: str, structs: Set<str>, holders: Set<str>, freed: Set<str>, mut claim: rules.Claim) {
+    if t.locked[id] && !claim.open.any({ q => q.starts_with("in which ") }) { claim.open.push("how its result is locked") }
+    if claim.params.len() != types.len() || !g.functions[id].returns_pointer { return }
+    // What replaces an argument ends it, and still depends on all that it did.
+    for p in t.replaced[id] {
+        let of = rules.base_type(result)
+        if p >= types.len() || types[p] != result || claim.result == "open" || claim.result == "owned" || of.ends_with("_pointer") || of == "CString" || of == "Pointer" { continue }
+        // Of a node in a tree nobody is the owner, so that it changes is all that can be said.
+        if freed.contains(of) { claim.params[p].ends = "memory" } else { claim.params[p].changes = .Some(true) }
+        // What is kept in the old one is kept in the result.
+        let old = claim.params[p].name.clone()
+        for q in 0..claim.params.len() {
+            if !claim.params[q].kept.contains(old) { continue }
+            let left = [k.clone() for k in claim.params[q].kept if k != old && k != "result"]
+            left.push("result")
+            claim.params[q].kept = move left
+        }
+        if claim.result == "allocated" { claim.result = "borrowed"; claim.from = ["(the context)"] }
+        if !claim.from.contains(claim.params[p].name) { claim.from.push(claim.params[p].name.clone()) }
+    }
+    for p in t.linked[id] {
+        if p >= types.len() || !g.functions[id].pointers[p] || claim.result != "allocated" && claim.result != "owned" && claim.result != "borrowed" { continue }
+        if claim.result == "allocated" { claim.result = "borrowed"; claim.from = ["(the context)"] }
+        if !claim.from.contains(claim.params[p].name) { claim.from.push(claim.params[p].name.clone()) }
+    }
+    if claim.result != "allocated" && claim.result != "owned" && claim.result != "borrowed" && claim.result != "same" { return }
+    let parts = t.parts[id].clone()
+    for p in t.copied[id] { if p < types.len() && rules.base_type(types[p]) == rules.base_type(result) && holders.contains(rules.base_type(result)) && !t.parts[id].contains(p) { parts.push(p) } }
+    for p in parts {
+        // Only an object with pointers in it has parts that are not copied with it.
+        if p >= types.len() || !types[p].ends_with("*") && !g.functions[id].pointers[p] { continue }
+        let of = rules.base_type(types[p])
+        if !structs.contains(of) || g.pointer_free.contains(of) || claim.from.contains(claim.params[p].name) || claim.params[p].kept.contains("result") { continue }
+        claim.params[p].kept.push("result")
+    }
+}
+
+priv fn Graph.claim_param(g: Graph, c: Contracts, h: Habits, t: Ties, id: u64, p: u64, types: Vec<str>, handles: Handles, structs: Set<str>, mut claim: rules.Claim) {
     let c_type = types[p]
     let f = g.functions[id]
     // Some processors pass a struct as the address of a copy, and the IR does not say that it is one.
@@ -283,22 +401,29 @@ priv fn Graph.claim_param(g: Graph, c: Contracts, h: Habits, id: u64, p: u64, ty
         let n = c.counts[id]
         let (null, grade) = if c.needed[id][p] { ("never", Grade.Proved) }
             else if n.nulls[p] > 0 { ("maybe", Grade.Proved) }
-            else if f.uses[p].tested { ("maybe", Grade.Shown) }
-            else if n.unseen[p] { ("maybe", Grade.Strict) }
+            else if t.tested[id][p] { ("maybe", Grade.Shown) }
+            else if n.unseen[p] { ("never", Grade.Strict) }
             else if n.calls >= ENOUGH { ("never", Grade.Shown) }
             else { ("never", Grade.Strict) }
         out.null = null.clone()
         out.null_grade = grade.text()
-        if null == "maybe" && grade == .Strict { claim.notes.push("whether ${out.name} can be NULL: some callers always pass the same, and clang leaves that out") }
+        if null == "never" && grade != .Proved && t.unsure[id][p] != "" { grade = .Strict; out.null_grade = "strict"; claim.notes.push("whether ${out.name} can be NULL: it is tested on one path, and on another ${t.unsure[id][p]}") }
+        if n.unseen[p] && null == "never" && grade == .Strict { claim.notes.push("whether ${out.name} can be NULL: some callers always pass the same, and clang leaves that out") }
         if c_type.contains("(*)") { claim.open.push("the callback ${out.name}") }
         out.written = if f.uses[p].written { if f.uses[p].read { "read and written" } else { "written" } } else { "" }
     }
     // A struct passed by value may hold a pointer that is kept, as the cell of a list does.
     let holds = structs.contains(c_type) && !g.pointer_free.contains(c_type)
     if holds && f.addresses[p] { claim.open.push("what becomes of the pointers in ${out.name}, if it has any") }
-    else if pointer || holds {
+    else if pointer || holds || handles.numbers.contains(c_type) {
+        let noted = false
+        if handles.books.get_view(c_type) is .Some(books) {
+            let writers: Set<u64> = Set.new()
+            g.writers(c, id, p, true, mut writers)
+            noted = !writers.is_empty() && writers.items_view().all({ w => books.contains(w) })
+        }
         for k in c.keeps[id] {
-            if k.param != p { continue }
+            if k.param != p || noted && k.place == .Elsewhere { continue }
             match k.place {
                 // A number that says where something is kept is not where it is kept.
                 .Param(q) => if q < f.params.len() {
@@ -311,6 +436,8 @@ priv fn Graph.claim_param(g: Graph, c: Contracts, h: Habits, id: u64, p: u64, ty
         }
         if out.kept.contains("elsewhere") && out.ends == "" { claim.open.push("how long ${out.name} is kept") }
     }
+    // Whether a Datum is a pointer the author knows.
+    if c_type == "Datum" { for k in c.keeps[id] { if k.param == p && k.place is .Param(q) && q < f.params.len() { claim.notes.push("${out.name} is kept in ${f.params[q]}") } } }
     for i in 0..h.switches.len() {
         let x = h.switches[i]
         if h.switched[i].lookup((id, p)) is .Some(d) {

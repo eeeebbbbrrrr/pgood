@@ -61,8 +61,12 @@ pub struct Contracts {
     pub made: Vec<Vec<Made>>
     pub disposals: Vec<Vec<Disposal>>
     pub keeps: Vec<Vec<Keep>>
-    /// Functions whose result something else refers to as well, such as a global table.
+    /// Functions whose result something other than an argument refers to as well, such as a global table.
     pub shared: Vec<bool>
+    /// Arguments that refer to the new object in the result.
+    pub linked: Vec<Vec<u64>>
+    /// Calls whose result ends up in the function's own result.
+    pub inside: Vec<Vec<u64>>
     /// Functions whose result is remembered by a resource owner.
     pub acquires: Vec<bool>
     pub nulls: Vec<Null>
@@ -72,8 +76,8 @@ pub struct Contracts {
     pub steps: Vec<Option<u64>>
     pub snapshot: Vec<Need>
     pub snapshot_steps: Vec<Option<u64>>
-    /// Functions whose new memory may be in another context than the caller's current one.
-    pub elsewhere: Vec<bool>
+    /// Where the new memory is that each function returns.
+    pub homes: Vec<Vec<Home>>
     /// Functions that may run code behind a pointer, so what they need is not known.
     pub open_ended: Vec<bool>
     pub uses: Map<(u64, u64), Use>
@@ -97,13 +101,18 @@ pub fn Graph.contracts(mut g: Graph) -> Contracts {
             let place = g.functions[id].expand(g.functions[id].puts[i].place, made)
             g.functions[id].puts[i] = Put { value: move value, place: move place }
         }
+        for i in 0..g.functions[id].copies.len() {
+            let value = g.functions[id].expand(g.functions[id].copies[i].value, made)
+            let place = g.functions[id].expand(g.functions[id].copies[i].place, made)
+            g.functions[id].copies[i] = Put { value: move value, place: move place }
+        }
         let result = g.functions[id].expand(g.functions[id].result, made)
         g.functions[id].result = move result
     }
     let disposals = g.disposals()
     g.cancel(mut disposals)
-    let (keeps, shared) = g.keeps()
-    let c = Contracts { keeps: move keeps, shared: move shared, acquires: g.acquires(disposals), nulls: g.null_results(), made: move made, disposals: move disposals, counts: [], transaction: g.need(["IsTransactionState()"], true), steps: g.steps_to_need("IsTransactionState()", true), snapshot: g.need(["ActiveSnapshotSet()", "HaveRegisteredOrActiveSnapshot()"], false), snapshot_steps: g.steps_to_need("Snapshot", false), open_ended: g.open_ended(), elsewhere: g.elsewhere(), uses: Map.new(), needed: g.needed() }
+    let (keeps, shared, linked, inside) = g.keeps()
+    let c = Contracts { keeps: move keeps, shared: move shared, linked: move linked, inside: move inside, acquires: g.acquires(disposals), nulls: g.null_results(), made: move made, disposals: move disposals, counts: [], transaction: g.need(["IsTransactionState()"], true), steps: g.steps_to_need("IsTransactionState()", true), snapshot: g.need(["ActiveSnapshotSet()", "HaveRegisteredOrActiveSnapshot()"], false), snapshot_steps: g.steps_to_need("Snapshot", false), open_ended: g.open_ended(), homes: g.homes(), uses: Map.new(), needed: g.needed() }
     c.uses = g.argument_uses()
     c.counts = g.count(c)
     c
@@ -329,7 +338,7 @@ priv fn Graph.forgets(g: Graph, f: Function, at: u64, disposals: Vec<Vec<Disposa
 }
 
 /// Where each function keeps its parameters, and whether it keeps its result somewhere too.
-priv fn Graph.keeps(g: Graph) -> (Vec<Vec<Keep>>, Vec<bool>) {
+priv fn Graph.keeps(g: Graph) -> (Vec<Vec<Keep>>, Vec<bool>, Vec<Vec<u64>>, Vec<Vec<u64>>) {
     let held: Vec<Vec<u64>> = [f.held() for f in g.functions]
     let out: Vec<Vec<Keep>> = [[] for _ in g.functions]
     // For each function, where the objects that it makes end up: what they hold is kept there too.
@@ -359,8 +368,24 @@ priv fn Graph.keeps(g: Graph) -> (Vec<Vec<Keep>>, Vec<bool>) {
             }
         }
     }
-    let shared: Vec<bool> = [homes[id].any({ h => h.1 != .Result && g.functions[id].result.any({ r => r.root == Root.Value(h.0) && r.reach is .Itself | .Inside }) }) for id in 0..out.len()]
-    (move out, move shared)
+    let shared: Vec<bool> = [homes[id].any({ h => h.1 == .Elsewhere && g.functions[id].result.any({ r => r.root == Root.Value(h.0) && r.reach is .Itself | .Inside }) }) for id in 0..out.len()]
+    // Whoever passes such an object on returns one too. That the allocator knows its blocks does not count.
+    let more = true
+    while more {
+        more = false
+        for id in 0..out.len() {
+            if shared[id] || !g.functions[id].returns_pointer { continue }
+            for s in g.functions[id].sites { if shared[s.to] && !g.functions[s.to].file.contains("/utils/mmgr/") && g.functions[id].result.any({ r => r.root == Root.Value(s.at) && r.reach == .Itself }) { shared[id] = true; more = true; break } }
+        }
+    }
+    let linked: Vec<Vec<u64>> = []
+    for id in 0..out.len() {
+        let to: Vec<u64> = []
+        for (at, place) in homes[id] { if place is .Param(q) && !to.contains(q) && g.functions[id].result.any({ r => r.root == Root.Value(at) && r.reach is .Itself | .Inside }) { to.push(q) } }
+        linked.push(move to)
+    }
+    let inside: Vec<Vec<u64>> = [[h.0 for h in list if h.1 == .Result] for list in homes]
+    (move out, move shared, move linked, move inside)
 }
 
 /// Notes that `value` is kept in `places`. The answer is whether that is news.
@@ -377,7 +402,7 @@ priv fn keep_at(mut out: Vec<Keep>, mut homes: Vec<(u64, KeptIn)>, value: Vec<Ro
 }
 
 /// The values that are the function's result, or that it stores in the result.
-priv fn Function.held(f: Function) -> Vec<u64> {
+fn Function.held(f: Function) -> Vec<u64> {
     let out: Vec<u64> = []
     for r in f.result { if r.root is .Value(at) && r.reach is .Itself | .Inside && !out.contains(at) { out.push(at) } }
     let changed = true
@@ -487,23 +512,6 @@ priv fn Graph.needed(g: Graph) -> Vec<Vec<bool>> {
 /// Functions through which nearly everything is reachable, for reasons that have nothing to do with what a
 /// caller asks for: a pending interrupt, and error reports.
 fn Function.is_detour(f: Function) -> bool { f.name == "ProcessInterrupts" || f.file.ends_with("/elog.c") || f.name == "(function pointer)" }
-
-priv fn Graph.elsewhere(g: Graph) -> Vec<bool> {
-    let given = IN_GIVEN.split_whitespace()
-    let out: Vec<bool> = [given.contains(f.name) || f.sites.any({ s => g.functions[s.to].name == "MemoryContextSwitchTo" }) for f in g.functions]
-    let held: Vec<Vec<u64>> = [f.held() for f in g.functions]
-    let current = IN_CURRENT.split_whitespace()
-    let changed = true
-    while changed {
-        changed = false
-        for id in 0..out.len() {
-            if out[id] || current.contains(g.functions[id].name) { continue }
-            for s in g.functions[id].sites { if out[s.to] && held[id].contains(s.at) { out[id] = true; changed = true; break } }
-        }
-    }
-    for id in 0..out.len() { if current.contains(g.functions[id].name) { out[id] = false } }
-    out
-}
 
 /// The memory allocator calls through pointers too, but only its own methods.
 priv fn Graph.open_ended(g: Graph) -> Vec<bool> {

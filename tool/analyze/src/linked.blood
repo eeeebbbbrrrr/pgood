@@ -219,7 +219,7 @@ pub fn Graph.link(mut g: Graph, members: Map<str, Vec<str>>) {
         f.params = ["arg$i" for i in 0..types.len()]
         f.pointers = [t == "ptr" for t in types]
         f.returns_pointer = shape.starts_with("ptr ")
-        f.uses = [ParamUse { tested: false, needed: false, written: false, read: false } for _ in types]
+        f.uses = [ParamUse { tested: false, needed: false, written: false, read: false, trips: false, stored: targets.contains(INDIRECT), onward: [i for i in 0..targets.len()] } for _ in types]
         let passed: Vec<Vec<(u64, u64)>> = []
         for i in 0..targets.len() {
             let places = g.places(targets[i], [])
