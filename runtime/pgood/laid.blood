@@ -206,8 +206,9 @@ pub fn laid_same(cx: Context, a: u64, b: u64) -> bool needs { pgsys.Raw } fails 
 /// is empty. Of a value that Postgres keeps outside the row, only these fields and the pieces are fetched. A struct that is
 /// searched has first what a search needs, so that a parameter `m: pgood.Stored<Store>` finds one thing in a large value fast.
 @derive(Copy) pub struct Stored<T> { pub head: T, priv rest: Rest }
-/// `n` bytes of the value are at `p`. The last field begins at `from` and has `len` bytes. `d`: the whole value, wherever it is.
-@derive(Copy) pub struct Rest { priv d: u64, priv p: u64, priv n: u64, priv from: u64, priv len: u64, priv at: view Context }
+/// The last field, of `len` bytes. `here`: as much of it as is in memory, which can end inside a character. `d`: the whole value,
+/// wherever it is, in which the field begins at `from`.
+@derive(Copy) pub struct Rest { priv here: view str, priv len: u64, priv d: u64, priv from: u64, priv at: view Context }
 /// What the last field is. pgood writes these for the types of an author.
 pub trait EndsInText { fn ends_in_text() -> bool; }
 pub trait EndsInBytes { fn ends_in_bytes() -> bool; }
@@ -216,16 +217,24 @@ pub trait EndsInBytes { fn ends_in_bytes() -> bool; }
 pub fn Stored.len<T>(m: Stored<T>) -> u64 { m.rest.len }
 /// `len` bytes of the last field, from `from`: where they lie if they are here, else fetched into `cx`. They begin and end between
 /// two characters.
-@inline pub fn Stored.text<T: EndsInText + Copy>(move m: Stored<T>, cx: Context, from: u64, len: u64) -> view str from { cx, m } needs { Mem } fails { Error } { let Stored { rest, .. } = m
+@inline(always) pub fn Stored.text<T: EndsInText + Copy>(move m: Stored<T>, cx: Context, from: u64, len: u64) -> view str from { cx, m } needs { Mem } fails { Error } { let Stored { rest, .. } = m
+    if rest.has(from, len) && begins(rest.here, from) && begins(rest.here, from + len) { return rest.here[from..from + len] }
     Mem.piece_of_text(cx, rest, from, len)? }
-@inline pub fn Stored.bytes<T: EndsInBytes + Copy>(move m: Stored<T>, cx: Context, from: u64, len: u64) -> [u8] from { cx, m } needs { Mem } fails { Error } { let Stored { rest, .. } = m
+@inline(always) pub fn Stored.bytes<T: EndsInBytes + Copy>(move m: Stored<T>, cx: Context, from: u64, len: u64) -> [u8] from { cx, m } needs { Mem } fails { Error } { let Stored { rest, .. } = m
+    if rest.has(from, len) { let all: [u8] = rest.here
+        return all[from..from + len] }
     Mem.piece(cx, rest, from, len)? }
+/// Whether all of the field is in memory, as it nearly always is, and this piece is in it. Then nobody has to be asked.
+@inline(always) priv fn Rest.has(r: Rest, from: u64, len: u64) -> bool { r.here.len() == r.len && from <= r.len && len <= r.len - from }
+/// Whether a character begins at `at`, or the text ends there.
+@inline(always) priv fn begins(s: view str, at: u64) -> bool { let b: [u8] = s
+    at == b.len() || b[at] & 0xc0 != 0x80 }
 
 /// What Postgres keeps in one piece outside the row, about: so much is fetched at first.
 priv const FIRST: u64 = 2000
 /// The start of a value, up to its last field at least. `sizes`: of the elements of each text or list. With lz4 Postgres
 /// decompresses all of a value for any piece of it, so that is done once.
-@inline pub fn laid_start(d: u64, fixed: u64, sizes: [u64], aligned: bool) -> Laid needs { pgsys.Raw } fails { Error } {
+@inline(always) pub fn laid_start(d: u64, fixed: u64, sizes: [u64], aligned: bool) -> Laid needs { pgsys.Raw } fails { Error } {
     // The slow path gives only an address, so that all of the fast one stays in registers.
     laid_in(if in_row(d) { d } else { fetched_start(d, fixed, sizes, aligned)? }, fixed, sizes.len(), aligned)?
 }
@@ -242,16 +251,16 @@ priv const FIRST: u64 = 2000
 }
 priv fn raw_size(d: u64) -> u64 needs { pgsys.Raw } fails { Error } { pgsys.toast_raw_datum_size(pgsys.Datum { v: d })? - HEADER }
 /// `head` has the fields that `r` gave.
-@inline pub fn in_pieces<T: Copy>(cx: Context, move head: T, d: u64, r: Laid) -> Stored<T> from { cx, head } needs { pgsys.Raw } fails { Error } {
+@inline(always) pub fn in_pieces<T: Copy>(cx: Context, move head: T, d: u64, r: Laid) -> Stored<T> from { cx, head } needs { pgsys.Raw } fails { Error } {
     let size = if in_row(d) { r.n } else { raw_size(d)? }
     if r.at > size { damaged()? }
-    Stored { head, rest: Rest { d, p: r.p, n: r.n, from: r.at, len: size - r.at, at: cx } }
+    Stored { head, rest: Rest { here: lend_str<Context>(cx, r.p + r.at, r.n - r.at), len: size - r.at, d, from: r.at, at: cx } }
 }
 /// The address of a piece. If the field goes on, so does what is there, by a byte.
-@inline priv fn piece_at(cx: Context, r: Rest, from: u64, len: u64) -> u64 needs { pgsys.Raw } fails { Error } {
+priv fn piece_at(cx: Context, r: Rest, from: u64, len: u64) -> u64 needs { pgsys.Raw } fails { Error } {
     if from > r.len || len > r.len - from { outside_field(r.len, from, len)? }
     let and_one = std.num.min(len + 1, r.len - from)
-    if r.from + from + and_one <= r.n { r.p + r.from + from } else { fetched_piece(cx, r.d, r.from + from, and_one)? }
+    if from + and_one <= r.here.len() { address_of<u8>(r.here) + from } else { fetched_piece(cx, r.d, r.from + from, and_one)? }
 }
 @cold priv fn fetched_piece(cx: Context, d: u64, from: u64, len: u64) -> u64 needs { pgsys.Raw } fails { Error } {
     let was = entered(cx)
@@ -260,7 +269,7 @@ priv fn raw_size(d: u64) -> u64 needs { pgsys.Raw } fails { Error } { pgsys.toas
     if n != len { damaged()? }
     p
 }
-@inline priv fn text_piece_at(cx: Context, r: Rest, from: u64, len: u64) -> u64 needs { pgsys.Raw } fails { Error } {
+priv fn text_piece_at(cx: Context, r: Rest, from: u64, len: u64) -> u64 needs { pgsys.Raw } fails { Error } {
     let p = piece_at(cx, r, from, len)?
     if len > 0 && low_byte(p) & 0xc0 == 0x80 || from + len < r.len && low_byte(p + len) & 0xc0 == 0x80 { inside_character()? }
     p

@@ -108,7 +108,7 @@ priv fn is_ascii(p: u64, n: u64) -> bool needs { std.Unsafe, Core } { std.bytes.
 /// Not 0 if one of the 8 bytes is.
 @inline(always) @overflow(wrap) priv fn zero_in(w: u64) -> u64 { (w - 0x0101010101010101) & ~w & 0x8080808080808080 }
 /// The address and length of `s` in the server's encoding, valid as long as `s` and the current context.
-@inline priv fn to_server(s: str) -> (u64, u64) needs { pgsys.Raw } fails { Error } {
+@inline(always) priv fn to_server(s: view str) -> (u64, u64) needs { pgsys.Raw } fails { Error } {
     let (p, n) = (address_of<u8>(s), s.len())
     if has_zero(p, n) { no_zero_byte()? }
     if is_utf8() { return (p, n) }
@@ -124,7 +124,7 @@ priv fn converted_at(p: u64, n: u64) -> (u64, u64) needs { pgsys.Raw } fails { E
 
 // ---- results: each makes the value in the current context, with one copy
 
-@inline pub fn text_out(s: str) -> u64 needs { pgsys.Raw } fails { Error } { let (p, n) = to_server(s)?
+@inline pub fn text_out(s: view str) -> u64 needs { pgsys.Raw } fails { Error } { let (p, n) = to_server(s)?
     varlena_of(p, n)? }
 /// The same for a text that outlives the call, because it lies in an argument or a context. The entry point makes the value from
 /// `pgood_slot` after Blood has returned (`PGOOD_TEXT`), which saves the guard. Nothing may use the slot in between.

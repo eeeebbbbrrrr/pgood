@@ -667,7 +667,7 @@ pub fn name_starts(cx: pgood.Context, p: pgood.Stored<Path>) -> Option<view str>
 
 - `p.head` is a `Path` whose last text or bytes are empty. All fields before that are read, and so fetched.
 - `p.len()` is the length of the last field, and `p.text(cx, from, len)` or `p.bytes(..)` a piece of it. Only a type that ends in a `view str` has `text`, and only one that ends in a `[u8]` has `bytes`. One that ends in anything else cannot be a `Stored`, and pgood says so.
-- A value that is in the row is read there: nothing is fetched or copied.
+- A value that is in the row is read there: nothing is fetched or copied, and a piece is only a slice.
 - 2,000 bytes are fetched at first, which is what Postgres keeps in one piece. If the fields before the last need more, that much is fetched.
 - With `lz4`, Postgres decompresses the whole value for any piece of it, so it is done once and kept.
 
@@ -869,18 +869,48 @@ A `state: "sql"` and an expanded state (11.1) are not built.
 
 ## 12. Cost
 
-One laptop run each, 18.6 release build, two million short texts unless stated. Indicative only.
+### 12.1 What a call allocates and copies
 
-| Query | PGOOD | Built-in counterpart |
+RAN: 200,000 calls of each on Debian x86-64, Postgres 18, release, with the calls of `palloc` and of Blood's heap counted. The value was inline and only read. The numbers are per call, without what the query itself does.
+
+| Argument | `palloc` | Blood's heap | Bytes copied |
+|---|---|---|---|
+| `i64` and other numbers, `std.Uuid`, enums | 0 | 0 | 0 |
+| `str`, `view str`, `Option<str>`, `[u8]` | 0 | 0 | 0 |
+| a type of the author's that is a struct of views | 0 | 0 | 0 |
+| `Jsonb`, `Numeric`, `Array<T>` | 0 | 0 | 0 |
+| `str` for the step of an aggregate | 0 | 0 | 0, and what the step keeps |
+| `[f64]`, also in a type of the author's | 0, or 1 | 0 | 0, or at most 126 |
+| `[str]`, `[Option<str>]` | 0 | 1 | none of the texts; the list has 24 bytes for each |
+| a composite | 1, or 2 | 0 | none of the texts; its columns, a word for each |
+| a type that is stored packed | 0 | 1 for each text over 23 bytes | all, by design (9.1) |
+
+- **`[f64]`.** In a value of at most 126 bytes Postgres can leave out three bytes of the header. The numbers are then at addresses where no `f64` can be, and are copied. C functions copy every argument for the same reason (`PG_GETARG_ARRAYTYPE_P`).
+- **`[str]`.** A Blood slice needs its elements side by side, so a list of addresses and lengths is made. `Array<Text>` with `each` makes none.
+- **A composite.** `heap_deform_tuple` needs a place for the columns. The second is for a row with a short header.
+
+| Result | `palloc` | Blood's heap |
 |---|---|---|
-| `sum(slen(v))`, `str` parameter | 99 to 100 ms | `sum(octet_length(v))` 63 to 65 ms |
-| the same through `Text` and `as_str()?` | 103 ms | |
-| `count(label(v))`, builds a `str` | 174 ms | `count('place: ' \|\| v)` 112 ms |
-| `count(distinct)` as a parked `Map` | 267 ms | `count(distinct v)` 372 ms, which sorts |
-| `grid(1,000,000)`, two columns | 186 ms | a lateral query of similar shape, 89 ms |
-| `sum(fsum(a))`, 20,000 inline arrays of 900 `float8` | 28 to 29 ms; reading the rows alone took 20 ms | |
+| all of an argument | 0 | 0 |
+| a part of one | 1, the result | 0 |
+| a value from a builder | 1, the result | 0 |
+| a new `str` | 1, the result | 1 if it has over 23 bytes |
 
-The overhead per call is about 17 ns here, which includes the entry point. The slowest part of `label` is formatting in Blood's heap and then copying; a builder removes one of the two.
+### 12.2 Time
+
+The same runs, in ns per call on short values. An empty call of the author's costs what one in C does, and a few ns more for the text.
+
+| | ns |
+|---|---|
+| `octet_length(text)`, which is C in Postgres | 4 |
+| `str`, `view str`, `[u8]` | 9 to 12 |
+| `[str]` of two | 71 |
+| a composite of three columns | 196 |
+| all of an argument as the result | 11 |
+| a part of it | 34 |
+| a new short `str` | 45 |
+
+The first `palloc` for a row costs about 20 ns in any language: Postgres then has to reset the context after the row. So a function in C that copies its argument first, as most do with a type of their own, has paid that already, and one of PGOOD's pays it with its result. That is why `->` of `bloodstore` takes longer than hstore's on small maps, though a second `->` on the same row costs the same in both, and `?`, which makes nothing, is faster.
 
 ## 13. Implementation
 

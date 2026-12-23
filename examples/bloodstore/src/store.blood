@@ -45,7 +45,7 @@ pub fn Store.value(s: Store, i: u64) -> Option<view str> from { s } {
 pub fn key_order(a: str, b: str) -> Ordering { if a.len() == b.len() { std.bytes.cmp(a, b) } else { a.len().cmp(b.len()) } }
 
 /// The place of a key, by binary search.
-pub fn Store.find(s: Store, key: str) -> Option<u64> {
+pub fn Store.find(s: Store, key: view str) -> Option<u64> {
     let (low, high): (u64, u64) = (0, s.len())
     let keys: [u8] = s.text
     while low < high {
