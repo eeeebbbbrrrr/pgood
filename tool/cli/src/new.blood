@@ -17,6 +17,7 @@ priv fn bad_name(name: str) -> Option<str> {
     }
     let good = (std.text.from_utf8_slice(near) ?? "").clone()
     if (TAKEN.any { t => t == name }) { return .Some("`$name` is taken by Blood or pgood. Try: pgood new ${name}_ext") }
+    if project.for_tests("$name.blood") { return .Some("Blood would take the file $name.blood for tests and leave it out. Try: pgood new ${name}_ext") }
     if name.starts_with("pg_") { return .Some("names that start with pg_ belong to Postgres. Try: pgood new ${name[3..name.len()]}") }
     if name.len() > 40 { return .Some("a name can have at most 40 characters") }
     if good == name && !name.is_empty() { return .None }

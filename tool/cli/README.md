@@ -74,7 +74,7 @@ Builds have debug symbols and Postgres's assertions. `~/.pgood/config.toml` list
 
 ```sh
 pgood start                         # this checkout's server for the default major; also `17`, `all`
-pgood connect                       # psql on it; starts it if needed. One statement: pgood connect -c 'select 1'
+pgood connect                       # psql on it; starts it if needed. One statement: pgood connect -c 'select 1'. psql's own arguments: pgood connect -- -q -f x.sql
 eval "$(pgood env)"                # PGHOST, PGPORT, PGUSER and PGDATABASE for other clients
 pgood restart --conf work_mem=64MB  # kept for later starts
 pgood status --all                  # the servers of every checkout

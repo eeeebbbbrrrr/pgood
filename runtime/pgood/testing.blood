@@ -8,37 +8,52 @@
 namespace pgood.testing
 
 pub service Server {
+    /// Runs statements for what they do.
+    fn run(sql: str) fails { pgood.Error };
     /// The first column of the first row, as text. "NULL" for NULL, and "" for no rows.
     fn value(sql: str) -> str fails { pgood.Error };
+    /// Every row, each with its columns as text. "NULL" for NULL.
+    fn rows(sql: str) -> Vec<Vec<str>> fails { pgood.Error };
+    /// How Postgres would run a query: what `explain (costs off)` prints, one line for each node.
+    fn plan(sql: str) -> str fails { pgood.Error };
     /// The error that a statement ends with. What the statement did is undone. No error is an error.
     fn error(sql: str) -> pgood.Error fails { pgood.Error };
 }
 
 pub layer Server.Live: Server needs { pgsys.Raw } {
-    fn value(sql: str) -> str fails { pgood.Error } { first_value(sql)? }
+    fn run(sql: str) fails { pgood.Error } { let _ = asked(sql, 0)? }
+    fn value(sql: str) -> str fails { pgood.Error } { let all = asked(sql, 1)?; if all.is_empty() || all[0].is_empty() { "" } else { all[0][0].clone() } }
+    fn rows(sql: str) -> Vec<Vec<str>> fails { pgood.Error } { asked(sql, std.u64.MAX)? }
+    fn plan(sql: str) -> str fails { pgood.Error } { std.text.join([r[0].clone() for r in asked("explain (costs off) $sql", std.u64.MAX)?], "\n") }
     fn error(sql: str) -> pgood.Error fails { pgood.Error } {
         let cxt = pgsys.Globals.CurrentMemoryContext().read()
         let owner = pgsys.Globals.CurrentResourceOwner().read()
         pgsys.BeginInternalSubTransaction(std.ffi.MutPtr.null())?
         let caught: Option<pgood.Error> = .None
-        try { let _ = first_value(sql)? } catch { e => { caught = .Some(e.clone()); pgood.recover(move e)? } }
+        try { let _ = asked(sql, 0)? } catch { e => { caught = .Some(e.clone()); pgood.recover(move e)? } }
         pgsys.RollbackAndReleaseCurrentSubTransaction()?
         pgsys.Globals.CurrentMemoryContext().write(cxt)
         pgsys.Globals.CurrentResourceOwner().write(owner)
         match move caught { .Some(e) => e, .None => fail pgood.Error.new(pgood.INTERNAL_ERROR, "expected an error from: $sql") }
     }
 }
-/// An error leaves the SPI stack to the abort, so there is nothing to defer.
-priv fn first_value(sql: str) -> str needs { pgsys.Raw } fails { pgood.Error } {
-    let v = ""
+/// Runs it all, and reads the first rows of its result. An error leaves the SPI stack to the abort, so there is nothing to defer.
+priv fn asked(sql: str, most: u64) -> Vec<Vec<str>> needs { pgsys.Raw } fails { pgood.Error } {
+    let out: Vec<Vec<str>> = []
     let _ = pgsys.SPI_connect()?
     let rc = pgsys.SPI_execute(pgood.c_string(sql)?, false, 0)?
     if rc < 0 { fail pgood.Error.new(pgood.INTERNAL_ERROR, "SPI cannot run this: $sql") }
-    if pgsys.Globals.SPI_processed().read() > 0 && !pgsys.Globals.SPI_tuptable().read().is_null() {
+    if most > 0 && !pgsys.Globals.SPI_tuptable().read().is_null() {
         let t = pgsys.Globals.SPI_tuptable().read().read()
-        let p = pgsys.SPI_getvalue(t.vals.read(), t.tupdesc, 1)?
-        v = if p.is_null() { "NULL" } else { pgood.c_text(p.raw()) }
+        for n in 0..std.num.min(pgsys.Globals.SPI_processed().read(), most) {
+            let row: Vec<str> = []
+            for c in 1..=t.tupdesc.read().natts {
+                let p = pgsys.SPI_getvalue(t.vals.read_at(n), t.tupdesc, c)?
+                row.push(if p.is_null() { "NULL" } else { pgood.c_text(p.raw()) })
+            }
+            out.push(row)
+        }
     }
     let _ = pgsys.SPI_finish()?
-    v
+    out
 }

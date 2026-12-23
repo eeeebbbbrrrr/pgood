@@ -28,7 +28,7 @@ priv fn written(j: pgood.Json) -> str needs { pgood.Mem } fails { pgood.Error } 
         assert pgood.testing.Server.value("select jsonb_text('$t') = '$t'::jsonb::text and same_jsonb('$t') = '$t' and jsonb_of('$t') = '$t'")? == "t"
     }
     // More than 32 values, so that some entries have an end and others a length; and stored compressed, and elsewhere.
-    let _ = pgood.testing.Server.value("create table docs as select (select jsonb_object_agg('k' || i, jsonb_build_object('n', i * 1.25, 't', repeat('x', i % 7), 'l', array[i, i + 1])) from generate_series(1, n) i) as j from generate_series(1, 400, 37) n")?
+    pgood.testing.Server.run("create table docs as select (select jsonb_object_agg('k' || i, jsonb_build_object('n', i * 1.25, 't', repeat('x', i % 7), 'l', array[i, i + 1])) from generate_series(1, n) i) as j from generate_series(1, 400, 37) n")?
     assert pgood.testing.Server.value("select bool_and(jsonb_text(j) = j::text) from docs")? == "t"
     assert pgood.testing.Server.value("select bool_and(jsonb_key(j, 'k' || i) is not distinct from (j -> ('k' || i))::text) from docs, generate_series(0, 401) i")? == "t"
     assert pgood.testing.Server.value("select bool_and(jsonb_part(j, 'k1') = j -> 'k1' and jsonb_part(j -> 'k1', 'l') = j -> 'k1' -> 'l') from docs")? == "t"
@@ -38,4 +38,4 @@ priv fn written(j: pgood.Json) -> str needs { pgood.Mem } fails { pgood.Error } 
     for t in ["1.5", "9223372036854775808", "1e40", "\"7\"", "0.00001"] { assert pgood.testing.Server.value("select jsonb_i64('$t') is null")? == "t" }
     for t in ["0.1", "1e300", "-2.5e-7", "123456.789", "9007199254740993"] { assert pgood.testing.Server.value("select jsonb_f64('$t') = '$t'::float8")? == "t" }
 }
-@pg.test(sqlstate: "22P02") pub fn bad_json_is_the_error_of_postgres() needs { pgood.testing.Server } fails { pgood.Error } { let _ = pgood.testing.Server.value("select jsonb_of('{a}')")? }
+@pg.test(sqlstate: "22P02") pub fn bad_json_is_the_error_of_postgres() needs { pgood.testing.Server } fails { pgood.Error } { pgood.testing.Server.run("select jsonb_of('{a}')")? }

@@ -45,8 +45,8 @@ impl pgood.InOut for Second { fn parse(text: str) -> Second fails { pgood.Error 
 }
 @pg.test pub fn an_authors_key_goes_with_an_authors_order() needs { pgood.testing.Server } fails { pgood.Error } {
     assert pgood.testing.Server.value("select count(distinct x) || ' ' || (label_hash('Ab') = label_hash('aB')) from unnest('{Tea,TEA,milk}'::label[]) x")? == "2 true"
-    let _ = pgood.testing.Server.value("create temp table l as select (chr(65 + n % 26) || n / 52)::label as l from generate_series(0, 5199) n")?
-    let _ = pgood.testing.Server.value("set local enable_mergejoin = off")?
+    pgood.testing.Server.run("create temp table l as select (chr(65 + n % 26) || n / 52)::label as l from generate_series(0, 5199) n")?
+    pgood.testing.Server.run("set local enable_mergejoin = off")?
     assert pgood.testing.Server.value("select count(*) from l join (values ('a7'::label), ('Z99')) v(l) using (l)")? == "4"
 }
 @pg.test pub fn everywhere_a_value_can_stand() needs { pgood.testing.Server } fails { pgood.Error } {

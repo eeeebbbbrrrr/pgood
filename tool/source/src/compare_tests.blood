@@ -1,0 +1,28 @@
+namespace source
+
+fn changed(body: str) -> str {
+    let (text, _) = compared("a.blood", "fn f() {\n    $body\n}\n", ["f"], [])
+    let t = text[(text.find("{\n    ") ?? 0) + 6..text.len() - 3].clone()
+    if t == body { "same" } else { t }
+}
+
+test "an assert that compares keeps both sides" {
+    assert changed("assert places()? == 1") == "assert pgood.testing.eq(places()? , 1)"
+    assert changed("assert a.len() >= 2 && s.contains(\"x == y\") && b != .Some(c)") == "assert pgood.testing.ge(a.len() , 2) && s.contains(\"x == y\") && pgood.testing.ne(b , .Some(c))"
+    assert changed("for x in all { assert f<T>(x) == 1; g() }") == "for x in all { assert pgood.testing.eq(f<T>(x) , 1); g() }"
+    assert changed("assert one(\n        2) == 3   // so\n    let b = 1") == "assert pgood.testing.eq(one(\n        2) , 3)   // so\n    let b = 1"
+    assert changed("assert x is .Some(n) && n < 4") == "assert x is .Some(n) && pgood.testing.lt(n , 4)"
+}
+test "other asserts stay as they are" {
+    for s in ["assert ok", "assert (a == b)", "assert a == b || c", "assert xs.any({ x => x == 1 })", "assert x is .Some(3)", "let a = b == c", "assert a ?? 1 == 2"] { assert changed(s) == "same" }
+    assert compared("a.blood", "test \"t\" { assert a == b }\nfn g() { assert c == d }\n", ["f"], []).1.is_empty()
+}
+test "a line that Blood refused changed stays" {
+    let text = "fn f() {\n assert a ==\n  b\n assert c == d }\n"
+    let (now, lines) = compared("a.blood", text, ["f"], [3])
+    assert now == "fn f() needs { pgood.testing.Asserts } {\n assert a ==\n  b\n assert pgood.testing.eq(c , d) }\n" && lines == [Lines { from: 4, to: 4 }]
+}
+test "the signature gets what the asserts need" {
+    assert compared("a.blood", "fn f() needs { X } fails { E } { assert a == b }", ["f"], []).0 == "fn f() needs { pgood.testing.Asserts, X } fails { E } { assert pgood.testing.eq(a , b) }"
+    assert compared("a.blood", "fn f() fails { E } { assert a == b }", ["f"], []).0 == "fn f() needs { pgood.testing.Asserts } fails { E } { assert pgood.testing.eq(a , b) }"
+}

@@ -32,7 +32,7 @@ pub fn bindings(p: base.Paths, i: postgres.Install) -> Bindings needs { std.sys.
 }
 
 /// The author's package, read once for all majors. `files` are as written, `sql` is what @pg.sql_file names.
-pub struct Projected { pub items: Vec<source.Export>, pub files: Vec<(str, str)>, sources: Vec<(str, source.File)>, sql: Map<str, str> }
+pub struct Projected { pub items: Vec<source.Export>, pub files: Vec<(str, str)>, sources: Vec<(str, source.File)>, sql: Map<str, str>, plain: Vec<(str, u64)> = [] }
 pub fn project(p: Project) -> Projected needs { std.sys.Fs } fails { base.Stop, Faults, std.sys.IoError } {
     let out = Projected { items: [], files: [("package.blood", base.read("${p.root}/package.blood")?)], sources: [], sql: Map.new() }
     let bad: Vec<Fault> = []
@@ -46,7 +46,7 @@ pub fn project(p: Project) -> Projected needs { std.sys.Fs } fails { base.Stop, 
             let s = source.read("src/$f", text)?
             for w in s.never(majors) { bad.push(fault_of(w, text)) }
             for i in source.exports(s)? {
-                if f.ends_with("_tests.blood") { bad.push(fault("src/$f", i.line, 1, source.MISPLACED, "`${i.name}` cannot be here: Blood leaves files named *_tests.blood out of the library, so move it to another file", text)) }
+                if for_tests(f) { bad.push(fault("src/$f", i.line, 1, source.MISPLACED, "`${i.name}` cannot be here: Blood leaves files with names like this one out of the library, so move it to another file", text)) }
                 out.items.push(i.clone())
             }
             for i in s.items { for n in i.notes { if n.name == "sql_file" {
@@ -60,11 +60,22 @@ pub fn project(p: Project) -> Projected needs { std.sys.Fs } fails { base.Stop, 
     if !bad.is_empty() { fail Faults { all: bad } }
     out
 }
+/// Whether Blood takes a file only for its own tests, and leaves it out of a library.
+pub fn for_tests(file: str) -> bool { ["_tests.blood", "_test.blood", "_spec.blood"].any { e => file.ends_with(e) } }
 /// The package as Blood sees it for one major.
 pub fn Projected.at(w: Projected, major: u64) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = [w.files[0].clone()]
     for (name, s) in w.sources { out.push((name.clone(), s.at(major))) }
     out
+}
+/// Of these faults, those in an assert that `plan` changed: Blood may only have refused the change, as for a type without
+/// `Show`. The next plan leaves those asserts as they are. Whether there are any.
+pub fn Projected.leave(mut w: Projected, m: Plan, all: Vec<Fault>) -> bool {
+    let before = w.plain.len()
+    for f in all { for (file, l) in m.compared { if file == f.file && l.from <= f.line && f.line <= l.to { w.plain.push((file.clone(), f.line)) } } }
+    // Or something else calls a test, and does not have what its signature got.
+    if w.plain.len() == before && all.any({ f => f.why.contains("pgood.testing.Asserts") }) { for (file, l) in m.compared { w.plain.push((file.clone(), l.from)) } }
+    w.plain.len() > before
 }
 pub fn Projected.text(w: Projected, file: str) -> str {
     for (name, text) in w.files { if name == file { return text.clone() } }
@@ -82,9 +93,19 @@ priv fn callbacks(w: Projected, i: postgres.Install, paths: base.Paths, sources:
 }
 
 /// Everything that is written for one major before any compiler runs. `testing` adds the @pg.test functions.
-pub struct Plan { pub major: u32, pub testing: bool, pub sources: Vec<(str, str)>, pub glue: schema.Glue, pub symbols: Vec<str>, pub script: str, pub control: str }
+pub struct Plan { pub major: u32, pub testing: bool, pub sources: Vec<(str, str)>, pub glue: schema.Glue, pub symbols: Vec<str>, pub script: str, pub control: str, pub compared: Vec<(str, source.Lines)>
+    /// It has hooks, so its library must be loaded where they are to work.
+    pub hooks: bool }
 pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths: base.Paths) -> Plan needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { base.Stop, Faults, std.sys.IoError } {
     let sources = w.at(i.major.to_u64())
+    let compared: Vec<(str, source.Lines)> = []
+    if testing { for n in 1..sources.len() {
+        let (name, text) = sources[n].clone()
+        if for_tests(name) { continue }
+        let (now, lines) = source.compared(name, text, [e.name.clone() for e in w.items if e.role == .Test && e.file == name], [at for (file, at) in w.plain if file == name])
+        sources[n] = (name.clone(), now)
+        for l in lines { compared.push((name.clone(), l)) }
+    } }
     let j = callbacks(w, i, paths, sources)?
     if j.callbacks != "" { sources.push(("src/pgood_callbacks.blood", j.callbacks.clone())) }
     let more = schema.Added { blood: j.blood.clone(), c: j.c.clone(), entries: j.entries.clone(), layers: j.layers.clone(), init: j.init.clone() }
@@ -104,7 +125,7 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
     schema.add_builtins(mut builtins, i.major, base.read("${i.share}/postgres.bki")?)
     let ext = schema.Extension { name: c.name.clone(), major: i.major, relocatable: c.relocatable, extensions: c.extensions.clone(), library: c.library() }
     let script = schema.script(ext, entities, builtins) catch { schema.Problems { all } => fail faults_of(all, w) }
-    Plan { major: i.major, testing, sources, glue, symbols: j.symbols.clone(), script, control: c.text(i.major) }
+    Plan { major: i.major, testing, sources, glue, symbols: j.symbols.clone(), script, control: c.text(i.major), compared, hooks: !j.init.is_empty() || here.any({ e => e.role == .LogHook }) }
 }
 
 priv fn faults_of(all: Vec<schema.Problem>, w: Projected) -> Faults { Faults { all: [Fault { more: f.more.clone(), ..fault(f.at.file, f.at.line.to_u64(), f.at.col.to_u64(), f.code, f.why, w.text(f.at.file)) } for f in all] } }
@@ -167,9 +188,9 @@ priv fn blood(p: Project, w: Projected, m: Plan, b: Bindings, ws: str, args: Vec
     let all = faults_in(r.stdout, p.name, m.glue.blood, w)
     if all.is_empty() && args[0] == "check" && r.stdout.contains("\"error\":\"empty_selection\"") { return }       // only SQL, and no Blood to look at
     if all.is_empty() { fail base.Stop { code: 4, why: "pg${m.major}: blood ${args[0]} failed\n${r.stdout}${r.stderr}" } }
-    if all.any({ f => f.code == "linear_not_consumed" }) {
+    if all.any({ f => f.code == "linear_not_consumed" || f.code == "type_mismatch" }) {
         let pgapi = base.read("$ws/pgsys/src/pgapi.blood")?
-        all = [with_ending(f, pgapi, w) for f in all]
+        all = [with_wanted(with_ending(f, pgapi, w), pgapi, w.text(f.file)) for f in all]
     }
     fail Faults { all }
 }

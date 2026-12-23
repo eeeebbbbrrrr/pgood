@@ -95,3 +95,11 @@ pub fn Gaps.next(mut s: Gaps) -> Option<Option<i32>> { if s.at == s.to { return 
     assert pgood.testing.Server.value("select relation_name('pg_class'::regclass) || relation_name(1)::text is null")? == "t"
     assert pgood.testing.Server.value("select relation_name(1259)")? == "pg_class"
 }
+
+@pg.test pub fn a_test_can_run_read_and_explain() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("create temp table t (n int, w text); insert into t values (1, 'a'), (2, null)")?
+    assert pgood.testing.Server.rows("select * from t order by n")? == [["1", "a"], ["2", "NULL"]]
+    assert pgood.testing.Server.rows("select from t")? == [[], []] && pgood.testing.Server.rows("delete from t")?.is_empty()
+    assert pgood.testing.Server.plan("select * from t order by n")?.starts_with("Sort\n  Sort Key: n")
+    assert pgood.testing.Server.value("select * from t")? == "" && pgood.testing.Server.error("select nothing")?.sqlstate() == "42703"
+}

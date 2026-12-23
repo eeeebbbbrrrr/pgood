@@ -8,7 +8,7 @@ pub struct InProject {
     /// One JSON object for each result, on standard output.
     json: bool
 }
-pub struct RunOptions { sql: Vec<str>, stay: bool, psql: Option<str>, fresh: bool, release: bool }
+pub struct RunOptions { sql: Vec<str>, more: Vec<str>, stay: bool, psql: Option<str>, fresh: bool, release: bool }
 pub struct Parts { sql: bool, source: bool, glue: bool, c_code: bool }
 pub struct InstallOptions { pg_config: Option<str>, sudo: bool, dev: bool, dry_run: bool }
 
@@ -118,8 +118,12 @@ priv fn run_command(words: Vec<str>, r: RunOptions, o: Where) -> u8 needs { std.
             say("${std.json.encode(ExtensionEvent { format: FORMAT, event: "extension", major, name: c.name.clone(), database: database.clone(), did: match did { .Same => "unchanged", .NewLibrary => "updated", .Created => "created", .Recreated => "recreated" }, url: dev.url_of(database) })}\n")
         } else {
             note("pg$major  ${if m.built.fresh { "built in ${seconds(m.ms)}, " } else { "" }}${c.name} $what   ${dev.url_of(database)}")
+            // A test loads the library, an ordinary session does not: then everything seems to work, and nothing does.
+            if m.plan.hooks && m.built.fresh && !dev.record.conf.any({ s => s[0..s.find("=") ?? 0].ends_with("_preload_libraries") && s.contains(c.name) }) {
+                note("pg$major  Hooks work only in sessions that have loaded ${c.name}, by calling one of its functions. To load it in every session,\n      write in pgood.toml under [run]: conf = { session_preload_libraries = \"${c.library_file()}\" }")
+            }
         }
-        if !r.stay { return open_psql(m.install, dev, database, r.psql, r.sql)? }
+        if !r.stay { return open_psql(m.install, dev, database, r.psql, r.sql, r.more)? }
     }
     0
 }
@@ -145,30 +149,15 @@ priv fn server_for(j: Job, at: postgres.Place, m: Made, database: str) -> postgr
     dev
 }
 
-/// Postgres's refusal, at the author's line if the script says where that SQL is from.
+/// Postgres's refusal. In a development database it can also be about what else is there.
 priv fn refused(e: postgres.Refused, j: Job, m: Made, database: str) -> project.Faults fails { base.Stop } {
-    let major = m.install.major
     let name = j.p.settings.control.name
     if e.code == "2BP01" {
-        fail base.Stop { code: 1, why: "pg$major: the SQL of $name has changed, and objects of yours in database $database use the old one:\n  ${e.detail.replace("\n", "\n  ")}\nDrop them, or start with an empty database: pgood run $major --fresh" }
+        fail base.Stop { code: 1, why: "pg${m.install.major}: the SQL of $name has changed, and objects of yours in database $database use the old one:\n  ${e.detail.replace("\n", "\n  ")}\nDrop them, or start with an empty database: pgood run ${m.install.major} --fresh" }
     }
-    let more: Vec<str> = []
-    for x in [e.detail.clone(), e.hint.clone()] { if !x.is_empty() { more.push(x.clone()) } }
-    let lines = m.plan.script.split("\n")
-    if e.line > 0 && e.line <= lines.len() {
-        more.push("in the script that pgood made: ${lines[e.line - 1].trim()}")
-        if project.origin(m.plan.script, e.line) is .Some(at) {
-            let text = j.w.text(at.0)
-            let (line, col) = project.same_line(text, at.1, lines[e.line - 1])
-            let f = project.fault(at.0, line, col, e.code, "Postgres refused this: ${e.message}", text)
-            // The author's own SQL needs no second look at it.
-            if col > 1 || line > at.1 { more.truncate(more.len() - 1) }
-            f.more = more
-            f.majors = if j.installs.len() > 1 { [major] } else { [] }
-            return project.Faults { all: [f] }
-        }
-    }
-    fail base.Stop { code: 1, why: "pg$major: Postgres refused to create the extension: ${e.message}${if more.is_empty() { "" } else { "\n  ${std.text.join(more, "\n  ")}" }}\nThe script: pgood expand $major" }
+    let all = project.refused(e, j.w, m.plan)?
+    if j.installs.len() > 1 { all.all[0].majors = [m.install.major] }
+    all
 }
 
 priv fn expand_command(words: Vec<str>, parts: Parts, o: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {

@@ -61,7 +61,7 @@ test "an order goes through every state" {
     assert pgood.testing.Server.value("select with_note(one('tea', 2.5), 'fragile')")? == "(tea,1,2.5,fragile)"
     assert pgood.testing.Server.value("select (with_note(with_note(one('tea', 2.5), 'a'), 'b')).note")? == "a; b"
     // Stored in a table, and long enough to be compressed.
-    let _ = pgood.testing.Server.value("create temp table t as select one(repeat('tea', 10000), 1) as line")?
+    pgood.testing.Server.run("create temp table t as select one(repeat('tea', 10000), 1) as line")?
     assert pgood.testing.Server.value("select length((with_note(line, 'long')).product) from t")? == "30000"
 }
 @pg.test pub fn what_is_not_there() needs { pgood.testing.Server } fails { pgood.Error } {
@@ -73,7 +73,7 @@ test "an order goes through every state" {
 }
 /// Types change after they are made: a new label, and a new field before one that Blood knows.
 @pg.test pub fn types_that_have_grown() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = pgood.testing.Server.value("alter type order_line drop attribute note")?
-    let _ = pgood.testing.Server.value("alter type order_line add attribute weight int, add attribute note text")?
+    pgood.testing.Server.run("alter type order_line drop attribute note")?
+    pgood.testing.Server.run("alter type order_line add attribute weight int, add attribute note text")?
     assert pgood.testing.Server.value("select with_note(('tea', 1, 2.5, 7, null), 'x')")? == "(tea,1,2.5,,x)"
 }

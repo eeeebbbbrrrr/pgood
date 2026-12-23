@@ -1,0 +1,82 @@
+/// `assert a == b` as `pgood test` compiles it: `assert pgood.testing.eq( a , b )`, which keeps both values for the report
+/// (06, section 8.2). Only in the functions of @pg.test, whose signatures get the service for it, and only comparisons at the top of an assert, or of the parts that `&&` joins.
+namespace source
+
+/// The lines of one assert, first and last.
+@derive(Copy, Eq, Show) pub struct Lines { pub from: u64, pub to: u64 }
+priv struct Edit { lo: u64, hi: u64, text: str }
+priv const COMPARES: [(str, str); 6] = [("==", "eq"), ("!=", "ne"), ("<", "lt"), ("<=", "le"), (">", "gt"), (">=", "ge")]
+
+/// `text` with its asserts changed, and where. `plain`: lines whose asserts stay, because Blood refused them changed.
+/// `tests`: the names of the functions.
+pub fn compared(file: str, text: str, tests: Vec<str>, plain: Vec<u64>) -> (str, Vec<Lines>) {
+    let l = lex(file, text) catch { _ => return (text.clone(), []) }
+    let edits: Vec<Edit> = []
+    let where_: Vec<Lines> = []
+    let i: u64 = 0
+    while i + 2 < l.tokens.len() {
+        if !l.is(i, "fn") || !l.is(i + 2, "(") || !tests.contains(l.word(i + 1)) { i += 1; continue }
+        let row = l.tokens[i + 2].mate + 1
+        let body = row
+        while body + 1 < l.tokens.len() && !(l.is(body, "{") && !l.is(body - 1, "needs") && !l.is(body - 1, "fails")) { body = if l.tokens[body].kind is .Open { l.tokens[body].mate + 1 } else { body + 1 } }
+        if !l.is(body, "{") { return (text.clone(), []) }
+        let before = edits.len()
+        let at = if l.is(row, "needs") { l.tokens[row + 1].hi } else { l.tokens[row - 1].hi }
+        edits.push(Edit { lo: at, hi: at, text: if l.is(row, "needs") { " pgood.testing.Asserts," } else { " needs { pgood.testing.Asserts }" } })
+        l.compare_body(body + 1, l.tokens[body].mate, plain, mut edits, mut where_)
+        if edits.len() == before + 1 { edits.truncate(before) }
+        i = l.tokens[body].mate + 1
+    }
+    let out = ""
+    let at: u64 = 0
+    for e in edits { out.push(text[at..e.lo]); out.push(e.text); at = e.hi }
+    out.push(text[at..text.len()])
+    (out, where_)
+}
+priv fn Lexed.compare_body(l: Lexed, from: u64, to: u64, plain: Vec<u64>, mut edits: Vec<Edit>, mut where_: Vec<Lines>) {
+    let i = from
+    while i < to {
+        if !l.is(i, "assert") || l.is(i + 1, "(") || l.is(i - 1, ".") { i += 1; continue }
+        let end = l.assert_end(i + 1)
+        let lines = Lines { from: l.text.line(l.tokens[i].lo) + 1, to: l.text.line(l.tokens[end - 1].hi - 1) + 1 }
+        if !(plain.any { n => lines.from <= n && n <= lines.to }) {
+            let before = edits.len()
+            l.compare_parts(i + 1, end, mut edits)
+            if edits.len() > before { where_.push(lines) }
+        }
+        i += 1
+    }
+}
+/// The token after the assert whose condition starts at `i`.
+priv fn Lexed.assert_end(l: Lexed, i: u64) -> u64 {
+    let outer = i
+    while outer + 1 < l.tokens.len() && !(l.tokens[outer].kind is .Close) { outer = if l.tokens[outer].kind is .Open { l.tokens[outer].mate + 1 } else { outer + 1 } }
+    let end = l.unit_end(i, outer)
+    if end > i + 1 && (l.is(end - 1, ";") || l.is(end - 1, ",")) { end - 1 } else { end }
+}
+priv fn Lexed.compare_parts(l: Lexed, from: u64, end: u64, mut edits: Vec<Edit>) {
+    let parts: Vec<(u64, u64)> = []
+    let (at, start) = (from, from)
+    while at < end {
+        if ["||", "or", "=>", "|", "if", "match", "try", "catch", "not"].any({ w => l.is(at, w) }) { return }
+        if l.is(at, "&&") || l.is(at, "and") { parts.push((start, at)); start = at + 1 }
+        at = if l.tokens[at].kind is .Open { l.tokens[at].mate + 1 } else { at + 1 }
+    }
+    parts.push((start, end))
+    for (lo, hi) in parts { l.compare_part(lo, hi, mut edits) }
+}
+priv fn Lexed.compare_part(l: Lexed, lo: u64, hi: u64, mut edits: Vec<Edit>) {
+    let found: Option<(u64, str)> = .None
+    let at = lo
+    while at < hi {
+        if l.is(at, "is") || l.is(at, "??") { return }
+        if l.type_arguments(at) is .Some(close) { at = close + 1; continue }
+        for (mark, name) in COMPARES { if l.is(at, mark) { if found is .Some(_) { return }; found = .Some((at, name.clone())) } }
+        at = if l.tokens[at].kind is .Open { l.tokens[at].mate + 1 } else { at + 1 }
+    }
+    let .Some((mark, name)) = found else { return }
+    if mark == lo || mark + 1 >= hi { return }
+    edits.push(Edit { lo: l.tokens[lo].lo, hi: l.tokens[lo].lo, text: "pgood.testing.$name(" })
+    edits.push(Edit { lo: l.tokens[mark].lo, hi: l.tokens[mark].hi, text: "," })
+    edits.push(Edit { lo: l.tokens[hi - 1].hi, hi: l.tokens[hi - 1].hi, text: ")" })
+}

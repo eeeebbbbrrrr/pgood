@@ -2,5 +2,7 @@ namespace wrong
 
 @pg.domain(check: "VALUE BETWEN 0 AND 100") pub type Percent = i32 where self >= 0 && self <= 100
 @pg.fn pub fn a(p: Percent) -> i32 { p }
+@pg.test pub fn t() { }
 
 // run src/wrong.blood:3:1: Postgres refused this: syntax error at or near "BETWEN" [42601]
+// test src/wrong.blood:3:1: Postgres refused this: syntax error at or near "BETWEN" [42601]

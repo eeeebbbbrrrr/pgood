@@ -15,7 +15,7 @@ pub enum Cmd {
         /// One JSON object for each result, on standard output.
         json: bool
     }
-    /// Build the extension, create it in this checkout's development server, and open psql.
+    /// Build the extension, create it in this checkout's development server, and open psql. Arguments after `--` go to psql.
     Run {
         /// A major and a database, in any order. The defaults are the project's.
         @cli.Command(positional: true) words: Vec<str>
@@ -122,7 +122,7 @@ pub enum Cmd {
         all: bool
         at: Where
     }
-    /// Open psql on this checkout's server. Starts it if needed.
+    /// Open psql on this checkout's server. Starts it if needed. Arguments after `--` go to psql.
     Connect {
         /// A major and a database, in any order. The defaults are the project's.
         @cli.Command(positional: true) words: Vec<str>
@@ -179,10 +179,23 @@ pub fn main() -> u8 {
     provide { std.sys.Host, std.sys.ProcSys, std.tasks.PoolTasks } { cli.run_as<Cmd>("pgood", "pgood ${base.VERSION}") { cmd => dispatch(cmd) } }
 }
 
+/// What follows `--` is for psql. The parser puts it at the end of the words.
+priv fn after_dashes() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    let (i, seen) = (0u64, false)
+    while std.sys.Env.arg(i) is .Some(a) {
+        if seen { out.push(a.clone()) } else if a == "--" { seen = true }
+        i += 1
+    }
+    out
+}
+priv fn before_dashes(words: Vec<str>) -> Vec<str> needs { std.sys.Env } { let n = after_dashes().len()
+    words[0..words.len() - std.num.min(n, words.len())].to_vec() }
+
 priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.tasks.Tasks } {
     try { match cmd {
         .New { name, majors, directory, json } => new_command(name, majors, directory ?? ".", json)?
-        .Run { words, command, no_psql, psql, fresh, release, at } => run_command(words, RunOptions { sql: command.clone(), stay: no_psql, psql: psql.clone(), fresh, release }, at)?
+        .Run { words, command, no_psql, psql, fresh, release, at } => run_command(before_dashes(words), RunOptions { sql: command.clone(), more: after_dashes(), stay: no_psql, psql: psql.clone(), fresh, release }, at)?
         .Check { majors, project: j } => check_command(majors, j)?
         .Build { majors, release, project: j } => build_command(majors, release, j)?
         .Expand { words, sql, source, glue, c_code, project: j } => expand_command(words, Parts { sql: sql || !(source || glue || c_code), source, glue, c_code }, j)?
@@ -194,7 +207,7 @@ priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.task
         .Stop { majors, mode, all, at } => stop_command(majors, mode, all, at)?
         .Restart { majors, conf, mode, at } => restart_command(majors, conf, mode, at)?
         .Status { majors, all, at } => status_command(majors, all, at)?
-        .Connect { words, command, psql, at } => connect_command(words, command, psql, at)?
+        .Connect { words, command, psql, at } => connect_command(before_dashes(words), command, psql, at)?
         .Doctor { json } => doctor_command(json)?
         .Clean { shared, dry_run, project: j } => clean_command(shared, dry_run, j)?
         .Env { major, at } => env_command(major, at)?
@@ -233,7 +246,7 @@ priv fn test_command(p: project.Project, s: project.Selection, o: Options, confi
         let these = found.filter { i => i.major == m }
         if these.is_empty() { fail base.Stop { code: 3, why: "no install of Postgres $m: set it up with: pgood init $m" } }
         // A major that does not build is a failure like others: the rest still run.
-        let good = one_major(p, w, chosen, s, o, paths, these[0]) catch {
+        let good = one_major(p, mut w, chosen, s, o, paths, these[0]) catch {
             base.Stop { code: 1, why } => { note("pgood: $why"); false }
             project.Faults { all } => { for f in all { faults.push((m, f.clone())) }; false }
             _ => ?
@@ -248,9 +261,15 @@ priv fn ordinary_tests(blood: Vec<str>, ws: str, files: Vec<(str, str)>, filters
     try { testing.run_pure(blood, ws, files, filters, release, timeout)? }
 }
 
-priv fn one_major(p: project.Project, w: project.Projected, chosen: Vec<u64>, s: project.Selection, o: Options, paths: base.Paths, i: postgres.Install) -> bool needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, project.Faults, std.sys.IoError } {
-    let home = "${p.root}/.pgood/pg${i.major}"
+priv fn one_major(p: project.Project, mut w: project.Projected, chosen: Vec<u64>, s: project.Selection, o: Options, paths: base.Paths, i: postgres.Install) -> bool needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, project.Faults, std.sys.IoError } {
     let m = project.plan(p, w, i, true, paths)?
+    try { tested(p, w, m, chosen, s, o, paths, i)? } catch {
+        project.Faults { all } => if w.leave(m, all) { one_major(p, mut w, chosen, s, o, paths, i)? } else { fail project.Faults { all } }
+        _ => ?
+    }
+}
+priv fn tested(p: project.Project, w: project.Projected, m: project.Plan, chosen: Vec<u64>, s: project.Selection, o: Options, paths: base.Paths, i: postgres.Install) -> bool needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, project.Faults, std.sys.IoError } {
+    let home = "${p.root}/.pgood/pg${i.major}"
     let bindings = project.bindings(paths, i)?
     std.sys.Fs.with_lock(project.lock_for(p, i.major, true)?, .Exclusive) {
         let ws = project.assemble(p, m, paths, bindings)?
@@ -282,7 +301,11 @@ priv fn one_major(p: project.Project, w: project.Projected, chosen: Vec<u64>, s:
             // The other groups still run. What this one has is reported as not run.
             let server = postgres.start(paths, i, image, "$home/test/$n", o.sessions, conf) catch { base.Stop { why, .. } => { note("pgood: $why"); continue }, _ => ? }
             defer server.stop()
-            testing.install(server, p.settings.control.name, p.settings.create, tests)?
+            let wanted = postgres.Wanted { name: p.settings.control.name.clone(), script: m.script.clone(), control: "", library: "", first: p.settings.create.clone() }
+            testing.install(server, wanted, tests) catch {
+                postgres.Refused { code, message, detail, hint, line } => fail project.refused(postgres.Refused { code, message, detail, hint, line }, w, m)?
+                _ => ?
+            }
             let some = testing.run_all(server, testing.Plan { items: w.items.clone(), order: some_tests.clone(), sessions: o.sessions, limit_ms: o.timeout * 1000, first_only: o.first })?
             let text = std.sys.Fs.read_text(server.log) catch { _ => "" }
             for (r, v) in some { if !(v is .Passed) { log.insert(r.index, testing.log_of(text, r.pid)) }; results.push((r.clone(), v.clone())) }

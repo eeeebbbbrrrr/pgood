@@ -71,10 +71,11 @@ test "what is printed is read again" {
 }
 /// The default classes make indexes, `GROUP BY` and hash joins work.
 @pg.test pub fn indexes() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = pgood.testing.Server.value("create temp table t as select ('1.' || n % 100 || '.' || n / 100)::version as v from generate_series(0, 9999) n")?
-    let _ = pgood.testing.Server.value("create index on t (v)")?
-    let _ = pgood.testing.Server.value("create index on t using hash (v)")?
-    let _ = pgood.testing.Server.value("select set_config('enable_seqscan', 'off', true)")?
+    pgood.testing.Server.run("create temp table t as select ('1.' || n % 100 || '.' || n / 100)::version as v from generate_series(0, 9999) n")?
+    pgood.testing.Server.run("create index on t (v)")?
+    pgood.testing.Server.run("create index on t using hash (v)")?
+    pgood.testing.Server.run("set local enable_seqscan = off")?
+    assert pgood.testing.Server.plan("select from t where v = '1.7.3'")?.contains("Index")
     assert pgood.testing.Server.value("select count(*) from t where v >= '1.99'")? == "100"
     assert pgood.testing.Server.value("select count(*) from t where v = '1.7.3'")? == "1"
     assert pgood.testing.Server.value("select count(distinct v) from t a join t b using (v)")? == "10000"
@@ -83,9 +84,9 @@ test "what is printed is read again" {
 @pg.test pub fn binary() needs { pgood.testing.Server } fails { pgood.Error } {
     assert pgood.testing.Server.value("select version_send('1.2.258')")? == "\\x000000010000000200000102"
     let file = pgood.testing.Server.value("select current_setting('data_directory') || '/version.bin'")?
-    let _ = pgood.testing.Server.value("create temp table t as select '1.2.258'::version as v")?
-    let _ = pgood.testing.Server.value("copy t to '$file' (format binary)")?
-    let _ = pgood.testing.Server.value("copy t from '$file' (format binary)")?
+    pgood.testing.Server.run("create temp table t as select '1.2.258'::version as v")?
+    pgood.testing.Server.run("copy t to '$file' (format binary)")?
+    pgood.testing.Server.run("copy t from '$file' (format binary)")?
     assert pgood.testing.Server.value("select array_agg(v) from t")? == "{1.2.258,1.2.258}"
 }
 @pg.test pub fn bad_literals() needs { pgood.testing.Server } fails { pgood.Error } {
@@ -99,6 +100,6 @@ test "what is printed is read again" {
 }
 @pg.test pub fn releases() needs { pgood.testing.Server } fails { pgood.Error } {
     assert pgood.testing.Server.value("select 'spring: faster, smaller'::release + 'nicer'")? == "spring: faster, smaller, nicer"
-    let _ = pgood.testing.Server.value("create temp table r as select ('big:' || repeat('x', 100000))::release as r")?
+    pgood.testing.Server.run("create temp table r as select ('big:' || repeat('x', 100000))::release as r")?
     assert pgood.testing.Server.value("select length((r + 'y')::text) from r")? == "100008"
 }

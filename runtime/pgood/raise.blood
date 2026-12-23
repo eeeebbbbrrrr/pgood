@@ -121,7 +121,9 @@ pub fn without_hashes(m: [u8]) -> str {
 pub fn trapped(code: i32, msg: [u8]) needs { pgsys.Raw } {
     if fault(.Reporting) { let _ = msg[msg.len()] }
     let state = if code == 7 || code == 11 || code == 13 { OUT_OF_MEMORY } else { INTERNAL_ERROR }
-    hand_over(Error.new(state, "Blood ${without_hashes(msg)}"))
+    let e = Error.new(state, "Blood ${without_hashes(msg)}")
+    e.detail = said()
+    hand_over(e)
 }
 
 /// The waiting error becomes a warning, for a callback that must not raise.

@@ -40,13 +40,13 @@ test "what happened is in the bits of the event" {
     assert !has(before_update, pgsys.TRIGGER_EVENT_OPMASK, pgsys.TRIGGER_EVENT_DELETE)
 }
 @pg.test pub fn stamps() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = pgood.testing.Server.value("create table t (n int, old int, changed timestamptz)")?
-    let _ = pgood.testing.Server.value("alter table t drop column old")?
-    let _ = pgood.testing.Server.value("create trigger s before insert or update on t for each row execute function stamp('changed')")?
+    pgood.testing.Server.run("create table t (n int, old int, changed timestamptz)")?
+    pgood.testing.Server.run("alter table t drop column old")?
+    pgood.testing.Server.run("create trigger s before insert or update on t for each row execute function stamp('changed')")?
     assert pgood.testing.Server.value("insert into t values (1, null) returning changed = now()")? == "t"
     assert pgood.testing.Server.value("update t set n = 2, changed = null returning n || ' ' || (changed = now())")? == "2 true"
-    let _ = pgood.testing.Server.value("create trigger k before delete or update on t for each row execute function stay()")?
-    let _ = pgood.testing.Server.value("delete from t")?
+    pgood.testing.Server.run("create trigger k before delete or update on t for each row execute function stay()")?
+    pgood.testing.Server.run("delete from t")?
     assert pgood.testing.Server.value("update t set n = 3 returning n")? == "3"
 }
 @pg.test pub fn a_trigger_used_wrongly() needs { pgood.testing.Server } fails { pgood.Error } {
@@ -54,7 +54,7 @@ test "what happened is in the bits of the event" {
     assert pgood.testing.Server.error("create table u (n int); create trigger s before insert on u for each row execute function stamp('x'); insert into u values (1)")?.message == "the table has no such column to stamp"
 }
 @pg.test pub fn an_event() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = pgood.testing.Server.value("create event trigger a on ddl_command_end execute function announce()")?
-    let _ = pgood.testing.Server.value("create table v (n int)")?
+    pgood.testing.Server.run("create event trigger a on ddl_command_end execute function announce()")?
+    pgood.testing.Server.run("create table v (n int)")?
     assert pgood.testing.Server.error("select announce()")?.sqlstate() == "39P01"
 }

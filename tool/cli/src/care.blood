@@ -45,11 +45,13 @@ priv fn clang_check() -> Check needs { std.sys.Process, std.sys.Env } {
         base.Stop { why, .. } => { let lines = why.split("\n"); seen("missing", "clang", lines[0].clone(), lines[lines.len() - 1].trim().clone()) }
     }
 }
-priv fn tool_checks() -> Vec<Check> needs { std.sys.Process } {
+priv fn tool_checks() -> Vec<Check> needs { std.sys.Process, std.sys.Env } {
     if std.os.target() is .MacOs { return [] }
     let tools: Vec<str> = ["nm", "objcopy", "objdump"]
     let gone = tools.filter { t => !answers(t) }
-    if gone.is_empty() { [seen("ok", "binutils", "there", "")] } else { [seen("missing", "binutils", "no ${std.text.join(gone, ", ")}", "Install the package binutils.")] }
+    let out: Vec<Check> = if gone.is_empty() { [seen("ok", "binutils", "there", "")] } else { [seen("missing", "binutils", "no ${std.text.join(gone, ", ")}", "Install the package binutils.")] }
+    if !link.can_inline(base.find_clang() catch { _ => "clang" }) { out.push(seen("note", "lld", "not there. Releases are faster with it", "Install the package lld.")) }
+    out
 }
 priv fn answers(tool: str) -> bool needs { std.sys.Process } { try { let _ = base.output_of("", [tool.clone(), "--version"], "")?; true } catch { _ => false } }
 

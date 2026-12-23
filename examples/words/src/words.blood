@@ -41,7 +41,7 @@ test "rows can be looked at without a server" {
 }
 @pg.test pub fn sets() needs { pgood.testing.Server } fails { pgood.Error } {
     assert pgood.testing.Server.value("select array_agg(w) from words('to be  or not') w")? == "{to,be,or,not}"
-    assert pgood.testing.Server.value("select string_agg(place || word || coalesce(before, '-'), ' ') from numbered_words('to be')")? == "1to- 2beto"
+    assert pgood.testing.Server.rows("select * from numbered_words('to be')")? == [["1", "to", "NULL"], ["2", "be", "to"]]
     assert pgood.testing.Server.value("select string_agg(c::text, ' ') from count_words('{to be, or not to be}') c")? == "(be,2) (not,1) (or,1) (to,2)"
     assert pgood.testing.Server.value("select count(*) from words(null)")? == "0"
     // In the list of a SELECT, where Postgres asks for the set in the same way.

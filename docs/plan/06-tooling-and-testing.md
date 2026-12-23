@@ -55,8 +55,8 @@ Common flags: `-C DIR` (project directory), `--member NAME` (workspace member), 
 | `check [SEL...]` | later `--watch`, `--deny-warnings` | Reads all of the author's code, also what nothing calls yet, for each major. No link, no server. |
 | `build [SEL...]` | `--release`; later `--sanitize asan\|ubsan`, `--emit-commands` | Produces `.pgood/pgNN/out/dev` or `release`: library, control file, script. Looks only at code that SQL can reach. |
 | `expand [SEL...] [NAME...]` | `--sql` (the default), `--source`, `--glue`, `--c`; later `--diff SEL2` | Prints what pgood makes of the source, all of it or what has a name in it. |
-| `run [SEL] [DB]` | `-c SQL`, `--release`, `--no-psql`, `--psql CMD`, `--fresh`; later `--valgrind` | Builds, installs into the dev image, starts the server, creates the extension, then execs `psql`. With `--no-psql`, several majors. `--fresh` recreates the database. |
-| `connect [SEL] [DB]` | `-c SQL`, `--psql CMD`, `--instance NAME` | Starts the server if needed and execs `psql`. Does not build. |
+| `run [SEL] [DB] [-- ARGS]` | `-c SQL`, `--release`, `--no-psql`, `--psql CMD`, `--fresh`; later `--valgrind` | Builds, installs into the dev image, starts the server, creates the extension, then execs `psql`. With `--no-psql`, several majors. `--fresh` recreates the database. |
+| `connect [SEL] [DB] [-- ARGS]` | `-c SQL`, `--psql CMD`, `--instance NAME` | Starts the server if needed and execs `psql` with ARGS. Does not build. |
 | `start\|stop\|restart [SEL...]` | `--conf K=V`, `--mode smart\|fast\|immediate`, `--instance NAME`, `stop --all` | `stop` and `restart` without a major mean every server of this checkout that runs. `--conf` is kept for later starts; `K=` drops it. |
 | `status [SEL...]` | `--all` | This checkout's servers: PIDs, ports, sockets, stale state. `--all` covers every instance and install. |
 | `env [SEL]` | | Connection variables for this checkout's server, for `eval`. |
@@ -562,7 +562,11 @@ The runner needs these properties from an annotation. 04 owns the spelling.
 
 **Tests use plain `assert`.** A failure traps, the entry point turns the trap into an `ERROR` with the file and line, the transaction rolls back, and only that test fails. The trap skips `defer` and leaks a little, which does not matter in a throwaway server. The runner skips the leak checks of 8.4 for a test that already failed. There is no `pgood.check`.
 
-Outside Blood's own tests, a failed `assert` reports its position but not the two values (RAN). The runner prints the source line with it. It cannot show the values. Glue must not try to by providing Blood's `std.test.Asserts`: in a static library, a failed check in a body that `needs` that service ignores the layer we provide, prints the values to standard error and calls `_exit(1)`, which ends the backend (RAN). So a `@pg.test` function whose row has `std.test.Asserts` is an error at projection.
+**A failed comparison shows both sides.** Outside Blood's own tests, a failed `assert` reports only its position. So `pgood test` compiles `assert a == b` in a test as `assert pgood.testing.eq(a, b)`, in its own copy of the source: the function compares, and keeps both values as text for the report of the trap, which gives them as DETAIL ([`compare.blood`](../../tool/source/src/compare.blood), [`compared.blood`](../../runtime/testing/compared.blood)). The signature of the test gets the service for it there. This covers `==`, `!=`, `<`, `<=`, `>` and `>=` at the top of an assert or of a part that `&&` joins, in functions with `@pg.test` only. If Blood refuses such an assert, because its type has no `Show` or because it is wrong, that assert is compiled as its author wrote it, so mistakes keep their columns.
+
+Glue must not provide Blood's `std.test.Asserts` instead: in a static library, a failed check in a body that `needs` that service ignores the layer we provide, prints the values to standard error and calls `_exit(1)`, which ends the backend (RAN). So a `@pg.test` function whose row has `std.test.Asserts` is an error at projection.
+
+**`pgood.testing.Server`** runs SQL as a user of the extension does: `run` for what it does, `value` for one value, `rows` for all of them, `error` for the error that it ends with, and `plan` for what `EXPLAIN (COSTS OFF)` prints. Values are text.
 
 ### 8.3 What is installed
 
@@ -939,7 +943,7 @@ The tool is always built with plain `blood build`, never with `pgood`.
 | TOOLING-8 | CLI, version pin check, output, exit codes, completions **Done** for the commands there are | TOOLING-6 | a pin mismatch names the fix; every command has `--json` tests |
 | TOOLING-8b | Launcher, after 1.0 | TOOLING-8, TOOLING-22 | two projects pinned to two releases work from one `pgood` |
 | TOOLING-9 | `check`, `build`, `run`, `connect`, `expand`, `install` **Done**, `--sudo` not tried | TOOLING-4, TOOLING-7, TOOLING-8, CODEGEN-W5, CODEGEN-W6 | the `geo` example goes from `new` to a query with five commands on a clean machine |
-| TOOLING-10 | Diagnostic mapping **Done** (6.5): 53 wrong programs with 96 mistakes in `tool/testing/live/wrong`, hooks, callbacks, types, sets and aggregates among them | TOOLING-9 | for a corpus of 40 wrong programs, each error names the author's file, line and column |
+| TOOLING-10 | Diagnostic mapping **Done** (6.5): 59 wrong programs with 121 mistakes in `tool/testing/live/wrong`, hooks, callbacks, types, sets and aggregates among them | TOOLING-9 | for a corpus of 40 wrong programs, each error names the author's file, line and column |
 | TOOLING-11 | Server test runner. **First version works** (8.7) | TOOLING-9 | pass, fail, wrong SQLSTATE, crash, hang, trap and leak are each reported correctly, with the right test blamed when 8 run at once |
 | TOOLING-12 | Fault points, sweep, nothrow audit, controls | TOOLING-11, RUNTIME-W2 | every control is caught; the sweep passes on `runtime/pgood` for all majors |
 | TOOLING-13 | Regress, isolation, upgrade suites | TOOLING-11, CODEGEN-W14 | version-specific expected files resolve; a removed symbol is caught |

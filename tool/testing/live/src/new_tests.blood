@@ -73,7 +73,7 @@ fn places(text: str, before: str) -> str {
 /// Each program of wrong/ that ends with lines `// COMMAND src/wrong.blood:LINE:COLUMN: message`. A line `// also TEXT` is
 /// for what is told besides.
 fn all_wrong(command_: str, more: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.test.Asserts } {
-    let project = "wrong_$command_"
+    let project = "${command_}_wrong"
     fresh(project)
     defer { let _ = did(["stop", "-C", ".try/$project"]) }
     let n: u64 = 0
@@ -92,3 +92,4 @@ fn all_wrong(command_: str, more: str) needs { std.sys.Process, std.sys.Env, std
 }
 test "a mistake is told at the author's own line and column" { provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } { all_wrong("check", "18") } }
 test "so is one that only Postgres finds" { provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } { all_wrong("run", "--no-psql") } }
+test "and the same from pgood test" { provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } { all_wrong("test", "18") } }

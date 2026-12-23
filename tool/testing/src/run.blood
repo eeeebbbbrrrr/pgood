@@ -170,19 +170,20 @@ priv fn ending_of(r: Result<(), pg.Error>, mut c: pg.Conn) -> Ending {
 priv fn cell(row: Vec<Option<Vec<u8>>>, i: u64) -> str { match row[i] { .Some(b) => (std.text.from_utf8_slice(b) ?? "").clone(), .None => "" } }
 
 /// Creates the extension and then its test functions, in the database that every test uses.
-pub fn install(s: postgres.Server, name: str, first: Vec<str>, tests: str) needs { std.sys.Host } fails { base.Stop } {
+pub fn install(s: postgres.Server, w: postgres.Wanted, tests: str) needs { std.sys.Host } fails { postgres.Refused, base.Stop } {
     let c = s.dial() catch { e => fail base.Stop { code: 1, why: "cannot connect: ${std.text.show(e)}" } }
     defer c.close()
     let r: Result<(), pg.Error> = try {
         let _ = c.simple_query("set client_min_messages = warning")?
-        for e in first { let _ = c.simple_query("create extension if not exists \"$e\" cascade")? }
-        let _ = c.simple_query("create extension \"$name\" cascade")?
+        for e in w.first { let _ = c.simple_query("create extension if not exists \"$e\" cascade")? }
+        let _ = c.simple_query("create extension \"${w.name}\" cascade")?
         let _ = c.simple_query(tests)?
         ()
     }
     match r {
         .Ok(_) => {}
-        .Err(.Server(e)) => fail base.Stop { code: 1, why: "creating the extension: ${e.message}${if e.detail.is_empty() { "" } else { "\n${e.detail}" }}" }
+        .Err(.Server(e)) => fail postgres.Refused { code: e.code.clone(), message: e.message.clone(), detail: e.detail.clone(), hint: e.hint.clone()
+            line: postgres.stopped_at(std.sys.Fs.read_text(s.log) catch { _ => "" }, e.message, w) }
         .Err(e) => fail base.Stop { code: 1, why: "creating the extension: ${std.text.show(e)}" }
     }
 }

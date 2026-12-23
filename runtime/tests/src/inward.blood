@@ -43,12 +43,12 @@ priv fn letters(s: str, n: std.ffi.MutPtr<i32>) -> std.ffi.MutPtr<pgsys.Datum> n
 """, name: "letters", requires: [has_letters, letters_of_value, letters_of_query, letters_are_there])
 
 @pg.test pub fn an_index_calls_blood() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = pgood.testing.Server.value("create table words as select n::text || chr(97 + n % 26) as w from generate_series(1, 5000) n")?
+    pgood.testing.Server.run("create table words as select n::text || chr(97 + n % 26) as w from generate_series(1, 5000) n")?
     let q = "select count(*) from words where w @>> 'z15'"
     let slow = pgood.testing.Server.value(q)?
-    let _ = pgood.testing.Server.value("create index on words using gin (w letters)")?
-    let _ = pgood.testing.Server.value("set local enable_seqscan = off")?
-    assert pgood.testing.Server.value("explain (format json) $q")?.contains("Bitmap Index Scan")
+    pgood.testing.Server.run("create index on words using gin (w letters)")?
+    pgood.testing.Server.run("set local enable_seqscan = off")?
+    assert pgood.testing.Server.plan(q)?.contains("Bitmap Index Scan")
     assert pgood.testing.Server.value(q)? == slow && slow != "0"
 }
 

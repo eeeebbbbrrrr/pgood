@@ -1,0 +1,18 @@
+/// What a failed `assert a == b` says of `a` and `b`. `pgood test` writes `assert pgood.testing.eq(a, b)` in its own copy
+/// of a test, and `needs { pgood.testing.Asserts }` in its signature, because Blood tells only the place of an assert
+/// outside its own tests (06, section 8.2). Each function is the operator that it is named for.
+namespace pgood.testing
+
+pub service Asserts { fn failed(a: str, b: str); }
+pub layer Asserts.Live: Asserts needs { pgsys.Raw } {
+    fn failed(a: str, b: str) { pgood.keep_said("left   ${short(a)}\nright  ${short(b)}") }
+}
+
+pub fn eq<T: std.Eq + std.Show>(a: T, b: T) -> bool needs { Asserts } { let ok = a == b; if !ok { Asserts.failed(std.text.show(a), std.text.show(b)) }; ok }
+pub fn ne<T: std.Eq + std.Show>(a: T, b: T) -> bool needs { Asserts } { let ok = a != b; if !ok { Asserts.failed(std.text.show(a), std.text.show(b)) }; ok }
+pub fn lt<T: std.Ord + std.Show>(a: T, b: T) -> bool needs { Asserts } { let ok = a < b; if !ok { Asserts.failed(std.text.show(a), std.text.show(b)) }; ok }
+pub fn le<T: std.Ord + std.Show>(a: T, b: T) -> bool needs { Asserts } { let ok = a <= b; if !ok { Asserts.failed(std.text.show(a), std.text.show(b)) }; ok }
+pub fn gt<T: std.Ord + std.Show>(a: T, b: T) -> bool needs { Asserts } { let ok = a > b; if !ok { Asserts.failed(std.text.show(a), std.text.show(b)) }; ok }
+pub fn ge<T: std.Ord + std.Show>(a: T, b: T) -> bool needs { Asserts } { let ok = a >= b; if !ok { Asserts.failed(std.text.show(a), std.text.show(b)) }; ok }
+
+priv fn short(s: str) -> str { if s.is_empty() { "(empty)" } else if s.len() > 1000 { "${std.text.from_utf8_lossy(std.bytes.of_str(s)[0..1000])}.. (${s.len()} bytes)" } else { s.clone() } }

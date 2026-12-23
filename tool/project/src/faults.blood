@@ -40,14 +40,22 @@ pub fn merged(all: Vec<(u32, Fault)>) -> Vec<Fault> {
 }
 
 @derive(std.Json) priv struct Said { diagnostics: Vec<str> = [], message: str = "" }
+/// A file with one of these does not parse.
+priv const TORN: [str; 4] = ["syntax_error", "unclosed_delimiter", "old_syntax", "unterminated_string"]
+
 /// From what `blood --json` prints. Mistakes in the glue are told only if there are none of the author's, whose
 /// consequences they usually are.
 priv fn faults_in(json: str, package: str, glue: str, w: Projected) -> Vec<Fault> {
     let own: Vec<Fault> = []
     let ours: Vec<Fault> = []
     let said = std.json.decode<Said>(json.trim()) catch { _ => return [] }
+    // What a file defines that does not parse is unknown everywhere else. Only the first mistake is one.
+    let torn = said.diagnostics.filter { d => TORN.any { c => d.starts_with("[load] rejected $c: ") } }
+    let foreign = torn.any { d => !fault_in(d, package, glue, w).1 }
     for d in said.diagnostics {
+        if !torn.is_empty() && d.starts_with("[load] rejected unbound_name: ") { continue }
         let (f, authors) = fault_in(d, package, glue, w)
+        if foreign && authors { continue }
         if own.contains(f) || ours.contains(f) { continue }
         if authors { own.push(f) } else { ours.push(f) }
     }
@@ -101,6 +109,11 @@ priv fn fault_in(d: str, package: str, glue: str, w: Projected) -> (Fault, bool)
         let words = head[0..colon].clone().split(" ")
         code = words[words.len() - 1].clone()
         head = head[colon + 2..head.len()].clone()
+    }
+    if code.is_empty() && head.contains("] rejected ") {
+        // No reason: `[check] rejected type_mismatch (geo.f) at ..`
+        code = names_in(head[(head.find("] rejected ") ?? 0) + 11..head.len()].clone())[0].clone()
+        head = code.replace("_", " ")
     }
     if !at.0.is_empty() { head = head[0..head.rfind(" at ${at.0}:${at.1}:${at.2}") ?? head.len()].clone() }
     if head.contains(" ($package:") { head = head[0..head.rfind(" ($package:") ?? head.len()].clone() }
@@ -174,4 +187,24 @@ priv fn named_place(head: str, package: str, w: Projected) -> Option<(str, u64, 
         } }
     }
     .None
+}
+
+/// What Postgres refused of the extension's script, at the author's line if the script says where that SQL is from.
+pub fn refused(e: postgres.Refused, w: Projected, m: Plan) -> Faults fails { base.Stop } {
+    let more: Vec<str> = []
+    for x in [e.detail.clone(), e.hint.clone()] { if !x.is_empty() { more.push(x.clone()) } }
+    let lines = m.script.split("\n")
+    if e.line > 0 && e.line <= lines.len() {
+        more.push("in the script that pgood made: ${lines[e.line - 1].trim()}")
+        if origin(m.script, e.line) is .Some(at) {
+            let text = w.text(at.0)
+            let (line, col) = same_line(text, at.1, lines[e.line - 1])
+            let f = fault(at.0, line, col, e.code, "Postgres refused this: ${e.message}", text)
+            // The author's own SQL needs no second look at it.
+            if col > 1 || line > at.1 { more.truncate(more.len() - 1) }
+            f.more = more
+            return Faults { all: [f] }
+        }
+    }
+    fail base.Stop { code: 1, why: "pg${m.major}: Postgres refused to create the extension: ${e.message}${if more.is_empty() { "" } else { "\n  ${std.text.join(more, "\n  ")}" }}\nThe script: pgood expand ${m.major}" }
 }

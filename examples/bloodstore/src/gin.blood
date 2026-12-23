@@ -80,9 +80,9 @@ CREATE OPERATOR CLASS bloodstore_pair_ops FOR TYPE bloodstore USING gin AS
 }
 /// `status` and `prev` have the same values, so what each finds alone is in many more maps than fit.
 @pg.test pub fn gin_finds_no_map_in_vain() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = ask("create temp table t as select bloodstore(array['status', 'prev'], array[(array['open', 'done'])[1 + i % 2], (array['open', 'done'])[1 + i / 2 % 2]]) m from generate_series(1, 1000) i")?
-    let _ = ask("create index on t using gin (m)")?
-    let _ = ask("set local enable_seqscan = off")?
+    pgood.testing.Server.run("create temp table t as select bloodstore(array['status', 'prev'], array[(array['open', 'done'])[1 + i % 2], (array['open', 'done'])[1 + i / 2 % 2]]) m from generate_series(1, 1000) i")?
+    pgood.testing.Server.run("create index on t using gin (m)")?
+    pgood.testing.Server.run("set local enable_seqscan = off")?
     let plan = ask("explain (analyze, format json) select from t where m @> 'status=>open, prev=>done'")?
     assert plan.contains("\"Actual Rows\": 250") && plan.contains("\"Rows Removed by Index Recheck\": 0")
 }

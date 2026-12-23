@@ -94,6 +94,6 @@ CREATE OPERATOR CLASS bloodstore_gist_ops DEFAULT FOR TYPE bloodstore USING gist
 
 @pg.test pub fn gist_finds_what_a_scan_finds() needs { pgood.testing.Server } fails { pgood.Error } {
     for size in ["", "(siglen = 1)", "(siglen = 500)"] { index_and_scan_agree("gist (m bloodstore_gist_ops $size)", ["@>", "?", "?|", "?&"])? }
-    let _ = ask("create temp table t (m bloodstore)")?
+    pgood.testing.Server.run("create temp table t (m bloodstore)")?
     assert error("create index on t using gist (m bloodstore_gist_ops (siglen = 0))")? == "22023 value 0 out of bounds for option \"siglen\""
 }

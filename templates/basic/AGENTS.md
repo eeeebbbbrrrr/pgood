@@ -1,6 +1,8 @@
 # Working on my_extension
 
 A PostgreSQL extension in Blood. `pgood` does everything: never call `blood`, a C compiler or `initdb` yourself.
+`blood test` and `blood check` cannot work here ("`pgsys` is not a workspace member"): `pgsys` is Postgres's C API, which pgood
+makes for each major.
 
 ## The loop
 
@@ -14,6 +16,9 @@ A PostgreSQL extension in Blood. `pgood` does everything: never call `blood`, a 
 - Exit codes: 0 done, 1 your code or a test failed, 2 wrong usage or pgood.toml, 3 something is not installed, 4 a bug in pgood.
 - `pgood build` and `pgood run` look only at code that SQL can reach. `pgood check` looks at all of it.
 - `pgood run` keeps tables and data as long as the SQL script stays the same. `--fresh` empties the database.
+- `pgood connect -- -f file.sql` hands psql its own arguments.
+- Hooks work only in sessions that have loaded the library. To load it in every session, write in `pgood.toml` under `[run]`:
+  `conf = { session_preload_libraries = "my_extension" }`.
 - The server belongs to this checkout. `pgood status` shows it, `pgood stop` stops it.
 
 ## The code
@@ -32,5 +37,9 @@ A PostgreSQL extension in Blood. `pgood` does everything: never call `blood`, a 
 
 - `test "what is true" { assert .. }` for code that needs no Postgres. Prefer these: they are the fastest.
 - `@pg.test pub fn what_is_true() { .. }` runs inside a server, in a transaction that is rolled back.
-  `@pg.test(error: "message")` passes if exactly that error is raised.
+  `@pg.test(error: "message")` passes if an error with this text is raised.
+- With `needs { pgood.testing.Server } fails { pgood.Error }` a test can use SQL as a user does:
+  `pgood.testing.Server.run("create table t (n int)")?`, `.value("select f(1)")?` for one value as text, `.rows(..)?` for all,
+  `.error(..)?` for the error of a statement and `.plan(..)?` for what `EXPLAIN` says.
+- A failed `assert a == b` shows both sides if their type has `Show`.
 - A change is done when `pgood check all` and `pgood test all` both exit with 0.

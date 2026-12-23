@@ -7,3 +7,16 @@ priv fn Fault.number(f: Fault) -> u32 { match f { .None => 0, .Saving => 1, .Rep
 pub fn fault(which: Fault) -> bool needs { std.Unsafe, Core } { Core.injected().read() == which.number() }
 /// Makes `which` happen from now on. `.None` switches it off. The next test starts without it.
 pub fn inject(which: Fault) needs { std.Unsafe, Core } { Core.injected().write(which.number()) }
+
+/// What a failed assert compared, until its trap is reported: runtime/testing/compared.blood.
+pub fn keep_said(what: str) needs { pgsys.Raw } {
+    try { Core.said().write(c_string_in(pgsys.Globals.TopMemoryContext().read(), what)?) } catch { e => discard(move e) }
+}
+pub fn said() -> str needs { pgsys.Raw } {
+    let p = Core.said().read()
+    if p.is_null() { return "" }
+    let what = c_text(p.raw())
+    Core.said().write(std.ffi.MutPtr.null())
+    try { pgsys.pfree(std.ffi.MutPtr.from_raw(p.raw()))? } catch { e => discard(move e) }
+    what
+}

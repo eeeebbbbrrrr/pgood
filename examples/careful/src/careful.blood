@@ -32,16 +32,16 @@ test "only update and delete need a condition" {
 
 @pg.test
 pub fn a_condition_makes_it_all_right() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = pgood.testing.Server.value("create temp table t as select n from generate_series(1, 5) n")?
+    pgood.testing.Server.run("create temp table t as select n from generate_series(1, 5) n")?
     for sql in ["update t set n = n + 1", "delete from t"] {
         assert pgood.testing.Server.error(sql)?.message.starts_with("this changes every row")
     }
     for sql in ["with gone as (delete from t returning n) select count(*) from gone", "with a as (select 1), b as (update t set n = 0) delete from t where n = 1"] {
         assert pgood.testing.Server.error(sql)?.message.starts_with("this changes every row")
     }
-    let _ = pgood.testing.Server.value("with gone as (delete from t where n > 4 returning n) select count(*) from gone")?
-    let _ = pgood.testing.Server.value("delete from t where n > 3")?
+    pgood.testing.Server.run("with gone as (delete from t where n > 4 returning n) select count(*) from gone")?
+    pgood.testing.Server.run("delete from t where n > 3")?
     assert pgood.testing.Server.value("select count(*) from t")? == "3"
-    let _ = pgood.testing.Server.value("delete from t where true")?
+    pgood.testing.Server.run("delete from t where true")?
     assert pgood.testing.Server.value("select count(*) from t")? == "0"
 }

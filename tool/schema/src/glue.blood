@@ -19,6 +19,7 @@ pub fn Glue.provided(g: Glue, body: str) -> str {
 pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, more: Added = Added {}) -> Glue fails { Twice, source.Problem } {
     let seen: Map<str, str> = Map.new()
     let g = Glue { own: owns(all), services: "std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core", blood: "", c: "", tests: "", exports: ["Pg_magic_func"] }
+    if testing { g.typed.push(", pgood.testing.Asserts.Live") }
     g.blood = "/// Written by pgood. The exports of the library: C calls these.\nnamespace glue\n\n@export(\"pgood_trapped\") pub fn trapped(code: i32, msg: [u8]) { provide { ${g.services} } { pgood.trapped(code, msg) } }\n@export(\"pgood_report\") pub fn report() { provide { ${g.services} } { pgood.report() } }\n"
     g.c = "/* Written by pgood. */\n#include \"pgood.h\"\n#include \"funcapi.h\"\n#include \"utils/array.h\"\n#include \"utils/fmgrprotos.h\"\n#include \"utils/lsyscache.h\"\n\nPG_MODULE_MAGIC;\n"
     g.tests = "create schema pgood_tests;\n"
@@ -169,7 +170,7 @@ pub fn Glue.entry(mut g: Glue, symbol: str, returns: str, types: Vec<str>, args:
 /// A fault is a number that Blood sets and this C reads (runtime/testing/fault.blood).
 priv fn Glue.add_testing(mut g: Glue) {
     g.blood.push("@export(\"pgood_left_behind\") pub fn left_behind() -> u64 { provide { ${g.services} } { try { pgood.text_out(pgood.left_behind())? } catch { e => { pgood.hand_over(e); 0u64 } } } }\n")
-    g.c.push("\nuint32\t\tpgood_fault;\nextern ErrorData *pgood_copy(void);\nErrorData *\npgood_copy(void)\n{\n\tif (pgood_fault == 1)\n\t\telog(ERROR, \"simulated failure while copying\");\n\treturn CopyErrorData();\n}\n")
+    g.c.push("\nuint32\t\tpgood_fault;\nchar\t   *pgood_said;\nextern ErrorData *pgood_copy(void);\nErrorData *\npgood_copy(void)\n{\n\tif (pgood_fault == 1)\n\t\telog(ERROR, \"simulated failure while copying\");\n\treturn CopyErrorData();\n}\n")
     g.c.push("\nextern uint64 pgood_left_behind(void);\nPG_FUNCTION_INFO_V1(entry_left_behind);\nDatum\nentry_left_behind(PG_FUNCTION_ARGS)\n{\n\tDatum\t\tret = 0;\n\n\tPGOOD_ENTER(ret = (Datum) pgood_left_behind(), pgood_raise);\n\treturn ret;\n}\n")
     g.exports.push("entry_left_behind"); g.exports.push("pg_finfo_entry_left_behind")
     g.tests.push("create function pgood_tests.pgood_left_behind() returns text language c as :library, 'entry_left_behind';\n")

@@ -31,7 +31,7 @@ namespace runtime_tests
     assert pgood.testing.Server.value("select board(2)")? == "{{2000-01-01,2000-01-02,2000-01-03},{2000-01-02,2000-01-03,2000-01-04}}"
 }
 @pg.test pub fn moments_cross() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = pgood.testing.Server.value("set local timezone = 'UTC'")?
+    pgood.testing.Server.run("set local timezone = 'UTC'")?
     for (f, x) in [("uuid", "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"), ("date", "2000-01-01"), ("date", "infinity"), ("date", "0044-03-15 BC"), ("time", "24:00:00"), ("timestamp", "-infinity"), ("timestamp", "2026-12-23 01:02:03.000004"), ("interval", "-1 mons +2 days -00:00:01")] {
         assert pgood.testing.Server.value("select same_$f('$x') is not distinct from '$x'::$f")? == "t"
     }
@@ -39,7 +39,7 @@ namespace runtime_tests
     assert pgood.testing.Server.value("select same_timestamptz(null, '2000-01-01') || ' ' || same_timestamptz('2000-01-01', '2001-01-01')")? == "2000-01-01 00:00:00+00 2000-01-01 00:00:00+00"
 }
 @pg.test pub fn moments_in_other_things() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = pgood.testing.Server.value("set local timezone = 'UTC'")?
+    pgood.testing.Server.run("set local timezone = 'UTC'")?
     assert pgood.testing.Server.value("select latest('{2020-01-01,2026-12-23,2000-01-01}')")? == "2026-12-23"
     assert pgood.testing.Server.value("select uuids_back(array['a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', null]::uuid[])")? == "{NULL,a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11}"
     assert pgood.testing.Server.value("select uuids_same(array['a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', null]::uuid[])")? == "{a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11,NULL}"

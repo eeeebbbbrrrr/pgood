@@ -1,0 +1,11 @@
+namespace wrong
+
+fn f(cx: pgapi.MemoryContext, t: view pgapi.HeapTuple) -> bool needs { pgapi.Backend } fails { pgood.Error } {
+    let .Some(k) = pgapi.Backend.heap_copytuple(.Some(t), cx)? else { return false }
+    let _ = pgapi.Backend.heap_copytuple(.Some(k), cx)? is .Some(_)
+    let _ = pgapi.Backend.heap_copytuple(k, cx)? is .Some(_)
+    true
+}
+
+// check src/wrong.blood:5:48: argument 1 of `pgapi.Backend.heap_copytuple` must be `Option<view HeapTuple>`, and this is something else [type_mismatch]
+// also a pgapi.OwnedHeapTuple lends it: `.tuple()`

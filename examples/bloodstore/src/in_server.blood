@@ -20,7 +20,7 @@ fn error(query: str) -> str needs { pgood.testing.Server } fails { pgood.Error }
     ] { assert "$query = ${error("select $query")?}" == "$query = $want" }
 }
 @pg.test pub fn turned_into_rows_and_records() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = ask("create type pair as (a int, b text)")?
+    pgood.testing.Server.run("create type pair as (a int, b text)")?
     for (query, want) in [
         ("%# 'a=>1, b=>NULL'::bloodstore", "{{a,1},{b,NULL}}"), ("%# ''::bloodstore", "{}"),
         ("'a=>1, b=>t'::bloodstore::jsonb", "{\"a\": \"1\", \"b\": \"t\"}"), ("bloodstore_to_jsonb_loose('a=>1, b=>t')", "{\"a\": 1, \"b\": true}"),
@@ -31,18 +31,18 @@ fn error(query: str) -> str needs { pgood.testing.Server } fails { pgood.Error }
 /// Every function and operator that both have, on the same maps and in the same words. `T` stands for the type's name.
 @pg.test pub fn like_hstore() needs { pgood.testing.Server } fails { pgood.Error } {
     if ask("select count(*) from pg_available_extensions where name = 'hstore'")? == "0" { return }
-    let _ = ask("create extension hstore")?
-    let _ = ask("create type three as (a text, b text, aa text)")?
-    let _ = ask("create type many as (a text, n numeric(8, 2), yes bool, d date, j json, l int[], r three)")?
-    let _ = ask("create domain named as three check ((value).a is not null)")?
-    let _ = ask("select setseed(0.5)")?
-    let _ = ask("create temp table word as select n, w from unnest(array['', 'a', 'b', 'é', 'aa', 'ab', '\"', 'null', 'a b', '\\', '=>', ',', '1', '-0.5e3', 't', repeat('long', 100)]) with ordinality u(w, n)")?
+    pgood.testing.Server.run("create extension hstore")?
+    pgood.testing.Server.run("create type three as (a text, b text, aa text)")?
+    pgood.testing.Server.run("create type many as (a text, n numeric(8, 2), yes bool, d date, j json, l int[], r three)")?
+    pgood.testing.Server.run("create domain named as three check ((value).a is not null)")?
+    pgood.testing.Server.run("select setseed(0.5)")?
+    pgood.testing.Server.run("create temp table word as select n, w from unnest(array['', 'a', 'b', 'é', 'aa', 'ab', '\"', 'null', 'a b', '\\', '=>', ',', '1', '-0.5e3', 't', repeat('long', 100)]) with ordinality u(w, n)")?
     // Six keys of sixteen, each once, with values that are NULL now and then.
-    let _ = ask("create temp table pairs as select i, array_agg(w) keys, array_agg((select w from word where n = v)) vals
+    pgood.testing.Server.run("create temp table pairs as select i, array_agg(w) keys, array_agg((select w from word where n = v)) vals
         from (select i, w, 1 + floor(random() * 20) v, row_number() over (partition by i order by random()) place from generate_series(1, 3000) i, word) x
         where place <= i % 7 group by i")?
     for name in ["hstore", "bloodstore"] {
-        let _ = ask("create temp table t_$name as select a.i, $name(a.keys, a.vals) x, $name(b.keys, b.vals) y, b.keys k, a.keys[1] one from pairs a join pairs b on b.i = a.i % 2900 + 7")?
+        pgood.testing.Server.run("create temp table t_$name as select a.i, $name(a.keys, a.vals) x, $name(b.keys, b.vals) y, b.keys k, a.keys[1] one from pairs a join pairs b on b.i = a.i % 2900 + 7")?
     }
     for e in [
         "x::text", "x::text::T", "T_send(x)", "%% x", "%# x", "T(%% x)", "T(%# x)", "akeys(x)", "avals(x)", "array(select skeys(x))", "array(select svals(x))",
@@ -61,12 +61,12 @@ fn of(name: str, e: str) -> str { "select i, (${e.replace("T", name)})::text r f
 @pg.only(min: 16)
 @pg.test pub fn reads_like_hstore() needs { pgood.testing.Server } fails { pgood.Error } {
     if ask("select count(*) from pg_available_extensions where name = 'hstore'")? == "0" { return }
-    let _ = ask("create extension hstore")?
-    let _ = ask("select setseed(0.5)")?
-    let _ = ask("create temp table input as select string_agg(c, '' order by n) s from (
+    pgood.testing.Server.run("create extension hstore")?
+    pgood.testing.Server.run("select setseed(0.5)")?
+    pgood.testing.Server.run("create temp table input as select string_agg(c, '' order by n) s from (
         select i, n, (array['a', 'b', '\"', '\\', '=', '>', '=>', ',', ' ', 'é', 'null', e'\\t', '1'])[1 + floor(random() * 13)] c
         from generate_series(1, 20000) i, generate_series(1, 9) n where n <= i % 10) x group by i")?
-    let _ = ask("create function told(s text, type text) returns text begin atomic select replace(message, type, 'T') from pg_input_error_info(s, type); end")?
+    pgood.testing.Server.run("create function told(s text, type text) returns text begin atomic select replace(message, type, 'T') from pg_input_error_info(s, type); end")?
     assert ask("select count(*) from input where told(s, 'hstore') is distinct from told(s, 'bloodstore')")? == "0"
     assert ask("select bool_and(s::hstore::text = s::bloodstore::text) and count(*) > 1000 from input where told(s, 'hstore') is null")? == "t"
 }
@@ -74,21 +74,21 @@ fn of(name: str, e: str) -> str { "select i, (${e.replace("T", name)})::text r f
 /// Maps with many equals, in every index and join that compares or hashes them.
 @pg.test pub fn sorted_and_hashed() needs { pgood.testing.Server } fails { pgood.Error } {
     assert ask("select bool_and(amvalidate(oid)) and count(*) > 3 from pg_opclass where opcintype = 'bloodstore'::regtype")? == "t"
-    let _ = ask("create temp table t as select i, bloodstore(array['n', 'long'], array[(i % 500)::text, repeat('x', i % 50)]) m from generate_series(1, 5000) i")?
-    let _ = ask("create index by_order on t (m)")?
-    let _ = ask("create index by_hash on t using hash (m)")?
+    pgood.testing.Server.run("create temp table t as select i, bloodstore(array['n', 'long'], array[(i % 500)::text, repeat('x', i % 50)]) m from generate_series(1, 5000) i")?
+    pgood.testing.Server.run("create index by_order on t (m)")?
+    pgood.testing.Server.run("create index by_hash on t using hash (m)")?
     if ask("select count(*) from pg_available_extensions where name = 'amcheck'")? == "1" {
-        let _ = ask("create extension amcheck")?
-        let _ = ask("select bt_index_parent_check('by_order', true)")?
+        pgood.testing.Server.run("create extension amcheck")?
+        pgood.testing.Server.run("select bt_index_parent_check('by_order', true)")?
     }
     for off in ["enable_indexscan, enable_bitmapscan, enable_indexonlyscan", "enable_seqscan", "enable_hashjoin, enable_hashagg", "enable_mergejoin, enable_sort"] {
-        for s in off.split(", ") { let _ = ask("select set_config('$s', 'off', true)")? }
+        for s in off.split(", ") { pgood.testing.Server.run("select set_config('$s', 'off', true)")? }
         assert ask("select count(*) from t where m = 'long=>xxx, n=>3'")? == "10"
         assert ask("select count(distinct m) from t")? == "500"
         assert ask("select count(*) from (select m from t group by m) g")? == "500"
         assert ask("select count(*) from t a join t b using (m)")? == "50000"
         assert ask("select count(*) from t where m < 'long=>xxx, n=>3' or m >= 'long=>xxx, n=>3'")? == "5000"
-        for s in off.split(", ") { let _ = ask("select set_config('$s', 'on', true)")? }
+        for s in off.split(", ") { pgood.testing.Server.run("select set_config('$s', 'on', true)")? }
     }
 }
 @pg.test pub fn collected() needs { pgood.testing.Server } fails { pgood.Error } {
@@ -100,19 +100,19 @@ fn of(name: str, e: str) -> str { "select i, (${e.replace("T", name)})::text r f
 /// Workers that each see some of the rows make the same maps as one that sees all.
 @pg.test(conf: "min_parallel_table_scan_size=0, parallel_setup_cost=0, parallel_tuple_cost=0, max_parallel_workers_per_gather=2")
 pub fn collected_in_parallel() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = ask("create table many as select i, i % 10 part from generate_series(1, 50000) i")?
-    let _ = ask("analyze many")?
+    pgood.testing.Server.run("create table many as select i, i % 10 part from generate_series(1, 50000) i")?
+    pgood.testing.Server.run("analyze many")?
     let query = "select part, bloodstore_agg(i::text, (i * 2)::text) m from many group by part"
-    let _ = ask("create temp table shared as $query")?
-    assert ask("explain (format json) $query")?.contains("\"Partial Mode\": \"Partial\"")
-    let _ = ask("select set_config('max_parallel_workers_per_gather', '0', true)")?
+    pgood.testing.Server.run("create temp table shared as $query")?
+    assert pgood.testing.Server.plan(query)?.contains("Partial")
+    pgood.testing.Server.run("set local max_parallel_workers_per_gather = 0")?
     assert ask("select bool_and(a.m = b.m) and count(*) = 10 from shared a join ($query) b using (part)")? == "t"
 }
 /// Lookups in maps that lie outside the row, in pieces, compressed and not. One has more keys than the first piece holds.
 @pg.test pub fn lookups_in_large_maps() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = ask("create temp table large (n int, plain bloodstore, packed bloodstore)")?
-    let _ = ask("alter table large alter plain set storage external")?
-    let _ = ask("insert into large select n, m, m from (select n, bloodstore(array_agg('é' || i), array_agg(case when i % 10 > 0 then i || repeat('ü', 100000 / n) end)) m from (values (3), (200), (1000)) s(n), generate_series(1, n) i group by n) x")?
+    pgood.testing.Server.run("create temp table large (n int, plain bloodstore, packed bloodstore)")?
+    pgood.testing.Server.run("alter table large alter plain set storage external")?
+    pgood.testing.Server.run("insert into large select n, m, m from (select n, bloodstore(array_agg('é' || i), array_agg(case when i % 10 > 0 then i || repeat('ü', 100000 / n) end)) m from (values (3), (200), (1000)) s(n), generate_series(1, n) i group by n) x")?
     assert ask("select bool_and(pg_column_size(plain) > 100000) from large")? == "t"
     for m in ["plain", "packed"] {
         assert ask("select bool_and($m -> ('é' || i) is not distinct from v) and count(*) = 1203 from (select n, $m, (each($m)).* from large) l(n, $m, key, v), lateral substr(key, 2) i")? == "t"
@@ -121,30 +121,30 @@ pub fn collected_in_parallel() needs { pgood.testing.Server } fails { pgood.Erro
 }
 /// The rows of generated maps that a search finds are the same with an index and without. `index` is what follows `using`.
 fn index_and_scan_agree(index: str, operators: [str]) needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = ask("select setseed(0.5)")?
-    let _ = ask("create temp table word as select n, w from unnest(array['', 'a', 'b', 'é', 'aa', 'ab', 'null', 'a b', '=>', '1', repeat('long', 100), repeat('long', 100) || '!']) with ordinality u(w, n)")?
-    let _ = ask("create temp table t as select i, bloodstore(array_agg(w), array_agg((select w from word where n = v))) m, array_agg(w) k
+    pgood.testing.Server.run("select setseed(0.5)")?
+    pgood.testing.Server.run("create temp table word as select n, w from unnest(array['', 'a', 'b', 'é', 'aa', 'ab', 'null', 'a b', '=>', '1', repeat('long', 100), repeat('long', 100) || '!']) with ordinality u(w, n)")?
+    pgood.testing.Server.run("create temp table t as select i, bloodstore(array_agg(w), array_agg((select w from word where n = v))) m, array_agg(w) k
         from (select i, w, 1 + floor(random() * 14) v, row_number() over (partition by i order by random()) place from generate_series(1, 1500) i, word) x where place <= i % 6 group by i")?
-    let _ = ask("insert into t values (0, '', '{}')")?
-    let _ = ask("create index on t using $index")?
+    pgood.testing.Server.run("insert into t values (0, '', '{}')")?
+    pgood.testing.Server.run("create index on t using $index")?
     // What to look for: parts of maps that are there, and maps that are not.
-    let _ = ask("create temp table wanted as select row_number() over () n, m, k, k[1] one from (
+    pgood.testing.Server.run("create temp table wanted as select row_number() over () n, m, k, k[1] one from (
         select m, k from t where i % 40 = 1 union all select slice(m, k[1:1]), k[1:2] from t where i % 40 = 8 union all select slice(m, k[2:3]) || 'a=>b', k || null from t where i % 60 = 9
         union all values (''::bloodstore, '{}'::text[]), ('', '{NULL}'), ('a=>NULL', '{a,NULL}'), ('none=>1', '{none}'), ('none=>1', '{none,a}')) x")?
     for o in operators {
         let right = match o { "@>" => "w.m", "?" => "w.one", _ => "w.k" }
         let query = "select w.n, array_agg(t.i order by t.i) found from wanted w join t on t.m $o $right group by w.n"
-        let _ = ask("set local enable_indexscan = off")?
-        let _ = ask("set local enable_bitmapscan = off")?
-        let _ = ask("create temp table scanned as $query")?
-        let _ = ask("set local enable_bitmapscan = on")?
-        let _ = ask("set local enable_seqscan = off")?
+        pgood.testing.Server.run("set local enable_indexscan = off")?
+        pgood.testing.Server.run("set local enable_bitmapscan = off")?
+        pgood.testing.Server.run("create temp table scanned as $query")?
+        pgood.testing.Server.run("set local enable_bitmapscan = on")?
+        pgood.testing.Server.run("set local enable_seqscan = off")?
         assert "$index $o: ${ask("explain (format json) $query")?}".contains("Bitmap Index Scan")
-        let _ = ask("create temp table looked_up as $query")?
+        pgood.testing.Server.run("create temp table looked_up as $query")?
         assert "$o: ${ask("select count(*) from scanned full join looked_up using (n, found) where scanned is null or looked_up is null")?}" == "$o: 0"
         assert ask("select count(*) > 50 from scanned")? == "t"
-        let _ = ask("set local enable_seqscan = on")?
-        let _ = ask("drop table scanned, looked_up")?
+        pgood.testing.Server.run("set local enable_seqscan = on")?
+        pgood.testing.Server.run("drop table scanned, looked_up")?
     }
-    let _ = ask("drop table t, word, wanted")?
+    pgood.testing.Server.run("drop table t, word, wanted")?
 }

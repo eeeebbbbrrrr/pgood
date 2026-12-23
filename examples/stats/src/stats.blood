@@ -72,9 +72,8 @@ test "a state is a plain value" {
 }
 /// The same results from parallel workers.
 @pg.test pub fn in_parallel() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = pgood.testing.Server.value("create table numbers as select n % 7 + 1.0 as x, 'w' || n % 3 as w from generate_series(1, 100000) n")?
-    for s in ["parallel_setup_cost = 0", "parallel_tuple_cost = 0", "min_parallel_table_scan_size = 0"] { let _ = pgood.testing.Server.value("set local $s")? }
-    let plan = pgood.testing.Server.value("explain (format json) select geometric_mean(x), most_common(w) from numbers")?
-    assert plan.contains("\"Partial Mode\": \"Partial\"")
+    pgood.testing.Server.run("create table numbers as select n % 7 + 1.0 as x, 'w' || n % 3 as w from generate_series(1, 100000) n")?
+    for s in ["parallel_setup_cost = 0", "parallel_tuple_cost = 0", "min_parallel_table_scan_size = 0"] { pgood.testing.Server.run("set local $s")? }
+    assert pgood.testing.Server.plan("select geometric_mean(x), most_common(w) from numbers")?.contains("Partial Aggregate")
     assert pgood.testing.Server.value("select round(geometric_mean(x)::numeric, 3) || ' ' || most_common(w) from numbers")? == "3.380 w1"
 }

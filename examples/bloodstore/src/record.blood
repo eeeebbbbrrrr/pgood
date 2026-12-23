@@ -30,9 +30,9 @@ pub fn populated(cx: pgood.Context, call: std.ffi.MutPtr<pgsys.FunctionCallInfoB
 }
 
 @pg.test pub fn rows_that_cannot_be() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = ask("create domain small as int not null check (value < 9)")?
-    let _ = ask("create type crate as (n small, gone int, t text)")?
-    let _ = ask("alter type crate drop attribute gone")?
+    pgood.testing.Server.run("create domain small as int not null check (value < 9)")?
+    pgood.testing.Server.run("create type crate as (n small, gone int, t text)")?
+    pgood.testing.Server.run("alter type crate drop attribute gone")?
     assert ask("select (null::crate #= 'n=>1, gone=>2, t=>3')::text || bloodstore(row(4, 5)::crate)")? == "(1,3)\"n\"=>\"4\", \"t\"=>\"5\""
     assert error("select null::crate #= 't=>1'")? == "23502 domain small does not allow null values"
     assert error("select null::crate #= 'n=>10'")? == "23514 value for domain small violates check constraint \"small_check\""

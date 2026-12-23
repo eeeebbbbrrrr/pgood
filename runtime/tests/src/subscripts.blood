@@ -56,12 +56,12 @@ pub layer SixCheck: pgapi.SubscriptExecSteps_calls needs { pgsys.Raw } {
 @pg.test pub fn a_type_can_have_subscripts() needs { pgood.testing.Server } fails { pgood.Error } {
     assert pgood.testing.Server.value("select ('10'::six)[1] || ' ' || ('10'::six)[4]")? == "10 13"
     assert pgood.testing.Server.value("select ('10'::six)[null] is null")? == "t"
-    let _ = pgood.testing.Server.value("create table sixes as select n::text::six as x from generate_series(1, 9) n")?
+    pgood.testing.Server.run("create table sixes as select n::text::six as x from generate_series(1, 9) n")?
     assert pgood.testing.Server.value("select sum(x[2]) from sixes where x[1] > 4")? == "40"
 }
-@pg.test(error: "a six has no element 5", sqlstate: "2202E") pub fn a_subscript_can_be_wrong() needs { pgood.testing.Server } fails { pgood.Error } { let _ = pgood.testing.Server.value("select ('10'::six)[5]")? }
+@pg.test(error: "a six has no element 5", sqlstate: "2202E") pub fn a_subscript_can_be_wrong() needs { pgood.testing.Server } fails { pgood.Error } { pgood.testing.Server.run("select ('10'::six)[5]")? }
 @pg.test pub fn a_type_can_have_its_own_statistics() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = pgood.testing.Server.value("create table sixes as select n::text::six as x, n from generate_series(1, 9) n")?
-    let _ = pgood.testing.Server.value("analyze sixes")?
+    pgood.testing.Server.run("create table sixes as select n::text::six as x, n from generate_series(1, 9) n")?
+    pgood.testing.Server.run("analyze sixes")?
     assert pgood.testing.Server.value("select string_agg(attname, ',') from pg_stats where tablename = 'sixes'")? == "n"
 }
