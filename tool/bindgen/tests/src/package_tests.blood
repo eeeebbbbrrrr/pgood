@@ -17,3 +17,40 @@ test "no header is dropped, and every record has a form in Blood" {
         assert bad == []
     }
 }
+
+/// Compiles ../programs in a workspace of its own beside `pgsys`, once for all programs, and compares the reason for each
+/// refusal with the one above the function in refused.blood.
+test "the types refuse known mistakes, and accept correct programs" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("../../../programs/refused.blood")?
+        std.sys.Fs.make_dir_all("../refused/src")?
+        std.sys.write_text("../refused/src/refused.blood", text)?
+        std.sys.write_text("../refused/src/accepted.blood", std.sys.Fs.read_text("../../../programs/accepted.blood")?)?
+        std.sys.write_text("../refused/package.blood", "Package { name: \"refused\", src: \"src\", deps: [Dep { name: \"pgsys\" }] }\n")?
+        std.sys.write_text("../workspace.blood", "Workspace { members: [\"ws/pgsys\", \"refused\"] }\n")?
+        let c = std.sys.argv_command([std.sys.Env.var("PGOOD_BLOOD") ?? "blood", "check", "refused"])
+        c.cwd = ".."
+        c.stdout = .Capture
+        c.stderr = .Capture
+        let r = std.sys.Process.run_status(c)?
+        let said = "${r.stdout}${r.stderr}"
+        let wanted: Vec<str> = []
+        let reason = ""
+        for l in text.lines() {
+            if l.starts_with("// ") { reason = l[(l.rfind(": ") ?? 0) + 2..l.len()].clone() }
+            if l.starts_with("pub fn ") { wanted.push("${l[7..l.find("(") ?? 7]}: $reason") }
+        }
+        let found: Vec<str> = []
+        for l in said.lines() {
+            let at = l.find("] rejected ") ?? continue
+            // `[check] rejected type_mismatch ... (refused.NAME) at refused/src/refused.blood:9:1 (expr 5)`
+            let name = l.find("refused.") ?? continue
+            let reason = l[at + 11..l.len()].split_whitespace()[0].clone()
+            found.push("${l[name + 8..name + (l[name..l.len()].find(")") ?? 8)]}: ${reason.replace(":", "")}")
+        }
+        let wrong = [w.clone() for w in wanted if !found.contains(w)]
+        for f in found { if !wanted.contains(f) { wrong.push("not wanted: $f") } }
+        for w in wrong { std.sys.Stdio.eprintln(w) }
+        assert wrong.is_empty() && found.len() == wanted.len()
+    }
+}

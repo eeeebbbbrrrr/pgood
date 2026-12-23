@@ -156,13 +156,20 @@ pub fn Graph.add(mut g: Graph, m: Module, outside: bool) {
         private.insert(move name, id)
     }
     let tests: Set<str> = Set.new()
-    let nulls: Map<str, u64> = Map.new()
+    let own_nulls: Map<str, u64> = Map.new()
+    let below: Map<str, Vec<str>> = Map.new()
     let start: u64 = 0
     for i in 0..lines.len() {
         if lines[i].starts_with("define ") { start = i }
         if lines[i] == "}" && lines[start].contains(" i1 @") && validity_test(lines.view_of()[start..i]) is .Some(name) { tests.insert(name.clone()) }
-        if lines[i] == "}" && callee_at(lines[start], 0) is .Some((at, end)) && copies.contains(plain_name(lines[start], at, end)) { nulls.insert(plain_name(lines[start], at, end), nulls_in(lines.view_of()[start..i])) }
+        if lines[i] == "}" && callee_at(lines[start], 0) is .Some((at, end)) && copies.contains(plain_name(lines[start], at, end)) {
+            let name = plain_name(lines[start], at, end)
+            own_nulls.insert(name.clone(), nulls_in(lines.view_of()[start..i]))
+            below.insert(move name, copies_called(lines.view_of()[start..i], copies))
+        }
     }
+    let nulls: Map<str, u64> = Map.new()
+    for name in own_nulls.keys_view() { nulls.insert(name.clone(), nulls_below(name, own_nulls, below)) }
     for table in m.tables {
         let found: Vec<Entry> = []
         table_entries(m, table, mut found)
@@ -180,6 +187,32 @@ pub fn Graph.add(mut g: Graph, m: Module, outside: bool) {
 fn Graph.places(g: Graph, to: u64, names: Vec<str>) -> Vec<Option<u64>> {
     if names.is_empty() { return g.functions[to].places.clone() }
     [g.functions[to].params.find_index({ p => p == n }) for n in names]
+}
+
+/// The file's own functions that this one calls.
+priv fn copies_called(lines: [str], copies: Map<str, Vec<str>>) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in lines {
+        if !line.contains("call ") { continue }
+        let .Some((at, end)) = callee_at(line, 0) else { continue }
+        let name = plain_name(line, at, end)
+        if copies.contains(name) && !out.contains(name) { out.push(move name) }
+    }
+    out
+}
+
+/// The constant NULLs in a function and in the file's functions below it. A constant can go down several of them, and then
+/// none but the last shows it.
+priv fn nulls_below(name: str, own: Map<str, u64>, below: Map<str, Vec<str>>) -> u64 {
+    let seen: Vec<str> = [name.clone()]
+    let out: u64 = 0
+    let next: u64 = 0
+    while next < seen.len() && next < 8 {
+        out += own.lookup(seen[next]) ?? 0
+        if below.get_view(seen[next]) is .Some(more) { for m in more.view_of() { if !seen.contains(m) { seen.push(m.clone()) } } }
+        next += 1
+    }
+    out
 }
 
 /// How often a function passes on or stores a constant NULL.
@@ -218,7 +251,7 @@ pub fn Graph.align(mut g: Graph) {
             let null = g.functions[id].sites[i].copy_nulls > g.functions[to].nulls_passed
             for p in dropped {
                 let pointer = p < g.functions[to].pointers.len() && g.functions[to].pointers[p]
-                args.push(SiteArg { at: p, made_of: [], constant: if pointer && null && pointers == 1 { "null" } else { "" }, nulls: [if pointer && null && pointers == 1 { .Constant } else { .Memory }], unseen: pointer && null && pointers > 1 })
+                args.push(SiteArg { at: p, made_of: [], constant: if pointer && null && pointers == 1 { "null" } else { "" }, nulls: [if pointer && null && pointers == 1 { .Constant } else { .Memory }], unseen: pointer && (null && pointers > 1 || !null && !g.functions[to].places.contains(.Some(p))) })
             }
             g.functions[id].sites[i].args = move args
             for b in 0..g.functions[id].trace.blocks.len() {

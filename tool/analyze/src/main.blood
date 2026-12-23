@@ -13,7 +13,7 @@ priv struct Options {
 }
 
 /// The declarations of the server that was installed from `tree`, as bindgen reads them.
-priv fn declarations(tree: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc } fails { std.sys.IoError, base.Stop } {
+fn declarations(tree: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc } fails { std.sys.IoError, base.Stop } {
     let config = ""
     for e in std.sys.Fs.list(tree)? { if e.name != "src" && std.sys.Fs.exists("$tree/${e.name}/bin/pg_config")? { config = "$tree/${e.name}/bin/pg_config" } }
     if config == "" { fail base.Stop { code: 2, why: "$tree has no installed server in it" } }

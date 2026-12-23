@@ -71,14 +71,15 @@ pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, co
     std.sys.write_text("$out/src/types.blood", types.types)?
     std.sys.write_text("$out/src/fields.blood", types.fields)?
     std.sys.write_text("$out/src/layout_tests.blood", types.tests)?
-    std.sys.write_text("$out/src/services.blood", calls.services)?
+    let services = calls.services.clone()
+    if contracts != "" && write_typed(out, m, f, calls.bound, contracts, major_in(f))? { services = services.replace("bundle Headers = { ", "bundle Headers = { pgapi.Direct, ") }
+    std.sys.write_text("$out/src/services.blood", services)?
     std.sys.write_text("$out/src/calls.blood", calls.wrappers)?
     std.sys.write_text("$out/src/globals.blood", calls.globals)?
     std.sys.write_text("$out/src/nodes.blood", nodes)?
     std.sys.write_text("$out/src/constants.blood", consts)?
     std.sys.write_text("$out/shims.c", calls.shims)?
     std.sys.write_text("$out/report.txt", "${lost.report(calls.left_out, types.left_out)}${std.text.join(calls.skipped, "\n")}\n${std.text.join(types.unmapped, "\n")}\n${std.text.join(types.notes, "\n")}\n")?
-    if contracts != "" { write_typed(out, m, f, calls.bound, contracts, major_in(f))? }
     std.sys.write_text("$out/index.txt", index(m, f))?
     lost.warnings(calls.left_out, types.left_out)
 }

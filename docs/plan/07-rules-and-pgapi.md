@@ -112,7 +112,7 @@ A class rule cites evidence for its pattern, and names three or more members tha
 
 - Every key and its values are documented where they are defined, at `Claim`, `ParamClaim`, `CallbackClaim` and `ArgumentClaim` in [`tool/rules/src/contract.blood`](../../tool/rules/src/contract.blood). An empty value is left out.
 - `open` lists what is not known. Such a function is left out of `pgapi`. `notes` lists what is not known but does no harm.
-- Reading five majors and holding every claim against every call (`--check`) took 185 s and 2.9 GB (RAN, macOS arm64). It is 5 MB.
+- Reading five majors and holding every claim against every call (`--check`) took 185 s and 2.9 GB, and without the check 225 s on a busy machine (RAN, macOS arm64). It is 5 MB.
 
 ## 3. Vocabulary
 
@@ -231,7 +231,7 @@ Other classes expected to pay: list functions, `make*` node constructors, `*_int
 
 ## 4. What the analyzer derives
 
-[`tool/analyze`](../../tool/analyze/README.md) reads Postgres **source** with clang. It runs when PGOOD is developed, once per adopted minor, and its output ships with the tool. A user's machine never runs it. The source tree must be configured and built, with assertions. All numbers here RAN on macOS arm64. The probes `corpus`, `postgres` and `inferred` pass there and on Linux x86-64.
+[`tool/analyze`](../../tool/analyze/README.md) reads Postgres **source** with clang. It runs when PGOOD is developed, once per adopted minor, and its output ships with the tool. A user's machine never runs it. The source tree must be configured and built, with assertions. All numbers here RAN on macOS arm64. Its tests, and how to run them on real source, are in its [README](../../tool/analyze/README.md#tests).
 
 Clang turns each file into LLVM IR at `-O1` without inlining. The analyzer joins all files into one graph: 20,271 functions in 861 files for 18.6. A call through a pointer goes to every function that can get there: the analyzer follows what is stored in each struct member and global, and what is handed on as an argument. One major takes about 30 s.
 
@@ -391,7 +391,7 @@ RAN on the source of all five majors on macOS arm64. `BeginInternalSubTransactio
 | `ReplicationSlotAcquire`, `ReplicationSlotCreate`; not in 19 | `ReplicationSlotRelease`, `ReplicationSlotDropAcquired` | 11, 0 |
 | `SetupHistoricSnapshot`, `pq_startmsgread`, `pgstat_report_wait_start` and three more | one or two each | 100, 0 |
 
-Seven more pairs have one caller each, such as `InitWalRecovery`; those are questions, not types. A single major with too few callers is settled by the others, as in 4.2. The types refuse a subtransaction left open, ended only if nothing fails, or ended twice, and an SPI connection never finished ([`inferred`](../../probes/rules/inferred/)).
+Seven more pairs have one caller each, such as `InitWalRecovery`; those are questions, not types. A single major with too few callers is settled by the others, as in 4.2. The types refuse a subtransaction left open, ended only if nothing fails, or ended twice, and an SPI connection never finished ([`refused.blood`](../../tool/bindgen/tests/programs/refused.blood)).
 
 **What runs after an error, and what does not** (02, section 2.5). An ending *runs* if core calls it in the branch after a caught error, as PL/pgSQL calls `RollbackAndReleaseCurrentSubTransaction`. It *does nothing* while an error waits if such a function also changes its memory back: then the abort does its work. `ReleaseCurrentSubTransaction`, `SPI_finish`, `LWLockRelease` and `PopActiveSnapshot` are of this kind. If neither shows, the function says so as `OPEN`.
 
@@ -403,7 +403,7 @@ Seven more pairs have one caller each, such as `InitWalRecovery`; those are ques
 
 `pgapi` is one generated file, `src/pgapi.blood`, in the package `pgsys` that is made for each install (01, section 9). It is a namespace of its own, so an author writes `pgapi.table_open`. It is in that package because `pgsys` already contains the `pgood` types that its signatures name. `tool/bindgen` writes it from the headers and `rules/contracts.jsonl` (`plan.blood`, `join.blood`, `typed.blood`).
 
-**All headers of all five majors compile** (RAN: `blood check` of the whole package, macOS arm64). So far that shows that the module is valid Blood, not that each call works on a server.
+**All headers of all five majors compile** (RAN: `blood check` of the whole package, macOS arm64). The calls that extensions need most also run in a server of each major: open and scan a table, look up and copy a catalog row, pin and lock a page, begin and roll back a subtransaction ([`typed.blood`](../../tool/bindgen/tests/src/typed.blood)). 27 known mistakes are refused, each for the reason that is written above it, and correct programs are accepted, on all five ([`programs`](../../tool/bindgen/tests/programs/)).
 
 | | 15.19 | 16.15 | 17.11 | 18.6 | 19rc1 |
 |---|---|---|---|---|---|
@@ -448,6 +448,8 @@ pub fn grow(oid: pgsys.Oid, s: SysScanDesc, f: i32) -> u32 needs { Transaction }
 ```
 
 - **Services are `Transaction` and `Backend` in the inferred module.** One service per header, split by required state (3.5), remains the target for `pgapi`; RULES-W5 merges the two.
+- **An `assert` cannot stand while something is open**: it ends the process, and Blood refuses to lose a linear value that way. Return what was found and assert outside.
+- What is begun does not borrow an argument that its end takes again: `LWLockRelease` asks for the lock. Blood 0.0.19 also refuses to pass a borrowing value that came out of a pattern to a call that can fail, and that would make `LWLockConditionalAcquire` useless.
 - Functions generic over a lock mode are plain functions, because a service operation cannot be generic (CHECKED). Each calls an operation whose name ends in `_any` and takes the mode as a number.
 - **A context is an argument**, `cx: MemoryContext`, of each function whose result lives in one. The call makes it the current context and puts the old one back. `pgapi.here().cx()` is the current one.
 - **Header moves.** A service is named after the header that declares the function in the newest supported major. 96 functions have moved at least once (P5). Author code does not change.
@@ -566,7 +568,7 @@ F7 compiled one right program and these eight wrong ones. Each is a test for eve
 | 7 | Make a `Ref` from an integer without `std.Unsafe` | `service_wiring` |
 | 8 | Keep a hook's argument in a `Vec` that outlives the call | `convention_mismatch` |
 
-These come from reading callers. A module made by inference alone refuses rows 1, 2, 3, 5, 6, 9 (the missing test), 10 (rows, not TIDs), 13 (catalogs, not `index_insert`), 17 and 18, and accepts 16 ([`probes/rules/inferred`](../../probes/rules/inferred/): RAN on five majors, macOS and Linux x86-64, 15 correct and 22 wrong programs each). The others need rules. The programs are checked against signatures only, in [`probes/rules/misuse/types`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse/types), each beside an accepted one:
+These come from reading callers. A module made by inference alone refuses rows 1, 2, 3, 5, 6, 9 (the missing test), 10 (rows, not TIDs), 13 (catalogs, not `index_insert`), 17 and 18, and accepts 16 ([`refused.blood`](../../tool/bindgen/tests/programs/refused.blood): RAN on five majors, macOS and Linux x86-64, 15 correct and 22 wrong programs each). The others need rules. The programs are checked against signatures only, in [`probes/rules/misuse/types`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse/types), each beside an accepted one:
 
 | # | Wrong program | Rejected with |
 |---|---|---|
@@ -706,7 +708,7 @@ P4 comes next.
 | RULES-W9 | Drafting and refutation workflow, sampling | RULES-W2, RULES-W3 | P3, first measured by hand in M0, repeated through the tools with the same or better result |
 | RULES-W10 | The rules themselves, all majors | RULES-W4, RULES-W7, RULES-W8, RULES-W9 | zero unreviewed, zero stale |
 | RULES-W11 | Generated contract tests | RULES-W5, TOOLING-11 | runs for each `wrapped` function whose arguments can be made; the leak check is clean |
-| RULES-W13 | Infer contracts, with proved facts, habits of callers and guesses kept apart. **Done** for signatures on five majors, macOS and Linux x86-64. Callback contracts are API-23 (4.4), and what begins and must end is in 4.5. Left: page lock assertions, joining platforms as majors are joined | RULES-W3 | [`probes/rules/inferred`](../../probes/rules/inferred/) passes: a module generated from source alone compiles in five majors and refuses the misuses of section 6 that it covers |
+| RULES-W13 | Infer contracts, with proved facts, habits of callers and guesses kept apart. **Done** for signatures on five majors, macOS and Linux x86-64. Callback contracts are API-23 (4.4), and what begins and must end is in 4.5. Left: page lock assertions, joining platforms as majors are joined | RULES-W3 | [`refused.blood`](../../tool/bindgen/tests/programs/refused.blood) passes: a module generated from source alone compiles in five majors and refuses the misuses of section 6 that it covers |
 | RULES-W12 | Reference documentation from rules, with evidence links | RULES-W10 | every `pgapi` item says what it owns, needs and does not check |
 
 ## 11. Costs measured

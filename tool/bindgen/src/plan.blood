@@ -75,7 +75,11 @@ fn constant_suffix(constant: str, function: str) -> str {
 
 fn Shape.single(s: Shape) -> bool { s.groups.len() == 1 && !s.plain && !s.new }
 
-struct Plan { shapes: Map<str, Shape>, c_types: Set<str>, ends_with: Map<str, str> }
+struct Plan {
+    shapes: Map<str, Shape>, c_types: Set<str>, ends_with: Map<str, str>
+    /// What the functions that end a begun thing take: `HeldLwLock LWLockId`.
+    end_takes: Set<str>
+}
 
 /// The ending function that names the duty of an owned result: the most used one that asks for nothing else.
 fn main_ender(c: rules.Claim, compound: Set<str>) -> str {
@@ -85,7 +89,7 @@ fn main_ender(c: rules.Claim, compound: Set<str>) -> str {
 
 /// `others` are the claims about other versions: a field has one name in all of them.
 fn plan(names: Names, claims: Vec<rules.Claim>, others: Vec<Vec<rules.Claim>>) -> Plan {
-    let out = Plan { shapes: Map.new(), c_types: Set.new(), ends_with: Map.new() }
+    let out = Plan { shapes: Map.new(), c_types: Set.new(), ends_with: Map.new(), end_takes: Set.new() }
     let compound: Set<str> = Set.new()
     for c in claims { if c.params.any({ p => p.ends != "" && p.needs != "" }) || c.params.len() == 0 { compound.insert(c.function.clone()) } }
     for c in claims {
@@ -97,6 +101,7 @@ fn plan(names: Names, claims: Vec<rules.Claim>, others: Vec<Vec<rules.Claim>>) -
             let p = c.params[i]
             let base = names.kind(p.c_type)
             out.c_types.insert(base.clone())
+            if c.finishes != "" { out.end_takes.insert("${c.finishes} $base") }
             let s = out.shapes.remove(base) ?? Shape {}
             s.names.insert(rules.argument_name(p.name), (s.names.lookup(rules.argument_name(p.name)) ?? 0) + 1)
             if p.ends == "memory" && c.result == "void" && types.len() == 1 && c.open.is_empty() { s.freeing.push((c.function.clone(), c.header.clone())) }

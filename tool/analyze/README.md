@@ -80,4 +80,10 @@ For a callback, `"not seen"` for a lock means that only the nearest callers were
 WRITE_CORPUS=$PWD/analyze/corpus/contracts.jsonl blood test analyze
 ```
 
-[`probes/rules`](../../probes/rules/) still has the checks on real source. They are to become tests that run on request.
+Postgres's own source is read only on request, because each tree takes about 40 s. Name built trees as above:
+
+```sh
+PG_SOURCES="$HOME/pg/17.11 $HOME/pg/18.6" blood test 'analyze.real source has no hole, and gives known answers' --timeout 600
+```
+
+It fails if a file of the server was not read, or if a function that somebody has looked up in the source gets another answer. That the shipped contracts make types that accept correct code and refuse known mistakes is tested in [`tool/bindgen/tests`](../bindgen/tests/), which needs only installed servers. [`probes/rules/callbacks`](../../probes/rules/callbacks/) is still to become such a test.

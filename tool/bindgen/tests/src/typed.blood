@@ -1,0 +1,121 @@
+/// The typed calls of `pgapi`, in a server. One source for every major. What the compiler must refuse is in ../programs.
+namespace bindgen_tests
+
+priv const PG_CLASS: u32 = 1259
+fn pg_class() -> pgsys.Oid { pgsys.Oid { v: PG_CLASS } }
+fn number(n: u32) -> pgsys.Datum { pgsys.Datum { v: n.to_u64() } }
+
+fn blocks(id: pgsys.Oid) -> u32 needs { pgapi.Transaction } fails { pgood.Error } {
+    let r = pgapi.table_open(id, pgapi.AccessShareLock {})?
+    defer pgapi.table_close(move r, pgapi.AccessShareLock {})
+    pgapi.Transaction.RelationGetNumberOfBlocksInFork(r.rel(), 0)?
+}
+@pg.test
+pub fn typed_open_use_close() needs { pgsys.Raw } fails { pgood.Error } {
+    provide { pgapi.Transaction.Live } { assert blocks(pg_class())? > 0 }
+}
+@pg.test(sqlstate: "XX000", error: "could not open relation with OID 1")
+pub fn typed_error() needs { pgsys.Raw } fails { pgood.Error } { provide { pgapi.Transaction.Live } { let _ = blocks(pgsys.Oid { v: 1 })? } }
+
+fn is_there(id: u32) -> bool needs { pgapi.Transaction } fails { pgood.Error } {
+    let .Some(r) = pgapi.try_table_open(pgsys.Oid { v: id }, pgapi.AnyLock { mode: 1 })? else { return false }
+    pgapi.table_close(move r, pgapi.NoLock {})
+    true
+}
+@pg.test
+pub fn typed_nothing_there() needs { pgsys.Raw } fails { pgood.Error } { provide { pgapi.Transaction.Live } { assert is_there(PG_CLASS)? && !is_there(1)? } }
+
+/// How many rows a scan of `r` finds, and whether one is `wanted`.
+fn rows(r: view pgapi.Relation, wanted: view pgapi.HeapTuple, cx: view pgapi.MemoryContext) -> (i32, bool) needs { pgsys.Raw, pgapi.Transaction } fails { pgood.Error } {
+    let s = pgapi.Transaction.systable_beginscan(r, pgsys.Oid { v: 0 }, false, .None, 0, .None)?
+    defer pgapi.Transaction.systable_endscan(move s)
+    let n: i32 = 0
+    let found = false
+    let len = wanted.raw().read().t_len
+    while pgapi.Transaction.systable_getnext(s.sysscan(), cx)? is .Some(t) {
+        n += 1
+        if t.raw().read().t_len == len && same_place(t, wanted) { found = true }
+    }
+    (n, found)
+}
+fn same_place(a: view pgapi.HeapTuple, b: view pgapi.HeapTuple) -> bool needs { pgsys.Raw } {
+    let (x, y) = (a.raw().read().t_self, b.raw().read().t_self)
+    x.ip_posid == y.ip_posid && x.ip_blkid.bi_lo == y.ip_blkid.bi_lo
+}
+fn is_cached(id: u32) -> bool needs { pgapi.Transaction } fails { pgood.Error } {
+    let .Some(t) = pgapi.Transaction.SearchSysCache1(pgsys.RELOID.to_i64().to_i32(), number(id))? else { return false }
+    pgapi.Transaction.ReleaseSysCache(move t)
+    true
+}
+/// What a look at pg_class's own row, in the cache and in the table, finds. An `assert` cannot stand where something is
+/// still open: it ends the process.
+struct Seen { rows: i32, in_table: bool, copied: bool }
+fn look(cx: view pgapi.MemoryContext) -> Option<Seen> needs { pgsys.Raw, pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+    let .Some(t) = pgapi.Transaction.SearchSysCache1(pgsys.RELOID.to_i64().to_i32(), number(PG_CLASS))? else { return .None }
+    defer pgapi.Transaction.ReleaseSysCache(move t)
+    let r = pgapi.table_open(pg_class(), pgapi.AccessShareLock {})?
+    defer pgapi.table_close(move r, pgapi.AccessShareLock {})
+    let (n, in_table) = rows(r.rel(), t.tuple(), cx)?
+    let .Some(copy) = pgapi.Backend.heap_copytuple(.Some(t.tuple()), cx)? else { return .None }
+    let copied = same_place(copy.tuple(), t.tuple()) && copy.tuple().raw().raw() != t.tuple().raw().raw()
+    pgapi.Backend.heap_freetuple(move copy)
+    .Some(Seen { rows: n, in_table, copied })
+}
+@pg.test
+pub fn typed_a_cached_row_is_in_its_table() needs { pgsys.Raw } fails { pgood.Error } {
+    provide { pgapi.Transaction.Live, pgapi.Backend.Live } {
+        let here = pgapi.here()
+        let .Some(s) = look(here.cx())? else { assert false; return }
+        assert s.rows > 300 && s.in_table && s.copied
+        assert is_cached(PG_CLASS)? && !is_cached(1)?
+    }
+}
+
+/// The LSN of block 0 of pg_class, and the number that the buffer has for that block.
+fn first_page() -> (u64, u32) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+    let r = pgapi.table_open(pg_class(), pgapi.AccessShareLock {})?
+    defer pgapi.table_close(move r, pgapi.AccessShareLock {})
+    let b = pgapi.Transaction.ReadBuffer(r.rel(), 0)?
+    defer pgapi.Transaction.ReleaseBuffer(move b)
+    let at = lsn(mut b)?
+    let x = pgapi.Backend.LockBufferExclusive(mut b)?
+    pgapi.Backend.LockBufferUnlockExclusive(move x)
+    (at, pgapi.Backend.BufferGetBlockNumber(b)?)
+}
+fn lsn(mut b: pgapi.Buffer) -> u64 needs { pgapi.Backend } fails { pgood.Error } {
+    let l = pgapi.Backend.LockBufferShare(mut b)?
+    defer pgapi.Backend.LockBufferUnlockShare(move l)
+    pgapi.Backend.BufferGetLSNAtomic(l)?.v
+}
+@pg.test
+pub fn typed_pin_lock_unlock_release() needs { pgsys.Raw } fails { pgood.Error } {
+    provide { pgapi.Transaction.Live, pgapi.Backend.Live } {
+        let (at, block) = first_page()?
+        assert at > 0 && block == 0
+    }
+}
+
+/// Fails inside a subtransaction, which is rolled back on the way out.
+fn fail_inside() needs { pgapi.Transaction } fails { pgood.Error } {
+    let s = pgapi.Transaction.BeginInternalSubTransaction(.None)?
+    { errdefer { try { pgapi.Transaction.RollbackAndReleaseCurrentSubTransaction(move s)? } catch { _ => {} } }
+        let _ = blocks(pgsys.Oid { v: 1 })? }
+    pgapi.Transaction.ReleaseCurrentSubTransaction(move s)?
+}
+@pg.test
+pub fn typed_subtransactions() needs { pgsys.Raw } fails { pgood.Error } {
+    provide { pgapi.Transaction.Live } {
+        let depth = pgsys.GetCurrentTransactionNestLevel()
+        let s = pgapi.Transaction.BeginInternalSubTransaction(.None)?
+        let inside = pgsys.GetCurrentTransactionNestLevel()
+        pgapi.Transaction.ReleaseCurrentSubTransaction(move s)?
+        assert inside == depth + 1
+        let failed = false
+        try { fail_inside()? } catch { e => {
+            pgood.recover(e)?
+            failed = true
+        } }
+        assert failed && pgsys.GetCurrentTransactionNestLevel() == depth
+        assert blocks(pg_class())? > 0
+    }
+}

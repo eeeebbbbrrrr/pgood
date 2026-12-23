@@ -1,0 +1,27 @@
+/// The analyzer on Postgres's own source, which takes about 40 s a tree. It runs only on request; see README.md:
+///
+///     PG_SOURCES="$HOME/pg/17.11 $HOME/pg/18.6" blood test analyze
+namespace analyze
+
+/// Answers that somebody has looked up in the source.
+const KNOWN_THROWS: [(str, str); 8] = [
+    ("table_open", "error"), ("bms_is_member", "error"), ("LWLockRelease", "error"), ("appendStringInfoString", "error"), ("pfree", "indirect")
+    ("MemoryContextSwitchTo", "no"), ("list_member_ptr", "no"), ("list_length", "no")
+]
+test "real source has no hole, and gives known answers" {
+    provide { std.sys.Host, std.os.Libc } {
+        let trees = (std.sys.Env.var("PG_SOURCES") ?? "").split_whitespace()
+        let wrong: Vec<str> = []
+        for tree in trees {
+            let r = read_tree(Sources { tree: tree.clone(), index: declarations(tree)? }, "clang", std.sys.default_width())?
+            if !r.whole { wrong.push("${r.version}: ${r.summary}") }
+            let s = study(mut r)?
+            for (name, throws) in KNOWN_THROWS {
+                let said = [c.throws.clone() for c in s.known.claims if c.function == name]
+                if said != [throws.clone()] { wrong.push("${r.version}: $name: ${std.text.join(said, ", ")}, not $throws") }
+            }
+        }
+        for w in wrong { std.sys.Stdio.eprintln(w) }
+        assert wrong.is_empty()
+    }
+}

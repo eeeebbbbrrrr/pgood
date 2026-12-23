@@ -1,0 +1,134 @@
+/// Misuse of Postgres that the compiler has to refuse, with the reason above each function. `package_tests.blood` compiles
+/// this file. The numbers are those of section 6 of docs/plan/07-rules-and-pgapi.md.
+namespace refused
+
+// 1. a relation used after table_close: use_after_move
+pub fn used_after_close(oid: pgsys.Oid) -> u32 needs { pgapi.Transaction } fails { pgood.Error } {
+    let r = pgapi.table_open(oid, pgapi.AccessShareLock {})?
+    pgapi.table_close(move r, pgapi.AccessShareLock {})
+    pgapi.Transaction.RelationGetNumberOfBlocksInFork(r.rel(), 0)?
+}
+// 2. a relation never closed: linear_not_consumed
+pub fn never_closed(oid: pgsys.Oid) -> u32 needs { pgapi.Transaction } fails { pgood.Error } {
+    let r = pgapi.table_open(oid, pgapi.AccessShareLock {})?
+    pgapi.Transaction.RelationGetNumberOfBlocksInFork(r.rel(), 0)?
+}
+// 2. a catalog row leaked by an early return: linear_not_consumed
+pub fn leaked_by_return(n: i32, key: pgsys.Datum) needs { pgapi.Transaction } fails { pgood.Error } {
+    let .Some(t) = pgapi.Transaction.SearchSysCache1(1, key)? else { return }
+    if n == 1 { return }
+    pgapi.Transaction.ReleaseSysCache(move t)
+}
+// a subtransaction left open: linear_not_consumed
+pub fn left_open() needs { pgapi.Transaction } fails { pgood.Error } { let s = pgapi.Transaction.BeginInternalSubTransaction(.None)? }
+// a subtransaction that is ended only if nothing fails: linear_not_consumed
+pub fn ended_if_all_is_well() needs { pgapi.Transaction } fails { pgood.Error } {
+    let s = pgapi.Transaction.BeginInternalSubTransaction(.None)?
+    pgapi.Transaction.CommandCounterIncrement()?
+    pgapi.Transaction.ReleaseCurrentSubTransaction(move s)?
+}
+// a subtransaction ended twice: use_after_move
+pub fn ended_twice() needs { pgapi.Transaction } fails { pgood.Error } {
+    let s = pgapi.Transaction.BeginInternalSubTransaction(.None)?
+    pgapi.Transaction.ReleaseCurrentSubTransaction(move s)?
+    pgapi.Transaction.RollbackAndReleaseCurrentSubTransaction(move s)?
+}
+// a release whose failure nobody looks at: linear_not_consumed
+pub fn failure_ignored() needs { pgapi.Transaction } fails { pgood.Error } {
+    let s = pgapi.Transaction.BeginInternalSubTransaction(.None)?
+    let _ = pgapi.Transaction.ReleaseCurrentSubTransaction_or_back(move s)
+}
+// an SPI connection never finished: linear_not_consumed
+pub fn never_finished() needs { pgapi.Backend } fails { pgood.Error } { let (_, _) = pgapi.Backend.SPI_connect()? }
+// 3. what an index lent, returned after index_close: live_view
+pub fn lent_then_closed(oid: pgsys.Oid, a: view pgapi.Relation) -> view pgapi.FmgrInfo from { a } needs { pgapi.Transaction } fails { pgood.Error } {
+    let r = pgapi.index_open(oid, pgapi.AccessShareLock {})?
+    defer pgapi.index_close(move r, pgapi.AccessShareLock {})
+    pgapi.Transaction.index_getprocinfo(r.rel(), 1, 1)?
+}
+// 3. a catalog row used after its release: live_view
+pub fn row_after_release(key: pgsys.Datum, s: view pgapi.SysScanDesc) -> bool needs { pgapi.Transaction } fails { pgood.Error } {
+    let .Some(t) = pgapi.Transaction.SearchSysCache1(1, key)? else { return false }
+    let row = t.tuple()
+    pgapi.Transaction.ReleaseSysCache(move t)
+    pgapi.Transaction.systable_recheck_tuple(s, row)?
+}
+// 5. a catalog lookup outside a transaction: service_wiring
+pub fn no_transaction(key: pgsys.Datum) needs { pgapi.Backend } fails { pgood.Error } {
+    let .Some(t) = pgapi.Transaction.SearchSysCache1(1, key)? else { return }
+    pgapi.Transaction.ReleaseSysCache(move t)
+}
+// 6. a catalog row used without asking whether there is one: type_mismatch
+pub fn untested(key: pgsys.Datum) needs { pgapi.Transaction } fails { pgood.Error } { pgapi.Transaction.ReleaseSysCache(move pgapi.Transaction.SearchSysCache1(1, key)?) }
+// a copy given to ReleaseSysCache: type_mismatch
+pub fn copy_released(t: view pgapi.HeapTuple, cx: view pgapi.MemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+    let .Some(c) = pgapi.Backend.heap_copytuple(.Some(t), cx)? else { return }
+    pgapi.Transaction.ReleaseSysCache(move c)
+}
+// a relation closed under its scan: live_view
+pub fn closed_under_its_scan(oid: pgsys.Oid) needs { pgapi.Transaction } fails { pgood.Error } {
+    let r = pgapi.table_open(oid, pgapi.AccessShareLock {})?
+    let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None)?
+    pgapi.table_close(move r, pgapi.AccessShareLock {})
+    pgapi.Transaction.systable_endscan(move s)
+}
+// a scan ended by the function for the other kind: type_mismatch
+pub fn wrong_end(r: view pgapi.Relation, oid: pgsys.Oid) needs { pgapi.Transaction } fails { pgood.Error } {
+    let s = pgapi.Transaction.systable_beginscan(r, oid, true, .None, 0, .None)?
+    pgapi.Transaction.systable_endscan_ordered(move s)
+}
+// a pin never released: linear_not_consumed
+pub fn never_unpinned(r: view pgapi.Relation) -> u32 needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+    let b = pgapi.Transaction.ReadBuffer(r, 0)?
+    pgapi.Backend.BufferGetBlockNumber(b)?
+}
+// 9. a row used without asking whether the scan found one: type_mismatch
+pub fn row_untested(s: view pgapi.TableScanDesc, mut slot: pgapi.TupleTableSlot, null: view pgapi.bool_pointer) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+    let _ = pgapi.Backend.slot_getattr(pgapi.Transaction.table_scan_getnextslot(s, 1, mut slot)?, 1, null)?
+}
+// 9. a slot read before anything filled it: type_mismatch
+pub fn slot_empty(slot: view pgapi.TupleTableSlot, null: view pgapi.bool_pointer) needs { pgapi.Backend } fails { pgood.Error } { let _ = pgapi.Backend.slot_getattr(slot, 1, null)? }
+// 10. a row used after the next one was fetched into its slot: live_view
+pub fn row_overwritten(s: view pgapi.TableScanDesc, mut slot: pgapi.TupleTableSlot, null: view pgapi.bool_pointer) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+    let .Some(row) = pgapi.Transaction.table_scan_getnextslot(s, 1, mut slot)? else { return }
+    let _ = pgapi.Transaction.table_scan_getnextslot(s, 1, mut slot)? is .Some(_)
+    let _ = pgapi.Backend.slot_getattr(row, 1, null)?
+}
+// 13. an insert into a catalog opened with AccessShareLock: trait_impl
+pub fn weak_lock(oid: pgsys.Oid, t: view pgapi.HeapTuple) needs { pgapi.Transaction } fails { pgood.Error } {
+    let r = pgapi.table_open(oid, pgapi.AccessShareLock {})?
+    defer pgapi.table_close(move r, pgapi.AccessShareLock {})
+    pgapi.Transaction.CatalogTupleInsert(r.row_exclusive(), t)?
+}
+// 13. an insert that does not say which lock is held: type_mismatch
+pub fn lock_unsaid(oid: pgsys.Oid, t: view pgapi.HeapTuple) needs { pgapi.Transaction } fails { pgood.Error } {
+    let r = pgapi.table_open(oid, pgapi.RowExclusiveLock {})?
+    defer pgapi.table_close(move r, pgapi.RowExclusiveLock {})
+    pgapi.Transaction.CatalogTupleInsert(r.rel(), t)?
+}
+// 17. the LSN of a page that is only pinned: type_mismatch
+pub fn only_pinned(b: view pgapi.Buffer) needs { pgapi.Backend } fails { pgood.Error } { let _ = pgapi.Backend.BufferGetLSNAtomic(b)? }
+// 17. a page changed under a share lock: type_mismatch
+pub fn changed_under_share(mut b: pgapi.Buffer) needs { pgapi.Backend } fails { pgood.Error } {
+    let l = pgapi.Backend.LockBufferShare(mut b)?
+    defer pgapi.Backend.LockBufferUnlockShare(move l)
+    pgapi.Backend.MarkBufferDirty(l)?
+}
+// 18. a page locked twice through one pin: live_view
+pub fn locked_twice(mut b: pgapi.Buffer) needs { pgapi.Backend } fails { pgood.Error } {
+    let l = pgapi.Backend.LockBufferShare(mut b)?
+    let x = pgapi.Backend.LockBufferExclusive(mut b)?
+    pgapi.Backend.LockBufferUnlockExclusive(move x)
+    pgapi.Backend.LockBufferUnlockShare(move l)
+}
+// a pin released while its page is locked: live_view
+pub fn unpinned_while_locked(r: view pgapi.Relation) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+    let b = pgapi.Transaction.ReadBuffer(r, 0)?
+    let l = pgapi.Backend.LockBufferShare(mut b)?
+    pgapi.Transaction.ReleaseBuffer(move b)
+    pgapi.Backend.LockBufferUnlockShare(move l)
+}
+// a page left locked: linear_not_consumed
+pub fn left_locked(mut b: pgapi.Buffer) needs { pgapi.Backend } fails { pgood.Error } { let l = pgapi.Backend.LockBufferShare(mut b)? }
+// no relation, for a function that reads through it before it asks: type_mismatch
+pub fn no_relation() needs { pgapi.Transaction } fails { pgood.Error } { pgapi.Transaction.ReleaseBuffer(move pgapi.Transaction.ReadBufferExtended(.None, 0, 0, 0, .None)?) }

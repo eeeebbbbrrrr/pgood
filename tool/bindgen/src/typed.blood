@@ -161,10 +161,11 @@ priv fn Module.function(mut m: Module, s: Install, c: rules.Claim) {
         m.begun.insert(c.begins.clone())
         o.begins = c.begins.clone()
         o.begins_if = c.begins_if == "true"
-        // It may keep what it was begun with.
-        if c.params.any({ a => a.kept.contains("elsewhere") }) {
+        // It may keep what it was begun with. But what has to be given again to end it is alive until then anyway.
+        let handed_back = [a.name.clone() for a in c.params if s.plan.end_takes.contains("${c.begins} ${s.names.kind(a.c_type)}")]
+        if c.params.any({ a => a.kept.contains("elsewhere") && !handed_back.contains(a.name) }) {
             borrows = true
-            for a in c.params { if a.kept.contains("elsewhere") && !missing.contains(a.name) { o.lenders.push(rules.argument_name(a.name)) } }
+            for a in c.params { if a.kept.contains("elsewhere") && !missing.contains(a.name) && !handed_back.contains(a.name) { o.lenders.push(rules.argument_name(a.name)) } }
             if o.lenders.is_empty() { o.in_context = true }
         }
     }
@@ -293,7 +294,7 @@ pub fn emit(headers_: headers.Model, facts: headers.Facts, bound: Map<str, bool>
             heads.push("${o.about}    fn ${o.name}${o.signature("", false)};\n")
             bodies.push("    fn ${o.name}${o.signature("", true)} {\n$body    }\n")
         }
-        services.push("pub service ${names_[at]} {\n$heads}\npub layer ${names_[at]}.Live: ${names_[at]} needs { pgsys.Raw${if direct == "" { "" } else { ", Direct" }} } {\n$bodies}\n")
+        services.push("pub service ${names_[at]} {\n$heads}\npub layer ${names_[at]}.Live: ${names_[at]} needs { pgsys.Raw } {\n$bodies}\n")
     }
     let text = "/// Made by pgood from rules/contracts.jsonl and the headers of this install; do not edit.\nnamespace pgapi\n$SUPPORT$types"
     if direct != "" { text.push("/// Calls that write into Blood variables.\npub extern service Direct {\n$direct}\n") }
@@ -378,11 +379,12 @@ priv fn Module.types(mut m: Module, s: Install, modes: Map<str, str>) -> str {
     text
 }
 
-/// Adds `src/pgapi.blood` to a package that `bind` has made, from the text of rules/contracts.jsonl. The result is what
-/// was left out, for a report.
-pub fn write_typed(out: str, m: headers.Model, f: headers.Facts, bound: Map<str, bool>, contracts: str, major: u32) needs { std.sys.Fs } fails { std.sys.IoError, headers.Stuck } {
+/// Adds `src/pgapi.blood` to a package that `bind` has made, from the text of rules/contracts.jsonl. The result is
+/// whether it has `Direct`, which the bundle `pgsys.Headers` must then name.
+pub fn write_typed(out: str, m: headers.Model, f: headers.Facts, bound: Map<str, bool>, contracts: str, major: u32) -> bool needs { std.sys.Fs } fails { std.sys.IoError, headers.Stuck } {
     let all = rules.read_contracts(contracts) catch { rules.BadContracts { line, why } => fail headers.Stuck { why: "rules/contracts.jsonl:$line: $why" } }
     let t = emit(m, f, bound, all, major)
     std.sys.write_text("$out/src/pgapi.blood", t.text)?
     std.sys.write_text("$out/typed.txt", "full\t${t.full}\npartial\t${t.partial}\nleft out\t${t.left_out.len()}\n${std.text.join(t.left_out, "\n")}\n")?
+    t.text.contains("extern service Direct")
 }
