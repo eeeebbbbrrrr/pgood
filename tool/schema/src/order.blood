@@ -1,0 +1,49 @@
+/// The order of the script (04, section 8.2).
+namespace schema
+
+/// The nodes of a cycle: each needs the next, and the last needs the first.
+pub struct Cycle { pub nodes: Vec<u64> }
+
+/// Node `i` comes after `needs[i]`. Of all nodes that could come next, the one with the smallest key does, so the result
+/// depends on the keys alone and not on the order of the input. Keys differ. O((n + e) log n).
+pub fn order(keys: Vec<str>, needs: Vec<Vec<u64>>) -> Vec<u64> fails { Cycle } {
+    let by_key: Vec<u64> = []
+    for i in 0..keys.len() { by_key.push(i) }
+    by_key.sort_by { a, b => std.text.cmp(keys[a], keys[b]) }
+    let rank: Vec<u64> = std.Vec.filled(keys.len(), 0u64)
+    for r in 0..by_key.len() { rank[by_key[r]] = r }
+    let left: Vec<u64> = []
+    let then: Vec<Vec<u64>> = []
+    for _ in keys { then.push([]) }
+    for i in 0..needs.len() {
+        left.push(needs[i].len())
+        for n in needs[i] { then[n].push(i) }
+    }
+    let ready: std.BinaryHeap<std.Reverse<u64>> = std.BinaryHeap.new()
+    for i in 0..left.len() { if left[i] == 0 { ready.push(std.Reverse.new(rank[i])) } }
+    let out: Vec<u64> = []
+    while ready.pop() is .Some(r) {
+        let i = by_key[r.into_inner()]
+        out.push(i)
+        for t in then[i] {
+            left[t] -= 1
+            if left[t] == 0 { ready.push(std.Reverse.new(rank[t])) }
+        }
+    }
+    if out.len() == keys.len() { return out }
+    // Every node that is left needs another one that is left, so following them must come back.
+    let walk: Vec<u64> = []
+    let seen: Vec<bool> = std.Vec.filled(keys.len(), false)
+    let at: u64 = 0
+    for i in by_key { if left[i] > 0 { at = i; break } }
+    while !seen[at] {
+        seen[at] = true
+        walk.push(at)
+        let next: Option<u64> = .None
+        for n in needs[at] { if left[n] > 0 && (next.is_none() || rank[n] < rank[next ?? n]) { next = .Some(n) } }
+        at = next ?? at
+    }
+    let start: u64 = 0
+    while walk[start] != at { start += 1 }
+    fail Cycle { nodes: walk[start..walk.len()].to_vec() }
+}

@@ -1,0 +1,160 @@
+/// What an extension makes in SQL (04, sections 7 and 8), as plain values. `script` turns them into the install script.
+namespace schema
+
+/// Where the author wrote it.
+@derive(Eq, Show) pub struct At { pub file: str = "", pub line: u32 = 0 }
+
+/// One SQL object, or the group of objects that one annotation makes. An item with several annotations gives several
+/// entities with one `path`; whoever names the path means all of them.
+pub struct Entity {
+    /// The author's item: `geo.distance`. For custom SQL, the namespace and its `name:`.
+    pub path: str
+    pub at: At
+    pub doc: str = ""
+    /// Empty: the schema of the extension.
+    pub schema: str = ""
+    /// The SQL name. Casts, classes and custom SQL have none.
+    pub name: str = ""
+    /// Paths of items that must come first.
+    pub after: Vec<str> = []
+    pub what: What
+}
+
+pub enum What {
+    Schema { external: bool }
+    Function(Function)
+    Operator(Operator)
+    Cast(Cast)
+    Enum { labels: Vec<str> }
+    Composite { fields: Vec<Column> }
+    /// `check` is a condition on VALUE. Empty: none.
+    Domain { base: Type, check: str, not_null: bool }
+    Base(BaseType)
+    /// Comparison functions, operators and the btree class of a type.
+    Ordered { of: str, symbol: str }
+    /// Hash functions and the hash class of a type.
+    Hashed { of: str, symbol: str }
+    Aggregate(Aggregate)
+    Custom(Custom)
+}
+
+pub enum Type {
+    /// A type of Postgres, or text that the author wrote.
+    Sql { text: str }
+    /// A type that this extension makes, by its item.
+    Owned { path: str, dims: u32 }
+    /// A type of a required extension.
+    Of { extension: str, name: str, dims: u32 }
+}
+
+pub struct Column { pub name: str, pub ty: Type }
+pub struct Arg { pub name: str, pub ty: Type, pub default: Option<str> = .None, pub variadic: bool = false }
+pub enum Returns { Nothing, One { ty: Type }, SetOf { ty: Type }, Table { columns: Vec<Column> }, Trigger, EventTrigger }
+@derive(Copy, Eq) pub enum Volatility { Immutable, Stable, Volatile }
+@derive(Copy, Eq) pub enum Parallel { Safe, Restricted, Unsafe }
+/// `Omitted`: the C function exists, and custom SQL that `creates` it declares it.
+pub enum Statement { Made, Written { text: str }, Omitted }
+
+pub struct Function {
+    pub symbol: str
+    pub args: Vec<Arg> = []
+    pub returns: Returns = Returns.Nothing
+    pub volatility: Volatility = Volatility.Volatile
+    pub strict: bool = false
+    pub parallel: Parallel = Parallel.Unsafe
+    pub leakproof: bool = false
+    pub window: bool = false
+    pub procedure: bool = false
+    pub cost: Option<str> = .None
+    pub rows: Option<str> = .None
+    pub security_definer: bool = false
+    pub search_path: Option<str> = .None
+    /// The path of a planner support function.
+    pub support: Option<str> = .None
+    pub statement: Statement = Statement.Made
+}
+
+/// The entity's name is the operator. One argument in `function` makes a prefix operator.
+pub struct Operator {
+    pub function: str
+    /// Operators, such as `<->`. `schema.op` names one that this extension does not make.
+    pub commutator: Option<str> = .None
+    pub negator: Option<str> = .None
+    /// Selectivity functions.
+    pub restrict: Option<str> = .None
+    pub join: Option<str> = .None
+    pub hashes: bool = false
+    pub merges: bool = false
+}
+
+@derive(Copy, Eq) pub enum CastUse { Explicit, Assignment, Implicit }
+pub enum CastBy { Function { path: str }, InOut { from: Type, to: Type }, Binary { from: Type, to: Type } }
+pub struct Cast { pub by: CastBy, pub used: CastUse = CastUse.Explicit }
+
+/// `symbol` starts the C names of its functions: `<symbol>_in`, `_out`, `_recv` and `_send`.
+pub struct BaseType {
+    pub symbol: str
+    /// Bytes. None: variable.
+    pub length: Option<u64> = .None
+    /// char, int2, int4 or double.
+    pub align: str = "int4"
+    pub storage: str = "extended"
+    pub binary: bool = false
+    pub category: Option<str> = .None
+    pub preferred: bool = false
+    pub delimiter: Option<str> = .None
+    pub like: Option<str> = .None
+    /// Paths of functions.
+    pub typmod_in: Option<str> = .None
+    pub typmod_out: Option<str> = .None
+    pub analyze: Option<str> = .None
+    pub subscript: Option<str> = .None
+}
+
+/// `symbol` starts the C names of its functions: `<symbol>_step` and so on.
+pub struct Aggregate {
+    pub symbol: str
+    /// First the direct arguments of an ordered-set aggregate, `direct` of them.
+    pub args: Vec<Arg> = []
+    pub direct: u64 = 0
+    pub ordered_set: bool = false
+    pub hypothetical: bool = false
+    pub returns: Type
+    /// None: `internal`.
+    pub state: Option<Type> = .None
+    pub space: Option<u64> = .None
+    pub initial: Option<str> = .None
+    pub finish: bool = false
+    pub final_extra: bool = false
+    pub final_modify: Option<str> = .None
+    pub combine: bool = false
+    pub inverse: bool = false
+    pub moving_finish: bool = false
+    pub sort_operator: Option<str> = .None
+    pub parallel: Parallel = Parallel.Unsafe
+}
+
+@derive(Copy, Eq) pub enum Position { Any, First, Last }
+/// `Table` only documents it: PGOOD never needs a table to exist.
+pub enum Created { Type { path: str, name: str }, Function { path: str }, Table { name: str } }
+pub struct Custom { pub text: str, pub creates: Vec<Created> = [], pub position: Position = Position.Any }
+
+/// The extension that the script is for.
+pub struct Extension {
+    pub name: str
+    pub major: u32
+    pub relocatable: bool = true
+    /// Required extensions.
+    pub extensions: Vec<str> = []
+    /// Set by `versioned_library`: the library to name in the script in place of MODULE_PATHNAME.
+    pub library: Option<str> = .None
+}
+
+/// A mistake of the author.
+@derive(Eq, Show) pub struct Problem { pub code: str, pub at: At, pub why: str, pub more: Vec<str> = [] }
+pub fn Problem.text(p: Problem) -> str {
+    let out = "error[${p.code}]: ${p.at.file}:${p.at.line}: ${p.why}"
+    for m in p.more { out.push("\n   $m") }
+    out
+}
+pub struct Problems { pub all: Vec<Problem> }

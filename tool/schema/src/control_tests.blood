@@ -1,0 +1,29 @@
+namespace schema
+
+priv fn plain_control() -> Control { Control { name: "geo", version: "1.0" } }
+
+test "a control file with everything in it" {
+    let c = Control { name: "all-of-it", version: "1.0", comment: "It's a \\ and\na line", relocatable: false, trusted: true, schema: "home", extensions: ["plpgsql", "uuid-ossp"], no_relocate: ["uuid-ossp"] }
+    assert c.problems().is_empty()
+    std.test.expect(c.text(16).trim(), "default_version = '1.0'\ncomment = 'It''s a \\\\ and\\na line'\nmodule_pathname = '$$libdir/all-of-it'\nrelocatable = false\nsuperuser = true\ntrusted = true\nschema = 'home'\nrequires = 'plpgsql, \"uuid-ossp\"'\nno_relocate = '\"uuid-ossp\"'")
+    assert !c.text(15).contains("no_relocate")
+}
+test "a versioned library is named in the script" {
+    let c = plain_control()
+    assert c.library().is_none() && c.library_file() == "geo" && c.script_file() == "geo--1.0.sql"
+    c.versioned_library = true
+    assert c.library() == .Some("$$libdir/geo-1.0") && c.library_file() == "geo-1.0" && !c.text(18).contains("module_pathname")
+    let x = ext()
+    x.library = c.library()
+    assert told(x, [simple(1, "geo.f", "f", [], sql("int4"))]).contains("AS '$$libdir/geo-1.0', 'f';")
+}
+priv fn first(c: Control) -> str { let p = c.problems(); if p.is_empty() { "" } else { p[0].clone() } }
+test "each combination that Postgres refuses is refused here" {
+    assert first(plain_control()) == ""
+    let c = plain_control(); c.name = "a--b"; assert first(c).contains("`--`")
+    c = plain_control(); c.version = "-1"; assert first(c).contains("starts or ends")
+    c = plain_control(); c.version = "1/2"; assert first(c).contains("slash")
+    c = plain_control(); c.schema = "s"; assert first(c).contains("relocatable")
+    c = plain_control(); c.superuser = false; c.trusted = true; assert first(c).contains("trusted")
+    c = plain_control(); c.no_relocate = ["x"]; assert first(c).contains("no_relocate")
+}

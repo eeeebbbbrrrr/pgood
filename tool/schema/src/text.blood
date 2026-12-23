@@ -1,0 +1,139 @@
+/// SQL that an author wrote. PGOOD reads quotes, comments, parentheses and statement ends in it, and nothing else.
+namespace schema
+
+/// `depth` is of parentheses at the end. `closed`: the last thing outside comments was a `;`.
+struct Read { empty: bool = true, closed: bool = false, statements: u64 = 0, depth: i64 = 0, wrong: Option<str> = .None, commented: bool = false }
+
+priv fn is_word(c: u8) -> bool { (c | 32) >= 'a' && (c | 32) <= 'z' || base.digit(c) || c == '_' || c >= 128 }
+
+/// The end of `$tag$` that starts at `at`, if one does.
+priv fn dollar(s: str, at: u64) -> Option<u64> {
+    if at > 0 && (is_word(s.byte(at - 1)) || s.byte(at - 1) == '$') { return .None }
+    let i = at + 1
+    if i < s.len() && base.digit(s.byte(i)) { return .None }
+    while i < s.len() && is_word(s.byte(i)) { i += 1 }
+    if i < s.len() && s.byte(i) == '$' { .Some(i + 1) } else { .None }
+}
+priv fn read_sql(s: str) -> Read {
+    let r = Read {}
+    let i: u64 = 0
+    while i < s.len() {
+        let c = s.byte(i)
+        let next: u8 = if i + 1 < s.len() { s.byte(i + 1) } else { 0 }
+        if c == ' ' || c == '\n' || c == '\t' || c == '\r' { i += 1; continue }
+        if c == '-' && next == '-' {
+            while i < s.len() && s.byte(i) != '\n' { i += 1 }
+            r.commented = i >= s.len()
+            continue
+        }
+        if c == '/' && next == '*' {
+            let deep: u64 = 0
+            loop {
+                if i + 1 >= s.len() { r.wrong = .Some("a comment is not closed"); return r }
+                if s.byte(i) == '/' && s.byte(i + 1) == '*' { deep += 1; i += 2 }
+                else if s.byte(i) == '*' && s.byte(i + 1) == '/' { deep -= 1; i += 2; if deep == 0 { break } }
+                else { i += 1 }
+            }
+            continue
+        }
+        r.empty = false
+        r.closed = false
+        if c == '\'' || c == '"' {
+            let escapes = c == '\'' && i > 0 && (s.byte(i - 1) | 32) == 'e' && (i == 1 || !is_word(s.byte(i - 2)))
+            i += 1
+            loop {
+                if i >= s.len() { r.wrong = .Some(if c == '"' { "a quoted name is not closed" } else { "a string is not closed" }); return r }
+                if escapes && s.byte(i) == '\\' { i += 2; continue }
+                if s.byte(i) == c { if i + 1 < s.len() && s.byte(i + 1) == c { i += 2; continue }; break }
+                i += 1
+            }
+            i += 1
+            continue
+        }
+        if c == '$' {
+            if dollar(s, i) is .Some(end) {
+                let tag = s[i..end].clone()
+                let close = std.text.find_from(s, tag, end) catch { _ => { r.wrong = .Some("$tag is not closed"); return r } }
+                i = close + tag.len()
+                continue
+            }
+        }
+        if c == '\\' { r.wrong = .Some("a backslash outside quotes: commands of psql do not work in an extension's script"); return r }
+        if c == '(' { r.depth += 1 }
+        if c == ')' { r.depth -= 1; if r.depth < 0 { r.wrong = .Some("a `)` has no `(`"); return r } }
+        if c == ';' && r.depth == 0 { r.closed = true; r.statements += 1 }
+        i += 1
+    }
+    if r.depth > 0 { r.wrong = .Some("a `(` is not closed") }
+    r
+}
+
+/// Why `s` is not a list of complete statements. A piece that ends early would swallow the statement after it.
+pub fn bad_statements(s: str) -> Option<str> {
+    let r = read_sql(s)
+    if r.wrong is .Some(w) { return .Some(w) }
+    if r.empty { return .Some("there is no statement in it") }
+    if !r.closed { return .Some("the last statement does not end in `;`") }
+    .None
+}
+/// Why `s` cannot be part of a statement: a default, or the condition of a domain.
+pub fn bad_part(s: str) -> Option<str> {
+    let r = read_sql(s)
+    if r.wrong is .Some(w) { return .Some(w) }
+    if r.empty { return .Some("it is empty") }
+    if r.statements > 0 { return .Some("it contains a `;`") }
+    if r.commented { return .Some("it ends in a comment, which would hide what follows") }
+    .None
+}
+
+/// `s` without blank lines around it and without the indentation that all of its lines share.
+pub fn dedent(s: str) -> str {
+    let lines: Vec<str> = []
+    for l in s.split("\n") { lines.push(l.trim_end()) }
+    while !lines.is_empty() && lines[lines.len() - 1].is_empty() { lines.truncate(lines.len() - 1) }
+    let start: u64 = 0
+    while start < lines.len() && lines[start].is_empty() { start += 1 }
+    let common: u64 = u64.MAX
+    for l in lines { if !l.is_empty() { let n = l.skip_bytes(0) { c => c == ' ' }; if n < common { common = n } } }
+    let out: Vec<str> = []
+    for l in lines[start..lines.len()] { out.push(if l.is_empty() { "" } else { l[common..l.len()].clone() }) }
+    std.text.join(out, "\n")
+}
+
+/// The lines for `major`. A file gates lines with `-- @pg.only(min: 17)` or `(max: 16)`, or both, until `-- @pg.end`.
+/// Lines that do not apply become empty, so all others keep their number. Fails with the line and the reason.
+pub fn gated(s: str, major: u32) -> str fails { BadGate } {
+    let out: Vec<str> = []
+    let open: u64 = 0
+    let keep = true
+    let n: u64 = 0
+    for l in s.split("\n") {
+        n += 1
+        let t = l.trim()
+        if t.starts_with("-- @pg.only(") && t.ends_with(")") {
+            if open > 0 { fail BadGate { line: n, why: "the gate of line $open is still open" } }
+            open = n
+            keep = true
+            let bounds = t[12..t.len() - 1].clone()
+            for part in bounds.split(",") {
+                let sides = part.split(":")
+                let bound = std.num.parse_u64(if sides.len() == 2 { sides[1].trim() } else { "" }) catch { _ => fail BadGate { line: n, why: "write -- @pg.only(min: 17), (max: 16) or both" } }
+                match sides[0].trim() {
+                    "min" => if major.to_u64() < bound { keep = false }
+                    "max" => if major.to_u64() > bound { keep = false }
+                    other => fail BadGate { line: n, why: "`$other` is neither min nor max" }
+                }
+            }
+            out.push("")
+        } else if t == "-- @pg.end" {
+            if open == 0 { fail BadGate { line: n, why: "there is no gate to end" } }
+            open = 0
+            keep = true
+            out.push("")
+        } else if t.starts_with("-- @pg.") { fail BadGate { line: n, why: "`$t` is not a gate" } }
+        else { out.push(if keep { l.clone() } else { "" }) }
+    }
+    if open > 0 { fail BadGate { line: open, why: "this gate has no -- @pg.end" } }
+    std.text.join(out, "\n")
+}
+pub struct BadGate { pub line: u64, pub why: str }

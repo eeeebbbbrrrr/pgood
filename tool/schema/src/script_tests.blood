@@ -1,0 +1,578 @@
+namespace schema
+
+priv fn ext() -> Extension { Extension { name: "geo", major: 18 } }
+priv fn at(line: u32) -> At { At { file: "src/geo.blood", line } }
+priv fn sql(t: str) -> Type { .Sql { text: t.clone() } }
+priv fn own(path: str) -> Type { .Owned { path: path.clone(), dims: 0 } }
+priv fn arg(name: str, ty: Type) -> Arg { Arg { name: name.clone(), ty: ty.clone() } }
+priv fn entity(line: u32, path: str, name: str, move what: What) -> Entity { Entity { path: path.clone(), at: at(line), name: name.clone(), what } }
+priv fn simple(line: u32, path: str, name: str, args: Vec<Arg>, returns: Type) -> Entity {
+    entity(line, path, name, .Function(Function { symbol: name.clone(), args: args.clone(), returns: .One { ty: returns.clone() }, volatility: .Immutable, strict: true, parallel: .Safe }))
+}
+priv fn block(line: u32, path: str, text: str, after: Vec<str>) -> Entity {
+    let e = entity(line, path, "", .Custom(Custom { text: text.clone() }))
+    e.after = after.clone()
+    e
+}
+priv fn told(x: Extension, all: Vec<Entity>) -> str {
+    try { script(x, all)? } catch { Problems { all: found } => { let out: Vec<str> = []; for p in found { out.push(p.text()) }; std.text.join(out, "\n") } }
+}
+
+/// The extension of 04, section 14.
+pub fn geo() -> Vec<Entity> {
+    let point = own("geo.Point")
+    let distance = simple(15, "geo.distance", "geo_distance", [arg("a", point), arg("b", point)], sql("float8"))
+    distance.doc = "Straight-line distance."
+    let label = entity(20, "geo.label", "geo_label", .Function(Function { symbol: "geo_label", args: [arg("p", point), arg("n", sql("int4"))], returns: .One { ty: sql("text") }, volatility: .Immutable }))
+    let ty = entity(7, "geo.Point", "geo_point", .Base(BaseType { symbol: "geo_point", length: .Some(16), align: "double", storage: "plain" }))
+    ty.doc = "A point in the plane.\nIts text form is 'x,y'."
+    [
+        entity(23, "geo.Centroid", "geo_centroid", .Aggregate(Aggregate { symbol: "geo_centroid", args: [arg("p", point)], returns: point.clone(), space: .Some(24), finish: true, parallel: .Safe })),
+        entity(15, "geo.distance", "<->", .Operator(Operator { function: "distance", commutator: .Some("<->") })),
+        block(30, "geo.places", "\n    CREATE TABLE geo_places (id int8 PRIMARY KEY, at geo_point NOT NULL);\n    CREATE INDEX ON geo_places (at);\n    ", ["Point"]),
+        entity(7, "geo.Point", "", .Ordered { of: "geo.Point", symbol: "geo_point" }),
+        label, distance, ty
+    ].to_vec()
+}
+
+/// One of everything, for an extension that is not relocatable, with names that need quotes.
+pub fn everything() -> Vec<Entity> {
+    let int4 = sql("int4")
+    let text = sql("text")
+    let mood = own("all.Mood")
+    let temp = own("all.Temp")
+    let schema = entity(1, "all.admin", "all admin", .Schema { external: false })
+    schema.doc = "For administrators."
+    let mood_type = entity(2, "all.Mood", "mood", .Enum { labels: ["it's", "back\\slash", "MODULE_PATHNAME"] })
+    let pair = entity(3, "all.Pair", "Some \"pair\"s", .Composite { fields: [Column { name: "order", ty: mood.clone() }, Column { name: "\\ @extowner@ MODULE_PATHNAME", ty: int4.clone() }, Column { name: "temps", ty: .Owned { path: "all.Temp", dims: 1 } }] })
+    let percent = entity(4, "all.Percent", "percent", .Domain { base: int4.clone(), check: "VALUE BETWEEN 0 AND 100", not_null: true })
+    percent.doc = "0 to 100"
+    let temp_type = entity(5, "all.Temp", "temp", .Base(BaseType { symbol: "temp", binary: true, category: .Some("N"), delimiter: .Some(";"), typmod_in: .Some("temp_mod_in"), typmod_out: .Some("temp_mod_out") }))
+    let mod_in = simple(6, "all.temp_mod_in", "temp_mod_in", [arg("", sql("cstring[]"))], int4)
+    let mod_out = simple(7, "all.temp_mod_out", "temp_mod_out", [arg("", int4)], sql("cstring"))
+    let search = entity(8, "all.search", "search", .Function(Function {
+        symbol: "all_search", args: [arg("in", text), Arg { name: "most", ty: int4.clone(), default: .Some("10") }, Arg { name: "rest", ty: sql("text[]"), default: .Some("'{}'"), variadic: true }],
+        returns: .Table { columns: [Column { name: "user", ty: text.clone() }, Column { name: "score", ty: own("all.Percent") }] },
+        volatility: .Stable, parallel: .Restricted, cost: .Some("100"), rows: .Some("7"), security_definer: true, search_path: .Some("@extschema@, pg_temp"), support: .Some("helper")
+    }))
+    search.doc = "Finds.\n\\echo is only text here, and so is @extowner@."
+    let helper = simple(9, "all.helper", "helper", [arg("", sql("internal"))], sql("internal"))
+    let clean = entity(10, "all.admin.clean", "clean", .Function(Function { symbol: "all_clean", args: [arg("older", sql("interval"))], procedure: true }))
+    clean.schema = "all admin"
+    clean.doc = "Cleans."
+    let on_change = entity(11, "all.admin.changed", "changed", .Function(Function { symbol: "all_changed", returns: .Trigger }))
+    on_change.schema = "all admin"
+    let to_int = simple(12, "all.to_int", "temp_to_int", [arg("t", temp)], int4)
+    let to_temp = simple(13, "all.to_temp", "int_to_temp", [arg("n", int4)], temp)
+    let negate = simple(14, "all.negate", "negate", [arg("t", temp)], temp)
+    let same = simple(15, "all.same", "same", [arg("a", temp), arg("b", temp)], sql("bool"))
+    let differ = simple(16, "all.differ", "differ", [arg("a", temp), arg("b", temp)], sql("bool"))
+    let rank = entity(20, "all.Rank", "place", .Aggregate(Aggregate { symbol: "place", args: [arg("at", sql("float8")), arg("value", temp)], direct: 1, ordered_set: true, returns: sql("float8"), finish: true, final_modify: .Some("read_write") }))
+    rank.doc = "An ordered-set aggregate."
+    let total = entity(21, "all.Total", "total", .Aggregate(Aggregate { symbol: "total", args: [arg("n", int4)], returns: sql("int8"), finish: true, combine: true, inverse: true, space: .Some(64), parallel: .Safe }))
+    total.schema = "all admin"
+    let count = entity(22, "all.Count", "count_all", .Aggregate(Aggregate { symbol: "count_all", returns: sql("int8"), state: .Some(sql("int8")), initial: .Some("0"), combine: true, parallel: .Safe }))
+    count.doc = "Counts."
+    let first = entity(30, "all.before", "", .Custom(Custom { text: "CREATE FUNCTION before() RETURNS text LANGUAGE sql AS $$$$ SELECT ';'::text $$$$;", position: .First }))
+    let last = entity(31, "all.after", "", .Custom(Custom { text: "SELECT @extschema@.before(); -- done", position: .Last }))
+    let shape = entity(32, "all.shape", "", .Custom(Custom { text: "CREATE DOMAIN shape AS text;", creates: [Created.Type { path: "all.Shape", name: "shape" }] }))
+    let area = simple(33, "all.area", "area", [arg("s", own("all.Shape"))], sql("float8"))
+    [
+        last, area, count, total, rank, shape, differ, same,
+        entity(15, "all.same", "=", .Operator(Operator { function: "same", commutator: .Some("="), negator: .Some("!="), restrict: .Some("eqsel"), join: .Some("pg_catalog.eqjoinsel"), hashes: true })),
+        entity(16, "all.differ", "!=", .Operator(Operator { function: "differ", commutator: .Some("<>"), negator: .Some("=") })),
+        entity(14, "all.negate", "-", .Operator(Operator { function: "negate" })),
+        entity(5, "all.Temp", "", .Hashed { of: "all.Temp", symbol: "temp" }),
+        entity(12, "all.to_int", "", .Cast(Cast { by: .Function { path: "to_int" }, used: .Implicit })),
+        entity(13, "all.to_temp", "", .Cast(Cast { by: .Function { path: "all.to_temp" }, used: .Assignment })),
+        entity(2, "all.Mood", "", .Cast(Cast { by: .InOut { from: mood.clone(), to: temp.clone() } })),
+        negate, to_temp, to_int, on_change, clean, helper, search, mod_out, mod_in, temp_type, percent, pair, mood_type, schema, first
+    ].to_vec()
+}
+priv fn fixed() -> Extension { let x = ext(); x.name = "all-of-it"; x.relocatable = false; x }
+
+test "the example of the plan" { std.test.expect(told(ext(), geo()).trim(), """
+    \\echo Use "CREATE EXTENSION geo" to load this file. \\quit
+
+    --
+    -- Types
+    --
+
+    -- src/geo.blood:7 geo.Point
+    CREATE TYPE geo_point;
+    CREATE FUNCTION geo_point_in(cstring) RETURNS geo_point
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'geo_point_in';
+    CREATE FUNCTION geo_point_out(geo_point) RETURNS cstring
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'geo_point_out';
+    CREATE TYPE geo_point (
+        INPUT = geo_point_in,
+        OUTPUT = geo_point_out,
+        INTERNALLENGTH = 16,
+        ALIGNMENT = double,
+        STORAGE = plain
+    );
+    COMMENT ON TYPE geo_point IS 'A point in the plane.
+    Its text form is ''x,y''.';
+
+    --
+    -- Functions
+    --
+
+    -- src/geo.blood:15 geo.distance
+    CREATE FUNCTION geo_distance(a geo_point, b geo_point) RETURNS float8
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'geo_distance';
+    COMMENT ON FUNCTION geo_distance(geo_point, geo_point) IS 'Straight-line distance.';
+
+    -- src/geo.blood:20 geo.label
+    CREATE FUNCTION geo_label(p geo_point, n int4) RETURNS text
+        LANGUAGE c IMMUTABLE PARALLEL UNSAFE
+        AS 'MODULE_PATHNAME', 'geo_label';
+
+    --
+    -- Operators and casts
+    --
+
+    -- src/geo.blood:15 geo.distance
+    CREATE OPERATOR <-> (
+        FUNCTION = geo_distance, LEFTARG = geo_point, RIGHTARG = geo_point, COMMUTATOR = <->
+    );
+
+    --
+    -- Ordering and hashing
+    --
+
+    -- src/geo.blood:7 geo.Point
+    CREATE FUNCTION geo_point_cmp(a geo_point, b geo_point) RETURNS int4
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'geo_point_cmp';
+    CREATE FUNCTION geo_point_lt(a geo_point, b geo_point) RETURNS bool
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'geo_point_lt';
+    CREATE FUNCTION geo_point_le(a geo_point, b geo_point) RETURNS bool
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'geo_point_le';
+    CREATE FUNCTION geo_point_eq(a geo_point, b geo_point) RETURNS bool
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'geo_point_eq';
+    CREATE FUNCTION geo_point_ne(a geo_point, b geo_point) RETURNS bool
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'geo_point_ne';
+    CREATE FUNCTION geo_point_ge(a geo_point, b geo_point) RETURNS bool
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'geo_point_ge';
+    CREATE FUNCTION geo_point_gt(a geo_point, b geo_point) RETURNS bool
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'geo_point_gt';
+    CREATE OPERATOR < (
+        FUNCTION = geo_point_lt, LEFTARG = geo_point, RIGHTARG = geo_point, COMMUTATOR = >, NEGATOR = >=,
+        RESTRICT = scalarltsel, JOIN = scalarltjoinsel
+    );
+    CREATE OPERATOR <= (
+        FUNCTION = geo_point_le, LEFTARG = geo_point, RIGHTARG = geo_point, COMMUTATOR = >=, NEGATOR = >,
+        RESTRICT = scalarlesel, JOIN = scalarlejoinsel
+    );
+    CREATE OPERATOR = (
+        FUNCTION = geo_point_eq, LEFTARG = geo_point, RIGHTARG = geo_point, COMMUTATOR = =, NEGATOR = <>,
+        RESTRICT = eqsel, JOIN = eqjoinsel, MERGES
+    );
+    CREATE OPERATOR <> (
+        FUNCTION = geo_point_ne, LEFTARG = geo_point, RIGHTARG = geo_point, COMMUTATOR = <>, NEGATOR = =,
+        RESTRICT = neqsel, JOIN = neqjoinsel
+    );
+    CREATE OPERATOR >= (
+        FUNCTION = geo_point_ge, LEFTARG = geo_point, RIGHTARG = geo_point, COMMUTATOR = <=, NEGATOR = <,
+        RESTRICT = scalargesel, JOIN = scalargejoinsel
+    );
+    CREATE OPERATOR > (
+        FUNCTION = geo_point_gt, LEFTARG = geo_point, RIGHTARG = geo_point, COMMUTATOR = <, NEGATOR = <=,
+        RESTRICT = scalargtsel, JOIN = scalargtjoinsel
+    );
+    CREATE OPERATOR CLASS geo_point_btree_ops
+        DEFAULT FOR TYPE geo_point USING btree AS
+        OPERATOR 1 <,
+        OPERATOR 2 <=,
+        OPERATOR 3 =,
+        OPERATOR 4 >=,
+        OPERATOR 5 >,
+        FUNCTION 1 geo_point_cmp(geo_point, geo_point);
+
+    --
+    -- Aggregates
+    --
+
+    -- src/geo.blood:23 geo.Centroid
+    CREATE FUNCTION geo_centroid_step(state internal, p geo_point) RETURNS internal
+        LANGUAGE c IMMUTABLE PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'geo_centroid_step';
+    CREATE FUNCTION geo_centroid_finish(state internal) RETURNS geo_point
+        LANGUAGE c IMMUTABLE PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'geo_centroid_finish';
+    CREATE AGGREGATE geo_centroid(p geo_point) (
+        SFUNC = geo_centroid_step,
+        STYPE = internal,
+        SSPACE = 24,
+        FINALFUNC = geo_centroid_finish,
+        PARALLEL = SAFE
+    );
+
+    --
+    -- SQL from the author
+    --
+
+    -- src/geo.blood:30 geo.places
+    CREATE TABLE geo_places (id int8 PRIMARY KEY, at geo_point NOT NULL);
+    CREATE INDEX ON geo_places (at);
+    """) }
+test "one of everything" { std.test.expect(told(fixed(), everything()).trim(), """
+    \\echo Use "CREATE EXTENSION "all-of-it"" to load this file. \\quit
+
+    --
+    -- Schemas
+    --
+
+    -- src/geo.blood:1 all.admin
+    CREATE SCHEMA "all admin";
+    COMMENT ON SCHEMA "all admin" IS 'For administrators.';
+
+    --
+    -- SQL from the author
+    --
+
+    -- src/geo.blood:30 all.before
+    CREATE FUNCTION before() RETURNS text LANGUAGE sql AS $$$$ SELECT ';'::text $$$$;
+
+    --
+    -- Types
+    --
+
+    -- src/geo.blood:2 all.Mood
+    CREATE TYPE mood AS ENUM ('it''s', E'back\\\\slash', E'\\115ODULE_PATHNAME');
+
+    -- src/geo.blood:4 all.Percent
+    CREATE DOMAIN percent AS int4 NOT NULL CHECK (VALUE BETWEEN 0 AND 100);
+    COMMENT ON DOMAIN percent IS '0 to 100';
+
+    -- src/geo.blood:5 all.Temp
+    CREATE TYPE temp;
+
+    -- src/geo.blood:6 all.temp_mod_in
+    CREATE FUNCTION temp_mod_in(cstring[]) RETURNS int4
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'temp_mod_in';
+
+    -- src/geo.blood:7 all.temp_mod_out
+    CREATE FUNCTION temp_mod_out(int4) RETURNS cstring
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'temp_mod_out';
+
+    -- src/geo.blood:5 all.Temp
+    CREATE FUNCTION temp_in(cstring, oid, int4) RETURNS temp
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'temp_in';
+    CREATE FUNCTION temp_out(temp) RETURNS cstring
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'temp_out';
+    CREATE FUNCTION temp_recv(internal, oid, int4) RETURNS temp
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'temp_recv';
+    CREATE FUNCTION temp_send(temp) RETURNS bytea
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'temp_send';
+    CREATE TYPE temp (
+        INPUT = temp_in,
+        OUTPUT = temp_out,
+        RECEIVE = temp_recv,
+        SEND = temp_send,
+        TYPMOD_IN = temp_mod_in,
+        TYPMOD_OUT = temp_mod_out,
+        INTERNALLENGTH = VARIABLE,
+        ALIGNMENT = int4,
+        STORAGE = extended,
+        CATEGORY = 'N',
+        DELIMITER = ';'
+    );
+
+    -- src/geo.blood:3 all.Pair
+    CREATE TYPE "Some ""pair""s" AS ("order" mood, U&"\\005C \\0040extowner@ \\004DODULE_PATHNAME" int4, temps temp[]);
+
+    --
+    -- Functions
+    --
+
+    -- src/geo.blood:16 all.differ
+    CREATE FUNCTION differ(a temp, b temp) RETURNS bool
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'differ';
+
+    -- src/geo.blood:9 all.helper
+    CREATE FUNCTION helper(internal) RETURNS internal
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'helper';
+
+    -- src/geo.blood:13 all.to_temp
+    CREATE FUNCTION int_to_temp(n int4) RETURNS temp
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'int_to_temp';
+
+    -- src/geo.blood:14 all.negate
+    CREATE FUNCTION negate(t temp) RETURNS temp
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'negate';
+
+    -- src/geo.blood:15 all.same
+    CREATE FUNCTION same(a temp, b temp) RETURNS bool
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'same';
+
+    -- src/geo.blood:8 all.search
+    CREATE FUNCTION search(
+        "in" text,
+        most int4 DEFAULT 10,
+        VARIADIC rest text[] DEFAULT '{}'
+    ) RETURNS TABLE ("user" text, score percent)
+        LANGUAGE c STABLE PARALLEL RESTRICTED COST 100 ROWS 7 SECURITY DEFINER
+        SET search_path = @extschema@, pg_temp
+        SUPPORT helper
+        AS 'MODULE_PATHNAME', 'all_search';
+    COMMENT ON FUNCTION search(text, int4, text[]) IS E'Finds.
+    \\\\echo is only text here, and so is \\100extowner@.';
+
+    -- src/geo.blood:12 all.to_int
+    CREATE FUNCTION temp_to_int(t temp) RETURNS int4
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'temp_to_int';
+
+    -- src/geo.blood:11 all.admin.changed
+    CREATE FUNCTION "all admin".changed() RETURNS trigger
+        LANGUAGE c VOLATILE PARALLEL UNSAFE
+        AS 'MODULE_PATHNAME', 'all_changed';
+
+    -- src/geo.blood:10 all.admin.clean
+    CREATE PROCEDURE "all admin".clean(older interval)
+        LANGUAGE c
+        AS 'MODULE_PATHNAME', 'all_clean';
+    COMMENT ON PROCEDURE "all admin".clean(interval) IS 'Cleans.';
+
+    --
+    -- Operators and casts
+    --
+
+    -- src/geo.blood:16 all.differ
+    CREATE OPERATOR <> (
+        FUNCTION = differ, LEFTARG = temp, RIGHTARG = temp, COMMUTATOR = <>, NEGATOR = =
+    );
+
+    -- src/geo.blood:14 all.negate
+    CREATE OPERATOR - (
+        FUNCTION = negate, RIGHTARG = temp
+    );
+
+    -- src/geo.blood:15 all.same
+    CREATE OPERATOR = (
+        FUNCTION = same, LEFTARG = temp, RIGHTARG = temp, COMMUTATOR = =, NEGATOR = <>, RESTRICT = eqsel,
+        JOIN = pg_catalog.eqjoinsel, HASHES
+    );
+
+    -- src/geo.blood:13 all.to_temp
+    CREATE CAST (int4 AS temp) WITH FUNCTION int_to_temp(int4) AS ASSIGNMENT;
+
+    -- src/geo.blood:2 all.Mood
+    CREATE CAST (mood AS temp) WITH INOUT;
+
+    -- src/geo.blood:12 all.to_int
+    CREATE CAST (temp AS int4) WITH FUNCTION temp_to_int(temp) AS IMPLICIT;
+
+    --
+    -- Ordering and hashing
+    --
+
+    -- src/geo.blood:5 all.Temp
+    CREATE FUNCTION temp_hash(value temp) RETURNS int4
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'temp_hash';
+    CREATE FUNCTION temp_hash_extended(value temp, seed int8) RETURNS int8
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'temp_hash_extended';
+    CREATE OPERATOR CLASS temp_hash_ops
+        DEFAULT FOR TYPE temp USING hash AS
+        OPERATOR 1 =,
+        FUNCTION 1 temp_hash(temp),
+        FUNCTION 2 temp_hash_extended(temp, int8);
+
+    --
+    -- Aggregates
+    --
+
+    -- src/geo.blood:22 all.Count
+    CREATE FUNCTION count_all_step(state int8) RETURNS int8
+        LANGUAGE c IMMUTABLE PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'count_all_step';
+    CREATE FUNCTION count_all_combine(state int8, other int8) RETURNS int8
+        LANGUAGE c IMMUTABLE PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'count_all_combine';
+    CREATE AGGREGATE count_all(*) (
+        SFUNC = count_all_step,
+        STYPE = int8,
+        INITCOND = '0',
+        COMBINEFUNC = count_all_combine,
+        PARALLEL = SAFE
+    );
+    COMMENT ON AGGREGATE count_all(*) IS 'Counts.';
+
+    -- src/geo.blood:20 all.Rank
+    CREATE FUNCTION place_step(state internal, value temp) RETURNS internal
+        LANGUAGE c IMMUTABLE PARALLEL UNSAFE
+        AS 'MODULE_PATHNAME', 'place_step';
+    CREATE FUNCTION place_finish(state internal, at float8) RETURNS float8
+        LANGUAGE c IMMUTABLE PARALLEL UNSAFE
+        AS 'MODULE_PATHNAME', 'place_finish';
+    CREATE AGGREGATE place(at float8 ORDER BY value temp) (
+        SFUNC = place_step,
+        STYPE = internal,
+        FINALFUNC = place_finish,
+        FINALFUNC_MODIFY = read_write,
+        PARALLEL = UNSAFE
+    );
+    COMMENT ON AGGREGATE place(float8 ORDER BY temp) IS 'An ordered-set aggregate.';
+
+    -- src/geo.blood:21 all.Total
+    CREATE FUNCTION "all admin".total_step(state internal, n int4) RETURNS internal
+        LANGUAGE c IMMUTABLE PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'total_step';
+    CREATE FUNCTION "all admin".total_finish(state internal) RETURNS int8
+        LANGUAGE c IMMUTABLE PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'total_finish';
+    CREATE FUNCTION "all admin".total_combine(state internal, other internal) RETURNS internal
+        LANGUAGE c IMMUTABLE PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'total_combine';
+    CREATE FUNCTION "all admin".total_serialize(state internal) RETURNS bytea
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'total_serialize';
+    CREATE FUNCTION "all admin".total_deserialize(bytes bytea, internal) RETURNS internal
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'total_deserialize';
+    CREATE FUNCTION "all admin".total_inverse(state internal, n int4) RETURNS internal
+        LANGUAGE c IMMUTABLE PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'total_inverse';
+    CREATE AGGREGATE "all admin".total(n int4) (
+        SFUNC = "all admin".total_step,
+        STYPE = internal,
+        SSPACE = 64,
+        FINALFUNC = "all admin".total_finish,
+        COMBINEFUNC = "all admin".total_combine,
+        SERIALFUNC = "all admin".total_serialize,
+        DESERIALFUNC = "all admin".total_deserialize,
+        MSFUNC = "all admin".total_step,
+        MINVFUNC = "all admin".total_inverse,
+        MSTYPE = internal,
+        MSSPACE = 64,
+        MFINALFUNC = "all admin".total_finish,
+        PARALLEL = SAFE
+    );
+
+    --
+    -- SQL from the author
+    --
+
+    -- src/geo.blood:32 all.shape
+    CREATE DOMAIN shape AS text;
+
+    --
+    -- Functions
+    --
+
+    -- src/geo.blood:33 all.area
+    CREATE FUNCTION area(s shape) RETURNS float8
+        LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+        AS 'MODULE_PATHNAME', 'area';
+
+    --
+    -- SQL from the author
+    --
+
+    -- src/geo.blood:31 all.after
+    SELECT @extschema@.before(); -- done
+    """) }
+
+test "the order of the items does not matter" {
+    verify.property(seed: 1, trials: 50) { mut t =>
+        let all = everything()
+        for i in 1..all.len() { all.swap(i, t.pick(i + 1)) }
+        told(fixed(), all) == told(fixed(), everything())
+    }
+}
+
+// Each mistake, with its place.
+priv fn point() -> Entity { entity(7, "geo.Point", "geo_point", .Base(BaseType { symbol: "geo_point" })) }
+priv fn f(line: u32, path: str, move x: Function) -> Entity { entity(line, path, "f", .Function(x)) }
+priv fn op(line: u32, name: str, move o: Operator) -> Entity { entity(line, "geo.same", name, .Operator(o)) }
+priv fn same() -> Entity { simple(1, "geo.same", "same", [arg("a", sql("int4")), arg("b", sql("int8"))], sql("bool")) }
+
+test "a cycle prints its path" {
+    std.test.expect(told(ext(), [block(1, "geo.views", "SELECT 1;", ["places"]), block(2, "geo.places", "SELECT 1;", ["geo.tables"]), block(3, "geo.tables", "SELECT 1;", ["views"])]), "error[PG0310]: src/geo.blood:2: these SQL objects need each other\n   SQL geo.places (src/geo.blood:2) needs SQL geo.tables\n   SQL geo.tables (src/geo.blood:3) needs SQL geo.views\n   SQL geo.views (src/geo.blood:1) needs SQL geo.places")
+}
+test "a type that uses itself through its own functions is a cycle" {
+    let b = point()
+    b.what = .Base(BaseType { symbol: "p", analyze: .Some("f") })
+    assert told(ext(), [b, f(3, "geo.f", Function { symbol: "f", args: [arg("a", .Owned { path: "geo.Point", dims: 1 })] })]).contains("PG0310")
+}
+test "names that lead nowhere, or to two items" {
+    assert told(ext(), [block(4, "geo.a", "SELECT 1;", ["b"])]) == "error[PG0303]: src/geo.blood:4: nothing is called `b`"
+    assert told(ext(), [block(1, "geo.x.b", "SELECT 1;", []), block(2, "geo.y.b", "SELECT 1;", []), block(4, "geo.a", "SELECT 1;", ["b"])]) == "error[PG0304]: src/geo.blood:4: `b` can mean geo.x.b or geo.y.b: write the whole path"
+    assert told(ext(), [block(1, "geo.x.b", "SELECT 1;", []), block(2, "geo.b", "SELECT 1;", []), block(4, "geo.a", "SELECT 1;", ["b"])]).contains("geo.a")
+}
+test "two items of one SQL name" {
+    std.test.expect(told(ext(), [simple(1, "geo.a", "f", [arg("x", sql("int4"))], sql("int4")), simple(2, "geo.b", "f", [arg("y", sql("int4"))], sql("int8"))]), "error[PG0302]: src/geo.blood:2: two items make function f(int4)\n   the other is at src/geo.blood:1")
+    assert !told(ext(), [simple(1, "geo.a", "f", [arg("x", sql("int4"))], sql("int4")), simple(2, "geo.b", "f", [], sql("int8"))]).contains("error")
+}
+test "types without SQL, and types of other extensions" {
+    assert told(ext(), [simple(9, "geo.f", "f", [arg("p", own("geo.Point"))], sql("int4"))]).starts_with("error[PG0305]: src/geo.blood:9: `geo.Point` has no SQL type")
+    let uses = [simple(9, "geo.f", "f", [arg("p", .Of { extension: "postgis", name: "geometry", dims: 0 })], sql("int4"))].to_vec()
+    assert told(ext(), uses).starts_with("error[PG0306]")
+    let x = ext()
+    x.extensions = ["postgis"]
+    assert told(x, uses).contains("f(p @extschema:postgis@.geometry)")
+    x.major = 15
+    assert told(x, uses).contains("f(p geometry)")
+}
+test "arguments" {
+    let int4 = sql("int4")
+    let ten = Arg { name: "a", ty: int4.clone(), default: .Some("10") }
+    assert told(ext(), [f(1, "geo.f", Function { symbol: "f", args: [ten.clone(), arg("b", int4)] })]).contains("`b` has no default")
+    assert told(ext(), [f(1, "geo.f", Function { symbol: "f", args: [Arg { name: "a", ty: sql("int4[]"), variadic: true }, arg("b", int4)] })]).contains("must be the last")
+    assert told(ext(), [f(1, "geo.f", Function { symbol: "f", args: [Arg { name: "a", ty: int4.clone(), default: .Some("1); DROP TABLE t") }] })]).contains("has no `(`")
+    assert told(ext(), [f(1, "geo.f", Function { symbol: "f", security_definer: true })]).contains("search_path")
+    let many: Vec<Arg> = []
+    for i in 0..101 { many.push(arg("a$i", int4)) }
+    assert told(ext(), [f(1, "geo.f", Function { symbol: "f", args: many })]).contains("at most 100")
+}
+test "operators" {
+    assert told(ext(), [same(), op(2, "=", Operator { function: "same", commutator: .Some("=") })]).starts_with("error[PG0308]: src/geo.blood:2: the commutator of `=` would be operator = (int8, int4), which this extension does not make")
+    assert told(ext(), [same(), op(2, "=", Operator { function: "same", commutator: .Some("pg_catalog.=") })]).contains("COMMUTATOR = OPERATOR(pg_catalog.=)")
+    assert told(ext(), [same(), op(2, "=a", Operator { function: "same" })]).starts_with("error[PG0301]")
+    assert told(ext(), [op(2, "=", Operator { function: "same" })]).contains("not a function in SQL")
+    assert told(ext(), [point(), entity(7, "geo.Point", "", .Hashed { of: "geo.Point", symbol: "p" })]).contains("hashing needs an operator =")
+}
+test "a function that custom SQL declares" {
+    let g = same()
+    if g.what is .Function(x) { let y = x.clone(); y.statement = .Omitted; g.what = .Function(y) }
+    assert told(ext(), [g.clone(), op(2, "=", Operator { function: "same" })]).contains("an @pg.sql block must create it")
+    let made = entity(3, "geo.by_hand", "", .Custom(Custom { text: "CREATE FUNCTION same();", creates: [.Function { path: "same" }] }))
+    let out = told(ext(), [g, op(2, "=", Operator { function: "same" }), made])
+    assert out.find("CREATE FUNCTION same();")? < out.find("CREATE OPERATOR =")?
+}
+test "custom SQL, positions and relocation" {
+    assert told(ext(), [block(5, "geo.a", "SELECT 1", [])]).starts_with("error[PG0309]: src/geo.blood:5:")
+    let a = entity(1, "geo.a", "", .Custom(Custom { text: "SELECT 1;", position: .Last }))
+    let b = entity(2, "geo.b", "", .Custom(Custom { text: "SELECT 1;", position: .Last }))
+    assert told(ext(), [a, b]).starts_with("error[PG0312]")
+    assert told(ext(), [block(5, "geo.a", "SELECT '@extschema@';", [])]).starts_with("error[PG0311]: src/geo.blood:5:")
+    assert told(ext(), [entity(1, "geo.x", "x", .Schema { external: false })]).starts_with("error[PG0311]")
+    let lost = same()
+    lost.schema = "nowhere"
+    assert told(fixed(), [lost]).contains("no @pg.schema makes `nowhere`")
+}
+test "all mistakes are told at once" { assert told(ext(), [block(1, "geo.a", "SELECT 1", []), block(2, "geo.b", "", [])]).count("error[") == 2 }

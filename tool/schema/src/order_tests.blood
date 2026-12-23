@@ -1,0 +1,51 @@
+namespace schema
+
+struct Graph { keys: Vec<str>, needs: Vec<Vec<u64>> }
+/// `cycles`: needs can point both ways.
+priv fn graph(mut t: std.Tape, cycles: bool) -> Graph {
+    let n = t.uint_span(1, 12)
+    let g = Graph { keys: [], needs: [] }
+    for i in 0..n {
+        g.keys.push("${t.pick(3)} $i")
+        let v: Vec<u64> = []
+        for _ in 0..t.pick(4) { let x = t.pick(n); if x != i && (cycles || x < i) { v.push(x) } }
+        g.needs.push(v)
+    }
+    g
+}
+priv fn place(order: Vec<u64>, i: u64) -> u64 { for p in 0..order.len() { if order[p] == i { return p } }; 0 }
+priv fn respects(g: Graph, o: Vec<u64>) -> bool {
+    if o.len() != g.keys.len() { return false }
+    for i in 0..g.needs.len() { for n in g.needs[i] { if place(o, n) >= place(o, i) { return false } } }
+    true
+}
+priv fn in_order(g: Graph, o: Vec<u64>) -> Vec<str> { let out: Vec<str> = []; for i in o { out.push(g.keys[i].clone()) }; out }
+
+test "everything comes after what it needs" { verify.property(seed: 1, trials: 1000) { mut t => let g = graph(mut t, false); try { respects(g, order(g.keys, g.needs)?) } catch { _ => false } } }
+test "a cycle is reported with a real path, and only then" {
+    verify.property(seed: 2, trials: 1000) { mut t =>
+        let g = graph(mut t, true)
+        try { respects(g, order(g.keys, g.needs)?) } catch { Cycle { nodes } => {
+            let real = nodes.len() > 1
+            for i in 0..nodes.len() { if !g.needs[nodes[i]].contains(nodes[(i + 1) % nodes.len()]) { real = false } }
+            real
+        } }
+    }
+}
+test "the order of the input does not matter" {
+    verify.property(seed: 3, trials: 1000) { mut t =>
+        let g = graph(mut t, false)
+        let n = g.keys.len()
+        let to: Vec<u64> = []                    // where each node goes
+        for i in 0..n { to.push(i) }
+        for i in 1..n { let j = t.pick(i + 1); let x = to[i]; to[i] = to[j]; to[j] = x }
+        let h = Graph { keys: std.Vec.filled(n, ""), needs: std.Vec.filled(n, []) }
+        for i in 0..n {
+            h.keys[to[i]] = g.keys[i].clone()
+            let v: Vec<u64> = []
+            for x in g.needs[i] { v.push(to[x]) }
+            h.needs[to[i]] = v
+        }
+        try { in_order(g, order(g.keys, g.needs)?) == in_order(h, order(h.keys, h.needs)?) } catch { _ => false }
+    }
+}

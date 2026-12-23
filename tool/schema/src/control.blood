@@ -1,0 +1,61 @@
+/// The control file (04, section 9): `[extension]` of pgood.toml as Postgres reads it.
+namespace schema
+
+pub struct Control {
+    pub name: str
+    pub version: str
+    pub comment: str = ""
+    pub relocatable: bool = true
+    pub superuser: bool = true
+    pub trusted: bool = false
+    /// Empty: whoever creates the extension chooses.
+    pub schema: str = ""
+    /// `requires` in pgood.toml.
+    pub extensions: Vec<str> = []
+    pub no_relocate: Vec<str> = []
+    pub versioned_library: bool = false
+}
+
+/// The same rules as check_valid_extension_name and check_valid_version_name in src/backend/commands/extension.c.
+priv fn bad_part_of_file(what: str, s: str) -> Option<str> {
+    if s.is_empty() { return .Some("the $what is empty") }
+    if s.contains("--") { return .Some("the $what `$s` contains `--`, which separates versions in the names of scripts") }
+    if s.starts_with("-") || s.ends_with("-") { return .Some("the $what `$s` starts or ends with `-`") }
+    for i in 0..s.len() { let c = s.byte(i); if c < 32 || c == 127 || c == '/' || c == '\\' || c == '\'' || c == '"' { return .Some("the $what `$s` has a quote, a slash or a control character in it") } }
+    .None
+}
+/// What is wrong with it, all at once. Postgres itself would say so only at CREATE EXTENSION.
+pub fn Control.problems(c: Control) -> Vec<str> {
+    let out: Vec<str> = []
+    if bad_part_of_file("name", c.name) is .Some(why) { out.push(why) }
+    if bad_name(c.name) is .Some(why) { if !c.name.is_empty() { out.push(why) } }
+    if bad_part_of_file("version", c.version) is .Some(why) { out.push(why) }
+    if c.relocatable && !c.schema.is_empty() { out.push("`schema` fixes the schema, so `relocatable` must be false") }
+    if c.trusted && !c.superuser { out.push("`trusted` lets others than superusers create it, which `superuser = false` allows already: remove one") }
+    for n in c.no_relocate { if !c.extensions.contains(n) { out.push("`no_relocate` has `$n`, which is not in `requires`") } }
+    out
+}
+priv fn setting(name: str, value: str) -> str { "$name = '${value.replace("\\", "\\\\").replace("'", "''").replace("\n", "\\n")}'\n" }
+priv fn names(all: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for n in all { out.push(if is_plain(n) { n.clone() } else { "\"${n.replace("\"", "\"\"")}\"" }) }
+    std.text.join(out, ", ")
+}
+/// What the script names as its library, if not MODULE_PATHNAME.
+pub fn Control.library(c: Control) -> Option<str> { if c.versioned_library { .Some("$$libdir/${c.name}-${c.version}") } else { .None } }
+/// The library's file name without its suffix, which the install decides.
+pub fn Control.library_file(c: Control) -> str { if c.versioned_library { "${c.name}-${c.version}" } else { c.name.clone() } }
+pub fn Control.script_file(c: Control) -> str { "${c.name}--${c.version}.sql" }
+
+/// `<name>.control`. 15 refuses a file with a setting that it does not know.
+pub fn Control.text(c: Control, major: u32) -> str {
+    let out = setting("default_version", c.version)
+    if !c.comment.is_empty() { out.push(setting("comment", c.comment)) }
+    if !c.versioned_library { out.push(setting("module_pathname", "$$libdir/${c.name}")) }
+    out.push("relocatable = ${c.relocatable}\nsuperuser = ${c.superuser}\n")
+    if c.trusted { out.push("trusted = true\n") }
+    if !c.schema.is_empty() { out.push(setting("schema", c.schema)) }
+    if !c.extensions.is_empty() { out.push(setting("requires", names(c.extensions))) }
+    if !c.no_relocate.is_empty() && major >= 16 { out.push(setting("no_relocate", names(c.no_relocate))) }
+    out
+}

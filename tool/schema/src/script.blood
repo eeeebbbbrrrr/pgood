@@ -1,0 +1,640 @@
+/// The install script of an extension, from its entities.
+namespace schema
+
+/// The parts of the script, in the order that a reader expects. Dependencies come first, so a part can appear twice.
+@derive(Copy, Eq) enum Part { Schemas, First, Types, Functions, Operators, Classes, Aggregates, Custom, Last }
+priv fn Part.title(p: Part) -> str {
+    match p {
+        .Schemas => "Schemas", .Types => "Types", .Functions => "Functions", .Operators => "Operators and casts", .Classes => "Ordering and hashing"
+        .Aggregates => "Aggregates", .First | .Custom | .Last => "SQL from the author"
+    }
+}
+priv fn Part.number(p: Part) -> u64 { match p { .Schemas => 0, .First => 1, .Types => 2, .Functions => 3, .Operators => 4, .Classes => 5, .Aggregates => 6, .Custom => 7, .Last => 8 } }
+
+/// Something that must come first, by one of the names in `Plan.gives`. `lost` is the message if nothing gives it.
+struct Need { name: str, lost: str }
+/// One statement. Statements of one part sort by `owner`, then `step`, then `label`.
+struct Node { part: Part, owner: str, step: u64, label: str, path: str, at: At, sql: str, needs: Vec<Need>, gives: Vec<str> }
+struct TypeName { schema: str, name: str }
+struct Partner { op: str, at: At, role: str, of: str }
+
+struct Plan {
+    ext: Extension
+    nodes: Vec<Node> = []
+    problems: Vec<Problem> = []
+    types: Map<str, TypeName> = Map.new()
+    /// A function that a type's definition needs, and that type. It can only use the unfinished type.
+    support: Map<str, str> = Map.new()
+    functions: Map<str, u64> = Map.new()
+    paths: Map<str, u64> = Map.new()
+    hashed: Map<str, bool> = Map.new()
+    partners: Vec<Partner> = []
+}
+
+/// Fails with every problem that it finds.
+pub fn script(ext: Extension, entities: Vec<Entity>) -> str fails { Problems } {
+    let p = Plan { ext: ext.clone() }
+    p.collect(entities)
+    if !p.problems.is_empty() { fail Problems { all: p.problems } }
+    for e in entities { p.add(entities, e) }
+    let sorted = p.sorted()
+    if !p.problems.is_empty() { fail Problems { all: p.problems } }
+    p.written(sorted)
+}
+
+priv fn Plan.wrong(mut p: Plan, code: str, at: At, why: str) { p.problems.push(Problem { code: code.clone(), at: at.clone(), why: why.clone() }) }
+priv fn also(at: At) -> str { "the other is at ${at.file}:${at.line}" }
+
+/// What names mean, before any statement is made.
+priv fn Plan.collect(mut p: Plan, all: Vec<Entity>) {
+    for i in 0..all.len() {
+        let e = all[i]
+        let earlier = p.paths.lookup(e.path)
+        if earlier is .Some(first) {
+            if e.what is .Custom(_) || all[first].what is .Custom(_) {
+                p.problems.push(Problem { code: "PG0302", at: e.at.clone(), why: "two items are called `${e.path}`", more: [also(all[first].at)] })
+            }
+        } else { p.paths.insert(e.path.clone(), i) }
+        match e.what {
+            .Function(_) => p.functions.insert(e.path.clone(), i)
+            .Enum { .. } | .Composite { .. } | .Domain { .. } => p.types.insert(e.path.clone(), TypeName { schema: e.schema.clone(), name: e.name.clone() })
+            .Base(_) => p.types.insert(e.path.clone(), TypeName { schema: e.schema.clone(), name: e.name.clone() })
+            .Hashed { of, .. } => p.hashed.insert(of.clone(), true)
+            .Custom(c) => for made in c.creates { if made is .Type { path, name } { p.types.insert(path.clone(), TypeName { schema: e.schema.clone(), name: name.clone() }) } }
+            _ => {}
+        }
+        let named = !(e.what is .Cast(_) || e.what is .Ordered { .. } || e.what is .Hashed { .. } || e.what is .Custom(_))
+        if named {
+            let bad = if e.what is .Operator(_) { bad_operator(e.name) } else { bad_name(e.name) }
+            if bad is .Some(why) { p.wrong("PG0301", e.at, why) }
+        }
+    }
+    for e in all {
+        if e.what is .Base(b) {
+            for f in b.functions() { if f.name is .Some(name) { if p.find(e, name) is .Some(path) { p.support.insert(path, e.path.clone()) } } }
+        }
+    }
+}
+
+/// A path as the author wrote it: an item of the same namespace, a full path, or the name of custom SQL.
+priv fn Plan.find(mut p: Plan, e: Entity, name: str) -> Option<str> {
+    let near = "${namespace_of(e.path)}$name"
+    if p.paths.contains(near) { return .Some(near) }
+    if p.paths.contains(name) { return .Some(name.clone()) }
+    let found: Vec<str> = []
+    for k in p.paths.keys() { if k.ends_with(".$name") { found.push(k.clone()) } }
+    if found.len() == 1 { return .Some(found[0].clone()) }
+    found.sort()
+    if found.is_empty() { p.wrong("PG0303", e.at, "nothing is called `$name`") }
+    else { p.wrong("PG0304", e.at, "`$name` can mean ${std.text.join(found, " or ")}: write the whole path") }
+    .None
+}
+priv fn namespace_of(path: str) -> str { let dot = path.rfind(".") catch { _ => return "" }; path[0..dot + 1].clone() }
+
+priv fn qualified(schema: str, name: str) -> str { if schema.is_empty() { ident(name) } else { "${ident(schema)}.${ident(name)}" } }
+/// A name from an option, such as `eqsel` or `pg_catalog.eqsel`.
+priv fn dotted(name: str) -> str {
+    let out: Vec<str> = []
+    for part in name.split(".") { out.push(ident(part)) }
+    std.text.join(out, ".")
+}
+priv fn operator_ref(schema: str, op: str) -> str { if schema.is_empty() { op.clone() } else { "OPERATOR(${ident(schema)}.$op)" } }
+priv fn operator_name(schema: str, op: str) -> str { if schema.is_empty() { op.clone() } else { "${ident(schema)}.$op" } }
+priv fn same_op(op: str) -> str { if op == "!=" { "<>" } else { op.clone() } }
+
+priv fn brackets(dims: u32) -> str { if dims > 0 { "[]" } else { "" } }
+/// The text of a type, and what must exist before it can be used. `support`: this is part of the definition of that type.
+priv fn Plan.type_text(mut p: Plan, at: At, t: Type, support: str, mut needs: Vec<Need>) -> str {
+    match t {
+        .Sql { text } => {
+            if bad_part(text) is .Some(why) { p.wrong("PG0305", at, "the type `$text`: $why") }
+            text.clone()
+        }
+        .Owned { path, dims } => {
+            let Some(n) = p.types.lookup(path) else { p.wrong("PG0305", at, "`$path` has no SQL type"); return "" }
+            needs.push(Need { name: "${if path == support && dims == 0 { "shell" } else { "type" }} $path", lost: "nothing makes the type of `$path`" })
+            "${qualified(n.schema, n.name)}${brackets(dims)}"
+        }
+        .Of { extension, name, dims } => {
+            if !p.ext.extensions.contains(extension) { p.wrong("PG0306", at, "the type `$name` is from extension `$extension`: add it to `requires` in pgood.toml") }
+            // 15 does not know this token. There the name relies on search_path, which has the schemas of required extensions.
+            "${if p.ext.major >= 16 { "@extschema:$extension@." } else { "" }}${ident(name)}${brackets(dims)}"
+        }
+    }
+}
+
+priv fn Plan.node(mut p: Plan, all: Vec<Entity>, e: Entity, move n: Node) {
+    if !e.schema.is_empty() && !(e.what is .Schema { .. }) { n.needs.push(Need { name: "schema ${e.schema}", lost: "no @pg.schema makes `${e.schema}`" }) }
+    for name in e.after { if p.find(e, name) is .Some(path) { if path != e.path { n.needs.push(Need { name: "item $path", lost: "`$path` makes no SQL" }) } } }
+    n.gives.push("item ${e.path}")
+    p.nodes.push(n)
+}
+priv fn new_node(e: Entity, part: Part, owner: str, step: u64, label: str, sql: str, needs: Vec<Need>, gives: Vec<str>) -> Node {
+    Node { part, owner: "${e.schema} $owner", step, label: label.clone(), path: e.path.clone(), at: e.at.clone(), sql: sql.clone(), needs: needs.clone(), gives: gives.clone() }
+}
+priv fn comment(e: Entity, on: str) -> str { let d = e.doc.trim(); if d.is_empty() { "" } else { "\nCOMMENT ON $on IS ${literal(d)};" } }
+
+priv fn Plan.add(mut p: Plan, all: Vec<Entity>, e: Entity) {
+    match e.what {
+        .Schema { external } => {
+            if p.ext.relocatable { p.wrong("PG0311", e.at, "a relocatable extension has all of its objects in one schema: set `relocatable = false` in pgood.toml") }
+            let sql = if external { "" } else { "CREATE SCHEMA ${ident(e.name)};${comment(e, "SCHEMA ${ident(e.name)}")}" }
+            p.node(all, e, new_node(e, .Schemas, e.name, 0, "schema ${e.name}", sql, [], ["schema ${e.name}"]))
+        }
+        .Function(f) => {
+            let of = p.support.lookup(e.path) ?? ""
+            let (part, by) = if p.types.lookup(of) is .Some(t) { (Part.Types, t.name.clone()) } else { (Part.Functions, e.name.clone()) }
+            let _ = p.function(all, e, f, e.name, part, by, 1, of, true)
+        }
+        .Operator(o) => p.operator(all, e, o)
+        .Cast(c) => p.cast(all, e, c)
+        .Enum { labels } => {
+            let out: Vec<str> = []
+            for l in labels { if bad_name(l) is .Some(why) { p.wrong("PG0301", e.at, "label: $why") }; out.push(literal(l)) }
+            p.type_node(all, e, 2, "CREATE TYPE ${qualified(e.schema, e.name)} AS ENUM (${listed(out)});${comment(e, "TYPE ${qualified(e.schema, e.name)}")}", [], "type")
+        }
+        .Composite { fields } => {
+            let needs: Vec<Need> = []
+            let out = p.columns(e, fields, mut needs)
+            p.type_node(all, e, 2, "CREATE TYPE ${qualified(e.schema, e.name)} AS (${listed(out)});${comment(e, "TYPE ${qualified(e.schema, e.name)}")}", needs, "type")
+        }
+        .Domain { base, check, not_null } => {
+            let needs: Vec<Need> = []
+            let sql = "CREATE DOMAIN ${qualified(e.schema, e.name)} AS ${p.type_text(e.at, base, "", mut needs)}"
+            if not_null { sql.push(" NOT NULL") }
+            if !check.is_empty() {
+                if bad_part(check) is .Some(why) { p.wrong("PG0309", e.at, "the check of `${e.name}`: $why") }
+                sql.push(" CHECK (${check.trim()})")
+            }
+            p.type_node(all, e, 2, "$sql;${comment(e, "DOMAIN ${qualified(e.schema, e.name)}")}", needs, "type")
+        }
+        .Base(b) => p.base_type(all, e, b)
+        .Ordered { of, symbol } => p.ordered(all, e, of, symbol)
+        .Hashed { of, symbol } => p.hashed_type(all, e, of, symbol)
+        .Aggregate(a) => p.aggregate(all, e, a)
+        .Custom(c) => p.custom(all, e, c)
+    }
+}
+
+/// On one line if it fits, else one to a line.
+priv fn listed(parts: Vec<str>) -> str {
+    let line = std.text.join(parts, ", ")
+    if line.len() <= 90 { line } else { "\n    ${std.text.join(parts, ",\n    ")}\n" }
+}
+priv fn Plan.columns(mut p: Plan, e: Entity, columns: Vec<Column>, mut needs: Vec<Need>) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in columns {
+        if bad_name(c.name) is .Some(why) { p.wrong("PG0301", e.at, "column: $why") }
+        out.push("${ident(c.name)} ${p.type_text(e.at, c.ty, "", mut needs)}")
+    }
+    out
+}
+priv fn Plan.type_node(mut p: Plan, all: Vec<Entity>, e: Entity, step: u64, sql: str, needs: Vec<Need>, gives: str) {
+    p.node(all, e, new_node(e, .Types, e.name, step, "type ${e.name}", sql, needs, ["$gives ${e.path}"]))
+}
+
+/// The types of the arguments, which identify a function.
+priv fn Plan.signature(mut p: Plan, at: At, args: [Arg], support: str) -> str {
+    let unused: Vec<Need> = []
+    let out: Vec<str> = []
+    for a in args { out.push(p.type_text(at, a.ty, support, mut unused)) }
+    std.text.join(out, ", ")
+}
+priv fn Plan.arguments(mut p: Plan, e: Entity, args: [Arg], support: str, mut needs: Vec<Need>) -> Vec<str> {
+    let out: Vec<str> = []
+    let optional = false
+    for i in 0..args.len() {
+        let a = args[i]
+        let text = if a.variadic { "VARIADIC " } else { "" }
+        if !a.name.is_empty() {
+            if bad_name(a.name) is .Some(why) { p.wrong("PG0301", e.at, "argument: $why") }
+            text.push("${ident(a.name)} ")
+        }
+        text.push(p.type_text(e.at, a.ty, support, mut needs))
+        if a.default is .Some(d) {
+            if bad_part(d) is .Some(why) { p.wrong("PG0307", e.at, "the default of `${a.name}`: $why") }
+            text.push(" DEFAULT ${d.trim()}")
+            optional = true
+        } else if optional && !a.variadic { p.wrong("PG0307", e.at, "`${a.name}` has no default, but an argument before it has one") }
+        if a.variadic && i + 1 < args.len() { p.wrong("PG0307", e.at, "`${a.name}` is variadic, so it must be the last argument") }
+        out.push(text)
+    }
+    if args.len() > 100 { p.wrong("PG0307", e.at, "a function takes at most 100 arguments, and this has ${args.len()}") }
+    out
+}
+priv fn Parallel.word(p: Parallel) -> str { match p { .Safe => "SAFE", .Restricted => "RESTRICTED", .Unsafe => "UNSAFE" } }
+priv fn Volatility.word(v: Volatility) -> str { match v { .Immutable => "IMMUTABLE", .Stable => "STABLE", .Volatile => "VOLATILE" } }
+
+/// `written`: by the author, not one that PGOOD adds for a type or an aggregate. Gives the signature.
+priv fn Plan.function(mut p: Plan, all: Vec<Entity>, e: Entity, f: Function, name: str, part: Part, owner: str, step: u64, support: str, written: bool) -> str {
+    if bad_name(name) is .Some(why) { p.wrong("PG0301", e.at, why) }
+    let needs: Vec<Need> = []
+    let args = p.arguments(e, f.args, support, mut needs)
+    let returns = match f.returns {
+        .Nothing => "void"
+        .One { ty } => p.type_text(e.at, ty, support, mut needs)
+        .SetOf { ty } => "SETOF ${p.type_text(e.at, ty, support, mut needs)}"
+        .Table { columns } => "TABLE (${listed(p.columns(e, columns, mut needs))})"
+        .Trigger => "trigger"
+        .EventTrigger => "event_trigger"
+    }
+    if (f.returns is .Trigger || f.returns is .EventTrigger) && !f.args.is_empty() { p.wrong("PG0307", e.at, "a trigger function takes no arguments in SQL") }
+    let kind = if f.procedure { "PROCEDURE" } else { "FUNCTION" }
+    let signature = "${qualified(e.schema, name)}(${p.signature(e.at, f.args, support)})"
+    let head = "CREATE $kind ${qualified(e.schema, name)}("
+    let tail = if f.procedure { ")" } else { ") RETURNS $returns" }
+    let line = std.text.join(args, ", ")
+    if head.len() + line.len() + tail.len() > 120 && args.len() > 1 { line = "\n    ${std.text.join(args, ",\n    ")}\n" }
+    let sql = "$head$line$tail"
+    sql.push("\n    LANGUAGE c")
+    if !f.procedure {
+        sql.push(" ${f.volatility.word()}")
+        if f.strict { sql.push(" STRICT") }
+        if f.leakproof { sql.push(" LEAKPROOF") }
+        if f.window { sql.push(" WINDOW") }
+        sql.push(" PARALLEL ${f.parallel.word()}")
+        if f.cost is .Some(c) { sql.push(" COST $c") }
+        if f.rows is .Some(r) { sql.push(" ROWS $r") }
+    }
+    if f.security_definer {
+        sql.push(" SECURITY DEFINER")
+        if f.search_path.is_none() { p.wrong("PG0307", e.at, "`security_definer` needs a `search_path`, such as \"@extschema@, pg_temp\": without one, a caller chooses what the function's names mean") }
+    }
+    if f.search_path is .Some(s) { sql.push("\n    SET search_path = ${search_path(s)}") }
+    if f.support is .Some(name) {
+        if p.find(e, name) is .Some(path) {
+            needs.push(Need { name: "function $path", lost: "`$path` is not a function in SQL" })
+            sql.push("\n    SUPPORT ${p.function_name(all, path)}")
+        }
+    }
+    let library = if p.ext.library is .Some(l) { literal(l) } else { "'MODULE_PATHNAME'" }
+    sql.push("\n    AS $library, ${literal(f.symbol)};")
+    match f.statement {
+        .Made => {}
+        .Omitted => return signature
+        .Written { text } => {
+            if bad_statements(text) is .Some(why) { p.wrong("PG0309", e.at, "the SQL of `$name`: $why") }
+            sql = dedent(text)
+        }
+    }
+    if written { sql.push(comment(e, "$kind $signature")) }
+    p.node(all, e, new_node(e, part, owner, step, "function $signature", sql, needs, [if written { "function ${e.path}" } else { "function ${e.path} $name" }]))
+    signature
+}
+/// Each schema of a search_path is a name of its own. `@extschema@` and `"$user"` stay as they are.
+priv fn search_path(s: str) -> str {
+    let out: Vec<str> = []
+    for part in s.split(",") {
+        let t = part.trim()
+        out.push(if t.starts_with("@extschema") && t.ends_with("@") || t.starts_with("\"") && t.ends_with("\"") && t.len() > 1 { t } else { ident(t) })
+    }
+    std.text.join(out, ", ")
+}
+priv fn Plan.function_name(p: Plan, all: Vec<Entity>, path: str) -> str {
+    if p.functions.lookup(path) is .Some(i) { qualified(all[i].schema, all[i].name) } else { "" }
+}
+
+struct TypeFunction { option: str, name: Option<str> }
+priv fn BaseType.functions(b: BaseType) -> Vec<TypeFunction> {
+    [
+        TypeFunction { option: "TYPMOD_IN", name: b.typmod_in.clone() }, TypeFunction { option: "TYPMOD_OUT", name: b.typmod_out.clone() },
+        TypeFunction { option: "ANALYZE", name: b.analyze.clone() }, TypeFunction { option: "SUBSCRIPT", name: b.subscript.clone() }
+    ].to_vec()
+}
+priv fn plain(text: str) -> Type { Type.Sql { text: text.clone() } }
+priv fn one_of(words: [str], w: str) -> bool { for x in words { if x == w { return true } }; false }
+priv fn Plan.base_type(mut p: Plan, all: Vec<Entity>, e: Entity, b: BaseType) {
+    let own = Type.Owned { path: e.path.clone(), dims: 0 }
+    let name = qualified(e.schema, e.name)
+    p.type_node(all, e, 0, "CREATE TYPE $name;", [], "shell")
+    let options: Vec<str> = []
+    let needs: Vec<Need> = [Need { name: "shell ${e.path}", lost: "" }]
+    let typmod = b.typmod_in.is_some()
+    // The function, its option, its first argument, and whether it reads a value.
+    let made = [("in", "INPUT", "cstring", true), ("out", "OUTPUT", "cstring", false)].to_vec()
+    if b.binary { made.push(("recv", "RECEIVE", "internal", true)); made.push(("send", "SEND", "bytea", false)) }
+    for i in 0..made.len() {
+        let (suffix, option, other, reads) = made[i]
+        let f = Function { symbol: "${b.symbol}_$suffix", volatility: .Immutable, strict: true, parallel: .Safe }
+        if reads {
+            f.args = [Arg { name: "", ty: plain(other) }]
+            if typmod { f.args.push(Arg { name: "", ty: plain("oid") }); f.args.push(Arg { name: "", ty: plain("int4") }) }
+            f.returns = .One { ty: own.clone() }
+        } else { f.args = [Arg { name: "", ty: own.clone() }]; f.returns = .One { ty: plain(other) } }
+        let full = "${e.name}_$suffix"
+        let _ = p.function(all, e, f, full, .Types, e.name, 2 + i, e.path, false)
+        needs.push(Need { name: "function ${e.path} $full", lost: "" })
+        options.push("$option = ${qualified(e.schema, full)}")
+    }
+    for f in b.functions() {
+        if f.name is .Some(name) {
+            if p.find(e, name) is .Some(path) {
+                needs.push(Need { name: "function $path", lost: "`$path` is not a function in SQL" })
+                options.push("${f.option} = ${p.function_name(all, path)}")
+            }
+        }
+    }
+    if b.like is .Some(l) { options.push("LIKE = ${dotted(l)}") } else {
+        if !one_of(["char", "int2", "int4", "double"], b.align) { p.wrong("PG0307", e.at, "`align` is char, int2, int4 or double") }
+        if !one_of(["plain", "external", "extended", "main"], b.storage) { p.wrong("PG0307", e.at, "`storage` is plain, external, extended or main") }
+        if b.length.is_some() && b.storage != "plain" { p.wrong("PG0307", e.at, "a type of a fixed length has `storage: \"plain\"`") }
+        options.push("INTERNALLENGTH = ${if b.length is .Some(n) { "$n" } else { "VARIABLE" }}")
+        options.push("ALIGNMENT = ${b.align}")
+        options.push("STORAGE = ${b.storage}")
+    }
+    if b.category is .Some(c) {
+        if c.len() != 1 || c.byte(0) < 32 || c.byte(0) > 126 { p.wrong("PG0307", e.at, "`category` is one ASCII character") }
+        options.push("CATEGORY = ${literal(c)}")
+    }
+    if b.preferred { options.push("PREFERRED = true") }
+    if b.delimiter is .Some(d) {
+        if d.len() != 1 { p.wrong("PG0307", e.at, "`delimiter` is one ASCII character") }
+        options.push("DELIMITER = ${literal(d)}")
+    }
+    p.type_node(all, e, 9, "CREATE TYPE $name (\n    ${std.text.join(options, ",\n    ")}\n);${comment(e, "TYPE $name")}", needs, "type")
+}
+
+/// A partner that this extension should make: `op` with these arguments. `schema.op` is one that it does not make.
+priv fn Plan.partner(mut p: Plan, e: Entity, role: str, op: str, left: str, right: str) -> str {
+    let dot = op.rfind(".") catch { _ => 0 }
+    let ours = dot == 0
+    let schema = if ours { e.schema.clone() } else { op[0..dot].clone() }
+    let name = same_op(if ours { op.clone() } else { op[dot + 1..op.len()].clone() })
+    if bad_operator(name) is .Some(why) { p.wrong("PG0308", e.at, "${role}: $why") }
+    if ours { p.partners.push(Partner { op: "operator ${operator_name(schema, name)} ($left, $right)", at: e.at.clone(), role: role.clone(), of: e.name.clone() }) }
+    operator_ref(schema, name)
+}
+priv fn Plan.operator_node(mut p: Plan, all: Vec<Entity>, e: Entity, o: Operator, op: str, function: str, left: str, right: str, part: Part, owner: str, step: u64, needs: Vec<Need>, commented: bool) {
+    let options = ["FUNCTION = $function"].to_vec()
+    if !left.is_empty() { options.push("LEFTARG = $left") }
+    options.push("RIGHTARG = $right")
+    if left.is_empty() && (o.commutator.is_some() || o.hashes || o.merges || o.join.is_some()) { p.wrong("PG0308", e.at, "`$op` has one argument, so it can have no commutator, join estimate, `hashes` or `merges`") }
+    if o.commutator is .Some(c) { options.push("COMMUTATOR = ${p.partner(e, "commutator", c, right, left)}") }
+    if o.negator is .Some(n) { options.push("NEGATOR = ${p.partner(e, "negator", n, left, right)}") }
+    if o.restrict is .Some(r) { options.push("RESTRICT = ${dotted(r)}") }
+    if o.join is .Some(j) { options.push("JOIN = ${dotted(j)}") }
+    if o.hashes { options.push("HASHES") }
+    if o.merges { options.push("MERGES") }
+    let name = operator_name(e.schema, op)
+    let label = "operator $name (${if left.is_empty() { "NONE" } else { left }}, $right)"
+    let sql = "CREATE OPERATOR $name (\n    ${wrapped(options)}\n);"
+    if commented { sql.push(comment(e, "OPERATOR $name (${if left.is_empty() { "NONE" } else { left }}, $right)")) }
+    p.node(all, e, new_node(e, part, owner, step, label, sql, needs, [label.clone()]))
+}
+/// Joined with commas, in lines of up to 100 characters.
+priv fn wrapped(parts: Vec<str>) -> str {
+    let out = ""
+    let line: u64 = 0
+    for i in 0..parts.len() {
+        if i > 0 { if line + parts[i].len() > 100 { out.push(",\n    "); line = 0 } else { out.push(", ") } }
+        out.push(parts[i])
+        line += parts[i].len() + 2
+    }
+    out
+}
+priv fn Plan.operator(mut p: Plan, all: Vec<Entity>, e: Entity, o: Operator) {
+    let Some(path) = p.find(e, o.function) else { return }
+    let Some(i) = p.functions.lookup(path) else { p.wrong("PG0308", e.at, "`$path` is not a function in SQL"); return }
+    let .Function(f) = all[i].what else { return }
+    let needs = [Need { name: "function $path", lost: "nothing declares `$path` in SQL: with `sql: false`, an @pg.sql block must create it" }].to_vec()
+    if f.args.is_empty() || f.args.len() > 2 { p.wrong("PG0308", e.at, "an operator takes one or two arguments, and `$path` takes ${f.args.len()}"); return }
+    let types: Vec<str> = []
+    for a in f.args { types.push(p.type_text(e.at, a.ty, "", mut needs)) }
+    let (left, right) = if types.len() == 2 { (types[0].clone(), types[1].clone()) } else { ("", types[0].clone()) }
+    // Its doc is that of the function, which psql shows for the operator too.
+    p.operator_node(all, e, o, same_op(e.name), qualified(all[i].schema, all[i].name), left, right, .Operators, e.name, 0, needs, false)
+}
+
+priv fn Plan.cast(mut p: Plan, all: Vec<Entity>, e: Entity, c: Cast) {
+    let needs: Vec<Need> = []
+    let (from, to, how) = match c.by {
+        .InOut { from, to } => (p.type_text(e.at, from, "", mut needs), p.type_text(e.at, to, "", mut needs), "WITH INOUT")
+        .Binary { from, to } => (p.type_text(e.at, from, "", mut needs), p.type_text(e.at, to, "", mut needs), "WITHOUT FUNCTION")
+        .Function { path: name } => {
+            let Some(path) = p.find(e, name) else { return }
+            let Some(i) = p.functions.lookup(path) else { p.wrong("PG0308", e.at, "`$path` is not a function in SQL"); return }
+            let .Function(f) = all[i].what else { return }
+            needs.push(Need { name: "function $path", lost: "nothing declares `$path` in SQL: with `sql: false`, an @pg.sql block must create it" })
+            let .One { ty } = f.returns else { p.wrong("PG0308", e.at, "a cast returns one value"); return }
+            if f.args.len() != 1 { p.wrong("PG0308", e.at, "a cast takes one argument, and `$path` takes ${f.args.len()}"); return }
+            (p.type_text(e.at, f.args[0].ty, "", mut needs), p.type_text(e.at, ty, "", mut needs), "WITH FUNCTION ${qualified(all[i].schema, all[i].name)}(${p.signature(e.at, f.args, "")})")
+        }
+    }
+    let used = match c.used { .Explicit => "", .Assignment => " AS ASSIGNMENT", .Implicit => " AS IMPLICIT" }
+    let label = "cast ($from AS $to)"
+    p.node(all, e, new_node(e, .Operators, "cast", 0, label, "CREATE CAST ($from AS $to) $how$used;", needs, [label.clone()]))
+}
+
+/// The comparison functions: suffix, operator, commutator, negator, estimates.
+const COMPARISONS: [(str, str, str, str, str); 6] = [
+    ("lt", "<", ">", ">=", "scalarlt"), ("le", "<=", ">=", ">", "scalarle"), ("eq", "=", "=", "<>", "eq"),
+    ("ne", "<>", "<>", "=", "neq"), ("ge", ">=", "<=", "<", "scalarge"), ("gt", ">", "<", "<=", "scalargt"),
+]
+priv fn Plan.ordered(mut p: Plan, all: Vec<Entity>, e: Entity, of: str, symbol: str) {
+    let Some(t) = p.types.lookup(of) else { p.wrong("PG0305", e.at, "`$of` has no SQL type"); return }
+    let owner = "${t.name} 1"
+    let own = Type.Owned { path: of.clone(), dims: 0 }
+    let args = [Arg { name: "a", ty: own.clone() }, Arg { name: "b", ty: own.clone() }].to_vec()
+    let f = Function { symbol: "${symbol}_cmp", args, returns: .One { ty: .Sql { text: "int4" } }, volatility: .Immutable, strict: true, parallel: .Safe }
+    let compare = p.function(all, e, f, "${t.name}_cmp", .Classes, owner, 0, "", false)
+    let needs = [Need { name: "function ${e.path} ${t.name}_cmp", lost: "" }].to_vec()
+    let name = p.type_text(e.at, own, "", mut needs)
+    let members: Vec<str> = []
+    for i in 0..COMPARISONS.len() {
+        let (suffix, op, commutator, negator, estimate) = COMPARISONS[i]
+        f.symbol = "${symbol}_$suffix"
+        f.returns = .One { ty: .Sql { text: "bool" } }
+        let full = "${t.name}_$suffix"
+        let _ = p.function(all, e, f, full, .Classes, owner, 1 + i, "", false)
+        let o = Operator { function: "", commutator: .Some(commutator.clone()), negator: .Some(negator.clone()), restrict: .Some("${estimate}sel"), join: .Some("${estimate}joinsel"), hashes: op == "=" && p.hashed.contains(of), merges: op == "=" }
+        p.operator_node(all, e, o, op, qualified(e.schema, full), name, name, .Classes, owner, 10 + i, [Need { name: "function ${e.path} $full", lost: "" }], false)
+        needs.push(Need { name: "operator ${operator_name(e.schema, op)} ($name, $name)", lost: "" })
+        if op != "<>" { members.push("OPERATOR ${match op { "<" => "1", "<=" => "2", "=" => "3", ">=" => "4", _ => "5" }} ${operator_name(e.schema, op)}") }
+    }
+    members.push("FUNCTION 1 $compare")
+    p.class(all, e, "btree", t.name, name, owner, members, needs)
+}
+/// Postgres makes the family of the same name with the class.
+priv fn Plan.class(mut p: Plan, all: Vec<Entity>, e: Entity, method: str, base: str, ty: str, owner: str, members: Vec<str>, needs: Vec<Need>) {
+    let name = "${base}_${method}_ops"
+    if bad_name(name) is .Some(why) { p.wrong("PG0301", e.at, why) }
+    let sql = "CREATE OPERATOR CLASS ${qualified(e.schema, name)}\n    DEFAULT FOR TYPE $ty USING $method AS\n    ${std.text.join(members, ",\n    ")};"
+    p.node(all, e, new_node(e, .Classes, owner, 20, "class $name", sql, needs, ["class $name"]))
+}
+priv fn Plan.hashed_type(mut p: Plan, all: Vec<Entity>, e: Entity, of: str, symbol: str) {
+    let Some(t) = p.types.lookup(of) else { p.wrong("PG0305", e.at, "`$of` has no SQL type"); return }
+    let owner = "${t.name} 2"
+    let own = Type.Owned { path: of.clone(), dims: 0 }
+    let f = Function { symbol: "${symbol}_hash", args: [Arg { name: "value", ty: own.clone() }], returns: .One { ty: .Sql { text: "int4" } }, volatility: .Immutable, strict: true, parallel: .Safe }
+    let plain = p.function(all, e, f, "${t.name}_hash", .Classes, owner, 0, "", false)
+    f.symbol = "${symbol}_hash_extended"
+    f.args.push(Arg { name: "seed", ty: .Sql { text: "int8" } })
+    f.returns = .One { ty: .Sql { text: "int8" } }
+    let seeded = p.function(all, e, f, "${t.name}_hash_extended", .Classes, owner, 1, "", false)
+    let needs = [Need { name: "function ${e.path} ${t.name}_hash", lost: "" }, Need { name: "function ${e.path} ${t.name}_hash_extended", lost: "" }].to_vec()
+    let name = p.type_text(e.at, own, "", mut needs)
+    let eq = operator_name(e.schema, "=")
+    needs.push(Need { name: "operator $eq ($name, $name)", lost: "hashing needs an operator = for `${t.name}`: add @pg.ordered, or write one" })
+    p.class(all, e, "hash", t.name, name, owner, ["OPERATOR 1 $eq", "FUNCTION 1 $plain", "FUNCTION 2 $seeded"], needs)
+}
+
+/// The order in which the support functions of an aggregate are listed.
+const SUPPORT: [str; 7] = ["step", "finish", "combine", "serialize", "deserialize", "inverse", "moving_finish"]
+/// Adds a support function, and gives its name.
+priv fn Plan.support_function(mut p: Plan, all: Vec<Entity>, e: Entity, a: Aggregate, suffix: str, args: Vec<Arg>, returns: Type, strict: bool, mut needs: Vec<Need>) -> str {
+    let f = Function { symbol: "${a.symbol}_$suffix", args: args.clone(), returns: .One { ty: returns.clone() }, volatility: .Immutable, strict, parallel: a.parallel }
+    let full = "${e.name}_$suffix"
+    let step: u64 = 0
+    for i in 0..SUPPORT.len() { if SUPPORT[i] == suffix { step = i } }
+    let _ = p.function(all, e, f, full, .Aggregates, e.name, step, "", false)
+    needs.push(Need { name: "function ${e.path} $full", lost: "" })
+    qualified(e.schema, full)
+}
+priv fn taking(state: Arg, more: Vec<Arg>) -> Vec<Arg> {
+    let v = [state.clone()].to_vec()
+    for m in more { let x = m.clone(); x.default = .None; v.push(x) }
+    v
+}
+priv fn Plan.aggregate(mut p: Plan, all: Vec<Entity>, e: Entity, a: Aggregate) {
+    let state = a.state ?? Type.Sql { text: "internal" }
+    let internal = a.state.is_none()
+    let given = Arg { name: "state", ty: state.clone() }
+    let needs: Vec<Need> = []
+    if a.direct > a.args.len() || a.direct > 0 && !a.ordered_set { p.wrong("PG0307", e.at, "`direct` counts arguments of an ordered-set aggregate"); return }
+    let input = a.args[a.direct..a.args.len()].to_vec()
+    let options: Vec<str> = []
+    let bytes = Type.Sql { text: "bytea" }
+    options.push("SFUNC = ${p.support_function(all, e, a, "step", taking(given, input), state, false, mut needs)}")
+    options.push("STYPE = ${p.type_text(e.at, state, "", mut needs)}")
+    if a.space is .Some(n) { options.push("SSPACE = $n") }
+    if a.initial is .Some(i) { options.push("INITCOND = ${literal(i)}") }
+    let last: Vec<Arg> = []
+    for i in 0..a.args.len() { if i < a.direct || a.final_extra { last.push(a.args[i].clone()) } }
+    if a.finish { options.push("FINALFUNC = ${p.support_function(all, e, a, "finish", taking(given, last), a.returns, false, mut needs)}") }
+    if a.final_extra { options.push("FINALFUNC_EXTRA") }
+    if a.final_modify is .Some(m) {
+        if !one_of(["read_only", "shareable", "read_write"], m) { p.wrong("PG0307", e.at, "`final_modify` is read_only, shareable or read_write") }
+        options.push("FINALFUNC_MODIFY = ${m}")
+    }
+    if a.combine {
+        options.push("COMBINEFUNC = ${p.support_function(all, e, a, "combine", [given.clone(), Arg { name: "other", ty: state.clone() }], state, false, mut needs)}")
+        if internal {
+            options.push("SERIALFUNC = ${p.support_function(all, e, a, "serialize", [given.clone()], bytes, true, mut needs)}")
+            options.push("DESERIALFUNC = ${p.support_function(all, e, a, "deserialize", [Arg { name: "bytes", ty: bytes.clone() }, Arg { name: "", ty: state.clone() }], state, true, mut needs)}")
+        }
+    }
+    if a.inverse {
+        if a.ordered_set { p.wrong("PG0307", e.at, "an ordered-set aggregate cannot have an `inverse`") }
+        options.push("MSFUNC = ${qualified(e.schema, "${e.name}_step")}")
+        options.push("MINVFUNC = ${p.support_function(all, e, a, "inverse", taking(given, input), state, false, mut needs)}")
+        options.push("MSTYPE = ${p.type_text(e.at, state, "", mut needs)}")
+        if a.space is .Some(n) { options.push("MSSPACE = $n") }
+        if a.initial is .Some(i) { options.push("MINITCOND = ${literal(i)}") }
+        if a.moving_finish { options.push("MFINALFUNC = ${p.support_function(all, e, a, "moving_finish", taking(given, last), a.returns, false, mut needs)}") }
+        else if a.finish { options.push("MFINALFUNC = ${qualified(e.schema, "${e.name}_finish")}") }
+        if a.final_extra { options.push("MFINALFUNC_EXTRA") }
+    } else if a.moving_finish { p.wrong("PG0307", e.at, "`moving_finish` needs an `inverse`") }
+    if a.sort_operator is .Some(o) {
+        let dot = o.rfind(".") catch { _ => 0 }
+        options.push("SORTOP = ${if dot == 0 { operator_ref(e.schema, o) } else { operator_ref(o[0..dot].clone(), o[dot + 1..o.len()].clone()) }}")
+    }
+    options.push("PARALLEL = ${a.parallel.word()}")
+    if a.hypothetical { options.push("HYPOTHETICAL") }
+
+    let direct = p.arguments(e, a.args[0..a.direct], "", mut needs)
+    let rest = p.arguments(e, input, "", mut needs)
+    for x in a.args { if x.default.is_some() { p.wrong("PG0307", e.at, "the arguments of an aggregate have no defaults") } }
+    let types = "${p.signature(e.at, a.args[0..a.direct], "")}${if a.ordered_set { " ORDER BY " } else { "" }}${p.signature(e.at, input, "")}"
+    let name = qualified(e.schema, e.name)
+    let shown = "${listed(direct)}${if a.ordered_set { " ORDER BY " } else { "" }}${listed(rest)}"
+    let none = a.args.is_empty()
+    let sql = "CREATE AGGREGATE $name(${if none { "*" } else { shown.trim() }}) (\n    ${std.text.join(options, ",\n    ")}\n);"
+    sql.push(comment(e, "AGGREGATE $name(${if none { "*" } else { types.trim() }})"))
+    // Functions and aggregates share their names.
+    p.node(all, e, new_node(e, .Aggregates, e.name, 99, "function $name(${p.signature(e.at, a.args, "")})", sql, needs, ["aggregate ${e.path}"]))
+}
+
+priv fn Plan.custom(mut p: Plan, all: Vec<Entity>, e: Entity, c: Custom) {
+    if bad_statements(c.text) is .Some(why) { p.wrong("PG0309", e.at, "`${e.path}`: $why") }
+    let gives: Vec<str> = []
+    for made in c.creates {
+        match made {
+            .Type { path, .. } => gives.push("type $path")
+            .Function { path } => if p.find(e, path) is .Some(found) { gives.push("function $found") }
+            .Table { .. } => {}
+        }
+    }
+    let part = match c.position { .Any => Part.Custom, .First => Part.First, .Last => Part.Last }
+    p.node(all, e, new_node(e, part, e.path, 0, "SQL ${e.path}", dedent(c.text), [], gives))
+}
+
+/// Joins needs to what gives them, and orders.
+priv fn Plan.sorted(mut p: Plan) -> Vec<u64> {
+    let gives: Map<str, Vec<u64>> = Map.new()
+    let labels: Map<str, u64> = Map.new()
+    let first: Option<u64> = .None
+    let last: Option<u64> = .None
+    let twice: Vec<Problem> = []
+    for i in 0..p.nodes.len() {
+        let n = p.nodes[i]
+        for g in n.gives { let v = gives.lookup(g) ?? []; v.push(i); gives.insert(g.clone(), v) }
+        let what = if n.label.starts_with("type ") { "${n.label} ${n.step == 0}" } else { n.label.clone() }
+        if labels.lookup(what) is .Some(j) { if n.label.starts_with("SQL ") == false { twice.push(Problem { code: "PG0302", at: n.at.clone(), why: "two items make ${n.label}", more: [also(p.nodes[j].at)] }) } }
+        else { labels.insert(what, i) }
+        for pair in [(Part.First, first), (Part.Last, last)] {
+            let (part, there) = pair
+            if n.part == part { if there is .Some(j) { twice.push(Problem { code: "PG0312", at: n.at.clone(), why: "only one block can have this `position`", more: [also(p.nodes[j].at)] }) } }
+        }
+        if n.part == .First { first = .Some(i) }
+        if n.part == .Last { last = .Some(i) }
+        if p.ext.relocatable && n.sql.contains("@extschema@") { twice.push(Problem { code: "PG0311", at: n.at.clone(), why: "Postgres replaces @extschema@ only in an extension that is not relocatable: set `relocatable = false` in pgood.toml" }) }
+    }
+    for q in p.partners {
+        if !gives.contains(q.op) { twice.push(Problem { code: "PG0308", at: q.at.clone(), why: "the ${q.role} of `${q.of}` would be ${q.op}, which this extension does not make", more: ["write `schema.operator` for one that exists elsewhere"] }) }
+    }
+    let keys: Vec<str> = []
+    let needs: Vec<Vec<u64>> = []
+    for i in 0..p.nodes.len() {
+        let n = p.nodes[i]
+        keys.push("${n.part.number()}\x01${n.owner}\x01${100 + n.step}\x01${n.label}\x01${n.path}")
+        let v: Vec<u64> = []
+        for need in n.needs {
+            if gives.lookup(need.name) is .Some(from) { for f in from { if f != i { v.push(f) } } }
+            else { twice.push(Problem { code: "PG0303", at: n.at.clone(), why: need.lost.clone() }) }
+        }
+        if first is .Some(f) { if f != i && !(n.part == .Schemas) { v.push(f) } }
+        if n.part == .Last { for j in 0..p.nodes.len() { if j != i { v.push(j) } } }
+        v.sort()
+        v.dedup()
+        needs.push(v)
+    }
+    twice.dedup()
+    for t in twice { p.problems.push(t.clone()) }
+    if !p.problems.is_empty() { return [] }
+    order(keys, needs) catch { Cycle { nodes } => {
+        let more: Vec<str> = []
+        for k in 0..nodes.len() {
+            let a = p.nodes[nodes[k]]
+            let b = p.nodes[nodes[(k + 1) % nodes.len()]]
+            more.push("${a.label} (${a.at.file}:${a.at.line}) needs ${b.label}")
+        }
+        p.problems.push(Problem { code: "PG0310", at: p.nodes[nodes[0]].at.clone(), why: "these SQL objects need each other", more })
+        []
+    } }
+}
+
+priv fn Plan.written(p: Plan, sorted: Vec<u64>) -> str {
+    let out = "\\echo Use \"CREATE EXTENSION ${ident(p.ext.name)}\" to load this file. \\quit\n"
+    let title = ""
+    let from = ""
+    for i in sorted {
+        let n = p.nodes[i]
+        if n.sql.is_empty() { continue }
+        if n.part.title() != title { title = n.part.title(); from = ""; out.push("\n--\n-- $title\n--\n") }
+        let origin = remark("${n.at.file}:${n.at.line} ${n.path}")
+        if origin != from { out.push("\n-- $origin\n"); from = origin }
+        out.push(n.sql)
+        out.push("\n")
+    }
+    out
+}

@@ -46,7 +46,8 @@ docs/
 | Package | State |
 |---|---|
 | `tool/base`, `cli`, `project`, `postgres`, `link`, `testing` | What `pgood test` needs ([06](06-tooling-and-testing.md), section 8.7) |
-| `tool/source`, `schema` | Small stand-ins: two annotations, four types, no version gates |
+| `tool/schema` | The install script and the control file, from plain values (04, section 8). `glue.blood` is still a stand-in |
+| `tool/source`, `schema/src/glue.blood` | Small stand-ins: two annotations, four types, no version gates |
 | `tool/headers`, `bindgen` | Complete `pgsys` for five majors. Inferred contracts are not joined yet |
 | `tool/analyze` | Works on five majors; still a program of its own, not linked into `pgood` |
 | `runtime/c`, `runtime/pgood` | Errors and traps. Part of `runtime/pgood` is compiled into `pgsys`, because generated wrappers return `pgood.Error` |

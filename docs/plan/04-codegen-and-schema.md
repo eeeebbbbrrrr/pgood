@@ -464,6 +464,18 @@ Glue for step reads the block, calls the function and writes it back. That form 
 
 ## 8. The SQL graph
 
+**Exists** in `tool/schema`: `script(extension, entities)` gives the install script, or every mistake with its place. It takes plain values ([`entity.blood`](../../tool/schema/src/entity.blood)); nothing makes them from annotations yet, because that needs the slots of 4.3. Written differently from this section's first draft:
+
+- A script has headed parts: schemas, types, functions, operators and casts, ordering and hashing, aggregates, the author's SQL. Within a part, statements sort by schema and name, and the functions of a type or an aggregate stay with it. A part repeats where a dependency requires it.
+- `requires: [Point]` means everything that the item makes. A table with an index on `Point` then comes after the operator class.
+- `creates: [type: Shape]` must also give the SQL name, because nothing else knows it.
+- A comment in SQL comes from the item's doc, once: on the function rather than on its operator. `\do` in psql shows the function's comment for an operator without one.
+- Postgres replaces `MODULE_PATHNAME` and `@extschema@` and drops lines that start with `\echo` before it parses a script, inside strings as well. Names and strings that contain these are written with escapes, so a doc comment or a label cannot be changed by it.
+- Postgres makes an operator family with its class, so no family is written.
+- Scripts for the example of section 14 and for one with every kind of object installed on 15.19, 16.15, 17.11, 18.6 and 19rc1 against stub libraries. `amvalidate` accepted the classes, and `DROP EXTENSION` left nothing (RAN by hand; `pgood test` cannot install an extension yet).
+
+**Open:** an unqualified name finds `pg_catalog` first. A type that an author calls `point` is created, and every use of it then means the built-in type.
+
 ### 8.1 Nodes and edges
 
 ```text
@@ -898,11 +910,11 @@ Open:
 | CODEGEN-W3 | Collector and item model | W2 | agrees with `blood map --sig` on every example |
 | CODEGEN-W4 | `SqlType` in `pgood`, sidecar, slot program, error mapping. Owns the trait; impls come with each type in 03 | W3 | missing impl is reported at the author's column |
 | CODEGEN-W5 | Glue, entry points, magic, export list, `<ext>_drop_state` | W4, RUNTIME-W4, RUNTIME-W5, TYPES-W3, TOOLING-7 | the example in 14 is generated and passes on 15 to 19 |
-| CODEGEN-W6 | Graph, order, renderer for functions, types, custom SQL, schemas | W4 | graph properties hold; golden SQL installs |
-| CODEGEN-W7 | Operators, casts, ordering, hashing | W5, W6, TYPES-W13 | `amvalidate` clean |
-| CODEGEN-W8 | The `@pg.aggregate` annotation and SQL, all options. TYPES-W15 owns state and glue helpers | W6, TYPES-W15 | P11 closed; parallel and moving results equal serial ones |
-| CODEGEN-W9 | Enums, composites, domains, and the SQL of triggers | W6, TYPES-W7, TYPES-W12 | round trips on every major |
-| CODEGEN-W10 | Control file, versioned libraries | W6, TOOLING-6 | P7 with generated files; each refused combination has a test |
+| CODEGEN-W6 | Graph, order, renderer for functions, types, custom SQL, schemas | W4 | **done** for plain values, custom SQL included; not yet fed from annotations. Graph properties hold; golden SQL installs |
+| CODEGEN-W7 | Operators, casts, ordering, hashing | W5, W6, TYPES-W13 | SQL **done**. `amvalidate` clean |
+| CODEGEN-W8 | The `@pg.aggregate` annotation and SQL, all options. TYPES-W15 owns state and glue helpers | W6, TYPES-W15 | SQL **done**, all options. P11 closed; parallel and moving results equal serial ones |
+| CODEGEN-W9 | Enums, composites, domains, and the SQL of triggers | W6, TYPES-W7, TYPES-W12 | SQL **done**. Round trips on every major |
+| CODEGEN-W10 | Control file, versioned libraries | W6, TOOLING-6 | Control file, library name and refusals **done** (`control.blood`). Upgrade scripts for versioned libraries, and the refusal together with settings or hooks, are to come. P7 with generated files; each refused combination has a test |
 | CODEGEN-W11 | Tombstones and surface comparison | W5, W12 | P9 with generated files |
 | CODEGEN-W12 | Snapshots and `pgood release` | W6 | an old install script is rebuilt byte for byte |
 | CODEGEN-W13 | Diff and drafted scripts, fragments | W14 | diff properties hold |

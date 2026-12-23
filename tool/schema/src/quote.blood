@@ -1,0 +1,86 @@
+/// Names, strings and operators as SQL. An extension script goes through two readers. Postgres first replaces
+/// MODULE_PATHNAME and tokens such as @extschema@, and drops lines that start with \echo. Then it parses the rest.
+/// What an author wrote reaches the catalog unchanged through both.
+namespace schema
+
+/// The words that cannot stand everywhere as a name: every keyword of Postgres 15 to 19 that is not UNRESERVED_KEYWORD in
+/// src/include/parser/kwlist.h.
+const RESERVED: str = """
+     * by the PG_KEYWORD macro, which is not defined in this file; it can all analyse analyze and any array as asc
+    asymmetric authorization between bigint binary bit boolean both case cast char character check coalesce collate
+    collation column concurrently constraint create cross current_catalog current_date current_role current_schema
+    current_time current_timestamp current_user dec decimal default deferrable desc distinct do else end except
+    exists extract false fetch float for foreign freeze from full grant greatest group grouping having ilike in
+    initially inner inout int integer intersect interval into is isnull join json json_array json_arrayagg
+    json_exists json_object json_objectagg json_query json_scalar json_serialize json_table json_value lateral
+    leading least left like limit localtime localtimestamp merge_action national natural nchar none normalize not
+    notnull null nullif numeric offset on only or order out outer overlaps overlay placing position precision
+    primary real references returning right row select session_user setof similar smallint some substring symmetric
+    system_user table tablesample then time timestamp to trailing treat trim true union unique user using values
+    varchar variadic verbose when where window with xmlattributes xmlconcat xmlelement xmlexists xmlforest
+    xmlnamespaces xmlparse xmlpi xmlroot xmlserialize xmltable
+    """
+
+/// Postgres cuts longer names short without an error.
+pub const NAME_MAX: u64 = 63
+
+priv fn is_reserved(name: str) -> bool {
+    for line in RESERVED.split("\n") { for w in line.split(" ") { if w == name { return true } } }
+    false
+}
+priv fn is_plain(name: str) -> bool {
+    if name.is_empty() || name.byte(0) == '$' || base.digit(name.byte(0)) { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 'a' && c <= 'z') || base.digit(c) || c == '_' || c == '$') { return false }
+    }
+    !is_reserved(name)
+}
+/// What Postgres replaces in a script before it parses it.
+priv fn is_replaced(text: str) -> bool { text.contains("@ext") || text.contains("MODULE_PATHNAME") }
+priv fn hidden(text: str, at: str, module: str) -> str { text.replace("@ext", "${at}ext").replace("MODULE_PATHNAME", "${module}ODULE_PATHNAME") }
+
+/// A name, quoted only where Postgres requires it.
+pub fn ident(name: str) -> str {
+    if is_plain(name) { return name.clone() }
+    let q = name.replace("\"", "\"\"")
+    if !is_replaced(name) && !name.contains("\n\\echo") { return "\"$q\"" }
+    "U&\"${hidden(q.replace("\\", "\\005C"), "\\0040", "\\004D")}\""
+}
+/// Why `name` cannot be a name in SQL.
+pub fn bad_name(name: str) -> Option<str> {
+    if name.is_empty() { return .Some("a name cannot be empty") }
+    if name.contains("\0") { return .Some("a name cannot contain a zero byte") }
+    if name.len() > NAME_MAX { return .Some("`$name` has ${name.len()} bytes, and Postgres would cut it at $NAME_MAX") }
+    .None
+}
+
+/// A string. Backslashes need the E form, which reads the same whatever standard_conforming_strings says.
+pub fn literal(text: str) -> str {
+    let q = text.replace("'", "''")
+    if !text.contains("\\") && !is_replaced(text) { return "'$q'" }
+    "E'${hidden(q.replace("\\", "\\\\"), "\\100", "\\115")}'"
+}
+
+/// Text for a `--` comment.
+pub fn remark(text: str) -> str { text.replace("\n", " ").replace("\r", " ").replace("@ext", "@ ext") }
+
+const OPERATOR: str = "+-*/<>=~!@#%^&|`?"
+/// Any one of these lets an operator end in + or -.
+const ENDING: str = "~!@#%^&|`?"
+priv fn is_in(c: u8, set: str) -> bool { for i in 0..set.len() { if set.byte(i) == c { return true } }; false }
+
+/// Why `op` cannot be an operator: the rules of "Lexical Structure" in the Postgres manual.
+pub fn bad_operator(op: str) -> Option<str> {
+    if op.is_empty() || op.len() > NAME_MAX { return .Some("an operator has 1 to $NAME_MAX characters") }
+    let ending = false
+    for i in 0..op.len() {
+        if !is_in(op.byte(i), OPERATOR) { return .Some("operator `$op` can only use + - * / < > = ~ ! @ # % ^ & | ` ?") }
+        if is_in(op.byte(i), ENDING) { ending = true }
+    }
+    if op.contains("--") || op.contains("/*") { return .Some("operator `$op` would start a comment") }
+    if op == "=>" { return .Some("Postgres keeps `=>` for named arguments") }
+    let last = op.byte(op.len() - 1)
+    if op.len() > 1 && (last == '+' || last == '-') && !ending { return .Some("operator `$op` cannot end in + or - without one of $ENDING in it") }
+    .None
+}

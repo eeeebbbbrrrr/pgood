@@ -37,5 +37,13 @@ Lock {
       hash: "blake3:f0aad1925d648c788bafea66f2ae4b56634b457c288f2f325191b99ee2632921"
       path: "pkg/toml"
     }
+    LockedDep {
+      name: "verify"
+      url: "https://github.com/eeeebbbbrrrr/blood.git"
+      version: "0.1.0"
+      commit: "7b58148e39f53ac95334253e60abeb238814fc03"
+      hash: "blake3:c6472a8da5972d383222b7f12f8e59fcc897e4b55b2471972a4a8dd93931d2c7"
+      path: "pkg/verify"
+    }
   ]
 }

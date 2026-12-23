@@ -1,0 +1,33 @@
+namespace schema
+
+test "statements must end" {
+    for s in ["SELECT 1;", "SELECT ';';  -- done", "SELECT $$$$ ; ' $$$$;", "SELECT $$a$$ $$$$ ; $$a$$;", "/* a /* b */ ; */ SELECT 1;", "SELECT E'\\'';", "SELECT \"a;\"\"b\"; SELECT (1);", "SELECT a$$1;"] { assert bad_statements(s).is_none() }
+}
+test "and the reason is told when they do not" {
+    assert bad_statements("SELECT 1") == .Some("the last statement does not end in `;`")
+    assert bad_statements("SELECT 1; SELECT '1;") == .Some("a string is not closed")
+    assert bad_statements("SELECT $$a$$ 1; $$$$;") == .Some("$$a$$ is not closed")
+    assert bad_statements("SELECT (1;") == .Some("a `(` is not closed")
+    assert bad_statements("SELECT 1; /* x") == .Some("a comment is not closed")
+    assert bad_statements("  -- nothing") == .Some("there is no statement in it")
+    assert (bad_statements("\\d t") ?? "").starts_with("a backslash outside quotes")
+}
+test "a part of a statement stays inside it" {
+    for s in ["10", "'a;b'", "VALUE > (1)", "now() /* today */"] { assert bad_part(s).is_none() }
+    for s in ["", "1; DROP TABLE t", "1)", "(1", "'a", "1 -- one", "'a' /*"] { assert bad_part(s).is_some() }
+}
+test "shared indentation goes" { assert dedent("\n    a (\n      b\n\n    );\n    ") == "a (\n  b\n\n);" }
+
+const GATED: str = "a\n-- @pg.only(min: 17)\nb\n-- @pg.end\n-- @pg.only(min: 15, max: 16)\nc\n-- @pg.end\nd"
+priv fn after(s: str, major: u32) -> str { try { gated(s, major)? } catch { BadGate { line, why } => "$line: $why" } }
+test "gates keep the lines of their majors, and every line keeps its number" {
+    assert after(GATED, 16) == "a\n\n\n\n\nc\n\nd"
+    assert after(GATED, 17) == "a\n\nb\n\n\n\n\nd"
+}
+test "a wrong gate is an error at its line" {
+    assert after("a\n-- @pg.only(min: 17)\nb", 17) == "2: this gate has no -- @pg.end"
+    assert after("-- @pg.end", 17) == "1: there is no gate to end"
+    assert after("-- @pg.only(mni: 17)\n-- @pg.end", 17) == "1: `mni` is neither min nor max"
+    assert after("-- @pg.only(min: x)", 17).starts_with("1: write")
+    assert after("-- @pg.onyl(min: 17)", 17) == "1: `-- @pg.onyl(min: 17)` is not a gate"
+}

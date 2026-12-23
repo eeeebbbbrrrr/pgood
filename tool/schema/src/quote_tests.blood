@@ -1,0 +1,51 @@
+namespace schema
+
+/// The first reader of a script, as in execute_extension_script.
+priv fn replaced(script: str) -> str {
+    let lines: Vec<str> = []
+    for l in script.split("\n") { lines.push(if l.starts_with("\\echo") { "" } else { l.clone() }) }
+    std.text.join(lines, "\n").replace("@extschema@", "GONE").replace("@extowner@", "GONE").replace("@extschema:", "GONE").replace("MODULE_PATHNAME", "GONE")
+}
+priv fn octal(s: str, at: u64) -> u8 { (s.byte(at) - '0') * 64 + (s.byte(at + 1) - '0') * 8 + (s.byte(at + 2) - '0') }
+priv fn hex(c: u8) -> u8 { if c >= 'A' { c - 'A' + 10 } else { c - '0' } }
+/// The second: what a quoted name or string means.
+priv fn meaning(q: str) -> str {
+    let mark = q.byte(0)
+    if mark != 'E' && mark != 'U' && mark != '"' && mark != '\'' { return q.clone() }
+    let from: u64 = match mark { 'E' => 2, 'U' => 3, _ => 1 }
+    let close = q.byte(from - 1)
+    let out: Vec<u8> = []
+    let i = from
+    while i < q.len() - 1 {
+        let c = q.byte(i)
+        if c == close { if q.byte(i + 1) != close || i + 1 == q.len() - 1 { return "ended early" }; out.push(c); i += 2; continue }
+        if c == '\\' && mark == 'E' { if q.byte(i + 1) == '\\' { out.push('\\'); i += 2 } else { out.push(octal(q, i + 1)); i += 4 }; continue }
+        if c == '\\' && mark == 'U' { out.push(hex(q.byte(i + 3)) * 16 + hex(q.byte(i + 4))); i += 5; continue }
+        out.push(c)
+        i += 1
+    }
+    if i + 1 != q.len() || q.byte(i) != close { return "never ended" }
+    std.text.from_utf8_lossy(out)
+}
+priv fn hostile(mut t: std.Tape) -> str {
+    let out = ""
+    let pieces = ["'", "\"", "\\", "\n", "\\echo x", "@extschema@", "@extowner@", "@extschema:a@", "MODULE_PATHNAME", "$$", "--", "a", "select", "é", " ", "''", "@ext", "MODULE_"]
+    for _ in 0..t.pick(8) { out.push(pieces[t.pick(pieces.len())]) }
+    out.push(t.utf8(4).replace("\0", ""))
+    out
+}
+
+test "strings reach the catalog as they were written" { verify.property(seed: 1, trials: 3000) { mut t => let s = hostile(mut t); meaning(replaced("\n${literal(s)}")[1..].clone()) == s } }
+test "so do names" { verify.property(seed: 2, trials: 3000) { mut t => let s = hostile(mut t); s.is_empty() || meaning(replaced("\n${ident(s)}")[1..].clone()) == s } }
+test "quotes are only where Postgres needs them" {
+    assert ident("geo_point") == "geo_point" && ident("a$$1") == "a$$1" && ident("name") == "name"
+    assert ident("Point") == "\"Point\"" && ident("1a") == "\"1a\"" && ident("select") == "\"select\"" && ident("between") == "\"between\"" && ident("é") == "\"é\""
+    assert literal("a") == "'a'" && literal("it's") == "'it''s'"
+}
+test "names that Postgres would cut are refused" {
+    assert bad_name("x".repeat(63)).is_none() && bad_name("x".repeat(64)).is_some() && bad_name("").is_some() && bad_name("a\0b").is_some()
+}
+test "operators follow the lexical rules" {
+    for op in ["+", "-", "<->", "@-", "~=", "||", "?", "@@@", "="] { assert bad_operator(op).is_none() }
+    for op in ["", "a", "<a", "--", "+--", "/*", "=-", "*+", "=>", "<.>"] { assert bad_operator(op).is_some() }
+}
