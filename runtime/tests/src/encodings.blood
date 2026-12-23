@@ -6,6 +6,8 @@ priv fn within_encoding<T>(encoding: u32, body: () -> T from { body } fails E) -
     // Else Postgres uses the conversion that it chose when the session began: none.
     let _ = query("set local client_encoding = 'latin2'")?
     pgsys.SetDatabaseEncoding(encoding.to_i32())?
+    // A real backend keeps its encoding, so PGOOD remembers a yes, and what ran before this test can have asked.
+    pgood.Core.slot().write_at(2, 0)
     defer { try { pgsys.SetDatabaseEncoding(pgsys.PG_UTF8.to_i32())? } catch { _ => {} } }
     body()?
 }

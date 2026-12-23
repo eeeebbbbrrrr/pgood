@@ -99,7 +99,7 @@ test "an upgrade gives what a new extension has, or the report says what is miss
     provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
         fresh("steps")
         let (code, about) = (".try/steps/src/steps.blood", ".try/steps/pgood.toml")
-        let toml = (std.sys.Fs.read_text(about) catch { _ => "" }).replace("versions = [15, 16, 17, 18, 19]", "versions = [18]")
+        let toml = (std.sys.Fs.read_text(about) catch { _ => "" }).replace("versions = [15, 16, 17, 18, 19]", "versions = [18]").replace("default = 19", "default = 18")
         let source = "namespace steps\n@pg.fn pub fn same(n: i32) -> i32 { n }\n"
         write(about, toml.replace("version = \"0.1.0\"", "version = \"1\""))
         write(code, "${source}@pg.fn pub fn old(n: i32) -> i32 { n }\n")
@@ -132,7 +132,7 @@ test "an upgrade from an extension in C, and a slip in the name of a C function"
     provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
         fresh("before")
         let about = ".try/before/pgood.toml"
-        write(about, (std.sys.Fs.read_text(about) catch { _ => "" }).replace("versions = [15, 16, 17, 18, 19]", "versions = [18]").replace("version = \"0.1.0\"", "version = \"2\""))
+        write(about, (std.sys.Fs.read_text(about) catch { _ => "" }).replace("versions = [15, 16, 17, 18, 19]", "versions = [18]").replace("default = 19", "default = 18").replace("version = \"0.1.0\"", "version = \"2\""))
         write(".try/before/src/before.blood", "namespace before\n@pg.fn pub fn later() -> i32 { 1 }\n")
         std.sys.Fs.make_dir_all(".try/before/sql/released") catch { _ => {} }
         write(".try/before/sql/released/before--1.sql", "create function \"Old\"(int) returns int language c as 'MODULE_PATHNAME', 'before_wrapper';\ncreate function plain() returns int as 'MODULE_PATHNAME' language c;\n")
