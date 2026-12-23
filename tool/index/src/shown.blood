@@ -99,9 +99,10 @@ priv fn Names.enders(x: Names, typ: str) -> Vec<str> {
 pub fn Names.shown(x: Names, n: Name, contracts: str, major: u32) -> Shown {
     let about: Vec<str> = []
     let out = Shown { name: n.full.clone(), kind: n.kind.word(), signature: n.sig.clone(), about: "", file: n.file.clone(), line: n.line }
-    for l in n.doc.split("\n") { if l.starts_with("OPEN: ") { out.unchecked.push(l[6..l.len()].clone()) } else if !l.is_empty() { about.push(l.clone()) } }
+    for l in n.doc.split("\n") { if l.starts_with("OPEN: ") { out.unchecked.push(l[6..l.len()].clone()) } else if !l.is_empty() { about.push(l.trim().clone()) } }
     out.about = std.text.join(about, " ")
     for m in x.below(n.full) { if x.find("${n.full}.$m") is .Some(k) { if !inner_part(k) { out.members.push(k.sig.clone()) } } }
+    if n.is_inner() { out.also = "It is for the code that pgood generates. docs/reference.md has what is for you." }
     if !(n.kind is .Fn | .Method) {
         if n.full.starts_with("pgapi.") && out.members.is_empty() && !x.below("pgsys.${n.last()}").is_empty() { out.also = "It stands for a pointer to pgsys.${n.last()}, which has the fields: pgood show pgsys.${n.last()}" }
         return out

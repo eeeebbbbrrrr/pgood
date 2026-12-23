@@ -177,7 +177,7 @@ pub enum Cmd {
     }
     /// Show how to use a function, type or constant of Postgres or pgood: its signature, its rules in words, and a call.
     Show {
-        /// Names, whole (`table_open`) or in part (`syscache`), and a major. The default is the project's.
+        /// Names, whole (`table_open`) or in part (`syscache`), or `pgood` for all that it has itself. Also a major.
         @cli.Command(positional: true) words: Vec<str>
         project: InProject
     }

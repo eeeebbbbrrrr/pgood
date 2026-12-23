@@ -12,6 +12,7 @@ makes for each major.
     pgood run -c "select greet('you')"    # build, create the extension, run SQL, leave
     pgood expand                    # the SQL script made from the source
     pgood show NAME                 # how to use a function, type or constant of Postgres or pgood; a part of a name lists
+    pgood show pgood                # all that pgood itself offers, and all annotations, a line for each
 
 - Add `--json` to `show`, `check`, `build`, `run`, `expand`, `install` or `upgrade` for one JSON object per line. Mistakes have the event `fault`.
 - Exit codes: 0 done, 1 your code or a test failed, 2 wrong usage or pgood.toml, 3 something is not installed, 4 a bug in pgood.

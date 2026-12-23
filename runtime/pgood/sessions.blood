@@ -73,8 +73,10 @@ priv fn commit() needs { pgsys.Raw } fails { pgood.Error } {
     let _ = pgsys.SPI_finish()?
 }
 
+/// What a `NOTIFY` said.
 @derive(Eq, Show) pub struct Notification { pub channel: str, pub payload: str }
 
+/// One connection, which ends when the test does.
 pub struct Session { priv fd: i32, priv got: std.bytes.Bytes, priv told: Vec<Notification>, priv warned: Vec<pgood.Error>, priv busy: bool }
 
 /// As the user, and in the database, of the test.
@@ -111,6 +113,7 @@ pub fn Session.start(mut s: Session, sql: str) needs { Sessions } fails { pgood.
     Sessions.send(s.fd, b)?
     s.busy = true
 }
+/// Waits for the statement that `start` sent, and gives its rows.
 pub fn Session.finish(mut s: Session) -> Vec<Vec<str>> needs { Sessions } fails { pgood.Error } {
     let ended = s.answer()?
     match move ended { .Ok(rows) => rows, .Err(e) => fail e }

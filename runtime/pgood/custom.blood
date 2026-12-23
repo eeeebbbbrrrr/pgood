@@ -20,18 +20,25 @@ namespace pgood
 
 /// A type as text. What `print` writes, `parse` must read. An error of `parse` is what the user sees for a bad literal.
 pub trait InOut {
+    /// The value that a literal stands for.
     fn parse(text: str) -> Self from {} fails { Error };
+    /// The value as a literal.
     fn print(x: Self) -> str;
 }
 /// A type in the binary protocol, for drivers and `COPY ... (FORMAT binary)`. By custom, numbers are big-endian.
 pub trait Binary {
+    /// The value that these bytes stand for.
     fn recv(bytes: [u8]) -> Self from {} fails { Error };
+    /// The value as bytes.
     fn send(x: Self) -> Vec<u8>;
 }
-/// The same for a struct of views: what makes one is a trait of the struct that owns its fields.
+/// The `parse` of `InOut` alone, for a struct of views: it is a trait of the struct that owns the fields, as only that can be made from text.
 pub trait Parse { fn parse(text: str) -> Self from {} fails { Error }; }
+/// The `print` of `InOut` alone, for the struct of views.
 pub trait Print { fn print(x: Self) -> str; }
+/// The `recv` of `Binary` alone, for the struct that owns the fields.
 pub trait Recv { fn recv(bytes: [u8]) -> Self from {} fails { Error }; }
+/// The `send` of `Binary` alone, for the struct of views.
 pub trait Send { fn send(x: Self) -> Vec<u8>; }
 /// A type with a modifier, as in `vec(3)`. For a struct of views, it is a trait of the struct that owns its fields.
 ///
@@ -63,6 +70,7 @@ pub fn compare<T: std.Ord>(a: T, b: T) -> i32 {
     if x || y { return if x && y { 0 } else if x { 1 } else { -1 } }
     match std.Ord.cmp(a, b) { .Less => -1, .Equal => 0, .Greater => 1 }
 }
+/// By their bytes, as in the collation "C".
 pub fn compare_text(a: view str, b: view str) -> i32 { match std.bytes.cmp(a, b) { .Less => -1, .Equal => 0, .Greater => 1 } }
 /// By the first element that differs. A list that ends before that is less.
 pub fn compare_lists<T: std.Ord + Copy>(a: [T], b: [T]) -> i32 {

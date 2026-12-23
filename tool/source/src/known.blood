@@ -67,17 +67,21 @@ priv fn known(name: str) -> Option<Vec<str>> {
     }
     .None
 }
-/// The name of every annotation, and what one of them takes, as in `cost=number`. For completion.
-pub fn known_names() -> Vec<str> { [line.trim().split(" ")[0].clone() for line in KNOWN.split("\n") if !line.trim().is_empty()] }
-pub fn arguments_of(name: str) -> Vec<str> { match known(name) { .Some(words) => [w.clone() for w in words[2..words.len()] if !w.starts_with("_") && !w.starts_with("*")], .None => [] } }
+/// The name of every annotation that works, and what one of them takes, as in `cost=number`. For completion.
+pub fn known_names() -> Vec<str> { [line.trim().split(" ")[0].clone() for line in KNOWN.split("\n") if works(line.trim().split(" ")[0]).is_some()] }
+pub fn arguments_of(name: str) -> Vec<str> {
+    let ready = works(name) ?? return []
+    match known(name) { .Some(words) => [w.clone() for w in words[2..words.len()] if ready.contains(w[0..w.find("=") ?? w.len()])], .None => [] }
+}
+/// The places, as in `struct/enum`.
 pub fn place_of(name: str) -> str { match known(name) { .Some(words) => words[1].clone(), .None => "" } }
 
 /// `; did you mean ..?` if a known word is near.
 pub fn nearest(word: str, words: Vec<str>) -> str {
     let best: Option<str> = .None
-    let limit = word.len() / 3 + 1
+    let limit = std.num.max(word.len() / 3, 1)
     for w in words {
-        if std.text.damerau_levenshtein(word, w, limit) is .Some(d) { if best is .None || d < limit { limit = d; best = .Some(w.clone()) } }
+        if std.text.damerau_levenshtein(word, w, limit) is .Some(d) { if d <= limit && (best is .None || d < limit) { limit = d; best = .Some(w.clone()) } }
     }
     match best { .Some(w) => ". Did you mean `$w`?", .None => "" }
 }
@@ -135,7 +139,12 @@ priv fn check_arg(n: Note, a: Arg, keys: Vec<str>, mut seen: Set<str>) -> Option
         return if seen.insert("_") || many { .None } else { .Some("@pg.${n.name} takes one value") }
     }
     if name.is_empty() { return .Some("@pg.${n.name} takes no value without a name") }
-    .Some("@pg.${n.name} has no $said${nearest(name, [k[0..k.find("=") ?? k.len()].clone() for k in keys])}")
+    .Some("@pg.${n.name} has no $said${near_or_all(name, n.name)}")
+}
+priv fn near_or_all(name: str, note: str) -> str {
+    let keys = [k[0..k.find("=") ?? k.len()].clone() for k in arguments_of(note) if !k.starts_with("_")]
+    let near = nearest(name, keys)
+    if !near.is_empty() || keys.is_empty() { near } else { ". It takes ${std.text.join(["`$k`" for k in keys], ", ")}" }
 }
 priv fn fits(v: Value, typ: str) -> bool {
     typ.split("/").any { t => match v { .Text(_) => t == "text", .Int(_) => t == "int" || t == "number", .Float(_) => t == "number", .Bool(_) => t == "bool", .Name(_) => t == "name", .List(_) => t == "list" } || t == "any" }

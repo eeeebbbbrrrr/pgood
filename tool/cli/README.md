@@ -51,6 +51,7 @@ src/geo.blood:4:31: cuont is not bound [unbound_name]
 ```sh
 pgood show table_open               # its signature, its rules in words, what nobody checks, and a call
 pgood show syscache                 # a part of a name lists what there is
+pgood show pgood                    # all that pgood itself offers, and the annotations: docs/reference.md
 pgood show pgood.TimestampTz        # a type, with its fields and operations
 pgood show 15 timestamp2tm --json   # for another major; for programs
 ```

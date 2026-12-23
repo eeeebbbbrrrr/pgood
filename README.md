@@ -31,7 +31,7 @@ hello=# select share(10, 3);
      3
 ```
 
-**[Start with the tutorial](docs/tutorial.md)**: from a clean machine to an extension with a type, a set and a hook that you can give to others. To look around first, see [the examples](examples/README.md) and [the documentation](docs/README.md).
+**[Start with the tutorial](docs/tutorial.md)**: from a clean machine to an extension with a type, a set and a hook that you can give to others. To look around first, see [the examples](examples/README.md), [the reference](docs/reference.md) and [the documentation](docs/README.md).
 
 > [!NOTE]
 > **This is early, and there is no release to download yet**: [build the tool from this repository](tool/cli/README.md). What works: functions, sets, aggregates, triggers, operators, casts, types of your own, [hooks and callbacks](docs/callbacks.md), tests, and packages, on Postgres 15 to 19. For SPI, background workers and shared memory there is no API of our own yet, but you can call Postgres's own functions for them.

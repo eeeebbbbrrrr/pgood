@@ -10,13 +10,14 @@
 | [Hooks and callbacks](callbacks.md) | have Postgres call your code: planner, executor, index access methods, transactions |
 | [Working with the server](server.md) | write SQL of your own, run code at start, keep values between calls, go on after an error |
 | [Tests](testing.md) | test it, also with commits, workers and more than one session |
+| [Reference](reference.md) | see all that `pgood` itself offers, and all annotations, a line for each |
 | [Releases and upgrades](upgrades.md) | give those who have an old version a way to the new one |
 | [Examples](../examples/README.md) | copy something that works. One for each kind of thing, and a large one |
 | [The `pgood` command](../tool/cli/README.md) | look up a command, `pgood.toml`, or how packages work |
 
 What the documents do not say, the tool does: `pgood --help` and `pgood COMMAND --help`, `pgood expand` for the SQL and the glue made from your source, and `pgood doctor` when something is missing.
 
-**What can I call, and how?** `pgood show table_open` prints the signature, the rules in words, what nobody checks, and a call. A part of a name, as in `pgood show syscache`, lists what there is. It knows Postgres's functions, types and constants for your major, and those of pgood.
+**What can I call, and how?** `pgood show table_open` prints the signature, the rules in words, what nobody checks, and a call. A part of a name, as in `pgood show syscache`, lists what there is, and `pgood show pgood` prints the [reference](reference.md). It knows Postgres's functions, types and constants for your major, and those of pgood.
 
 **Agents:** a new project has an `AGENTS.md` with the commands, the exit codes and the rules of the code. `show`, `check`, `build`, `run`, `expand`, `install` and `upgrade` take `--json`.
 

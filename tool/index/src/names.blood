@@ -48,11 +48,15 @@ pub fn Names.read(mut x: Names, file: str, text: str, own: bool) {
     for raw in text.split("\n") {
         n += 1
         let line = raw.trim()
-        if line.starts_with("///") { doc.push(line[3..line.len()].trim().clone()); continue }
+        if line.starts_with("///") { let said = line[3..line.len()].clone(); doc.push(if said.starts_with("     ") { said.trim_end().clone() } else { said.trim().clone() }); continue }
         let about = std.text.join(doc, "\n")
         if inside is .Some(owner) {
             if raw.starts_with("}") { inside = .None; doc = []; continue }
-            if raw.starts_with("    ") && !raw.starts_with("     ") { x.member(owner, line, about, file, n) }
+            if raw.starts_with("    ") && !raw.starts_with("     ") {
+                // `pub schema: str = "", pub table: str = ""`
+                let all: Vec<str> = if owner.kind == .Struct && !line.starts_with("//") { parts_in("{$line}") } else { [line.clone()] }
+                for part in all { if !part.is_empty() { x.member(owner, part, about, file, n) } }
+            }
             if !line.starts_with("@") { doc = [] }
             continue
         }

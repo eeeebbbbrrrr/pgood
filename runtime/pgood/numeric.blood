@@ -17,10 +17,12 @@ impl Element for Numeric { fn from_word(cx: Context, d: Word) -> Numeric { Numer
 impl IntoCell for Numeric { fn emit(x: Numeric, k: Cell -> ()) { k(.Word(x.v.d)) } }
 /// `d` must be a `numeric`, and last as long as `cx`.
 pub fn Numeric.from_datum(cx: Context, d: pgsys.Datum) -> Numeric from { cx } needs { std.Unsafe } { Numeric { v: Contents { d: d.v, at: cx } } }
+/// As a Datum, for the functions of `pgsys` and `pgapi`.
 pub fn Numeric.datum(move n: Numeric) -> pgsys.Datum { pgsys.Datum { v: n.v.d } }
 
 /// A `numeric` from text, as SQL reads it: `cx.numeric("1.19")?`. Text that is no number is Postgres's own error.
 pub fn Context.numeric(cx: Context, text: view str) -> Numeric from { cx } needs { Mem } fails { Error } { Numeric { v: Mem.numeric(cx, .Text(text))? } }
+/// A `numeric` of a whole number.
 pub fn Context.numeric_of(cx: Context, n: i64) -> Numeric from { cx } needs { Mem } fails { Error } { Numeric { v: Mem.numeric(cx, .Int(n))? } }
 /// Of the 15 digits that a `float8` is sure of, as in SQL.
 pub fn Context.numeric_of_f64(cx: Context, x: f64) -> Numeric from { cx } needs { Mem } fails { Error } { Numeric { v: Mem.numeric(cx, .Float(x))? } }
@@ -29,13 +31,18 @@ pub fn Context.numeric_of_f64(cx: Context, x: f64) -> Numeric from { cx } needs 
 
 /// The digits: `n.read()?.to_i64()`.
 pub fn Numeric.read(move n: Numeric) -> Digits from { n } needs { Mem } fails { Error } { Digits { b: Mem.bytes_of(n.v)? } }
+/// A copy that owns its bytes.
 pub fn Numeric.to_owned(move n: Numeric) -> OwnedNumeric needs { Mem } fails { Error } { OwnedNumeric { b: Mem.bytes_of(n.v)?.to_vec() } }
+/// The value again, to compute with: one copy into `cx`.
 pub fn OwnedNumeric.lend(n: OwnedNumeric, cx: Context) -> Numeric from { cx } needs { Mem } fails { Error } { Numeric { v: Mem.bytes(cx, n.b)?.v } }
 
 /// Postgres's order: NaN equals itself and is above everything else.
 pub fn Numeric.compare(a: Numeric, b: Numeric) -> std.Ordering needs { Mem } fails { Error } { std.Ord.cmp(Mem.numeric_order(a.v, b.v)?, 0) }
+/// The sum, exact as in SQL.
 pub fn Numeric.plus(a: Numeric, b: Numeric, cx: Context) -> Numeric from { cx } needs { Mem } fails { Error } { Numeric { v: Mem.numeric_of(cx, pgsys.F_NUMERIC_ADD, a.v, b.v)? } }
+/// The difference.
 pub fn Numeric.minus(a: Numeric, b: Numeric, cx: Context) -> Numeric from { cx } needs { Mem } fails { Error } { Numeric { v: Mem.numeric_of(cx, pgsys.F_NUMERIC_SUB, a.v, b.v)? } }
+/// The product.
 pub fn Numeric.times(a: Numeric, b: Numeric, cx: Context) -> Numeric from { cx } needs { Mem } fails { Error } { Numeric { v: Mem.numeric_of(cx, pgsys.F_NUMERIC_MUL, a.v, b.v)? } }
 /// With as many decimals as SQL's `/` gives. Division by zero is an error.
 pub fn Numeric.over(a: Numeric, b: Numeric, cx: Context) -> Numeric from { cx } needs { Mem } fails { Error } { Numeric { v: Mem.numeric_of(cx, pgsys.F_NUMERIC_DIV, a.v, b.v)? } }
@@ -93,4 +100,5 @@ priv fn four(x: i64) -> str { let s = "${10000 + x}"
     s[1..5].clone() }
 /// The three values that are no number, as Postgres writes them.
 pub fn Digits.special(n: Digits) -> Option<str> { match half_at(n.b, 0) & 0xf000 { 0xc000 => .Some("NaN"), 0xd000 => .Some("Infinity"), 0xf000 => .Some("-Infinity"), _ => .None } }
+/// Whether it is `NaN`.
 pub fn Digits.is_nan(n: Digits) -> bool { half_at(n.b, 0) & 0xf000 == 0xc000 }

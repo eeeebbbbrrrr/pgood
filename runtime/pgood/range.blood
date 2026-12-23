@@ -10,6 +10,7 @@ namespace pgood
 
 /// A range as Postgres passed it: a handle.
 @derive(Copy) pub struct Range<T> { priv v: Contents }
+/// One end of a range.
 @derive(Copy) pub enum RangeBound<T> { Unbounded, Inclusive(T), Exclusive(T) }
 /// What is in a range. Postgres writes a range of `i32`, `i64` or `Date` as `[lower, upper)`, however it was made.
 @derive(Copy) pub enum RangeOf<T> { Empty, Span { lower: RangeBound<T>, upper: RangeBound<T> } }
@@ -25,6 +26,7 @@ impl Ranged for TimestampTz { fn range() -> Shape { Shape { oid: pgsys.TSTZRANGE
 impl<T: Ranged> Shaped for Range<T> { fn shape() -> Shape { T.range() } }
 impl<T> Element for Range<T> { fn from_word(cx: Context, d: Word) -> Range<T> { Range { v: Contents { d: d.w, at: cx } } } }
 impl<T> IntoCell for Range<T> { fn emit(x: Range<T>, k: Cell -> ()) { k(.Word(x.v.d)) } }
+/// As a Datum, for the functions of `pgsys` and `pgapi`.
 pub fn Range.datum<T>(r: Range<T>) -> pgsys.Datum { pgsys.Datum { v: r.v.d } }
 
 /// The bounds. A `Numeric` in them is a handle into the range. If the range is compressed or stored elsewhere, each call
@@ -55,6 +57,7 @@ pub fn Range.read<T: Element + Shaped + Copy>(move r: Range<T>) -> RangeOf<T> fr
 pub fn Context.range<T: Ranged + IntoCell + Copy>(cx: Context, lower: RangeBound<T>, upper: RangeBound<T>) -> Range<T> from { cx } needs { Mem } fails { Error } {
     Range { v: Mem.range(cx, shape_of<Range<T>>().oid, edge(lower), edge(upper), false)? }
 }
+/// The range in which nothing lies.
 pub fn Context.empty_range<T: Ranged>(cx: Context) -> Range<T> from { cx } needs { Mem } fails { Error } {
     let none = Edge { w: 0, infinite: true, inclusive: false }
     Range { v: Mem.range(cx, shape_of<Range<T>>().oid, none, none, true)? }

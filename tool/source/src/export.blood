@@ -52,6 +52,7 @@ pub fn Export.symbol(e: Export) -> str {
 
 /// The annotations that work, each with the arguments that do.
 priv const WORKS: str = """
+    only min max
     enum name schema requires
     label _
     other
@@ -79,6 +80,11 @@ priv const WORKS: str = """
     callback_addresses
     hook _
     """
+/// What can be in the parentheses of an annotation, of all that works. `.None`: it does not work.
+pub fn works(name: str) -> Option<Vec<str>> {
+    for line in WORKS.split("\n") { let words = line.trim().split(" "); if words[0] == name { return .Some([w.clone() for w in words[1..words.len()]]) } }
+    .None
+}
 priv fn unready(n: Note) -> Option<Problem> {
     for line in WORKS.split("\n") {
         let words = line.split(" ")

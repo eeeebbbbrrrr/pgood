@@ -11,8 +11,10 @@ namespace pgood
 @derive(Copy) pub struct Jsonb { priv v: Contents }
 /// One value in a `jsonb`. It lives as long as the `Jsonb`, and text in it is a view.
 @derive(Copy) pub enum Json { Null, Bool(bool), Number(Digits), Text(view str), List(JsonList), Object(JsonObject) }
-/// `b` starts with the header of a container: a count, then an entry of 4 bytes for each value, then the values.
+// In both, `b` starts with the header of a container: a count, then an entry of 4 bytes for each value, then the values.
+/// A list in a `jsonb`. Nothing of it is read until it is asked for.
 @derive(Copy) pub struct JsonList { priv b: [u8], priv at: view Context }
+/// An object in a `jsonb`. Nothing of it is read until it is asked for.
 @derive(Copy) pub struct JsonObject { priv b: [u8], priv at: view Context }
 
 impl Shaped for Jsonb { fn shape() -> Shape { Shape { oid: pgsys.JSONBOID, len: -1, by_value: false, align: 'i' } } }
@@ -20,6 +22,7 @@ impl Element for Jsonb { fn from_word(cx: Context, d: Word) -> Jsonb { Jsonb { v
 impl IntoCell for Jsonb { fn emit(x: Jsonb, k: Cell -> ()) { k(.Word(x.v.d)) } }
 /// `d` must be a `jsonb`, and last as long as `cx`.
 pub fn Jsonb.from_datum(cx: Context, d: pgsys.Datum) -> Jsonb from { cx } needs { std.Unsafe } { Jsonb { v: Contents { d: d.v, at: cx } } }
+/// As a Datum, for the functions of `pgsys` and `pgapi`.
 pub fn Jsonb.datum(j: Jsonb) -> pgsys.Datum { pgsys.Datum { v: j.v.d } }
 
 /// Makes a `jsonb` of JSON text, such as `std.json.encode` writes. Text that is not JSON is Postgres's own error.
@@ -70,9 +73,11 @@ priv fn value_at(at: Context, b: [u8], i: u64, n: u64) -> Json from { at, b } ne
     }
 }
 
+/// How many elements it has.
 pub fn JsonList.len(l: JsonList) -> u64 { count(l.b) }
 /// Element `i`, counted from 0, or `.None` behind the last.
 pub fn JsonList.at(move l: JsonList, i: u64) -> Option<Json> from { l } needs { Mem } fails { Error } { if i < count(l.b) { .Some(value_at(l.at, l.b, i, count(l.b))?) } else { .None } }
+/// How many keys it has.
 pub fn JsonObject.len(o: JsonObject) -> u64 { count(o.b) }
 /// Key and value number `i`. Postgres keeps short keys before long ones, and those of one length in the order of their bytes.
 pub fn JsonObject.entry(move o: JsonObject, i: u64) -> Option<(view str, Json)> from { o } needs { Mem } fails { Error } {
@@ -96,6 +101,7 @@ pub fn JsonObject.get(move o: JsonObject, key: view str) -> Option<Json> from { 
 priv fn before(a: view str, b: view str) -> std.Ordering { if a.len() != b.len() { std.Ord.cmp(a.len(), b.len()) } else { std.Ord.cmp(a, b) } }
 /// The same list or object as a `jsonb` of its own: one copy.
 pub fn JsonList.jsonb(l: JsonList, cx: Context) -> Jsonb from { cx } needs { Mem } fails { Error } { Jsonb { v: Mem.bytes(cx, l.b)?.v } }
+/// The same object as a `jsonb` of its own: one copy.
 pub fn JsonObject.jsonb(o: JsonObject, cx: Context) -> Jsonb from { cx } needs { Mem } fails { Error } { Jsonb { v: Mem.bytes(cx, o.b)?.v } }
 /// Any part of a document as a `jsonb` of its own, or one that you make: `pgood.Json.Text("new").jsonb(cx)?`.
 pub fn Json.jsonb(j: Json, cx: Context) -> Jsonb from { cx } needs { Mem } fails { Error } {
@@ -106,8 +112,12 @@ pub fn Json.jsonb(j: Json, cx: Context) -> Jsonb from { cx } needs { Mem } fails
 pub fn Json.get(move j: Json, key: view str) -> Option<Json> from { j } needs { Mem } fails { Error } { match j { .Object(o) => o.get(key)?, _ => .None } }
 /// Element `i`, or `.None` if this is no list or a shorter one.
 pub fn Json.at(move j: Json, i: u64) -> Option<Json> from { j } needs { Mem } fails { Error } { match j { .List(l) => l.at(i)?, _ => .None } }
+/// The text, or `.None` if it is something else.
 pub fn Json.as_str(move j: Json) -> Option<view str> from { j } { match j { .Text(s) => .Some(s), _ => .None } }
+/// The truth value, or `.None` if it is something else.
 pub fn Json.as_bool(j: Json) -> Option<bool> { match j { .Bool(b) => .Some(b), _ => .None } }
+/// The number, or `.None` if it is something else, has a fraction or does not fit.
 pub fn Json.as_i64(j: Json) -> Option<i64> { match j { .Number(n) => n.to_i64(), _ => .None } }
+/// The number, or `.None` if it is something else.
 pub fn Json.as_f64(j: Json) -> Option<f64> { match j { .Number(n) => .Some(n.to_f64()), _ => .None } }
 

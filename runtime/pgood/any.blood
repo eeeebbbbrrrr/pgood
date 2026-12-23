@@ -6,7 +6,9 @@ namespace pgood
 /// A value whose type the caller of the function decided. It can be NULL.
 @derive(Copy) pub struct Any { pub oid: pgsys.Oid, priv d: u64, priv null: bool, priv at: view Context }
 
+/// Whether it is NULL.
 pub fn Any.is_null(a: Any) -> bool { a.null }
+/// The Datum itself, or `.None` for NULL.
 pub fn Any.datum(a: Any) -> Option<pgsys.Datum> { if a.null { .None } else { .Some(pgsys.Datum { v: a.d }) } }
 /// The value as a `T`, or `.None` for NULL: `a.get<i32>()?`, `a.get<pgood.Text>()?`. If it is of another type, that is an error.
 pub fn Any.get<T: Element + Shaped + Copy>(move a: Any) -> Option<T> from { a } needs { Mem } fails { Error } {

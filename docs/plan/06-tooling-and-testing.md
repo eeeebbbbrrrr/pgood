@@ -949,7 +949,7 @@ The tool is always built with plain `blood build`, never with `pgood`.
 | TOOLING-14 | Property helpers. **Next version**: `verify.property` does it for logic, with shrinking and replay, and in a server `random()` after `setseed` makes the input, as in `bloodstore`'s comparison with `hstore` | TOOLING-11, TYPES-W3 | a planted conversion bug is found and shrunk; the token replays it |
 | TOOLING-15 | Sanitizer and Valgrind modes. **Next version**: they need a Postgres that is built for them, and assert builds with `CLOBBER_FREED_MEMORY` and the leak check find the common mistakes | TOOLING-2, TOOLING-11 | planted bugs are reported |
 | TOOLING-16 | `pgood lsp` | TOOLING-6, TOOLING-P6 | recorded sessions pass; switching majors changes diagnostics; excluded code is marked |
-| TOOLING-16a | `pgood show` **Done**, with `tool/index` | RULES-W10 | someone who knows only Postgres's name for a function can call it without opening a generated file |
+| TOOLING-16a | `pgood show` **Done**, with `tool/index` | RULES-W10 | someone who knows only Postgres's name for a function can call it without opening a generated file. `pgood show pgood` is docs/reference.md; a test compares the page with the sources, and refuses a new name that is in no list or has no comment |
 | TOOLING-16b | Editor extensions, after 1.0 | TOOLING-16 | each starts the server in a new project |
 | TOOLING-17 | Bench | TOOLING-11 | reports overhead against C with intervals |
 | TOOLING-18 | `package`: tar, symbols, licenses, any CPU **Done** (12.2) | TOOLING-7, BINDINGS-W11 | a tar built in each container installs, loads and is removed; no local path in any shipped file; two builds are identical |

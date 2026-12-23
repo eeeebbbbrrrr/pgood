@@ -15,6 +15,7 @@ pub struct Session<T> { pub value: Option<T> }
 
 /// The value, which `make` makes if there is none.
 pub fn Cache.get<T: std.Storable>(mut c: Cache<T>, make: () -> T fails E) -> view T from { c, make } fails { E } { kept(mut c.value, make)? }
+/// The value, which `make` makes if there is none.
 pub fn Session.get<T: std.Storable>(mut s: Session<T>, make: () -> T fails E) -> view T from { s, make } fails { E } { kept(mut s.value, make)? }
 priv fn kept<T: std.Storable>(mut v: Option<T>, make: () -> T fails E) -> view T from { v, make } fails { E } {
     if v is .None { v = .Some(make()?) }

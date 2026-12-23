@@ -21,9 +21,13 @@ pub service Log {
 pub fn log(level: Level, r: Error) needs { Log } fails { Error } { Log.send(level, r)? }
 /// Whether anybody would see it. Ask first if the message is expensive to make.
 pub fn logs(level: Level) -> bool needs { Log } { Log.wanted(level) }
+/// A message of level DEBUG1.
 pub fn debug(m: str) needs { Log } fails { Error } { Log.send(.Debug1, Error.new(0, m))? }
+/// A message of level INFO, which the client always gets.
 pub fn info(m: str) needs { Log } fails { Error } { Log.send(.Info, Error.new(0, m))? }
+/// A NOTICE: `pgood.notice("$n rows")?`.
 pub fn notice(m: str) needs { Log } fails { Error } { Log.send(.Notice, Error.new(0, m))? }
+/// A WARNING.
 pub fn warning(m: str) needs { Log } fails { Error } { Log.send(.Warning, Error.new(pgsys.ERRCODE_WARNING, m))? }
 
 pub layer Log.Live: Log needs { pgsys.Raw } {

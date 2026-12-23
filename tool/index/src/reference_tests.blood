@@ -1,0 +1,24 @@
+namespace index
+
+test "docs/reference.md is what the sources say, and leaves nothing out" {
+    provide { std.sys.Host } {
+        let x = Names {}
+        for f in base.files_in("../runtime/pgood")? { x.read(f, base.read("../runtime/pgood/$f")?, false) }
+        // A new name goes into SECTIONS or INNER, in reference.blood.
+        assert std.text.join(x.unlisted(), " ") == ""
+        assert std.text.join(x.untold(), " ") == ""
+        // If this fails: `pgood show pgood > docs/reference.md`
+        assert base.read("../docs/reference.md")?.trim() == x.reference().trim()
+    }
+}
+test "a signature on the page has its closures, and code in a comment stays code" {
+    let x = Names {}
+    x.read("a.blood", """
+        namespace pgood
+        /// Runs it:
+        ///
+        ///     cx.scratch() { a => () }?
+        pub fn notice<T>(body: Context -> T from { cx } fails E) -> T from { cx } needs { Mem } fails { E } { body(cx)? }
+        """, true)
+    assert x.reference().contains("- `notice<T>(body: Context -> T from { cx } fails E) -> T` ?: Runs it:\n\n```blood\ncx.scratch() { a => () }?\n```\n")
+}

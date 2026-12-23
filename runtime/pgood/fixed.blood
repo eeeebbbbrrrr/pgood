@@ -22,23 +22,36 @@ priv const EPOCH_US: i64 = 946684800000000
 
 /// `.None` for an infinity.
 pub fn Date.to_std(d: Date) -> Option<std.time.Date> { if d.is_finite() { .Some(std.time.civil_from_days(d.days.to_i64() + EPOCH_DAYS)) } else { .None } }
+/// The same day.
 pub fn Date.from_std(d: std.time.Date) -> Date { Date { days: (std.time.days_from_civil(d) - EPOCH_DAYS).to_i32() } }
+/// Whether it is no infinity.
 pub fn Date.is_finite(d: Date) -> bool { d != Date.infinity() && d != Date.minus_infinity() }
+/// SQL's `infinity`.
 pub fn Date.infinity() -> Date { Date { days: std.i32.MAX } }
+/// SQL's `-infinity`.
 pub fn Date.minus_infinity() -> Date { Date { days: std.i32.MIN } }
 
 /// `.None` for an infinity, and outside the years 1677 to 2262, which are all that Blood's nanoseconds reach.
 pub fn Timestamp.to_std(t: Timestamp) -> Option<std.time.Timestamp> { nanoseconds(t.us) }
 /// Rounds down to a microsecond.
 pub fn Timestamp.from_std(t: std.time.Timestamp) -> Timestamp { Timestamp { us: microseconds(t) } }
+/// The day that it is in. An infinity stays one.
 pub fn Timestamp.date(t: Timestamp) -> Date { if t == Timestamp.infinity() { Date.infinity() } else if t == Timestamp.minus_infinity() { Date.minus_infinity() } else { Date { days: floor_div(t.us, DAY_US).to_i32() } } }
+/// Whether it is no infinity.
 pub fn Timestamp.is_finite(t: Timestamp) -> bool { t.us != std.i64.MAX && t.us != std.i64.MIN }
+/// SQL's `infinity`.
 pub fn Timestamp.infinity() -> Timestamp { Timestamp { us: std.i64.MAX } }
+/// SQL's `-infinity`.
 pub fn Timestamp.minus_infinity() -> Timestamp { Timestamp { us: std.i64.MIN } }
+/// `.None` for an infinity, and outside the years 1677 to 2262.
 pub fn TimestampTz.to_std(t: TimestampTz) -> Option<std.time.Timestamp> { nanoseconds(t.us) }
+/// Rounds down to a microsecond.
 pub fn TimestampTz.from_std(t: std.time.Timestamp) -> TimestampTz { TimestampTz { us: microseconds(t) } }
+/// Whether it is no infinity.
 pub fn TimestampTz.is_finite(t: TimestampTz) -> bool { t.us != std.i64.MAX && t.us != std.i64.MIN }
+/// SQL's `infinity`.
 pub fn TimestampTz.infinity() -> TimestampTz { TimestampTz { us: std.i64.MAX } }
+/// SQL's `-infinity`.
 pub fn TimestampTz.minus_infinity() -> TimestampTz { TimestampTz { us: std.i64.MIN } }
 
 priv fn floor_div(a: i64, b: i64) -> i64 { let q = a / b

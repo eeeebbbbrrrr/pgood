@@ -30,6 +30,7 @@ pub struct Error {
     /// What `during` added to an error from Postgres.
     pub added: str = ""
 }
+/// An error with an SQLSTATE and a message. `pgsys` has the states: `pgsys.ERRCODE_CHECK_VIOLATION`.
 pub fn Error.new(state: i32, message: view str) -> Error { Error { state, message: message.to_owned() } }
 /// The SQLSTATE as users see it: "22012".
 pub fn Error.sqlstate(e: Error) -> str {

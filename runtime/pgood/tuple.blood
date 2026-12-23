@@ -9,7 +9,7 @@ namespace pgood
 
 /// A handle: a copy of it is the same row. Its values can be changed. Nothing happens to the row that it was opened from.
 @derive(Copy) pub struct Tuple { priv desc: std.ffi.MutPtr<pgsys.TupleDescData>, priv words: std.ffi.MutPtr<pgsys.Datum>, priv nulls: std.ffi.MutPtr<bool>, priv at: view Context }
-/// `place` is what `get` and `set` take.
+/// One column of a row: `t.get(c)` and `t.set(c, x)` take it.
 @derive(Copy) pub struct Column { pub place: u64, pub name: view str, pub typ: pgsys.Oid, pub typmod: i32 }
 
 /// Opens a row. `row` must be the datum of one, and last as long as `cx`.

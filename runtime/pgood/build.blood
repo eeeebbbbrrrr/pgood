@@ -11,7 +11,9 @@ pub struct ByteaBuilder { priv g: Growing }
 
 /// `room` is a guess at its length in bytes. A guess that is too low costs a move or two.
 pub fn Context.text_builder(cx: Context, room: u64) -> TextBuilder from { cx } needs { Mem } fails { Error } { TextBuilder { g: Mem.growing(cx, room)? } }
+/// Adds text at the end.
 pub fn TextBuilder.push(mut b: TextBuilder, s: str) needs { Mem } fails { Error } { Mem.append(mut b.g, s)? }
+/// Adds a number, in decimal digits.
 pub fn TextBuilder.push_int(mut b: TextBuilder, n: i64) needs { Mem } fails { Error } {
     let digits: [u8; 20] = [0u8; 20]
     let (i, left): (u64, i64) = (20, n)
@@ -25,15 +27,20 @@ pub fn TextBuilder.push_int(mut b: TextBuilder, n: i64) needs { Mem } fails { Er
 }
 /// Its length in bytes so far.
 pub fn TextBuilder.len(b: TextBuilder) -> u64 { b.g.len }
+/// The finished value, which is not copied again.
 pub fn TextBuilder.finish(move b: TextBuilder) -> Text from { b } needs { Mem } fails { Error } { let TextBuilder { g } = move b
     Text { v: Mem.finish_text(move g)? } }
 
+/// The same for bytes: `room` is a guess at their number.
 pub fn Context.bytea_builder(cx: Context, room: u64) -> ByteaBuilder from { cx } needs { Mem } fails { Error } { ByteaBuilder { g: Mem.growing(cx, room)? } }
+/// Adds bytes at the end.
 pub fn ByteaBuilder.push(mut b: ByteaBuilder, x: [u8]) needs { Mem } fails { Error } { Mem.append(mut b.g, x)? }
 /// Writes over what is there, for a length or a checksum that is known only later. It must lie within what was pushed.
 pub fn ByteaBuilder.set_at(mut b: ByteaBuilder, from: u64, x: [u8]) needs { Mem } { assert from + x.len() <= b.g.len
     Mem.overwrite(mut b.g, from, x) }
+/// Its length in bytes so far.
 pub fn ByteaBuilder.len(b: ByteaBuilder) -> u64 { b.g.len }
+/// The finished value, which is not copied again.
 pub fn ByteaBuilder.finish(move b: ByteaBuilder) -> Bytea from { b } needs { Mem } { let ByteaBuilder { g } = move b
     Bytea { v: Mem.finish_bytes(move g) } }
 
@@ -71,6 +78,7 @@ impl Flat for Timestamp { fn put(move v: Vec<Timestamp>) -> Window { .Timestamps
 impl Flat for TimestampTz { fn put(move v: Vec<TimestampTz>) -> Window { .Timestamptzs { v } }
     fn take(move w: Window) -> Vec<TimestampTz> { match move w { .Timestamptzs { v } => v, _ => [] } } }
 
+/// An array of `n` elements to write in place, for a type of a fixed size.
 pub fn Context.new_array<T: Shaped + Flat + Copy>(cx: Context, n: u64) -> NewArray<T> from { cx } needs { Mem } fails { Error } { NewArray { r: Mem.room(cx, shape_of<T>(), n)? } }
 /// Lends the array as `mut [T]`.
 pub fn NewArray.fill<T: Flat + std.Storable>(mut a: NewArray<T>, body: (mut [T]) -> () fails E) needs { Mem } fails { E } { fill_room<T>(mut a.r) { x => body(mut x)? }? }
@@ -81,6 +89,7 @@ priv fn fill_room<T: Flat + std.Storable>(mut r: Room, body: (mut [T]) -> () fai
     let out = w[0].view_of_mut()
     body(mut out)?
 }
+/// The finished value, which is not copied again.
 pub fn NewArray.finish<T>(move a: NewArray<T>) -> Array<T> from { a } { Array { v: Contents { d: a.r.d, at: a.r.at } } }
 
 // ---- behind the service

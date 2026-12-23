@@ -73,9 +73,11 @@ impl<T: IntoCell> IntoCell for Option<T> { fn emit(x: Option<T>, k: Cell -> ()) 
 /// How many elements it has, and in each dimension its length and where its subscripts begin.
 @derive(Copy) pub struct Extent { pub len: u64, pub dims: [i32], pub lower_bounds: [i32] }
 
+/// How many elements it has, in all dimensions together.
 pub fn Array.len<T>(move a: Array<T>) -> u64 needs { Mem } fails { Error } { Mem.extent(a.v)?.len }
 /// The length of each dimension. An empty array has none.
 pub fn Array.dims<T>(move a: Array<T>) -> [i32] from { a } needs { Mem } fails { Error } { Mem.extent(a.v)?.dims }
+/// Where the subscripts of each dimension begin: 1, unless somebody chose otherwise.
 pub fn Array.lower_bounds<T>(move a: Array<T>) -> [i32] from { a } needs { Mem } fails { Error } { Mem.extent(a.v)?.lower_bounds }
 /// The same value, fetched and decompressed if it has to be. Every other operation does that again each time.
 pub fn Array.inline<T>(move a: Array<T>, cx: Context) -> Array<T> from { cx, a } needs { Mem } fails { Error } { Array { v: Mem.inline(cx, a.v)? } }
@@ -101,6 +103,7 @@ pub fn Array.to_vec<T: Element + Shaped + Copy>(move a: Array<T>) -> Vec<Option<
 }
 /// `d` must be the datum of such an array, and last as long as `cx`.
 pub fn array_in<T>(cx: Context, d: u64) -> Array<T> from { cx } needs { std.Unsafe } { Array { v: Contents { d, at: cx } } }
+/// As a Datum, for the functions of `pgsys` and `pgapi`.
 pub fn Array.datum<T>(a: Array<T>) -> pgsys.Datum { pgsys.Datum { v: a.v.d } }
 
 /// Out parameters of one call.

@@ -102,6 +102,7 @@ pub fn Context.bytes(cx: Context, b: [u8]) -> Bytea from { cx } needs { Mem } fa
 pub fn Context.c_string(cx: Context, s: str) -> view pgapi.CString from { cx } needs { Mem } fails { Error } { Mem.c_string(cx, s)? }
 /// A `name` in this context. More than 63 bytes are an error.
 pub fn Context.name(cx: Context, s: str) -> Name from { cx } needs { Mem } fails { Error } { Mem.name(cx, s)? }
+/// The C pointer, for a function of `pgsys` that takes a context.
 pub fn Context.raw(cx: Context) -> std.ffi.MutPtr<pgsys.MemoryContextData> needs { std.Unsafe, Core } { std.ffi.MutPtr.from_raw(address_of_one<Context>(cx)) }
 
 // ---- memory that Postgres gets: for a function whose result or argument is a pointer
@@ -127,6 +128,7 @@ pub fn Context.zeroed<T: Copy>(cx: Context) -> std.ffi.MutPtr<T> needs { pgsys.R
 pub fn Child.cx(c: Child) -> view Context from { c } needs { Mem } { Mem.lent(c) }
 /// Frees what is in it, and keeps the context.
 pub fn Child.reset(mut c: Child) needs { Mem } { Mem.reset(mut c) }
+/// Frees the context and all that is in it.
 pub fn Child.delete(move c: Child) needs { Mem } { Mem.delete(move c) }
 /// Puts it under `longer`, with all that is in it. From now on it ends when `longer` does.
 pub fn Child.keep(move c: Child, longer: Context) -> view Context from { longer } needs { Mem } { Mem.keep(move c, longer) }

@@ -15,6 +15,7 @@ priv fn show_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host }
     let x = index.names_in(dir, paths, (asked.any { a => a.starts_with("std.") }))?
     let missing = false
     for a in asked {
+        if a == "pgood" { say(x.reference()); continue }
         let these = x.named(a)
         let near = if these.is_empty() { x.like(a) } else { [] }
         if near.len() == 1 { these = near.clone() }

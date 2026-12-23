@@ -26,28 +26,42 @@ pub fn Text.inline(move t: Text, cx: Context) -> Text from { cx, t } needs { Mem
 pub fn Text.copy_to(move t: Text, cx: Context) -> Text from { cx } needs { Mem } fails { Error } { Text { v: Mem.copy(cx, t.v)? } }
 /// `len` characters from character `from`, counted from 0, or as many as there are.
 pub fn Text.slice(move t: Text, cx: Context, from: u64, len: u64) -> Text from { cx } needs { Mem } fails { Error } { Text { v: Mem.text_slice(cx, t.v, from, len)? } }
+/// The same value as a `varchar`.
 pub fn Text.varchar(move t: Text) -> Varchar from { t } { Varchar { v: t.v } }
+/// The same value as a `char(n)`.
 pub fn Text.bpchar(move t: Text) -> BpChar from { t } { BpChar { v: t.v } }
+/// The same value as a `text`.
 pub fn Varchar.text(move t: Varchar) -> Text from { t } { Text { v: t.v } }
+/// The same value as a `text`, with its padding.
 pub fn BpChar.text(move t: BpChar) -> Text from { t } { Text { v: t.v } }
 
+/// The bytes, without a copy if they are inline. If they are not, each call fetches them again: use `inline` to do so once.
 pub fn Bytea.as_bytes(move b: Bytea) -> [u8] from { b } needs { Mem } fails { Error } { Mem.bytes_of(b.v)? }
+/// Its length in bytes, for which nothing is fetched or decompressed.
 pub fn Bytea.size(move b: Bytea) -> u64 needs { Mem } fails { Error } { Mem.size_of(b.v)? }
+/// The same value, fetched and decompressed if it has to be.
 pub fn Bytea.inline(move b: Bytea, cx: Context) -> Bytea from { cx, b } needs { Mem } fails { Error } { Bytea { v: Mem.inline(cx, b.v)? } }
+/// A copy that lives as long as `cx`.
 pub fn Bytea.copy_to(move b: Bytea, cx: Context) -> Bytea from { cx } needs { Mem } fails { Error } { Bytea { v: Mem.copy(cx, b.v)? } }
 /// `len` bytes from `from`, or as many as there are. Of a value stored elsewhere without compression, only these are read.
 pub fn Bytea.slice(move b: Bytea, cx: Context, from: u64, len: u64) -> Bytea from { cx } needs { Mem } fails { Error } { Mem.slice(cx, b.v, from, len)? }
 
+/// The identifier as text.
 pub fn Name.as_str(move n: Name) -> view str from { n } needs { Mem } fails { Error } { Mem.str_of_name(n)? }
 
 // ---- for code that has pgsys.Raw
 
 /// `d` must be of this SQL type, and last as long as `cx`.
 pub fn Text.from_datum(cx: Context, d: pgsys.Datum) -> Text from { cx } needs { std.Unsafe } { Text { v: Contents { d: d.v, at: cx } } }
+/// `d` must be a `bytea`, and last as long as `cx`.
 pub fn Bytea.from_datum(cx: Context, d: pgsys.Datum) -> Bytea from { cx } needs { std.Unsafe } { Bytea { v: Contents { d: d.v, at: cx } } }
+/// `d` must be a `name`, and last as long as `cx`.
 pub fn Name.from_datum(cx: Context, d: pgsys.Datum) -> Name from { cx } needs { std.Unsafe } { Name { d: d.v, at: cx } }
+/// As a Datum, for the functions of `pgsys` and `pgapi`.
 pub fn Text.datum(t: Text) -> pgsys.Datum { pgsys.Datum { v: t.v.d } }
+/// As a Datum, for the functions of `pgsys` and `pgapi`.
 pub fn Bytea.datum(b: Bytea) -> pgsys.Datum { pgsys.Datum { v: b.v.d } }
+/// As a Datum, for the functions of `pgsys` and `pgapi`.
 pub fn Name.datum(n: Name) -> pgsys.Datum { pgsys.Datum { v: n.d } }
 
 priv fn varlena(d: u64) -> std.ffi.MutPtr<pgsys.varlena> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(d) }

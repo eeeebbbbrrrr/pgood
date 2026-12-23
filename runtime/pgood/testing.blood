@@ -7,6 +7,7 @@
 /// It is no way to run queries in an extension: it knows only text, and plans each statement again.
 namespace pgood.testing
 
+/// SQL as the test's own session runs it.
 pub service Server {
     /// Runs statements for what they do.
     fn run(sql: str) fails { pgood.Error };

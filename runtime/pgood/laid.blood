@@ -106,6 +106,7 @@ pub fn laid_has(p: u64, at: u64, b: [u8]) -> bool needs { std.Unsafe, Core } { s
 
 /// A stored value of the type `T` that `T.builder(cx, room)?` made.
 @derive(Copy) pub struct Made<T> { priv d: u64, priv at: view Context }
+/// As a Datum, for the functions of `pgsys` and `pgapi`.
 pub fn Made.datum<T>(move m: Made<T>) -> pgsys.Datum { pgsys.Datum { v: m.d } }
 /// What the generated builders have inside. Texts and lists are written in the order of the fields. `len` bytes are there after
 /// the header, and there is place for `room`. The text or list numbered `part` is being written, and began at `from`.
@@ -220,6 +221,7 @@ pub fn Stored.len<T>(m: Stored<T>) -> u64 { m.rest.len }
 @inline(always) pub fn Stored.text<T: EndsInText + Copy>(move m: Stored<T>, cx: Context, from: u64, len: u64) -> view str from { cx, m } needs { Mem } fails { Error } { let Stored { rest, .. } = m
     if rest.has(from, len) && begins(rest.here, from) && begins(rest.here, from + len) { return rest.here[from..from + len] }
     Mem.piece_of_text(cx, rest, from, len)? }
+/// The same for a last field of bytes.
 @inline(always) pub fn Stored.bytes<T: EndsInBytes + Copy>(move m: Stored<T>, cx: Context, from: u64, len: u64) -> [u8] from { cx, m } needs { Mem } fails { Error } { let Stored { rest, .. } = m
     if rest.has(from, len) { let all: [u8] = rest.here
         return all[from..from + len] }
