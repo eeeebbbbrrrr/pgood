@@ -1,51 +1,24 @@
-/// Boundary probes: Postgres errors, Blood traps and Postgres globals across the C ABI.
-namespace boundary
+/// Errors, traps and globals across the C boundary: the smallest extension there is.
+namespace rt
 
-pub extern service Pg {
-    /// Calls Postgres `int4pl` inside PG_TRY; negative means an ERROR was caught and saved.
-    fn int4pl(a: i32, b: i32, mut out: i32) -> i32 = "pp_shim_int4pl";
-    fn note_defer() = "pp_note_defer";
-    @c_symbol("work_mem")
-    fn work_mem() -> std.ffi.MutPtr<i32>;
-    @c_symbol("CurrentMemoryContext")
-    fn current_context() -> std.ffi.MutPtr<u64>;
+fn sum(a: i32, b: i32) -> i32 needs { std.Unsafe, Pg } fails { pgood.Error } {
+    defer note()
+    let r = pgsys.OidFunctionCall2Coll(pgsys.Oid { v: 177 }, pgsys.Oid { v: 0 }, pgsys.Datum { v: a.to_u64() }, pgsys.Datum { v: b.to_u64() })?      // int4pl
+    r.v.to_i32()
 }
-
-pub struct PgError { code: i32 }
-
-priv fn add_one_level(a: i32, b: i32) -> i32 needs { Pg } fails { PgError } {
-    defer Pg.note_defer()
-    let out: i32 = 0
-    let rc = Pg.int4pl(a, b, mut out)
-    if rc < 0 { fail PgError { code: rc } }
+@export("sql_add") pub fn add(a0: i32, a1: i32) -> i32 { provide { std.Unsafe, Pg } {
+    try { sum(a0, a1)? } catch { e => { hand_over(e)
+        0i32 } }
+} }
+@export("sql_pick") pub fn pick(a0: i32) -> i32 { provide { std.Unsafe, Pg } {
+    defer note()
+    let xs: Vec<i32> = [1, 2, 3]
+    xs[a0.to_u64()]
+} }
+/// The globals as Blood sees them, by address: no C reads them for it.
+@export("sql_memory_setting") pub fn memory_setting() -> i32 { provide { std.Unsafe, Pg } { pgsys.Globals.work_mem().read() } }
+@export("sql_context_name") pub fn context_name() -> u64 { provide { std.Unsafe, Pg } {
+    let out: u64 = 0
+    try { out = ret_text(pgood.c_text(pgsys.Globals.CurrentMemoryContext().read().read().name.raw()))? } catch { e => hand_over(e) }
     out
-}
-
-@export("pp_add_body")
-pub fn add_body(a: i32, b: i32, mut out: i32) -> i32 {
-    provide { Pg } {
-        try {
-            out = add_one_level(a, b)?
-            0i32
-        } catch {
-            PgError { code } => code
-        }
-    }
-}
-
-@export("pp_trap_body")
-pub fn trap_body(i: u64) -> i32 {
-    provide { Pg } {
-        defer Pg.note_defer()
-        let xs: Vec<i32> = [1, 2, 3]
-        xs[i]
-    }
-}
-
-@export("pp_globals_body")
-pub fn globals_body(mut ctx: u64) -> i32 {
-    provide { Pg, std.Unsafe } {
-        ctx = Pg.current_context().read()
-        Pg.work_mem().read()
-    }
-}
+} }

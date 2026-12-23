@@ -1,15 +1,35 @@
 # proves: 05 section 4: scalar settings are one load, checks are pure Blood and may trap, scoped changes are undone on every path
 # needs: blood pg
 # modes: dev release
-cp "$PROBES/api/common/frame.h" .
-blood_lib . s.a; shim shim.o shim.c -I.; link_so s.so shim.o s.a
-pg_up "shared_preload_libraries='$PWD/s.so'" "probe.dir='/from/file'"
+SETTINGS="shared_preload_libraries='$PWD/rt.so'
+probe.dir='/from/file'"
+. "$PROBES/runtime/common/build.sh"
 force=debug_parallel_query; [ "$PG_MAJOR" = 15 ] && force=force_parallel_mode
-sql -q -v so="$PWD/s.so" -v force=$force -f probe.sql | plain | sed -E '/^LOCATION/d; s,#[0-9a-f]{64},,' > got    # a trap in a closure names it by a hash
+cat > probe.sql <<Q
+\\set VERBOSITY verbose
+\\echo '-- defaults, the configuration file, then SET'
+select read_all();
+set probe.rows = 20; set probe.ratio = 0.25; set probe.loud = on; set probe.dir = '/set'; select read_all();
+\\echo '-- refused by the range, by the check, by a trap in the check; the old value stays'
+set probe.rows = 101; set probe.dir = 'relative'; set probe.dir = '/trap'; show probe.dir;
+\\echo '-- the check also runs in a parallel worker as it starts'
+set $force = on; select read_all(); reset $force;
+\\echo '-- the assign hook only counts, and a rollback counts too'
+select change_count() > 0; begin; set probe.rows = 30; rollback; select change_count();
+\\echo '-- changed for one closure: returns, Postgres error, trap, author error. Restored each time'
+select scoped(0); select read_all();
+select scoped(1); select read_all();
+select scoped(2); select read_all();
+select scoped(3); select read_all();
+select many(3000), frame_state(); select read_all();
+\\echo '-- control: without a scope the change outlives the function'
+select scoped(4) is not null; show probe.rows;
+Q
+sql -q -f probe.sql | plain | sed -E '/^LOCATION/d; s/(blood):[0-9]+/\1:N/' > got
 same "output" expected got
 # Only an assert-enabled server wipes freed memory, and 15 keeps settings in malloc memory it does not wipe.
-if [ "$(sql -c 'show debug_assertions')" = on ] && [ "$PG_MAJOR" -ge 16 ]; then
-  is "control: a pointer kept across SET reads freed memory" t "$(sql -c 'select stale_dir()')"
+if [ "$ASSERTS" = on ] && [ "$PG_MAJOR" -ge 16 ]; then
+  is "control: a pointer kept across SET reads freed memory" 1 "$(q 'select stale_dir()')"
 fi
 no_crash
 pg_down; echo "probe.dir='relative'" >> "$PGD/postgresql.conf"

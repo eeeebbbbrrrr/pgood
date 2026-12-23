@@ -15,20 +15,35 @@ pub fn sum4(xs: [i32]) -> i64 {
 /// What the generator would write.
 namespace glue
 
-@export("b_fsum") pub fn fsum(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim, pg.Saw } {
-    pg.run(c, { cx => try {
+@export("sql_fsum") pub fn fsum(fcinfo: u64) -> u64 { provide { std.Unsafe, pg.Pg } { provide { pg.Low.Live, pg.Saw.Live } {
+    pg.run(fcinfo, "v", { cx, a => try {
         let xs: [f64] = pg.arg_slice(cx, a, 0)?
-        pg.Saw.f64s(xs)
-        pg.ret(cx, ext.sum(xs))? } }, mut out) } }
-@export("b_isum") pub fn isum(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim, pg.Saw } {
-    pg.run(c, { cx => try {
+        pg.saw_all(xs)
+        pg.ret(cx, ext.sum(xs))? } }) } } }
+@export("sql_isum") pub fn isum(fcinfo: u64) -> u64 { provide { std.Unsafe, pg.Pg } { provide { pg.Low.Live, pg.Saw.Live } {
+    pg.run(fcinfo, "v", { cx, a => try {
         let xs: [i32] = pg.arg_slice(cx, a, 0)?
-        pg.Saw.i32s(xs)
-        pg.ret(cx, ext.sum4(xs))? } }, mut out) } }
+        pg.saw_all(xs)
+        pg.ret(cx, ext.sum4(xs))? } }) } } }
 /// Control: an owned copy of the same elements.
-@export("b_fsum_owned") pub fn fsum_owned(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim, pg.Saw } {
-    pg.run(c, { cx => try {
+@export("sql_fsum_owned") pub fn fsum_owned(fcinfo: u64) -> u64 { provide { std.Unsafe, pg.Pg } { provide { pg.Low.Live, pg.Saw.Live } {
+    pg.run(fcinfo, "v", { cx, a => try {
         let xs: [f64] = pg.arg_slice(cx, a, 0)?
         let own = xs.to_vec()
-        pg.Saw.f64s(own)
-        pg.ret(cx, ext.sum(own))? } }, mut out) } }
+        pg.saw_all(own)
+        pg.ret(cx, ext.sum(own))? } }) } } }
+
+/// `x := grow(x, v)`, by raw calls. "unpack" counts the calls that got a read-only array and had to copy it.
+@export("sql_grow") pub fn grow(d: u64, v: u64) -> u64 { provide { std.Unsafe, pg.Pg } {
+    let out: u64 = 0
+    try {
+        if !pgsys.VARATT_IS_EXTERNAL_EXPANDED_RW(std.ffi.MutPtr.from_raw(d)) { pg.tally(0, 1, 0, 0, 0) }
+        let e = pgsys.DatumGetExpandedArray(pgsys.Datum { v: d })?
+        pgsys.deconstruct_expanded_array(e)?
+        let at = std.ffi.MutPtr.from_raw<i32>(pgsys.palloc(4)?.raw())
+        at.write(e.read().nelems + 1)
+        let array = pgsys.EOHPGetRWDatum(std.ffi.MutPtr.from_raw(e.raw()))?
+        out = pgsys.array_set_element(array, 1, at, pgsys.Datum { v }, false, -1, 8, true, 'd')?.v
+    } catch { e => rt.hand_over(e) }
+    out
+} }

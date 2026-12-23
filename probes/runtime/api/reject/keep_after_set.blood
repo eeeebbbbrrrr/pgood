@@ -1,0 +1,6 @@
+namespace pgood
+fn wrong(mut last: Keep, t: Text) -> u64 needs { Mem, Keeping } fails { Error } {
+    let .Some(old) = Keeping.get(last) else { return 0 }
+    Keeping.set(mut last, t)?
+    Mem.as_str(old)?.len
+}

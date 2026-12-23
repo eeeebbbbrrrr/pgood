@@ -1,24 +1,24 @@
 /// What the generator would write.
 namespace glue
 
-@export("b_add_opt") pub fn add_opt(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } {
-    pg.run(c, { cx => try { pg.ret(cx, ext.add_opt(pg.arg(cx, a, 0)?, pg.arg_opt(cx, a, 1)))? } }, mut out) } }
-@export("b_label") pub fn label(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } {
-    pg.run(c, { cx => try { pg.ret(cx, ext.label(pg.arg_str(cx, a, 0)?))? } }, mut out) } }
-@export("b_dist1") pub fn dist1(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim, pg.Saw } {
-    pg.run(c, { cx => try {
+@export("sql_add_opt") pub fn add_opt(fcinfo: u64) -> u64 { provide { std.Unsafe, pg.Pg } { provide { pg.Low.Live } {
+    pg.run(fcinfo, "ww", { cx, a => try { pg.ret(cx, ext.add_opt(pg.arg(cx, a, 0)?, pg.arg_opt(cx, a, 1)))? } }) } } }
+@export("sql_label") pub fn label(fcinfo: u64) -> u64 { provide { std.Unsafe, pg.Pg } { provide { pg.Low.Live } {
+    pg.run(fcinfo, "v", { cx, a => try { pg.ret(cx, ext.label(pg.arg_str(cx, a, 0)?))? } }) } } }
+@export("sql_dist1") pub fn dist1(fcinfo: u64) -> u64 { provide { std.Unsafe, pg.Pg } { provide { pg.Low.Live, pg.Saw.Live } {
+    pg.run(fcinfo, "p", { cx, a => try {
         let p: view ext.Point = pg.arg_ref(cx, a, 0)
         pg.saw_ref(p)
-        pg.ret(cx, ext.dist1(p))? } }, mut out) } }
-@export("b_str_len") pub fn str_len(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim, pg.Saw } {
-    pg.run(c, { cx => try { pg.ret(cx, ext.str_len(pg.arg_str(cx, a, 0)?))? } }, mut out) } }
-@export("b_owned_len") pub fn owned_len(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim, pg.Saw } {
-    pg.run(c, { cx => try { pg.ret(cx, ext.owned_len(pg.arg_str(cx, a, 0)?))? } }, mut out) } }
-@export("b_text_len") pub fn text_len(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim, pg.Saw } { provide { pg.Mem.Live } {
-    pg.run(c, { cx => try { pg.ret(cx, ext.text_len(pg.arg(cx, a, 0)?)?)? } }, mut out) } } }
-@export("b_text_len_twice") pub fn text_len_twice(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim, pg.Saw } { provide { pg.Mem.Live } {
-    pg.run(c, { cx => try { pg.ret(cx, ext.text_len_twice(pg.arg(cx, a, 0)?)?)? } }, mut out) } } }
-@export("b_same") pub fn same(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } {
-    pg.run(c, { cx => try { pg.ret(cx, ext.same(pg.arg(cx, a, 0)?))? } }, mut out) } }
-@export("b_pick") pub fn pick(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } {
-    pg.run(c, { cx => try { pg.ret(cx, ext.pick(pg.arg(cx, a, 0)?, pg.arg(cx, a, 1)?, a[2].value != 0))? } }, mut out) } }
+        pg.ret(cx, ext.dist1(p))? } }) } } }
+@export("sql_str_len") pub fn str_len(fcinfo: u64) -> u64 { provide { std.Unsafe, pg.Pg } { provide { pg.Low.Live, pg.Saw.Live } {
+    pg.run(fcinfo, "v", { cx, a => try { pg.ret(cx, ext.str_len(pg.arg_str(cx, a, 0)?))? } }) } } }
+@export("sql_owned_len") pub fn owned_len(fcinfo: u64) -> u64 { provide { std.Unsafe, pg.Pg } { provide { pg.Low.Live, pg.Saw.Live } {
+    pg.run(fcinfo, "v", { cx, a => try { pg.ret(cx, ext.owned_len(pg.arg_str(cx, a, 0)?))? } }) } } }
+@export("sql_text_len") pub fn text_len(fcinfo: u64) -> u64 { provide { std.Unsafe, pg.Pg } { provide { pg.Low.Live, pg.Saw.Live, pg.Mem.Live } {
+    pg.run(fcinfo, "v", { cx, a => try { pg.ret(cx, ext.text_len(pg.arg(cx, a, 0)?)?)? } }) } } }
+@export("sql_text_len_twice") pub fn text_len_twice(fcinfo: u64) -> u64 { provide { std.Unsafe, pg.Pg } { provide { pg.Low.Live, pg.Saw.Live, pg.Mem.Live } {
+    pg.run(fcinfo, "v", { cx, a => try { pg.ret(cx, ext.text_len_twice(pg.arg(cx, a, 0)?)?)? } }) } } }
+@export("sql_same") pub fn same(fcinfo: u64) -> u64 { provide { std.Unsafe, pg.Pg } { provide { pg.Low.Live } {
+    pg.run(fcinfo, "v", { cx, a => try { pg.ret(cx, ext.same(pg.arg(cx, a, 0)?))? } }) } } }
+@export("sql_pick") pub fn pick(fcinfo: u64) -> u64 { provide { std.Unsafe, pg.Pg } { provide { pg.Low.Live } {
+    pg.run(fcinfo, "vvw", { cx, a => try { pg.ret(cx, ext.pick(pg.arg(cx, a, 0)?, pg.arg(cx, a, 1)?, a[2].value != 0))? } }) } } }

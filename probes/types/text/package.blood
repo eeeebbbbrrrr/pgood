@@ -1,1 +1,0 @@
-Package { name: "text", src: "src", ffi: Ffi { symbols: ["pgt_*", "b_*"] } }

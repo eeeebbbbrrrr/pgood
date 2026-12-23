@@ -3,12 +3,10 @@
 # project MAJOR   blanks the author's annotations in place, as the tool will before every build
 project() { awk -v major="$1" -f project.awk geo/src/geo.blood > geo.projected && mv geo.projected geo/src/geo.blood || exit 1; }
 
-# The library's public symbols: the magic function and two for each wrapper or tombstone in FILE.
-public() { echo Pg_magic_func; sed -nE 's/^PGOOD_(FUNCTION|TOMBSTONE)\(([a-z_0-9]+),.*/\2 pg_finfo_\2/p' "$1" | tr ' ' '\n'; }
-
-# geo_so OUT [clang args..]   the extension library from geo.a and wrappers.c
-geo_so() { local o=$1; shift; shim wrappers.o wrappers.c "$@"
-  EXPORTS=$(public wrappers.c | grep -v "${HIDE:-^$}" | tr '\n' ' ') link_so "$o" wrappers.o geo.a; }
+# with_server   the generated bindings in place of the stand-in, and rt.so from the workspace. Later, `library OUT`
+# builds it again from the sources as they are then.
+with_server() { project "$PG_MAJOR"; rm -r pgsys workspace.blood
+  MEMBERS="pgood geo glue" BUILD_ONLY=1 MODULE="geo 1.0"; . "$PROBES/runtime/common/build.sh"; }
 
 # image   a relocated view of the server, so that extensions can be installed without touching the real one.
 # Postgres finds its directories from where its executable is. Sets PG_BIN, EXTDIR, LIBDIR and SUFFIX.

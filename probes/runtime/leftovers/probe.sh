@@ -25,6 +25,7 @@ sql -c "select pg_terminate_backend(pid) from pg_locks where relation = 's'::reg
 quiet "no WARNING about a leaked resource"
 
 is "a background worker that fails outside a transaction exits, and its lock is free" "t t 1" "$(echo $(q 'select run_worker()') $(free) $(grep -c 'background worker "probe".* exited with exit code 1' "$WORK/pg.log"))"
+has "  it failed with the error that its body met" "cleanup failed too" "$WORK/pg.log"
 no_crash
 
 # What Postgres itself does not repair at a subtransaction abort is the same after a PL/pgSQL exception block. PGOOD leaves it alone.

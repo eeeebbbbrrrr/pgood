@@ -6,6 +6,7 @@ namespace pgood
 
 pub extern service Core {
     @c_symbol("pgood_call") fn current() -> std.ffi.MutPtr<std.ffi.MutPtr<Call>>;
+    @c_symbol("pgood_slot") fn slot() -> std.ffi.MutPtr<u64>;
     fn context_delete(c: u64) -> u64 = "pgsys_MemoryContextDelete";
 }
 

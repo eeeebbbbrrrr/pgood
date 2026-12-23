@@ -1,26 +1,21 @@
-# proves: A1, A3: four packages with layers over std.Unsafe run in a server; aborted frames and subtransaction rollback work
+# proves: A1, A3: an author's package with no unsafe code stands on layers, over generated bindings, in four packages
 # needs: blood pg
 # modes: dev release
-fns='greet child guarded run trap swallow deletes_n nest_level'
-EXPORTS="Pg_magic_func $(for f in $fns; do echo "$f pg_finfo_$f"; done | tr '\n' ' ')"
-blood_lib glue ws.a
-build() { local o=$1; shift; shim "$o.o" shim.c "$@"; link_so "$o.so" "$o.o" ws.a; }
-build ws; build nomark -DABORTS=0; build nounwind '-DUNWIND=&& 0'
-loop() { sed "s/:n /$2 /" trap_in_subxact.sql > loop.sql; sql -v so="$PWD/$1.so" -f loop.sql | plain; }
-
-pg_up
-sql -v so="$PWD/ws.so" -f probe.sql | plain | sed -E 's/#[0-9a-f]{64}//' > got
-same "output" expected got
-survived() { printf "NOTICE:  caught %s, transaction depth 1\n0\nalive|hello, still" "$1"; }
-is "2,000 traps in open subtransactions, caught by PL/pgSQL" "$(survived 2000)" "$(loop ws 2000)"
+# What a caught error, a trap and a subtransaction leave behind, with controls, is in runtime/subxact and runtime/traps.
+MEMBERS="ext glue"
+. "$PROBES/runtime/common/build.sh"
+is "borrowed text in, palloced text out; a child context is deleted once" "hello, Ann|100007|65002|1" "$(q "select greet('Ann'), length(greet(repeat('x', 100000))), child('AB'), defers()")"
+is "the same with a compressed value from a table" "t|600007|697000" "$(q 'create temp table t(v text)' "insert into t values (repeat('abc', 200000))" 'select pg_column_size(v) < 100000, length(greet(v)), child(v) from t')"
+is "recovered inside a subtransaction: an error, a nested trap, a nested error" "777|777|777" "$(q "select guarded('select 1/0'), guarded('select trap(99)'), guarded('select run(''select 1/0'')')")"
+is "nested SPI that succeeds" "5|1" "$(q "select guarded('select count(*) from generate_series(1,5)'), run('select trap(0)')")"
+is "a catch without a subtransaction does not hide the error" "1|ERROR:  22012: division by zero" "$(q "select swallow('select 1')" "select swallow('select 1/0')" | head -2 | paste -sd '|' -)"
+is "through two extension functions: the original message, context and origin" \
+  'ERROR:  22012: division by zero|CONTEXT:  SQL statement "select 1/0"|SQL statement "select run('"'select 1/0'"')"|LOCATION:  int4div, int.c:N' \
+  "$(q "select run('select run(''select 1/0'')')" | paste -sd '|' -)"
+is "the same for a trap: where it happened in the author's package" \
+  'ERROR:  XX000: Blood trap: bounds_check in ext:ext.trap at ext/src/ext.blood:N: index 99 out of bounds for len 3|CONTEXT:  SQL statement "select trap(99)"' \
+  "$(q "select run('select trap(99)')" | grep -v '^LOCATION' | sed 's/blood:[0-9]*/blood:N/' | paste -sd '|' -)"
+is "20,000 caught errors leave nothing behind" "20000|$CLEAN|0" "$(q "create function many() returns int language plpgsql as 'declare c int := 0; begin for i in 1..20000 loop begin perform run(''select 1/0''); exception when others then c := c + 1; end; end loop; return c; end'" \
+  "select many(), frame_state(), (select count(*) from pg_backend_memory_contexts where name in ('child', 'pgood error'))")"
 no_crash
-
-echo "\\ir setup.sql
-select swallow('select 1/0');" > swallow.sql
-o=$(sql -v so="$PWD/nomark.so" -f swallow.sql | plain)
-is "control: without the abort mark, a catch hides the error" 5 "$(echo "$o" | tail -1)"
-note "and leaves this behind: $(echo "$o" | grep -m1 WARNING)"
-no_crash "the abort-mark control leaves the server up"
-o=$(loop nounwind 3)
-[ "$o" != "$(survived 3)" ] && ok "control: without the rollback, three such traps break the session" || bad "control: without the rollback, three such traps break the session" "$o"
-note "that control: $(grep -m1 -oE "TRAP: [^,]*|terminated by signal.*" "$WORK/pg.log" || echo "$o" | tail -1)"
+is "the author's package asks for no unsafe service" 0 "$(grep -cE 'std\.Unsafe|std\.ffi|pgsys' ext/src/ext.blood)"

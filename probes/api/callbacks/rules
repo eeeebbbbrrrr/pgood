@@ -1,0 +1,3 @@
+macro LWLock *AddinShmemInitLock
+macro void pqsignal(int signo, pqsigfunc f)
+nothrow AddinShmemInitLock

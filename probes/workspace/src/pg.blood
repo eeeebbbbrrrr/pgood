@@ -1,0 +1,81 @@
+/// What an author sees: services whose layers stand on the generated bindings. The author names nothing unsafe.
+namespace pg
+
+@derive(Copy) @repr(C) priv struct Lent { b: [u8] }
+@derive(Copy) pub struct Text { priv d: u64 }
+pub fn Text.of_datum(d: u64) -> Text { Text { d } }
+pub fn Text.datum(t: Text) -> u64 { t.d }
+pub linear struct Context { priv p: u64 }
+pub service Mem {
+    fn text_bytes(t: Text) -> [u8] from { t } fails { pgood.Error };
+    fn text_new(s: [u8]) -> Text fails { pgood.Error };
+    fn child() -> Context fails { pgood.Error };
+    fn alloc_bytes(c: Context, s: [u8]) -> [u8] from { c } fails { pgood.Error };
+    fn delete(move c: Context);
+    fn enter(c: Context) -> u64;
+    fn leave(old: u64);
+}
+priv fn cx(p: u64) -> std.ffi.MutPtr<pgsys.MemoryContextData> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(p) }
+priv fn copy(to: u64, s: [u8]) needs { std.Unsafe } { let p = std.ffi.MutPtr.from_raw<u8>(to)
+    for i in 0..s.len() { p.write_at(i, s[i]) } }
+pub layer Mem.Live: Mem needs { std.Unsafe, rt.Pg } {
+    fn text_bytes(t: Text) -> [u8] fails { pgood.Error } {
+        let v = pgsys.pg_detoast_datum_packed(std.ffi.MutPtr.from_raw(t.d))?.raw()
+        let s = pgood.Core.slot()
+        s.write(pgsys.VARDATA_ANY(std.ffi.MutPtr.from_raw(v)).raw())
+        s.write_at(1, pgsys.VARSIZE_ANY_EXHDR(std.ffi.MutPtr.from_raw(v)))
+        std.ffi.Ptr.from_raw<Lent>(s.raw()).read().b
+    }
+    fn text_new(s: [u8]) -> Text fails { pgood.Error } {
+        let p = pgsys.palloc(s.len() + 4)?.raw()
+        pgsys.SET_VARSIZE(std.ffi.MutPtr.from_raw(p), s.len() + 4)
+        copy(p + 4, s)
+        Text { d: p }
+    }
+    fn child() -> Context fails { pgood.Error } {
+        Context { p: pgsys.AllocSetContextCreateInternal(pgsys.Globals.CurrentMemoryContext().read(), std.ffi.MutPtr.from_raw(c"child".as_ptr()), 0, 8192, 8388608)?.raw() } }
+    fn alloc_bytes(c: Context, s: [u8]) -> [u8] fails { pgood.Error } {
+        let p = pgsys.MemoryContextAlloc(cx(c.p), s.len())?.raw()
+        copy(p, s)
+        let at = pgood.Core.slot()
+        at.write(p)
+        at.write_at(1, s.len())
+        std.ffi.Ptr.from_raw<Lent>(at.raw()).read().b
+    }
+    fn delete(move c: Context) { let Context { p } = move c
+        if !rt.failed() { try { pgsys.MemoryContextDelete(cx(p))? } catch { _ => {} } }
+        rt.note() }
+    fn enter(c: Context) -> u64 { let old = pgsys.Globals.CurrentMemoryContext().read().raw()
+        pgsys.Globals.CurrentMemoryContext().write(cx(c.p))
+        old }
+    fn leave(old: u64) { pgsys.Globals.CurrentMemoryContext().write(cx(old)) }
+}
+pub service Spi {
+    fn exec(sql: str) -> i32 fails { pgood.Error };
+    fn begin() -> rt.Sub fails { pgood.Error, rt.Aborted };
+    fn commit(s: rt.Sub) fails { pgood.Error };
+    fn undo(s: rt.Sub);
+}
+pub layer Spi.Live: Spi needs { std.Unsafe, rt.Pg } {
+    fn exec(sql: str) -> i32 fails { pgood.Error } { rt.exec(sql)? }
+    fn begin() -> rt.Sub fails { pgood.Error, rt.Aborted } { rt.Sub.begin()? }
+    fn commit(s: rt.Sub) fails { pgood.Error } { s.commit()? }
+    fn undo(s: rt.Sub) { s.undo(false) }
+}
+pub bundle Backend = { Mem.Live, Spi.Live }
+
+pub fn with_child<T>(body: Context -> T from { body } fails E) -> T needs { Mem } fails { pgood.Error, E } {
+    let c = Mem.child()?
+    defer Mem.delete(move c)
+    let old = Mem.enter(c)
+    defer Mem.leave(old)
+    body(c)?
+}
+/// `rt.subxact`, for a caller that has only the layers.
+pub fn subxact<T>(body: () -> T from { body } fails E) -> T needs { Spi } fails { pgood.Error, rt.Aborted, E } {
+    let s = Spi.begin()?
+    errdefer Spi.undo(s)
+    let r = body()?
+    Spi.commit(s)?
+    r
+}

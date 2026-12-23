@@ -1,6 +1,6 @@
 # Probes
 
-Small programs that test an assumption the design depends on. They are evidence, not framework code, and the C here is a hand-written stand-in for what PGOOD will generate. What they showed is in [`docs/plan/PROBES.md`](../docs/plan/PROBES.md).
+Small programs that test an assumption the design depends on. They are evidence, not framework code. C comes from prototypes of the generators ([`bindings`](bindings/), [`runtime/common`](runtime/common/)); what is written by hand is test material or a baseline. What they showed is in [`docs/plan/PROBES.md`](../docs/plan/PROBES.md).
 
 ## Running them
 
@@ -9,7 +9,7 @@ You need Blood 0.0.19, clang, and one or more Postgres installs with server head
 ```sh
 PG_BINS="/path/to/17/bin /path/to/18/bin" probes/run     # everything
 probes/run runtime                                       # one area
-probes/run -v runtime/frames                             # one probe, with every check
+probes/run -v runtime/errors                             # one probe, with every check
 probes/run -l                                            # what each probe proves
 ```
 

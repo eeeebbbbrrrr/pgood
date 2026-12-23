@@ -8,7 +8,7 @@ Reviews `REQUIREMENTS.md`, `PROBES.md`, `PACKAGES.md` and specs 00 to 06 as they
 - **VERIFIED**: read at the symbol cited.
 - **REASONED**: follows from the spec text and cited source, not executed.
 
-The programs (V1 to V7 in [section 5](#5-probes-from-this-review)) are in local scratch space. V1 to V4 now live on as the controls in `probes/fixes`.
+The programs (V1 to V7 in [section 5](#5-probes-from-this-review)) are in local scratch space. Where V1 to V4 live on is in [PROBES.md](PROBES.md).
 
 ## 1. Verdict
 
@@ -259,7 +259,7 @@ RAN claims in the specs were not repeated, apart from the overlaps above.
 
 ## 8. Dispositions
 
-Written while reconciling the specs. **Fixed** means that the affected specs now say something else, and where the finding was about behavior, how the new design was checked. **RAN** here means the C stand-in in [`probes/fixes`](../../probes/fixes/) on assert builds of all five majors, macOS arm64, unless it says otherwise; F1 to F10 are in [PROBES.md](PROBES.md). None of the fixes has run as Blood under generated glue, because that does not exist; [PLAN.md](PLAN.md)'s exit criteria for M1 to M4 repeat them.
+Written while reconciling the specs. **Fixed** means that the affected specs now say something else, and where the finding was about behavior, how the new design was checked. **RAN** here means a C stand-in, since removed, on assert builds of all five majors, macOS arm64, unless it says otherwise; F1 to F10 are in [PROBES.md](PROBES.md). None of the fixes has run as Blood under generated glue, because that does not exist; [PLAN.md](PLAN.md)'s exit criteria for M1 to M4 repeat them.
 
 ### Critical
 
@@ -268,7 +268,7 @@ Written while reconciling the specs. **Fixed** means that the affected specs now
 | C1 | **Fixed** | New spec [07](07-rules-and-pgapi.md) owns `pgapi`, the rules, R11, R13 and R14. 05 section 0 marks each part as generated, hand-written or dropped. `pgood.Backend` is gone from every document; 00 section 5 names the services. The generated shape compiled, ran and refused eight wrong programs (F7), checks at full size in under 3 s (F8), and the source analysis works over all of 18.6 (F9). |
 | C2 | **Fixed another way** | The maintainer settled it with R15: bindings are generated per install and never shipped. The proposed fix, committing most of it and shipping common layouts, is **rejected** for that reason. The finding's evidence, that layouts differ by assertions, ICU and architecture, is what supports R15. A list of each major's API is still committed for review. 00, 01, 06 and PACKAGES agree. |
 | C3 | **Fixed**, RAN (F1, F2) | A third wrapper class for an error in flight: 02 section 8.1. `finally` saves the error first and gets `CallbackSafe` only. `emit_log` gets no services and a fixed buffer. Entering a frame asserts that `ErrorContext` is not current. The Blood form of the log hook is **open** as RUNTIME-P20. |
-| C4 | **Fixed**, RAN (F5) | `Kept<T>` holds a generation that a reset or delete retires: 02 section 6.7, which now owns the type. |
+| C4 | **Fixed**, RAN (F5) | `Kept<T>` holds a generation that a reset or delete retires: 02 section 6.7, which now owns the type. Later: `Kept<T>` was dropped as a run-time check; 6.7 uses types instead. |
 
 ### Major
 
@@ -339,6 +339,6 @@ Written while reconciling the specs. **Fixed** means that the affected specs now
 ### Still open
 
 - **Everything on Linux** (PLAN.md, M0).
-- M11's test (TYPES-P19), and C3's log hook in Blood (RUNTIME-P20).
+- M11's test (TYPES-P19), C3's log hook in Blood has since run (RUNTIME-P20).
 - M5 and M7 are designs whose fixes have not run in any form.
 - R14's work itself: 07 defines it, and no rule has been written.

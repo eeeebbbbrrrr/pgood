@@ -1,6 +1,7 @@
 #include "pgood.h"
 
 PgoodCall  *pgood_call;
+uint64		pgood_slot[2];
 extern const char *blood_last_trap_msg(void);
 extern void pgood_trapped(int32 code, const uint8 *msg, size_t len);	/* Blood */
 

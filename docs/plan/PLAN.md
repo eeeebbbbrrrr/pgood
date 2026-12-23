@@ -9,7 +9,7 @@ Read this first. It says what gets built, in what order, what could go wrong, an
 | [REQUIREMENTS.md](REQUIREMENTS.md) | What was asked for, R1 to R19, and what is out of scope |
 | [PACKAGES.md](PACKAGES.md) | Every package, on one page |
 | [00](00-architecture.md) | The shared contract: errors, lifetimes, services, projection, build |
-| [01](01-bindings.md) | Reading headers, `pgsys`, C shims |
+| [01](01-bindings.md) | Reading headers, `pgsys`, C wrappers |
 | [02](02-runtime-safety.md) | Frames, errors, memory contexts, subtransactions, state |
 | [03](03-types-and-calls.md) | Data types, copies, functions, sets, aggregates |
 | [04](04-codegen-and-schema.md) | Annotations, glue, SQL, upgrades |
@@ -39,7 +39,7 @@ Four rules follow from this, all in [REQUIREMENTS.md](REQUIREMENTS.md):
 - **Cleanup after an error belongs to Postgres.** PGOOD does not repair Postgres's state.
 - **Only what Postgres's headers declare is bound**, with the types those declarations refer to. What cannot be resolved is left out with a warning.
 
-**These rules are newer than parts of the specs.** 02 and the error sections of 00 (C and cleanup) and 07 (inference) are being brought in line, each together with the probes that prove it. Until then, the requirements win.
+00 to 06 and their probes follow these rules. **07 is still being brought in line** (inference, and the rules that name wrapper classes). Until then, the requirements win.
 
 PGOOD ships as two things: libraries that make Postgres usable from Blood, and one command, `pgood`, that does what `cargo pgrx` does. Both are written in Blood. There is no Rust. C appears only where Postgres requires it: catching an `ERROR` needs `sigsetjmp` in a C frame.
 
@@ -92,8 +92,8 @@ Blood has no conditional compilation beyond the operating system, and checks bot
 
 | Decision | Why | Where |
 |---|---|---|
-| Every call from Postgres enters through a C wrapper, and every Postgres call that can fail goes through a guarded C shim. Errors cross Blood as `fails` values. | `longjmp` over a live Blood frame skips cleanup and corrupts state. Verified on five majors. | 00 §3, 02 |
-| An error caught outside a subtransaction is raised again; it cannot be swallowed. By types if Blood allows it. | Continuing after an unhandled `ERROR` leaves locks and memory wrong. A control without this crashed the server. | 00 §3.4 |
+| Every call from Postgres enters through a generated C entry point, and every Postgres call that can fail goes through a generated guarded wrapper. Errors cross Blood as `fails` values. | `longjmp` over a live Blood frame skips cleanup and corrupts state. Verified on five majors. | 00 §3, 02 |
+| An error caught outside a subtransaction is raised again when Blood returns; it cannot be swallowed. | Continuing after an unhandled `ERROR` leaves locks and memory wrong. A control without this crashed the server. | 00 §3.4 |
 | After an error, Postgres's abort releases what Postgres owns. | PGOOD would otherwise repair Postgres's state case by case. | 02 |
 | A canceled query stays canceled, even inside a recovery block. | Otherwise a loop over bad rows ignores Ctrl-C. PL/pgSQL has the same rule. | 02 §5.1 |
 | Memory contexts are linear values, and Postgres data carries a view of its context. | The nearest thing to Rust's lifetimes that Blood can check. | 00 §4 |
@@ -116,7 +116,7 @@ Blood has no conditional compilation beyond the operating system, and checks bot
  rules/ (what cannot be inferred) ──────────┤  │        │ calls
                                             ▼  ▼        ▼
                                       tool/bindgen   C entry point  ── generated; calls Blood
-                         pgsys, pgapi, C shims          │
+                         pgsys, pgapi, C wrappers       │
                                             │           ▼
  your source ─► tool/source ─► projection ──┤        glue (Blood)  ── converts arguments, provides services
       │          (one per major)            │           │
@@ -155,7 +155,7 @@ The error boundary and the server tooling, tested without any of the later layer
 
 **Items:** RUNTIME-W2, 3, 8, 14; BINDINGS-W2, 3; TOOLING-3, 4, 5, 7; RULES-W13; AR-11.
 
-**Exit:** P1 to P6 and F1 to F6 pass with the real runtime on assert builds of five majors and three platforms. `pgood pg install`, start and stop work, and two worktrees run at once without sharing anything. The projector keeps every position on its corpus.
+**Exit:** P1 to P6 and F1 to F4 pass with the real runtime on assert builds of five majors and three platforms. `pgood pg install`, start and stop work, and two worktrees run at once without sharing anything. The projector keeps every position on its corpus.
 
 **Parallel:** four tracks: the error boundary; header reading; inference; tool foundations.
 
@@ -238,12 +238,12 @@ In order of how much they would hurt.
 
 | # | Risk | What we know | Response |
 |---|---|---|---|
-| 1 | **Linux behaves differently**: hiding symbols, dropping unused shims, thread-local state, `fork` | Errors and traps work on arm64 and x86-64, and symbol hiding on arm64 (P7). The rest is from macOS. | M0, before anything is built on it. Fallbacks in 00 (A11) and 06 (TOOLING-P1). |
+| 1 | **Linux behaves differently**: hiding symbols, dropping unused wrappers, thread-local state, `fork` | Errors and traps work on arm64 and x86-64, and symbol hiding on arm64 (P7). The rest is from macOS. | M0, before anything is built on it. Fallbacks in 00 (A11) and 06 (TOOLING-P1). |
 | 2 | **A Blood release breaks us**, or removes a detail we use | It is pre-alpha. Five undocumented dependencies are listed in 00 §8. | One pinned version, a conformance suite, a mirror of each release, adoption only when it pays. |
 | 3 | **The rules are wrong or never finished** | The analyzer works at scale. Drafts by agents were 3.1% wrong after a refuter, above the 2% target. About 1,600 functions per major return pointers whose ownership must be known. 84% of functions now get a signature without one (RULES-P8). | Infer first. Keep what is proved apart from what is only a habit of callers. `Option` and guards by default, a second agent for what is drafted. |
 | 4 | **Blood's checker misses an escape**, so a safe function reads freed memory | Every program we wrote to break it was rejected, once the API was shaped right. One builder API had a hole. Blood calls its checker incomplete. | A rejection suite that blocks upgrades; freed memory is overwritten in our Postgres builds; the docs say "catches", not "guarantees". |
 | 5 | **Traps leak** what the frame owned, and long-lived pooled backends collect it | About 32 bytes for a small `Vec`. `defer` does not run. | Input errors are never traps; counts per backend; the documentation says it. |
-| 6 | **Stack overflow is a crash**, not an error, when a frame is very large | Blood allows 16 MiB frames; Postgres keeps 512 KiB spare. | Stack checks at every entry, a lint for large arrays, upstream request U5. |
+| 6 | **Stack overflow is a crash**, not an error, when a frame is very large or Blood recurses without `check_stack` | Blood allows 16 MiB frames; Postgres keeps 512 KiB spare. | Documentation, a lint for direct recursion, a lint for large arrays, upstream request U5. |
 | 7 | **Build time or memory grows too large** with every struct and accessor | `pgapi` signatures: under 3 s and about 1 GB to check. Rebuild after an edit: 0.25 s. | TOOLING-P9 in M2; generate only the headers a project uses. |
 | 8 | **C on the wrong side of the boundary**: something throws that was listed as safe | The analyzer found that harmless-looking functions can throw. | Proof required for every such entry; an assertion in debug builds. |
 | 9 | **x86-64 libraries crash on older CPUs** | Blood targets AVX2 by default. | Packages always set the baseline; TOOLING-P5 checks it. |
@@ -263,8 +263,8 @@ Deduplicated from the specs, in the order they should run. "Decides" names the d
 | 5 | RULES-P5 | How much do derived facts change between versions? (P2, whether they are right, is answered in 07.) | what to hash | M2 |
 | 6 | A15, A16, A13 | **Answered.** Anchors hold through every holder, but not through some generic functions; settings can be faked in tests; an external package cannot depend on `pgood` | the lint of 00 section 4.3 (AR-11); `[[library]]` | done |
 | 7 | BINDINGS-P2, P3, P4, P7, P8, P9 | Does the clang route hold for every version, type, layout and compiler flag? | per-version readers; field access only through pointers | M1 to M2 |
-| 8 | RUNTIME-P17, P18 | Does a failed load recover? (P16, a frame after `COMMIT`, is answered: it is right.) | refuse reload | M1 to M3 |
-| 9 | RUNTIME-P15, P20 | Can Blood run during an abort, and inside the log hook? | C flags read later; a C-only log hook | M2 |
+| 8 | RUNTIME-P17, P18 | Does a failed load recover? (P16, a call after `COMMIT`, is answered: it is right.) | refuse reload | M1 to M3 |
+| 9 | RUNTIME-P15, P20 | **Answered.** Blood can run during an abort, and inside the log hook | | done |
 | 10 | RULES-P4, BINDINGS-P5, P6 | Does the generated API work in a real server? Can one service hold 3,000 functions? | the shape of `pgapi`; a table for built-ins | M2 |
 | 11 | RULES-P1 | How much do class rules cover? | how rule work is staffed | M2 |
 | 12 | TOOLING-P9 | How large and slow are complete bindings? | whole API, or only the headers used | M2 |
@@ -313,12 +313,12 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 | 2 | U3: contain a trap in a closure passed to C; U5: trap on stack overflow in library builds | two ways to lose the whole backend |
 | 3 | U2: let a root grant `std.Unsafe` to a named dependency | tool-managed copies of `pgood` |
 | 4 | U4: attributes with arguments on functions; U9: generic service operations | much of projection; per-type helpers |
-| 5 | U7, U10, U11: atomics at an address, `split` over a `view str`, structured diagnostics and server error fields | shims, a workaround, text parsing |
+| 5 | U7, U10, U11: atomics at an address, `split` over a `view str`, structured diagnostics and server error fields | extra wrappers, a workaround, text parsing |
 
 ## 9. Gaps, stated plainly
 
 - **Linux arm64 is mostly untested**: only the boundary probe has run there (P7). Finished suites run on x86-64. So are musl, which Blood does not support, and Intel Macs, for which Blood has no toolchain.
-- **The fixes for the review's crash findings ran as C stand-ins**, not as Blood under generated glue. The exit criteria of M1 to M4 repeat them for real.
+- **The glue is still hand-written.** Probes run Blood over generated wrappers and entry points, but only prototypes of both generators exist. The exit criteria of M1 to M4 repeat everything over the real ones.
 - **Inferred contracts are incomplete.** 84% of 18.6's internal functions get a full signature, but page locks, lock modes and outputs valid only on some status are missing, and about one full signature in six is wrong somewhere, mostly by refusing good code (07 §1).
 - **`pgapi` ran against C stubs only.** RULES-P4 is the first run against a server.
 - **Drop-and-recreate of an extension's types within one session** has a design (05 §3) and no test yet (TYPES-P19).

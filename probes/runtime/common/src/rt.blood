@@ -7,6 +7,7 @@ pub const INTERNAL_ERROR: i32 = 2600
 pub const NO_TRANSACTION: i32 = 16908610
 priv const ERROR: i32 = 21
 priv const WARNING: i32 = 19
+priv const LOG: i32 = 15
 
 /// `subxact` cannot start, because an error that nothing rolled back is waiting to be raised. A separate type, so that
 /// a `catch` written for bad rows does not compile until it says what happens to a cancel.
@@ -40,6 +41,13 @@ priv fn build(e: pgood.Error) -> std.ffi.MutPtr<pgsys.ErrorData> needs { std.Uns
     })
     d
 }
+/// A line in the server log.
+pub fn log(message: str) needs { std.Unsafe, Pg } fails { pgood.Error } {
+    let d = build(pgood.Error.new(0, message))?
+    defer pgood.release(d)
+    pgsys.ErrorData.elevel(d).write(LOG)
+    pgsys.ThrowErrorData(d)?
+}
 /// The end of every fallible body: decides which error C raises.
 pub fn hand_over(e: pgood.Error) needs { std.Unsafe, Pg } {
     let now = pgood.waiting()
@@ -66,20 +74,21 @@ priv fn level() -> i32 needs { std.Unsafe, Pg } { pgood.Core.current().read().re
 priv fn set_level(l: i32) needs { std.Unsafe, Pg } { let c = pgood.Core.current().read()
     c.write(pgood.Call { level: l, ..c.read() }) }
 
-priv struct Sub { at: i32, cxt: std.ffi.MutPtr<pgsys.MemoryContextData>, owner: std.ffi.MutPtr<pgsys.ResourceOwnerData>, outermost: bool }
+/// An open subtransaction. Public so that a layer can stand between `subxact` and its caller (see `workspace`).
+pub struct Sub { priv at: i32, priv cxt: std.ffi.MutPtr<pgsys.MemoryContextData>, priv owner: std.ffi.MutPtr<pgsys.ResourceOwnerData>, priv outermost: bool }
 priv fn Sub.end(s: Sub) needs { std.Unsafe, Pg } {
     pgsys.Globals.CurrentMemoryContext().write(s.cxt)
     pgsys.Globals.CurrentResourceOwner().write(s.owner)
     if s.outermost { set_level(0) }
 }
-priv fn Sub.undo(s: Sub, any: bool) needs { std.Unsafe, Pg } {
+pub fn Sub.undo(s: Sub, any: bool) needs { std.Unsafe, Pg } {
     let done = roll_back(s.at)
     s.end()
     let e = pgood.waiting()
     if done && !e.is_null() && (any || !pgood.uncatchable(e) || pgood.broken("cancel-stays")) { pgood.set_waiting(std.ffi.MutPtr.null())
         pgood.release(e) }
 }
-priv fn Sub.begin() -> Sub needs { std.Unsafe, Pg } fails { pgood.Error, Aborted } {
+pub fn Sub.begin() -> Sub needs { std.Unsafe, Pg } fails { pgood.Error, Aborted } {
     if !pgood.waiting().is_null() {
         try { pgsys.CHECK_FOR_INTERRUPTS()? } catch { _ => {} }     // a loop that ignores this failure can still be terminated
         fail Aborted { error: pgood.read(pgood.waiting()) }
@@ -92,7 +101,7 @@ priv fn Sub.begin() -> Sub needs { std.Unsafe, Pg } fails { pgood.Error, Aborted
     if s.outermost { set_level(s.at) }
     s
 }
-priv fn Sub.commit(s: Sub) needs { std.Unsafe, Pg } fails { pgood.Error } {
+pub fn Sub.commit(s: Sub) needs { std.Unsafe, Pg } fails { pgood.Error } {
     let e = pgood.waiting()
     if !e.is_null() { fail pgood.read(e) }      // swallowed inside the body
     pgsys.ReleaseCurrentSubTransaction()?
@@ -129,24 +138,24 @@ priv fn strip_hashes(m: [u8]) -> str {
 }
 priv fn utf8(b: [u8]) -> str { (std.text.from_utf8_slice(b) ?? "").clone() }
 
-/// C calls this after a trap: the frames that would have cleaned up are gone.
-@export("pgood_trapped") pub fn trapped(code: i32, msg: [u8]) { provide { std.Unsafe, Pg } {
+/// After a trap: the frames that would have cleaned up are gone.
+pub fn trapped(code: i32, msg: [u8]) needs { std.Unsafe, Pg } {
     let l = level()
     if l > 0 && !pgood.broken("rollback-after-trap") { let _ = roll_back(l) }
     if pgood.broken("trap-again") { let _ = msg[msg.len()] }
     let state = if code == 7 || code == 11 || code == 13 { OUT_OF_MEMORY } else { INTERNAL_ERROR }
     let said = if pgood.broken("strip-hashes") { utf8(msg) } else { strip_hashes(msg) }
-    hand_over(pgood.Error.new(state, "Blood trap: $said"))
-} }
+    hand_over(pgood.Error.new(state, "Blood $said"))
+}
 
-/// C calls this instead of raising, in a callback that must not raise.
-@export("pgood_report") pub fn report() { provide { std.Unsafe, Pg } {
+/// The waiting error becomes a warning, for a callback that must not raise.
+pub fn report() needs { std.Unsafe, Pg } {
     let e = pgood.waiting()
     pgood.set_waiting(std.ffi.MutPtr.null())
     pgsys.ErrorData.elevel(e).write(WARNING)
     try { pgsys.ThrowErrorData(e)? } catch { _ => {} }
     pgood.release(e)
-} }
+}
 
 pub fn resume() needs { std.Unsafe, Pg } { if !failed() { pgsys.RESUME_INTERRUPTS() } }
 pub fn check() needs { std.Unsafe, Pg } fails { pgood.Error } { if pgsys.INTERRUPTS_PENDING_CONDITION() { pgsys.CHECK_FOR_INTERRUPTS()? } }
@@ -172,7 +181,9 @@ pub fn text(d: u64) -> str needs { std.Unsafe, Pg } fails { pgood.Error } {
     for i in 0..pgsys.VARSIZE_ANY_EXHDR(std.ffi.MutPtr.from_raw(p.raw())) { b.push(from.read_at(i)) }
     utf8(b)
 }
-pub fn ret_text(s: str) -> u64 needs { std.Unsafe, Pg } fails { pgood.Error } { pgsys.cstring_to_text(c_string(s)?)?.raw() }
+pub fn ret_text(s: str) -> u64 needs { std.Unsafe, Pg } fails { pgood.Error } {
+    pgsys.cstring_to_text(if s.is_empty() { std.ffi.MutPtr.from_raw(c"".as_ptr()) } else { c_string(s)? })?.raw()
+}
 pub fn word(x: i64) -> u64 { if x >= 0 { x.to_u64() } else { std.u64.MAX - (0 - (x + 1)).to_u64() } }
 /// The five characters of a packed SQLSTATE.
 pub fn sqlstate(s: i32) -> str needs { std.Unsafe, Pg } fails { pgood.Error } { pgood.c_text(pgsys.unpack_sql_state(s)?.raw()) }

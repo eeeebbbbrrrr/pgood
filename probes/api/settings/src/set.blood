@@ -1,75 +1,94 @@
 /// 05 section 4: reading settings, checking them in pure Blood, and changing them for a while.
-namespace set
+namespace rt
 
-pub extern service C {
-    @c_symbol("probe_rows") fn rows() -> std.ffi.MutPtr<i32>;
-    @c_symbol("probe_ratio") fn ratio() -> std.ffi.MutPtr<f64>;
-    @c_symbol("probe_loud") fn loud() -> std.ffi.MutPtr<bool>;
-    fn dir_len() -> u64 = "sh_dir_len";
-    fn dir_copy(mut to: [u8]) = "sh_dir_copy";
-    fn raise(msg: [u8]) = "sh_raise";
-    fn reject(msg: [u8], hint: [u8]) = "sh_reject";
-    fn boom() -> i32 = "sh_boom";
-    fn begin() -> i32 = "sh_begin";
-    fn end(level: i32) = "sh_end";
-    fn change(name: [u8], value: [u8], scoped: bool) -> i32 = "sh_change";
-    fn seen(what: [u8]) = "sh_seen";
-}
-pub bundle Raw = { std.Unsafe, C }
-pub struct Error { pub msg: str }
-priv fn ck(rc: i32) fails { Error } { if rc != 0 { fail Error { msg: "" } } }
+pub bundle All = { Pg, Statics, Entries }
 
-/// One load each.
-pub fn rows() -> i32 needs { Raw } { C.rows().read() }
-pub fn ratio() -> f64 needs { Raw } { C.ratio().read() }
-pub fn loud() -> bool needs { Raw } { C.loud().read() }
-/// One copy: a nested SET frees the C string.
-pub fn dir() -> str needs { Raw } fails { Error } {
-    let b: Vec<u8> = Vec.filled(C.dir_len(), 0u8)
-    C.dir_copy(mut b)
-    try { std.bytes.to_str(b)? } catch { std.Malformed { .. } => fail Error { msg: "not UTF-8" } }
-}
-
-/// ---- an author's check function: no services, so it can run in the postmaster and outside transactions
+/// ---- an author's check function: it needs nothing, so it can run in the postmaster and outside transactions
 pub struct Reject { msg: str, hint: str }
 pub fn check_dir(v: str) -> Result<(), Reject> {
     if v == "/trap" { let _ = [1u8][v.len()] }
     if v.starts_with("/") { .Ok(()) } else { .Err(Reject { msg: "must be an absolute path", hint: "Use a full path." }) }
 }
-/// 0 accepted, 1 refused. A trap is the caller's to notice.
-@export("x_check_dir") pub fn x_check_dir(v: [u8]) -> i32 { provide { C } {
-    let text = try { std.bytes.to_str(v)? } catch { std.Malformed { .. } => return 1 }
-    match check_dir(text) {
-    .Ok(_) => 0i32
-    .Err(r) => { C.reject(r.msg, r.hint)
-        1i32 }
-    }
-} }
 
-/// ---- settings changed for one closure
-pub fn with_settings<T>(changes: [(str, str)], body: () -> T from { body } fails E) -> T needs { Raw } fails { Error, E } {
-    let level = C.begin()
-    defer C.end(level)
-    for i in 0..changes.len() { ck(C.change(changes[i].0, changes[i].1, true))? }
+/// ---- reading: one load each, and one copy for a string, because a nested SET frees it
+pub fn rows() -> i32 needs { std.Unsafe, All } { Statics.rows().read() }
+pub fn ratio() -> f64 needs { std.Unsafe, All } { Statics.ratio().read() }
+pub fn loud() -> bool needs { std.Unsafe, All } { Statics.loud().read() }
+pub fn dir() -> str needs { std.Unsafe, All } { pgood.c_text(Statics.dir().read()) }
+
+/// ---- settings changed for one closure. After a Postgres error or a trap, the abort restores them.
+fn change(name: str, value: str, action: u32) needs { std.Unsafe, All } fails { pgood.Error } {
+    let _ = pgsys.set_config_option(c_string(name)?, c_string(value)?, pgsys.PGC_USERSET, pgsys.PGC_S_SESSION, action, true, 0, false)?
+}
+pub fn with_settings<T>(changes: [(str, str)], body: () -> T from { body } fails E) -> T needs { std.Unsafe, All } fails { pgood.Error, E } {
+    let level = pgsys.NewGUCNestLevel()?
+    defer { if !failed() { try { pgsys.AtEOXact_GUC(true, level)? } catch { _ => {} } } }
+    for i in 0..changes.len() { change(changes[i].0, changes[i].1, pgsys.GUC_ACTION_SAVE)? }
     body()?
 }
 /// `how`: 0 returns, 1 a Postgres error, 2 a trap, 3 the author's error, all inside the scope. 4 has no scope.
-pub fn scoped(how: i32) needs { Raw } fails { Error } {
-    if how == 4 { ck(C.change("probe.rows", "77", false))?
-        return () }
-    let before = dir()?
+fn scoped(how: i32) -> str needs { std.Unsafe, All } fails { pgood.Error } {
+    if how == 4 { change("probe.rows", "77", pgsys.GUC_ACTION_SET)?
+        return "" }
+    let before = dir()
     with_settings([("probe.rows", "99"), ("probe.dir", "/inside")]) {
-        C.seen("rows=${rows()} dir=${dir()?} kept=$before")
-        if how == 1 { ck(C.boom())? }
+        let seen = "rows=${rows()} dir=${dir()} kept=$before"
+        if how == 1 { let _ = exec("select 1/0")? }
         if how == 2 { let _ = [1i32][how.to_u64()] }
-        if how == 3 { fail Error { msg: "the author gave up" } }
+        if how == 3 { fail pgood.Error.new(16777248, "the author gave up") }
+        seen
     }?
 }
 
-priv fn done(e: Error) -> i32 needs { Raw } { if e.msg.len() > 0 { C.raise(e.msg) }
-    1 }
-@export("x_read") pub fn x_read() -> i32 { provide { std.Unsafe, C } { try {
-    C.seen("rows=${rows()} ratio=${ratio()} loud=${loud()} dir=${dir()?}")
-    0i32 } catch { e => done(e) } } }
-@export("x_scoped") pub fn x_scoped(how: i32) -> i32 { provide { std.Unsafe, C } { try { scoped(how)?
-    0i32 } catch { e => done(e) } } }
+/// ---- what glue would write
+extern service Entries {
+    @c_symbol("entry_check_dir") fn check() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_changed") fn changed() -> std.ffi.MutPtr<()>;
+}
+/// False refuses the value. A trap is reported as a warning, and also refuses it.
+@export("callback_check_dir") pub fn on_check_dir(value: u64, extra: u64, source: i32) -> bool { provide { std.Unsafe, All } {
+    match check_dir(pgood.c_text(std.ffi.Ptr.from_raw<u64>(value).read())) {
+        .Ok(_) => true
+        .Err(r) => {
+            try {
+                pgsys.Globals.GUC_check_errmsg_string().write(c_string(r.msg)?)
+                pgsys.Globals.GUC_check_errhint_string().write(c_string(r.hint)?)
+            } catch { _ => {} }
+            false
+        }
+    }
+} }
+/// An assign hook may run during an abort. This one says that something changed, and no more.
+@export("callback_changed") pub fn on_changed(value: i32, extra: u64) { provide { std.Unsafe, All } { Statics.changes().write(Statics.changes().read() + 1) } }
+
+@export("pg_init") pub fn init() { provide { std.Unsafe, All } { try {
+    let c = pgsys.Globals.TopMemoryContext().read()
+    let empty = std.ffi.MutPtr.from_raw<u8>(c"".as_ptr())
+    pgsys.DefineCustomIntVariable(c_string_in(c, "probe.rows")?, empty, empty, Statics.rows(), 10, 0, 100, pgsys.PGC_USERSET, 0, std.ffi.CFn.from_raw(0), std.ffi.CFn.from_raw(Entries.changed().raw()), std.ffi.CFn.from_raw(0))?
+    pgsys.DefineCustomRealVariable(c_string_in(c, "probe.ratio")?, empty, empty, Statics.ratio(), 0.5, 0.0, 1.0, pgsys.PGC_USERSET, 0, std.ffi.CFn.from_raw(0), std.ffi.CFn.from_raw(0), std.ffi.CFn.from_raw(0))?
+    pgsys.DefineCustomBoolVariable(c_string_in(c, "probe.loud")?, empty, empty, Statics.loud(), false, pgsys.PGC_USERSET, 0, std.ffi.CFn.from_raw(0), std.ffi.CFn.from_raw(0), std.ffi.CFn.from_raw(0))?
+    pgsys.DefineCustomStringVariable(c_string_in(c, "probe.dir")?, empty, empty, std.ffi.MutPtr.from_raw(Statics.dir().raw()), c_string_in(c, "/default")?, pgsys.PGC_USERSET, 0, std.ffi.CFn.from_raw(Entries.check().raw()), std.ffi.CFn.from_raw(0), std.ffi.CFn.from_raw(0))?
+} catch { e => hand_over(e) } } }
+
+@export("sql_read_all") pub fn read_all() -> u64 { provide { std.Unsafe, All } {
+    try { ret_text("rows=${rows()} ratio=${ratio()} loud=${loud()} dir=${dir()} worker=${if pgsys.Globals.ParallelWorkerNumber().read() >= 0 { 1i32 } else { 0i32 }}")? } catch { e => { hand_over(e)
+        0u64 } }
+} }
+@export("sql_scoped") pub fn scoped_of(a0: i32) -> u64 { provide { std.Unsafe, All } {
+    try { ret_text(scoped(a0)?)? } catch { e => { hand_over(e)
+        0u64 } }
+} }
+@export("sql_change_count") pub fn change_count() -> i32 { provide { std.Unsafe, All } {
+    let n = Statics.changes().read()
+    Statics.changes().write(0)
+    n
+} }
+/// The control: what a pointer kept across a SET shows. A value from before the transaction is kept for a rollback; the one after it is not.
+@export("sql_stale_dir") pub fn stale_dir() -> i32 { provide { std.Unsafe, All } { try {
+    change("probe.dir", "/first", pgsys.GUC_ACTION_SET)?
+    let kept = std.ffi.Ptr.from_raw<u8>(Statics.dir().read())
+    let was = kept.read_at(1)
+    change("probe.dir", "/another/and/longer/one", pgsys.GUC_ACTION_SET)?
+    if kept.raw() != Statics.dir().read() && kept.read_at(1) != was { 1i32 } else { 0i32 }
+} catch { e => { hand_over(e)
+    0i32 } } } }

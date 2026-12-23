@@ -3,7 +3,7 @@
 namespace pg
 
 pub struct Error { pub code: i32, pub msg: str }
-/// Postgres raised it; the C side holds the original.
+/// Postgres raised it, and it is waiting (02 section 2).
 pub fn Error.caught() -> Error { Error { code: 0, msg: "" } }
 pub fn Error.new(code: i32, msg: str) -> Error { Error { code, msg: msg.clone() } }
 
@@ -12,69 +12,73 @@ pub struct Call { priv id: u64 }
 pub linear struct Context { priv p: u64, priv call: view Call }
 
 @derive(Copy) @repr(C) pub struct NullableDatum { pub value: u64, pub isnull: u8 }
-@derive(Copy) @repr(C) pub struct Span { p: u64, n: u64 }
+@derive(Copy) @repr(C) pub struct Span { pub p: u64, pub n: u64 }
 @derive(Copy) @repr(C) pub struct LentSlice<T> { v: [T] }
 @derive(Copy) @repr(C) pub struct LentStr { v: view str }
 @derive(Copy) @repr(C) pub struct LentRef<T> { v: view T }
 
-pub extern service Shim {
-    @c_symbol("pgt_slot") fn slot() -> std.ffi.MutPtr<Span>;
-    fn open(d: u64) -> i32 = "pgt_open";
-    fn detoast(d: u64) -> i32 = "pgt_detoast";
-    fn flat(d: u64) -> i32 = "pgt_flat";
-    fn array(d: u64, elem: u32, mut nulls: u8) -> i32 = "pgt_array";
-    fn alloc(cx: u64, n: u64, mut p: u64) -> i32 = "pgt_alloc";
-    fn new_text(cx: u64, n: u64, mut p: u64) -> i32 = "pgt_new_text";
-    fn grow(p: u64, n: u64, mut q: u64) -> i32 = "pgt_grow";
-    fn set_len(p: u64, n: u64) = "pgt_set_len";
-    fn new_array(cx: u64, oid: u32, elem: u64, n: u64, mut p: u64, mut data: u64) -> i32 = "pgt_new_array";
-    fn put(dst: u64, src: [u8]) = "pgt_put";
-    fn put_f64s(dst: u64, src: [f64]) = "pgt_put8";
-    fn swap(a: u64, b: u64, n: u64) = "pgt_swap";
-    fn move_out(dst: u64, src: u64, n: u64) = "pgt_move_out";
-    fn put_row(sink: u64, cells: [NullableDatum]) -> i32 = "pgt_put_row";
-    fn raise(code: i32, msg: [u8]) = "pgt_raise";
+pub service Low {
+    fn slot() -> std.ffi.MutPtr<Span>;                                     // where an address becomes a view
+    fn open(d: u64) -> bool;                                               // the contents, if they are inline
+    fn detoast(d: u64) fails { Error };
+    fn flat(d: u64) fails { Error };                                       // all contents, aligned
+    fn array(d: u64, elem: u64) -> bool fails { Error };                   // the elements; are there NULLs?
+    fn alloc(cx: u64, n: u64) -> u64 fails { Error };
+    fn new_text(cx: u64, n: u64) -> u64 fails { Error };
+    fn grow(p: u64, n: u64) -> u64 fails { Error };
+    fn set_len(p: u64, n: u64);
+    fn new_array(cx: u64, oid: u32, elem: u64, n: u64) -> Span fails { Error };   // the array, and its elements
+    fn put(dst: u64, src: [u8]);
+    fn put_row(sink: u64, cells: [NullableDatum]) fails { Error };
 }
-pub bundle Raw = { std.Unsafe, Shim }
+pub bundle Raw = { std.Unsafe, Low }
+/// Exchanges `n` bytes.
+pub fn swap(a: u64, b: u64, n: u64) needs { std.Unsafe } {
+    let x = std.ffi.MutPtr.from_raw<u8>(a)
+    let y = std.ffi.MutPtr.from_raw<u8>(b)
+    for i in 0..n { let t = x.read_at(i)
+        x.write_at(i, y.read_at(i))
+        y.write_at(i, t) }
+}
+pub fn move_out(dst: u64, src: u64, n: u64) needs { std.Unsafe } {
+    for i in 0..n { std.ffi.MutPtr.from_raw<u8>(dst).write_at(i, std.ffi.MutPtr.from_raw<u8>(src).read_at(i)) }
+}
 
-/// Tells the C side where a view points. It answers "was that a copy?" by comparing addresses.
-pub extern service Saw {
-    fn bytes(b: [u8]) = "pgt_saw1";
-    fn i32s(b: [i32]) = "pgt_saw4";
-    fn f64s(b: [f64]) = "pgt_saw8";
-    fn at(p: u64) = "pgt_saw_at";
-}
+/// Told where a view points. It answers "was that a copy?" by comparing addresses.
+pub service Saw { fn at(p: u64, n: u64); fn bytes(b: [u8]); }
+pub fn saw(b: [u8]) needs { Saw } { Saw.bytes(b) }
 
 // ---- views
 
 pub fn lend_slice<L: ?Discard, T: Copy>(at: L, s: Span) -> [T] from { at } needs { Raw } {
-    Shim.slot().write(s)
-    std.ffi.Ptr.from_raw<LentSlice<T>>(Shim.slot().raw()).read().v
+    Low.slot().write(s)
+    std.ffi.Ptr.from_raw<LentSlice<T>>(Low.slot().raw()).read().v
 }
 pub fn lend_str<L: ?Discard>(at: L, s: Span) -> view str from { at } needs { Raw } {
-    Shim.slot().write(s)
-    std.ffi.Ptr.from_raw<LentStr>(Shim.slot().raw()).read().v
+    Low.slot().write(s)
+    std.ffi.Ptr.from_raw<LentStr>(Low.slot().raw()).read().v
 }
 pub fn lend_ref<L: ?Discard, T>(at: L, p: u64) -> view T from { at } needs { Raw } {
-    Shim.slot().write(Span { p, n: 1 })
-    std.ffi.Ptr.from_raw<LentRef<T>>(Shim.slot().raw()).read().v
+    Low.slot().write(Span { p, n: 1 })
+    std.ffi.Ptr.from_raw<LentRef<T>>(Low.slot().raw()).read().v
 }
-pub fn saw(b: [u8]) needs { Saw } { Saw.bytes(b) }
 pub fn saw_ref<T>(x: view T) needs { Raw, Saw } {
-    std.ffi.MutPtr.from_raw<LentRef<T>>(Shim.slot().raw()).write(LentRef { v: x })
-    Saw.at(Shim.slot().read().p)
+    std.ffi.MutPtr.from_raw<LentRef<T>>(Low.slot().raw()).write(LentRef { v: x })
+    Saw.at(Low.slot().read().p, std.mem.size_of<T>())
+}
+pub fn saw_all<T: Copy>(v: [T]) needs { Raw, Saw } {
+    std.ffi.MutPtr.from_raw<LentSlice<T>>(Low.slot().raw()).write(LentSlice { v })
+    Saw.at(Low.slot().read().p, v.len() * std.mem.size_of<T>())
 }
 /// Where a `Vec` keeps its elements. The owner is a parameter, so it is alive during the call.
 pub fn addr_of<T>(v: Vec<T>) -> u64 needs { Raw } {
-    std.ffi.MutPtr.from_raw<LentSlice<T>>(Shim.slot().raw()).write(LentSlice { v: v.view_of() })
-    Shim.slot().read().p
+    std.ffi.MutPtr.from_raw<LentSlice<T>>(Low.slot().raw()).write(LentSlice { v: v.view_of() })
+    Low.slot().read().p
 }
 /// The contents of a varlena. Detoasts only if they are compressed or stored elsewhere.
 pub fn contents(d: u64) -> Span needs { Raw } fails { Error } {
-    if Shim.open(d) != 0 {
-        if Shim.detoast(d) != 0 { fail Error.caught() }
-    }
-    Shim.slot().read()
+    if !Low.open(d) { Low.detoast(d)? }
+    Low.slot().read()
 }
 
 // ---- handles
@@ -149,30 +153,24 @@ pub fn NewArray.fill(mut a: NewArray<f64>, f: (mut [f64]) -> () fails E) needs {
 pub layer Mem.Live: Mem needs { Raw } {
     fn str_of(move t: Text) -> view str fails { Error } { lend_str(t.at, contents(t.d)?) }
     fn text_builder(cx: Context, cap: u64) -> TextBuilder fails { Error } {
-        let p: u64 = 0
-        if Shim.new_text(cx.p, cap, mut p) != 0 { fail Error.caught() }
-        TextBuilder { p, len: 0, cap, at: cx }
+        TextBuilder { p: Low.new_text(cx.p, cap)?, len: 0, cap, at: cx }
     }
     fn push(mut b: TextBuilder, s: str) fails { Error } {
         if b.len + s.len() > b.cap {
             let cap = (b.len + s.len()) * 2
-            let q: u64 = 0
-            if Shim.grow(b.p, cap, mut q) != 0 { fail Error.caught() }
-            b.p = q
+            b.p = Low.grow(b.p, cap)?
             b.cap = cap
         }
-        Shim.put(b.p + 4 + b.len, s)
+        Low.put(b.p + 4 + b.len, s)
         b.len += s.len()
     }
     fn finish(move b: TextBuilder) -> Text {
-        Shim.set_len(b.p, b.len)
+        Low.set_len(b.p, b.len)
         Text { d: b.p, at: b.at }
     }
     fn new_f64s(cx: Context, n: u64) -> NewArray<f64> fails { Error } {
-        let p: u64 = 0
-        let data: u64 = 0
-        if Shim.new_array(cx.p, 701, 8, n, mut p, mut data) != 0 { fail Error.caught() }
-        NewArray { d: p, data, n, at: cx }
+        let a = Low.new_array(cx.p, 701, 8, n)?
+        NewArray { d: a.p, data: a.n, n, at: cx }
     }
     fn so_far(b: TextBuilder) -> view str { lend_str(b.at, Span { p: b.p + 4, n: b.len }) }
     fn f64s_of(a: NewArray<f64>) -> [f64] { lend_slice<Context, f64>(a.at, Span { p: a.data, n: a.n }) }
@@ -186,7 +184,7 @@ pub layer Mem.Live: Mem needs { Raw } {
     fn put_row(sink: u64, cx: Context, cells: [Cell]) fails { Error } {
         let ds: Vec<NullableDatum> = []
         for c in cells { ds.push(datum(cx, c)?) }
-        if Shim.put_row(sink, ds) != 0 { fail Error.caught() }
+        Low.put_row(sink, ds)?
     }
 }
 /// The same for any element type. A service has no generic operations, so only code that holds `Raw` can use it.
@@ -224,10 +222,8 @@ pub fn arg_ref<T>(cx: Context, args: [NullableDatum], i: u64) -> view T from { c
     lend_ref<Context, T>(cx, args[i].value)
 }
 pub fn arg_slice<T: Copy>(cx: Context, args: [NullableDatum], i: u64) -> [T] from { cx } needs { Raw } fails { Error } {
-    let nulls: u8 = 0
-    if Shim.array(args[i].value, std.mem.size_of<T>().to_u32(), mut nulls) != 0 { fail Error.caught() }
-    if nulls != 0 { fail Error.new(1, "array must not contain nulls") }
-    lend_slice<Context, T>(cx, Shim.slot().read())
+    if Low.array(args[i].value, std.mem.size_of<T>())? { fail Error.new(1, "array must not contain nulls") }
+    lend_slice<Context, T>(cx, Low.slot().read())
 }
 /// One copy for bytes, none for a word or a handle.
 priv fn datum(cx: Context, c: Cell) -> NullableDatum needs { Raw } fails { Error } {
@@ -235,9 +231,8 @@ priv fn datum(cx: Context, c: Cell) -> NullableDatum needs { Raw } fails { Error
         .Null => NullableDatum { value: 0, isnull: 1 }
         .Word(w) => NullableDatum { value: w, isnull: 0 }
         .Bytes(b) => {
-            let p: u64 = 0
-            if Shim.new_text(cx.p, b.len(), mut p) != 0 { fail Error.caught() }
-            Shim.put(p + 4, b)
+            let p = Low.new_text(cx.p, b.len())?
+            Low.put(p + 4, b)
             NullableDatum { value: p, isnull: 0 }
         }
     }
@@ -259,21 +254,3 @@ pub fn call() -> Call { Call { id: 0 } }
 pub fn cx_of(p: u64, c: view Call) -> Context from { c } { Context { p, call: c } }
 pub fn cx_end(move c: Context) { let Context { .. } = move c }
 pub fn cx_addr(c: Context) -> u64 { c.p }
-/// Turns a failure into the number the C wrapper expects.
-pub fn failed(e: Error) -> i32 needs { Raw } {
-    if e.code != 0 { Shim.raise(e.code, e.msg) }
-    1
-}
-/// Runs one SQL function: a context for the call, and a status in place of a failure.
-pub fn run(c: u64, f: Context -> Result<NullableDatum, Error>, mut out: NullableDatum) -> i32 needs { Raw } {
-    let k = call()
-    let cx = cx_of(c, k)
-    defer cx_end(move cx)
-    match f(cx) {
-        .Ok(d) => {
-            out = d
-            0
-        }
-        .Err(e) => failed(e)
-    }
-}

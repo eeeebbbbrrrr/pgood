@@ -1,1 +1,0 @@
-Package { name: "pgood", src: "src", deps: [Dep { name: "pgsys", allow_ffi: true }], ffi: Ffi { symbols: ["pgood_*"] } }

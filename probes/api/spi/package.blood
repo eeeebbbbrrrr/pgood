@@ -1,1 +1,0 @@
-Package { name: "spi", src: "src", ffi: Ffi { symbols: ["sh_*", "x_*"] } }

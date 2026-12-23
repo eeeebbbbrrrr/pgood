@@ -51,7 +51,7 @@ no_crash
 # Last, because it jumps over Blood. The library is built again without the nested guard.
 sed 's/^	PG_TRY();.*/	do {/; s/^	PG_CATCH();/	} while (0); if (0)/; s/^	PG_END_TRY();$//' pgsys/pgood.c > bare.c
 q "select break_rule('fail-while-saving')" "select run('select 1/0')" > /dev/null
-cc bare.o bare.c -DCopyErrorData=probe_copy; link_so bare.so bare.o $OBJECTS rt.a ${STRIP:-}
+cc bare.o bare.c -DCopyErrorData=probe_copy; link_so bare.so bare.o wrappers.o entries.o test.o rt.a ${STRIP:-}
 for f in 'break_rule(text) returns void' 'run(text) returns int' 'defers() returns int'; do echo "create or replace function $f language c as '$PWD/bare.so';"; done > bare.sql; must sql -f bare.sql
 OUT=$(q "select break_rule('fail-while-saving')" "select run('select 1/0')" 'select defers()')
 is "control: without the nested guard the SQLSTATE is replaced" "ERROR:  XX000: simulated failure while copying" "$(nth 2)"

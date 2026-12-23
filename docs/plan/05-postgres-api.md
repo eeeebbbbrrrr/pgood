@@ -1,6 +1,6 @@
 # 05. Postgres API
 
-The server API beyond data types: SPI, settings, hooks, triggers, workers, shared memory, relations, WAL, transactions, access methods, scan providers, decoding and planner trees. Serves R4, R8 and R11. Follows [00-architecture.md](00-architecture.md) and uses the frames, shim classes, `Held` state and no-throw wrapper of [02-runtime-safety.md](02-runtime-safety.md). Most of this surface is generated; [07-rules-and-pgapi.md](07-rules-and-pgapi.md) owns the generator's side, and the table below says which part is which. Data conversion, SRFs and aggregates belong to 03; annotations and SQL to 04; errors and contexts to 02.
+The server API beyond data types: SPI, settings, hooks, triggers, workers, shared memory, relations, WAL, transactions, access methods, scan providers, decoding and planner trees. Serves R4, R8 and R11. Follows [00-architecture.md](00-architecture.md) and uses the entry points, wrapper classes and `Held` state of [02-runtime-safety.md](02-runtime-safety.md). Most of this surface is generated; [07-rules-and-pgapi.md](07-rules-and-pgapi.md) owns the generator's side, and the table below says which part is which. Data conversion, SRFs and aggregates belong to 03; annotations and SQL to 04; errors and contexts to 02.
 
 **Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1, all assert-enabled, macOS arm64. Linux untested. RAN, VERIFIED and ASSUMED mean what they mean in 00. RAN results marked "checked" were type-checked only. Probe IDs are in [section 17](#17-probes). Snippets marked *illustrative* have not been compiled.
 
@@ -48,8 +48,8 @@ Snippets below that call a generated operation use its C name. Where an older fr
 | The checker ends the borrows of a `mut` argument only if the callee writes to it. It reads a function's body, across packages too, and not the word `mut`. A service operation has no visible body, so its `mut` always counts. | RAN (`probes/api/lifetimes`), checked; VERIFIED `check_deferred_mut_acquire` in `compiler/own/check/calls.blood` | A hand-written method that makes earlier results stale must write a field of the handle or pass it `mut` to a service operation. Otherwise stale rows compile. |
 | A stored value may not hold views, slices or closures, nor `linear` fields. | RAN, checked | State keeps raw or kept handles, not `Text` or `Relation`. |
 | A boxed value made before `fork` works in the child and is private to it. | RAN on macOS | Agrees with 02, section 10.1. |
-| `ereport(ERROR)` zeroes `InterruptHoldoffCount` before the jump. `LWLockRelease` then asserts, or in a release build underflows and blocks interrupts. | VERIFIED `errfinish` in `elog.c`; RAN: an assert-enabled backend aborts in `lwlock.c` without a fix. The release-build half has not run | The catch path must restore the count. pgrx skips the release instead (`release_unless_elog_unwinding`). |
-| Outside a transaction the nest level is 0. | VERIFIED `TopTransactionStateData` in `xact.c` | "Aborted level, or 0" cannot mark such a frame. 02 keeps a separate flag. |
+| `ereport(ERROR)` zeroes `InterruptHoldoffCount` before the jump. `LWLockRelease` then asserts, or in a release build underflows and blocks interrupts. | VERIFIED `errfinish` in `elog.c`; RAN: an assert-enabled backend aborts in `lwlock.c` without a fix. The release-build half has not run | A release does nothing while an error waits (02, section 2.5). pgrx does the same (`release_unless_elog_unwinding`). |
+| Outside a transaction the nest level is 0. | VERIFIED `TopTransactionStateData` in `xact.c` | A trap there has no subtransaction to roll back. |
 | `RollbackAndReleaseCurrentSubTransaction` on a top-level transaction is `FATAL`. | RAN on all five majors | A worker that traps inside its own transaction needs a different cleanup. |
 | A function needing a service its root does not provide is refused with `service_wiring`. | RAN, checked | Decision 4. |
 
@@ -132,7 +132,7 @@ Lifecycle, as run in API-P2 with a `std.hot` box in the place `Held` now has:
 
 A trap leaks what the taken value owned.
 
-**What state may hold.** Owned Blood data, `Copy` data, raw pointers and `pgood.Kept<T>` (02, section 6.7). It may not hold `Text`, `Relation` or anything else with an anchor.
+**What state may hold.** Owned Blood data, `Copy` data, and raw pointers. A Postgres value is kept beside the state, through a `Keep` (02, section 6.7). State may not hold `Text`, `Relation` or anything else with an anchor.
 
 ### 2.5 Companion functions
 
@@ -295,8 +295,8 @@ priv fn check_dir(v: str) -> Result<(), pgood.GucReject> {
 }
 ```
 
-- Check functions are pure: they run in the postmaster, in parallel worker startup and outside transactions. They become `GUC_check_errmsg` and friends. A trap means "rejected". RAN in a session, in the postmaster and in a starting parallel worker (`probes/api/settings`). A bad value in the configuration file is logged, and the default is used.
-- **No assign hooks.** They must not fail and run during abort. Instead the C assign hook bumps a counter, and `pgood.Session` state declared with `depends: "max_rows"` is rebuilt on next use. Authors who need the hook use `@pg.callback` (section 13).
+- Check functions are pure: they run in the postmaster, in parallel worker startup and outside transactions. They become `GUC_check_errmsg` and friends. A trap is written as a `WARNING`, and the value is refused. RAN in a session, in the postmaster and in a starting parallel worker (`probes/api/settings`). A bad value in the configuration file is logged, and the default is used.
+- **No assign hooks.** They must not fail and run during abort. Instead a generated Blood callback bumps a counter, and `pgood.Session` state declared with `depends: "max_rows"` is rebuilt on next use. Authors who need the hook use `@pg.callback` (section 13).
 - **Scoped changes**: `pgood.with_settings([("work_mem", "64MB")]) { .. }?` uses `NewGUCNestLevel` and `AtEOXact_GUC`. `pgood.set_setting(name, value, .Transaction)?` is a guarded `set_config_option`. pgrx has neither. RAN: the old values are back after success, a Postgres error, a trap and an author failure.
 
 ## 5. Hooks
@@ -322,15 +322,17 @@ pub fn plan(h: pgapi.planner, move prev: pgapi.plannerPrev) -> pgood.Ref<pgsys.P
 
 | Mode | Order | Cost | Use |
 |---|---|---|---|
-| `before` | Blood, then C calls the chain | one entry | checks, setup |
-| `after` | C calls the chain, then Blood | one entry | logging, plan edits. The result is passed `mut`. |
-| `finally` | as `after`, and also on error. The original error is saved first and always wins; the body gets `CallbackSafe` only and cannot fail (02, section 8.1). | a `sigsetjmp` | timers |
-| `around` | Blood calls `prev.call` | a guard around the rest of the chain | replacement, retries |
+| `before` | the body, then the chain | a guard around the rest of the chain | checks, setup |
+| `after` | the chain, then the body | the same | logging, plan edits. The result is passed `mut`. |
+| `finally` | as `after`, and also on error. The original error waits and always wins; the body gets `CallbackSafe` only and cannot fail (02, section 8.1). | the same | timers |
+| `around` | the body calls `prev.call` | the same | replacement, retries |
+
+In all four, generated Blood calls the chain through a wrapper. C makes no choice.
 
 - `prev` is moved into `call`, so calling it twice is `use_after_move` (API-P3). It is not `linear`: raising an error or replacing `planner` outright is legitimate. Returning success without calling it breaks the server for all four executor hooks, `ProcessUtility` and `object_access`; the documentation of those hooks says so.
 - "The chain" is the previous hook, else the `standard_` function. `Prev` is one type per hook, not `Prev<T>`: argument and result types differ, and Blood has no associated types to express that.
-- `around` in `ExecutorRun` puts a Blood frame under the whole query. Traps and errors still work, but `before` and `after` are cheaper and are what the documentation shows first.
-- **Nesting counters.** `h.depth()` is a counter in Blood. A hook that uses it runs as `around`: `prev.call` returns a Postgres error as a failure, so the `defer` that lowers the counter runs. F10 ran the hazard on five majors: after three nested failing queries, a counter that an error jumps over was 3 too high. The Blood form has not run. A trap skips the `defer`.
+- `around` in `ExecutorRun` puts a Blood frame under the whole query. Traps and errors still work, but `before` and `after` are simpler and are what the documentation shows first.
+- **Nesting counters.** `h.depth()` is a counter in Blood. `prev.call` returns a Postgres error as a failure, so the `defer` that lowers the counter runs. RAN (F10, `probes/runtime/hooks`): after three nested failing queries it was right, and a counter without `defer` was 3 too high. A trap skips the `defer`.
 
 **Versions.** The argument is one struct per hook with a field per C parameter, so an added parameter does not break a hook that ignores it. Code that names a parameter some majors lack is gated with `@pg.only`. The table shows what changed; it is information, not something PGOOD maintains by hand.
 
@@ -367,9 +369,9 @@ pub fn refresher(w: pgood.Worker) needs { pgood.Spi, pgood.TopXact, pgood.Log, S
 
 *Illustrative. The loop, wait, transaction and recovery ran in API-P2.*
 
-- The wrapper installs handlers, unblocks signals, connects if `database` is given, then enters Blood. `SIGHUP` uses `SignalHandlerForConfigReload`. `SIGTERM` uses `die` by default, so a long query cannot delay a shutdown and `wait` never returns `.Stop`. `stop: "graceful"` uses `SignalHandlerForShutdownRequest`, which lets the current round finish. That is what API-P2 ran.
+- Generated Blood installs handlers, unblocks signals and connects if `database` is given, then calls the author's function. `SIGHUP` uses `SignalHandlerForConfigReload`. `SIGTERM` uses `die` by default, so a long query cannot delay a shutdown and `wait` never returns `.Stop`. `stop: "graceful"` uses `SignalHandlerForShutdownRequest`, which lets the current round finish. That is what API-P2 ran.
 - `wait` uses `WL_EXIT_ON_PM_DEATH`, reloads configuration on `SIGHUP` and checks interrupts.
-- **`pgood.transaction`** takes a Blood closure (never passed to C). It starts a transaction, pushes a snapshot, lends the transaction's context, and commits. On failure it runs `AbortCurrentTransaction`, clears the aborted mark, a cancel's included, and returns the error. RAN: a worker alternated failing and succeeding rounds and kept going.
+- **`pgood.transaction`** takes a Blood closure (never passed to C). It starts a transaction, pushes a snapshot, lends the transaction's context, and commits. On failure it runs `AbortCurrentTransaction`, drops the waiting error, a cancel's included, and returns it as the failure. RAN: a worker alternated failing and succeeding rounds and kept going.
 - An error that leaves the main function ends the worker with status 1, and Postgres restarts it after `restart_seconds`. A trap does the same. Neither restarts the server (RAN).
 - Swallowed errors are invisible in a worker, so `e.log()` writes the original report to the server log. The lint for an empty catch is on.
 
@@ -447,9 +449,9 @@ Rules for the author, stated in the documentation: do not wait on a latch or con
 | Primitive | API | Notes |
 |---|---|---|
 | Spinlocks | **No guard.** `pgood.SpinCell<T>` with `get`, `set`, `add` and `swap`, `T` at most 64 bytes | A trap or error while holding one hangs the server until `PANIC`. No code of the author runs under a spinlock. pgrx lets arbitrary Rust run there. |
-| Atomics | `AtomicU32`, `AtomicU64`, `AtomicBool`: `load`, `store`, `fetch_add`, `fetch_or`, `compare_exchange` | Nothrow shims over `pg_atomic_*`. Blood's address-based atomics are closed to packages (RAN), so each is a C call. |
+| Atomics | `AtomicU32`, `AtomicU64`, `AtomicBool`: `load`, `store`, `fetch_add`, `fetch_or`, `compare_exchange` | Nothrow wrappers over `pg_atomic_*`. Blood's address-based atomics are closed to packages (RAN), so each is a C call. |
 | Latches | `w.wait(ms)`, `pgood.wait_latch(ms, event)?`, `pgood.set_latch(pid)?` | Own wait-event name through `WaitEventExtensionNew` from 17, the generic one before. |
-| Condition variables | `Condition.wait_until(ms) { ready() }?`, `signal`, `broadcast` | The predicate is a closure called from Blood; prepare, sleep and cancel are separate shims, with cancel in `defer`. |
+| Condition variables | `Condition.wait_until(ms) { ready() }?`, `signal`, `broadcast` | The predicate is a closure called from Blood; prepare, sleep and cancel are separate wrappers, with cancel in `defer`. |
 | Advisory and heavyweight locks | `pgood.advisory_lock(key, .Transaction)?`, `rel.lock(mode)?` | |
 | DSM | `DsmSegment` (linear), `pin`, `attach(handle)`, `ShmToc` | For custom parallel work. |
 | DSA | `Dsa.alloc<T>()? -> DsaPtr<T>`; `area.get(p)?`, `area.set(p, v)?`, `area.free(p)?` | `DsaPtr` is a `Copy` offset that may live in shared memory. Lifetime across processes cannot be checked. |
@@ -623,7 +625,7 @@ State is the annotated struct (2.5). The node argument is a `Ref` to the C node.
 
 **Plan-time data** must survive `copyObject` and be serialized to workers. The author writes a `@derive(bind.Pack)` struct; glue packs it into one `bytea` constant in `fdw_private` or `custom_private` and unpacks it at begin. The bytes start with the library's build id. A parallel worker can load a newer file than its leader (V7), and must then fail with a clear error instead of decoding another build's struct. pgrx authors build node lists by hand.
 
-**Rows** are written to a `SlotWriter`: `out.put(1, value)?`, `out.null(2)`, `out.done()`. The shim clears the slot first and stores a virtual tuple after. By-reference values are allocated in `row_cx`.
+**Rows** are written to a `SlotWriter`: `out.put(1, value)?`, `out.null(2)`, `out.done()`. Glue clears the slot first and stores a virtual tuple after. By-reference values are allocated in `row_cx`.
 
 ### 11.2 Foreign data wrappers
 
@@ -719,7 +721,7 @@ Decoding uses a historic snapshot in which only catalogs can be read. The entry 
 
 ## 13. Logging, trees and raw callbacks
 
-**Logging.** `Log.debug` to `Log.warning`, plus `Log.at(level, ..).detail(..).hint(..).emit()`. `ERROR` is a `fails` value. For `FATAL`, 02 offers only the raw call. The addition here is `Error.fatal()`, a level the wrapper raises after Blood returns, so defers run. A library log level below `log_min_messages` and `client_min_messages` is tested in a nothrow shim before the message is built: `Log.enabled(.Debug1)`.
+**Logging.** `Log.debug` to `Log.warning`, plus `Log.at(level, ..).detail(..).hint(..).emit()`. `ERROR` is a `fails` value. For `FATAL`, 02 offers only the raw call. The addition here is `Error.fatal()`, a level the entry point raises after Blood returns, so defers run. A library log level below `log_min_messages` and `client_min_messages` is tested in a nothrow wrapper before the message is built: `Log.enabled(.Debug1)`.
 
 **Interrupts and stack.** `pgood.check_interrupts()?`, `pgood.check_stack()?` (00).
 
@@ -842,9 +844,9 @@ pgrx reaches these only through raw bindings. A search of `pgrx/src` and the exa
 
 | ID | From | Need |
 |---|---|---|
-| N1 | 02 | Restored holdoff counts in the catch path. **Already there** (`pgood_catch`). |
-| N2 | 02 | A top-level counterpart of `pgood_sub_rollback`: `AbortCurrentTransaction`, restore context, clear the aborted mark. |
-| N3 | 02 | `Kept<T>` (02, 6.7); `Error.log()`; an error level for `FATAL`; `CallbackSafe` extended with atomics and `set_latch`. |
+| N1 | 02 | Releases that do nothing after an error. **There** (2.5). |
+| N2 | 02 | A top-level counterpart of the rollback in `subxact`: `AbortCurrentTransaction`, restore the context, drop the waiting error. **Ran** in `probes/api/callbacks`. |
+| N3 | 02 | `Keep` (02, 6.7); `Error.log()`; an error level for `FATAL`; `CallbackSafe` extended with atomics and `set_latch`. |
 | N4 | 03 | A cell reader that detoasts in a service operation and hands a **pure** conversion trait the borrowed bytes. A trait method cannot detoast. `SlotWriter`, `Rows` and row deforming use the same trait. |
 | N5 | 04, 07 | Companion lookup, author services backed by C statics, hook wrappers, `_PG_init` ordering, vtable emission from 01's struct table, and error mapping for `service_wiring` in glue. |
 | N6 | 01 | Per major: hook and callback typedefs, vtable structs with member order, syscache identifiers and catalog columns, node tags, nothrow classification of `SetLatch` and `pg_atomic_*`. |
@@ -852,13 +854,13 @@ pgrx reaches these only through raw bindings. A search of `pgrx/src` and the exa
 
 ## 16. Conflicts with the architecture, settled
 
-00 and 02 now follow all six. The list stays for its evidence.
+The list stays for its evidence. Items 2 and 3 were about frames that C kept; 02 no longer has them.
 
 1. **Section 3.5, step 3.** "While the nest level is above `nest_level`, call `RollbackAndReleaseCurrentSubTransaction`" is wrong when the frame was entered outside a transaction. A worker that traps inside its own transaction dies with `FATAL: ... unexpected state STARTED` (RAN, all majors). 02 stops at level 1 and lets process exit abort. Calling `AbortCurrentTransaction` when `nest_level` is 0 also works (RAN).
-2. **Section 3.4.** `aborted` holds "the current transaction nest level", with 0 meaning not aborted. Outside a transaction the level is 0, so an error in a worker loop, `ClientAuthentication` or `_PG_init` would not mark the frame. Required: a separate flag.
-3. **Section 3.3, step 2.** The catch path must also restore the interrupt holdoff counts. Without it, releasing an LWLock in `defer` aborts an assert-enabled server (RAN).
+2. **Section 3.4.** `aborted` holds "the current transaction nest level", with 0 meaning not aborted. Outside a transaction the level is 0, so an error in a worker loop, `ClientAuthentication` or `_PG_init` would not mark the frame. Now an error waits whatever the level is.
+3. **Section 3.3, step 2.** The catch path must also restore the interrupt holdoff counts. Without it, releasing an LWLock in `defer` aborts an assert-enabled server (RAN). Now that release does nothing.
 4. **Section 6.4, step 4.** `pgood.FromDatum` as a trait cannot detoast or allocate, because trait methods cannot declare `needs` (RAN). See N4.
-5. **Section 4.3.** Anchored values cannot be stored in callback state (RAN, checked). `Kept<T>` fills the gap.
+5. **Section 4.3.** Anchored values cannot be stored in callback state (RAN, checked). 02 section 6.7 keeps one beside the state.
 6. **Section 9** assigns SRFs to 05. This document leaves them to 03, following its own brief. Triggers are in section 10.
 
 For 00's upstream list: **U6**, a public `MutPtr.view_mut(len)`; **U7**, address-based atomics under `std.Unsafe`. U8 is withdrawn, since `Held` replaced the box.
@@ -874,7 +876,7 @@ Done, Blood 0.0.19, macOS arm64:
 | ID | Question | Result |
 |---|---|---|
 | API-P1 | Can a Blood value with owned fields live behind a C handle, survive failures and traps, and be freed? | RAN, dev and release: yes, with the put-then-drop step. 300,000 clean and 200,000 trapping cycles. 65,535 slots. Control: without that step no trapped state can be dropped and the table fills. `state` |
-| API-P2 | Do a chained hook, an FDW with boxed state, an LWLock guard and a worker behave under error, author failure and trap? | RAN on 15.19 to 19rc1, dev and release: yes, identical output. `auto_explain` was loaded on either side of the hook and saw exactly the queries that ran. Negative controls, on all majors: no holdoff restore, backend aborts; no top-level abort, worker `FATAL`; state freed in `EndForeignScan`, one state left after an error. `callbacks`, `spi` |
+| API-P2 | Do a chained hook, an FDW with boxed state, an LWLock guard and a worker behave under error, author failure and trap? | RAN on 15.19 to 19rc1, dev and release: yes, identical output. `auto_explain` was loaded on either side of the hook and saw exactly the queries that ran. Negative control: state freed in `EndForeignScan`, one state left after an error. Two older controls tested C that is gone. `callbacks`, `spi` |
 | API-P3 | Does the checker enforce the lifetimes in sections 3, 5, 7 and 8? | RAN (checked): all 16 wrong programs over stub services and 5 over a working SPI package rejected with the expected code; the correct ones accepted. One limit found: `mut` alone does not end borrows (section 1). `lifetimes`, `spi`. RULES-P7 (07, section 9) adds slots as lenders, bitmap scans, `IndexInfo` and buffers |
 | API-P4 | Can a trait method use services? | RAN: no, `old_syntax`, "traits are strictly pure". `lifetimes` |
 | API-P5 | Can a mutable slice be minted from an address? | RAN: no, `cannot_mutate_immutable_borrow`. `MutPtr` read and write work, and `mut` export parameters work. `lifetimes`, `state` |

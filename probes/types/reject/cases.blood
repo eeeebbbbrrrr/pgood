@@ -130,27 +130,20 @@ pub fn f(mut b: pg.TextBuilder) -> u64 needs { pg.Mem } fails { pg.Error } {
 }
 //# live_view : and through a method that moves the text itself and writes the new address
 namespace pg
-pub fn TextBuilder.grow(mut b: TextBuilder) needs { Raw } {
-    let q: u64 = 0
-    let rc = Shim.grow(b.p, 100, mut q)
-    b.p = q
-}
+pub fn TextBuilder.grow(mut b: TextBuilder) needs { Raw } fails { Error } { b.p = Low.grow(b.p, 100)? }
 namespace ext
-pub fn f(mut b: pg.TextBuilder) -> u64 needs { pg.Mem, pg.Raw } {
+pub fn f(mut b: pg.TextBuilder) -> u64 needs { pg.Mem, pg.Raw } fails { pg.Error } {
     let s = pg.Mem.so_far(b)
-    b.grow()
+    b.grow()?
     s.len()
 }
 //# ok : HOLE: `mut` alone is not enough: a method that moves the text but writes no field leaves the old view usable
 namespace pg
-pub fn TextBuilder.grow(mut b: TextBuilder) needs { Raw } {
-    let q: u64 = 0
-    let rc = Shim.grow(b.p, 100, mut q)
-}
+pub fn TextBuilder.grow(mut b: TextBuilder) needs { Raw } fails { Error } { let _ = Low.grow(b.p, 100)? }
 namespace ext
-pub fn f(mut b: pg.TextBuilder) -> u64 needs { pg.Mem, pg.Raw } {
+pub fn f(mut b: pg.TextBuilder) -> u64 needs { pg.Mem, pg.Raw } fails { pg.Error } {
     let s = pg.Mem.so_far(b)
-    b.grow()
+    b.grow()?
     s.len()
 }
 //# use_after_move : a builder written after finish
@@ -238,8 +231,9 @@ fn keep(mut m: Map<str, u64>, w: str) { m.insert(w.clone(), 1) }
 pub fn f(mut m: Map<str, u64>, t: pg.Text) needs { pg.Mem } fails { pg.Error } { keep(mut m, t.as_str()?) }
 
 //# view_escapes : LIMIT: a str parameter given straight to a C function that takes bytes
-fn g(s: str) needs { pg.Saw } { pg.Saw.bytes(s) }
-pub fn f(t: pg.Text) needs { pg.Mem, pg.Saw } fails { pg.Error } { g(t.as_str()?) }
+extern service C { fn bytes(b: [u8]) = "c_bytes"; }
+fn g(s: str) needs { C } { C.bytes(s) }
+pub fn f(t: pg.Text) needs { pg.Mem, C } fails { pg.Error } { g(t.as_str()?) }
 
 //# moved_read_param : LIMIT: generic code cannot wrap an anchored value that is not Copy
 pub struct Single { at: view pg.Context }

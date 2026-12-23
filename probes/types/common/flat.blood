@@ -8,8 +8,8 @@ pub trait Flat<T> { fn items(h: Self) -> u64; }
 
 /// Every bound is checked here, so a damaged value is an error and not a wild read.
 pub fn arg_flat<H: Flat<T> + Copy, T: Copy>(cx: Context, args: [NullableDatum], i: u64) -> FlatRef<H, T> from { cx } needs { Raw } fails { Error } {
-    if Shim.flat(args[i].value) != 0 { fail Error.caught() }
-    let all = Shim.slot().read()
+    Low.flat(args[i].value)?
+    let all = Low.slot().read()
     let first = std.mem.size_of<H>()
     if all.n < first { fail Error.new(2, "flat value is shorter than its head") }
     let head: view H = lend_ref<Context, H>(cx, all.p)

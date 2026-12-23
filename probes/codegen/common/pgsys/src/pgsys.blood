@@ -1,20 +1,10 @@
-/// Raw access to Postgres. Stands in for the generated bindings.
+/// What the pure packages need from the generated `pgsys`, for the probes that have no server.
 namespace pgsys
-
-/// C functions that catch any Postgres ERROR and return nonzero instead.
-pub extern service Shim {
-    fn text_new(s: [u8], mut p: u64) -> i32 = "pgsys_text_new";
-    fn cstr_new(s: [u8], mut p: u64) -> i32 = "pgsys_cstr_new";
-    fn pod_new(n: u64, mut p: u64) -> i32 = "pgsys_pod_new";
-    /// Points `slot` at the bytes of a C string, without a copy.
-    fn cstr(d: u64, mut slot: u64) = "pgsys_cstr";
-    fn hand_over(sqlstate: i32, msg: [u8]) = "pgsys_hand_over";
-    fn agg_state(fc: u64, n: u64) -> u64 = "pgsys_agg_state";
-}
+pub extern service Shim { fn palloc(n: u64) -> u64 = "pgsys_palloc"; }
 /// Everything raw code may use.
 pub bundle Raw = { std.Unsafe, Shim }
 
-/// Mirrors `NullableDatum`.
-@derive(Copy) @repr(C) pub struct NullableDatum { pub value: u64, pub isnull: bool }
-/// Bytes owned by someone else.
-@derive(Copy) @repr(C) pub struct Lent { pub b: [u8] }
+namespace pgood
+/// An error on its way to Postgres.
+pub struct Error { pub state: i32, pub message: str }
+pub fn Error.new(state: i32, message: str) -> Error { Error { state, message: message.clone() } }

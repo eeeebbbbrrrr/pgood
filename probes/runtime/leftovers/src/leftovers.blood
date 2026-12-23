@@ -125,7 +125,7 @@ fn put(p: u64, s: str) needs { std.Unsafe } { let b = std.ffi.MutPtr.from_raw<u8
         let w = std.ffi.MutPtr.from_raw<pgsys.BackgroundWorker>(pgsys.MemoryContextAllocZero(cxt, std.mem.size_of<pgsys.BackgroundWorker>())?.raw())
         w.write(pgsys.BackgroundWorker { bgw_flags: pgsys.BGWORKER_SHMEM_ACCESS, bgw_start_time: pgsys.BgWorkerStart_ConsistentState, bgw_restart_time: pgsys.BGW_NEVER_RESTART, bgw_notify_pid: pgsys.Globals.MyProcPid().read(), ..w.read() })
         put(pgsys.BackgroundWorker.bgw_name(w).raw(), "probe")
-        put(pgsys.BackgroundWorker.bgw_library_name(w).raw(), "rt")
+        put(pgsys.BackgroundWorker.bgw_library_name(w).raw(), "rt.so")
         put(pgsys.BackgroundWorker.bgw_function_name(w).raw(), "worker_main")
         let h = std.ffi.MutPtr.from_raw<std.ffi.MutPtr<pgsys.BackgroundWorkerHandle>>(pgsys.MemoryContextAllocZero(cxt, 8)?.raw())
         if pgsys.RegisterDynamicBackgroundWorker(w, h)? && pgsys.WaitForBackgroundWorkerShutdown(h.read())? == pgsys.BGWH_STOPPED { out = 1 }

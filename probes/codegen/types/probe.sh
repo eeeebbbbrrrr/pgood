@@ -11,9 +11,11 @@ if [ "$OS" = darwin ]; then nm -u slots; else nm -D --undefined-only slots; fi >
 { cat undefined.txt; nm slots; } > all.txt 2>/dev/null
 lacks "nothing from Postgres is linked or wanted" "pgsys_|palloc|errstart" all.txt
 has "control: the program has symbols to look at" "malloc|mmap|write" undefined.txt
-blood_lib glue geo.a
-nm geo.a > glue.txt 2>/dev/null
-has "control: the glue root of the same workspace does want them" "pgsys_text_new" glue.txt
+mkdir -p raw/src; echo "Package { name: \"raw\", src: \"src\", deps: [Dep { name: \"pgsys\", allow_ffi: true }], ffi: Ffi { symbols: [\"raw_*\"] } }" > raw/package.blood
+echo "namespace raw
+@export(\"raw_root\") pub fn root() -> u64 { provide { pgsys.Shim } { pgsys.Shim.palloc(8) } }" > raw/src/raw.blood
+sed -i.bak "s/\"schema\"/\"schema\", \"raw\"/" workspace.blood; blood_lib raw raw.a; nm raw.a > raw.txt 2>/dev/null
+has "control: a root of the same workspace that calls Postgres does want it" "pgsys_palloc" raw.txt
 
 runs "sql_cmp orders NaN last" blood test pgood
 sed -i.bak 's/sql_cmp(nan, nan) == 0/sql_cmp(nan, nan) == 1/' pgood/src/sql_cmp_tests.blood

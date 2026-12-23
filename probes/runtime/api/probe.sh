@@ -18,3 +18,8 @@ cp linear_result.blood src/; runs "a result can hold an error that cannot be dro
 no linear_dropped "dropping that one"                                    linear_not_consumed
 no linear_catch  "but catch does not see it"                             unreachable_catch_arm
 no callback_spi  "a subtransaction in a callback"                        service_wiring
+no keep_after_set   "a kept value cannot be used after it was replaced"     live_view
+no keep_text_stored "nor stored in parked state"                            type_argument
+no keep_stored      "nor can the handle that lends it"                      type_argument
+no keep_escape      "the handle's value cannot outlive the context of the block" view_escapes
+no keep_forged      "an extension cannot make a handle"                     privacy_violation

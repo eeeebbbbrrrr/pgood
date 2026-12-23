@@ -1,10 +1,10 @@
 # proves: CODEGEN-P7: a versioned library is left behind by re-creating every C function; comparing catalogs proves an upgrade script
 # needs: blood pg
-cp -R "$PROBES/codegen/common/." .; . ./lib.sh; project "$PG_MAJOR"
-blood_lib glue geo.a; geo_so geo.so
+cp -R "$PROBES/codegen/common/." .; . ./lib.sh
+with_server; mv rt.so geo.so
 # 1.1 answers differently, so it is visible which library ran.
 sed -i.bak 's/"nowhere#\$n"/"1.1#$n"/' geo/src/geo.blood; must grep -q '1.1#' geo/src/geo.blood
-blood_lib glue geo.a; geo_so geo11.so
+library geo11.so
 
 image; pg_up
 printf "default_version = '1.1'\nrelocatable = true\n" > "$EXTDIR/geo.control"

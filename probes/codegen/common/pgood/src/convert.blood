@@ -1,9 +1,6 @@
-/// Conversions the glue calls. Plain generic functions, because a trait method may not declare `needs`.
+/// Conversions that need no Postgres. The ones that do are in glue, as plain functions: a trait method may not declare `needs`.
 namespace pgood
 
-/// An error on its way to Postgres.
-pub struct Error { pub sqlstate: i32, pub message: str }
-pub fn Error.new(sqlstate: i32, message: str) -> Error { Error { sqlstate, message: message.clone() } }
 
 /// By-value types: a pure bit conversion.
 pub trait Bits { fn of_bits(d: u64) -> Self; fn to_bits(v: Self) -> u64 }
@@ -21,21 +18,3 @@ impl Bits for f64 {
 }
 /// Text input and output of a base type.
 pub trait InOut { fn parse(s: str) -> Self fails { Error }; fn print(x: Self, mut out: str) }
-
-priv fn datum(a: u64, i: u64) -> pgsys.NullableDatum needs { std.Unsafe } { std.ffi.Ptr.from_raw<pgsys.NullableDatum>(a).add(i).read() }
-pub fn is_null(a: u64, i: u64) -> bool needs { std.Unsafe } { datum(a, i).isnull }
-pub fn arg_bits<T: Bits>(a: u64, i: u64) -> T needs { std.Unsafe } { Bits.of_bits<T>(datum(a, i).value) }
-pub fn arg_pod<T: std.Copy>(a: u64, i: u64) -> T needs { std.Unsafe } { std.ffi.Ptr.from_raw<T>(datum(a, i).value).read() }
-pub fn arg_cstr(a: u64, i: u64) -> str needs { pgsys.Raw } {
-    let slot: u64 = 0
-    pgsys.Shim.cstr(datum(a, i).value, mut slot)
-    std.text.from_utf8_slice(std.ffi.Ptr.from_raw<pgsys.Lent>(slot).read().b) ?? ""
-}
-pub fn ret_bits<T: Bits>(v: T, mut out: u64) -> i32 { out = Bits.to_bits(v)
-    0 }
-pub fn ret_pod<T: std.Copy>(v: T, mut out: u64) -> i32 needs { pgsys.Raw } {
-    let rc = pgsys.Shim.pod_new(std.mem.size_of<T>(), mut out)
-    if rc == 0 { std.ffi.MutPtr.from_raw<T>(out).write(v.clone()) }
-    rc
-}
-pub fn ret_text(v: str, mut out: u64) -> i32 needs { pgsys.Shim } { pgsys.Shim.text_new(v, mut out) }

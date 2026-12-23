@@ -1,0 +1,203 @@
+/// What `pg` needs from Postgres, over generated bindings; and an account of every copy, for the probes. Blood reports
+/// where its views point, so that a copy made on Blood's side shows up as an address outside the argument.
+namespace pg
+
+pub const NOTHING: i64 = 0
+pub const ARGUMENT: i64 = 1
+pub const DETOASTED: i64 = 2
+pub const ALIGNED: i64 = 3
+pub const FLATTENED: i64 = 4
+pub const EXPANDED: i64 = 5
+pub const ELSEWHERE: i64 = 6
+
+/// What happened since the last call of `counts()`. The memory is probe_seen, in common/test.c.
+@derive(Copy) @repr(C) pub struct Seen {
+    pub detoast: i64, pub unpack: i64, pub flatten: i64, pub alloc: i64, pub copied: i64, pub at: i64
+    pub made: Span, pub made_what: i64                          // what was last read in place of an argument
+    pub args: [Span; 4], pub nargs: u64
+}
+pub extern service Memory { @c_symbol("probe_seen") fn seen() -> std.ffi.MutPtr<Seen>; }
+pub bundle Pg = { rt.Pg, Memory }
+
+fn lend(p: u64, n: u64) needs { std.Unsafe, Pg } { slot().write(Span { p, n }) }
+fn slot() -> std.ffi.MutPtr<Span> needs { std.Unsafe, Pg } { std.ffi.MutPtr.from_raw(pgood.Core.slot().raw()) }
+fn at(d: u64) -> std.ffi.MutPtr<()> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(d) }
+fn context(cx: u64) -> std.ffi.MutPtr<pgsys.MemoryContextData> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(cx) }
+
+pub fn remember(p: u64, n: u64, what: i64) needs { std.Unsafe, Pg } { Memory.seen().write(Seen { made: Span { p, n }, made_what: what, ..Memory.seen().read() }) }
+pub fn tally(detoast: i64, unpack: i64, flatten: i64, alloc: i64, copied: u64) needs { std.Unsafe, Pg } {
+    let s = Memory.seen().read()
+    Memory.seen().write(Seen { detoast: s.detoast + detoast, unpack: s.unpack + unpack, flatten: s.flatten + flatten, alloc: s.alloc + alloc, copied: s.copied + copied.to_i64(), ..s })
+}
+/// The arguments' own bytes. `kinds` has a letter for each: v for a varlena, p for 16 bytes by reference, w for a word.
+pub fn note_args(args: [NullableDatum], kinds: str) needs { std.Unsafe, Pg } {
+    let s = Seen { nargs: 0, made: Span { p: 0, n: 0 }, ..Memory.seen().read() }
+    for i in 0..kinds.len() {
+        if kinds.byte(i) == 'w' || args[i].isnull != 0 { continue }
+        let n: u64 = if kinds.byte(i) == 'v' { pgsys.VARSIZE_ANY(at(args[i].value)) } else { 16 }
+        s.args[s.nargs] = Span { p: args[i].value, n }
+        s.nargs += 1
+    }
+    Memory.seen().write(s)
+}
+pub layer Saw.Live: Saw needs { std.Unsafe, Pg } {
+    fn at(p: u64, n: u64) { saw_at(p, n) }
+    fn bytes(b: [u8]) { std.ffi.MutPtr.from_raw<LentSlice<u8>>(slot().raw()).write(LentSlice { v: b })
+        let s = slot().read()
+        saw_at(s.p, s.n) }
+}
+fn saw_at(p: u64, n: u64) needs { std.Unsafe, Pg } {
+    let s = Memory.seen().read()
+    s.at = ELSEWHERE
+    if s.made.p != 0 && p >= s.made.p && p + n <= s.made.p + s.made.n { s.at = s.made_what }
+    for i in 0..s.nargs { if p >= s.args[i].p && p + n <= s.args[i].p + s.args[i].n { s.at = ARGUMENT } }
+    Memory.seen().write(s)
+}
+/// Copies elements into Postgres memory.
+pub fn put_f64s(dst: u64, src: [f64]) needs { std.Unsafe, Pg } {
+    tally(0, 0, 0, 0, src.len() * 8)
+    for i in 0..src.len() { std.ffi.MutPtr.from_raw<f64>(dst).write_at(i, src[i]) }
+}
+
+/// Contents with a 4-byte header, so that they are aligned.
+fn aligned(d: u64) -> u64 needs { std.Unsafe, Pg } fails { pgood.Error } {
+    if !pgsys.VARATT_IS_EXTENDED(at(d)) { return d }
+    let r = pgsys.pg_detoast_datum(std.ffi.MutPtr.from_raw(d))?.raw()
+    let n: u64 = pgsys.VARSIZE_ANY(at(r))
+    // An external value also answers yes to VARATT_IS_SHORT, so that case comes last.
+    if pgsys.VARATT_IS_EXTERNAL_EXPANDED(at(d)) { tally(0, 0, 1, 0, n)
+        remember(r, n, FLATTENED) }
+    else if pgsys.VARATT_IS_EXTERNAL(at(d)) || pgsys.VARATT_IS_COMPRESSED(at(d)) { tally(1, 0, 0, 0, 0)
+        remember(r, n, DETOASTED) }
+    else { tally(0, 1, 0, 0, n)
+        remember(r, n, ALIGNED) }
+    r
+}
+/// Fixed-length elements, in place. Reads an expanded array where it is when its form allows that.
+fn elements(d: u64, elem: u64) -> bool needs { std.Unsafe, Pg } fails { pgood.Error } {
+    let flat = d
+    if pgsys.VARATT_IS_EXTERNAL_EXPANDED(at(d)) {
+        let e = std.ffi.MutPtr.from_raw<pgsys.ExpandedArrayHeader>(pgsys.DatumGetEOHP(pgsys.Datum { v: d })?.raw()).read()
+        if !e.fvalue.is_null() { flat = e.fvalue.raw()
+            remember(flat, pgsys.VARSIZE_ANY(at(flat)), EXPANDED) }
+        else if !e.dvalues.is_null() && e.dnulls.is_null() && e.typbyval && e.typlen == 8 && elem == 8 {
+            let n = e.nelems.to_u64()
+            remember(e.dvalues.raw(), n * 8, EXPANDED)
+            lend(e.dvalues.raw(), n)
+            return false
+        }
+    }
+    let a = std.ffi.MutPtr.from_raw<pgsys.ArrayType>(aligned(flat)?)
+    let nulls = pgsys.array_contains_nulls(a)?
+    lend(pgsys.ARR_DATA_PTR(a).raw(), pgsys.ArrayGetNItems(a.read().ndim, std.ffi.MutPtr.from_raw(pgsys.ARR_DIMS(a).raw()))?.to_u64())
+    nulls
+}
+fn one_array(cx: u64, oid: u32, elem: u64, n: u64) -> Span needs { std.Unsafe, Pg } fails { pgood.Error } {
+    let head: u64 = pgsys.ARR_OVERHEAD_NONULLS(1)
+    let a = std.ffi.MutPtr.from_raw<pgsys.ArrayType>(pgsys.MemoryContextAllocZero(context(cx), head + n * elem)?.raw())
+    tally(0, 0, 0, 1, 0)
+    a.write(pgsys.ArrayType { ndim: 1, elemtype: pgsys.Oid { v: oid }, ..a.read() })
+    pgsys.SET_VARSIZE(at(a.raw()), head + n * elem)
+    pgsys.ARR_DIMS(a).write(n.to_i32())
+    pgsys.ARR_LBOUND(a).write(1)
+    Span { p: a.raw(), n: pgsys.ARR_DATA_PTR(a).raw() }
+}
+pub fn put_row_raw(sink: u64, cells: [NullableDatum]) needs { std.Unsafe, Pg } fails { pgood.Error } {
+    let r = std.ffi.MutPtr.from_raw<pgsys.ReturnSetInfo>(sink).read()
+    let values: Vec<u64> = []
+    let nulls: Vec<u8> = []
+    for c in cells { values.push(c.value)
+        nulls.push(c.isnull) }
+    put_values(r, values, nulls)?
+}
+// The owners are parameters: Blood drops a local at its last use, which could be before the call.
+fn put_values(r: pgsys.ReturnSetInfo, values: Vec<u64>, nulls: Vec<u8>) needs { std.Unsafe, Pg } fails { pgood.Error } {
+    let v = std.ffi.MutPtr.from_raw<LentSlice<u64>>(slot().raw())
+    v.write(LentSlice { v: values })
+    let vp = slot().read().p
+    std.ffi.MutPtr.from_raw<LentSlice<u8>>(slot().raw()).write(LentSlice { v: nulls })
+    pgsys.tuplestore_putvalues(r.setResult, r.setDesc, std.ffi.MutPtr.from_raw(vp), std.ffi.MutPtr.from_raw(slot().read().p))?
+}
+
+pub layer Low.Live: Low needs { std.Unsafe, Pg } {
+    fn slot() -> std.ffi.MutPtr<Span> { std.ffi.MutPtr.from_raw(pgood.Core.slot().raw()) }
+    fn open(d: u64) -> bool {
+        if pgsys.VARATT_IS_COMPRESSED(at(d)) || pgsys.VARATT_IS_EXTERNAL(at(d)) { return false }
+        lend(pgsys.VARDATA_ANY(std.ffi.MutPtr.from_raw(d)).raw(), pgsys.VARSIZE_ANY_EXHDR(std.ffi.MutPtr.from_raw(d)))
+        true
+    }
+    fn detoast(d: u64) fails { Error } {
+        let v = pgsys.pg_detoast_datum_packed(std.ffi.MutPtr.from_raw(d)) catch { _ => fail Error.caught() }
+        tally(1, 0, 0, 0, 0)
+        remember(v.raw(), pgsys.VARSIZE_ANY(at(v.raw())), DETOASTED)
+        lend(pgsys.VARDATA_ANY(std.ffi.MutPtr.from_raw(v.raw())).raw(), pgsys.VARSIZE_ANY_EXHDR(std.ffi.MutPtr.from_raw(v.raw())))
+    }
+    fn flat(d: u64) fails { Error } {
+        let v = aligned(d) catch { _ => fail Error.caught() }
+        lend(v + 4, pgsys.VARSIZE_ANY_EXHDR(std.ffi.MutPtr.from_raw(v)))
+    }
+    fn array(d: u64, elem: u64) -> bool fails { Error } { elements(d, elem) catch { _ => fail Error.caught() } }
+    fn alloc(cx: u64, n: u64) -> u64 fails { Error } { (pgsys.MemoryContextAlloc(context(cx), n) catch { _ => fail Error.caught() }).raw() }
+    fn new_text(cx: u64, n: u64) -> u64 fails { Error } {
+        let p = (pgsys.MemoryContextAlloc(context(cx), n + 4) catch { _ => fail Error.caught() }).raw()
+        tally(0, 0, 0, 1, 0)
+        pgsys.SET_VARSIZE(at(p), n + 4)
+        p
+    }
+    fn grow(p: u64, n: u64) -> u64 fails { Error } {
+        tally(0, 0, 0, 1, 0)
+        (pgsys.repalloc(at(p), n + 4) catch { _ => fail Error.caught() }).raw()
+    }
+    fn set_len(p: u64, n: u64) { pgsys.SET_VARSIZE(at(p), n + 4) }
+    fn new_array(cx: u64, oid: u32, elem: u64, n: u64) -> Span fails { Error } { one_array(cx, oid, elem, n) catch { _ => fail Error.caught() } }
+    fn put(dst: u64, src: [u8]) {
+        tally(0, 0, 0, 0, src.len())
+        let to = std.ffi.MutPtr.from_raw<u8>(dst)
+        for i in 0..src.len() { to.write_at(i, src[i]) }
+    }
+    fn put_row(sink: u64, cells: [NullableDatum]) fails { Error } { put_row_raw(sink, cells) catch { _ => fail Error.caught() } }
+}
+
+// ---- what every entry does
+
+/// Runs one SQL function: the arguments, a context for the call, and the result.
+pub fn run(fcinfo: u64, kinds: str, f: (Context, [NullableDatum]) -> Result<NullableDatum, Error>) -> u64 needs { std.Unsafe, Pg, Low } {
+    let c = std.ffi.MutPtr.from_raw<pgsys.FunctionCallInfoBaseData>(fcinfo)
+    let k = call()
+    let cx = cx_of(pgsys.Globals.CurrentMemoryContext().read().raw(), k)
+    defer cx_end(move cx)
+    let args: [NullableDatum] = lend_slice<Context, NullableDatum>(cx, Span { p: pgsys.FunctionCallInfoBaseData.args(c).raw(), n: c.read().nargs.to_u64() })
+    note_args(args, kinds)
+    match f(cx, args) {
+        .Ok(d) => {
+            if d.isnull != 0 { pgsys.FunctionCallInfoBaseData.isnull(c).write(true) }
+            d.value
+        }
+        .Err(e) => { raise(e)
+            0 }
+    }
+}
+/// The author's own failure, or Postgres's, which is waiting already.
+pub fn raise(e: Error) needs { std.Unsafe, Pg } { if e.code != 0 { rt.hand_over(pgood.Error.new(if e.code == 2 { 16779816 } else { 67108994 }, e.msg)) } }
+
+@export("sql_counts") pub fn counts() -> u64 { provide { std.Unsafe, Pg } {
+    let s = Memory.seen().read()
+    Memory.seen().write(Seen { detoast: 0, unpack: 0, flatten: 0, alloc: 0, copied: 0, at: 0, ..s })
+    let place = match s.at { 1 => "the argument"
+        2 => "the detoasted copy"
+        3 => "the aligned copy"
+        4 => "the flattened copy"
+        5 => "the expanded array"
+        6 => "elsewhere"
+        _ => "-" }
+    let out: u64 = 0
+    try { out = rt.ret_text("$place: detoast ${s.detoast}, unpack ${s.unpack}, flatten ${s.flatten}, alloc ${s.alloc}, copied ${s.copied}")? } catch { e => rt.hand_over(e) }
+    out
+} }
+@export("sql_form") pub fn form(d: u64) -> u64 { provide { std.Unsafe, Pg } {
+    let what = if pgsys.VARATT_IS_EXTERNAL_EXPANDED(at(d)) { "expanded" } else if pgsys.VARATT_IS_EXTERNAL(at(d)) { "external" }
+        else if pgsys.VARATT_IS_COMPRESSED(at(d)) { "compressed" } else if pgsys.VARATT_IS_SHORT(at(d)) { "short" } else { "plain" }
+    let out: u64 = 0
+    try { out = rt.ret_text(what)? } catch { e => rt.hand_over(e) }
+    out
+} }

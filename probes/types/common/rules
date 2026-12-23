@@ -1,0 +1,25 @@
+macro bool VARATT_IS_EXTENDED(void *p)
+macro bool VARATT_IS_COMPRESSED(void *p)
+macro bool VARATT_IS_EXTERNAL(void *p)
+macro bool VARATT_IS_SHORT(void *p)
+macro bool VARATT_IS_EXTERNAL_EXPANDED(void *p)
+macro bool VARATT_IS_EXTERNAL_EXPANDED_RW(void *p)
+macro size_t VARSIZE_ANY(void *p)
+macro void SET_VARSIZE(void *p, Size n)
+macro char *ARR_DATA_PTR(ArrayType *a)
+macro int *ARR_DIMS(ArrayType *a)
+macro int *ARR_LBOUND(ArrayType *a)
+macro Size ARR_OVERHEAD_NONULLS(int ndims)
+nothrow VARATT_IS_EXTENDED
+nothrow VARATT_IS_COMPRESSED
+nothrow VARATT_IS_EXTERNAL
+nothrow VARATT_IS_SHORT
+nothrow VARATT_IS_EXTERNAL_EXPANDED
+nothrow VARATT_IS_EXTERNAL_EXPANDED_RW
+nothrow VARSIZE_ANY
+nothrow SET_VARSIZE
+nothrow ARR_DATA_PTR
+nothrow ARR_DIMS
+nothrow ARR_LBOUND
+nothrow ARR_OVERHEAD_NONULLS
+macro Datum EOHPGetRWDatum(ExpandedObjectHeader *eohptr)

@@ -2,19 +2,6 @@
 # needs: blood pg
 # modes: dev release
 . "$PROBES/types/common/setup.sh"
-define <<'S'
-create function fsum(float8[]) returns float8 as :'so' language c strict;
-create function fsum_owned(float8[]) returns float8 as :'so' language c strict;
-create function isum(int[]) returns bigint as :'so' language c strict;
-create function grow(float8[], float8) returns float8[] as :'so' language c strict;
-create function counts() returns text as :'so' language c;
-create function form(anyarray) returns text as :'so' language c strict;
-create table a(k int, v float8[], w int[]);
-insert into a values (1, '{1,2}', '{1,2}'), (2, '{}', '{}'), (3, (select array_agg(g) from generate_series(1, 100) g), (select array_agg(g) from generate_series(1, 100) g)),
-  (4, array_fill(1::float8, array[1000]), array_fill(1, array[2000])), (5, '{{1,2},{3,4}}', '{{1,2},{3,4}}');
-create table x(v float8[]); alter table x alter v set storage external;
-insert into x select array_agg(g) from generate_series(1, 10000) g;
-S
 
 q "[f64]: in place with a 4-byte header, one small copy to align a 1-byte header" "\
 1|short|3|the aligned copy: detoast 0, unpack 1, flatten 0, alloc 0, copied 40
@@ -36,7 +23,7 @@ q "expanded float8[] after an element was assigned: no copy either" "the expande
 q "expanded int4[] after an assignment: flattened by every call" "the flattened copy: detoast 0, unpack 0, flatten 1000, alloc 0, copied 4024000" "$(loop int4 'a[5] := 7;' isum 1006)"
 
 # x := grow(x, i). Before 18, PL/pgSQL passes a read-write array only to array_append and array_prepend.
-got=$(sql -q -v so="$PWD/p.so" -c "do \$\$ declare a float8[] := '{}'; begin for i in 1..10000 loop a := grow(a, i); end loop; assert cardinality(a) = 10000 and fsum(a) = 50005000; end \$\$" -c 'select counts()' | sed -E 's/.*unpack ([0-9]+).*/\1/')
+got=$(sql -q -v so="$PWD/rt.so" -c "do \$\$ declare a float8[] := '{}'; begin for i in 1..10000 loop a := grow(a, i); end loop; assert cardinality(a) = 10000 and fsum(a) = 50005000; end \$\$" -c 'select counts()' | sed -E 's/.*unpack ([0-9]+).*/\1/')
 if [ "$PG_MAJOR" -ge 18 ]; then is "10,000 appends by an extension function: the array is copied at most once" yes "$([ "$got" -le 1 ] && echo yes || echo "$got copies")"
 else is "10,000 appends by an extension function: copied by every call, before 18" 10000 "$got"; fi
 no_crash

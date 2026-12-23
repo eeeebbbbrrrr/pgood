@@ -7,14 +7,11 @@ pub fn count(i: u64) needs { std.Unsafe, Pg } { let c = Counts.counts().add(i)
 /// Says that a defer ran.
 pub fn note() needs { std.Unsafe, Pg } { count(0) }
 
-@export("sql_defers") pub fn defers() -> u64 { provide { std.Unsafe, Pg } { word(Counts.counts().read()) } }
-
-@export("sql_break_rule") pub fn break_rule(a0: u64) { provide { std.Unsafe, Pg } {
-    try { let s = text(a0)?
-        for i in 0..s.len() { pgood.Core.broken_rule().write_at(i, s.byte(i)) }
-        pgood.Core.broken_rule().write_at(s.len(), 0u8)
-    } catch { e => hand_over(e) }
-} }
+pub fn break_rule(name: u64) needs { std.Unsafe, Pg } fails { pgood.Error } {
+    let s = text(name)?
+    for i in 0..s.len() { pgood.Core.broken_rule().write_at(i, s.byte(i)) }
+    pgood.Core.broken_rule().write_at(s.len(), 0u8)
+}
 
 /// Contexts under `c` whose name starts with "pgood".
 pub fn ours(c: std.ffi.MutPtr<pgsys.MemoryContextData>) -> i64 needs { std.Unsafe } {
@@ -25,10 +22,7 @@ pub fn ours(c: std.ffi.MutPtr<pgsys.MemoryContextData>) -> i64 needs { std.Unsaf
     n
 }
 /// Everything a failure could have left wrong in the backend.
-@export("sql_frame_state") pub fn frame_state() -> u64 { provide { std.Unsafe, Pg } {
-    let out: u64 = 0
+pub fn frame_state() -> u64 needs { std.Unsafe, Pg } fails { pgood.Error } {
     let top: i32 = if pgood.Core.current().read().read().outer == 0 { 0 } else { 1 }
-    try { out = ret_text("top=$top level=${pgsys.GetCurrentTransactionNestLevel()} holdoff=${pgsys.InterruptHoldoffCount()}/${pgsys.QueryCancelHoldoffCount()} contexts=${ours(pgsys.Globals.TopMemoryContext().read())}")? }
-    catch { e => hand_over(e) }
-    out
-} }
+    ret_text("top=$top level=${pgsys.GetCurrentTransactionNestLevel()} holdoff=${pgsys.InterruptHoldoffCount()}/${pgsys.QueryCancelHoldoffCount()} contexts=${ours(pgsys.Globals.TopMemoryContext().read())}")?
+}

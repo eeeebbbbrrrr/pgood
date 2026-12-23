@@ -1,7 +1,7 @@
 # proves: CODEGEN-P9: Postgres looks up a C symbol when the function is created, so upgrade chains need a tombstone for a removed one
 # needs: blood pg
-cp -R "$PROBES/codegen/common/." .; . ./lib.sh; project "$PG_MAJOR"
-blood_lib glue geo.a; geo_so with.so; HIDE=geo_old_area; geo_so without.so -DNO_TOMBSTONE
+cp -R "$PROBES/codegen/common/." .; . ./lib.sh; with_server; mv rt.so with.so
+sed -i.bak "/sql_geo_old_area/d" glue/src/glue.blood; library without.so
 
 image; pg_up
 printf "default_version = '1.0'\nmodule_pathname = '\$libdir/geo'\n" > "$EXTDIR/geo.control"

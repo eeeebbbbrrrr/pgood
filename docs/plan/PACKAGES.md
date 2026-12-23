@@ -63,7 +63,7 @@ Building an extension also creates a **glue** package: the C entry points, `_PG_
 
 ```text
 Postgres headers ─► headers ─┐
-Postgres source  ─► analyze ─┼─► bindgen ─► pgsys, pgapi, C shims   (per Postgres install)
+Postgres source  ─► analyze ─┼─► bindgen ─► pgsys, pgapi, C wrappers (per Postgres install)
 rules/           ─► rules   ─┘
 ```
 
@@ -95,7 +95,7 @@ We do not write a C preprocessor or parser. `clang` reads the headers and `bindg
 
 - Anything beyond the error boundary on Linux arm64. The finished suites pass on Linux x86-64.
 - Inference of page locks, lock modes and outputs that are valid only on some status (07, RULES-P8).
-- The runtime with no logic in C (02).
-- Build time with all structs, accessors and shims. `pgapi` alone, with 18.6's real signatures, checks in under 3 seconds and is cached when only the extension changes ([PROBES.md](PROBES.md), F8).
+
+- Build time with all structs, accessors and wrappers. `pgapi` alone, with 18.6's real signatures, checks in under 3 seconds and is cached when only the extension changes ([PROBES.md](PROBES.md), F8).
 - That the stricter drafting workflow brings errors under 2%. The first trial reached 3.1% (07, RULES-P3).
 - `pgapi` generated from real rules against a real server. Its shape ran with stand-ins (F7). The source analysis ran over all of 18.6's backend with clang (F9).

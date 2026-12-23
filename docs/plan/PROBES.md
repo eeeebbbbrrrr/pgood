@@ -1,16 +1,16 @@
 # Probe results
 
-What we have compiled and run, as opposed to read in source. P1 to P6 came before the specs, F1 to F10 check fixes made after the review, and the last sections collect what each spec ran. [PLAN.md](PLAN.md) lists the probes still open. Toolchain: Blood 0.0.19 on macOS arm64 (Apple clang 17). Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. **Only P7 and P8 ran on Linux.**
+What we have compiled and run, as opposed to read in source. P1 to P6 came before the specs, F1 to F10 check fixes made after the review, and the last sections collect what each spec ran. [PLAN.md](PLAN.md) lists the probes still open. Toolchain: Blood 0.0.19 on macOS arm64 (Apple clang 17). Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. P7 and P8 ran on Linux from the start; the finished suites have since run on Linux x86-64 too.
 
 ## P1. Errors, traps and globals across the boundary: works
 
 Source: [`probes/boundary`](../../probes/boundary/). Identical output on all five Postgres versions, in dev and release builds.
 
 - Blood reads Postgres data globals (`work_mem`, `CurrentMemoryContext`) through `@c_symbol` and `std.Unsafe`.
-- A Postgres `ERROR` caught in a C shim travels through Blood as a `fails` value, runs `defer`, and is rethrown from an outer C wrapper after Blood has returned. The original SQLSTATE and source location survive.
+- A Postgres `ERROR` caught in a C wrapper travels through Blood as a `fails` value, runs `defer`, and is raised again by the C entry point after Blood has returned. The original SQLSTATE and source location survive.
 - A Blood trap becomes an ordinary `ERROR` that includes the Blood file and line. The backend survives. **`defer` does not run.**
 - 300,000 caught errors: no growth in backend memory. 300,000 traps, each with one live 3-element `Vec<i32>`: about 9.7 MB of growth, or roughly 32 bytes each. **A trap leaks what the frame owned.**
-- Rough call cost, 5 million calls of `add`: 895 ms through two wrappers and one `PG_TRY`, against 722 ms for the built-in `int4pl`. One run on a laptop, not a benchmark.
+- Rough call cost, 5 million calls of `add`: 895 ms, against 722 ms for the built-in `int4pl`. That was one run of an older, hand-written boundary. 02 section 11 has the current costs.
 
 ## P2. Link model: `staticlib` plus our own final link
 
@@ -61,7 +61,7 @@ Source: [`probes/boundary`](../../probes/boundary/). Debian 13, clang 19, glibc 
 - **P1's checks pass on all four majors, dev and release,** with identical output on both architectures and on macOS: errors keep their SQLSTATE and location, `defer` runs, a trap becomes an `ERROR`, the backend survives, and 20,000 of each in a loop cause no crash.
 - **A version script hides everything else** (arm64). Only the magic function, the SQL functions and their `pg_finfo_*` symbols are exported. GNU ld and lld both do it. Without one, 19 symbols are exported.
 - **A missing symbol links silently.** The tool has to check undefined symbols itself, as 06 section 6.4 plans.
-- Not tested here: 19, thread-local state after `fork`, dropping unused shims at full size, and every other probe in this file.
+- Not tested here: 19, thread-local state after `fork`, dropping unused wrappers at full size, and every other probe in this file.
 
 **The compiler and the output have separate CPU requirements on x86-64.** The Blood 0.0.19 compiler itself needs an x86-64-v3 CPU and refused to start under QEMU, which offered v2. Its output uses AVX2 by default: 432 instructions in this small library mention a `ymm` register. With `BLOOD_CPU=generic` there were none.
 
@@ -74,19 +74,17 @@ Postgres 17.12 on the machine of P7, one run each. The numbers and what they sta
 
 ## F1 to F6, F10. Fixes for the review's findings: work
 
-Source: [`probes/fixes`](../../probes/fixes/), a C extension with the shapes of 02 and 05. Each has a control that shows the failure. Assert builds of all five majors gave the same results, and so did release builds on Linux x86-64.
+They first ran as a hand-written C extension, now removed. The last column says where each runs today, in Blood over generated C and with a control.
 
-| ID | Question | Result |
-|---|---|---|
-| F1 | Does the original error survive a `finally` body that fails? | Yes: `22012` reached the client after an inner error was caught. V1 had lost it. |
-| F2 | Can a log hook run without touching the message in flight? | Yes, with a fixed buffer and no guarded call. V2 had crashed. |
-| F3 | Can a loop of recovered errors be canceled? | Yes, with the rule that `57014` keeps the frame aborted. Control: the cancel was swallowed. **The C stand-in left its loop by itself. Real Blood code can go on ignoring the refusals**, so 02 section 5.1 now ends such a loop with a trap (`runtime/cancel`). |
-| F4 | Is a session usable after commit, subtransaction and trap in a procedure? | Yes, when rollback always runs to the recorded floor. Control: `FATAL` at the next `ROLLBACK`. |
-| F5 | Does a generation detect a dead `Kept` value? | Yes, after a reset, and after a new context took the same address. |
-| F6 | Does `InterruptHoldoffCount` see page locks and LWLocks? | Yes, both, on every major including 19. It is back to 0 after a failure under a lock. |
-| F10 | Does a nesting counter survive errors? | With `PG_FINALLY`, yes. A plain counter was 3 too high after three nested failures. |
-
-These are C stand-ins. F1 to F4 have since run as Blood in `probes/runtime`. The same behavior through generated Blood is the exit criterion of RUNTIME-W2, RUNTIME-W7, RUNTIME-W9 and API-6.
+| ID | Question | Result | Now in |
+|---|---|---|---|
+| F1 | Does the original error survive a `finally` body that fails? | Yes. The first error waits, and a later one does not replace it (02 section 2.4). | `runtime/hooks` |
+| F2 | Can a log hook run without touching the message in flight? | Yes, with a fixed buffer and no guarded call. | `runtime/hooks` |
+| F3 | Can a loop of recovered errors be canceled? | Yes (02 section 5.2). Control: the cancel was swallowed. | `runtime/cancel` |
+| F4 | Is a session usable after commit, subtransaction and trap in a procedure? | Yes. | `runtime/subxact` |
+| F5 | Does a generation detect a dead kept value? | Dropped: it was a run-time check. Types refuse the wrong uses instead (02 section 6.7). | `runtime/api`, checked only |
+| F6 | Does `InterruptHoldoffCount` see page locks and LWLocks? | It did, on every major. The design no longer asks. | removed |
+| F10 | Does a nesting counter survive errors? | Yes, with `defer`. A plain counter was 3 too high after three nested failures. | `runtime/hooks` |
 
 ## F7. The shape of generated `pgapi`: works in miniature
 
@@ -100,14 +98,14 @@ Source: [`probes/pgapi-shape`](../../probes/pgapi-shape/), with C stubs in place
 
 ## F8. `pgapi` at full size: fast enough
 
-Generated by a throwaway script from the real signatures of 18.6: 484 services, 7,365 operations, 2.9 MB of source. Struct accessors, callback tables and shims were not included.
+Generated by a throwaway script from the real signatures of 18.6: 484 services, 7,365 operations, 2.9 MB of source. Struct accessors, callback tables and wrappers were not included.
 
 | | |
 |---|---|
 | `blood check` of `pgapi` | 2.3 to 2.8 s, about 975 MB |
 | Extension using one operation, release build | 1.4 s cold, 0.10 s unchanged, 0.25 s after an edit |
 | Store | 127 MB |
-| Shim symbols left in the result | 1 |
+| Wrapper symbols left in the result | 1 |
 
 An unchanged `pgapi` is cached when only the extension changes.
 
@@ -128,7 +126,7 @@ A run takes 13 to 45 seconds. Every function the five servers export has an answ
 
 ## V1 to V7. Failures the review reproduced
 
-The programs were C extensions on 15.19 and 18.6; [90-review.md, section 5](90-review.md#5-probes-from-this-review) has the table. V1 to V4 are the controls of F1, F2, F5 and F4. V5 (a read-only query cannot see its own function's insert), V6 (two libraries cannot define one setting) and V7 (a parallel worker can load a newer library than its leader) are facts about Postgres that the design now works with.
+The programs were C extensions on 15.19 and 18.6; [90-review.md, section 5](90-review.md#5-probes-from-this-review) has the table. V1 to V4 led to F1, F2, F5 and F4. V5 (a read-only query cannot see its own function's insert), V6 (two libraries cannot define one setting) and V7 (a parallel worker can load a newer library than its leader) are facts about Postgres that the design now works with.
 
 ## Results from the specs
 
@@ -136,11 +134,11 @@ Each spec has the details. "Kept" means that the program is in `probes/`; the ot
 
 | Area | What ran | Majors | Program |
 |---|---|---|---|
-| Four-package workspace, layers over `std.Unsafe`, borrowed text, nested SPI, aborted frames (00: A1, A3) | works; 20,000 caught errors left no stray contexts | 15 to 19, macOS and Linux x86-64 | [`probes/workspace`](../../probes/workspace/) |
+| Four-package workspace, layers over `std.Unsafe`, borrowed text, nested SPI, errors that wait (00: A1, A3) | works; 20,000 caught errors left no stray contexts | 15 to 19, macOS and Linux x86-64 | [`probes/workspace`](../../probes/workspace/) |
 | `std.Unsafe` grants, two libraries in one backend, traps in callbacks, context lifetimes, projection of the example, `caps: []` (00: A2, A4 to A9, A13, A15, A16) | works, apart from two holes in Blood's ownership checker (below) | 15 to 19 where a server is involved, macOS and Linux x86-64 | [`probes/arch`](../../probes/arch/) |
-| Binding generator in Blood, with 7,000 or so shims: layouts match C, a test extension runs, what depends on a library that is not installed is left out, with no list of libraries (01) | works | 15 to 19, macOS and Linux x86-64 | [`probes/bindings`](../../probes/bindings/) |
+| Binding generator in Blood, with 7,000 or so C wrappers: layouts match C, a test extension runs, what depends on a library that is not installed is left out, with no list of libraries (01) | works | 15 to 19, macOS and Linux x86-64 | [`probes/bindings`](../../probes/bindings/) |
 | Misusing Postgres functions: four misuses in C that do damage, each beside the correct use, and type checks that refuse such code or show that no type can (07, RULES-P7) | works | 15 to 19, macOS and Linux x86-64 | [`probes/rules/misuse`](../../probes/rules/misuse/) |
-| Frames, `fork` after preload, errors while saving an error, nested subtransactions, cancel, traps, stack limit, `malloc` failure (02: P1 to P11, P16) | works; found seven mistakes in 02, now fixed (its table C7 to C13) | 15 to 19, macOS and Linux x86-64 | [`probes/runtime`](../../probes/runtime/) |
+| Errors, `fork` after preload, errors while saving an error, nested subtransactions, cancel, traps, stack limit, `malloc` failure (02, section 13) | works; found seven mistakes in 02, now fixed (its table C7 to C13) | 15 to 19, macOS and Linux x86-64 | [`probes/runtime`](../../probes/runtime/) |
 | Text, arrays, `Pod` views, NULLs, both kinds of set-returning function, parked aggregate states, flat types, UTF-8 checks (03: P1 to P6, P13, P14, P17; 08: STORE-P1) | works; element-by-element writes are slower than planned | 15 to 19, macOS and Linux x86-64 | [`probes/types`](../../probes/types/) |
 | One source projected for each major, generated SQL in order, tombstones for removed symbols, `@derive` limits, slot layout (04) | works | 15 to 19, macOS and Linux x86-64 | [`probes/codegen`](../../probes/codegen/) |
 | Chained hook, FDW with state, LWLock guard, worker, SPI's `read_only` rule, settings; 23 wrong programs refused (05) | works | 15 to 19, macOS and Linux x86-64 | [`probes/api`](../../probes/api/) |
@@ -153,7 +151,7 @@ Behavior of Blood 0.0.19 that the design has to respect:
 - **A closure passed to C exits the process when it traps**, with status 101. A named `@c_fn` is contained. PGOOD never passes closures to C. ([issue](https://github.com/eeeebbbbrrrr/blood/issues/1))
 - **The ownership checker has two holes that compile and read freed memory** (00, section 4.3): a generic function that returns its type parameter from two sources, one of them a callback (`Vec.fold`, `Map.update_or_insert`), and `Vec.append_copy`. A lint refuses them until Blood does. ([issue](https://github.com/eeeebbbbrrrr/blood/issues/3))
 - **`mut` on a parameter does not end borrows** unless the body writes the parameter or passes it to a service operation.
-- **On Linux, two Blood libraries loaded without an export list crash the backend**: the second calls into the first. Every PGOOD library links with one.
+- **On Linux, two Blood libraries loaded without an export list share names**: the second calls into the first, and with an older boundary that crashed the backend. Every PGOOD library links with one.
 - **Deep recursion is a segmentation fault**, not a trap. Recursive code calls `check_stack()`. ([issue](https://github.com/eeeebbbbrrrr/blood/issues/2))
 - **A null address turned into a typed pointer traps.** Addresses cross as `u64`.
 - **Blood drops a local after its last use**, not at the end of its scope, so an address can outlive its owner within one function.

@@ -13,9 +13,11 @@ typedef struct PgoodCall
 } PgoodCall;
 
 extern PgoodCall *pgood_call;
+extern uint64 pgood_slot[2];	/* an address and a length, which Blood reads back as a view (03, section 13.1) */
 extern ErrorData *pgood_catch(MemoryContext cxt);
 extern void pgood_trap(void);
 extern void pgood_report(void);	/* Blood: what a callback that must not raise does with an error */
+extern void pgood_forget(void);	/* Blood: does nothing; entering Blood clears the last trap */
 extern void pgood_raise(void) __attribute__((noreturn));
 extern int32 blood_last_trap_code(void);
 
@@ -31,6 +33,15 @@ extern int32 blood_last_trap_code(void);
 	pgood_call = &c_; \
 	CALL; \
 	if (unlikely(c_.error || blood_last_trap_code())) { pgood_trap(); FAILED(); } \
+	pgood_call = c_.outer
+
+/* The body of the entry point for emit_log_hook. The message is still on Postgres's error stack, so nothing here may touch
+ * that: a trap is forgotten, and the message goes on. */
+#define PGOOD_LOG(CALL) \
+	PgoodCall	c_ = {pgood_call}; \
+	pgood_call = &c_; \
+	CALL; \
+	if (unlikely(blood_last_trap_code())) pgood_forget(); \
 	pgood_call = c_.outer
 
 /* The body of a callback that must not raise. Its caller may be holding interrupts, and raising an error, even one that

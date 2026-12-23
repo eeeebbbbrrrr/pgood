@@ -1,6 +1,5 @@
 # Sourced by the server probes in this area: builds the package in this directory with the common files.
-cp "$PROBES"/types/common/*.blood src/; cp "$PROBES/types/common/shim.h" .
-blood_lib . p.a; shim shim.o shim.c; link_so p.so shim.o p.a
-pg_up
-q() { local s; printf '%s\n' "$3" > q.sql; s=$(sql -q -v so="$PWD/p.so" -f q.sql | plain | sed -E 's|shim\.h:[0-9]+|shim.h:N|'); is "$1" "$2" "$s"; }   # q LABEL WANT SQL
-define() { sql -q -v ON_ERROR_STOP=1 -v so="$PWD/p.so" -f - > def.out || { bad "setup: SQL" "$(cat def.out)"; exit 1; }; }
+T=$PROBES/types/common; LIB="$T/pg.blood $T/low.blood $T/flat.blood"; EXTRA_C="seen.c $(ls test.c 2>/dev/null)"
+cp "$T/seen.c" "$T/headers" .; cat "$T/rules" $(ls rules 2>/dev/null) > r && mv r rules
+. "$PROBES/runtime/common/build.sh"
+q() { local s; printf '%s\n' "$3" > q.sql; s=$(sql -q -v so="$PWD/rt.so" -f q.sql | plain); is "$1" "$2" "$s"; }   # q LABEL WANT SQL

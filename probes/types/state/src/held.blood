@@ -6,8 +6,7 @@ namespace pg
 pub fn Held.at<T>(p: u64) -> Held<T> { Held { p } }
 pub fn Held.addr<T>(h: Held<T>) -> u64 { h.p }
 pub fn Held.park<T: std.Storable>(cx: Context, move x: T) -> Held<T> needs { Raw } fails { Error } {
-    let p: u64 = 0
-    if Shim.alloc(cx.p, std.mem.size_of<Option<T>>(), mut p) != 0 { fail Error.caught() }
+    let p = Low.alloc(cx.p, std.mem.size_of<Option<T>>())?
     let v: Vec<Option<T>> = [.None]
     write_out(v, p)
     v[0] = .Some(move x)
@@ -28,9 +27,9 @@ pub fn Held.put<T>(h: Held<T>, move x: T) needs { Raw } {
     let v: Vec<Option<T>> = [.Some(move x)]
     swap_with(mut v, h.p)
 }
-// The `Vec` is a parameter: Blood drops a local at its last use, which could be before the C call.
-priv fn swap_with<T>(mut v: Vec<Option<T>>, p: u64) needs { Raw } { Shim.swap(p, addr_of(v), std.mem.size_of<Option<T>>()) }
-priv fn write_out<T>(v: Vec<Option<T>>, p: u64) needs { Raw } { Shim.move_out(p, addr_of(v), std.mem.size_of<Option<T>>()) }
+// The `Vec` is a parameter: Blood drops a local at its last use, which could be before the bytes move.
+priv fn swap_with<T>(mut v: Vec<Option<T>>, p: u64) needs { Raw } { swap(p, addr_of(v), std.mem.size_of<Option<T>>()) }
+priv fn write_out<T>(v: Vec<Option<T>>, p: u64) needs { Raw } { move_out(p, addr_of(v), std.mem.size_of<Option<T>>()) }
 
 /// Where a set-returning function puts its rows.
 pub struct Rows<A, B> { priv sink: u64, priv cx: view Context, priv a: Option<A> = .None, priv b: Option<B> = .None }

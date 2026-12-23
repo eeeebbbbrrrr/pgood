@@ -5,7 +5,8 @@ rows=20 ratio=0.25 loud=true dir=/set worker=0
 ERROR:  22023: 101 is outside the valid range for parameter "probe.rows" (0 .. 100)
 ERROR:  22023: must be an absolute path
 HINT:  Use a full path.
-ERROR:  22023: the check failed: Blood trap: bounds_check in settings:set.check_dir at src/set.blood:36: index 5 out of bounds for len 1
+WARNING:  XX000: Blood trap: bounds_check in rt:rt.check_dir at rt/src/set.blood:N: index 5 out of bounds for len 1
+ERROR:  22023: invalid value for parameter "probe.dir": "/trap"
 /set
 -- the check also runs in a parallel worker as it starts
 rows=20 ratio=0.25 loud=true dir=/set worker=1
@@ -15,13 +16,14 @@ t
 -- changed for one closure: returns, Postgres error, trap, author error. Restored each time
 rows=99 dir=/inside kept=/set
 rows=20 ratio=0.25 loud=true dir=/set worker=0
-ERROR:  22012: boom
+ERROR:  22012: division by zero
+CONTEXT:  SQL statement "select 1/0"
 rows=20 ratio=0.25 loud=true dir=/set worker=0
-ERROR:  XX000: Blood trap: bounds_check in settings:set.scoped at src/set.blood:64: index 2 out of bounds for len 1
+ERROR:  XX000: Blood trap: bounds_check in rt:rt.scoped at rt/src/set.blood:N: index 2 out of bounds for len 1
 rows=20 ratio=0.25 loud=true dir=/set worker=0
 ERROR:  P0001: the author gave up
 rows=20 ratio=0.25 loud=true dir=/set worker=0
-NOTICE:  00000: caught 2250
+2250|top=0 level=1 holdoff=0/0 contexts=0
 rows=20 ratio=0.25 loud=true dir=/set worker=0
 -- control: without a scope the change outlives the function
 t

@@ -1,1 +1,1 @@
-Package { name: "reject", src: "src", ffi: Ffi { symbols: ["pgt_*", "b_*"] } }
+Package { name: "reject", src: "src", ffi: Ffi { symbols: ["c_*"] } }

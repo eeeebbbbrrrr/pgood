@@ -102,11 +102,11 @@ Blood does the same for its own toolchains (`compiler/drive_core/toolchain/dispa
   releases/0.1.0/             bin/pgood, runtime/, templates/, MANIFEST (path, size, BLAKE3)
   blood/0.0.19/               blood, std-store/
   pg/17/17.11/                bin, lib, share, include       built by us
-  bindings/<fingerprint>/     generated `pgsys`, `pgapi` and shims, one per install (01, section 9)
+  bindings/<fingerprint>/     generated `pgsys`, `pgapi` and C wrappers, one per install (01, section 9)
   instances/<name>-<id>/17/   image/, data/, server.log, server.json: one per checkout and major (5.5)
   cache/downloads/            verified archives
   cache/initdb/<key>/         template data directories
-  cache/shims/<key>/          compiled C shims (6.3)
+  cache/shims/<key>/          compiled C wrappers (6.3)
   cache/blood/                Blood's own user cache
   locks/
 ```
@@ -124,7 +124,7 @@ Blood does the same for its own toolchains (`compiler/drive_core/toolchain/dispa
   pg17/
     ws/                       generated Blood workspace (00 section 6)
       .blood/                 this major's Blood store
-    c/                        wrappers.c, exports.txt, exports.map (04)
+    c/                        entries.c, exports.txt, exports.map (04)
     out/                      items.json, slots, geo.control, geo--1.0.0.sql, geo_tests.sql (04)
     out/dev/  out/release/  out/test/
         geo.so                final library; .dylib on macOS from 16
@@ -263,7 +263,7 @@ pub enum Cmd {
 | Program | Used for | Minimum |
 |---|---|---|
 | `blood` | check, build, test, lsp | the pinned version, installed by the tool |
-| `clang` | shims, wrappers, final link | 16, which Blood needs anyway |
+| `clang` | wrappers, entry points, final link | 16, which Blood needs anyway |
 | `make`, `perl`, `bison`, `flex` | building Postgres from source | as Postgres documents |
 | `curl` | downloads | any with `--proto` |
 | `psql`, `initdb`, `pg_ctl`, `pg_config` | servers and sessions | from the install |
@@ -404,13 +404,13 @@ Each check prints the fact, the consequence and the command that fixes it: Blood
 | project | source bytes, major, projector version | `ws/<member>/...` |
 | collect | source tokens, all majors | `out/items.json` |
 | resolve types | items, slot program | `out/slots.jsonl` |
-| generate | items, slots, profile | `ws/geo_glue`, `c/wrappers.c`, export list |
+| generate | items, slots, profile | `ws/geo_glue`, `c/entries.c`, export list |
 | sql | items, slots, author SQL | `geo.control`, `geo--1.0.0.sql` |
 | blood | Blood's own store decides | `libgeo.a` |
-| c | C source, header identity, flags | objects, shim archive |
+| c | C source, header identity, flags | objects, wrapper archive |
 | link | every input hash, link flags | library, `link.json`, audit result |
 
-Files are rewritten only when their bytes change. In the A1 workspace, a cold `blood build` of the glue took 0.7 s, a comment added to an author file 0.03 s, and a repeat 0.02 s (RAN, tiny program). A comment leaves the archive byte for byte the same (RAN). A generated `pgapi` with 18.6's real signatures checks in 2.3 to 2.8 s, and an extension over it rebuilds in 0.25 s after an edit (F8). Struct types and all shims together are unmeasured (TOOLING-P9). Compiled shims are cached across projects because they depend on nothing in one.
+Files are rewritten only when their bytes change. In the A1 workspace, a cold `blood build` of the glue took 0.7 s, a comment added to an author file 0.03 s, and a repeat 0.02 s (RAN, tiny program). A comment leaves the archive byte for byte the same (RAN). A generated `pgapi` with 18.6's real signatures checks in 2.3 to 2.8 s, and an extension over it rebuilds in 0.25 s after an edit (F8). Struct types and all wrappers together are unmeasured (TOOLING-P9). Compiled wrappers are cached across projects because they depend on nothing in one.
 
 ### 6.2 Profiles
 
@@ -430,11 +430,11 @@ The test profile regenerates the glue package in place instead of using a second
 
 ### 6.3 C
 
-Inputs: the runtime's C helper, generated shims (01), wrappers (04), the author's own C. The allocator interposer of 02 section 6.6 is deferred. If it is added, its object goes first on the link line, and sanitizer and Valgrind builds leave it out.
+Inputs: `pgood.c` (02), generated wrappers (01), generated entry points (04), the author's own C if there is any. The allocator interposer of 02 section 6.6 is deferred. If it is added, its object goes first on the link line, and sanitizer and Valgrind builds leave it out.
 
 - Include path: `pg_config --includedir-server`, plus `--cppflags`. PGOOD does not reuse `--cflags`: a distribution builds with GCC-only flags or sanitizers that do not apply.
-- Shims are compiled one object per small group with `-ffunction-sections` and archived in `~/.pgood/cache/shims/<key>`, where the key is header identity, PGOOD release, compiler and profile. The linker takes only what is used.
-- `-Werror=implicit-function-declaration -Werror=incompatible-pointer-types -Werror=int-conversion`, so a shim that disagrees with the installed headers fails at build time.
+- Wrappers are compiled one object per small group with `-ffunction-sections` and archived in `~/.pgood/cache/shims/<key>`, where the key is header identity, PGOOD release, compiler and profile. The linker takes only what is used.
+- `-Werror=implicit-function-declaration -Werror=incompatible-pointer-types -Werror=int-conversion`, so a wrapper that disagrees with the installed headers fails at build time.
 
 ### 6.4 Linking
 
@@ -442,7 +442,7 @@ macOS (RAN):
 
 ```sh
 clang -bundle -bundle_loader <install>/bin/postgres \
-  wrappers.o frame.o libpgsys_shims.a libgeo.a -o geo.dylib \
+  entries.o pgood.o libpgsys_shims.a libgeo.a -o geo.dylib \
   -Wl,-exported_symbols_list,exports.txt -Wl,-dead_strip
 dsymutil geo.dylib -o geo.dSYM
 ```
@@ -452,7 +452,7 @@ An unknown Postgres symbol fails here. The final library exported exactly the 13
 Linux (RAN on x86-64, 15 to 19, TOOLING-P1):
 
 ```sh
-clang -shared -fPIC wrappers.o frame.o libpgsys_shims.a libgeo.a -o geo.so \
+clang -shared -fPIC entries.o pgood.o libpgsys_shims.a libgeo.a -o geo.so \
   -Wl,--version-script=exports.map -Wl,--exclude-libs,ALL -Wl,-Bsymbolic \
   -Wl,--gc-sections -Wl,-z,relro -Wl,-z,now -Wl,--build-id
 ```
@@ -472,7 +472,7 @@ Blood reports paths relative to the workspace. Projection keeps line and column,
 - With several majors, identical errors are merged: `src/geo.blood:35:21 (pg15, pg16)`.
 - An error only in the major the editor is not showing is the common R8 mistake, so `check` on the default major ends with a reminder when `--all` has not passed for the current sources.
 
-PGOOD's own lints: a direct call to any `pgsys` shim service outside the permitted packages (00 section 2.1), checked against the generated list of services and not a name pattern; `Spi` in an `immutable` function; code excluded on every configured major; a `test` block that provides a layer over `pgsys`, which cannot run without a server; `std.tasks` in an extension.
+PGOOD's own lints: a direct call to any `pgsys` service outside the permitted packages (00 section 2.1), checked against the generated list of services and not a name pattern; `Spi` in an `immutable` function; code excluded on every configured major; a `test` block that provides a layer over `pgsys`, which cannot run without a server; `std.tasks` in an extension.
 
 ## 7. Editors
 
@@ -546,7 +546,7 @@ The runner needs these properties from an annotation. 04 owns the spelling.
 | `sessions: N` | The test is a script over several connections (8.6) |
 | `leaks: allow` | Skip the leak check, with a reason |
 
-**Tests use plain `assert`.** A failure traps, the wrapper turns the trap into an `ERROR` with the file and line, the transaction rolls back, and only that test fails. The trap skips `defer` and leaks a little, which does not matter in a throwaway server. The runner skips the leak checks of 8.4 for a test that already failed. There is no `pgood.check`.
+**Tests use plain `assert`.** A failure traps, the entry point turns the trap into an `ERROR` with the file and line, the transaction rolls back, and only that test fails. The trap skips `defer` and leaks a little, which does not matter in a throwaway server. The runner skips the leak checks of 8.4 for a test that already failed. There is no `pgood.check`.
 
 Outside Blood's own tests, a failed `assert` reports its position but not the two values (RAN). The runner prints the source line with it. It cannot show the values. Glue must not try to by providing Blood's `std.test.Asserts`: in a static library, a failed check in a body that `needs` that service ignores the layer we provide, prints the values to standard error and calls `_exit(1)`, which ends the backend (RAN). So a `@pg.test` function whose row has `std.test.Asserts` is an error at projection.
 
@@ -576,10 +576,10 @@ A prototype of this runner in Blood started a detached postmaster, connected ove
 
 **Timeouts.** At the limit, cancel through a second connection. After 5 s, terminate the backend. After 10 s more, kill the server, and report where the backend was stuck if a debugger is available. A backend that ignores a cancel usually lacks `check_interrupts`, and the message says so.
 
-**Invariants checked around each test**, through a small C support file that is part of the test library:
+**Invariants checked around each test**, through a support package that is part of the test library:
 
 - `CurrentMemoryContext`, `CurrentResourceOwner`, the transaction nest level and the interrupt holdoff counts are what they were.
-- `pgood_top` is null and no PGOOD error context remains.
+- `pgood_call` is null and no PGOOD error context remains.
 - `TopMemoryContext` and its children have not grown by more than a threshold after a warm-up call.
 - Assertion builds: no pin, lock, relcache or snapshot leak warning in this backend's log. The runner fails the test on `WARNING` lines that match Postgres's leak messages.
 - Blood traps counted during the test equal the traps it expected.
@@ -633,7 +633,7 @@ pub fn text_round_trips() needs { pgood.Mem, pgood.Xact } fails { pgood.Error } 
 }
 ```
 
-(Illustrative; 02 and 03 fix the types.) Each trial runs in a subtransaction, because an error aborts the frame until one is rolled back (00 section 3.4). On failure the report has the shrunk value and a replay token.
+(Illustrative; 02 and 03 fix the types.) Each trial runs in a subtransaction, because an error is raised in the end unless one is rolled back (00 section 3.4). On failure the report has the shrunk value and a replay token.
 
 Required properties for PGOOD itself: every type in 03 round-trips in both directions, inline, short, compressed and external; binary and text I/O agree; Blood results equal the built-in SQL function for the same operation; the projection properties in 00 section 10.
 
@@ -641,7 +641,7 @@ Required properties for PGOOD itself: every type in 03 round-trips in both direc
 
 | Tool | Where | How | Status |
 |---|---|---|---|
-| ASan | macOS | `blood build --asan`, C and link with `-fsanitize=address`, run `postgres` directly with the runtime in `DYLD_INSERT_LIBRARIES` | RAN: the whole A1 script passed under it, 2,000 traps and 20,000 caught errors included. It reports planted overflows in raw Blood code, in a shim and in Blood's heap (RAN, TOOLING-P2). |
+| ASan | macOS | `blood build --asan`, C and link with `-fsanitize=address`, run `postgres` directly with the runtime in `DYLD_INSERT_LIBRARIES` | RAN: the whole A1 script passed under it, 2,000 traps and 20,000 caught errors included. It reports planted overflows in raw Blood code, in a C wrapper and in Blood's heap (RAN, TOOLING-P2). |
 | ASan | Linux | same, `LD_PRELOAD` | RAN on x86-64: the same three reports |
 | UBSan | both | `blood build --ubsan` is accepted (RAN) and the C parts are instrumented | Blood already traps on overflow and bounds |
 | Valgrind | Linux | Postgres built with `USE_VALGRIND`; Postgres's own suppressions plus ours | RAN on x86-64 with ordinary servers: correct calls are clean, planted overflows are reported. A `USE_VALGRIND` server, needed to see inside memory contexts, has not run (TOOLING-P3) |
@@ -661,23 +661,24 @@ If Valgrind rejects an instruction, build with `BLOOD_CPU=generic`; its effect o
 
 The guards are the most important code in PGOOD and the least exercised by ordinary tests: most guarded calls never fail. So the test build can make them fail.
 
-02 provides two hooks in `frame.c`, compiled only with `PGOOD_FAULTS`:
+With `PGOOD_FAULTS`, bindgen emits one more line in every guarded wrapper, inside `PG_TRY`. It is part of the test build only:
 
 ```c
-/* in every guarded shim, inside PG_TRY */
 #define PGOOD_FAULT_POINT(id)  do { if (unlikely(pgood_fault_armed)) pgood_fault_hit(id); } while (0)
 ```
+
+`pgood_fault_hit` is C, because it raises from inside the guard. It is test support and is never linked into an extension.
 
 A settable point has a mode: `error` raises SQLSTATE `PGF01` before the call; `error_after` raises it after the call has succeeded, so its result is lost; `palloc` fails the Nth allocation inside the call (02, RUNTIME-W15); `cancel` sets the interrupt flags; `trap` makes the next Blood entry trap. In `error_after`, whatever the real call acquired must be released by the abort.
 
 **The sweep** (`pgood test --faults`): run a test once and count the guarded calls it makes, K. Then run it K times more, failing call 1, 2, ... K. SQLite tests memory failure this way. Every run must end in one of two ways: the test raises `PGF01`, or it caught the error inside `pgood.subxact` and passed. All invariants of 8.4 must hold, and the same backend must then answer a query. Tests with more than 500 calls are sampled with a seed.
 
-This finds: a `catch` that swallows an error, a wrapper that drops the frame, a resource held across a call without `defer`, a context left switched, and rollback mistakes. Extension authors get it for their own code with no extra work.
+This finds: a `catch` that swallows an error, an entry point that drops the error, a resource held across a call without `defer`, a context left switched, and rollback mistakes. Extension authors get it for their own code with no extra work.
 
 Two more negative tools:
 
-- **Nothrow audit.** In test builds each nothrow shim replaces `PG_exception_stack` with a handler that reports the function and aborts. A wrong entry in 01's list becomes a named failure.
-- **Controls.** The suite contains deliberately broken variants: no subtransaction rollback, an unguarded call, an error swallowed without the abort mark. Each must be caught. A checker that has never failed proves nothing.
+- **Nothrow audit.** In test builds each nothrow wrapper replaces `PG_exception_stack` with a handler that reports the function and aborts. A wrong entry in 01's list becomes a named failure.
+- **Controls.** The suite contains deliberately broken variants: no subtransaction rollback, an unguarded call, a waiting error that is dropped. Each must be caught. A checker that has never failed proves nothing.
 
 ## 11. Benchmarks
 
@@ -778,7 +779,7 @@ For extension authors, `pgood new` writes a workflow with one job per major and 
 - **Symbols.** The final library's `.dSYM` has Blood line tables, and `atos` turned an address inside `ext.child_sum` into `ext.blood:6` (RAN). Paths in the debug data point to projected files, which have the author's lines and columns. The tool writes `settings set target.source-map` for lldb and `set substitute-path` for gdb so that the editor opens the author's file.
 - Blood symbols look like `blood$ext_ext.child_sum_<hash>`. `pgood symbolize` filters any text or stack trace and prints `ext.child_sum`; perf and samply output can be piped through it.
 - A trap message already has the function, file and line (P1).
-- `pgood info --backend PID` prints the PGOOD frame stack, traps so far and memory contexts of a live backend, through a debug function in dev builds.
+- `pgood info --backend PID` prints the open calls into Blood, traps so far and memory contexts of a live backend, through a debug function in dev builds.
 - After a crash: `ulimit -c` advice from `doctor` on Linux, and the crash reporter's file on macOS.
 
 ## 16. Probes
@@ -798,7 +799,7 @@ Settled on macOS arm64 with Blood 0.0.19. The programs are in `probes/tooling/`,
 | TOOLING-R9 | Can `*_tests.blood` files be part of a library build? | RAN: only with explicit `batches` |
 | TOOLING-R10 | Does property testing work inside a static library? | RAN: `verify.check` yes; with `verify.property`, a failure would end the backend |
 | TOOLING-R11 | Does an extension load from outside the install on 18? | RAN: yes, on 18.6 and 19rc1 with `extension_control_path` and `dynamic_library_path` |
-| TOOLING-P2 | Does ASan report a planted overflow in raw Blood code, in a shim and in Blood's heap? | RAN on macOS, all majors: yes, with the rules in 9.4. The same on Linux x86-64. |
+| TOOLING-P2 | Does ASan report a planted overflow in raw Blood code, in a C wrapper and in Blood's heap? | RAN on macOS, all majors: yes, with the rules in 9.4. The same on Linux x86-64. |
 | TOOLING-P5 | Does `BLOOD_CPU=generic` remove AVX2 from a static library, std included? | RAN, by disassembling a cross-built x86-64 Linux archive: yes. Not yet run on a baseline CPU. |
 | TOOLING-P1 | Does the Linux link in 6.4 hide Blood's runtime, and does the undefined-symbol check find a missing function? | RAN on x86-64, 15 to 19: yes to both. |
 | TOOLING-P8 | Do projects that build at once corrupt Blood's shared cache? | RAN: no. 24 builds, 12 of them killed and repeated, gave one identical archive. |
@@ -812,7 +813,7 @@ Open. P1, P3 and P4 have probes that run only on Linux (`linux-link`, `valgrind`
 | TOOLING-P5 | Does the `generic` library run on a baseline CPU? | Run it under an emulated baseline CPU | works | require v3 and check in `_PG_init`. `BLOOD_STD_STORE=0` is no fallback: an installed Blood then has no std at all (RAN). |
 | TOOLING-P6 | Can one Blood process relay two streams without deadlock on large messages? | Proxy a recorded LSP session with a 5 MB document | identical transcript | two relay threads in the tool |
 | TOOLING-P7 | Does the pinned toolchain work from `~/.pgood` with `HOME` unwritable and an unrelated `blood` on `PATH`? | A build with both conditions | builds; nothing written elsewhere | set `HOME` for the child |
-| TOOLING-P9 | How large are a store and a cold build with full bindings for one major? F8 answers it for `pgapi` alone: 127 MB. | 01's first complete `pgsys` with all structs and shims | under 300 MB, under 30 s | split `pgsys` by header group; assemble only what is used |
+| TOOLING-P9 | How large are a store and a cold build with full bindings for one major? F8 answers it for `pgapi` alone: 127 MB. | 01's first complete `pgsys` with all structs and wrappers | under 300 MB, under 30 s | split `pgsys` by header group; assemble only what is used |
 
 ## 17. Interfaces and bootstrap
 
@@ -820,8 +821,9 @@ Open. P1, P3 and P4 have probes that run only on Linux (`linux-link`, `valgrind`
 
 | From | Need |
 |---|---|
-| 01 | A generator the tool calls per install, writing to `~/.pgood/bindings/<fingerprint>/`; shims grouped by object with a table of Blood name, C symbol, class (guarded, nothrow, batched) and majors; a compile-time layout check against installed headers; the oldest minor each set supports |
-| 02 | `frame.c` with `PGOOD_FAULT_POINT`, the nothrow handler, trap count and frame depth as readable values; the source position in `pgood.Error` |
+| 01 | A generator the tool calls per install, writing to `~/.pgood/bindings/<fingerprint>/`; wrappers grouped by object with a table of Blood name, C symbol, class (guarded, nothrow, batched) and majors; a compile-time layout check against installed headers; the oldest minor each set supports |
+| 01 | `PGOOD_FAULT_POINT` and the nothrow handler in wrappers of a test build |
+| 02 | The trap count and the depth of `pgood_call` as readable values; the source position in `pgood.Error` |
 | 03 | Generators and equality for each type, for property tests |
 | 04 | `items.json` with spans in the author's file; test and bench entries with the properties in 8.2; `geo_tests.sql` separate from the extension SQL; the glue-to-author span table; the export list; a schema step that runs without a server |
 | 05 | Test helpers for workers, hooks and triggers; which features need preload |
@@ -839,8 +841,8 @@ PGOOD's tests need PGOOD's tool, which needs PGOOD's libraries. The cycle is bro
 | B0 | `probes/` and a POSIX shell runner | itself; this is also the conformance suite for a new Blood |
 | B1 | `tool/source`, `tool/postgres`, `tool/link` as plain Blood packages | `blood test`; no PGOOD needed |
 | B2 | `pgood pg install`, `start`, `stop`; images | integration tests written in Blood with `pkg/pg` |
-| B3 | `frame.c`, hand-written shims for about 20 functions, hand-written glue | boundary suite from B0, run by B2 |
-| B4 | rule loader, bindgen output for one major, then five; generated shims | layout checks; the B3 suite again without hand-written shims |
+| B3 | `pgood.c`, the prototype generator's wrappers and entry points, hand-written glue | boundary suite from B0, run by B2 |
+| B4 | rule loader, bindgen output for one major, then five | layout checks; the B3 suite again over its output |
 | B5 | projection, item model, glue generator; `check`, `build`, `run` | the `geo` example compared with B3's hand-written glue |
 | B6 | server test runner, `pgood_tests` schema | **PGOOD tests itself from here**: `runtime/pgood` becomes a PGOOD project with `@pg.test` functions |
 | B7 | faults, regress, schema, upgrade, package, bench, lsp | self-hosted suites and the examples |

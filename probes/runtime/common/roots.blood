@@ -1,0 +1,18 @@
+/// The exports that every library needs. They are not in `rt`: Blood emits the exports of the package it builds and not
+/// those of its dependencies, and refuses to call an export from Blood. So PGOOD has plain functions, and glue the roots.
+namespace roots
+
+/// C calls this after a trap.
+@export("pgood_trapped") pub fn trapped(code: i32, msg: [u8]) { provide { std.Unsafe, rt.Pg } { rt.trapped(code, msg) } }
+/// C calls this instead of raising, in a callback that must not raise.
+@export("pgood_report") pub fn report() { provide { std.Unsafe, rt.Pg } { rt.report() } }
+/// C calls this after a trap in the log hook. Entering Blood clears the trap, and there is nothing else to do.
+@export("pgood_forget") pub fn forget() { }
+
+// for the probes
+@export("sql_defers") pub fn defers() -> u64 { provide { std.Unsafe, rt.Pg } { rt.word(rt.Counts.counts().read()) } }
+@export("sql_break_rule") pub fn break_rule(a0: u64) { provide { std.Unsafe, rt.Pg } { try { rt.break_rule(a0)? } catch { e => rt.hand_over(e) } } }
+@export("sql_frame_state") pub fn frame_state() -> u64 { provide { std.Unsafe, rt.Pg } {
+    try { rt.frame_state()? } catch { e => { rt.hand_over(e)
+        0u64 } }
+} }

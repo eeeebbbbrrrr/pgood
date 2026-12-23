@@ -1,17 +1,17 @@
 -- lock: works; Postgres error, trap, author error under the lock; works again
-1|0
-ERROR:  22012: boom
-ERROR:  XX000: Blood trap: bounds_check in callbacks:cb.fail_as at src/cb.blood:26: index 9 out of bounds for len 1
+1|top=0 level=1 holdoff=0/0 contexts=0
+ERROR:  22012: division by zero
+ERROR:  XX000: Blood trap: bounds_check in rt:cb.fail_as at rt/src/cb.blood:N: index 9 out of bounds for len 1
 ERROR:  P0001: the author gave up
-5|0
+5|top=0 level=1 holdoff=0/0 contexts=0
 5000|5000|5000
-15006|0
+15006|top=0 level=1 holdoff=0/0 contexts=0
 -- hook: fails before the chain in three ways, then after it
-ERROR:  22012: boom
-ERROR:  XX000: Blood trap: bounds_check in callbacks:cb.fail_as at src/cb.blood:26: index 9 out of bounds for len 1
+ERROR:  22012: division by zero
+ERROR:  XX000: Blood trap: bounds_check in rt:cb.fail_as at rt/src/cb.blood:N: index 9 out of bounds for len 1
 ERROR:  P0001: the author gave up
-ERROR:  22012: boom
-ERROR:  XX000: Blood trap: bounds_check in callbacks:cb.fail_as at src/cb.blood:26: index 9 out of bounds for len 1
+ERROR:  22012: division by zero
+ERROR:  XX000: Blood trap: bounds_check in rt:cb.fail_as at rt/src/cb.blood:N: index 9 out of bounds for len 1
 ERROR:  P0001: the author gave up
 seen
 -- hook: an error from Postgres further down the chain
@@ -20,8 +20,8 @@ ERROR:  42501: permission denied for table secret
 10|110
 11
 22
-ERROR:  22012: boom
-ERROR:  XX000: Blood trap: bounds_check in callbacks:cb.fail_as at src/cb.blood:26: index 9 out of bounds for len 1
+ERROR:  22012: division by zero
+ERROR:  XX000: Blood trap: bounds_check in rt:cb.fail_as at rt/src/cb.blood:N: index 9 out of bounds for len 1
 ERROR:  P0001: the author gave up
 0
 -- more scans than the table has slots, three in four failing
@@ -30,7 +30,7 @@ ERROR:  P0001: the author gave up
 -- control: a state freed only by EndForeignScan is left behind by an error
 10
 0
-ERROR:  22012: boom
+ERROR:  22012: division by zero
 1
 -- worker: 200 rounds, half failing, then stops when asked
 

@@ -15,7 +15,7 @@ No generator exists yet. Where this document says generated code ran, the code w
 | G3 | The tool never resolves a type name. It pastes the author's spelling into files that open **the author's namespace**, and Blood resolves it. | 4 |
 | G4 | SQL types come from a pure trait, `pgood.SqlType`, evaluated by a small host program. The extension library is not needed, linked or loaded. | 4 |
 | G5 | That program runs **before** glue is generated. Its answers choose the conversion code. | 4, 5 |
-| G6 | Every glue body has one C signature. The C wrapper contains no type information. | 5 |
+| G6 | C is a generated entry point with one conversion per SQL type. Every check and every other conversion is in Blood. | 5 |
 | G7 | A symbol that any supported SQL may name always exists in the library. If there is no code for it, it is a **tombstone** that raises an error. | 6 |
 | G8 | A type is two graph nodes, shell and definition. The graph is then acyclic, and a cycle is an author error. | 8 |
 | G9 | Each release commits a schema snapshot. Upgrade scripts are proved by comparing catalogs. That check is built first; drafting scripts from snapshot differences comes later. | 11 |
@@ -40,7 +40,7 @@ The trace for exports, VERIFIED:
 3. `plan_function` there builds the `blood.DefFn`. It does not set `export_name`, whose default in `compiler/def.blood` is `None`. Derived constants set `export_name: Option.None` explicitly (`plan_const_item`).
 4. Only the resolver sets a written export name (`item_export`, called from `compiler/resolve/items_more.blood`).
 
-So derives fail on two independent counts, options and exports. Adding only one upstream would not remove the generator, because the C wrapper must also come from somewhere.
+So derives fail on two independent counts, options and exports. Adding only one upstream would not remove the generator, because the C entry point must also come from somewhere.
 
 **Alternatives**
 
@@ -117,7 +117,7 @@ An annotated item must be `pub`: glue lives in another package, and Blood hides 
 | `symbol: "..."` | derived (section 5.3) | For a changed signature (section 11.3). |
 | `sql: "..."`, `sql: false` | generated | Replaces or omits the statement. The C entry still exists. |
 | `trust_domain` | off | Skips the check of a returned domain value (03, section 7.8). |
-| `raw` | off | The author's function takes the call frame itself. Needs `pgsys.Raw`. |
+| `raw` | off | The author's function takes the `FunctionCallInfo` itself. Needs `pgsys.Raw`. |
 
 **NULL.** If a function has SQL arguments and none is `Option<T>`, it is `STRICT`. Writing `strict` asserts this, and it is an error on a function with an `Option` argument. If some arguments are `Option<T>` and others are not, the function is not `STRICT`, and a NULL for a plain argument raises `22004` before Blood runs. pgrx infers `STRICT` the same way.
 
@@ -292,18 +292,13 @@ Two facts favor the program. No attribute was found that places Blood data in a 
 
 What we give up is recovering SQL from a bare library. The released snapshot (section 11) covers that need.
 
-## 5. Glue and C wrappers
+## 5. Glue and entry points
 
-### 5.1 One signature for every body
+### 5.1 Arguments go by value
 
-```c
-typedef int32 (*PgoodBody) (FunctionCallInfo fcinfo, const NullableDatum *args,
-                            uint64 *out, int32 *isnull);
-```
+The entry point is the template of [02, section 2.1](02-runtime-safety.md). It passes each argument by value, `int4` as `int32` and so on, and a type held by reference as its `Datum`. A body that needs NULLs or the call context takes `fcinfo` instead. A failure has no return code: glue leaves the error with `pgood.hand_over` (02, section 3.2).
 
-Return 0 for success, 1 for a failure. Glue records *which* error in the frame through `pgood.hand_over` (02, section 3.2), so no parameter carries it. All conversion happens in Blood glue, so C code generation needs no type information, and the only per-function C is a macro call.
-
-**Alternative: a typed C signature per function**, with `PG_GETARG_*` in C. Rejected. It needs the resolved types in C, duplicates 03's conversions there, and saves only one struct read per argument.
+**Alternative: one C signature for every body**, with pointers to the arguments and the result. An earlier version had it, and its C needed no types. Rejected: a body that takes or uses a pointer pays for Blood's whole export boundary, about 13 ns per call (02, section 11). The C still knows only the argument's pass-by-value type, which comes from the resolved slot.
 
 ### 5.2 Glue
 
@@ -313,8 +308,8 @@ So glue calls plain generic functions that may declare `needs`, and the resolved
 
 | `pass` | Argument | Result | Bound |
 |---|---|---|---|
-| `Bits` | `pgood.arg_bits<T>(a, i)` | `pgood.ret_bits(v, mut out)` | `T: pgood.Bits`, a pure trait |
-| `Pod` | `pgood.arg_pod<T>(a, i)` | `pgood.ret_pod(v, mut out)` | `T: Copy`; uses `Ptr.read`, which requires it |
+| `Bits` | the C value itself | the C value itself | a type C has; otherwise `pgood.Bits`, a pure trait |
+| `Pod` | `pgood.pod<T>(datum)` | `pgood.ret_pod(v)?` | `T: Copy`; uses `Ptr.read`, which requires it |
 
 03, section 3.2 owns the full set and the helpers; these two show the form. The table lives in `pgood` as data the tool reads, so adding a `pass` does not change the generator.
 
@@ -322,31 +317,28 @@ So glue calls plain generic functions that may declare `needs`, and the resolved
 // @generated by pgood 0.1.0 from src/geo.blood; do not edit
 namespace geo
 // src/geo.blood:14 geo.distance
-@export("geo_body_distance") pub fn pgood_x_distance(fc: u64, a: u64, mut out: u64, mut isnull: i32) -> i32 {
-    provide { std.Unsafe, pgsys.Shim } {
-        let r = distance(pgood.arg_pod<Point>(a, 0), pgood.arg_pod<Point>(a, 1))
-        out = pgood.Bits.to_bits(r)
-        0i32
-    } }
+@export("geo_body_distance") pub fn pgood_x_distance(a0: u64, a1: u64) -> f64 {
+    provide { std.Unsafe } { distance(pgood.pod<Point>(a0), pgood.pod<Point>(a1)) } }
 ```
 
-This form ran on all five majors, dev and release (C8). `a` is `u64` because every address that crosses is (01, section 4). Rules:
+This form ran on all five majors, dev and release (C8). Rules:
 
 - `@export` works in a section that opens the author's namespace. The *package* is still glue, so architecture rule 2.1.2 holds.
 - Generated names start with `pgood_`. The tool rejects author items with that prefix.
-- Optional arguments: `if pgood.is_null(a, i) { .None } else { .Some(...) }`.
+- **NULL.** A function whose arguments are all required is `STRICT`, so Postgres skips the call and nothing is tested. Otherwise the body reads `fcinfo`: an optional argument becomes `.None`, and a NULL for a required one fails with `22004`.
+- A body that can fail ends in one `catch` that calls `hand_over`. One that calls nothing of Postgres's needs neither.
 - `provide` lists every service that is legal at this kind of entry, from the table that 07 section 5.7 generates, so adding a call to the author's function never changes glue. Blood compiles only what is reached. A function with no `needs` gets only what its conversions use.
 - `Ffi.symbols` in the glue package lists every exported body. Blood refuses an `@export` name that is missing there (01, RAN).
 - Each type in `fails` gets a `catch` arm calling `pgood.ToError` (02).
 - A comment gives the author's file and line, for backtraces and review.
 
-The tool compares `blood build --emit-header` output with the expected prototype for every body. The header listed the ones in C8 as `extern int32_t geo_body_distance(uint64_t fc, uint64_t a, uint64_t *out, int32_t *isnull)`.
+The tool compares `blood build --emit-header` output with the expected prototype for every body.
 
 ### 5.3 C
 
 ```c
 /* @generated by pgood 0.1.0 from src/; do not edit */
-#include "pgood_frame.h"
+#include "pgood.h"
 
 #ifdef PG_MODULE_MAGIC_EXT                      /* 18 and later */
 PG_MODULE_MAGIC_EXT(.name = "geo", .version = "1.0");
@@ -354,22 +346,18 @@ PG_MODULE_MAGIC_EXT(.name = "geo", .version = "1.0");
 PG_MODULE_MAGIC;
 #endif
 
-PGOOD_FUNCTION(geo_distance, geo_body_distance, "rr")
-PGOOD_FUNCTION(geo_label,    geo_body_label,    "or")
-PGOOD_TOMBSTONE(geo_old_area, "it was removed in geo 1.0")
+extern double geo_body_distance(uint64, uint64);
+PG_FUNCTION_INFO_V1(geo_distance);
+Datum geo_distance(PG_FUNCTION_ARGS) { ... }    /* the template of 02, section 2.1 */
 ```
 
-`PGOOD_FUNCTION` declares the body, emits `PG_FUNCTION_INFO_V1` and defines a function that calls `pgood_call` in `frame.c` (02). The string has one letter per SQL argument: `r` required, `o` optional. Before entering Blood, `pgood_call`:
-
-1. Raises an error with "Run ALTER EXTENSION ... UPDATE" if `fcinfo->nargs` is **less than** the arity. This catches SQL from an older version calling a newer library, which would otherwise read past the arguments. It must be `<`, not `!=`: Postgres calls every type input function with three arguments, even one declared with `cstring` alone (`InputFunctionCall` in `src/backend/utils/fmgr/fmgr.c`; the control in C8 uses `!=`, and every cast from text fails).
-2. Raises `22004` for a NULL in an `r` position.
-3. Runs the frame protocol of 00, section 3.5.
+There is one such block per function, and nothing else per function. **The entry point does not compare the number of arguments with the declaration.** SQL that is older than the library is a release-time matter: the tool refuses to change what a released symbol takes (11.3). A person who writes `CREATE FUNCTION` by hand with the wrong arguments gets what C gives.
 
 **Symbols.** `<ext>_<function>`. For a function in a sub-namespace, dots become underscores: `geo.admin.reset` is `geo_admin_reset`. Two items with one symbol are an error that suggests `symbol:`. SQL overloads are separate Blood functions sharing a `name:`.
 
 **Magic block.** One per library, in C. The version string is the extension version, so `pg_get_loaded_modules()` reports it on 18 and later.
 
-**`_PG_init`** is generated only when an item needs it (05). It has the standard wrapper.
+**`_PG_init`** is generated only when an item needs it (05). It has the standard entry point.
 
 **Exports.** `Pg_magic_func`, `_PG_init` if present, and `X` and `pg_finfo_X` for every function and tombstone. In C8 the library exported exactly these.
 
@@ -389,7 +377,7 @@ tombstones(V) = symbols that a supported released snapshot has for V
               - symbols with a body in V
 ```
 
-A tombstone raises `0A000` and says why: `function "geo_old_area" is not available: it was removed in geo 1.0`. It costs a few instructions of library space.
+A tombstone raises `0A000` and says why: `function "geo_old_area" is not available: it was removed in geo 1.0`. It is an ordinary entry point whose Blood body fails.
 
 `supported_from = "1.0"` in `pgood.toml` drops older snapshots, and with them their tombstones. The tool then also refuses to ship upgrade scripts that start below it.
 
@@ -642,7 +630,7 @@ Changing a base type's *layout* without its size cannot be seen in SQL, so the s
 
 ### 11.3 A symbol keeps its meaning
 
-If a function keeps its symbol but its argument types change, then between installing the library and running `ALTER EXTENSION UPDATE`, old SQL calls new code with the wrong types. The arity check catches some cases, not this one. The diff reports it as an error and suggests `symbol: "geo_distance_v2"`; the old symbol becomes a tombstone. Alternatively the author keeps the old function with `sql: false`, and existing calls keep working.
+If a function keeps its symbol but its arguments or result change, then between installing the library and running `ALTER EXTENSION UPDATE`, old SQL calls new code with the wrong arguments. Nothing detects that at run time. The diff against the released snapshot reports it as an error, in every build and not only at release, and suggests `symbol: "geo_distance_v2"`; the old symbol becomes a tombstone. Alternatively the author keeps the old function with `sql: false`, and existing calls keep working.
 
 ### 11.4 Changes in parallel
 
@@ -694,7 +682,7 @@ The script under test is then byte for byte the script that ships. In pgrx, test
   ws/geo_glue/src/glue.blood
   ws/geo_schema/src/main.blood
   ws/{pgood,pgsys}/
-  c/wrappers.c  c/exports.{txt,map}
+  c/entries.c  c/exports.{txt,map}
   out/items.json  out/slots.map.json  out/slots.jsonl
   out/geo.control  out/geo--1.0.sql  out/geo_tests.sql
 ```
@@ -707,7 +695,7 @@ The script under test is then byte for byte the script that ships. In pgrx, test
 
 ## 14. End to end
 
-The sources and outputs below match what ran on 15, 16, 17, 18 and 19, in dev and release builds (C8). The glue and C were written by hand, and a simplified frame stood in for `frame.c`. The author's file went through a small projector with the rules of 00, section 6.3.
+The sources and outputs below match what ran on 15, 16, 17, 18 and 19, in dev and release builds (C8). The glue was written by hand, and the C was generated from it (02, section 2.1). The author's file went through a small projector with the rules of 00, section 6.3.
 
 ### 14.1 Author
 
@@ -746,38 +734,32 @@ The previous release also had `geo_old_area`.
 
 ```blood
 // src/geo.blood:20 geo.label
-@export("geo_body_label") pub fn pgood_x_label(fc: u64, a: u64, mut out: u64, mut isnull: i32) -> i32 {
-    provide { std.Unsafe, pgsys.Shim } {
-        let p0: Option<Point> = if pgood.is_null(a, 0) { .None } else { .Some(pgood.arg_pod<Point>(a, 0)) }
-        pgood.ret_text(label(p0, pgood.arg_bits<i32>(a, 1)), mut out)
-    } }
+@export("geo_body_label") pub fn pgood_x_label(fcinfo: u64) -> u64 { provide { std.Unsafe, glue.All } { try {
+    let p0: Option<Point> = match pgood.arg(fcinfo, 0) { .Some(d) => .Some(pgood.pod<Point>(d)), .None => .None }
+    pgood.ret_text(label(p0, pgood.Bits.of_bits<i32>(pgood.required(fcinfo, 1, "geo_label")?)))?
+} catch { e => { pgood.hand_over(e)
+    0u64 } } } }
 
 // src/geo.blood:23 geo.Centroid, step
-@export("geo_body_centroid_step") pub fn pgood_x_centroid_step(fc: u64, a: u64, mut out: u64, mut isnull: i32) -> i32 {
-    provide { std.Unsafe, pgsys.Shim } {
-        let cell = pgsys.Shim.agg_state(fc, std.mem.size_of<Centroid>())
-        if cell == 0 { return 1 }
-        let st = std.ffi.MutPtr.from_raw<Centroid>(cell).read()
-        if !pgood.is_null(a, 1) { centroid_step(mut st, pgood.arg_pod<Point>(a, 1)) }
-        std.ffi.MutPtr.from_raw<Centroid>(cell).write(st)
-        out = cell
-        0i32
-    } }
+@export("geo_body_centroid_step") pub fn pgood_x_centroid_step(fcinfo: u64) -> u64 { provide { std.Unsafe, glue.All } { try {
+    let cell = pgood.agg_state(fcinfo, std.mem.size_of<Centroid>())?      // calls AggCheckCallContext
+    let st = pgood.pod<Centroid>(cell)
+    if pgood.arg(fcinfo, 1) is .Some(d) { centroid_step(mut st, pgood.pod<Point>(d)) }
+    std.ffi.MutPtr.from_raw<Centroid>(cell).write(st)
+    cell
+} catch { e => { pgood.hand_over(e)
+    0u64 } } } }
+
+// removed in geo 1.0
+@export("geo_body_old_area") pub fn pgood_x_old_area() { provide { std.Unsafe, glue.All } {
+    pgood.hand_over(pgood.Error.new(0A000, "function \"geo_old_area\" is not available: it was removed in geo 1.0")) } }
 ```
+
+`glue.All` stands for the services legal at a SQL function, and `0A000` for the packed code. In the probe these helpers sit in glue and the bodies are named `sql_geo_..`; see [`codegen/common`](../../probes/codegen/common/).
 
 ### 14.3 Generated C
 
-```c
-PGOOD_FUNCTION(geo_distance, geo_body_distance, "rr")
-PGOOD_FUNCTION(geo_label, geo_body_label, "or")
-PGOOD_FUNCTION(geo_point_in, geo_body_point_in, "r")
-PGOOD_FUNCTION(geo_point_out, geo_body_point_out, "r")
-PGOOD_FUNCTION(geo_point_cmp, geo_body_point_cmp, "rr")
-/* ... lt, le, eq, ge, gt, ne ... */
-PGOOD_FUNCTION(geo_centroid_step, geo_body_centroid_step, "oo")
-PGOOD_FUNCTION(geo_centroid_finish, geo_body_centroid_finish, "o")
-PGOOD_TOMBSTONE(geo_old_area, "it was removed in geo 1.0")
-```
+One entry point per body (5.3) and the magic block. The prototype generator wrote it for the probe.
 
 ### 14.4 SQL
 
@@ -838,7 +820,7 @@ select geo_centroid(p) from t;      4.5,1000.5
 select geo_old_area('1,1');         ERROR:  function "geo_old_area" is not available: it was removed in geo 1.0
 ```
 
-A function declared with one argument over the two-argument `geo_distance` gave the "Run ALTER EXTENSION" error instead of a crash. The step function, declared as an ordinary function and called outside an aggregate, was refused. `amvalidate` accepted the operator class, and `DROP EXTENSION` left nothing behind.
+The step function, declared as an ordinary function and called outside an aggregate, was refused. `amvalidate` accepted the operator class, and `DROP EXTENSION` left nothing behind.
 
 ## 15. Interfaces and conflicts
 
@@ -847,10 +829,10 @@ A function declared with one argument over the two-argument `geo_distance` gave 
 | From | What |
 |---|---|
 | 01 | `pgsys.NullableDatum`; `pgsys.MAJOR`; the reflection of `FunctionCallInfo` for `raw` |
-| 02 | `pgood_call` with the checks in 5.3; how glue records a `fails` value; `ToError`; the aggregate context cell |
+| 02 | The entry point templates; how glue records a `fails` value; `ToError`; the aggregate context cell |
 | 03 | `SqlType` impls and the `Pass` set with an argument and a result helper for each; `InOut`, binary I/O; `StableHash`; enum OIDs |
 | 05 | Which parameter types the server supplies; what `_PG_init` and workers need generated |
-| 07 | Services legal at each entry; the C wrappers and companion signatures for hooks and callback tables |
+| 07 | Services legal at each entry; the entry points and companion signatures for hooks and callback tables |
 | 06 | The shared lexer and projector; `pgood.toml` keys in section 9; scratch servers for `verify`; the library suffix |
 
 ### 15.2 Conflicts with the architecture, settled
@@ -881,14 +863,14 @@ P1 to P9 are in [`probes/codegen`](../../probes/codegen/); the last column names
 | CODEGEN-P5 | Does the slot program link beside raw code with no Postgres symbols, as a second root? | RAN: yes | `types` |
 | CODEGEN-P6 | Can a trait method declare `needs`? | RAN: no, `old_syntax` | `types` |
 | CODEGEN-P7 | Versioned libraries, repointing, catalog comparison | RAN on 15 to 19, with three negative controls | `versioned` |
-| CODEGEN-P8 | Uniform ABI, type, operators, btree class, aggregate, tombstone, magic, exports | RAN on 15 to 19, dev and release; same results | `extension` |
+| CODEGEN-P8 | Typed entry points, type, operators, btree class, aggregate, tombstone, magic, exports | RAN on 15 to 19, dev and release; same results | `extension` |
 | CODEGEN-P9 | What happens when a released symbol disappears? | RAN on 15 to 19: an upgrade chain fails without a tombstone, completes with one. The first run used `pg_upgrade`, now out of scope | `missing-symbol` |
 
 Open:
 
 | ID | Question | Smallest program | Expected | Fallback |
 |---|---|---|---|---|
-| CODEGEN-P10 | Are size and alignment of `Pod` types the same on macOS arm64, Linux x86-64 and Linux arm64? | In `types`: agrees with C on macOS arm64, and checks fixed values. Run it on Linux | identical | `_Static_assert` in `wrappers.c` on the target; refuse cross builds that differ |
+| CODEGEN-P10 | Are size and alignment of `Pod` types the same on macOS arm64, Linux x86-64 and Linux arm64? | In `types`: agrees with C on macOS arm64, and checks fixed values. Run it on Linux | identical | `_Static_assert` in `entries.c` on the target; refuse cross builds that differ |
 | CODEGEN-P11 | Do `combine`, `SERIALFUNC` and `DESERIALFUNC` from `bind.Pack` work in a parallel plan? | P8's aggregate with two workers | same result as serial | `parallel_safe` aggregates need `state: "sql"` |
 | CODEGEN-P12 | How do check and build times grow with 1,000 functions in one glue file? | Generated glue, one body edited | near-constant rebuild after an edit | one glue file per author file |
 | CODEGEN-P13 | Do `fails` rows with several error types and `Rows` sinks fit the glue form? | `places` and `grid` from 00, section 1.2 | compile and run | one helper per form in `pgood` |
@@ -915,7 +897,7 @@ Open:
 | CODEGEN-W2 | Annotation parser and error codes | TOOLING-5 | rejection suite for section 2 passes |
 | CODEGEN-W3 | Collector and item model | W2 | agrees with `blood map --sig` on every example |
 | CODEGEN-W4 | `SqlType` in `pgood`, sidecar, slot program, error mapping. Owns the trait; impls come with each type in 03 | W3 | missing impl is reported at the author's column |
-| CODEGEN-W5 | Glue, wrappers, magic, export list, `<ext>_drop_state` | W4, RUNTIME-W4, RUNTIME-W5, TYPES-W3, TOOLING-7 | the example in 14 is generated and passes on 15 to 19 |
+| CODEGEN-W5 | Glue, entry points, magic, export list, `<ext>_drop_state` | W4, RUNTIME-W4, RUNTIME-W5, TYPES-W3, TOOLING-7 | the example in 14 is generated and passes on 15 to 19 |
 | CODEGEN-W6 | Graph, order, renderer for functions, types, custom SQL, schemas | W4 | graph properties hold; golden SQL installs |
 | CODEGEN-W7 | Operators, casts, ordering, hashing | W5, W6, TYPES-W13 | `amvalidate` clean |
 | CODEGEN-W8 | The `@pg.aggregate` annotation and SQL, all options. TYPES-W15 owns state and glue helpers | W6, TYPES-W15 | P11 closed; parallel and moving results equal serial ones |
@@ -924,7 +906,7 @@ Open:
 | CODEGEN-W11 | Tombstones and surface comparison | W5, W12 | P9 with generated files |
 | CODEGEN-W12 | Snapshots and `pgood release` | W6 | an old install script is rebuilt byte for byte |
 | CODEGEN-W13 | Diff and drafted scripts, fragments | W14 | diff properties hold |
-| CODEGEN-W14 | `verify`, and the refusals in 11.2 | W12, TOOLING-4, TYPES-W13 | all negative controls detected |
+| CODEGEN-W14 | `verify`, and the refusals in 11.2 and 11.3 | W12, TOOLING-4, TYPES-W13 | all negative controls detected |
 | CODEGEN-W15 | `schema`, `expand`, item slices, `--dot` | W6 | a slice replays into a live database |
 | CODEGEN-W16 | Separate test SQL | W6, TOOLING-11 | install script is identical in test and release builds |
 | CODEGEN-W17 | Close P10, P12 to P15 | W5 | results recorded, or fallbacks adopted |

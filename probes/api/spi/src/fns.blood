@@ -2,7 +2,7 @@
 namespace fns
 
 /// Texts copied out of SPI's memory, still readable after `finish`.
-pub fn names(cx: spi.Context, min: i64, mut borrowed: bool) -> Vec<spi.Kept> from { cx } needs { spi.Raw } fails { spi.Error } {
+pub fn names(cx: spi.Context, min: i64, mut borrowed: bool) -> Vec<spi.Kept> from { cx } needs { spi.Raw } fails { pgood.Error } {
     let c = spi.connect()?
     defer c.finish()
     let rows = c.query("select name from places where id >= $$1 order by id", [spi.int(min)])?
@@ -19,24 +19,24 @@ pub fn names(cx: spi.Context, min: i64, mut borrowed: bool) -> Vec<spi.Kept> fro
 }
 
 /// Inserts a row, then counts the rows. How the count runs depends on `how`.
-pub fn insert_then_count(how: i32) -> i64 needs { spi.Raw } fails { spi.Error } {
+pub fn insert_then_count(how: i32) -> i64 needs { spi.Raw } fails { pgood.Error } {
     let c = spi.connect()?
     defer c.finish()
     let _ = c.run("insert into t values (1)", [])?.len()
     let sql = "select count(*) from t"
-    if how == 0 { return c.query(sql, [])?.row(0).int(1) ?? -1 }
-    if how == 1 { return c.query_as_of_start(sql, [])?.row(0).int(1) ?? -1 }
-    if how == 2 { return spi.subxact() { c.query(sql, [])?.row(0).int(1) ?? -1 }? }
-    spi.subxact() { c.query_whole(sql, [])?.row(0).int(1) ?? -1 }?
+    if how == 0 { return c.query(sql, [])?.row(0).int(1)? ?? -1 }
+    if how == 1 { return c.query_as_of_start(sql, [])?.row(0).int(1)? ?? -1 }
+    if how == 2 { return try { rt.subxact() { c.query(sql, [])?.row(0).int(1)? ?? -1 }? } catch { rt.Aborted { error } => fail move error, e => fail move e } }
+    try { rt.subxact() { c.query_whole(sql, [])?.row(0).int(1)? ?? -1 }? } catch { rt.Aborted { error } => fail move error, e => fail move e }
 }
 
-pub fn only_query(sql: str) -> i64 needs { spi.Raw } fails { spi.Error } {
+pub fn only_query(sql: str) -> i64 needs { spi.Raw } fails { pgood.Error } {
     let c = spi.connect()?
     defer c.finish()
     c.query(sql, [])?.len().to_i64()
 }
 
-pub fn batches(size: i64, mut count: i64) -> i64 needs { spi.Raw } fails { spi.Error } {
+pub fn batches(size: i64, mut count: i64) -> i64 needs { spi.Raw } fails { pgood.Error } {
     let c = spi.connect()?
     defer c.finish()
     let cur = c.open("select g::int8 from generate_series(1, 1000) g")?
@@ -46,36 +46,43 @@ pub fn batches(size: i64, mut count: i64) -> i64 needs { spi.Raw } fails { spi.E
         let b = cur.fetch(size)?
         if b.len() == 0 { break () }
         count += 1
-        for i in 0..b.len() { sum += b.int(i) }
+        for i in 0..b.len() { sum += b.int(i)? }
     }
     sum
 }
 
 /// Fails while the connection is open and rows are borrowed.
-pub fn fail_open(how: i32) -> i64 needs { spi.Raw } fails { spi.Error } {
+pub fn fail_open(how: i32) -> i64 needs { spi.Raw } fails { pgood.Error } {
     let c = spi.connect()?
     defer c.finish()
     let rows = c.query("select 7::int8", [])?
     if how == 1 { return c.query("select 1/0", [])?.len().to_i64() }
-    if how == 2 { fail spi.Error { msg: "the author gave up" } }
-    if how == 3 { return rows.row([1u64][rows.len() + 4]).int(1) ?? 0 }
-    rows.row(0).int(1) ?? 0
+    if how == 2 { fail pgood.Error.new(16777248, "the author gave up") }
+    if how == 3 { return rows.row([1u64][rows.len() + 4]).int(1)? ?? 0 }
+    rows.row(0).int(1)? ?? 0
 }
 
-priv fn done(e: spi.Error) -> i32 needs { spi.Raw } { if e.msg.len() > 0 { spi.C.raise(e.msg) }
-    1 }
-@export("x_names") pub fn x_names(cxt: u64, min: i64, mut borrowed: bool) -> i32 { provide { std.Unsafe, spi.C } { try {
-    let cx = spi.Context.at(cxt)
+/// ---- what glue would write
+@export("sql_names") pub fn sql_names(a0: i64) -> u64 { provide { std.Unsafe, rt.Pg, rt.Statics } { try {
+    let cx = spi.Context.at(pgsys.Globals.CurrentMemoryContext().read().raw())
+    let borrowed = false
     let all = ""
-    for n in names(cx, min, mut borrowed)? { all = "$all[${n.get()}]" }
-    spi.C.raise(all)      // the frame's message slot doubles as this probe's text result
-    0i32 } catch { e => done(e) } } }
-@export("x_count") pub fn x_count(how: i32, mut out: i64) -> i32 { provide { std.Unsafe, spi.C } { try { out = insert_then_count(how)?
-    0i32 } catch { e => done(e) } } }
-@export("x_only_query") pub fn x_only_query(write: bool, mut out: i64) -> i32 { provide { std.Unsafe, spi.C } { try {
-    out = only_query(if write { "insert into t values (2) returning 1" } else { "select 1" })?
-    0i32 } catch { e => done(e) } } }
-@export("x_batches") pub fn x_batches(size: i64, mut count: i64, mut out: i64) -> i32 { provide { std.Unsafe, spi.C } { try { out = batches(size, mut count)?
-    0i32 } catch { e => done(e) } } }
-@export("x_fail") pub fn x_fail(how: i32, mut out: i64) -> i32 { provide { std.Unsafe, spi.C } { try { out = fail_open(how)?
-    0i32 } catch { e => done(e) } } }
+    for n in names(cx, a0, mut borrowed)? { all = "$all[${n.get()}]" }
+    rt.ret_text("$all borrowed=${if borrowed { 1i32 } else { 0i32 }}")?
+} catch { e => { rt.hand_over(e)
+    0u64 } } } }
+@export("sql_insert_then_count") pub fn sql_insert_then_count(a0: i32) -> i64 { provide { std.Unsafe, rt.Pg, rt.Statics } {
+    try { insert_then_count(a0)? } catch { e => { rt.hand_over(e)
+        0i64 } } } }
+@export("sql_only_query") pub fn sql_only_query(a0: i32) -> i64 { provide { std.Unsafe, rt.Pg, rt.Statics } {
+    try { only_query(if a0 != 0 { "insert into t values (2) returning 1" } else { "select 1" })? } catch { e => { rt.hand_over(e)
+        0i64 } } } }
+@export("sql_batches") pub fn sql_batches(a0: i64) -> u64 { provide { std.Unsafe, rt.Pg, rt.Statics } { try {
+    let count: i64 = 0
+    let sum = batches(a0, mut count)?
+    rt.ret_text("$sum in $count")?
+} catch { e => { rt.hand_over(e)
+    0u64 } } } }
+@export("sql_fail_open") pub fn sql_fail_open(a0: i32) -> i64 { provide { std.Unsafe, rt.Pg, rt.Statics } {
+    try { fail_open(a0)? } catch { e => { rt.hand_over(e)
+        0i64 } } } }

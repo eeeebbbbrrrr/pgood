@@ -3,5 +3,5 @@ Package {
     src: "src"
     caps: []
     deps: [Dep { name: "pgsys", allow_ffi: true }]
-    ffi: Ffi { symbols: ["sql_*", "callback_*", "main_*", "pg_init", "pgood_*", "probe_*", "entry_*", "add_to", "trap"] }
+    ffi: Ffi { symbols: ["sql_*", "callback_*", "hook_*", "log_*", "main_*", "pg_init", "pgood_*", "probe_*", "entry_*", "add_to", "trap"] }
 }

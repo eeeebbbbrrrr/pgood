@@ -27,9 +27,10 @@ pub fn sliced(s: str) -> i64 {
 pub fn formatted(s: str) -> i64 { "<$s>".len().to_i64() }
 
 namespace glue
-@export("b_text_work") pub fn text_work(a: [pg.NullableDatum], mut out: pg.NullableDatum, c: u64) -> i32 { provide { std.Unsafe, pg.Shim } {
-    pg.run(c, { cx => try {
-        let s = pg.arg_str(cx, a, 0)?
+@export("sql_text_work") pub fn text_work(fcinfo: u64) -> u64 { provide { std.Unsafe, pg.Pg } { provide { pg.Low.Live } {
+    pg.run(fcinfo, "vw", { cx, a => try {
+        let page = pg.guarded(a[0].value)?
+        let s = pg.lend_str(cx, pg.contents(page)?)
         let r = match a[1].value {
             0 => ext.scalars(s)
             1 => ext.words(s)
@@ -40,4 +41,8 @@ namespace glue
             6 => ext.sliced(s)
             _ => ext.formatted(s)
         }
-        pg.ret(cx, r)? } }, mut out) } }
+        pg.ret(cx, r)? } }) } } }
+
+namespace pg
+/// The same bytes, at the end of a page.
+pub fn guarded(d: u64) -> u64 needs { std.Unsafe, Pg } fails { Error } { pgsys.probe_guarded(d) catch { _ => fail Error.caught() } }

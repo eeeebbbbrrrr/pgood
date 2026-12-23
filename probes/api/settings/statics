@@ -1,0 +1,5 @@
+i32 rows
+f64 ratio
+bool loud
+u64 dir
+i32 changes

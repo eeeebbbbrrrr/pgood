@@ -1,6 +1,0 @@
-Package {
-    name: "boundary"
-    src: "src"
-    caps: []
-    ffi: Ffi { symbols: ["pp_*", "work_mem", "CurrentMemoryContext"] }
-}

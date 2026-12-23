@@ -3,43 +3,27 @@
 namespace cb
 
 @repr(C) @derive(Copy) pub struct Counters { pub hits: u64, pub last: i64 }
-pub extern service C {
-    fn mode() -> i32 = "sh_mode";
-    fn boom() -> i32 = "sh_boom";
-    fn raise(msg: [u8]) = "sh_raise";
-    fn log(msg: [u8]) = "sh_log";
-    fn call_chain(desc: u64, flags: i32) -> i32 = "sh_call_chain";
-    fn lock(mut p: std.ffi.MutPtr<Counters>) -> i32 = "sh_lock";
-    fn unlock() = "sh_unlock";
-    fn xact_begin() -> i32 = "sh_xact_begin";
-    fn xact_commit() -> i32 = "sh_xact_commit";
-    fn xact_abort() = "sh_xact_abort";
-    fn exec(sql: [u8]) -> i32 = "sh_exec";
-    fn wait(ms: i64, mut stop: bool) -> i32 = "sh_wait";
-}
-pub bundle Raw = { std.Unsafe, C }
-pub struct Error { pub msg: str }
-priv fn ck(rc: i32) fails { Error } { if rc != 0 { fail Error { msg: "" } } }
+pub bundle Pg = { rt.Pg, rt.Statics, rt.Previous }
 
-priv fn fail_as(mode: i32) needs { Raw } fails { Error } {
-    if mode == 1 { ck(C.boom())? }
+pub fn fail_as(mode: i32) needs { std.Unsafe, Pg } fails { pgood.Error } {
+    if mode == 1 { let _ = pgsys.OidFunctionCall2Coll(pgsys.Oid { v: 154 }, pgsys.Oid { v: 0 }, pgsys.Datum { v: 1 }, pgsys.Datum { v: 0 })? }     // int4div
     if mode == 2 { let _ = [1i32][mode.to_u64() + 7] }
-    if mode == 3 { fail Error { msg: "the author gave up" } }
+    if mode == 3 { fail pgood.Error.new(16777248, "the author gave up") }
 }
 
 /// ---- a lock guard: linear, so forgetting to release does not compile
 pub linear struct Guard { priv p: std.ffi.MutPtr<Counters> }
-pub fn lock() -> Guard needs { Raw } fails { Error } {
-    let p = std.ffi.MutPtr.null<Counters>()
-    ck(C.lock(mut p))?
-    Guard { p }
+priv fn the_lock() -> std.ffi.MutPtr<pgsys.LWLock> needs { std.Unsafe, Pg } { std.ffi.MutPtr.from_raw(rt.Statics.lock().read()) }
+pub fn lock() -> Guard needs { std.Unsafe, Pg } fails { pgood.Error } {
+    let _ = pgsys.LWLockAcquire(the_lock(), pgsys.LW_EXCLUSIVE)?
+    Guard { p: std.ffi.MutPtr.from_raw(rt.Statics.counters().read()) }
 }
-pub fn Guard.get(g: Guard) -> Counters needs { Raw } { g.p.read() }
-pub fn Guard.set(mut g: Guard, v: Counters) needs { Raw } { g.p.write(v) }
-pub fn Guard.release(move g: Guard) needs { Raw } { let Guard { p: _ } = move g
-    C.unlock() }
+pub fn Guard.get(g: Guard) -> Counters needs { std.Unsafe } { g.p.read() }
+pub fn Guard.set(mut g: Guard, v: Counters) needs { std.Unsafe } { g.p.write(v) }
+pub fn Guard.release(move g: Guard) needs { std.Unsafe, Pg } { let Guard { p: _ } = move g
+    if !rt.failed() { try { pgsys.LWLockRelease(the_lock())? } catch { _ => {} } } }
 
-pub fn bump(mode: i32) -> i64 needs { Raw } fails { Error } {
+pub fn bump(mode: i32) -> i64 needs { std.Unsafe, Pg } fails { pgood.Error } {
     let g = lock()?
     defer g.release()
     let c = g.get()
@@ -50,39 +34,49 @@ pub fn bump(mode: i32) -> i64 needs { Raw } fails { Error } {
 }
 
 /// ---- a hook that calls the rest of the chain. Modes 11 to 13 fail before it, 21 to 23 after.
-pub fn on_start(desc: u64, flags: i32) needs { Raw } fails { Error } {
-    let m = C.mode()
+pub fn on_start(q: std.ffi.MutPtr<pgsys.QueryDesc>, flags: i32) needs { std.Unsafe, Pg } fails { pgood.Error } {
+    let m = rt.Statics.mode().read()
     fail_as(m - 10)?
-    ck(C.call_chain(desc, flags))?
+    pgsys.chain_ExecutorStart(q, flags)?
     fail_as(m - 20)?
 }
 
 /// ---- scan state that owns heap memory. Modes 31 to 33 fail at row 5.
 pub struct Scan { names: Vec<str>, at: i64, stop: i64 }
-pub struct Slot<T> { v: Vec<T> }
-pub fn Scan.next(mut s: Scan, mut out: i64) -> bool needs { Raw } fails { Error } {
-    if s.at >= s.stop { return false }
+pub fn Scan.new(stop: i64) -> Scan { Scan { names: [], at: 0, stop } }
+pub fn Scan.next(mut s: Scan) -> Option<i64> needs { std.Unsafe, Pg } fails { pgood.Error } {
+    if s.at >= s.stop { return .None }
     s.at += 1
     s.names.push("row number ${s.at}, with a text long enough to need the heap")
-    if s.at == 5 { fail_as(C.mode() - 30)? }
-    out = s.at * 10 + s.names.len().to_i64()
-    true
+    if s.at == 5 { fail_as(rt.Statics.mode().read() - 30)? }
+    .Some(s.at * 10 + s.names.len().to_i64())
 }
 
 /// ---- a background worker
 /// A top-level transaction around a closure that stays in Blood. A failure aborts it and comes back as a value.
-pub fn transaction<T>(body: () -> T from { body } fails E) -> T needs { C } fails { Error, E } {
-    ck(C.xact_begin())?
-    errdefer C.xact_abort()
+pub fn transaction<T>(body: () -> T from { body } fails E) -> T needs { std.Unsafe, Pg } fails { pgood.Error, E } {
+    let cxt = pgsys.Globals.CurrentMemoryContext().read()
+    errdefer {
+        try { pgsys.AbortCurrentTransaction()? } catch { _ => {} }
+        pgsys.Globals.CurrentMemoryContext().write(cxt)
+        let e = pgood.waiting()
+        if !e.is_null() { pgood.set_waiting(std.ffi.MutPtr.null())
+            pgood.release(e) }
+    }
+    pgsys.StartTransactionCommand()?
+    pgsys.PushActiveSnapshot(pgsys.GetTransactionSnapshot()?)?
     let r = body()?
-    ck(C.xact_commit())?
+    if !pgood.waiting().is_null() { fail pgood.read(pgood.waiting()) }      // swallowed inside the body
+    pgsys.PopActiveSnapshot()?
+    pgsys.CommitTransactionCommand()?
+    pgsys.Globals.CurrentMemoryContext().write(cxt)
     r
 }
-priv fn note(what: str) needs { C } fails { Error } { ck(C.exec("insert into worker_log values ('$what')"))? }
+priv fn note(what: str) needs { std.Unsafe, Pg } fails { pgood.Error } { let _ = rt.exec("insert into worker_log values ('$what')")? }
 
 /// `rounds`: every other transaction fails, by turns with a Postgres error and the author's own.
 /// `trap`, `trap-in-transaction`, `error`, `trap-with-lock`: how a worker can end badly.
-pub fn worker(kind: i32) needs { Raw } fails { Error } {
+pub fn worker(kind: i32) needs { std.Unsafe, Pg } fails { pgood.Error } {
     if kind == 1 { rounds()? }
     if kind == 2 { fail_as(2)? }
     if kind == 3 { transaction() { note("rolled back by a trap")?
@@ -92,46 +86,22 @@ pub fn worker(kind: i32) needs { Raw } fails { Error } {
         defer g.release()
         fail_as(2)? }
 }
-priv fn rounds() needs { Raw } fails { Error } {
+priv fn rounds() needs { std.Unsafe, Pg } fails { pgood.Error } {
     let ok: i32 = 0
     let failed: i32 = 0
     for i in 0..200 {
         let good = try { transaction() { note("round $i")?
             fail_as(match i % 4 { 1 => 1i32, 3 => 3i32, _ => 0i32 })? }?
-            true } catch { Error { .. } => false }
+            true } catch { pgood.Error { .. } => false }
         if good { ok += 1 } else { failed += 1 }
     }
     transaction() { note("ok $ok failed $failed")? }?
     loop {
-        let stop = false
-        ck(C.wait(10000, mut stop))?
-        if stop { break () }
+        let latch = pgsys.Globals.MyLatch().read()
+        if pgsys.ShutdownRequestPending() == 0 { let _ = pgsys.WaitLatch(latch, pgsys.WL_LATCH_SET | pgsys.WL_TIMEOUT | pgsys.WL_EXIT_ON_PM_DEATH, 10000, pgsys.PG_WAIT_EXTENSION)? }
+        pgsys.ResetLatch(latch)?
+        pgsys.CHECK_FOR_INTERRUPTS()?
+        if pgsys.ShutdownRequestPending() != 0 { break () }
     }
-    C.log("worker stopping when asked")
-}
-
-/// ---- entry points a generator would write
-priv fn done(e: Error) -> i32 needs { Raw } { if e.msg.len() > 0 { C.raise(e.msg) }
-    1 }
-@export("x_start") pub fn x_start(desc: u64, flags: i32) -> i32 { provide { std.Unsafe, C } { try { on_start(desc, flags)?
-    0i32 } catch { e => done(e) } } }
-@export("x_bump") pub fn x_bump(mode: i32, mut out: i64) -> i32 { provide { std.Unsafe, C } { try { out = bump(mode)?
-    0i32 } catch { e => done(e) } } }
-@export("x_worker") pub fn x_worker(kind: i32) -> i32 { provide { std.Unsafe, C } { try { worker(kind)?
-    0i32 } catch { e => done(e) } } }
-@export("x_scan_new") pub fn x_scan_new(stop: i64) -> u64 {
-    match std.hot.try_box_new<Slot<Scan>>(Slot { v: [Scan { names: [], at: 0, stop }] }) { .Ok(h) => h, .Err(_) => 0u64 } }
-@export("x_scan_next") pub fn x_scan_next(h: u64, mut more: bool, mut out: i64) -> i32 { provide { std.Unsafe, C } {
-    let r = std.hot.try_with_box_mut<Slot<Scan>, Result<bool, Error>>(h) { mut s => (try s.v[0].next(mut out)) }
-    match r {
-        .Some(.Ok(b)) => { more = b
-            0i32 }
-        .Some(.Err(e)) => done(e)
-        .None => done(Error { msg: "state lost after an earlier failure" })
-    }
-} }
-@export("x_scan_drop") pub fn x_scan_drop(h: u64) -> bool {
-    if std.hot.try_box_drop<Slot<Scan>>(h) { return true }
-    let _ = std.hot.try_box_put<Slot<Scan>>(h, Slot { v: [] })
-    std.hot.try_box_drop<Slot<Scan>>(h)
+    rt.log("worker stopping when asked")?
 }

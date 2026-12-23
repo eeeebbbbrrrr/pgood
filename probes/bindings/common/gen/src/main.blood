@@ -78,7 +78,7 @@ priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, 
     let constant_count: u64 = 0
     let consts = emit_constants(m, f, mut constant_count)
 
-    let symbols: Vec<str> = ["\"pgsys_*\"", "\"pgood_call\""]
+    let symbols: Vec<str> = ["\"pgsys_*\"", "\"pgood_call\"", "\"pgood_slot\""]
     for s in calls.symbols { symbols.push("\"$s\"") }
     std.sys.write_text("$out/package.blood", "Package { name: \"pgsys\", src: \"src\", ffi: Ffi { symbols: [${std.text.join(symbols, ", ")}] } }\n")?
     std.sys.write_text("$out/src/types.blood", types.types)?

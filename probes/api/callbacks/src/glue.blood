@@ -1,0 +1,161 @@
+/// What the generator would write for `cb`.
+namespace glue
+
+extern service Entries {
+    @c_symbol("entry_start") fn start() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_request") fn request() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_startup") fn startup() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_size") fn size() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_paths") fn paths() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_plan") fn plan() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_begin") fn begin() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_next") fn next() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_rescan") fn rescan() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_end") fn end() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_drop_scan") fn drop_scan() -> std.ffi.MutPtr<()>;
+    @c_symbol("SignalHandlerForShutdownRequest") fn on_sigterm() -> std.ffi.MutPtr<()>;
+}
+bundle All = { cb.Pg, Entries }
+fn p<T>(a: u64) -> std.ffi.MutPtr<T> needs { std.Unsafe } { std.ffi.MutPtr.from_raw<T>(a) }
+
+// ---- functions
+@export("sql_bump") pub fn bump(a0: i32) -> i64 { provide { std.Unsafe, All } { try { cb.bump(a0)? } catch { e => { rt.hand_over(e)
+    0i64 } } } }
+@export("sql_live_states") pub fn live_states() -> i64 { provide { std.Unsafe, All } { rt.Statics.live().read() } }
+
+// ---- the hook
+@export("hook_start") pub fn start(q: u64, flags: i32) { provide { std.Unsafe, All } { try { cb.on_start(p(q), flags)? } catch { e => rt.hand_over(e) } } }
+
+// ---- shared memory
+@export("hook_request") pub fn request() { provide { std.Unsafe, All } { try {
+    pgsys.chain_shmem_request()?
+    pgsys.RequestAddinShmemSpace(std.mem.size_of<cb.Counters>())?
+    pgsys.RequestNamedLWLockTranche(p(c"probe".as_ptr()), 1)?
+} catch { e => rt.hand_over(e) } } }
+@export("hook_startup") pub fn startup() { provide { std.Unsafe, All } { try {
+    pgsys.chain_shmem_startup()?
+    let _ = pgsys.LWLockAcquire(pgsys.AddinShmemInitLock(), pgsys.LW_EXCLUSIVE)?
+    defer { if !rt.failed() { try { pgsys.LWLockRelease(pgsys.AddinShmemInitLock())? } catch { _ => {} } } }
+    let c = pgsys.ShmemInitStruct(p(c"probe".as_ptr()), std.mem.size_of<cb.Counters>(), rt.Statics.found())?.raw()
+    if !rt.Statics.found().read() { p<cb.Counters>(c).write(cb.Counters { hits: 0, last: 0 }) }
+    rt.Statics.counters().write(c)
+    rt.Statics.lock().write(pgsys.GetNamedLWLockTranche(p(c"probe".as_ptr()))?.raw())
+} catch { e => rt.hand_over(e) } } }
+
+// ---- the foreign data wrapper. The state is in a box named by a number, which a memory context callback drops.
+/// A box cannot be emptied by moving its value out, so what it holds is a list of zero or one.
+struct Slot<T> { v: Vec<T> }
+@repr(C) @derive(Copy) struct Holder { cb: pgsys.MemoryContextCallback, box: u64 }
+
+@export("hook_size") pub fn size(root: u64, rel: u64, oid: u32) { provide { std.Unsafe } { pgsys.RelOptInfo.rows(p(rel)).write(10.0) } }
+@export("hook_paths") pub fn paths(root: u64, rel: u64, oid: u32) { provide { std.Unsafe, All } { try {
+    let r = p<pgsys.RelOptInfo>(rel)
+    let path = pgsys.create_foreignscan_path(p(root), r, p(0), 10.0, 1.0, 100.0, p(0), p(0), p(0), p(0), p(0))?
+    pgsys.add_path(r, p(path.raw()))?
+} catch { e => rt.hand_over(e) } } }
+@export("hook_plan") pub fn plan(root: u64, rel: u64, oid: u32, path: u64, tlist: u64, clauses: u64, outer: u64) -> u64 { provide { std.Unsafe, All } {
+    try { pgsys.make_foreignscan(p(tlist), pgsys.extract_actual_clauses(p(clauses), false)?, p<pgsys.RelOptInfo>(rel).read().relid, p(0), p(0), p(0), p(0), p(outer))?.raw() }
+    catch { e => { rt.hand_over(e)
+        0u64 } }
+} }
+@export("hook_begin") pub fn begin(node: u64, flags: i32) { provide { std.Unsafe, All } { try {
+    if flags & pgsys.EXEC_FLAG_EXPLAIN_ONLY != 0 { return () }
+    let n = p<pgsys.ForeignScanState>(node)
+    let query = n.read().ss.ps.state.read().es_query_cxt
+    let h = p<Holder>(pgsys.MemoryContextAllocZero(query, std.mem.size_of<Holder>())?.raw())
+    h.write(Holder { cb: pgsys.MemoryContextCallback { func: std.ffi.CFn.from_raw(Entries.drop_scan().raw()), arg: p(h.raw()), next: p(0) }, box: 0 })
+    if !rt.Statics.drop_at_end().read() { pgsys.MemoryContextRegisterResetCallback(query, p(h.raw()))? }
+    let box = match std.hot.try_box_new<Slot<cb.Scan>>(Slot { v: [cb.Scan.new(10)] }) { .Ok(b) => b, .Err(_) => fail pgood.Error.new(rt.OUT_OF_MEMORY, "no room for the scan's state") }
+    h.write(Holder { box, ..h.read() })
+    rt.Statics.live().write(rt.Statics.live().read() + 1)
+    pgsys.ForeignScanState.fdw_state(n).write(p(h.raw()))
+} catch { e => rt.hand_over(e) } } }
+fn next_of(box: u64) -> Option<i64> needs { std.Unsafe, All } fails { pgood.Error } {
+    let r = std.hot.try_with_box_mut<Slot<cb.Scan>, Result<Option<i64>, pgood.Error>>(box) { mut s => (try s.v[0].next()) }
+    match r {
+        .Some(.Ok(r)) => r
+        .Some(.Err(e)) => fail move e
+        .None => fail pgood.Error.new(rt.INTERNAL_ERROR, "state lost after an earlier failure")
+    }
+}
+@export("hook_next") pub fn next(node: u64) -> u64 { provide { std.Unsafe, All } {
+    let n = p<pgsys.ForeignScanState>(node).read()
+    let slot = n.ss.ss_ScanTupleSlot
+    try {
+        let row = next_of(p<Holder>(n.fdw_state.raw()).read().box)?
+        let _ = pgsys.ExecClearTuple(slot)?
+        if row is .Some(v) {
+            slot.read().tts_values.write(pgsys.Datum { v: v.to_u64() })
+            slot.read().tts_isnull.write(false)
+            let _ = pgsys.ExecStoreVirtualTuple(slot)?
+        }
+    } catch { e => rt.hand_over(e) }
+    slot.raw()
+} }
+@export("hook_rescan") pub fn rescan(node: u64) { provide { std.Unsafe, All } { rt.hand_over(pgood.Error.new(rt.INTERNAL_ERROR, "no rescan")) } }
+@export("hook_end") pub fn end(node: u64) { provide { std.Unsafe, All } { let h = p<pgsys.ForeignScanState>(node).read().fdw_state.raw()
+    if rt.Statics.drop_at_end().read() && h != 0 { drop_box(h) } } }
+fn drop_box(holder: u64) needs { std.Unsafe, All } {
+    let h = p<Holder>(holder)
+    let b = h.read().box
+    h.write(Holder { box: 0, ..h.read() })
+    if b == 0 { return }
+    // A trap leaves the box marked as taken. Putting an empty value back makes it droppable.
+    if !std.hot.try_box_drop<Slot<cb.Scan>>(b) { let _ = std.hot.try_box_put<Slot<cb.Scan>>(b, Slot { v: [] })
+        if !std.hot.try_box_drop<Slot<cb.Scan>>(b) { return } }
+    rt.Statics.live().write(rt.Statics.live().read() - 1)
+}
+@export("callback_drop_scan") pub fn drop_scan(holder: u64) { provide { std.Unsafe, All } { drop_box(holder) } }
+@export("sql_fdw_handler") pub fn fdw_handler() -> u64 { provide { std.Unsafe, All } { try {
+    let r = p<pgsys.FdwRoutine>(pgsys.palloc0(std.mem.size_of<pgsys.FdwRoutine>())?.raw())
+    r.write(pgsys.FdwRoutine {
+        type: pgsys.T_FdwRoutine
+        GetForeignRelSize: std.ffi.CFn.from_raw(Entries.size().raw()), GetForeignPaths: std.ffi.CFn.from_raw(Entries.paths().raw()), GetForeignPlan: std.ffi.CFn.from_raw(Entries.plan().raw())
+        BeginForeignScan: std.ffi.CFn.from_raw(Entries.begin().raw()), IterateForeignScan: std.ffi.CFn.from_raw(Entries.next().raw())
+        ReScanForeignScan: std.ffi.CFn.from_raw(Entries.rescan().raw()), EndForeignScan: std.ffi.CFn.from_raw(Entries.end().raw())
+        ..r.read()
+    })
+    r.raw()
+} catch { e => { rt.hand_over(e)
+    0u64 } } } }
+
+// ---- the worker
+@export("main_worker_main") pub fn worker_main(kind: u64) { provide { std.Unsafe, All } { try {
+    let _ = pgsys.pqsignal(pgsys.SIGTERM, std.ffi.CFn.from_raw(Entries.on_sigterm().raw()))?
+    pgsys.BackgroundWorkerUnblockSignals()?
+    pgsys.BackgroundWorkerInitializeConnection(p(c"postgres".as_ptr()), p(0), 0)?
+    rt.log("worker $kind started")?
+    cb.worker(kind.to_i32())?
+} catch { e => rt.hand_over(e) } } }
+fn put(at: u64, s: str) needs { std.Unsafe } { for i in 0..s.len() { p<u8>(at).write_at(i, s.byte(i)) } }
+/// Starts a worker; `restart` < 0 means never again.
+@export("sql_launch") pub fn launch(a0: i32, a1: i32) { provide { std.Unsafe, All } { try {
+    let w = p<pgsys.BackgroundWorker>(pgsys.palloc0(std.mem.size_of<pgsys.BackgroundWorker>())?.raw())
+    w.write(pgsys.BackgroundWorker {
+        bgw_flags: pgsys.BGWORKER_SHMEM_ACCESS | pgsys.BGWORKER_BACKEND_DATABASE_CONNECTION, bgw_start_time: pgsys.BgWorkerStart_RecoveryFinished
+        bgw_restart_time: if a1 < 0 { pgsys.BGW_NEVER_RESTART } else { a1 }, bgw_main_arg: pgsys.Datum { v: a0.to_u64() }, bgw_notify_pid: pgsys.Globals.MyProcPid().read()
+        ..w.read()
+    })
+    put(pgsys.BackgroundWorker.bgw_name(w).raw(), "probe worker $a0")
+    put(pgsys.BackgroundWorker.bgw_library_name(w).raw(), "rt.so")
+    put(pgsys.BackgroundWorker.bgw_function_name(w).raw(), "worker_main")
+    let h = p<std.ffi.MutPtr<pgsys.BackgroundWorkerHandle>>(pgsys.palloc0(8)?.raw())
+    if !pgsys.RegisterDynamicBackgroundWorker(w, h)? { fail pgood.Error.new(rt.INTERNAL_ERROR, "no worker slot") }
+    let _ = pgsys.WaitForBackgroundWorkerStartup(h.read(), p<i32>(pgsys.palloc0(4)?.raw()))?
+    if a1 < 0 && a0 != 1 { let _ = pgsys.WaitForBackgroundWorkerShutdown(h.read())? }
+} catch { e => rt.hand_over(e) } } }
+
+// ---- _PG_init
+fn hook(variable: u64, previous: std.ffi.MutPtr<u64>, entry: std.ffi.MutPtr<()>) needs { std.Unsafe } {
+    previous.write(p<u64>(variable).read())
+    p<u64>(variable).write(entry.raw())
+}
+@export("pg_init") pub fn init() { provide { std.Unsafe, All } { try {
+    let c = pgsys.Globals.TopMemoryContext().read()
+    let empty = p<u8>(c"".as_ptr())
+    pgsys.DefineCustomIntVariable(rt.c_string_in(c, "probe.mode")?, empty, empty, rt.Statics.mode(), 0, 0, 99, pgsys.PGC_USERSET, 0, std.ffi.CFn.from_raw(0), std.ffi.CFn.from_raw(0), std.ffi.CFn.from_raw(0))?
+    pgsys.DefineCustomBoolVariable(rt.c_string_in(c, "probe.drop_at_end")?, empty, empty, rt.Statics.drop_at_end(), false, pgsys.PGC_USERSET, 0, std.ffi.CFn.from_raw(0), std.ffi.CFn.from_raw(0), std.ffi.CFn.from_raw(0))?
+    hook(pgsys.Globals.ExecutorStart_hook().raw(), rt.Previous.ExecutorStart(), Entries.start())
+    hook(pgsys.Globals.shmem_request_hook().raw(), rt.Previous.shmem_request(), Entries.request())
+    hook(pgsys.Globals.shmem_startup_hook().raw(), rt.Previous.shmem_startup(), Entries.startup())
+} catch { e => rt.hand_over(e) } } }
