@@ -33,6 +33,7 @@ Scope for now: planning only, no framework code.
 - **Tracking Blood's changes:** use what Blood 0.0.19 offers. Deal with later versions when they arrive.
 - **Changing the shape of a type already stored in tables** is the extension author's responsibility. PGOOD does not provide migration machinery.
 - **SPI behaves as SPI does.** PGOOD adds no visibility rules of its own and picks the `read_only` flag from whether the transaction has written, as pgrx intends to.
+- **Crossing between Postgres and Blood costs no more than it does in pgrx**: entering a function, leaving it, and calling a Postgres function that can raise an error. Safety is not traded for it. If it takes a change to Blood, we make one in the maintainer's fork.
 - **Postgres functions cannot be misused from Blood.** The types refuse misuse where they can. How a function may be used is settled by studying Postgres's own callers.
 - **pgrx's bugs are not kept.** Where PGOOD follows pgrx, it follows the intent. A pgrx bug found on the way is fixed here, not copied for compatibility.
 - **Not considered now:** Windows, `pg_upgrade` and dump testing, contributor and security policies, migration guides. This is development. The aim is a complete first implementation, not a release.
