@@ -1,0 +1,26 @@
+namespace schema
+
+priv const OLD: str = "CREATE FUNCTION area(a box) RETURNS float8\n    LANGUAGE c\n    AS 'MODULE_PATHNAME', 'entry_pgood_fn_area';\nCREATE FUNCTION \"Side\"(a box)\n    AS 'MODULE_PATHNAME', 'entry_pgood_fn_side';\n"
+
+test "a released script says which C functions it needs" {
+    assert symbols(OLD) == [("pgood_fn_area", "area"), ("pgood_fn_side", "\"Side\"")]
+    assert gone([("1.0", OLD), ("1.1", OLD)], ["entry_pgood_fn_area"]) == [Gone { symbol: "pgood_fn_side", what: "\"Side\"", version: "1.0" }]
+}
+test "one that is gone stays in the library and says so" {
+    let g = try { glue([], [], false)? } catch { _ => return }
+    g.add_gone(gone([("1.0", OLD)], ["entry_pgood_fn_area"]), "geo")
+    assert g.exports.contains("entry_pgood_fn_side") && !g.exports.contains("entry_pgood_fn_area")
+    assert g.blood.contains("function \\\"Side\\\" was removed after geo 1.0: run ALTER EXTENSION geo UPDATE")
+}
+test "the versions in a file's name" {
+    assert versions_in("geo", "geo--1.0--1.1.sql") == (["1.0", "1.1"], .None) && versions_in("geo", "geo--1.0.pg17.sql") == (["1.0"], .Some(17))
+    assert versions_in("geo", "geology--1.0.sql").0.is_empty() && versions_in("geo", "tables.sql").0.is_empty() && versions_in("geo", "geo--1.0.pgx.sql").0 == ["1.0.pgx"]
+}
+test "what leads where, and what is missing" {
+    let steps: Vec<Step> = [Step { file: "", from: "1.0", to: "1.1", text: "" }, Step { file: "", from: "1.1", to: "1.2", text: "" }]
+    assert reached("1.0", steps) == ["1.0", "1.1", "1.2"] && reached("1.2", steps) == ["1.2"]
+    assert missing_steps("geo", ["1.0", "1.1"], "1.2", steps).is_empty()
+    // 1.0 gets to 1.1 already, so one script is enough for both.
+    assert missing_steps("geo", ["1.0", "1.1", "1.2"], "2.0", steps) == ["sql/geo--1.2--2.0.sql"]
+    assert missing_steps("geo", ["1.0"], "2.0", []) == ["sql/geo--1.0--2.0.sql"]
+}

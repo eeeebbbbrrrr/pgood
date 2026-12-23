@@ -42,4 +42,13 @@ makes for each major.
   `pgood.testing.Server.run("create table t (n int)")?`, `.value("select f(1)")?` for one value as text, `.rows(..)?` for all,
   `.error(..)?` for the error of a statement and `.plan(..)?` for what `EXPLAIN` says.
 - A failed `assert a == b` shows both sides if their type has `Show`.
+
+## Releases
+
+- `pgood release` records the version in `sql/released/`. Never edit what is there.
+- After that, a change to the SQL needs a higher `version` in `pgood.toml` and an upgrade script, `sql/my_extension--OLD--NEW.sql`.
+  `pgood test` lists what the script has to do, and then checks that the result equals a new extension.
+
+## Done
+
 - A change is done when `pgood check all` and `pgood test all` both exit with 0.

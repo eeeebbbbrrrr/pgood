@@ -191,7 +191,10 @@ priv fn install_command(words: Vec<str>, how: InstallOptions, o: InProject) -> u
     let j = job_with(words, how.pg_config, o.directory)?
     no_rest(j)?
     for m in make(j, mode(!how.dev), .None, o.json)? {
-        for f in [m.built.library.clone(), m.built.files[0].clone(), m.built.files[1].clone()] {
+        let files: Vec<str> = [m.built.library.clone()]
+        for f in m.built.files { if !f.ends_with(".control") { files.push(f.clone()) } }
+        for f in m.built.files { if f.ends_with(".control") { files.push(f.clone()) } }
+        for f in files {
             let to = if f == m.built.library { m.install.lib.clone() } else { "${m.install.share}/extension" }
             let name = f[base.above(f).len() + 1..f.len()].clone()
             if !how.dry_run { copy_in(f, to, name, how.sudo)? }

@@ -33,6 +33,7 @@ pgood test all                      # tests on every major
 pgood expand                        # the SQL script; --source, --glue and --c show the rest
 pgood install                       # a release build, into your own Postgres; --dry-run shows where
 pgood package                       # an archive for people without pgood, in dist/
+pgood release                       # record this version, so that upgrades from it are tested: docs/upgrades.md
 pgood clean                         # remove what was built; the next build makes it again
 ```
 

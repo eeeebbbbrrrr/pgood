@@ -1,0 +1,69 @@
+/// Released versions, and the upgrades from them (04, section 11).
+namespace pgood
+
+@derive(std.Json) priv struct ReleaseEvent { format: u32, event: str, version: str, did: str, file: str }
+
+priv fn other_sql(c: schema.Control) -> str { "${c.version} has been released with other SQL. Raise `version` in pgood.toml, and write sql/${c.name}--${c.version}--NEW.sql for those who have ${c.version}" }
+
+/// The install scripts of this version, one for all majors if they are the same.
+priv fn release_command(directory: Option<str>, json: bool) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
+    let j = job(["all"], directory)?
+    let c = j.p.settings.control.clone()
+    let scripts: Vec<(u32, str)> = []
+    let known = true
+    for i in j.installs {
+        let m = project.plan(j.p, j.w, i, false, j.paths)?
+        match m.past.standing(c.version, m.script) { .Same => {}, .New => known = false, .Other => fail base.Stop { code: 1, why: "pg${i.major}: ${other_sql(c)}" } }
+        let missing = m.past.missing(c)
+        if !missing.is_empty() { fail base.Stop { code: 1, why: "${missing[0]} is missing. `pgood test` says what it has to do" } }
+        scripts.push((i.major, m.script.clone()))
+    }
+    if known { if !json { note("${c.version} is recorded already") }; return 0 }
+    let dir = "${j.p.root}/sql/released"
+    std.sys.Fs.make_dir_all(dir)?
+    let same = scripts.all { s => s.1 == scripts[0].1 }
+    for n in 0..if same { 1 } else { scripts.len() } {
+        let (major, text) = scripts[n].clone()
+        let file = "${c.name}--${c.version}${if same { "" } else { ".pg$major" }}.sql"
+        base.put("$dir/$file", text)?
+        say(if json { "${std.json.encode(ReleaseEvent { format: FORMAT, event: "release", version: c.version.clone(), did: "recorded", file: "sql/released/$file" })}\n" } else { "sql/released/$file\n" })
+    }
+    if !json { note("Commit this. For the next release, raise `version` in pgood.toml; `pgood test` then says what the upgrade script has to do.") }
+    0
+}
+
+/// `ALTER EXTENSION UPDATE` from every released version, compared with a new one. Says nothing if there are none.
+priv fn upgraded_well(p: project.Project, m: project.Plan, paths: base.Paths, i: postgres.Install, image: postgres.Image, home: str, conf: Vec<str>) -> bool needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let c = p.settings.control.clone()
+    if m.past.standing(c.version, m.script) is .Other { note("pg${i.major}  ${other_sql(c)}.") }
+    let from: Vec<(str, bool)> = []
+    let missing = m.past.missing(c)
+    for (v, _) in m.past.released {
+        let all = schema.reached(v, m.past.steps)
+        // One that gets to a later release is told there.
+        if v != c.version && (all.contains(c.version) || missing.contains("sql/${c.name}--$v--${c.version}.sql")) { from.push((v.clone(), all.contains(c.version))) }
+    }
+    if from.is_empty() && missing.is_empty() { return true }
+    let began = std.sys.Clock.now()
+    let server = postgres.start(paths, i, image, "$home/test/upgrade", 1, conf)?
+    defer server.stop()
+    let all = testing.upgrades(server, c.name, p.settings.create, from)?
+    let bad: u64 = 0
+    for n in 0..all.len() {
+        let want: Option<str> = if from[n].1 { .None } else { .Some("sql/${c.name}--${from[n].0}--${c.version}.sql") }
+        if want is .None && all[n].good() { continue }
+        bad += 1
+        let u = all[n].clone()
+        // With one script on the way, the mistake has a place.
+        if !u.error.is_empty() { for s in m.past.steps { if s.from == u.from && s.to == c.version {
+            let line = postgres.stopped_at(std.sys.Fs.read_text(server.log) catch { _ => "" }, u.error, postgres.Wanted { name: c.name.clone(), script: s.text.clone(), control: "", library: "", first: [] })
+            u.error = "${u.error}\n        ${s.file}${if line == 0 { "" } else { ":$line" }}"
+        } } }
+        say(testing.told(u, c.version, want))
+    }
+    // The way of a release can end at a version that is none.
+    for f in missing { if !(from.any { x => f == "sql/${c.name}--${x.0}--${c.version}.sql" }) { bad += 1; say("  FAIL  no upgrade to ${c.version}: write $f\n") } }
+    if all.len() > bad { say("  upgrade  ${all.len() - bad} passed, from ${std.text.join([from[n].0.clone() for n in 0..all.len() if from[n].1 && all[n].good()], ", ")}   ${seconds((std.sys.Clock.now() - began) / 1_000_000)}\n") }
+    if missing.len() > 0 { say("        pgood expand NAME shows the SQL that creates one.\n") }
+    bad == 0
+}

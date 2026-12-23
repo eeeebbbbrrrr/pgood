@@ -1,0 +1,73 @@
+/// What earlier versions of an extension have left behind (04, sections 6 and 11): the C names that their scripts use, and
+/// the ways that upgrade scripts lead.
+namespace schema
+
+/// A C function that a released script creates and the source no longer has. `what` is how that script calls it.
+@derive(Eq, Show) pub struct Gone { pub symbol: str, pub what: str, pub version: str }
+
+/// The C functions of an install or upgrade script: the name in C without `entry_`, and what SQL calls it.
+pub fn symbols(script: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let parts = script.split("'entry_")
+    for i in 1..parts.len() {
+        let symbol = parts[i][0..parts[i].find("'") ?? continue].clone()
+        let before = parts[i - 1].clone()
+        let at = (before.rfind("FUNCTION ") ?? continue) + 9
+        let what = before[at..before.len()].clone()
+        out.push((symbol, what[0..what.find("(") ?? continue].trim().clone()))
+    }
+    out
+}
+/// `now`: the entries that the library has. The latest script that has one names it.
+pub fn gone(scripts: Vec<(str, str)>, now: Vec<str>) -> Vec<Gone> {
+    let out: Vec<Gone> = []
+    for (version, text) in scripts { for (symbol, what) in symbols(text) {
+        if !now.contains("entry_$symbol") && !(out.any { g => g.symbol == symbol }) { out.push(Gone { symbol: symbol.clone(), what: what.clone(), version: version.clone() }) }
+    } }
+    out
+}
+/// Postgres looks for the C function when a script creates it, so a way of upgrades through an old version needs it still.
+/// Whoever calls it is told.
+pub fn Glue.add_gone(mut g: Glue, all: Vec<Gone>, name: str) {
+    for x in all {
+        let text = "function ${x.what} was removed after $name ${x.version}: run ALTER EXTENSION $name UPDATE"
+        g.blood.push("@export(\"${x.symbol}\") pub fn ${x.symbol}() -> u64 { provide { ${g.services} } { pgood.hand_over(pgood.Error.new(pgsys.ERRCODE_FEATURE_NOT_SUPPORTED, \"${text.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "$$")}\")); 0u64 } }\n")
+        g.entry(x.symbol, "uint64", [], [], "(Datum) ", "", "", "")
+    }
+}
+
+/// `sql/geo--1.0--1.1.sql` leads from 1.0 to 1.1. `text` is what is in it.
+@derive(Eq, Show) pub struct Step { pub file: str, pub from: str, pub to: str, pub text: str }
+
+/// The versions in the name of a script, without the major that it may be for: `geo--1.0--1.1.pg17.sql`. Empty if it is another file.
+pub fn versions_in(name: str, file: str) -> (Vec<str>, Option<u32>) {
+    if !file.starts_with("$name--") || !file.ends_with(".sql") { return ([], .None) }
+    let rest = file[name.len() + 2..file.len() - 4].clone()
+    let major: Option<u32> = .None
+    let ends = rest.split(".pg")
+    let n = std.num.parse_u64(ends[ends.len() - 1]) ?? 0
+    if ends.len() > 1 && n > 0 { major = .Some(n.to_u32()); rest = rest[0..rest.len() - ends[ends.len() - 1].len() - 3].clone() }
+    (rest.split("--"), major)
+}
+
+/// Every version that upgrades lead to from `version`, itself first.
+pub fn reached(version: str, steps: Vec<Step>) -> Vec<str> {
+    let out: Vec<str> = [version.clone()]
+    let at: u64 = 0
+    while at < out.len() {
+        for s in steps { if s.from == out[at] && !out.contains(s.to) { out.push(s.to.clone()) } }
+        at += 1
+    }
+    out
+}
+/// The scripts that are missing, so that each released version has a way to `now`. Where a way ends, the author goes on.
+pub fn missing_steps(name: str, released: Vec<str>, now: str, steps: Vec<Step>) -> Vec<str> {
+    let out: Vec<str> = []
+    for v in released {
+        let all = reached(v, steps)
+        if all.contains(now) || all.len() > 1 && (all.any { a => a != v && released.contains(a) }) { continue }
+        let file = "sql/$name--${all[all.len() - 1]}--$now.sql"
+        if !out.contains(file) { out.push(file) }
+    }
+    out
+}

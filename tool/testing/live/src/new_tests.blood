@@ -93,3 +93,36 @@ fn all_wrong(command_: str, more: str) needs { std.sys.Process, std.sys.Env, std
 test "a mistake is told at the author's own line and column" { provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } { all_wrong("check", "18") } }
 test "so is one that only Postgres finds" { provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } { all_wrong("run", "--no-psql") } }
 test "and the same from pgood test" { provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } { all_wrong("test", "18") } }
+
+/// 1 has `old`, 2 has not and has `later`, 3 has neither: the library of 3 still lets a script create both.
+test "an upgrade gives what a new extension has, or the report says what is missing" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        fresh("steps")
+        let (code, about) = (".try/steps/src/steps.blood", ".try/steps/pgood.toml")
+        let toml = (std.sys.Fs.read_text(about) catch { _ => "" }).replace("versions = [15, 16, 17, 18, 19]", "versions = [18]")
+        let source = "namespace steps\n@pg.fn pub fn same(n: i32) -> i32 { n }\n"
+        write(about, toml.replace("version = \"0.1.0\"", "version = \"1\""))
+        write(code, "${source}@pg.fn pub fn old(n: i32) -> i32 { n }\n")
+        assert did(["release", "-C", ".try/steps"]).contains("sql/released/steps--1.sql")
+        assert did(["release", "-C", ".try/steps"]).contains("1 is recorded already")
+        write(code, "${source}/// New.\n@pg.fn pub fn later() -> i32 { 1 }\n")
+        assert did(["release", "-C", ".try/steps"]).contains("1 has been released with other SQL")
+        write(about, toml.replace("version = \"0.1.0\"", "version = \"2\""))
+        let todo = did(["test", "-C", ".try/steps"])
+        assert todo.starts_with("code(1)") && todo.contains("write sql/steps--1--2.sql") && todo.contains("create    function later()") && todo.contains("drop      function old(integer)")
+        assert did(["release", "-C", ".try/steps"]).contains("sql/steps--1--2.sql is missing")
+        let script = "drop function old(int);\ncreate function later() returns int language c as 'MODULE_PATHNAME', 'entry_pgood_fn_later';\n"
+        write(".try/steps/sql/steps--1--2.sql", script)
+        let half = did(["test", "-C", ".try/steps"])
+        assert half.starts_with("code(1)") && half.contains("differs   function later(): comment")
+        write(".try/steps/sql/steps--1--2.sql", "${script}nonsense;\n")
+        assert did(["test", "-C", ".try/steps"]).contains("sql/steps--1--2.sql:3")
+        write(".try/steps/sql/steps--1--2.sql", "${script}comment on function later() is 'New.';\n")
+        assert did(["test", "-C", ".try/steps"]).contains("upgrade  1 passed, from 1 ")
+        assert did(["release", "-C", ".try/steps"]).contains("steps--2.sql")
+        write(about, toml.replace("version = \"0.1.0\"", "version = \"3\""))
+        write(code, source)
+        write(".try/steps/sql/steps--2--3.sql", "drop function later();\n")
+        assert did(["test", "-C", ".try/steps"]).contains("upgrade  2 passed, from 1, 2 ")
+    }
+}

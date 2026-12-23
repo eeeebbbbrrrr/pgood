@@ -160,6 +160,13 @@ pub enum Cmd {
         /// The project, in place of the current directory.
         @cli.Command(short: "C") directory: Option<str>
     }
+    /// Record this version as released, in sql/released, so that later ones can be tested as upgrades from it.
+    Release {
+        /// One JSON object for each file, on standard output.
+        json: bool
+        /// The project, in place of the current directory.
+        @cli.Command(short: "C") directory: Option<str>
+    }
     /// Look at what pgood needs from this machine, and say how to get what is missing. Its output belongs in bug reports.
     Doctor {
         /// One JSON object for each finding, on standard output.
@@ -201,6 +208,7 @@ priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.task
         .Expand { words, sql, source, glue, c_code, project: j } => expand_command(words, Parts { sql: sql || !(source || glue || c_code), source, glue, c_code }, j)?
         .Install { majors, pg_config, sudo, dev, dry_run, project: j } => install_command(majors, InstallOptions { pg_config: pg_config.clone(), sudo, dev, dry_run }, j)?
         .Package { majors, pg_config, out, project: j } => package_command(majors, pg_config, out, j)?
+        .Release { directory, json } => release_command(directory, json)?
         .Init { what, build } => init_command(what, build)?
         .Pg { what } => pg_command(what)?
         .Start { majors, conf, at } => start_command(majors, conf, at)?
@@ -313,7 +321,10 @@ priv fn tested(p: project.Project, w: project.Projected, m: project.Plan, chosen
         }
         let ms = (std.sys.Clock.now() - from) / 1_000_000
         say(testing.report(testing.Heading { files: w.files.clone(), major: i.major, project: p.name.clone(), release: o.release, seed: o.seed }, pure, w.items, results, chosen.len(), ms, log))
-        let good = pure.failed.is_empty() && testing.counts(results).0 == chosen.len()
+        // As its first tests have it: some extensions cannot be created without a setting.
+        let groups = testing.groups(w.items, order, i.major)
+        let upgraded = if s.filters.is_empty() { upgraded_well(p, m, paths, i, image, home, if groups.is_empty() { [] } else { groups[0].0.clone() })? } else { true }
+        let good = pure.failed.is_empty() && testing.counts(results).0 == chosen.len() && upgraded
         if good && !o.keep { std.sys.Fs.remove_tree("$home/test") catch { _ => {} } } else if o.keep || testing.counts(results).0 != chosen.len() { say("\n  files   $home/test\n") }
         good
     }?

@@ -1,0 +1,118 @@
+/// Whether `ALTER EXTENSION UPDATE` from a released version gives what `CREATE EXTENSION` of this one gives (04, section 11.5).
+/// Both are done in one database, one after the other, in a transaction that is rolled back, and their catalogs are compared.
+namespace testing
+
+/// `what` is an object as Postgres describes it. `aspect` is a property of it, or empty: that it is there.
+@derive(Eq, Show) pub struct Trait { pub what: str, pub aspect: str, pub value: str }
+/// `updated` and `fresh` are empty if the object is on one side only.
+@derive(Eq, Show) pub enum Difference { Missing { what: str }, Left { what: str }, Other { what: str, aspect: str, updated: str, fresh: str } }
+/// `error`: Postgres refused the update, and why. `clash`: C functions that take something else now.
+pub struct Upgrade { pub from: str, pub error: str = "", pub detail: str = "", pub differences: Vec<Difference> = [], pub clash: Vec<str> = [] }
+pub fn Upgrade.good(u: Upgrade) -> bool { u.error.is_empty() && u.differences.is_empty() && u.clash.is_empty() }
+
+/// What belongs to extension `$1`, with names in place of OIDs. Whoever adds a kind of object that an extension can have adds it here.
+priv const TRAITS: str = """
+with m as materialized (select classid, objid, pg_describe_object(classid, objid, 0) as what from pg_depend
+    where refclassid = 'pg_extension'::regclass and deptype = 'e' and refobjid = (select oid from pg_extension where extname = $1)),
+  rel as materialized (select m.what, c.* from m join pg_class c on classid = 'pg_class'::regclass and objid = c.oid),
+  typ as materialized (select m.what, t.* from m join pg_type t on classid = 'pg_type'::regclass and objid = t.oid)
+select what, '' as aspect, '' as value from m
+union all select what, 'definition', pg_get_functiondef(p.oid) from m join pg_proc p on classid = 'pg_proc'::regclass and objid = p.oid where prokind <> 'a'
+union all select what, 'definition', row(aggkind, aggnumdirectargs, aggtransfn, aggfinalfn, aggcombinefn, aggserialfn, aggdeserialfn, aggmtransfn, aggminvtransfn, aggmfinalfn, aggfinalextra, aggmfinalextra,
+    aggfinalmodify, aggmfinalmodify, aggsortop::regoperator, format_type(aggtranstype, null), aggtransspace, format_type(aggmtranstype, null), aggmtransspace, agginitval, aggminitval, proparallel, pg_get_function_arguments(p.oid))::text
+  from m join pg_proc p on classid = 'pg_proc'::regclass and objid = p.oid join pg_aggregate on aggfnoid = p.oid
+union all select what, 'definition', row(typtype, typlen, typbyval, typcategory, typispreferred, typdelim, typinput, typoutput, typreceive, typsend, typmodin, typmodout, typanalyze, typsubscript, typalign, typstorage,
+    typnotnull, format_type(typbasetype, typtypmod), typdefault, case when typcollation <> 0 then typcollation::regcollation::text end)::text from typ
+union all select what, 'labels', string_agg(enumlabel, ', ' order by enumsortorder) from typ t join pg_enum e on enumtypid = t.oid group by what
+union all select what, 'columns', string_agg(concat_ws(' ', attname, format_type(atttypid, atttypmod), case when attnotnull then 'not null' end, 'default ' || pg_get_expr(adbin, adrelid), nullif(attidentity, ''), nullif(attgenerated, '')), ', ' order by attnum)
+  from (select what, oid as r from rel union all select what, typrelid from typ where typtype = 'c') x join pg_attribute a on attrelid = r left join pg_attrdef on adrelid = r and adnum = attnum where attnum > 0 and not attisdropped group by what
+union all select what, 'definition', row(relkind, relpersistence, reloptions, relrowsecurity, relforcerowsecurity, case when relkind in ('v', 'm') then pg_get_viewdef(oid) end)::text from rel
+union all select what, 'index ' || i.indexrelid::regclass, pg_get_indexdef(i.indexrelid) from rel join pg_index i on indrelid = rel.oid
+union all select what, 'constraint ' || conname, pg_get_constraintdef(c.oid) from rel join pg_constraint c on conrelid = rel.oid
+union all select what, 'constraint ' || conname, pg_get_constraintdef(c.oid) from typ join pg_constraint c on contypid = typ.oid
+union all select what, 'trigger ' || tgname, pg_get_triggerdef(t.oid) from rel join pg_trigger t on tgrelid = rel.oid where not tgisinternal
+union all select what, 'definition', row(oprkind, oprcanmerge, oprcanhash, oprresult::regtype, oprcom::regoperator, oprnegate::regoperator, oprcode, oprrest, oprjoin)::text from m join pg_operator o on classid = 'pg_operator'::regclass and objid = o.oid
+union all select what, 'definition', row(opcdefault, opcintype::regtype, opckeytype::regtype, pg_describe_object('pg_opfamily'::regclass, opcfamily, 0))::text from m join pg_opclass o on classid = 'pg_opclass'::regclass and objid = o.oid
+union all select what, 'operator ' || amopstrategy || ' ' || amopopr::regoperator, row(amoppurpose, pg_describe_object('pg_opfamily'::regclass, nullif(amopsortfamily, 0), 0))::text from m join pg_amop on classid = 'pg_opfamily'::regclass and amopfamily = objid
+union all select what, 'function ' || amprocnum || ' (' || amproclefttype::regtype || ', ' || amprocrighttype::regtype || ')', amproc::regprocedure::text from m join pg_amproc on classid = 'pg_opfamily'::regclass and amprocfamily = objid
+union all select what, 'definition', row(castfunc::regprocedure, castcontext, castmethod)::text from m join pg_cast c on classid = 'pg_cast'::regclass and objid = c.oid
+union all select what, 'definition', row(evtevent, evtfoid::regproc, evtenabled, evttags)::text from m join pg_event_trigger e on classid = 'pg_event_trigger'::regclass and objid = e.oid
+union all select what, 'comment' || coalesce(' of column ' || attname, ''), description from m join pg_description d on d.classoid = classid and objoid = objid left join pg_attribute on objsubid > 0 and attrelid = objid and attnum = objsubid
+union all select what, 'privileges', acl::text from (select what, relacl as acl from rel union all select what, typacl from typ union all select what, proacl from m join pg_proc p on classid = 'pg_proc'::regclass and objid = p.oid) x where acl is not null
+union all select 'extension configuration', t::regclass::text, coalesce(c, '') from pg_extension, unnest(extconfig, extcondition) u(t, c) where extname = $1
+"""
+/// Which C function takes what.
+priv const TAKES: str = "select prosrc, format('(%s) returns %s', (select string_agg(t::regtype::text, ', ' order by n) from unnest(proargtypes) with ordinality u(t, n)), prorettype::regtype) from pg_proc p join pg_depend on classid = 'pg_proc'::regclass and objid = p.oid and deptype = 'e' where refclassid = 'pg_extension'::regclass and refobjid = (select oid from pg_extension where extname = $1) and prolang = (select oid from pg_language where lanname = 'c')"
+
+/// `updated` against `fresh`. What is on one side only is told once, without its properties.
+pub fn compare(updated: Vec<Trait>, fresh: Vec<Trait>) -> Vec<Difference> {
+    let (a, b): (Map<(str, str), str>, Map<(str, str), str>) = (Map.new(), Map.new())
+    for t in updated { a.insert((t.what.clone(), t.aspect.clone()), t.value.clone()) }
+    for t in fresh { b.insert((t.what.clone(), t.aspect.clone()), t.value.clone()) }
+    let out: Vec<Difference> = []
+    for t in fresh { if t.aspect.is_empty() && !a.contains((t.what.clone(), "")) { out.push(.Missing { what: t.what.clone() }) } }
+    for t in updated { if t.aspect.is_empty() && !b.contains((t.what.clone(), "")) { out.push(.Left { what: t.what.clone() }) } }
+    for t in fresh { if !t.aspect.is_empty() && a.contains((t.what.clone(), "")) { let had = a.lookup((t.what.clone(), t.aspect.clone())) ?? ""
+        if had != t.value { out.push(.Other { what: t.what.clone(), aspect: t.aspect.clone(), updated: had.clone(), fresh: t.value.clone() }) } } }
+    for t in updated { if !t.aspect.is_empty() && b.contains((t.what.clone(), "")) && !b.contains((t.what.clone(), t.aspect.clone())) { out.push(.Other { what: t.what.clone(), aspect: t.aspect.clone(), updated: t.value.clone(), fresh: "" }) } }
+    out
+}
+
+/// One upgrade for each of `from`: the version, and whether there is a way to this one. Without a way, what the version has
+/// is compared as it is, so that the differences are what the missing script has to do.
+pub fn upgrades(s: postgres.Server, name: str, first: Vec<str>, from: Vec<(str, bool)>) -> Vec<Upgrade> needs { std.sys.Host } fails { base.Stop } {
+    let c = s.dial() catch { e => fail base.Stop { code: 1, why: "cannot connect: ${std.text.show(e)}" } }
+    defer c.close()
+    let out: Vec<Upgrade> = []
+    let quoted = "\"${name.replace("\"", "\"\"")}\""
+    let r: Result<(), pg.Error> = try {
+        let _ = c.simple_query("set client_min_messages = warning")?
+        for e in first { let _ = c.simple_query("create extension if not exists \"$e\" cascade")? }
+        let _ = c.simple_query("begin; create extension $quoted cascade")?
+        let fresh = traits(mut c, name)?
+        let now = pairs(mut c, TAKES, name)?
+        let _ = c.simple_query("rollback")?
+        for (version, way) in from {
+            let u = Upgrade { from: version.clone() }
+            let one: Result<(), pg.Error> = try {
+                let _ = c.simple_query("begin; create extension $quoted version '${version.replace("'", "''")}' cascade")?
+                for (symbol, took) in pairs(mut c, TAKES, name)? { for (other, takes) in now { if symbol == other && took != takes && !u.clash.contains("$took\n$takes") { u.clash.push("$took\n$takes") } } }
+                if way { let _ = c.simple_query("alter extension $quoted update")? }
+                u.differences = compare(traits(mut c, name)?, fresh)
+                ()
+            }
+            match one { .Ok(_) => {}, .Err(.Server(e)) => { u.error = e.message.clone(); u.detail = e.detail.clone() }, .Err(e) => fail e }
+            let _ = c.simple_query("rollback")?
+            out.push(u)
+        }
+        ()
+    }
+    match r { .Ok(_) => out, .Err(e) => fail base.Stop { code: 1, why: "comparing versions: ${std.text.show(e)}" } }
+}
+priv fn literal(name: str) -> str { "'${name.replace("'", "''")}'" }
+priv fn traits(mut c: pg.Conn, name: str) -> Vec<Trait> needs { std.sys.Net, std.sys.Poll } fails { pg.Error } {
+    let r = c.simple_query("set local search_path = pg_catalog, public; ${TRAITS.replace("$$1", literal(name))}; set local search_path = default")?
+    let out = [Trait { what: cell(row, 0), aspect: cell(row, 1), value: cell(row, 2) } for row in r[1].rows]
+    // An empty list would equal another one.
+    assert !out.is_empty()
+    out
+}
+priv fn pairs(mut c: pg.Conn, sql: str, name: str) -> Vec<(str, str)> needs { std.sys.Net, std.sys.Poll } fails { pg.Error } { [(cell(row, 0), cell(row, 1)) for row in c.simple_query(sql.replace("$$1", literal(name)))?[0].rows] }
+
+/// The report: what an author does next comes first.
+pub fn told(u: Upgrade, now: str, missing: Option<str>) -> str {
+    let out = if missing is .Some(file) { "  FAIL  no upgrade from ${u.from} to $now: write $file. It has to\n" } else if !u.error.is_empty() { "  FAIL  the upgrade from ${u.from} to $now: ${u.error}\n${if u.detail.is_empty() { "" } else { "        ${u.detail.replace("\n", "\n        ")}\n" }}" } else { "  FAIL  the upgrade from ${u.from} to $now differs from a new $now\n" }
+    let todo = missing is .Some(_)
+    for d in u.differences { out.push(match d {
+        .Missing { what } => "        ${if todo { "create  " } else { "missing " }}  $what\n"
+        .Left { what } => "        ${if todo { "drop    " } else { "too many" }}  $what\n"
+        .Other { what, aspect, updated, fresh } => { let (x, y) = unlike(updated, fresh)
+            "        ${if todo { "change  " } else { "differs " }}  $what: $aspect\n                    ${u.from}${if todo { "" } else { " updated" }}:  ${if x.is_empty() { "nothing" } else { x.clone() }}\n                    $now:  ${if y.is_empty() { "nothing" } else { y.clone() }}\n" }
+    }) }
+    for x in u.clash { let l = x.split("\n")
+        out.push("  FAIL  a C function of ${u.from} took ${l[0]}, and takes ${l[1]} now. Until a database is updated, its SQL calls the new one with the old arguments.\n        Give the function another name in Blood, and keep its SQL name with @pg.fn(name: \"..\").\n") }
+    out
+}
+/// The lines that each text has alone.
+priv fn unlike(a: str, b: str) -> (str, str) { (alone(a, b), alone(b, a)) }
+priv fn alone(a: str, b: str) -> str { let others = b.split("\n"); std.text.join([l.trim().clone() for l in a.split("\n") if !others.contains(l)], " ") }

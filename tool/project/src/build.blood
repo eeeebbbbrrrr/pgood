@@ -95,7 +95,8 @@ priv fn callbacks(w: Projected, i: postgres.Install, paths: base.Paths, sources:
 /// Everything that is written for one major before any compiler runs. `testing` adds the @pg.test functions.
 pub struct Plan { pub major: u32, pub testing: bool, pub sources: Vec<(str, str)>, pub glue: schema.Glue, pub symbols: Vec<str>, pub script: str, pub control: str, pub compared: Vec<(str, source.Lines)>
     /// It has hooks, so its library must be loaded where they are to work.
-    pub hooks: bool }
+    pub hooks: bool
+    pub past: History }
 pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths: base.Paths) -> Plan needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { base.Stop, Faults, std.sys.IoError } {
     let sources = w.at(i.major.to_u64())
     let compared: Vec<(str, source.Lines)> = []
@@ -121,6 +122,10 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
         if here.any({ e => e.role == .Init && e.file == file && e.line == line }) { fail Faults { all: [fault(file, line, 1, "PG0302", "an extension has one @pg.init function, and the first is at $first", w.text(file))] } }
         fail Faults { all: [fault(file, line, 1, "PG0302", "a second function called `$name`: two of one name cannot be in one extension. The first is at $first", w.text(file))] }
     }, source.Problem { span, code, why } => fail Faults { all: [fault(span.file, span.line, span.col, code, why, w.text(span.file))] } }
+    let past = history(p, i.major)?
+    let scripts = past.released.clone()
+    for s in past.steps { scripts.push((s.to.clone(), s.text.clone())) }
+    glue.add_gone(schema.gone(scripts, glue.exports), p.settings.control.name)
     let types = if base.read("${p.root}/package.blood")?.contains("ffi: Ffi") { "${glue.added}${glue.datums}" } else { glue.added.clone() }
     if types != "" { sources.push(("src/pgood_types.blood", "namespace ${p.name}\n$types")) }
     let c = p.settings.control.clone()
@@ -128,7 +133,7 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
     schema.add_builtins(mut builtins, i.major, base.read("${i.share}/postgres.bki")?)
     let ext = schema.Extension { name: c.name.clone(), major: i.major, relocatable: c.relocatable, extensions: c.extensions.clone(), library: c.library() }
     let script = schema.script(ext, entities, builtins) catch { schema.Problems { all } => fail faults_of(all, w) }
-    Plan { major: i.major, testing, sources, glue, symbols: j.symbols.clone(), script, control: c.text(i.major), compared, hooks: !j.init.is_empty() || here.any({ e => e.role == .LogHook }) }
+    Plan { major: i.major, testing, past, sources, glue, symbols: j.symbols.clone(), script, control: c.text(i.major), compared, hooks: !j.init.is_empty() || here.any({ e => e.role == .LogHook }) }
 }
 
 priv fn faults_of(all: Vec<schema.Problem>, w: Projected) -> Faults { Faults { all: [Fault { more: f.more.clone(), ..fault(f.at.file, f.at.line.to_u64(), f.at.col.to_u64(), f.code, f.why, w.text(f.at.file)) } for f in all] } }
@@ -163,9 +168,16 @@ priv fn assemble_in(p: Project, m: Plan, paths: base.Paths, b: Bindings, ws: str
     dependencies(p, paths, ws)?
     ws.clone()
 }
+/// The scripts beside the install script. Tests also create the released versions.
+priv fn Plan.extra(m: Plan, c: schema.Control) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [("${c.name}--${s.from}--${s.to}.sql", s.text.clone()) for s in m.past.steps]
+    if m.testing { for (v, text) in m.past.released { if v != c.version { out.push(("${c.name}--$v.sql", text.clone())) } } }
+    out
+}
 /// Names all that a stage reads. The bindings' own name covers the install, the runtime and pgood itself.
 priv fn key(p: Project, m: Plan, b: Bindings, what: str) -> str needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
     let parts: Vec<str> = [what.clone(), b.dir.clone(), m.glue.blood.clone(), m.glue.c.clone(), m.glue.tests.clone(), std.text.join(m.glue.exports, " "), m.script.clone(), m.control.clone()]
+    for (name, text) in m.extra(p.settings.control) { parts.push(name.clone()); parts.push(text.clone()) }
     for (name, text) in m.sources { parts.push(name.clone()); parts.push(text.clone()) }
     parts.push(if std.sys.Fs.exists("${p.root}/package.lock")? { base.read("${p.root}/package.lock")? } else { "" })
     base.key_of(parts)
@@ -221,6 +233,7 @@ pub fn build(p: Project, w: Projected, m: Plan, paths: base.Paths, i: postgres.I
     // Postgres adds this ending to a name without one, as in MODULE_PATHNAME.
     let library = "$out/${c.library_file()}${if std.os.target() is .MacOs && i.major >= 16 { ".dylib" } else { ".so" }}"
     let r = Built { library: library.clone(), files: ["$out/${c.script_file()}", "$out/${c.name}.control"], tests: m.glue.tests.clone(), workspace: "${home(p, m.major)}/${if how == .Package { "package-ws" } else if m.testing { "test-ws" } else { "ws" }}", fresh: false, debug: "$out/debug" }
+    for (name, _) in m.extra(c) { r.files.push("$out/$name") }
     // Blood compiles each function apart, so in a release the linker inlines. The guards of the wrappers are C, which it leaves alone.
     let inlines = how != .Dev && link.can_inline(b.flags[0])
     let k = key(p, m, b, "$mode ${if inlines { "inlined" } else { "" }}")?
@@ -246,6 +259,7 @@ pub fn build(p: Project, w: Projected, m: Plan, paths: base.Paths, i: postgres.I
     for e in std.sys.Fs.list(out)? { if e.name.ends_with(".sql") || e.name.ends_with(".control") { std.sys.Fs.remove("$out/${e.name}")? } }
     base.put(r.files[0], m.script)?
     base.put(r.files[1], m.control)?
+    for (name, text) in m.extra(c) { base.put("$out/$name", text)? }
     base.put("$out/built", k)?
     r.fresh = true
     r

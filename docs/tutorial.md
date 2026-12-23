@@ -315,6 +315,7 @@ pg18  the Postgres of others has no assertions, so this builds one without, once
 ...
 /home/you/contacts/dist/contacts-0.1.0-pg18-linux-x86_64.tar.gz
   For Postgres 18 on linux x86_64, glibc 2.34 or later. There: tar xzf contacts-0.1.0-pg18-linux-x86_64.tar.gz && sudo contacts-0.1.0-pg18-linux-x86_64/install.sh
+  When you publish it, run `pgood release`: then later versions are tested as upgrades from 0.1.0.
   The project has no LICENSE file, so nobody knows whether they may use this.
 ```
 
@@ -338,6 +339,54 @@ CREATE EXTENSION
 
 For the hook to work in every session there, put `session_preload_libraries = 'contacts'` into its `postgresql.conf`.
 
+## 9. The next version
+
+You have given 0.1.0 to others, so record what it was:
+
+```sh
+pgood release
+```
+```text
+sql/released/contacts--0.1.0.sql
+Commit this. For the next release, raise `version` in pgood.toml; `pgood test` then says what the upgrade script has to do.
+```
+
+Then add a function, and raise the version in `pgood.toml` to 0.2.0:
+
+<!-- add: src/contacts.blood -->
+```blood
+/// Whether two people have the same provider.
+@pg.fn(immutable, parallel_safe)
+pub fn neighbors(a: Email, b: Email) -> bool { a.domain == b.domain }
+```
+<!-- do: sed 's/^version = .*/version = "0.2.0"/' pgood.toml > new && mv new pgood.toml -->
+```sh
+pgood test
+```
+```text
+pg18  contacts  dev  seed 73583
+  pure     1 passed (0 cached)
+  server   2 passed   0.6 s
+  FAIL  no upgrade from 0.1.0 to 0.2.0: write sql/contacts--0.1.0--0.2.0.sql. It has to
+        create    function neighbors(email,email)
+        pgood expand NAME shows the SQL that creates one.
+```
+
+So do that. `pgood expand neighbors` prints the statement, and here it is the whole script:
+
+```sh
+pgood expand neighbors > sql/contacts--0.1.0--0.2.0.sql
+pgood test
+```
+```text
+pg18  contacts  dev  seed 73583
+  pure     1 passed (0 cached)
+  server   2 passed   0.6 s
+  upgrade  1 passed, from 0.1.0   0.5 s
+```
+
+pgood created 0.1.0, ran `ALTER EXTENSION contacts UPDATE`, and found the same in the catalogs as after creating 0.2.0. More is in [Releases and upgrades](upgrades.md).
+
 You can stop your development server now:
 
 ```sh
@@ -351,6 +400,7 @@ pg18  stopped
 
 - [Functions and their types](functions.md): every type that you can write, NULL, arrays, `jsonb`.
 - [Hooks and callbacks](callbacks.md): the planner, the executor, index access methods.
+- [Releases and upgrades](upgrades.md): what an upgrade script must do, and what can go wrong between two versions.
 - [The examples](../examples/README.md): aggregates, triggers, operators, enums, and one large extension.
 - [All commands](../tool/cli/README.md), or `pgood --help`.
 

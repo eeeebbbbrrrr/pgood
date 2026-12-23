@@ -1,0 +1,21 @@
+namespace project
+
+test "releases and upgrade scripts are found by their names" { provide { std.sys.MemFs } {
+    let p = Project { root: "/p", name: "geo", settings: Settings { versions: [17, 18], usual: 18, control: schema.Control { name: "geo", version: "1.10" } } }
+    let h = try {
+        std.sys.Fs.make_dir_all("/p/sql/released")?
+        for (f, text) in [("released/geo--1.9.sql", "nine"), ("released/geo--1.8.sql", "eight"), ("released/geo--1.9.pg17.sql", "nine for 17"), ("released/notes.txt", ""), ("geo--1.8--1.9.sql", "x"), ("tables.sql", "")] { std.sys.write_text("/p/sql/$f", text)? }
+        history(p, 17)?
+    } catch { _ => return }
+    assert h.released == [("1.8", "eight"), ("1.9", "nine for 17")]
+    assert h.steps == [schema.Step { file: "sql/geo--1.8--1.9.sql", from: "1.8", to: "1.9", text: "x" }]
+    assert h.missing(p.settings.control) == ["sql/geo--1.9--1.10.sql"]
+} }
+test "a released version keeps its SQL, whatever its comments say" {
+    let h = History { released: [("1.0", "-- src/a.blood:3 a.f\ncreate function f();\n")] }
+    assert h.standing("1.0", "-- src/a.blood:9 a.f\n\ncreate function f();") is .Same
+    assert h.standing("1.0", "create function g();") is .Other && h.standing("1.1", "") is .New
+}
+test "versions are ordered by their numbers" {
+    assert by_number("1.9", "1.10") is .Less && by_number("1.0", "1") is .Greater && by_number("2.0-beta", "2.0-alpha") is .Greater
+}

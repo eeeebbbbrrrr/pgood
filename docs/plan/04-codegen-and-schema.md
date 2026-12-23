@@ -16,7 +16,7 @@ No generator exists yet. Where this document says generated code ran, the code w
 | G6 | C is a generated entry point with one conversion per SQL type. Every check and every other conversion is in Blood. | 5 |
 | G7 | A symbol that any supported SQL may name always exists in the library. If there is no code for it, it is a **tombstone** that raises an error. | 6 |
 | G8 | A type is two graph nodes, shell and definition. The graph is then acyclic, and a cycle is an author error. | 8 |
-| G9 | Each release commits a schema snapshot. Upgrade scripts are proved by comparing catalogs. That check is built first; drafting scripts from snapshot differences comes later. | 11 |
+| G9 | Each release commits its install script. The author writes upgrade scripts; pgood says what they have to do and proves them by comparing catalogs. | 11 |
 | G10 | Test functions never appear in the install script. | 12 |
 
 ## 1. Can a Blood derive do what `#[pg_extern]` does?
@@ -274,13 +274,13 @@ Postgres looks up a C function's symbol when the function is **created**, not on
 So for major `V`:
 
 ```text
-tombstones(V) = symbols that a supported released snapshot has for V
+tombstones(V) = symbols that a released script for V names
               - symbols with a body in V
 ```
 
-A tombstone raises `0A000` and says why: `function "geo_old_area" is not available: it was removed in geo 1.0`. It is an ordinary entry point whose Blood body fails.
+A tombstone raises `0A000` and says why: `function geo_old_area was removed after geo 1.0: run ALTER EXTENSION geo UPDATE`. Symbols that only an upgrade script names get one too. It is an ordinary entry point whose Blood body fails.
 
-`supported_from = "1.0"` in `pgood.toml` drops older snapshots, and with them their tombstones. The tool then also refuses to ship upgrade scripts that start below it.
+Deleting the record of an old version drops its tombstones.
 
 pgrx has no equivalent that we found.
 
@@ -304,7 +304,7 @@ I/O functions are `IMMUTABLE STRICT PARALLEL SAFE`.
 
 `like:` was planned and dropped: the struct says all of it, and `like: "int4"` on a larger struct would crash the server. `typmod:` is understood and not built.
 
-**Changing a stored type's shape is the author's responsibility.** PGOOD warns when a release changes the layout of a type (11.2) and does nothing more.
+**Changing a stored type's shape is the author's responsibility.** PGOOD does not look at it (11.4).
 
 ### 7.2 Operators and casts
 
@@ -479,77 +479,35 @@ Overlapping gates on one identity are an error, found from the whole model witho
 
 ## 11. Releases and upgrades
 
-pgrx generates install SQL but, as its own guide says, not upgrade scripts, because it does not know what the last release looked like (`docs/src/upgrades.md`). The missing input is a record of each release, so PGOOD commits one.
+[docs/upgrades.md](../upgrades.md) is what an author reads. pgrx generates install SQL but, as its own guide says, not upgrade scripts, because it does not know what the last release looked like (`docs/src/upgrades.md`). The missing input is a record of each release, so an author's project keeps one.
 
-### 11.1 Snapshots
+**The author writes the upgrade script. pgood says what it has to do, and proves it.** Drafting it from a difference was the earlier plan (CODEGEN-W13). The difference that a server reports, with `pgood expand NAME` for the SQL of a new object, does most of that work, without a model of every `ALTER`. It can still be built on top.
 
-`pgood release` writes `sql/released/1.0.json`: one entry per graph node, merged across majors.
+### 11.1 The record
 
-```json
-{ "id": "function geo_distance(geo_point, geo_point)", "kind": "function", "majors": [15, 16, 17, 18, 19],
-  "symbol": "geo_distance", "slots": ["geo_point", "geo_point", "float8"],
-  "props": { "volatility": "immutable", "strict": true, "parallel": "safe", "cost": null },
-  "requires": ["type geo_point"],
-  "sql": "CREATE FUNCTION geo_distance(a geo_point, b geo_point) RETURNS float8 ..." }
-```
+`pgood release` writes the install script itself to `sql/released/geo--1.0.sql`, or one for each major if they differ (`geo--1.0.pg17.sql`). An earlier design had a JSON file with an entry for each object. The script is all that the rest needs: the C symbols are read from it, and a server knows its objects better than we do.
 
-It stores the rendered SQL, so a later tool version can rebuild `geo--1.0.sql` exactly. Snapshots are append-only. `pgood check` verifies them against a hash recorded in the file and refuses edits.
+A version that is recorded keeps its SQL. If the source gives other SQL for it, comments and blank lines aside, `pgood test` says so, and `pgood release` and `pgood package` refuse.
 
-### 11.2 Differences
+### 11.2 What is told
 
-**Order of work.** `verify` (11.5) and the errors in this table come first: they catch what corrupts data. Until drafting exists, the author writes the upgrade script by hand from the printed difference, and `verify` proves it.
-
-`pgood schema diff [--from 1.0]` compares the last snapshot with the source. `--write` drafts `sql/geo--1.0--1.1.sql`.
-
-| Change | Drafted SQL | Needs review |
-|---|---|---|
-| Object added | its `CREATE`, in graph order | no |
-| Object removed | `DROP`, in reverse order, never `CASCADE` | yes |
-| Function options, argument defaults added | `CREATE OR REPLACE FUNCTION` | no |
-| Argument names, result type | `DROP` then `CREATE` | yes: dependent views block it |
-| Argument types | the old identity removed, the new one added | yes |
-| Enum label added | `ALTER TYPE ... ADD VALUE ... BEFORE/AFTER` | no; the same script may not use the new value |
-| Enum label removed or reordered | nothing; error | must be solved by hand |
-| Composite field added, removed or retyped | `ALTER TYPE ... ATTRIBUTE` | yes: stored rows |
-| Base type size or alignment | nothing; error | stored data would be misread |
-| Base type storage, support functions | `ALTER TYPE ... SET (...)` where Postgres allows it, else error | yes |
-| Operator options | `ALTER OPERATOR` where the major allows it, else drop and create | yes |
-| Operator class or family | `ALTER OPERATOR FAMILY` for additions, else drop and create | yes: indexes |
-| Aggregate | `CREATE OR REPLACE AGGREGATE`, or drop and create | depends |
-| Custom SQL text | nothing; `-- pgood:todo` with both texts in comments | yes |
-
-Lines that need review carry `-- pgood:review <reason>`. `pgood package` refuses a script that still contains `pgood:review` or `pgood:todo`. Removing the marker is the approval. A diff cannot detect a rename; `renamed_from: "old"` on the item turns a drop and create into `ALTER ... RENAME`.
-
-Changing a base type's *layout* without its size cannot be seen in SQL, so the snapshot also stores the struct's field names, types and offsets, and a change is a warning. Values already stored are the author's responsibility.
+`History` in `tool/project/src/released.blood` finds the scripts `sql/geo--1.0--1.1.sql`. `missing_steps` in `tool/schema/src/released.blood` names those that are missing, so that each recorded version has a way to this one: one script for the end of each way, not one for each version. `pgood test` fails with their names and what each has to do, and `pgood package` refuses. Scripts go into the builds, installs and packages.
 
 ### 11.3 A symbol keeps its meaning
 
-If a function keeps its symbol but its arguments or result change, then between installing the library and running `ALTER EXTENSION UPDATE`, old SQL calls new code with the wrong arguments. Nothing detects that at run time. The diff against the released snapshot reports it as an error, in every build and not only at release, and suggests `symbol: "geo_distance_v2"`; the old symbol becomes a tombstone. Alternatively the author keeps the old function with `sql: false`, and existing calls keep working.
+If a C function keeps its symbol but takes or returns something else, then between installing the library and `ALTER EXTENSION UPDATE`, old SQL calls new code with the wrong arguments. Nothing detects that at run time. `pgood test` compares the types of each symbol in the old version with those of now, and fails: the author gives the Blood function another name, and keeps the SQL name with `name:`. The old symbol then becomes a tombstone (section 6).
 
-### 11.4 Changes in parallel
+### 11.4 Proving an upgrade
 
-Data migrations and hand-written steps go in `sql/unreleased/<id>.<slug>.sql`, one file per change, as in pgrx's fragments. A header places each one:
+`pgood test` does this for each major that it runs, from each recorded version, unless a name filter was given (`tool/testing/src/upgrade.blood`):
 
-```sql
--- pgood: after geo_places_table
--- pgood: depends-on 102
-ALTER TABLE geo_places ADD COLUMN note text;
-```
+1. A server with the **new** library only. Tombstones make every old install script loadable, so no old checkout is needed.
+2. `CREATE EXTENSION geo`, then read the catalogs, and roll back.
+3. `CREATE EXTENSION geo VERSION '1.0'`, then `ALTER EXTENSION geo UPDATE`, read them again, and roll back. If a script is missing, the old version is compared as it is, and the differences are the script's to-do list.
 
-`before <node>` and `after <node>` make a fragment a node in the upgrade graph, so its order against generated statements is checked. `pgood release` merges fragments into the script and removes them. Since additions are drafted from the diff, fragments hold only what cannot be derived.
+Compared are the extension's members in `pg_depend`, and the properties of each with names in place of OIDs: functions, aggregates, types with their labels and columns, tables and views with their indexes, constraints and triggers, operators, operator classes and families, casts, event triggers, comments, privileges and dump settings. A new kind of member is compared by its presence until a line for it is added to that query. An answer without any member is an error, since two empty lists are equal.
 
-### 11.5 Proving an upgrade
-
-`pgood schema verify`, for each major and each supported starting version:
-
-1. Start a scratch server with the **new** library only. Tombstones make every old install script loadable, so no old checkout is needed.
-2. Database A: `CREATE EXTENSION geo VERSION '1.0'` from the snapshot, then `ALTER EXTENSION geo UPDATE`.
-3. Database B: `CREATE EXTENSION geo`.
-4. Compare the extension's members through `pg_depend`: `pg_describe_object`, plus the columns that matter from `pg_proc`, `pg_type`, `pg_operator`, `pg_opclass`, `pg_amop`, `pg_amproc`, `pg_aggregate`, `pg_cast`, `pg_enum`, `pg_attribute` and `pg_constraint`, with OIDs replaced by names.
-
-A prototype covering `pg_proc` and `pg_type` ran on 15 to 19 (C7): all members were identical after an upgrade. Removing `PARALLEL SAFE` from one upgraded function was reported, and so was a missing function. The check must also fail when it finds **no** members, or when its own query fails: two versions of the probe compared two equal lists that held nothing or an error message, and reported success. Compare only within one major: from 17 on, an extension's array types are listed as members too.
-
-This verifies the schema, not migrated data. Authors test data with `@pg.test(upgrade_from: "1.0")` (06).
+**Not covered.** What the scripts do to rows, and whether stored values of a type can still be read: neither is in the catalogs. `@pg.test(upgrade_from: "1.0")` (06) would let an author test the first; it is not built. `supported_from` is not built either: an author who gives up on a version deletes its record.
 
 ## 12. Tests
 
@@ -565,9 +523,8 @@ The script under test is then byte for byte the script that ships. In pgrx, test
 | `pgood schema ITEM...` | Only these items and what they need, with `ALTER EXTENSION ... ADD`, to paste into a live database |
 | `pgood schema --dot` | The graph, for Graphviz |
 | `pgood schema --all` | Compare majors (section 10) |
-| `pgood schema diff`, `pgood schema verify` | Sections 11.2 and 11.5 |
 | `pgood expand [--pg V] ITEM` | Projected source, glue, C and SQL of one item |
-| `pgood release` | Snapshot, merge fragments, final upgrade script |
+| `pgood release` | Record the install script of this version (11.1). `pgood test` then proves upgrades (11.4) |
 
 ```text
 .pgood/pg17/
@@ -674,10 +631,10 @@ Open:
 | CODEGEN-W8 | The `@pg.aggregate` annotation and SQL | W6, TYPES-W15 | **done**: the methods of the state (7.4) |
 | CODEGEN-W9 | Enums, composites, domains, and the SQL of triggers | W6, TYPES-W7, TYPES-W12 | **done** |
 | CODEGEN-W10 | Control file, versioned libraries | W6, TOOLING-6 | Control file, library name and refusals **done** (`control.blood`). Upgrade scripts for versioned libraries, and the refusal together with settings or hooks, are to come. P7 with generated files; each refused combination has a test |
-| CODEGEN-W11 | Tombstones and surface comparison | W5, W12 | P9 with generated files |
-| CODEGEN-W12 | Snapshots and `pgood release` | W6 | an old install script is rebuilt byte for byte |
+| CODEGEN-W11 | Tombstones and surface comparison | W5, W12 | Tombstones **done** (`released.blood`). Comparing majors is not |
+| CODEGEN-W12 | The record of a release, and `pgood release` | W6 | **done** (11.1) |
 | CODEGEN-W13 | Diff and drafted scripts, fragments | W14 | diff properties hold |
-| CODEGEN-W14 | `verify`, and the refusals in 11.2 and 11.3 | W12, TOOLING-4, TYPES-W13 | all negative controls detected |
+| CODEGEN-W14 | Proving upgrades, and what is told (11.2 to 11.4) | W12, TOOLING-4, TYPES-W13 | **done**: an upgrade equals a new extension in every example on 15 to 19; a missing comment, function or script is told |
 | CODEGEN-W15 | `schema`, `expand`, item slices, `--dot` | W6 | a slice replays into a live database |
 | CODEGEN-W16 | Separate test SQL | W6, TOOLING-11 | install script is identical in test and release builds |
 | CODEGEN-W17 | Close P10, P12 to P15 | W5 | results recorded, or fallbacks adopted |

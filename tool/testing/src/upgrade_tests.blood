@@ -1,0 +1,13 @@
+namespace testing
+
+priv fn t(what: str, aspect: str, value: str) -> Trait { Trait { what: what.clone(), aspect: aspect.clone(), value: value.clone() } }
+
+test "differences are told once, and by object" {
+    let updated: Vec<Trait> = [t("function a()", "", ""), t("function a()", "definition", "x\nslow\ny"), t("function old()", "", ""), t("function old()", "definition", "z"), t("function a()", "comment", "c")]
+    let fresh: Vec<Trait> = [t("function a()", "", ""), t("function a()", "definition", "x\nfast\ny"), t("type n", "", ""), t("type n", "labels", "q")]
+    let d = compare(updated, fresh)
+    assert d == [.Missing { what: "type n" }, .Left { what: "function old()" }, .Other { what: "function a()", aspect: "definition", updated: "x\nslow\ny", fresh: "x\nfast\ny" }, .Other { what: "function a()", aspect: "comment", updated: "c", fresh: "" }]
+    let text = told(Upgrade { from: "1.0", differences: d }, "1.1", .Some("sql/a--1.0--1.1.sql"))
+    assert text.contains("write sql/a--1.0--1.1.sql") && text.contains("create    type n\n") && text.contains("1.0:  slow\n") && text.contains("1.1:  fast\n") && text.contains("1.1:  nothing\n")
+    assert compare(fresh, fresh).is_empty()
+}

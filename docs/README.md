@@ -8,6 +8,7 @@
 | [Your first extension](tutorial.md) | learn it, with a function, a type, a set, a hook, tests and a package. No Blood needed before |
 | [Functions and their types](functions.md) | know which Blood type stands for which SQL type; NULL, arrays, text, `jsonb` |
 | [Hooks and callbacks](callbacks.md) | have Postgres call your code: planner, executor, index access methods, transactions |
+| [Releases and upgrades](upgrades.md) | give those who have an old version a way to the new one |
 | [Examples](../examples/README.md) | copy something that works. One for each kind of thing, and a large one |
 | [The `pgood` command](../tool/cli/README.md) | look up a command, `pgood.toml`, or how packages work |
 

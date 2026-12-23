@@ -64,7 +64,7 @@ Common flags: `-C DIR` (project directory), `--member NAME` (workspace member), 
 | `regress [SEL...] [FILTER...]` | `--accept`, `--add NAME`, `--keep-db`, `--repeat N`, `-j N`, `--valgrind`, `--dry-run` | Section 9.1. |
 | `bench [SEL] [FILTER...]` | `--group NAME`, `--compare NAME`, `--report`, `--wait SEC`, `--list`, `--dev` | Section 11. |
 | `schema [SEL] [ITEM...]` | `-o FILE`, `--dot FILE`, `--from VERSION`, `--check`, `--no-alter-extension` | Prints SQL. Items select a slice with its dependencies. `--check` fails if a committed copy is stale. Content belongs to 04. |
-| `schema diff\|verify`, `release` | | Compare with the last release, prove upgrades, record a release. Defined in 04. |
+| `release` | `--json` | Record the install script of this version in `sql/released/`. `pgood test` then proves upgrades from it (04 section 11). |
 | `install [SEL...]` | `--pg-config PATH`, `--sudo`, `--dev`, `--dry-run` | Release build by default. Writes to the real install. |
 | `package [SEL...]` | `--pg-config PATH`, `-o DIR` | Section 12.2. |
 | `doctor` | `--fix` | Section 5.6. |
@@ -555,7 +555,7 @@ The runner needs these properties from an annotation. 04 owns the spelling.
 | `conf: "k=v, ..."` | Needs server settings; tests with equal settings share a server |
 | `isolated` | Own database, no surrounding transaction: for DDL that cannot run in one, `CREATE INDEX CONCURRENTLY`, procedures that commit |
 | `serial` | Runs alone |
-| `upgrade_from: "1.0"` | Create the extension at that version, run the test's `before` SQL, update, then run the test (04 section 11.5) |
+| `upgrade_from: "1.0"` | Create the extension at that version, run the test's `before` SQL, update, then run the test. **Not built** |
 | `timeout: N` | Seconds |
 | `sessions: N` | The test is a script over several connections (8.6) |
 | `leaks: "reason"` | Skip the leak check, and say why |
@@ -664,7 +664,7 @@ Layout: `tests/regress/sql/*.sql`, `expected/*.out`, and `setup.sql`. Behavior f
 
 ### 9.2 Upgrades
 
-`pgood schema verify` (04 section 11.5) proves that an upgraded schema equals a fresh one. This spec gives it a server and a test image, and runs it in `pgood test --upgrades` for every selected major. Migrated data is tested with `@pg.test(upgrade_from: "1.0")`. `pg_upgrade` is not tested; it is Postgres's business (REQUIREMENTS).
+`pgood test` proves that an upgraded extension equals a new one (04 section 11.4), from each version in `sql/released/`, on every selected major, unless a name filter was given. It uses a server of its own with the image of the tests, says `upgrade  1 passed, from 1.0`, and exits with 1 on a difference. Migrated data is not tested: `@pg.test(upgrade_from: "1.0")` is **not built**. `pg_upgrade` is not tested; it is Postgres's business (REQUIREMENTS).
 
 ### 9.3 Property tests
 
@@ -946,7 +946,7 @@ The tool is always built with plain `blood build`, never with `pgood`.
 | TOOLING-10 | Diagnostic mapping **Done** (6.5): 59 wrong programs with 121 mistakes in `tool/testing/live/wrong`, hooks, callbacks, types, sets and aggregates among them | TOOLING-9 | for a corpus of 40 wrong programs, each error names the author's file, line and column |
 | TOOLING-11 | Server test runner. **First version works** (8.7) | TOOLING-9 | pass, fail, wrong SQLSTATE, crash, hang, trap and leak are each reported correctly, with the right test blamed when 8 run at once |
 | TOOLING-12 | Fault points, sweep, nothrow audit, controls | TOOLING-11, RUNTIME-W2 | every control is caught; the sweep passes on `runtime/pgood` for all majors |
-| TOOLING-13 | Regress, isolation, upgrade suites | TOOLING-11, CODEGEN-W14 | version-specific expected files resolve; a removed symbol is caught |
+| TOOLING-13 | Upgrade, regress and isolation suites | TOOLING-11, CODEGEN-W14 | Upgrades **done** (04 section 11): a missing script, a wrong one, a removed function and one that takes something else are each told. Regress and isolation files are not built |
 | TOOLING-14 | Property helpers | TOOLING-11, TYPES-W3 | a planted conversion bug is found and shrunk; the token replays it |
 | TOOLING-15 | Sanitizer and Valgrind modes | TOOLING-2, TOOLING-11 | planted bugs are reported |
 | TOOLING-16 | `pgood lsp` | TOOLING-6, TOOLING-P6 | recorded sessions pass; switching majors changes diagnostics; excluded code is marked |
