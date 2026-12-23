@@ -151,7 +151,8 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
     }, source.Problem { span, code, why } => fail Faults { all: [fault(span.file, span.line, span.col, code, why, w.text(span.file))] } }
     let past = history(p, i.major)?
     let scripts = past.released.clone()
-    for s in past.steps { scripts.push((s.to.clone(), s.text.clone())) }
+    for s in past.steps { if s.to != p.settings.control.version { scripts.push((s.to.clone(), s.text.clone())) } }
+    let now = glue.exports.clone()
     glue.add_gone(schema.gone(scripts, glue.exports), p.settings.control.name)
     let types = if base.read("${p.root}/package.blood")?.contains("ffi: Ffi") { "${glue.added}${glue.datums}" } else { glue.added.clone() }
     if types != "" { sources.push(("src/pgood_types.blood", "namespace ${p.name}\n$types")) }
@@ -160,9 +161,14 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
     schema.add_builtins(mut builtins, i.major, base.read("${i.share}/postgres.bki")?)
     let ext = schema.Extension { name: c.name.clone(), major: i.major, relocatable: c.relocatable, extensions: c.extensions.clone(), library: c.library() }
     let script = schema.script(ext, entities, builtins) catch { schema.Problems { all } => fail faults_of(all, w) }
+    let slips: Vec<Fault> = []
+    for s in past.steps { if s.to == c.version { for (n, hint) in schema.slips(s.text, scripts, now, script) { slips.push(fault(s.file, n.line, same_line_at(s.text, n.line, n.symbol), "PG0318", "the library has no function `${n.symbol}`, and no earlier version had it$hint", s.text)) } } }
+    if !slips.is_empty() { fail Faults { all: slips } }
     Plan { major: i.major, testing, past, sources, glue, origins: schema.origins(here, items), symbols: j.symbols.clone(), script, control: c.text(i.major), compared, hooks: !j.init.is_empty() || here.any({ e => e.role == .LogHook }) }
 }
 
+/// The column of `word` in a line, or 1.
+priv fn same_line_at(text: str, line: u64, word: str) -> u64 { (text.split("\n")[line - 1].find(word) ?? 0) + 1 }
 priv fn faults_of(all: Vec<schema.Problem>, w: Projected) -> Faults { Faults { all: [Fault { more: f.more.clone(), ..fault(f.at.file, f.at.line.to_u64(), f.at.col.to_u64(), f.code, f.why, w.text(f.at.file)) } for f in all] } }
 
 /// `library` and `files`, the control file and the script, are what Postgres needs to create the extension.

@@ -3,12 +3,23 @@ namespace schema
 priv const OLD: str = "CREATE FUNCTION area(a box) RETURNS float8\n    LANGUAGE c\n    AS 'MODULE_PATHNAME', 'entry_pgood_fn_area';\nCREATE FUNCTION \"Side\"(a box)\n    AS 'MODULE_PATHNAME', 'entry_pgood_fn_side';\n"
 
 test "a released script says which C functions it needs" {
-    assert symbols(OLD) == [("pgood_fn_area", "area"), ("pgood_fn_side", "\"Side\"")]
-    assert gone([("1.0", OLD), ("1.1", OLD)], ["entry_pgood_fn_area"]) == [Gone { symbol: "pgood_fn_side", what: "\"Side\"", version: "1.0" }]
+    assert symbols(OLD) == [Named { symbol: "entry_pgood_fn_area", what: "area", line: 3 }, Named { symbol: "entry_pgood_fn_side", what: "\"Side\"", line: 5 }]
+    assert gone([("1.0", OLD), ("1.1", OLD)], ["entry_pgood_fn_area"]) == [Gone { symbol: "entry_pgood_fn_side", what: "\"Side\"", version: "1.0" }]
+}
+test "scripts of C and Rust extensions too" {
+    let c = "-- as 'MODULE_PATHNAME', 'no'\ncreate or replace function s.Add_One(int) returns int\nas 'MODULE_PATHNAME' language c;\nCREATE  FUNCTION \"hello\"() RETURNS TEXT LANGUAGE c /* Rust */\nAS 'MODULE_PATHNAME', 'hello_wrapper';\ncreate function q() returns int language sql as 'select 1';\n"
+    assert symbols(c) == [Named { symbol: "add_one", what: "s.Add_One", line: 3 }, Named { symbol: "hello_wrapper", what: "\"hello\"", line: 5 }]
+}
+test "a name that no version had is a slip" {
+    let step = "drop function x();\ncreate function area(a box) returns float8 language c as 'MODULE_PATHNAME', 'entry_geo_area';\ncreate function side(box) returns float8 language c as 'MODULE_PATHNAME', 'entry_pgood_fn_side';\n"
+    let found = slips(step, [("1.0", OLD)], ["entry_pgood_fn_area"], OLD)
+    assert found == [(Named { symbol: "entry_geo_area", what: "area", line: 2 }, ". Did you mean `entry_pgood_fn_area`?")]
 }
 test "one that is gone stays in the library and says so" {
     let g = try { glue([], [], false)? } catch { _ => return }
     g.add_gone(gone([("1.0", OLD)], ["entry_pgood_fn_area"]), "geo")
+    g.add_gone([Gone { symbol: "side_wrapper", what: "s", version: "0.9" }], "geo")
+    assert g.exports.contains("side_wrapper") && g.exports.contains("pg_finfo_side_wrapper") && g.c.contains("\nside_wrapper(PG_FUNCTION_ARGS)")
     assert g.exports.contains("entry_pgood_fn_side") && !g.exports.contains("entry_pgood_fn_area")
     assert g.blood.contains("function \\\"Side\\\" was removed after geo 1.0: run ALTER EXTENSION geo UPDATE")
 }

@@ -2,37 +2,69 @@
 /// the ways that upgrade scripts lead.
 namespace schema
 
-/// A C function that a released script creates and the source no longer has. `what` is how that script calls it.
+/// A C function that a script creates: its name in C, what SQL calls it, and the line that names it.
+@derive(Eq, Show) pub struct Named { pub symbol: str, pub what: str, pub line: u64 }
+/// One that a released script creates and the source no longer has. `what` is how that script calls it.
 @derive(Eq, Show) pub struct Gone { pub symbol: str, pub what: str, pub version: str }
 
-/// The C functions of an install or upgrade script: the name in C without `entry_`, and what SQL calls it.
-pub fn symbols(script: str) -> Vec<(str, str)> {
-    let out: Vec<(str, str)> = []
-    let parts = script.split("'entry_")
+/// The C functions of an install or upgrade script. Whoever wrote it: C and Rust extensions have other names than ours, and
+/// a function without a name in C has the one in SQL.
+pub fn symbols(script: str) -> Vec<Named> {
+    let out: Vec<Named> = []
+    let low = std.text.ascii_lower_str(script)
+    let parts = low.split("'module_pathname'")
+    let at: u64 = 0
     for i in 1..parts.len() {
-        let symbol = parts[i][0..parts[i].find("'") ?? continue].clone()
-        let before = parts[i - 1].clone()
-        let at = (before.rfind("FUNCTION ") ?? continue) + 9
-        let what = before[at..before.len()].clone()
-        out.push((symbol, what[0..what.find("(") ?? continue].trim().clone()))
+        at += parts[i - 1].len()
+        let here = at
+        at += "'module_pathname'".len()
+        let before = low[0..here].clone()
+        if before[(before.rfind("\n") ?? 0)..before.len()].contains("--") { continue }
+        let from = std.num.max((before.rfind("function ") ?? 0) + 9, (before.rfind("procedure ") ?? 0) + 10)
+        if from >= here { continue }
+        let head = script[from..here].clone()
+        let what = head[0..head.find("(") ?? continue].trim().clone()
+        let rest = script[at..script.len()].clone()
+        let skipped = rest.skip_bytes(0) { c => c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == ',' }
+        let given = rest[0..skipped].contains(",") && rest[skipped..rest.len()].starts_with("'")
+        let symbol = if given { let q: Vec<str> = rest[skipped + 1..rest.len()].clone().split("'"); q[0].clone() } else { in_c(what) }
+        let end = if given { at + skipped } else { here }
+        out.push(Named { symbol, what, line: std.bytes.of_str(script[0..end].clone()).filter({ b => b == '\n' }).len() + 1 })
     }
     out
 }
+/// The name of a function without its schema and its quotes.
+priv fn in_c(what: str) -> str { if what.ends_with("\"") { let q = what.split("\""); q[q.len() - 2].clone() } else { std.text.ascii_lower_str(what.split(".")[what.split(".").len() - 1]) } }
 /// `now`: the entries that the library has. The latest script that has one names it.
 pub fn gone(scripts: Vec<(str, str)>, now: Vec<str>) -> Vec<Gone> {
     let out: Vec<Gone> = []
-    for (version, text) in scripts { for (symbol, what) in symbols(text) {
-        if !now.contains("entry_$symbol") && !(out.any { g => g.symbol == symbol }) { out.push(Gone { symbol: symbol.clone(), what: what.clone(), version: version.clone() }) }
+    for (version, text) in scripts { for n in symbols(text) {
+        if !now.contains(n.symbol) && !(out.any { g => g.symbol == n.symbol }) { out.push(Gone { symbol: n.symbol.clone(), what: n.what.clone(), version: version.clone() }) }
     } }
+    out
+}
+/// What the author's script to this version names, and neither the library nor any earlier script has: a slip, and what may
+/// be meant. `script` is the install script of this version, which says what the function of the same name in SQL is in C.
+pub fn slips(step: str, earlier: Vec<(str, str)>, now: Vec<str>, script: str) -> Vec<(Named, str)> {
+    let old = gone(earlier, now)
+    let own = symbols(script)
+    let out: Vec<(Named, str)> = []
+    for n in symbols(step) {
+        if now.contains(n.symbol) || (old.any { g => g.symbol == n.symbol }) { continue }
+        let hint = match (own.find { o => in_c(o.what) == in_c(n.what) }) { .Some(o) => ". Did you mean `${o.symbol}`?", .None => source.nearest(n.symbol, [o.symbol.clone() for o in own]) }
+        out.push((n.clone(), hint))
+    }
     out
 }
 /// Postgres looks for the C function when a script creates it, so a way of upgrades through an old version needs it still.
 /// Whoever calls it is told.
 pub fn Glue.add_gone(mut g: Glue, all: Vec<Gone>, name: str) {
-    for x in all {
+    for i in 0..all.len() {
+        let x = all[i].clone()
         let text = "function ${x.what} was removed after $name ${x.version}: run ALTER EXTENSION $name UPDATE"
-        g.blood.push("@export(\"${x.symbol}\") pub fn ${x.symbol}() -> u64 { provide { ${g.services} } { pgood.hand_over(pgood.Error.new(pgsys.ERRCODE_FEATURE_NOT_SUPPORTED, \"${text.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "$$")}\")); 0u64 } }\n")
-        g.entry(x.symbol, "uint64", [], [], "(Datum) ", "", "", "")
+        // Its name in C can be anything, and Blood has to be asked for each that is not ours.
+        g.blood.push("@export(\"pgood_gone_$i\") pub fn pgood_gone_$i() -> u64 { provide { ${g.services} } { pgood.hand_over(pgood.Error.new(pgsys.ERRCODE_FEATURE_NOT_SUPPORTED, \"${text.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "$$")}\")); 0u64 } }\n")
+        g.add_entry(x.symbol, "pgood_gone_$i", "uint64", [], "ret = (Datum) pgood_gone_$i()", "", "", "")
     }
 }
 

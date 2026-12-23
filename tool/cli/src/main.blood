@@ -30,7 +30,7 @@ pub enum Cmd {
         release: bool
         at: Where
     }
-    /// Look for mistakes in all of the project's code, also what nothing calls yet. Builds nothing.
+    /// Look for mistakes in all of the project's code, also what nothing calls yet. Compiles it, and starts no server.
     Check {
         /// Majors: `17`, `pg17`, `all`, `default`.
         @cli.Command(positional: true) majors: Vec<str>

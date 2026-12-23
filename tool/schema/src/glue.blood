@@ -188,10 +188,13 @@ fail g.own.not_taken(typ, p.ty) }
 pub fn Glue.entry(mut g: Glue, symbol: str, returns: str, types: Vec<str>, args: Vec<str>, made: str, before: str, then: str, after: str) { g.entry_with(symbol, returns, types, args, made, before, then, after, "") }
 /// `last` runs when Blood has returned.
 priv fn Glue.entry_with(mut g: Glue, symbol: str, returns: str, types: Vec<str>, args: Vec<str>, made: str, before: str, then: str, after: str, last: str) {
-    let entry = "entry_$symbol"
     let call = "$symbol(${std.text.join(args, ", ")})"
     if returns != "void" { call = "ret = $made${if made.ends_with("GetDatum") { "($call)" } else { call }}" }
-    g.c.push("\nextern $returns $symbol(${if types.is_empty() { "void" } else { std.text.join(types, ", ") }});\nPG_FUNCTION_INFO_V1($entry);\nDatum\n$entry(PG_FUNCTION_ARGS)\n{\n$before\tDatum\t\tret = 0;\n\n$then\tPGOOD_ENTER($call$after, pgood_raise);\n$last\treturn ret;\n}\n")
+    g.add_entry("entry_$symbol", symbol, returns, types, "$call$after", before, then, last)
+}
+/// The same with a name of its own.
+pub fn Glue.add_entry(mut g: Glue, entry: str, symbol: str, returns: str, types: Vec<str>, call: str, before: str, then: str, last: str) {
+    g.c.push("\nextern $returns $symbol(${if types.is_empty() { "void" } else { std.text.join(types, ", ") }});\nPG_FUNCTION_INFO_V1($entry);\nDatum\n$entry(PG_FUNCTION_ARGS)\n{\n$before\tDatum\t\tret = 0;\n\n$then\tPGOOD_ENTER($call, pgood_raise);\n$last\treturn ret;\n}\n")
     g.exports.push(entry.clone())
     g.exports.push("pg_finfo_$entry")
 }

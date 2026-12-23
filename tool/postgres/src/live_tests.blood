@@ -18,7 +18,10 @@ priv fn answer(d: Dev, sql: str) -> str needs { std.sys.Host } {
 }
 
 priv fn while_taken(port: u16, p: base.Paths, at: Place, i: Install) -> Dev needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
-    let taken = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
+    // The children of a server that was killed can have its port for a moment more.
+    let tries: u64 = 0
+    while !free(port, true) && tries < 500 { tries += 1; std.sys.Clock.sleep(std.time.millis(10)) }
+    let taken = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions { reuse_addr: true })?
     let r: Option<Dev> = try { .Some(start_devs(p, at, [i.clone()], [])?[0].dev.clone()) } catch { _ => .None }
     std.sys.Net.close_quiet(move taken)
     match r { .Some(d) => d.clone(), .None => fail base.Stop { code: 1, why: "no start while port $port is taken" } }

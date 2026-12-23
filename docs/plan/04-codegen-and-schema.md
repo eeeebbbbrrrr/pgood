@@ -148,6 +148,8 @@ A code never changes its meaning, so that tools and agents can rely on it. `PG01
 | PG0301 to PG0313 | SQL objects that cannot be created (section 8) |
 | PG0314, PG0315 | custom SQL: a wrong `creates`, or a wrong gate in a file |
 | PG0316 | a file that `@pg.sql_file` names is not there |
+| PG0317 | a source declares a C symbol that `package.blood` does not name |
+| PG0318 | an upgrade script to this version names a C function that neither the library nor an earlier version has |
 
 
 ## 3. The item model
@@ -277,7 +279,7 @@ tombstones(V) = symbols that a released script for V names
               - symbols with a body in V
 ```
 
-A tombstone raises `0A000` and says why: `function geo_old_area was removed after geo 1.0: run ALTER EXTENSION geo UPDATE`. Symbols that only an upgrade script names get one too. It is an ordinary entry point whose Blood body fails.
+A tombstone raises `0A000` and says why: `function geo_old_area was removed after geo 1.0: run ALTER EXTENSION geo UPDATE`. Symbols that only an upgrade script names get one too, but not in the script to the current version: there a name that nobody had is a slip of the author's, and told as PG0318. The name in C can be any, since a script may come from an extension in C or Rust; Blood's side is called `pgood_gone_N`. It is an ordinary entry point whose Blood body fails.
 
 Deleting the record of an old version drops its tombstones.
 

@@ -127,6 +127,26 @@ test "an upgrade gives what a new extension has, or the report says what is miss
     }
 }
 
+/// 1 was written in C: its functions have names that are not ours. The way to 2 needs both of them.
+test "an upgrade from an extension in C, and a slip in the name of a C function" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        fresh("before")
+        let about = ".try/before/pgood.toml"
+        write(about, (std.sys.Fs.read_text(about) catch { _ => "" }).replace("versions = [15, 16, 17, 18, 19]", "versions = [18]").replace("version = \"0.1.0\"", "version = \"2\""))
+        write(".try/before/src/before.blood", "namespace before\n@pg.fn pub fn later() -> i32 { 1 }\n")
+        std.sys.Fs.make_dir_all(".try/before/sql/released") catch { _ => {} }
+        write(".try/before/sql/released/before--1.sql", "create function \"Old\"(int) returns int language c as 'MODULE_PATHNAME', 'before_wrapper';\ncreate function plain() returns int as 'MODULE_PATHNAME' language c;\n")
+        let script = "drop function \"Old\"(int);\ndrop function plain();\ncreate function later() returns int language c as 'MODULE_PATHNAME',\n    'entry_later';\n"
+        write(".try/before/sql/before--1--2.sql", script)
+        for command in ["check", "test"] {
+            let out = did([command.clone(), "-C", ".try/before"])
+            assert out.starts_with("code(1)") && out.contains("sql/before--1--2.sql:4:6: the library has no function `entry_later`, and no earlier version had it. Did you mean `entry_pgood_fn_later`?")
+        }
+        write(".try/before/sql/before--1--2.sql", script.replace("entry_later", "entry_pgood_fn_later"))
+        std.test.expect(if did(["test", "-C", ".try/before"]).contains("upgrade  1 passed, from 1 ") { "passed" } else { did(["test", "-C", ".try/before"]) }, "passed")
+    }
+}
+
 /// Two libraries that end a server: one when it is loaded, and one that hooks the query which asks whether a test left anything.
 test "a server that crashes at start is told at once, and a hook does not disturb the tests" {
     provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
