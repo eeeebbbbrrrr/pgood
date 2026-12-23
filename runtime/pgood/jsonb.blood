@@ -1,8 +1,7 @@
 /// `jsonb`, read where Postgres has it: nothing is parsed, and nothing is copied (03 section 5).
 ///
 ///     pub fn city(doc: pgood.Jsonb) -> Option<str> needs { pgood.Mem } fails { pgood.Error } {
-///         let place = doc.read()?.get("address")?
-///         match place { .Some(p) => p.get("city")?.and_then { c => c.as_str() }.map { s => s.to_owned() }, .None => .None }
+///         match doc.read()?.get("city")? { .Some(.Text(name)) => .Some(name.to_owned()), _ => .None }
 ///     }
 ///
 /// The layout is that of utils/jsonb.h, which cannot change, because it is on disk.

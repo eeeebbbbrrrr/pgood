@@ -57,7 +57,7 @@ docs/
 | `runtime/c`, `runtime/pgood` | Errors, traps, messages, memory contexts, and values: numbers, dates and times, uuid, text, bytes, names, arrays, NULL; builders for text, bytea and arrays; soft errors; and state that outlives a call (`Cache`, `Session`). It is compiled into `pgsys`, because generated wrappers return `pgood.Error` |
 | `rules/` | `core.txt`: the macros and functions that the runtime itself needs. `contracts.jsonl`: the contracts of five majors. `reviewed.jsonl`: answers to what they leave open, still empty |
 | `examples/` | `careful`: a planner hook with tests |
-| `docs/callbacks.md` | Hooks and callbacks, for authors |
+| `docs/functions.md`, `docs/callbacks.md` | For authors: functions and which type to write; hooks and callbacks |
 | `lsp`, `vendor` | Not started |
 
 New code goes into its package here from the first commit. If none fits, change this page first.
