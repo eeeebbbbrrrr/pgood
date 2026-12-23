@@ -10,7 +10,7 @@ const TOLERATED: u64 = 10
 
 /// Withdraws the guesses that core contradicts. What is proved stays: there the caller knows something that the type
 /// cannot say, or the check misreads it.
-pub fn withdraw(mut claims: Vec<Claim>, broken: Vec<Broken>) -> u64 {
+pub fn withdraw(mut claims: Vec<rules.Claim>, broken: Vec<Broken>) -> u64 {
     let withdrawn: u64 = 0
     for b in broken {
         if b.broken * 100 <= b.calls * TOLERATED || b.grade == "proved" || b.grade == "" { continue }
@@ -55,7 +55,7 @@ priv fn Function.used_after(f: Function, from: u64, v: u64) -> bool {
 }
 
 /// Only for claims with nothing open. `claims` has one entry for each declaration; `ids` gives the function of each.
-pub fn Graph.check(g: Graph, c: Contracts, h: Habits, claims: Vec<Claim>, ids: Vec<Option<u64>>) -> Vec<Broken> {
+pub fn Graph.check(g: Graph, c: Contracts, h: Habits, claims: Vec<rules.Claim>, ids: Vec<Option<u64>>) -> Vec<Broken> {
     let of: Map<u64, u64> = Map.new()
     for i in 0..claims.len() { if ids[i] is .Some(id) && claims[i].open.is_empty() { of.insert(id, i) } }
     let first: Map<(u64, str), str> = Map.new()
@@ -104,7 +104,7 @@ priv fn count(mut tally: Map<(u64, str), (u64, u64)>, mut first: Map<(u64, str),
 }
 
 /// Whether the result goes straight to an argument that is claimed never to be NULL.
-priv fn Graph.passed_on(g: Graph, f: Function, s: CallSite, claims: Vec<Claim>, of: Map<u64, u64>) -> bool {
+priv fn Graph.passed_on(g: Graph, f: Function, s: CallSite, claims: Vec<rules.Claim>, of: Map<u64, u64>) -> bool {
     for list in [s.fate.lasts.clone(), s.fate.earlier.clone()] {
         for e in list {
             let .Passed { at, arg } = e else { continue }
@@ -125,7 +125,7 @@ priv fn Graph.gives_back(g: Graph, c: Contracts, f: Function, s: CallSite, only_
 }
 
 /// Whether the result is used after something it borrows from has ended; None if none of that ends here.
-priv fn Graph.outlived(g: Graph, c: Contracts, f: Function, s: CallSite, k: Claim) -> Option<bool> {
+priv fn Graph.outlived(g: Graph, c: Contracts, f: Function, s: CallSite, k: rules.Claim) -> Option<bool> {
     let .Some(v) = f.trace.values.find_index({ x => x == Birth.Call(s.at) }) else { return .None }
     let lenders: Vec<u64> = []
     for b in f.trace.blocks { for step in b { if step is .Call { at, values } && at == s.at { for (a, x) in values { if a < k.params.len() && (k.from.contains(k.params[a].name) || k.params[a].kept.contains("result")) { lenders.push(x) } } } } }

@@ -19,27 +19,8 @@ priv fn is_name_byte(c: u8) -> bool {
 /// The end of the name that starts at `at`, on its `@` or `%`. A name may be quoted.
 priv fn name_end(line: str, at: u64) -> u64 {
     let i = at + 1
-    if i < line.len() && line.byte(i) == '"' { return quote_end(line, i) }
+    if i < line.len() && line.byte(i) == '"' { return rules.quote_end(line, i) }
     while i < line.len() && is_name_byte(line.byte(i)) { i += 1 }
-    i
-}
-
-/// One past the quote that closes the one at `at`. IR writes a quote inside a string as `\22`.
-priv fn quote_end(line: str, at: u64) -> u64 {
-    std.text.find_byte_in(line, at + 1, line.len(), '"') + 1
-}
-
-/// One past the bracket that closes the one at `at`.
-priv fn bracket_end(line: str, at: u64) -> u64 {
-    let depth: u64 = 0
-    let i = at
-    while i < line.len() {
-        let c = line.byte(i)
-        if c == '"' { i = quote_end(line, i); continue }
-        if c == '(' || c == '[' || c == '{' { depth += 1 }
-        if c == ')' || c == ']' || c == '}' { depth -= 1; if depth == 0 { return i + 1 } }
-        i += 1
-    }
     i
 }
 
@@ -52,24 +33,6 @@ pub fn plain_name(line: str, from: u64, to: u64) -> str {
     let start: u64 = if raw.starts_with("@\"\\01_") { 6 } else if raw.starts_with("@\"\\01") { 5 } else if quoted { 2 } else { 1 }
     let name: view str = raw[start..std.text.find_byte_in(raw, start, end, '$')]
     name.to_owned()
-}
-
-/// Splits what is between two brackets at its top-level commas.
-pub fn split_args(text: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let start: u64 = 0
-    let i: u64 = 0
-    while i < text.len() {
-        let c = text.byte(i)
-        if c == '"' { i = quote_end(text, i) }
-        else if c == '(' || c == '[' || c == '{' { i = bracket_end(text, i) }
-        else {
-            if c == ',' { out.push(text[start..i].trim()); start = i + 1 }
-            i += 1
-        }
-    }
-    if text[start..text.len()].trim().len() > 0 { out.push(text[start..text.len()].trim()) }
-    out
 }
 
 /// The value in an argument: its last word, or "" for a constant expression.
@@ -98,7 +61,7 @@ pub struct Layout {
 pub fn layout_of(define: str) -> Layout {
     let out = Layout {}
     let .Some((_, end)) = callee_at(define, 0) else { return out }
-    for text in split_args(define[end + 1..bracket_end(define, end) - 1]) {
+    for text in rules.split_args(define[end + 1..rules.bracket_end(define, end) - 1]) {
         if text == "..." { continue }
         if text.contains(" sret(") { out.places.push(.None); continue }
         let value = arg_value(text)
@@ -134,8 +97,8 @@ priv fn callee_at(line: str, from: u64) -> Option<(u64, u64)> {
             let end = name_end(line, i)
             if end < line.len() && line.byte(end) == '(' { return .Some((i, end)) }
             i = end
-        } else if c == '(' || c == '[' || c == '{' { i = bracket_end(line, i) }
-        else if c == '"' { i = quote_end(line, i) }
+        } else if c == '(' || c == '[' || c == '{' { i = rules.bracket_end(line, i) }
+        else if c == '"' { i = rules.quote_end(line, i) }
         else { i += 1 }
     }
     .None
@@ -154,7 +117,7 @@ pub fn parse_call(line: str) -> Option<Call> {
         let assembly = std.text.find_sub_in(line, start, line.len(), " asm ") is .Some(_)
         return .Some(Call { callee: if assembly { .Assembly } else { .Indirect }, args: [] })
     }
-    let args = split_args(line[end + 1..bracket_end(line, end) - 1])
+    let args = rules.split_args(line[end + 1..rules.bracket_end(line, end) - 1])
     if line.byte(at) == '%' {
         let shape = "${last_word(line[start..at].trim())} (${std.text.join([first_type(a) for a in args], ", ")})"
         return .Some(Call { callee: .Indirect, args, through: line[at..end].clone(), shape })
@@ -165,7 +128,7 @@ pub fn parse_call(line: str) -> Option<Call> {
 /// The type of what an instruction calls by name, as in `Call.shape`.
 pub fn shape_of_call(line: str) -> str {
     let .Some((at, end)) = callee_at(line, operation(line)) else { return "" }
-    let args = [first_type(a) for a in split_args(line[end + 1..bracket_end(line, end) - 1])]
+    let args = [first_type(a) for a in rules.split_args(line[end + 1..rules.bracket_end(line, end) - 1])]
     "${last_word(line[0..at].trim())} (${std.text.join(args, ", ")})"
 }
 
@@ -177,7 +140,7 @@ priv fn last_word(text: str) -> str { let words = text.split_whitespace(); if wo
 /// The shape of the function that a `define` or `declare` line describes, as in `Call.shape`.
 pub fn shape_of(define: str) -> str {
     let .Some((at, end)) = callee_at(define, 0) else { return "" }
-    let args = [first_type(a) for a in split_args(define[end + 1..bracket_end(define, end) - 1])]
+    let args = [first_type(a) for a in rules.split_args(define[end + 1..rules.bracket_end(define, end) - 1])]
     "${last_word(define[0..at].trim())} (${std.text.join(args, ", ")})"
 }
 
@@ -187,8 +150,8 @@ pub fn shape_of(define: str) -> str {
 /// The parts of a struct or array type.
 priv fn parts_of(m: Module, c_type: str) -> Vec<str> {
     if c_type.starts_with("%") { return if m.types.lookup(c_type) is .Some(body) { parts_of(m, body) } else { [] } }
-    if c_type.starts_with("<{") { return split_args(c_type[2..c_type.len() - 2]) }
-    if c_type.starts_with("{") { return split_args(c_type[1..c_type.len() - 1]) }
+    if c_type.starts_with("<{") { return rules.split_args(c_type[2..c_type.len() - 2]) }
+    if c_type.starts_with("{") { return rules.split_args(c_type[1..c_type.len() - 1]) }
     []
 }
 
@@ -269,8 +232,8 @@ pub fn Module.member_in(m: Module, c_type: str, offset: u64) -> Option<(str, u64
 /// One past the end of the type that `text` starts with.
 priv fn type_end(text: str) -> u64 {
     if text.starts_with("%") { return name_end(text, 0) }
-    if text.starts_with("[") || text.starts_with("{") { return bracket_end(text, 0) }
-    if text.starts_with("<{") { return bracket_end(text, 1) + 1 }
+    if text.starts_with("[") || text.starts_with("{") { return rules.bracket_end(text, 0) }
+    if text.starts_with("<{") { return rules.bracket_end(text, 1) + 1 }
     if text.starts_with("<") { return std.text.find_byte_in(text, 0, text.len(), '>') + 1 }
     std.text.find_byte_in(text, 0, text.len(), ' ')
 }
@@ -285,12 +248,12 @@ pub fn table_entries(m: Module, value: str, mut out: Vec<Entry>) {
     let c_type = value[0..end].clone()
     let rest = value[end + 1..value.len()].trim()
     if rest.starts_with("[") {
-        for item in split_args(rest[1..bracket_end(rest, 0) - 1]) { table_entries(m, item, mut out) }
+        for item in rules.split_args(rest[1..rules.bracket_end(rest, 0) - 1]) { table_entries(m, item, mut out) }
     } else if rest.starts_with("{") || rest.starts_with("<{") {
         let open: u64 = if rest.starts_with("<") { 1 } else { 0 }
         let packed = open == 1
         let at: u64 = 0
-        for item in split_args(rest[open + 1..bracket_end(rest, open) - 1]) {
+        for item in rules.split_args(rest[open + 1..rules.bracket_end(rest, open) - 1]) {
             let s = size_of(m, item[0..type_end(item)].clone())
             if !packed { at = (at + s.align - 1) / s.align * s.align }
             if item.starts_with("ptr @") || item == "ptr null" {
@@ -324,7 +287,7 @@ priv fn number_after(line: str, key: str) -> u64 {
 /// Turns `c"cannot open \22%s\22\00"` into the C string.
 priv fn c_string(line: str) -> Option<str> {
     let from = std.text.find_sub_in(line, 0, line.len(), " c\"")? + 3
-    let end = quote_end(line, from - 1) - 1
+    let end = rules.quote_end(line, from - 1) - 1
     let out = std.bytes.Bytes.new()
     let i = from
     while i < end {
@@ -380,7 +343,7 @@ pub fn Module.parse(move text: str) -> Module {
         } else if line.starts_with("define ") || line.starts_with("declare ") {
             if callee_at(line, 0) is .Some((from, to)) { functions.insert(line[from..to].clone()) }
         } else if line.starts_with("source_filename = \"") {
-            source = line[19..quote_end(line, 18) - 1].clone()
+            source = line[19..rules.quote_end(line, 18) - 1].clone()
             dir = std.path.parent(source) ?? ""
         } else if line.starts_with("@") {
             if line.contains(" constant ") { constants.insert(line[0..name_end(line, 0)].clone()) }

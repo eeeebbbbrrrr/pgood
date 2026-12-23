@@ -4,18 +4,6 @@ namespace analyze
 /// A call to function `to` on source line `line`.
 @derive(Copy) pub struct Site { pub to: u64, pub line: u64 }
 
-/// A call whose result this function may return. `tested` means that NULL does not get through.
-@derive(Copy) pub struct Source { pub to: u64, pub tested: bool }
-
-/// Where a function stores a parameter: in what another parameter points at, or in other memory.
-@derive(std.Eq, Copy) pub struct Store { pub param: u64, pub into: Option<u64> }
-
-/// A call that hands parameters on, with what each pointer argument is.
-pub struct Handover { pub to: u64, pub arguments: Vec<Argument>, pub names: Vec<str> = [] }
-
-/// Argument `at` of a call. `local` means that it points at a local variable of the caller.
-pub struct Argument { pub at: u64, pub params: Vec<u64>, pub local: bool }
-
 /// An `ereport` or `elog` in the function itself, at ERROR or above.
 @derive(std.Json, std.Eq)
 pub struct Raise {
@@ -39,12 +27,10 @@ pub struct Function {
     pub places: Vec<Option<u64>> = []
     pub calls: Vec<Site> = []
     /// The rest describes the function's own body.
-    pub returns_null: bool = false
     /// It may return a pointer that is neither NULL nor the result of a named call.
     pub returns_other: bool = false
-    pub sources: Vec<Source> = []
-    pub stores: Vec<Store> = []
-    pub handovers: Vec<Handover> = []
+    /// The calls whose result it may return.
+    pub sources: Vec<u64> = []
     pub asserts: Vec<str> = []
     pub raises: Vec<Raise> = []
     /// It belongs to a caller of the server, not to the server.
@@ -245,17 +231,6 @@ pub fn Graph.align(mut g: Graph) {
                 }
             }
         }
-        for i in 0..g.functions[id].handovers.len() {
-            let to = g.functions[id].handovers[i].to
-            let places = g.places(to, g.functions[id].handovers[i].names)
-            if is_plain(places) { continue }
-            let count = g.functions[to].params.len()
-            let kept: Vec<Argument> = []
-            for a in g.functions[id].handovers[i].arguments {
-                if place_of(places, a.at, count) is .Some(p) && !kept.any({ x => x.at == p }) { kept.push(Argument { at: p, params: a.params.clone(), local: a.local }) }
-            }
-            g.functions[id].handovers[i].arguments = move kept
-        }
     }
 }
 
@@ -268,12 +243,12 @@ fn Graph.resolve(mut g: Graph, private: Map<str, u64>, name: str) -> u64 {
 priv fn validity_test(lines: [str]) -> Option<str> {
     let define = lines[0]
     let (at, end) = callee_at(define, 0)?
-    let params = split_args(define[end + 1..bracket_end(define, end) - 1])
+    let params = rules.split_args(define[end + 1..rules.bracket_end(define, end) - 1])
     if params.len() != 1 { return .None }
-    let returned = arg_value(split_args(lines[lines.len() - 1])[0])
+    let returned = arg_value(rules.split_args(lines[lines.len() - 1])[0])
     for line in lines {
         if line.starts_with("  $returned = icmp ne ") {
-            let args = split_args(line)
+            let args = rules.split_args(line)
             let against = arg_value(args[1])
             if arg_value(args[0]) == arg_value(params[0]) && (against == "0" || against == "null") { return .Some(plain_name(define, at, end)) }
         }
@@ -306,23 +281,13 @@ priv fn Graph.add_function(mut g: Graph, m: Module, private: Map<str, u64>, copi
                     if callee.starts_with("llvm.") { continue }
                     let to = g.resolve(private, callee)
                     f.calls.push(Site { to, line: m.line_of(step.text) })
-                    f.note_call(m, body, step, call, callee, to)
-                    if f.handovers.len() > 0 && f.handovers[f.handovers.len() - 1].to == to && copies.lookup(callee) is .Some(names) { f.handovers[f.handovers.len() - 1].names = move names }
+                    f.note_call(m, step, call, callee)
                 },
-            }
-        } else if step.text.starts_with("  store ptr %") {
-            let args = split_args(step.text)
-            let value = body.origins(arg_value(args[0]), step.block)
-            if value.params.is_empty() { continue }
-            let target = body.origins(arg_value(args[1]), step.block)
-            if target.other || !target.params.is_empty() || !target.calls.is_empty() {
-                for p in value.params { add_stores(mut f.stores, p, target.params) }
             }
         } else if returns_pointer && step.text.starts_with("  ret ptr ") {
             let from = body.origins(arg_value(step.text[0..std.text.find_byte_in(step.text, 0, step.text.len(), ',')]), step.block)
-            f.returns_null = f.returns_null || from.null
             f.returns_other = f.returns_other || from.other || from.local || !from.params.is_empty()
-            for call in from.calls { f.sources.push(Source { to: g.resolve(private, call.callee), tested: call.tested }) }
+            for call in from.calls { f.sources.push(g.resolve(private, call.callee)) }
         }
     }
     g.note_flow(m, private, copies, nulls, flow, id, mut f)
@@ -357,7 +322,7 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
         let step = flow.body.instructions[at]
         if step.text.starts_with("  store ptr ") {
             // How a handler function fills in its table of functions, and an extension a hook.
-            let sides = split_args(step.text)
+            let sides = rules.split_args(step.text)
             let into = flow.place_at(m, mut g, step.text, arg_value(sides[1]))
             for what in flow.places_of(m, private, mut g, id, arg_value(sides[0])) {
                 if what == NOWHERE { for place in into { let _ = g.unsure.insert(place.clone()) }; continue }
@@ -365,7 +330,7 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
             }
             if arg_value(sides[0]) == "null" { for place in into { if place != NOWHERE { g.put_into(place, NOTHING) } } }
         } else if step.text.contains(" = load ptr, ") && defined_value(step.text) is .Some(name) && (flow.zero.contains(name) || flow.compared(name)) {
-            for place in flow.place_at(m, mut g, step.text, arg_value(split_args(op_of(step.text).to_owned())[1])) {
+            for place in flow.place_at(m, mut g, step.text, arg_value(rules.split_args(op_of(step.text).to_owned())[1])) {
                 if place == NOWHERE { continue }
                 // Whoever only keeps the answer goes on without the function.
                 let then = if flow.zero.contains(name) { flow.without(name, flow.called_shape(name)) } else { Without.Goes }
@@ -400,7 +365,7 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
             }
             f.sites.push(CallSite { at, to, line: m.line_of(step.text), always: always[flow.block_of[at]], args: move args, fate: flow.fate(at), names: if call.callee is .Named(callee) { copies.lookup(callee) ?? [] } else { [] }, copy_nulls: if call.callee is .Named(callee) { nulls.lookup(callee) ?? 0 } else { 0 }, guarded: call.through != "" && flow.guarded(call.through, flow.block_of[at]), from_global: call.through != "" && { let from = flow.roots(call.through); from.any({ x => x.root is .Global | .Static }) && !from.any({ x => x.root is .Param(_) | .Local || x.root is .Value(_) && x.reach is .Inside | .Loaded }) }, without: if call.through != "" && defined_value(step.text) is .Some(name) { flow.without(name, "") } else { .Unasked } })
         } else if step.text.starts_with("  store ptr %") || step.text.starts_with("  store i64 %") || step.text.starts_with("  store i32 %") {
-            let args = split_args(step.text)
+            let args = rules.split_args(step.text)
             let value = flow.roots(arg_value(args[0]))
             value.retain({ r => r.root is .Param(_) | .Value(_) && r.reach is .Itself | .Inside })
             if value.is_empty() { continue }
@@ -408,7 +373,7 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
             if place.all({ r => r.root is .Local }) { continue }
             f.puts.push(Put { value: move value, place: move place })
         } else if step.text.starts_with("  ret ") && !step.text.starts_with("  ret void") {
-            for r in flow.roots(arg_value(split_args(step.text)[0])) { if !f.result.contains(r) { f.result.push(r) } }
+            for r in flow.roots(arg_value(rules.split_args(step.text)[0])) { if !f.result.contains(r) { f.result.push(r) } }
         }
     }
 }
@@ -428,17 +393,8 @@ priv fn Graph.define(mut g: Graph, id: u64, move f: Function) {
     } else { g.functions[id] = move f }
 }
 
-/// Adds a store of `param` into each of `into`, or into other memory if there are none.
-/// A store of a parameter into itself says nothing.
-priv fn add_stores(mut stores: Vec<Store>, param: u64, into: Vec<u64>) -> bool {
-    let before = stores.len()
-    if into.is_empty() && !stores.contains(Store { param, into: .None }) { stores.push(Store { param, into: .None }) }
-    for p in into { if p != param && !stores.contains(Store { param, into: .Some(p) }) { stores.push(Store { param, into: .Some(p) }) } }
-    stores.len() > before
-}
-
 /// Records what a call says beyond "it calls this".
-priv fn Function.note_call(mut f: Function, m: Module, body: Body, step: Instruction, call: Call, callee: str, to: u64) {
+priv fn Function.note_call(mut f: Function, m: Module, step: Instruction, call: Call, callee: str) {
     if callee == "ExceptionalCondition" {
         if m.strings.lookup(arg_value(call.args[0])) is .Some(condition) && !m.is_inlined(step.text) && !f.asserts.contains(condition) { f.asserts.push(condition.clone()) }
     } else if callee == "errstart" || callee == "errstart_cold" {
@@ -451,15 +407,6 @@ priv fn Function.note_call(mut f: Function, m: Module, body: Body, step: Instruc
             f.raises[last].message = m.strings.lookup(arg_value(call.args[0])) ?? ""
         }
     }
-    let arguments: Vec<Argument> = []
-    let any = false
-    for at in 0..call.args.len() {
-        if !call.args[at].starts_with("ptr ") { continue }
-        let Origins { params, local, .. } = body.origins(arg_value(call.args[at]), step.block)
-        any = any || !params.is_empty()
-        if local || !params.is_empty() { arguments.push(Argument { at, params, local }) }
-    }
-    if any { f.handovers.push(Handover { to, arguments }) }
 }
 
 /// The five characters packed into an `ERRCODE_` value, six bits each.
@@ -508,23 +455,6 @@ pub fn Graph.verdicts(g: Graph, externals: Externals) -> Verdicts {
     out
 }
 
-/// Whether each function may return NULL: its own id if it says so itself, or the function whose
-/// result it passes on.
-pub fn Graph.nullable(g: Graph) -> Vec<Option<u64>> {
-    let out: Vec<Option<u64>> = [if g.functions[id].returns_null { .Some(id) } else { .None } for id in 0..g.functions.len()]
-    let changed = true
-    while changed {
-        changed = false
-        for id in 0..out.len() {
-            if out[id] is .Some(_) { continue }
-            for s in g.functions[id].sources {
-                if !s.tested && out[s.to] is .Some(_) { out[id] = .Some(s.to); changed = true; break }
-            }
-        }
-    }
-    out
-}
-
 /// Where a function's result was allocated.
 @derive(std.Eq, Copy)
 pub enum Allocates { No, Sometimes, Always }
@@ -547,54 +477,11 @@ pub fn Graph.allocates(g: Graph) -> Vec<(Allocates, bool)> {
         for id in 0..out.len() {
             let f = g.functions[id]
             if fixed[id] || f.sources.is_empty() { continue }
-            let always = !f.returns_other && f.sources.all({ s => out[s.to].0 == .Always })
-            let some = f.sources.any({ s => out[s.to].0 != .No })
-            let current = !switches[id] && f.sources.all({ s => out[s.to].0 == .No || out[s.to].1 })
+            let always = !f.returns_other && f.sources.all({ s => out[s].0 == .Always })
+            let some = f.sources.any({ s => out[s].0 != .No })
+            let current = !switches[id] && f.sources.all({ s => out[s].0 == .No || out[s].1 })
             let next = if always { (Allocates.Always, current) } else if some { (Allocates.Sometimes, current) } else { (Allocates.No, false) }
             if next != out[id] { out[id] = next; changed = true }
-        }
-    }
-    out
-}
-
-/// Where each function may store its parameters, itself or through a function it calls. A store into
-/// something that is local to the caller ends there.
-pub fn Graph.stores(g: Graph) -> Vec<Vec<Store>> {
-    let out = [f.stores.clone() for f in g.functions]
-    let changed = true
-    while changed {
-        changed = false
-        for id in 0..out.len() {
-            for call in g.functions[id].handovers {
-                for i in 0..out[call.to].len() {
-                    let store = out[call.to][i]
-                    let Some(from) = call.arguments.find_index({ a => a.at == store.param }) else { continue }
-                    let into: Vec<u64> = []
-                    if store.into is .Some(at) && call.arguments.find_index({ a => a.at == at }) is .Some(target) {
-                        if call.arguments[target].params.is_empty() { continue }
-                        into = call.arguments[target].params.clone()
-                    }
-                    for p in call.arguments[from].params { if add_stores(mut out[id], p, into) { changed = true } }
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Parameters that each function may free, itself or through a function it calls.
-pub fn Graph.freed(g: Graph) -> Vec<Vec<u64>> {
-    let out: Vec<Vec<u64>> = [if f.defined && (f.name == "pfree" || f.name == "repalloc") { [0] } else { [] } for f in g.functions]
-    let changed = true
-    while changed {
-        changed = false
-        for id in 0..out.len() {
-            for call in g.functions[id].handovers {
-                for a in call.arguments {
-                    if !out[call.to].contains(a.at) { continue }
-                    for p in a.params { if !out[id].contains(p) { out[id].push(p); changed = true } }
-                }
-            }
         }
     }
     out

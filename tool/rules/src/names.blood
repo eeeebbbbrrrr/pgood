@@ -1,0 +1,111 @@
+/// C types and names, and what Blood calls them. No name of a Postgres function is in this file.
+namespace rules
+
+const SCALARS: str = "int=i32 int32=i32 uint32=u32 Oid=u32 BlockNumber=u32 TransactionId=u32 RegProcedure=u32 bool=bool int16=i16 AttrNumber=i16 uint16=u16 OffsetNumber=u16 int64=i64 uint64=u64 Size=u64 Datum=u64 XLogRecPtr=u64 double=f64 LOCKMODE=i32"
+const KEYWORDS: str = "test requires region recur in from move mut view match fn let type trait impl for while loop if else fails needs priv pub struct enum linear service self true false return defer try catch and or not is as const use namespace where"
+/// What a name starts with if the function ends something. English, not Postgres.
+const VERBS: str = "unregister release destroy detach finish close clean clear delete drop free end pop put stop exit reset"
+
+/// The result and the parameters in a C function type.
+pub fn split_type(c_type: str) -> (str, Vec<str>) {
+    let open: u64 = 0
+    while open < c_type.len() && c_type.byte(open) != '(' { open += 1 }
+    let params = split_args(c_type[open + 1..bracket_end(c_type, open) - 1])
+    if params.len() == 1 && params[0] == "void" { params = [] }
+    (c_type[0..open].trim(), move params)
+}
+
+/// The name of a C type without `const`, `struct` and stars.
+pub fn base_type(c_type: str) -> str {
+    let words = [w.clone() for w in c_type.replace("*", " ").split_whitespace() if w != "const" && w != "struct"]
+    let name = std.text.join(words, "_").replace("(", "").replace(")", "").replace(",", "_").replace("[", "_").replace("]", "")
+    let depth = c_type.split("*").len()
+    if depth > 2 { "${name}_array" } else if name == "char" { "CString" } else if name == "void" { "Pointer" } else if depth == 2 && scalar(name) is .Some(_) { "${name}_pointer" } else { name }
+}
+
+pub fn argument_name(name: str) -> str {
+    let short = name.split(".")[0].clone()
+    if KEYWORDS.split_whitespace().contains(short) { "${short}_" } else { short }
+}
+
+pub fn scalar(c_type: str) -> Option<str> {
+    for pair in SCALARS.split_whitespace() { let sides = pair.split("="); if sides[0] == c_type { return .Some(sides[1].clone()) } }
+    .None
+}
+
+/// Whether C says nothing about what is behind the pointer.
+pub fn is_untyped(c_type: str) -> bool { c_type.replace(" ", "") == "void*" }
+
+/// The words of a C name in lower case: `ReleaseSysCache` and `index_endscan` have three and two.
+pub fn name_words(name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word = ""
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let upper = c >= 'A' && c <= 'Z'
+        // A capital starts a word after a small letter, or before one: `TIDBitmap`.
+        let starts = upper && i > 0 && (!(name.byte(i - 1) >= 'A' && name.byte(i - 1) <= 'Z') || i + 1 < name.len() && name.byte(i + 1) >= 'a' && name.byte(i + 1) <= 'z')
+        if (c == '_' || starts) && word != "" { out.push(move word); word = "" }
+        if c != '_' { word.push(name[i..i + 1]) }
+    }
+    if word != "" { out.push(move word) }
+    [std.text.ascii_lower_str(w) for w in out]
+}
+
+/// The words as a type name.
+pub fn type_name(words: Vec<str>) -> str {
+    let out = ""
+    for w in words { if w != "" { let first = std.text.ascii_upper_str(w); out.push("${first[0..1]}${w[1..w.len()]}") } }
+    out
+}
+
+/// What a function ends, by its name: `ReleaseSysCache` ends a `SysCache`, `index_endscan` an `IndexScan`.
+pub fn ended_name(function: str) -> str {
+    let words = name_words(function)
+    let verbs = VERBS.split_whitespace()
+    for i in 0..words.len() {
+        for v in verbs {
+            if words[i] == v { words[i] = ""; return type_name(words) }
+            if words[i].starts_with(v) && words[i].len() > v.len() + 2 { words[i] = words[i][v.len()..words[i].len()].clone(); return type_name(words) }
+        }
+    }
+    type_name(words)
+}
+
+/// Splits what is between two brackets at its top-level commas.
+pub fn split_args(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '"' { i = quote_end(text, i) }
+        else if c == '(' || c == '[' || c == '{' { i = bracket_end(text, i) }
+        else {
+            if c == ',' { out.push(text[start..i].trim()); start = i + 1 }
+            i += 1
+        }
+    }
+    if text[start..text.len()].trim().len() > 0 { out.push(text[start..text.len()].trim()) }
+    out
+}
+
+/// One past the bracket that closes the one at `at`.
+pub fn bracket_end(line: str, at: u64) -> u64 {
+    let depth: u64 = 0
+    let i = at
+    while i < line.len() {
+        let c = line.byte(i)
+        if c == '"' { i = quote_end(line, i); continue }
+        if c == '(' || c == '[' || c == '{' { depth += 1 }
+        if c == ')' || c == ']' || c == '}' { depth -= 1; if depth == 0 { return i + 1 } }
+        i += 1
+    }
+    i
+}
+
+/// One past the quote that closes the one at `at`. IR writes a quote inside a string as `\22`.
+pub fn quote_end(line: str, at: u64) -> u64 {
+    std.text.find_byte_in(line, at + 1, line.len(), '"') + 1
+}
+

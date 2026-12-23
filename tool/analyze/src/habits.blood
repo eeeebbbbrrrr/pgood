@@ -278,7 +278,7 @@ pub fn Graph.habits(g: Graph, declarations: Vec<Declaration>) -> Habits {
     g.fill_demands(mut out)
     for d in declarations {
         let .Some(id) = g.declared(d) else { continue }
-        let (_, types) = split_type(d.c_type)
+        let (_, types) = rules.split_type(d.c_type)
         for p in 0..types.len() { if out.objects.contains((id, p)) { out.object_types.insert(types[p].clone()) } }
     }
     out.outside = g.outside()
@@ -289,7 +289,7 @@ pub fn Graph.habits(g: Graph, declarations: Vec<Declaration>) -> Habits {
 priv fn Graph.lock_demands(g: Graph, declarations: Vec<Declaration>, mut held: Map<(u64, u64), str>) -> Map<(u64, u64), Demand> {
     let modes = Family { other: UNKNOWN }
     for d in declarations {
-        let (_, types) = split_type(d.c_type)
+        let (_, types) = rules.split_type(d.c_type)
         let .Some(by) = types.find_index({ t => t == "LOCKMODE" }) else { continue }
         let .Some(id) = g.ids.lookup(d.name) else { continue }
         if g.functions[id].returns_pointer { modes.births.insert(id, Rule { by: .Some(by), masks: [("$m", 1u64 << m) for m in 1u64..9u64] }) }
@@ -456,7 +456,7 @@ pub fn Graph.name_constants(g: Graph, mut h: Habits, tree: str, declarations: Ve
     // Which argument of which function is a named constant, and whether it is a lock mode.
     let wanted: Map<u64, (u64, bool)> = Map.new()
     for d in declarations {
-        let (_, types) = split_type(d.c_type)
+        let (_, types) = rules.split_type(d.c_type)
         if types.find_index({ t => t == "LOCKMODE" }) is .Some(p) && g.declared(d) is .Some(id) { wanted.insert(id, (p, true)) }
     }
     for s in h.switches { wanted.insert(s.function, (s.by, false)) }
@@ -472,7 +472,7 @@ pub fn Graph.name_constants(g: Graph, mut h: Habits, tree: str, declarations: Ve
             let text = ""
             for i in s.line - 1..s.line + 2 { if i < lines.len() { text.push("${lines[i]} ") } }
             let .Some(at) = std.text.find_sub_in(text, 0, text.len(), "${g.functions[s.to].name}(") else { continue }
-            let given = split_args(text[at + g.functions[s.to].name.len() + 1..text.len()])
+            let given = rules.split_args(text[at + g.functions[s.to].name.len() + 1..text.len()])
             if by >= given.len() { continue }
             let word = given[by].split(")")[0].trim().clone()
             if word == "" || word.byte(0) < 'A' || word.byte(0) > 'Z' || word.contains(" ") || word.contains("-") || word.contains("(") { continue }

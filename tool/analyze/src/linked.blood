@@ -41,9 +41,9 @@ fn Flow.places_of(f: Flow, m: Module, private: Map<str, u64>, mut g: Graph, id: 
         let text = f.body.instructions[at].text
         let op = op_of(text).to_owned()
         if op.starts_with("phi ") { for (_, from) in phi_inputs(op) { queue.push(from.clone()) } }
-        else if op.starts_with("select ") { let args = split_args(op); queue.push(arg_value(args[1])); queue.push(arg_value(args[2])) }
+        else if op.starts_with("select ") { let args = rules.split_args(op); queue.push(arg_value(args[1])); queue.push(arg_value(args[2])) }
         else if op.starts_with("freeze ") { queue.push(arg_value(op)) }
-        else if op.starts_with("load ptr, ") { for place in f.place_at(m, mut g, text, arg_value(split_args(op)[1])) { add_place(mut out, place) } }
+        else if op.starts_with("load ptr, ") { for place in f.place_at(m, mut g, text, arg_value(rules.split_args(op)[1])) { add_place(mut out, place) } }
         else { add_place(mut out, NOWHERE.clone()) }
     }
     out
@@ -54,7 +54,7 @@ fn add_place(mut out: Vec<str>, place: str) { if !out.contains(place) { out.push
 /// The places that `instruction`, a load or a store, may access at `address`.
 fn Flow.place_at(f: Flow, m: Module, mut g: Graph, instruction: str, address: str) -> Vec<str> {
     let from = f.body.definitions.lookup(address)
-    let args: Vec<str> = if from is .Some(at) && op_of(f.body.instructions[at].text).starts_with("getelementptr ") { [a.clone() for a in split_args(op_of(f.body.instructions[at].text)) if !a.starts_with("!")] } else { [] }
+    let args: Vec<str> = if from is .Some(at) && op_of(f.body.instructions[at].text).starts_with("getelementptr ") { [a.clone() for a in rules.split_args(op_of(f.body.instructions[at].text)) if !a.starts_with("!")] } else { [] }
     let member: Option<(str, u64)> = if m.accessed_member(instruction) is .Some((of, offset)) && of != "" { .Some((of, offset)) } else if args.is_empty() { .None } else { m.member_at(args) }
     if member is .Some((of, offset)) {
         let name = if args.is_empty() { "" } else { member_name(address) }
@@ -67,7 +67,7 @@ fn Flow.place_at(f: Flow, m: Module, mut g: Graph, instruction: str, address: st
     // A copy of a struct in a local variable, such as what a function returned.
     if args.len() == 3 && args[0].ends_with(" i8") && f.body.definitions.lookup(arg_value(args[1])) is .Some(b) && op_of(f.body.instructions[b].text).starts_with("alloca %struct.") && (try std.num.parse_u64(arg_value(args[2]))).ok() is .Some(offset) {
         let op = op_of(f.body.instructions[b].text)
-        if m.member_in(split_args(op[7..op.len()])[0], offset) is .Some((of, in_it)) { let _ = g.tagged.insert(of.clone()); return ["m $of $in_it"] }
+        if m.member_in(rules.split_args(op[7..op.len()])[0], offset) is .Some((of, in_it)) { let _ = g.tagged.insert(of.clone()); return ["m $of $in_it"] }
     }
     if name == "" { return [NOWHERE.clone()] }
     if f.member_of(address) is .Some((offset, _)) { return ["n $name $offset"] }
@@ -82,7 +82,7 @@ fn Flow.place_at(f: Flow, m: Module, mut g: Graph, instruction: str, address: st
         let .Some(at) = f.body.definitions.lookup(v) else { return [NOWHERE.clone()] }
         let op = op_of(f.body.instructions[at].text).to_owned()
         if op.starts_with("phi ") { for (_, x) in phi_inputs(op) { queue.push(x.clone()) } }
-        else if op.starts_with("select ") { let sides = split_args(op); queue.push(arg_value(sides[1])); queue.push(arg_value(sides[2])) }
+        else if op.starts_with("select ") { let sides = rules.split_args(op); queue.push(arg_value(sides[1])); queue.push(arg_value(sides[2])) }
         else { return [NOWHERE.clone()] }
     }
     offsets.sort()
@@ -213,7 +213,7 @@ pub fn Graph.link(mut g: Graph, members: Map<str, Vec<str>>) {
         }
         if targets.is_empty() { targets.push(INDIRECT) }
         let open = std.text.find_byte_in(shape, 0, shape.len(), '(')
-        let types = split_args(shape[open + 1..shape.len() - 1])
+        let types = rules.split_args(shape[open + 1..shape.len() - 1])
         let f = Function { name: g.functions[id].name.clone(), defined: true, public: false, shape: shape.clone(), places_called: g.functions[id].places_called.clone() }
         f.params = ["arg$i" for i in 0..types.len()]
         f.pointers = [t == "ptr" for t in types]

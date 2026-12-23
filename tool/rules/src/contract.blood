@@ -1,0 +1,135 @@
+/// What is known about how each Postgres function must be used, and about each callback. `analyze` finds it out, and `bindgen`
+/// makes types of it.
+namespace rules
+
+@derive(std.Json)
+pub struct ParamClaim {
+    pub name: str
+    /// As in the function's `c_type`, so a file leaves it out.
+    @std.Json(omit_empty: true) pub c_type: str = ""
+    /// "never" or "maybe"; only for pointers.
+    @std.Json(omit_empty: true) pub null: str = ""
+    @std.Json(omit_empty: true) pub null_grade: str = ""
+    /// Where the pointer is kept: "result", a parameter, or "elsewhere".
+    @std.Json(omit_empty: true) pub kept: Vec<str> = []
+    /// The call ends the argument's life: "memory", "context", "owner", "system" or "pointer".
+    @std.Json(omit_empty: true) pub ends: str = ""
+    @std.Json(omit_empty: true) pub written: str = ""
+    /// What the caller must have done: "LockBuffer 2 BUFFER_LOCK_EXCLUSIVE" or "LOCKMODE 3 RowExclusiveLock".
+    @std.Json(omit_empty: true) pub needs: str = ""
+    @std.Json(omit_empty: true) pub needs_grade: str = ""
+    /// "output": it says something only after the answer true. "object": the same, of an object that lives on.
+    /// "filled": the object must have been filled like that.
+    @std.Json(omit_empty: true) pub filled: str = ""
+}
+
+@derive(std.Json)
+pub struct Claim {
+    /// In a file: the majors that all of this holds for.
+    @std.Json(omit_empty: true) pub majors: Vec<u32> = []
+    pub function: str
+    pub header: str
+    pub c_type: str
+    /// "void", "value", "owned", "allocated", "same", "borrowed", "static", "builtin" or "open".
+    pub result: str
+    @std.Json(omit_empty: true) pub result_grade: str = ""
+    /// For "owned": the functions that end it, most used first, and how many callers do.
+    @std.Json(omit_empty: true) pub release: Vec<str> = []
+    /// For "same" and "borrowed": the parameters it comes from.
+    @std.Json(omit_empty: true) pub from: Vec<str> = []
+    @std.Json(omit_empty: true) pub null: str = ""
+    @std.Json(omit_empty: true) pub null_grade: str = ""
+    /// Flags that rule out NULL: "missing_ok=false".
+    @std.Json(omit_empty: true) pub null_never_if: Vec<str> = []
+    pub state: str
+    pub state_grade: str
+    @std.Json(omit_empty: true) pub snapshot: str = ""
+    pub throws: str
+    @std.Json(omit_empty: true) pub params: Vec<ParamClaim> = []
+    /// For a function such as `LockBuffer`, which turns something on or off by a constant: the argument, the
+    /// constant's argument, and the constants from off to most on.
+    @std.Json(omit_empty: true) pub switches: Vec<str> = []
+    /// The thing that a call begins, though C does not say so, and the functions that end it. With `begins_if`, only if the
+    /// answer is that.
+    @std.Json(omit_empty: true) pub begins: str = ""
+    @std.Json(omit_empty: true) pub begins_if: str = ""
+    @std.Json(omit_empty: true) pub begins_grade: str = ""
+    @std.Json(omit_empty: true) pub ended_by: Vec<str> = []
+    /// The thing that a call ends. While an error waits, "runs": it is what callers do then; "skipped": the abort does it.
+    @std.Json(omit_empty: true) pub finishes: str = ""
+    @std.Json(omit_empty: true) pub after_error: str = ""
+    /// If it fails, "back": callers then end the thing in another way, so the failure has to hand it back.
+    @std.Json(omit_empty: true) pub if_it_fails: str = ""
+    /// What is not known but does not keep the function from being used.
+    @std.Json(omit_empty: true) pub notes: Vec<str> = []
+    /// What a person still has to decide.
+    @std.Json(omit_empty: true) pub open: Vec<str> = []
+    /// Callers seen: calls, released, partly released, dropped, handed on, tested, read untested. Not in a file.
+    @std.Json(omit_empty: true) pub callers: Vec<u64> = []
+}
+
+@derive(std.Json)
+pub struct ArgumentClaim {
+    pub name: str
+    @std.Json(omit_empty: true) pub c_type: str = ""
+    /// "never" or "maybe"; only for pointers. "maybe" is "strict" if nothing is known.
+    @std.Json(omit_empty: true) pub null: str = ""
+    @std.Json(omit_empty: true) pub null_grade: str = ""
+    /// What it points at lasts at least for the call. "proved" if it is a local variable of the caller, so not a bit longer.
+    @std.Json(omit_empty: true) pub call_only: str = ""
+    /// Where three or more implementations keep it after the call.
+    @std.Json(omit_empty: true) pub kept: Vec<str> = []
+    /// It is what the author gave as this parameter of the function that takes the callback.
+    @std.Json(omit_empty: true) pub given_as: str = ""
+    /// What is locked at every call: "LockBuffer 1" or "LOCKMODE 3".
+    @std.Json(omit_empty: true) pub held: str = ""
+    /// It is empty before the call and read after it: "always", or only after the answer true ("on yes") or false.
+    @std.Json(omit_empty: true) pub fill: str = ""
+}
+
+@derive(std.Json)
+pub struct CallbackClaim {
+    @std.Json(omit_empty: true) pub majors: Vec<u32> = []
+    /// `ExecutorStart_hook`, `IndexAmRoutine.amgettuple` or `table_index_build_scan(callback)`.
+    pub callback: str
+    /// "hook", "member" or "parameter".
+    pub kind: str
+    pub header: str
+    pub c_type: str
+    /// Calls in the server. Not in a file.
+    @std.Json(omit_empty: true) pub calls: Option<u64> = .None
+    /// "required", "optional", or "error" if doing without it is an error once Postgres wants to call it. It is "strict" if
+    /// that is open.
+    @std.Json(omit_empty: true) pub needed: str = ""
+    @std.Json(omit_empty: true) pub needed_grade: str = ""
+    /// What Postgres calls instead if there is none.
+    @std.Json(omit_empty: true) pub default: str = ""
+    /// For a hook: "must" if the previous one, or the default, has to run.
+    @std.Json(omit_empty: true) pub chain: str = ""
+    /// "void", "ignored", "value", "allocated", "borrowed", "static" or "open".
+    pub result: str
+    @std.Json(omit_empty: true) pub result_grade: str = ""
+    @std.Json(omit_empty: true) pub from: Vec<str> = []
+    /// The function that Postgres ends the result with.
+    @std.Json(omit_empty: true) pub ended_by: str = ""
+    @std.Json(omit_empty: true) pub null: str = ""
+    @std.Json(omit_empty: true) pub null_grade: str = ""
+    /// "transaction", or "none" if some call may come without one. It is "strict" if that is open.
+    pub state: str
+    @std.Json(omit_empty: true) pub state_grade: str = ""
+    /// The memory context that is current, by the variable or the member that holds it, or "several".
+    @std.Json(omit_empty: true) pub context: str = ""
+    @std.Json(omit_empty: true) pub context_grade: str = ""
+    /// Each is "yes", "open" or "not seen". Only the calls and their callers nearby were looked at, so that is not a no.
+    pub critical: str
+    pub interrupts_held: str
+    pub lwlocks_held: str
+    /// Whether the callback may raise an error: "may" or "must not". It is "strict" if that is open.
+    pub error: str
+    @std.Json(omit_empty: true) pub error_grade: str = ""
+    @std.Json(omit_empty: true) pub params: Vec<ArgumentClaim> = []
+    @std.Json(omit_empty: true) pub open: Vec<str> = []
+    /// The first few calls and implementations.
+    @std.Json(omit_empty: true) pub called_at: Vec<str> = []
+    @std.Json(omit_empty: true) pub implemented_by: Vec<str> = []
+}

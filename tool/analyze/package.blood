@@ -1,7 +1,14 @@
-/// Reads Postgres source with clang and derives facts about each function. See README.md.
+/// Reads Postgres source with clang and derives how each function must be used. See README.md.
 Package {
     name: "analyze"
     src: "src"
     entry: "analyze.main"
     ffi: Ffi {}
+    deps: [
+        Dep { name: "base" }
+        Dep { name: "rules" }
+        Dep { name: "bindgen" }
+        Dep { name: "headers" }
+        Dep { name: "postgres", caps: [.Clock, .Fs, .Net, .Random] }
+    ]
 }

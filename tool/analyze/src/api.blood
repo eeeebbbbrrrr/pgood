@@ -16,70 +16,6 @@ pub const ENOUGH: u64 = 3
 /// Evidence that is further away than this, in calls, says little: the way there may be one that this caller never takes.
 pub const NEAR: u64 = 4
 
-@derive(std.Json)
-pub struct ParamClaim {
-    pub name: str
-    pub c_type: str
-    /// "never" or "maybe"; only for pointers.
-    @std.Json(omit_empty: true) pub null: str = ""
-    @std.Json(omit_empty: true) pub null_grade: str = ""
-    /// Where the pointer is kept: "result", a parameter, or "elsewhere".
-    @std.Json(omit_empty: true) pub kept: Vec<str> = []
-    /// The call ends the argument's life: "memory", "context", "owner", "system" or "pointer".
-    @std.Json(omit_empty: true) pub ends: str = ""
-    @std.Json(omit_empty: true) pub written: str = ""
-    /// What the caller must have done: "LockBuffer 2 BUFFER_LOCK_EXCLUSIVE" or "LOCKMODE 3 RowExclusiveLock".
-    @std.Json(omit_empty: true) pub needs: str = ""
-    @std.Json(omit_empty: true) pub needs_grade: str = ""
-    /// "output": it says something only after the answer true. "object": the same, of an object that lives on.
-    /// "filled": the object must have been filled like that.
-    @std.Json(omit_empty: true) pub filled: str = ""
-}
-
-@derive(std.Json)
-pub struct Claim {
-    pub function: str
-    pub header: str
-    pub c_type: str
-    pub inline: bool
-    /// "void", "value", "owned", "allocated", "same", "borrowed", "static", "builtin" or "open".
-    pub result: str
-    @std.Json(omit_empty: true) pub result_grade: str = ""
-    /// For "owned": the functions that end it, most used first, and how many callers do.
-    @std.Json(omit_empty: true) pub release: Vec<str> = []
-    /// For "same" and "borrowed": the parameters it comes from.
-    @std.Json(omit_empty: true) pub from: Vec<str> = []
-    @std.Json(omit_empty: true) pub null: str = ""
-    @std.Json(omit_empty: true) pub null_grade: str = ""
-    /// Flags that rule out NULL: "missing_ok=false".
-    @std.Json(omit_empty: true) pub null_never_if: Vec<str> = []
-    pub state: str
-    pub state_grade: str
-    @std.Json(omit_empty: true) pub snapshot: str = ""
-    pub throws: str
-    @std.Json(omit_empty: true) pub params: Vec<ParamClaim> = []
-    /// For a function such as `LockBuffer`, which turns something on or off by a constant: the argument, the
-    /// constant's argument, and the constants from off to most on.
-    @std.Json(omit_empty: true) pub switches: Vec<str> = []
-    /// The thing that a call begins, though C does not say so, and the functions that end it. With `begins_if`, only if the
-    /// answer is that.
-    @std.Json(omit_empty: true) pub begins: str = ""
-    @std.Json(omit_empty: true) pub begins_if: str = ""
-    @std.Json(omit_empty: true) pub begins_grade: str = ""
-    @std.Json(omit_empty: true) pub ended_by: Vec<str> = []
-    /// The thing that a call ends. While an error waits, "runs": it is what callers do then; "skipped": the abort does it.
-    @std.Json(omit_empty: true) pub finishes: str = ""
-    @std.Json(omit_empty: true) pub after_error: str = ""
-    /// If it fails, "back": callers then end the thing in another way, so the failure has to hand it back.
-    @std.Json(omit_empty: true) pub if_it_fails: str = ""
-    /// What is not known but does not keep the function from being used.
-    @std.Json(omit_empty: true) pub notes: Vec<str> = []
-    /// What a person still has to decide.
-    @std.Json(omit_empty: true) pub open: Vec<str> = []
-    /// Callers seen: calls, released, partly released, dropped, handed on, tested, read untested.
-    pub callers: Vec<u64>
-}
-
 pub struct Declaration { pub name: str, pub c_type: str, pub inline: bool, pub sql: bool, pub header: str }
 
 pub fn read_declarations(index: str) -> Vec<Declaration> {
@@ -115,26 +51,17 @@ pub fn read_structs(index: str) -> Set<str> {
     out
 }
 
-/// The result and the parameters in a C function type.
-pub fn split_type(c_type: str) -> (str, Vec<str>) {
-    let open: u64 = 0
-    while open < c_type.len() && c_type.byte(open) != '(' { open += 1 }
-    let params = split_args(c_type[open + 1..bracket_end(c_type, open) - 1])
-    if params.len() == 1 && params[0] == "void" { params = [] }
-    (c_type[0..open].trim(), move params)
-}
-
 /// Integers for which zero means "none", as their `Invalid..` macros say.
 const NONE_IS_ZERO: str = "Oid RegProcedure Buffer TransactionId MultiXactId XLogRecPtr SubTransactionId regproc"
 
-pub fn Graph.claims(g: Graph, c: Contracts, h: Habits, v: Verdicts, declarations: Vec<Declaration>, structs: Set<str>) -> Vec<Claim> {
+pub fn Graph.claims(g: Graph, c: Contracts, h: Habits, v: Verdicts, declarations: Vec<Declaration>, structs: Set<str>) -> Vec<rules.Claim> {
     let owners = g.owned(c)
     let allocates = g.allocates()
     let handles = g.handles(c, owners, declarations)
-    let out: Vec<Claim> = []
+    let out: Vec<rules.Claim> = []
     for d in declarations {
-        let (result, types) = split_type(d.c_type)
-        let claim = Claim { function: d.name.clone(), header: d.header.clone(), c_type: d.c_type.clone(), inline: d.inline, result: "open", result_grade: "", release: [], from: [], null: "", null_grade: "", null_never_if: [], state: "", state_grade: "open", snapshot: "", throws: "", params: [], switches: [], open: [], callers: [] }
+        let (result, types) = rules.split_type(d.c_type)
+        let claim = rules.Claim { function: d.name.clone(), header: d.header.clone(), c_type: d.c_type.clone(), result: "open", result_grade: "", release: [], from: [], null: "", null_grade: "", null_never_if: [], state: "", state_grade: "open", snapshot: "", throws: "", params: [], switches: [], open: [], callers: [] }
         if d.sql { claim.result = "builtin"; claim.state = "transaction"; claim.state_grade = "proved"; claim.throws = "error"; out.push(move claim); continue }
         let .Some(id) = g.declared(d) else { claim.open.push("no source in this build"); out.push(move claim); continue }
         let f = g.functions[id]
@@ -188,7 +115,7 @@ priv fn Graph.handles(g: Graph, c: Contracts, owners: Vec<Option<Owned>>, declar
     let habit: Map<str, (u64, u64)> = Map.new()
     for d in declarations {
         let .Some(id) = g.declared(d) else { continue }
-        let (result, types) = split_type(d.c_type)
+        let (result, types) = rules.split_type(d.c_type)
         for p in 0..types.len() { if p < g.functions[id].params.len() && result == "void" && types.len() <= 2 && c.ends(id, p) is .Some(how) && how != .Pointer {
             if how != .Memory && c.demands(id, p) { enders.insert(types[p].clone(), d.name.clone()) }
             if how != .Owner { let known = out.enders.lookup(types[p]) ?? []; known.push(Ender { name: d.name.clone(), header: d.header.clone(), demands: c.demands(id, p) }); out.enders.insert(types[p].clone(), move known) }
@@ -265,7 +192,7 @@ priv fn Graph.owned(g: Graph, c: Contracts) -> Vec<Option<Owned>> {
     out
 }
 
-priv fn Graph.claim_result(g: Graph, c: Contracts, id: u64, c_type: str, types: Vec<str>, handles: Handles, owners: Vec<Option<Owned>>, fresh: bool, structs: Set<str>, mut claim: Claim) {
+priv fn Graph.claim_result(g: Graph, c: Contracts, id: u64, c_type: str, types: Vec<str>, handles: Handles, owners: Vec<Option<Owned>>, fresh: bool, structs: Set<str>, mut claim: rules.Claim) {
     let f = g.functions[id]
     if c_type == "void" { claim.result = "void"; return }
     if owners[id] is .Some(o) {
@@ -339,12 +266,12 @@ priv fn Graph.claim_result(g: Graph, c: Contracts, id: u64, c_type: str, types: 
     claim.null_grade = grade.text()
 }
 
-priv fn Graph.claim_param(g: Graph, c: Contracts, h: Habits, id: u64, p: u64, types: Vec<str>, handles: Handles, structs: Set<str>, mut claim: Claim) {
+priv fn Graph.claim_param(g: Graph, c: Contracts, h: Habits, id: u64, p: u64, types: Vec<str>, handles: Handles, structs: Set<str>, mut claim: rules.Claim) {
     let c_type = types[p]
     let f = g.functions[id]
     // Some processors pass a struct as the address of a copy, and the IR does not say that it is one.
     let pointer = f.pointers[p] && !structs.contains(c_type)
-    let out = ParamClaim { name: f.params[p].clone(), c_type: c_type.clone(), null: "", null_grade: "", kept: [], ends: "", written: "", needs: "", needs_grade: "", filled: "" }
+    let out = rules.ParamClaim { name: f.params[p].clone(), c_type: c_type.clone(), null: "", null_grade: "", kept: [], ends: "", written: "", needs: "", needs_grade: "", filled: "" }
     // An integer that is no handle, such as the number of a cache, cannot end.
     let handle = pointer || handles.numbers.contains(c_type)
     if c.ends(id, p) is .Some(means) && means != .Pointer {

@@ -1,5 +1,5 @@
 Workspace {
-    members: ["base", "headers", "bindgen", "analyze", "source", "schema", "postgres", "link", "project", "testing", "cli"]
+    members: ["base", "headers", "rules", "bindgen", "analyze", "source", "schema", "postgres", "link", "project", "testing", "cli"]
     grants: [
         Grant { via: ["pg", "tls"], caps: [.Fs] }
         Grant { via: ["pg", "tls.io"], caps: [.Fs, .Net] }

@@ -12,12 +12,8 @@
 /// | a lock taken by a constant | a guard for each constant that borrows what it locks: `BufferShare`, `BufferExclusive` |
 /// | a relation lock mode | a type parameter of what was opened: `Table<RowExclusiveLock>` |
 /// | an output that counts only if the answer is true | `Option` |
-namespace analyze
+namespace bindgen
 
-const SCALARS: str = "int=i32 int32=i32 uint32=u32 Oid=u32 BlockNumber=u32 TransactionId=u32 RegProcedure=u32 bool=bool int16=i16 AttrNumber=i16 uint16=u16 OffsetNumber=u16 int64=i64 uint64=u64 Size=u64 Datum=u64 XLogRecPtr=u64 double=f64 LOCKMODE=i32"
-const KEYWORDS: str = "test requires region recur in from move mut view match fn let type trait impl for while loop if else fails needs priv pub struct enum linear service self true false return defer try catch and or not is as const use namespace where"
-/// What a name starts with if the function ends something. English, not Postgres.
-const VERBS: str = "unregister release destroy detach finish close clean clear delete drop free end pop put stop exit reset"
 
 /// The ways in which functions hand out one C type.
 priv struct Shape {
@@ -52,98 +48,44 @@ pub struct Emitted {
     pub functions: u64
 }
 
-/// The name of a C type without `const`, `struct` and stars.
-pub fn base_type(c_type: str) -> str {
-    let words = [w.clone() for w in c_type.replace("*", " ").split_whitespace() if w != "const" && w != "struct"]
-    let name = std.text.join(words, "_").replace("(", "").replace(")", "").replace(",", "_").replace("[", "_").replace("]", "")
-    let depth = c_type.split("*").len()
-    if depth > 2 { "${name}_array" } else if name == "char" { "CString" } else if name == "void" { "Pointer" } else if depth == 2 && scalar(name) is .Some(_) { "${name}_pointer" } else { name }
-}
-
-pub fn argument_name(name: str) -> str {
-    let short = name.split(".")[0].clone()
-    if KEYWORDS.split_whitespace().contains(short) { "${short}_" } else { short }
-}
-
-pub fn scalar(c_type: str) -> Option<str> {
-    for pair in SCALARS.split_whitespace() { let sides = pair.split("="); if sides[0] == c_type { return .Some(sides[1].clone()) } }
-    .None
-}
-
-/// The words of a C name in lower case: `ReleaseSysCache` and `index_endscan` have three and two.
-pub fn name_words(name: str) -> Vec<str> {
-    let out: Vec<str> = []
-    let word = ""
-    for i in 0..name.len() {
-        let c = name.byte(i)
-        let upper = c >= 'A' && c <= 'Z'
-        // A capital starts a word after a small letter, or before one: `TIDBitmap`.
-        let starts = upper && i > 0 && (!(name.byte(i - 1) >= 'A' && name.byte(i - 1) <= 'Z') || i + 1 < name.len() && name.byte(i + 1) >= 'a' && name.byte(i + 1) <= 'z')
-        if (c == '_' || starts) && word != "" { out.push(move word); word = "" }
-        if c != '_' { word.push(name[i..i + 1]) }
-    }
-    if word != "" { out.push(move word) }
-    [std.text.ascii_lower_str(w) for w in out]
-}
-
-/// The words as a type name.
-pub fn type_name(words: Vec<str>) -> str {
-    let out = ""
-    for w in words { if w != "" { let first = std.text.ascii_upper_str(w); out.push("${first[0..1]}${w[1..w.len()]}") } }
-    out
-}
-
-/// What a function ends, by its name: `ReleaseSysCache` ends a `SysCache`, `index_endscan` an `IndexScan`.
-pub fn ended_name(function: str) -> str {
-    let words = name_words(function)
-    let verbs = VERBS.split_whitespace()
-    for i in 0..words.len() {
-        for v in verbs {
-            if words[i] == v { words[i] = ""; return type_name(words) }
-            if words[i].starts_with(v) && words[i].len() > v.len() + 2 { words[i] = words[i][v.len()..words[i].len()].clone(); return type_name(words) }
-        }
-    }
-    type_name(words)
-}
-
 /// The words of a constant that its function and its type do not say already: `BUFFER_LOCK_SHARE` of `LockBuffer` is `Share`.
 priv fn constant_suffix(constant: str, function: str) -> str {
-    let known = name_words(function)
-    let left = [w.clone() for w in name_words(constant) if !known.contains(w)]
-    if left.is_empty() { type_name(name_words(constant)) } else { type_name(left) }
+    let known = rules.name_words(function)
+    let left = [w.clone() for w in rules.name_words(constant) if !known.contains(w)]
+    if left.is_empty() { rules.type_name(rules.name_words(constant)) } else { rules.type_name(left) }
 }
 
 priv fn Shape.single(s: Shape) -> bool { s.groups.len() == 1 && !s.plain && !s.new }
 
-priv fn is_true_or_false(c: Claim) -> bool { c.result == "value" && c.c_type.starts_with("bool (") }
+priv fn is_true_or_false(c: rules.Claim) -> bool { c.result == "value" && c.c_type.starts_with("bool (") }
 
 /// The type of an output that becomes part of the answer.
-priv fn output_type(c: Claim, p: ParamClaim) -> Option<str> { if p.filled == "output" && is_true_or_false(c) && p.c_type.ends_with("*") { scalar(p.c_type[0..p.c_type.len() - 1].trim()) } else { .None } }
+priv fn output_type(c: rules.Claim, p: rules.ParamClaim) -> Option<str> { if p.filled == "output" && is_true_or_false(c) && p.c_type.ends_with("*") { rules.scalar(p.c_type[0..p.c_type.len() - 1].trim()) } else { .None } }
 
 priv struct Plan { shapes: Map<str, Shape>, c_types: Set<str>, ends_with: Map<str, str> }
 
 /// The ending function that names the duty of an owned result: the most used one that asks for nothing else.
-priv fn main_ender(c: Claim, compound: Set<str>) -> str {
+priv fn main_ender(c: rules.Claim, compound: Set<str>) -> str {
     for r in c.release { if !compound.contains(r) { return r.clone() } }
     c.release[0].clone()
 }
 
 /// `others` are the claims about other versions: a field has one name in all of them.
-priv fn plan(claims: Vec<Claim>, others: Vec<Vec<Claim>>) -> Plan {
+priv fn plan(claims: Vec<rules.Claim>, others: Vec<Vec<rules.Claim>>) -> Plan {
     let out = Plan { shapes: Map.new(), c_types: Set.new(), ends_with: Map.new() }
     let compound: Set<str> = Set.new()
     for c in claims { if c.params.any({ p => p.ends != "" && p.needs != "" }) || c.params.len() == 0 { compound.insert(c.function.clone()) } }
     for c in claims {
         if c.result == "builtin" { continue }
-        let (result, types) = split_type(c.c_type)
-        let name = base_type(result)
+        let (result, types) = rules.split_type(c.c_type)
+        let name = rules.base_type(result)
         out.c_types.insert(name.clone())
         for i in 0..c.params.len() {
             let p = c.params[i]
-            let base = base_type(p.c_type)
+            let base = rules.base_type(p.c_type)
             out.c_types.insert(base.clone())
             let s = out.shapes.remove(base) ?? Shape {}
-            s.names.insert(argument_name(p.name), (s.names.lookup(argument_name(p.name)) ?? 0) + 1)
+            s.names.insert(rules.argument_name(p.name), (s.names.lookup(rules.argument_name(p.name)) ?? 0) + 1)
             if p.ends == "memory" && s.frees == "" && c.result == "void" && types.len() == 1 && c.open.is_empty() { s.frees = c.function.clone() }
             if p.filled == "object" { s.filled = true }
             let words = p.needs.split_whitespace()
@@ -168,9 +110,9 @@ priv fn plan(claims: Vec<Claim>, others: Vec<Vec<Claim>>) -> Plan {
         out.shapes.insert(move name, move s)
     }
     for list in others { for c in list { for a in c.params {
-        let base = base_type(a.c_type)
+        let base = rules.base_type(a.c_type)
         let .Some(s) = out.shapes.remove(base) else { continue }
-        s.names.insert(argument_name(a.name), (s.names.lookup(argument_name(a.name)) ?? 0) + 1)
+        s.names.insert(rules.argument_name(a.name), (s.names.lookup(rules.argument_name(a.name)) ?? 0) + 1)
         out.shapes.insert(base, move s)
     } } }
     let duties: Vec<str> = []
@@ -183,8 +125,8 @@ priv fn plan(claims: Vec<Claim>, others: Vec<Vec<Claim>>) -> Plan {
 priv fn Plan.owned(p: Plan, base: str, ender: str) -> str {
     let .Some(s) = p.shapes.get_view(base) else { return base.clone() }
     if s.single() { return base.clone() }
-    let name = ended_name(ender)
-    if ender == s.frees && s.enders.any({ e => ended_name(e) == name }) { return "New$name" }
+    let name = rules.ended_name(ender)
+    if ender == s.frees && s.enders.any({ e => rules.ended_name(e) == name }) { return "New$name" }
     if name == "" { "Owned$base" } else if name == base || p.c_types.contains(name) { "Owned$name" } else { name }
 }
 
@@ -196,10 +138,10 @@ priv fn Shape.field(s: Shape) -> str {
     best
 }
 
-priv fn mode_words(mode: str) -> Vec<str> { [w.clone() for w in name_words(mode) if w != "lock"] }
+priv fn mode_words(mode: str) -> Vec<str> { [w.clone() for w in rules.name_words(mode) if w != "lock"] }
 
 /// The module for `headers`. `modes` are the names of the lock modes, by number.
-pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, modes: Map<str, str>, callbacks: Vec<CallbackClaim>, implement: Vec<str>) -> Emitted {
+pub fn emit(claims: Vec<rules.Claim>, others: Vec<Vec<rules.Claim>>, headers: Vec<str>, modes: Map<str, str>, callbacks: Vec<rules.CallbackClaim>, implement: Vec<str>) -> Emitted {
     let p = plan(claims, others)
     let none = Shape {}
     let out = Emitted { text: "", left_out: [], functions: 0 }
@@ -222,13 +164,13 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
         let k = callbacks[w.claim]
         if k.kind != "parameter" { continue }
         let function = k.callback.split("(")[0].clone()
-        let state = if k.params.find_index({ a => is_untyped(a.c_type) && a.given_as != "" }) is .Some(i) { k.params[i].given_as.clone() } else { "" }
+        let state = if k.params.find_index({ a => rules.is_untyped(a.c_type) && a.given_as != "" }) is .Some(i) { k.params[i].given_as.clone() } else { "" }
         given.insert(function.clone(), (k.callback[function.len() + 1..k.callback.len() - 1].clone(), w.by.clone(), state, w.state.clone()))
         if !claims.any({ c => c.function == function && headers.contains(c.header) }) { out.left_out.push("$function: add its header, so that ${w.by} can be passed to it") }
     }
     for c in claims {
         if !headers.contains(c.header) { continue }
-        let (result, types) = split_type(c.c_type)
+        let (result, types) = rules.split_type(c.c_type)
         // What is open about an argument that may be missing is no question as long as nobody gives it.
         let missing: Vec<str> = []
         for a in c.params { if a.null == "maybe" && !c.from.contains(a.name) && (c.open.contains("whether it ends ${a.name}") || c.open.contains("how long ${a.name} is kept")) { missing.push(a.name.clone()) } }
@@ -244,7 +186,7 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
         let at: u64 = if c.state == "anytime" { 0 } else { 1 }
         let service = services[at].0.clone()
         let throws = if c.throws != "no" && !c.params.any({ a => a.ends != "" }) { " fails { Error }" } else { "" }
-        let base = base_type(result)
+        let base = rules.base_type(result)
         let s: view Shape = p.shapes.get_view(base) ?? none
         // A mode in the type needs a type parameter, which an operation of a service cannot have.
         let ender = p.ends_with.lookup(c.function) ?? ""
@@ -259,12 +201,12 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
         let answers: Vec<str> = []
         for i in 0..types.len() {
             let a = c.params[i]
-            let name = argument_name(a.name)
+            let name = rules.argument_name(a.name)
             if missing.contains(a.name) { continue }
             if output_type(c, a) is .Some(t) { answers.push(t); continue }
-            let kind = base_type(types[i])
+            let kind = rules.base_type(types[i])
             let k: view Shape = p.shapes.get_view(kind) ?? none
-            let type_text: str = scalar(types[i]) ?? kind
+            let type_text: str = rules.scalar(types[i]) ?? kind
             let how = ""
             if a.ends != "" {
                 how = "move "
@@ -278,13 +220,13 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
             } else if a.null != "" || k.single() {
                 used.insert(kind.clone())
                 let words = a.needs.split_whitespace()
-                if words.len() == 3 && words[0] == "LOCKMODE" { type_text = "$kind${type_name(mode_words(words[2]))}" }
+                if words.len() == 3 && words[0] == "LOCKMODE" { type_text = "$kind${rules.type_name(mode_words(words[2]))}" }
                 else if words.len() == 3 && k.guards.find_index({ g => g.constant == words[1] }) is .Some(g) { type_text = "$kind${k.guards[g].suffix}" }
                 else if a.filled == "object" { how = "mut " }
                 else if a.filled == "filled" { type_text = "${kind}Filled" }
                 // Of something that is only borrowed nobody could promise that no one else looks.
                 else if a.written.contains("written") && k.single() { how = "mut " }
-            } else if scalar(types[i]) is .None { plain_values.insert(kind.clone()) }
+            } else if rules.scalar(types[i]) is .None { plain_values.insert(kind.clone()) }
             if a.null == "maybe" { type_text = if how == "" && !k.single() { "Option<view $type_text>" } else { "Option<$type_text>" } }
             if a.kept.contains("result") || a.kept.contains(object) && is_true_or_false(c) || c.from.contains(a.name) || a.filled == "object" && is_true_or_false(c) { lenders.push(name.clone()) }
             arguments.push("$how$name: $type_text")
@@ -293,9 +235,9 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
             else { raw.push("$how$name: $type_text"); passed.push(if how == "" { name.clone() } else { "$how$name" }) }
         }
         if !c.switches.is_empty() {
-            let kind = base_type(types[c.params.find_index({ a => a.name == c.switches[0] }) ?? 0])
+            let kind = rules.base_type(types[c.params.find_index({ a => a.name == c.switches[0] }) ?? 0])
             let k: view Shape = p.shapes.get_view(kind) ?? none
-            let name = argument_name(c.switches[0])
+            let name = rules.argument_name(c.switches[0])
             let off = constant_suffix(c.switches[2].split_whitespace()[1], c.function)
             for g in k.guards {
                 services[at].1.push("    fn ${c.function}${g.suffix}(mut $name: $kind) -> $kind${g.suffix} from { $name }$throws;\n")
@@ -305,12 +247,12 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
             out.functions += 1
             continue
         }
-        let things: str = std.text.join(name_words(c.finishes), "_")
+        let things: str = std.text.join(rules.name_words(c.finishes), "_")
         if c.finishes != "" { begun.insert(c.finishes.clone()); if arguments.any({ a => a.starts_with("$things:") }) { things = "held_$things" }; arguments.push("move $things: ${c.finishes}") }
         let kept = c.result != "value" && c.result != "void"
         let answer: str = match c.result {
             "void" => "",
-            "value" => { if scalar(result) is .None { plain_values.insert(base.clone()) }; scalar(result) ?? base },
+            "value" => { if rules.scalar(result) is .None { plain_values.insert(base.clone()) }; rules.scalar(result) ?? base },
             "owned" => { used.insert(base.clone()); let own = p.owned(base, ender); if own != base { owned.insert(own.clone(), (base.clone(), ender.clone())) }; if moded { "$own<${if types.contains("LOCKMODE") { "L" } else { "AnyLock" }}>" } else { own } },
             "allocated" => { used.insert(base.clone()); if s.frees != "" { freed.insert(base.clone()); p.owned(base, s.frees) } else { "view $base" } },
             _ => { used.insert(base.clone()); "view $base" },
@@ -320,7 +262,7 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
         let in_context = c.result == "allocated" || c.from.contains("(the context)") || c.result == "static" || c.result == "owned" && s.leased && lenders.is_empty()
         if in_context { arguments.push("cx: Context"); lenders.push("cx") }
         if is_true_or_false(c) {
-            if c.params.find_index({ a => a.filled == "object" }) is .Some(i) { answer = "Option<view ${base_type(types[i])}Filled>"; kept = true }
+            if c.params.find_index({ a => a.filled == "object" }) is .Some(i) { answer = "Option<view ${rules.base_type(types[i])}Filled>"; kept = true }
             else if answers.len() == 1 { answer = "Option<${answers[0]}>" }
             else if answers.len() > 1 { answer = "Option<(${std.text.join(answers, ", ")})>" }
         }
@@ -329,7 +271,7 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
             begun.insert(c.begins.clone())
             if holding.contains(c.begins) {
                 kept = true
-                for a in c.params { if a.kept.contains("elsewhere") { lenders.push(argument_name(a.name)) } }
+                for a in c.params { if a.kept.contains("elsewhere") { lenders.push(rules.argument_name(a.name)) } }
                 if lenders.is_empty() { arguments.push("cx: Context"); lenders.push("cx") }
             }
             answer = if c.begins_if == "true" { "Option<${c.begins}>" } else if answer == "" { c.begins.clone() } else { "($answer, ${c.begins})" }
@@ -340,7 +282,7 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
             // The callback and what it is handed go together, so they are not two arguments.
             if given.lookup(c.function) is .Some((callback, layer, state, type_text)) && (state == "" || type_text != "") {
                 let fixed: Vec<str> = []
-                for a in arguments { if a.starts_with("${argument_name(callback)}: ") { continue }; fixed.push(if state != "" && a.starts_with("${argument_name(state)}: ") { "mut ${argument_name(state)}: $type_text" } else { a.clone() }) }
+                for a in arguments { if a.starts_with("${rules.argument_name(callback)}: ") { continue }; fixed.push(if state != "" && a.starts_with("${rules.argument_name(state)}: ") { "mut ${rules.argument_name(state)}: $type_text" } else { a.clone() }) }
                 services[at].1.push("    /// With the callback `$layer`${if state == "" { "" } else { ", which gets $state" }}.\n    fn ${c.function}_with_$layer(${std.text.join(fixed, ", ")})${if answer == "" { "" } else { " -> $answer" }}$lent$throws;\n")
                 if state != "" { services[at].1.push("    /// OPEN: whether $callback expects what is given as $state.\n") }
             }
@@ -368,13 +310,13 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
             functions.push("$head {\n    let ${words[1]} { ${k.field()}, ")
             k.demanded.for_each { n, _ => functions.push("held_$n, ") }
             functions.push(".. } = move ${words[0]}\n")
-            k.demanded.for_each { n, mode => functions.push("    let ${words[2]}${type_name(mode_words(mode))} { .. } = move held_$n\n") }
+            k.demanded.for_each { n, mode => functions.push("    let ${words[2]}${rules.type_name(mode_words(mode))} { .. } = move held_$n\n") }
             functions.push("    let ${words[2]} { p, .. } = move ${k.field()}\n    $call\n}\n")
             services[at].1.push("    fn ${c.function}_raw(${std.text.join(raw, ", ")})$throws;\n")
             continue
         }
         let make = "${p.owned(base, ender)} { ${s.field()}: $base { p }, "
-        s.demanded.for_each { n, mode => make.push("held_$n: $base${type_name(mode_words(mode))} { p }, ") }
+        s.demanded.for_each { n, mode => make.push("held_$n: $base${rules.type_name(mode_words(mode))} { p }, ") }
         make.push(if bounds.is_empty() { "mode: AnyLock { mode: 0 } }" } else { "mode: ${bounds[0]} }" })
         if c.null == "maybe" {
             functions.push("$head {\n    let .Some(p) = $call else { return .None }\n    .Some($make)\n}\n")
@@ -390,11 +332,11 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
     for name in used.items_view() { if p.shapes.get_view(name) is .Some(s) { if !s.moded.is_empty() { any_mode = true }; s.demanded.for_each { n, mode => demanded.insert(n, mode.clone()) } } }
     if any_mode {
         text.push("pub trait LockMode { fn number(m: Self) -> i32 }\n@derive(Copy) pub struct AnyLock { pub mode: i32 }\nimpl LockMode for AnyLock { fn number(m: Self) -> i32 { m.mode } }\n")
-        demanded.for_each { _, mode => text.push("pub trait AtLeast${type_name(mode_words(mode))} {}\n") }
+        demanded.for_each { _, mode => text.push("pub trait AtLeast${rules.type_name(mode_words(mode))} {}\n") }
         for n in 0u64..20u64 {
             let .Some(mode) = modes.lookup("$n") else { continue }
             text.push("@derive(Copy) pub struct $mode {}\nimpl LockMode for $mode { fn number(m: Self) -> i32 { $n } }\n")
-            demanded.for_each { least, name => if n >= least { text.push("impl AtLeast${type_name(mode_words(name))} for $mode {}\n") } }
+            demanded.for_each { least, name => if n >= least { text.push("impl AtLeast${rules.type_name(mode_words(name))} for $mode {}\n") } }
         }
     }
     let names: Vec<str> = [n.clone() for n in used.items_view()]
@@ -404,9 +346,9 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
         // By-value types are read from the bits; for the rest they are an address that is good as long as the view.
         if name == "Datum" { text.push("pub linear struct Datum { pub bits: u64 }\n"); continue }
         text.push("pub linear struct $name { priv p: u64${if s.single() && s.leased { ", priv lease: view Anchor" } else { "" }} }\n")
-        s.demanded.for_each { _, mode => text.push("pub linear struct $name${type_name(mode_words(mode))} { priv p: u64 }\n") }
+        s.demanded.for_each { _, mode => text.push("pub linear struct $name${rules.type_name(mode_words(mode))} { priv p: u64 }\n") }
         for i in 0..s.guards.len() {
-            text.push(if i == 0 { "pub linear struct $name${s.guards[i].suffix} { pub ${s.field()}: view $name }\n" } else { "pub linear struct $name${s.guards[i].suffix} { pub ${std.text.join(name_words(s.guards[i - 1].suffix), "_")}: $name${s.guards[i - 1].suffix} }\n" })
+            text.push(if i == 0 { "pub linear struct $name${s.guards[i].suffix} { pub ${s.field()}: view $name }\n" } else { "pub linear struct $name${s.guards[i].suffix} { pub ${std.text.join(rules.name_words(s.guards[i - 1].suffix), "_")}: $name${s.guards[i - 1].suffix} }\n" })
         }
         if s.filled {
             text.push("pub linear struct ${name}Filled { pub ${s.field()}: $name }\n")
@@ -427,11 +369,11 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
         let s: view Shape = p.shapes.get_view(base) ?? none
         if !s.moded.contains(ender) { text.push("pub linear struct $own { pub ${s.field()}: $base${if s.leased { ", priv lease: view Anchor" } else { "" }} }\n"); continue }
         text.push("pub linear struct $own<L> { pub ${s.field()}: $base, ")
-        s.demanded.for_each { n, mode => text.push("priv held_$n: $base${type_name(mode_words(mode))}, ") }
+        s.demanded.for_each { n, mode => text.push("priv held_$n: $base${rules.type_name(mode_words(mode))}, ") }
         text.push("priv mode: L }\n")
         s.demanded.for_each { n, mode =>
             let words = mode_words(mode)
-            text.push("pub fn $own.${std.text.join(words, "_")}<L: AtLeast${type_name(words)}>(o: $own<L>) -> view $base${type_name(words)} from { o } { o.held_$n }\n")
+            text.push("pub fn $own.${std.text.join(words, "_")}<L: AtLeast${rules.type_name(words)}>(o: $own<L>) -> view $base${rules.type_name(words)} from { o } { o.held_$n }\n")
         }
     }
     let values: Vec<str> = [n.clone() for n in plain_values.items_view()]

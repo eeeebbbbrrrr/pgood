@@ -49,28 +49,11 @@ define void @odd() !dbg !3 {
   tail call void @from_nowhere()
   ret void
 }
-define void @link_into(ptr %item, ptr %list) !dbg !4 {
-  store ptr %item, ptr %list, align 8
-  ret void
-}
-define void @link_local(ptr %item) !dbg !5 {
-  %here = alloca ptr, align 8
-  call void @link_into(ptr %item, ptr %here)
-  ret void
-}
-define void @link_global(ptr %item) !dbg !6 {
-  %l = load ptr, ptr @all, align 8
-  call void @link_into(ptr %item, ptr %l)
-  ret void
-}
 declare void @ExceptionalCondition(ptr, ptr, i32)
 !0 = !DIFile(filename: "src/backend/b.c", directory: "/x")
 !1 = distinct !DISubprogram(name: "check", file: !0, line: 1)
 !2 = distinct !DISubprogram(name: "quiet", file: !0, line: 2)
 !3 = distinct !DISubprogram(name: "odd", file: !0, line: 3)
-!4 = distinct !DISubprogram(name: "link_into", file: !0, line: 4)
-!5 = distinct !DISubprogram(name: "link_local", file: !0, line: 5)
-!6 = distinct !DISubprogram(name: "link_global", file: !0, line: 6)
 """), false)
     g.add(Module.parse("""
 define void @ExceptionalCondition(ptr %a, ptr %b, i32 %c) {
@@ -81,26 +64,21 @@ define void @ExceptionalCondition(ptr %a, ptr %b, i32 %c) {
     g
 }
 
-priv fn fact(name: str) -> Fact fails { NotFound } {
+/// Whether a function can throw, and the next function on the way.
+priv fn throws(name: str) -> (str, str) fails { NotFound } {
     let g = server()
-    let facts = g.facts(g.verdicts(Externals.new()), Detail { statics: true, calls: true })
-    let .Some(at) = facts.find_index({ f => f.function == name }) else { fail NotFound {} }
-    facts[at].clone()
+    let v = g.verdicts(Externals.new())
+    let .Some(id) = g.find(name) else { fail NotFound {} }
+    (v.throws[id].text(), if v.via[id] is .Some(site) { g.functions[site.to].name.clone() } else { "" })
 }
 
-test "an error is found through a static function" {
-    let f = fact("open")?
-    assert f.throws == "error" && f.via == "check"
-}
+test "an error is found through a static function" { assert throws("open")? == ("error", "check") }
 
-test "static functions with one name stay apart" {
-    assert fact("quiet")?.throws == "no"
-}
+test "static functions with one name stay apart" { assert throws("quiet")?.0 == "no" }
 
 test "a function pointer and an unknown function count as able to throw" {
-    assert fact("palloc")?.throws == "indirect"
-    let f = fact("odd")?
-    assert f.throws == "unknown" && f.via == "from_nowhere"
+    assert throws("palloc")?.0 == "indirect"
+    assert throws("odd")? == ("unknown", "from_nowhere")
 }
 
 test "what an ereport says is recorded" {
@@ -110,14 +88,9 @@ test "what an ereport says is recorded" {
 }
 
 test "a new object is followed through its callers" {
-    let f = fact("open")?
-    assert f.allocates == "always" && f.context == "current" && f.returns_null == ""
-}
-
-test "a stored argument is followed to where it is stored" {
-    assert fact("link_into")?.keeps == ["item in list"]
-    assert fact("link_local")?.keeps.is_empty()
-    assert fact("link_global")?.keeps == ["item"]
+    let g = server()
+    let .Some(id) = g.find("open") else { assert false; return }
+    assert g.allocates()[id] == (Allocates.Always, true)
 }
 
 test "the explanation names each step" {

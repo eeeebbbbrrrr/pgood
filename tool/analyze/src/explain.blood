@@ -1,0 +1,12 @@
+namespace analyze
+
+/// The way from a function to its throw, one call a line.
+pub fn Graph.explain(g: Graph, v: Verdicts, id: u64) -> str {
+    let out = "${g.functions[id].name}: ${v.throws[id].text()}\n"
+    let at = id
+    while v.via[at] is .Some(site) {
+        out.push("  ${g.functions[at].file}:${site.line}: ${g.functions[at].name} calls ${g.functions[site.to].name}\n")
+        at = site.to
+    }
+    out
+}

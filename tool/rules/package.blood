@@ -1,0 +1,3 @@
+/// What is known about how Postgres functions must be used: the form in which it is kept, and names for it. See
+/// docs/plan/07-rules-and-pgapi.md.
+Package { name: "rules", src: "src" }

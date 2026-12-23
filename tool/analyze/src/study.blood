@@ -1,0 +1,167 @@
+/// From source trees to what `rules/contracts.jsonl` says. `pgood` can call this; main.blood is the program for PGOOD's own use.
+namespace analyze
+
+/// A built source tree, and the declarations of its headers: bindgen's index.txt.
+pub struct Sources { pub tree: str, pub index: str }
+
+/// One tree, compiled. `whole` is false if part of the server was left out.
+pub struct Read { pub graph: Graph, pub verdicts: Verdicts, pub version: str, pub summary: str, pub whole: bool, pub tree: str, pub index: str }
+
+/// What the source of one version says, and what is needed to hold it against core.
+pub struct Studied { pub known: rules.Contracts, pub contracts: Contracts, pub habits: Habits, pub ids: Vec<Option<u64>>, pub found: Vec<Callback>, pub pairs: Vec<Pair> }
+
+pub fn read_tree(s: Sources, clang: str, jobs: u64) -> Read needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc } fails { std.sys.IoError, std.Malformed, Unusable } {
+    let t = Tree.open(s.tree)?
+    let version = defined_text(std.sys.Fs.read_text("${s.tree}/src/include/pg_config.h")?, "PG_VERSION")
+    let scratch = std.r#test.TempDir.with_prefix("analyze")?
+    defer std.r#test.TempDir.close_quiet(move scratch)
+    let g = compile(mut t, clang, jobs, scratch.path())?
+    let v = g.verdicts(Externals.new())
+    let said = summary(g, v, t, version)
+    let whole = !t.skipped.any({ x => x.needs_attention() })
+    Read { graph: move g, verdicts: move v, version, summary: said, whole, tree: s.tree.clone(), index: s.index.clone() }
+}
+
+/// What this version shows by itself.
+pub fn study(mut r: Read) -> Studied needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let declarations = read_declarations(r.index)
+    let structs = read_structs(r.index)
+    r.graph.link(read_members(r.index))
+    let contracts = r.graph.contracts()
+    let unclear: Set<u64> = Set.new()
+    let pairs = r.graph.pairs(mut unclear)
+    let habits = r.graph.habits(declarations)
+    r.graph.name_constants(mut habits, r.tree, declarations)
+    let found = r.graph.callbacks(r.index, declarations)
+    let callbacks = r.graph.callback_claims(contracts, habits, r.verdicts, found, structs)
+    let claims = r.graph.claims(contracts, habits, r.verdicts, declarations, structs)
+    let ids = [r.graph.declared(d) for d in declarations]
+    let _ = withdraw(mut claims, r.graph.check(contracts, habits, claims, ids))
+    r.graph.claim_pairs(pairs, unclear, mut claims, ids)
+    let known = rules.Contracts { version: r.version.clone(), claims, callbacks, modes: habits.mode_names.clone() }
+    Studied { known, contracts, habits, ids, found, pairs }
+}
+
+/// Settles the guesses about each version with the others, all from what each said alone. The answer is how many functions
+/// and how many callbacks changed in each.
+pub fn settle(mut all: Vec<rules.Contracts>) -> Vec<(u64, u64)> {
+    let alone = [(c.claims.clone(), c.callbacks.clone()) for c in all]
+    let out: Vec<(u64, u64)> = []
+    for i in 0..all.len() {
+        let claims: Vec<Vec<rules.Claim>> = []
+        let callbacks: Vec<Vec<rules.CallbackClaim>> = []
+        for j in 0..alone.len() { if j != i { claims.push(alone[j].0.clone()); callbacks.push(alone[j].1.clone()) } }
+        if claims.is_empty() { out.push((0, 0)); continue }
+        let modes = all[i].modes.clone()
+        let n = agree(mut all[i].claims, claims, modes)
+        out.push((n, agree_callbacks(mut all[i].callbacks, callbacks)))
+    }
+    out
+}
+
+/// Where core breaks what is claimed about it, one line each: kind, grade, function, calls, broken, and the first place.
+pub fn breaches(r: Read, s: Studied, known: rules.Contracts) -> str {
+    let out = std.bytes.Bytes.new()
+    for p in s.pairs { out.push_str(p.text(r.graph)) }
+    for b in r.graph.check(s.contracts, s.habits, known.claims, s.ids) { out.push_str("check\t${b.kind}\t${b.grade}\t${b.function}\t${b.calls}\t${b.broken}\t${b.first}\n") }
+    let (broken, checked) = r.graph.callback_check(s.contracts, s.found, known.callbacks)
+    for b in broken { out.push_str("callback\t${b.kind}\t${b.grade}\t${b.callback}\t${b.what}\t${b.implementation}\n") }
+    out.push_str("${broken.len()} of $checked facts about callbacks are broken in core\n")
+    std.text.from_utf8(std.bytes.Bytes.into_vec(move out)) ?? ""
+}
+
+/// Compiles every file of `t` and adds it to a graph. A file that fails joins the skipped ones.
+/// Files finish in any order but are added in order, so one tree always gives the same facts.
+priv fn compile(mut t: Tree, clang: str, jobs: u64, scratch: str) -> Graph needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let files: Vec<str> = []
+    for file in t.sources { files.push(file.clone()) }
+    for file in t.headers { files.push(file.clone()) }
+    let server = files.len()
+    for file in t.callers { files.push(file.clone()) }
+    let commands = [t.command(clang, files[i], "$scratch/$i.ll") for i in 0..files.len()]
+    let g = Graph.new()
+    let next: u64 = 0
+    // The compiler's complaint about each file that is done, "" if there was none.
+    let done: Vec<Option<str>> = [.None for _ in files]
+    let outputs: Vec<std.sys.Output> = []
+    let progress = std.sys.batch_progress()
+    let failed = std.sys.run_batch_each(commands, jobs, mut outputs, mut progress, { p, o =>
+        done[p.last_index] = .Some(if o.status is .Code(0) { "" } else { first_error(o.stderr) })
+        while next < files.len() && done[next] is .Some(complaint) {
+            let problem = if complaint == "" { add_file(mut g, "$scratch/$next.ll", next >= server) } else { complaint.clone() }
+            if problem != "" { t.skipped.push(Skipped { skipped: files[next].clone(), because: "${if next < server { DOES_NOT_COMPILE } else { UNREAD_CALLER }}: $problem" }) }
+            next += 1
+        }
+        true
+    })
+    if failed is .Some(error) { fail error.clone() }
+    g.align()
+    g
+}
+
+/// Adds the IR at `path` to the graph and deletes it. The answer is what went wrong, or "".
+priv fn add_file(mut g: Graph, path: str, outside: bool) -> str needs { std.sys.Fs } {
+    try {
+        g.add(Module.parse(std.sys.Fs.read_text(path)?), outside)
+        std.sys.Fs.remove(path)?
+        ""
+    } catch {
+        std.sys.IoError { kind, .. } => "its IR is unreadable: $kind",
+        std.Malformed { .. } => "its IR is not UTF-8",
+    }
+}
+
+/// The compiler's first complaint, without the path in front of it.
+priv fn first_error(stderr: str) -> str {
+    for line in stderr.lines() {
+        if std.text.find_sub_in(line, 0, line.len(), "error: ") is .Some(at) { return line[at + 7..line.len()].clone() }
+    }
+    "no message"
+}
+
+/// The quoted value of `#define NAME "value"`.
+priv fn defined_text(config: str, name: str) -> str {
+    for line in config.lines() {
+        if line.starts_with("#define $name \"") { return line.split("\"")[1].clone() }
+    }
+    ""
+}
+
+/// Counts of each verdict and of each reason for leaving a file out.
+priv fn summary(g: Graph, v: Verdicts, t: Tree, version: str) -> str {
+    let functions: u64 = 0
+    let counts: Map<str, u64> = Map.new()
+    let unknown: Vec<str> = []
+    let called: Set<u64> = Set.new()
+    for f in g.functions { if !f.outside { for c in f.calls { called.insert(c.to) } } }
+    for id in 0..g.functions.len() {
+        let f = g.functions[id]
+        if f.outside || !called.contains(id) && !f.defined { continue }
+        if f.defined && !f.file.starts_with("/") { functions += 1; add_one(mut counts, v.throws[id].text()) }
+        if !f.defined && v.throws[id] == .Unknown { unknown.push(f.name.clone()) }
+    }
+    let out = "Postgres $version: ${t.sources.len()} files, ${t.headers.len()} headers, $functions functions; ${t.callers.len()} files that call it\n"
+    out.push("  ${counts.lookup("error") ?? 0} can reach an error\n")
+    out.push("  ${counts.lookup("unknown") ?? 0} call something unknown, so count as able to\n")
+    out.push("  ${counts.lookup("indirect") ?? 0} call through a function pointer, so count as able to\n")
+    out.push("  ${counts.lookup("no") ?? 0} cannot\n")
+    if !unknown.is_empty() { unknown.sort(); out.push("unknown functions: ${std.text.join(unknown, " ")}\n") }
+    let reasons: Map<str, u64> = Map.new()
+    for s in t.skipped {
+        if s.needs_attention() { out.push("${s.skipped}: ${s.because}\n") }
+        else { add_one(mut reasons, if s.because.starts_with("analyzed as") { "analyzed as part of another file" } else if s.because.starts_with(UNREAD_CALLER) { UNREAD_CALLER.clone() } else { s.because }) }
+    }
+    out.push("${t.skipped.len()} files not analyzed on their own:\n")
+    reasons.for_each { reason, n => out.push("  $n $reason\n") }
+    out
+}
+
+priv fn add_one(mut counts: Map<str, u64>, key: str) { counts.insert(key.clone(), (counts.lookup(key) ?? 0) + 1) }
+
+/// How many functions have an answer to every question that a signature asks.
+pub fn how_many(k: rules.Contracts) -> str {
+    let (settled, open, unknown) = (0u64, 0u64, 0u64)
+    for c in k.claims { if c.result == "builtin" { continue }
+        if c.state_grade == "open" { unknown += 1 } else if c.open.is_empty() { settled += 1 } else { open += 1 } }
+    "$settled functions with no question open, $open with one or more, $unknown without source"
+}

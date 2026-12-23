@@ -1,0 +1,35 @@
+namespace rules
+
+test "names come from the function that ends a thing" {
+    assert ended_name("ReleaseSysCache") == "SysCache"
+    assert ended_name("index_endscan") == "IndexScan"
+    assert ended_name("table_close") == "Table"
+    assert ended_name("FreeAccessStrategy") == "AccessStrategy"
+    assert name_words("TIDBitmapFree") == ["tid", "bitmap", "free"]
+}
+
+priv fn known(version: str, null: str) -> Contracts {
+    let p = ParamClaim { name: "b", c_type: "Buffer", null: null.clone() }
+    let c = Claim { function: "f", header: "h", c_type: "void (Buffer)", result: "void", state: "anytime", state_grade: "shown", throws: "error", params: [p], callers: [3, 0, 0, 0, 0, 0, 0] }
+    let k = CallbackClaim { callback: "f(done)", kind: "parameter", header: "h", c_type: "bool (int, char *)", calls: .Some(2), result: "value", state: "none", critical: "open", interrupts_held: "open", lwlocks_held: "open", error: "may", params: [ArgumentClaim { name: "n", c_type: "int" }, ArgumentClaim { name: "s", c_type: "char *", null: "never" }] }
+    Contracts { version: version.clone(), claims: [c], callbacks: [k], modes: Map.new() }
+}
+
+test "majors that agree share a line, and each reads back what was written for it" {
+    let text = write_contracts([known("15.2", "never"), known("16.1", "maybe"), known("19rc1", "never")])
+    assert [l.clone() for l in text.lines() if l.contains("\"function\":\"f\"")].len() == 2
+    assert [l.clone() for l in text.lines() if l.contains("\"callback\"")].len() == 1
+    let back = read_contracts(text)?
+    assert [c.version.clone() for c in back] == ["15.2", "16.1", "19rc1"]
+    assert [c.claims[0].params[0].null.clone() for c in back] == ["never", "maybe", "never"]
+    assert back[2].claims[0].params[0].c_type == "Buffer"
+    assert back[1].callbacks[0].params[1].c_type == "char *"
+}
+
+test "a line that cannot be read is named" {
+    let text = write_contracts([known("15.2", "never")])
+    let bad = try { let _ = read_contracts(text.replace("\"function\"", "\"fun\""))?; 0 } catch { BadContracts { line, .. } => line }
+    assert bad == 2
+    let old = try { let _ = read_contracts(text.replace("\"format\":1", "\"format\":9"))?; "" } catch { BadContracts { why, .. } => why }
+    assert old == "format 9, and this program reads 1"
+}

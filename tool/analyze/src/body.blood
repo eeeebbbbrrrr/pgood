@@ -75,7 +75,7 @@ pub fn Body.parse(lines: [str]) -> Body {
     let layout = layout_of(define)
     let body = Body { params: layout.values.clone(), parts: Map.new(), result: "", instructions: [], definitions: Map.new(), blocks: Map.new(), null_tests: Map.new(), branches: Map.new(), used: Set.new() }
     if callee_at(define, 0) is .Some((_, end)) {
-        let all = split_args(define[end + 1..bracket_end(define, end) - 1])
+        let all = rules.split_args(define[end + 1..rules.bracket_end(define, end) - 1])
         for i in 0..layout.places.len() { if layout.places[i] is .Some(p) { body.parts.insert(arg_value(all[i]), p) } else { body.result = arg_value(all[i]) } }
     }
     let block = "%0"
@@ -132,9 +132,9 @@ pub fn exchanges(op: str) -> bool { op.starts_with("atomicrmw ") || op.starts_wi
 /// The address that an access to memory goes through.
 priv fn accessed(text: str) -> Option<str> {
     let op: view str = text[operation(text)..text.len()]
-    if exchanges(op) { return .Some(arg_value(split_args(op)[0])) }
+    if exchanges(op) { return .Some(arg_value(rules.split_args(op)[0])) }
     if !op.starts_with("load ") && !op.starts_with("store ") { return .None }
-    .Some(arg_value(split_args(op)[1]))
+    .Some(arg_value(rules.split_args(op)[1]))
 }
 
 /// The value that an address was computed from, when it is the address of a member.
@@ -144,7 +144,7 @@ priv fn Body.object(b: Body, address: str) -> str {
         let text = b.instructions[at].text
         let op: view str = text[operation(text)..text.len()]
         if !op.starts_with("getelementptr ") { break }
-        value = arg_value(split_args(op)[1])
+        value = arg_value(rules.split_args(op)[1])
     }
     value
 }
@@ -217,13 +217,13 @@ priv fn Body.trace(b: Body, value: str, edge: Edge, tested: bool, mut seen: Set<
     if op.starts_with("phi ") {
         for (from, incoming) in phi_inputs(op) { b.trace(incoming, Edge { from: from.clone(), to: home.clone() }, safe, mut seen, mut out) }
     } else if op.starts_with("select ") {
-        let args = split_args(op[7..op.len()])
+        let args = rules.split_args(op[7..op.len()])
         b.trace(arg_value(args[1]), edge, safe, mut seen, mut out)
         b.trace(arg_value(args[2]), edge, safe, mut seen, mut out)
     } else if op.starts_with("getelementptr ") {
         // An address inside an object is not the object: keep only what it says about arguments and locals.
         let base = Origins { calls: [] }
-        b.trace(arg_value(split_args(op)[1]), edge, true, mut seen, mut base)
+        b.trace(arg_value(rules.split_args(op)[1]), edge, true, mut seen, mut base)
         out.local = out.local || base.local
         out.other = out.other || base.other || !base.calls.is_empty()
         for p in base.params { if !out.params.contains(p) { out.params.push(p) } }
@@ -241,8 +241,8 @@ priv fn phi_inputs(op: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     let at: u64 = 0
     while std.text.find_sub_in(op, at, op.len(), "[ ") is .Some(open) {
-        let end = bracket_end(op, open)
-        let pair = split_args(op[open + 1..end - 1])
+        let end = rules.bracket_end(op, open)
+        let pair = rules.split_args(op[open + 1..end - 1])
         out.push((pair[1].clone(), pair[0].clone()))
         at = end
     }

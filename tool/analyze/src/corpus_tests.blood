@@ -1,0 +1,110 @@
+/// The whole analyzer on a small server in C, `corpus/`: what must be known about each of its functions is in
+/// `corpus/contracts.jsonl`, in the form that ships. A comment beside the C says why.
+namespace analyze
+
+/// A built copy of the corpus. In each of `edits`, the text in the second place of the file becomes that in the third.
+priv fn built(dir: str, edits: Vec<(str, str, str)>) needs { std.sys.Host } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed } {
+    let _ = std.sys.Process.run(std.sys.Command { args: ["-R", "analyze/corpus/src", "$dir/src"], ..std.sys.command("cp") })?
+    for (file, from, to) in edits {
+        let text = std.sys.Fs.read_text("$dir/$file")?
+        assert from == "" || text.contains(from)
+        std.sys.write_text("$dir/$file", if from == "" { "$text$to" } else { text.replace(from, to) })?
+    }
+    // The two libraries that a Postgres build makes of src/common and src/port.
+    for (library, name) in [("common", "quiet"), ("port", "helper"), ("port", "own_flag")] {
+        let c = std.sys.command("clang")
+        c.args = ["-w", "-DOWN_FLAG=2", "-I$dir/src/include", "-c", "-o", "$dir/${name}_srv.o", "$dir/src/$library/$name.c"]
+        let _ = std.sys.Process.run(c)?
+        let ar = std.sys.command("ar")
+        ar.args = ["rcs", "$dir/src/$library/libpg${library}_srv.a", "$dir/${name}_srv.o"]
+        let _ = std.sys.Process.run(ar)?
+    }
+}
+
+/// Reads and studies the corpus after `edits`.
+priv fn on_corpus(edits: Vec<(str, str, str)>, clang: str) -> (Read, Studied) needs { std.sys.Host, std.os.Libc } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed, Unusable } {
+    let t = std.r#test.TempDir.with_prefix("corpus")?
+    defer std.r#test.TempDir.close_quiet(move t)
+    built(t.path(), edits)?
+    let r = read_tree(Sources { tree: t.path(), index: std.sys.Fs.read_text("analyze/corpus/index.txt")? }, clang, 4)?
+    let s = study(mut r)?
+    (move r, move s)
+}
+
+/// The lines of `now` that are not in `then`, and the other way around.
+priv fn differences(then: str, now: str) -> Vec<str> {
+    let (a, b) = (then.lines(), now.lines())
+    let out = ["- $l" for l in a if !b.contains(l)]
+    for l in b { if !a.contains(l) { out.push("+ $l") } }
+    out
+}
+
+test "what is known about each function and callback of a small server" {
+    provide { std.sys.Host, std.os.Libc } {
+        let (r, s) = on_corpus([], "clang")?
+        assert r.whole
+        let now = rules.write_contracts([s.known.clone()])
+        if std.sys.Env.var("WRITE_CORPUS") is .Some(path) { std.sys.write_text(path, now)? }
+        let d = differences(std.sys.Fs.read_text("analyze/corpus/contracts.jsonl")?, now)
+        for l in d { dbg(l.clone()) }
+        assert d.is_empty()
+    }
+}
+
+test "a struct passed by value gives the same contracts on x86-64, where it comes in parts" {
+    provide { std.sys.Host, std.os.Libc } {
+        let t = std.r#test.TempDir.with_prefix("x86")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        std.sys.write_text("${t.path()}/clang", """
+#!/bin/sh
+case $$(uname) in Darwin) t=x86_64-apple-macos11 ;; *) t=x86_64-linux-gnu ;; esac
+exec clang --target=$$t "$$@" -idirafter /usr/include/$$(uname -m)-linux-gnu
+
+""")?
+        let _ = std.sys.Process.run(std.sys.Command { args: ["+x", "${t.path()}/clang"], ..std.sys.command("chmod") })?
+        let (_, s) = on_corpus([], "${t.path()}/clang")?
+        let d = differences(std.sys.Fs.read_text("analyze/corpus/contracts.jsonl")?, rules.write_contracts([s.known.clone()]))
+        for l in d { dbg(l.clone()) }
+        assert d.is_empty()
+    }
+}
+
+test "core keeps to what is claimed about its own callbacks" {
+    provide { std.sys.Host, std.os.Libc } {
+        let (r, s) = on_corpus([], "clang")?
+        assert breaches(r, s, s.known).contains("\n0 of ")
+    }
+}
+
+test "one more error, and callers that look after a no, change the answers that depend on them and no others" {
+    provide { std.sys.Host, std.os.Libc } {
+        let (r, s) = on_corpus([
+            ("src/backend/throws.c", "static int check(int x) {", "static int check(int x) { if (x == 77) ereport(ERROR, errmsg(\"planted\"));")
+            ("src/backend/habits.c", ", &n)) box_change(n); }", ", &n)) box_change(n); else box_change(n); }")
+        ], "clang")?
+        let d = differences(std.sys.Fs.read_text("analyze/corpus/contracts.jsonl")?, rules.write_contracts([s.known.clone()]))
+        let changed = [l.split("\"function\":\"")[1].split("\"")[0].clone() for l in d if l.starts_with("+")]
+        assert changed == ["find_size", "quiet_static"]
+        assert d.any({ l => l.starts_with("+") && l.contains("quiet_static") && l.contains("\"throws\":\"error\"") })
+        assert !d.any({ l => l.starts_with("+") && l.contains("\"filled\"") })
+        let .Some(id) = r.graph.find("quiet_static") else { assert false; return }
+        assert r.graph.explain(r.verdicts, id).contains("quiet_static calls check")
+    }
+}
+
+/// What the summary of a run says after an edit that makes a hole, and whether the run counts as whole.
+priv fn hole(file: str, from: str, to: str) -> (str, bool) needs { std.sys.Host, std.os.Libc } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed, Unusable } {
+    let (r, _) = on_corpus([(file.clone(), from.clone(), to.clone())], "clang")?
+    (r.summary.clone(), r.whole)
+}
+
+test "a part of the server that is not read fails the run and is named" {
+    provide { std.sys.Host, std.os.Libc } {
+        let (broken, whole) = hole("src/backend/other.c", "", "int broken(void) { return nowhere; }\n")?
+        assert !whole && broken.contains("other.c: does not compile: use of undeclared identifier")
+        let (flag, whole) = hole("src/port/Makefile", "OWN_FLAG", "NO_FLAG")?
+        assert !whole && flag.contains("own_flag.c: does not compile")
+        let (unlisted, whole) = hole("src/backend/objfiles.txt", " src/backend/pointers.o", "")?
+        assert !whole && unlisted.contains("pointers.c: UNEXPLAINED")
+    }
+}

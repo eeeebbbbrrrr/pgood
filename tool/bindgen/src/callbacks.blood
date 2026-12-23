@@ -6,99 +6,15 @@
 /// service that is not there and an error that may not be raised are all refused. A layer need not say `fails` if it cannot.
 /// Postgres calls an entry function, which provides the layer. What is open is written above the operation as `OPEN`, and
 /// the operation then has the stricter type.
-namespace analyze
+namespace bindgen
 
 /// A callback to write, and the author's layer for it. With `state`, the type of what the author hands to the callback.
 pub struct Wanted { pub claim: u64, pub by: str, pub state: str = "" }
 
-/// How many claims say `said`, and how many of those have evidence.
-priv fn with_evidence(answers: Vec<(str, str)>, said: str) -> u64 {
-    let n: u64 = 0
-    for a in answers { if a.0 == said && a.1 != "strict" { n += 1 } }
-    n
-}
-
-/// Drops the open question that starts with `about`, or adds it.
-priv fn CallbackClaim.settle(mut k: CallbackClaim, about: str, is_open: bool) {
-    let left = [o.clone() for o in k.open if !o.starts_with(about)]
-    if is_open { if k.open.find_index({ o => o.starts_with(about) }) is .Some(i) { left.push(k.open[i].clone()) } else { left.push("$about: too few versions show it") } }
-    k.open = move left
-}
-
-/// A guarantee holds if every version that knows gives it, and most know. The stricter answer wins otherwise. The answer is
-/// how many callbacks changed.
-pub fn agree_callbacks(mut claims: Vec<CallbackClaim>, others: Vec<Vec<CallbackClaim>>) -> u64 {
-    let known: Vec<Map<str, u64>> = []
-    for list in others { let at: Map<str, u64> = Map.new(); for i in 0..list.len() { at.insert(list[i].callback.clone(), i) }; known.push(move at) }
-    let changed: u64 = 0
-    for i in 0..claims.len() {
-        let mine = claims[i].clone()
-        let same: Vec<CallbackClaim> = [mine.clone()]
-        for o in 0..others.len() {
-            let .Some(j) = known[o].lookup(mine.callback) else { continue }
-            if others[o][j].params.len() == mine.params.len() { same.push(others[o][j].clone()) }
-        }
-        if same.len() == 1 { continue }
-        let k = mine.clone()
-        let states: Vec<(str, str)> = [(c.state.clone(), c.state_grade.clone()) for c in same]
-        let inside = with_evidence(states, "transaction")
-        if with_evidence(states, "none") > 0 { k.state = "none"; k.state_grade = "shown"; k.settle("whether a transaction is open", false) }
-        else if inside * 2 > same.len() { k.state = "transaction"; if mine.state != "transaction" { k.state_grade = "shown" }; k.settle("whether a transaction is open", false) }
-        else { k.state = "none"; k.state_grade = "strict"; k.settle("whether a transaction is open", true) }
-        let errors: Vec<(str, str)> = [(c.error.clone(), c.error_grade.clone()) for c in same]
-        if with_evidence(errors, "must not") > 0 { k.error = "must not"; if mine.error_grade == "strict" || mine.error != "must not" { k.error_grade = "shown" }; k.settle("whether it may raise an error", false) }
-        else if with_evidence(errors, "may") * 2 > same.len() { k.error = "may"; if mine.error != "may" { k.error_grade = "shown" }; k.settle("whether it may raise an error", false) }
-        else { k.error = "must not"; k.error_grade = "strict"; k.settle("whether it may raise an error", true) }
-        if k.needed != "" {
-            let needs: Vec<(str, str)> = [(c.needed.clone(), c.needed_grade.clone()) for c in same]
-            for word in ["optional", "error", "required"] { if with_evidence(needs, word) > 0 && k.needed != word { k.needed = word.clone(); k.needed_grade = "shown" } }
-            if needs.any({ n => n.1 != "strict" }) { for about in ["whether it may be missing", "when it may be missing"] { k.settle(about, false) } }
-        }
-        for p in 0..k.params.len() {
-            let a = k.params[p].clone()
-            if a.null != "" {
-                let nulls: Vec<(str, str)> = [(c.params[p].null.clone(), c.params[p].null_grade.clone()) for c in same]
-                let about = "whether ${a.name} can be NULL"
-                if with_evidence(nulls, "maybe") > 0 { a.null = "maybe"; if mine.params[p].null_grade == "strict" || mine.params[p].null != "maybe" { a.null_grade = "shown" }; k.settle(about, false) }
-                else if with_evidence(nulls, "never") * 2 > same.len() { a.null = "never"; if mine.params[p].null != "never" { a.null_grade = "shown" }; k.settle(about, false) }
-                else { a.null = "maybe"; a.null_grade = "strict"; k.settle(about, true) }
-            }
-            if same.any({ c => c.params[p].call_only != "" }) { a.call_only = "proved"; a.kept = [] }
-            if same.any({ c => c.params[p].held != a.held }) { a.held = "" }
-            if a.given_as != "" && same.any({ c => c.params[p].given_as == "" }) { a.given_as = "" }
-            if a.fill != "" && same.any({ c => c.params[p].fill != a.fill }) { a.fill = "always" }
-            k.params[p] = move a
-        }
-        if k.null != "" {
-            // Here "maybe" is the freedom, and "never" the demand.
-            let nulls: Vec<(str, str)> = [(c.null.clone(), c.null_grade.clone()) for c in same if c.null != ""]
-            if with_evidence(nulls, "never") > 0 && k.null != "never" { k.null = "never"; k.null_grade = "shown" }
-        }
-        for about in ["critical", "interrupts", "lwlocks"] {
-            let all = [if about == "critical" { c.critical.clone() } else if about == "interrupts" { c.interrupts_held.clone() } else { c.lwlocks_held.clone() } for c in same]
-            // Anything held somewhere is held for whoever writes one callback for all.
-            let word = if all.contains("yes") { "yes" } else if all.contains("open") { "open" } else { "not seen" }
-            if about == "critical" { k.critical = word } else if about == "interrupts" { k.interrupts_held = word } else { k.lwlocks_held = word }
-        }
-        if k.result_grade != "proved" && same.any({ c => c.result != k.result && c.result != "open" && c.result_grade != "" }) { k.result = "open"; k.result_grade = ""; k.settle("how long its result must live", true) }
-        if same.any({ c => c.context != k.context }) { k.context = "several" }
-        if std.json.encode(k) != std.json.encode(mine) { changed += 1 }
-        claims[i] = move k
-    }
-    changed
-}
-
-/// The claims in a file that `--callbacks` wrote.
-pub fn read_callbacks(text: str) -> Vec<CallbackClaim> fails { std.json.Bad } {
-    let out: Vec<CallbackClaim> = []
-    for line in text.lines() { if line != "" { out.push(std.json.decode<CallbackClaim>(line)?) } }
-    out
-}
-
 /// What `wanted` asks for: `ExecutorStart_hook=OnStart` one callback, `table_index_build_scan(callback)=OnRow:Count` one that
 /// is an argument, with the type of its state, `IndexAmRoutine=MyIndex:amgettuple,amrestrpos` a table with those of its
 /// optional members. `problems` gets what is wrong with it.
-pub fn find_wanted(claims: Vec<CallbackClaim>, wanted: Vec<str>, mut problems: Vec<str>) -> Vec<Wanted> {
+pub fn find_wanted(claims: Vec<rules.CallbackClaim>, wanted: Vec<str>, mut problems: Vec<str>) -> Vec<Wanted> {
     let out: Vec<Wanted> = []
     for w in wanted {
         let sides = w.split("=")
@@ -121,14 +37,11 @@ pub fn find_wanted(claims: Vec<CallbackClaim>, wanted: Vec<str>, mut problems: V
     out
 }
 
-/// Whether C says nothing about what is behind the pointer.
-pub fn is_untyped(c_type: str) -> bool { c_type.replace(" ", "") == "void*" }
-
 /// A name for the callback that Blood accepts: `table_index_build_scan(callback)` is `table_index_build_scan_callback`.
 priv fn entry_name(callback: str) -> str { callback.replace("(", "_").replace(")", "").replace(".", "_") }
 
 /// The services and entry functions for `wanted`, and the operations of `Chain`. `used` and `plain_values` get the C types.
-pub fn Plan.entries(p: Plan, claims: Vec<CallbackClaim>, wanted: Vec<str>, mut used: Set<str>, mut plain_values: Set<str>, mut problems: Vec<str>) -> (str, str) {
+pub fn Plan.entries(p: Plan, claims: Vec<rules.CallbackClaim>, wanted: Vec<str>, mut used: Set<str>, mut plain_values: Set<str>, mut problems: Vec<str>) -> (str, str) {
     let none = Shape {}
     let (text, chain) = ("", "")
     // The operations for one layer. A layer says once what it needs, so what runs without a transaction has its own.
@@ -136,7 +49,7 @@ pub fn Plan.entries(p: Plan, claims: Vec<CallbackClaim>, wanted: Vec<str>, mut u
     for w in find_wanted(claims, wanted, mut problems) {
         let k = claims[w.claim]
         let name = entry_name(k.callback)
-        let (result, types) = split_type(k.c_type)
+        let (result, types) = rules.split_type(k.c_type)
         let notes: Vec<str> = ["`${k.c_type}`, called from ${if k.called_at.is_empty() { "nowhere in the server" } else { k.called_at[0].clone() }}"]
         let arguments: Vec<str> = []
         let passed: Vec<str> = []
@@ -145,14 +58,14 @@ pub fn Plan.entries(p: Plan, claims: Vec<CallbackClaim>, wanted: Vec<str>, mut u
         let on_yes = false
         for i in 0..types.len() {
             let a = k.params[i]
-            let given = argument_name(if a.name == "" { "argument_$i" } else { a.name.clone() })
-            let kind = base_type(types[i])
+            let given = rules.argument_name(if a.name == "" { "argument_$i" } else { a.name.clone() })
+            let kind = rules.base_type(types[i])
             // A number that it has to fill in is part of the answer, so that nobody forgets it.
-            if a.fill != "" && types[i].ends_with("*") && scalar(types[i][0..types[i].len() - 1].trim()) is .Some(t) { answers.push(t); if a.fill == "on yes" { on_yes = true }; continue }
+            if a.fill != "" && types[i].ends_with("*") && rules.scalar(types[i][0..types[i].len() - 1].trim()) is .Some(t) { answers.push(t); if a.fill == "on yes" { on_yes = true }; continue }
             let shape: view Shape = p.shapes.get_view(kind) ?? none
-            let type_text = scalar(types[i]) ?? kind.clone()
+            let type_text = rules.scalar(types[i]) ?? kind.clone()
             let how = ""
-            if scalar(types[i]) is .None {
+            if rules.scalar(types[i]) is .None {
                 if a.null == "" && a.given_as == "" { plain_values.insert(kind.clone()) } else { used.insert(kind.clone()) }
                 let words = a.held.split_whitespace()
                 if a.fill != "" { how = "mut "; notes.push("It has to fill in $given.") }
@@ -161,7 +74,7 @@ pub fn Plan.entries(p: Plan, claims: Vec<CallbackClaim>, wanted: Vec<str>, mut u
                 if a.null == "maybe" { type_text = if how == "" { "Option<view $type_text>" } else { "Option<$type_text>" } }
             }
             if a.given_as != "" { notes.push("$given is what was given as ${a.given_as}.") }
-            let is_state = is_untyped(types[i]) && a.given_as != ""
+            let is_state = rules.is_untyped(types[i]) && a.given_as != ""
             if is_state && w.state != "" { type_text = w.state.clone(); how = "mut " }
             else if is_state { notes.push("OPEN: what $given is. Name its type: `${k.callback}=${w.by}:TYPE`") }
             if a.call_only != "" { notes.push("$given is gone after the call.") }
@@ -171,9 +84,9 @@ pub fn Plan.entries(p: Plan, claims: Vec<CallbackClaim>, wanted: Vec<str>, mut u
         }
         let answer = ""
         if result != "void" {
-            let base = base_type(result)
+            let base = rules.base_type(result)
             if k.result == "ignored" { notes.push("Postgres does not look at its result.") }
-            if scalar(result) is .Some(t) { answer = t }
+            if rules.scalar(result) is .Some(t) { answer = t }
             else if result.ends_with("*") || k.null != "" {
                 used.insert(base.clone())
                 answer = if k.null == "maybe" { "Option<view $base>" } else { "view $base" }

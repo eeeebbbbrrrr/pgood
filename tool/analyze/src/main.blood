@@ -1,199 +1,53 @@
-/// The command line: compile a tree, build the graph, write the facts, print a summary.
+/// The program that writes `rules/contracts.jsonl`, and that shows why it says what it says. See README.md.
 namespace analyze
 
 @derive(cli.Command)
 priv struct Options {
-    @cli.Command(positional: true, value_name: "TREE", help: "a Postgres source tree that has been built") tree: str,
-    @cli.Command(short: "o", value_name: "FILE", default: "", help: "write facts here, one JSON object a line") output: str,
-    @cli.Command(value_name: "INDEX", default: "", help: "the declarations of the server headers, from bindgen's index.txt; needed for --claims") declarations: str,
-    @cli.Command(value_name: "FILE", default: "", help: "write what each declared function's Blood signature can say, one JSON object a line") claims: str,
-    @cli.Command(value_name: "FILE", default: "", help: "write what Postgres guarantees each callback and expects of it, one JSON object a line") callbacks: str,
-    @cli.Command(value_name: "CALLBACK=LAYER", help: "add a service to --blood for which you write LAYER, and through which Postgres calls it: ExecutorStart_hook=OnStart, a table with its optional members, IndexAmRoutine=MyIndex:amgettuple, or an argument with the type of its state, 'table_index_build_scan(callback)=OnRow:Count' (repeatable)") implement: Vec<str>,
-    @cli.Command(value_name: "FILE", help: "--callbacks of another Postgres version, to settle those with (repeatable)") with_callbacks: Vec<str>,
-    @cli.Command(value_name: "FILE", help: "claims about another Postgres version, to settle guesses with (repeatable)") with: Vec<str>,
-    @cli.Command(value_name: "HEADER", help: "write a Blood module for HEADER, such as access/table.h, to --blood (repeatable; needs --declarations)") header: Vec<str>,
-    @cli.Command(value_name: "FILE", default: "", help: "where the Blood module goes") blood: str,
+    @cli.Command(positional: true, value_name: "TREE", help: "built Postgres source trees, each with an installed server in it (TREE/*/bin/pg_config)") trees: Vec<str>,
+    @cli.Command(short: "o", value_name: "FILE", default: "", help: "write what is known about all of them here") output: str,
     @cli.Command(value_name: "FUNCTION", help: "print what is known about FUNCTION and what each caller does with its result (repeatable)") evidence: Vec<str>,
-    @cli.Command(help: "hold each claim against every call in core and contrib, and print kind, grade, function, calls, broken and where") check: bool,
     @cli.Command(value_name: "FUNCTION", help: "print how FUNCTION can throw (repeatable)") why: Vec<str>,
-    @cli.Command(help: "write static functions too") all: bool,
-    @cli.Command(help: "write what each function calls too") calls: bool,
+    @cli.Command(help: "hold each claim against every call in core and contrib, and print kind, grade, function, calls, broken and where") check: bool,
     @cli.Command(value_name: "PATH", default: "clang", help: "the clang to use") clang: str,
     @cli.Command(short: "j", value_name: "N", default: "0", help: "compilations at once (0: one per processor)") jobs: u64,
 }
 
-/// Compiles every file of `t` and adds it to a graph. A file that fails joins the skipped ones.
-/// Files finish in any order but are added in order, so one tree always gives the same facts.
-priv fn compile(mut t: Tree, clang: str, jobs: u64, scratch: str) -> Graph needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    let files: Vec<str> = []
-    for file in t.sources { files.push(file.clone()) }
-    for file in t.headers { files.push(file.clone()) }
-    let server = files.len()
-    for file in t.callers { files.push(file.clone()) }
-    let commands = [t.command(clang, files[i], "$scratch/$i.ll") for i in 0..files.len()]
-    let g = Graph.new()
-    let next: u64 = 0
-    // The compiler's complaint about each file that is done, "" if there was none.
-    let done: Vec<Option<str>> = [.None for _ in files]
-    let outputs: Vec<std.sys.Output> = []
-    let progress = std.sys.batch_progress()
-    let failed = std.sys.run_batch_each(commands, jobs, mut outputs, mut progress, { p, o =>
-        done[p.last_index] = .Some(if o.status is .Code(0) { "" } else { first_error(o.stderr) })
-        while next < files.len() && done[next] is .Some(complaint) {
-            let problem = if complaint == "" { add_file(mut g, "$scratch/$next.ll", next >= server) } else { complaint.clone() }
-            if problem != "" { t.skipped.push(Skipped { skipped: files[next].clone(), because: "${if next < server { DOES_NOT_COMPILE } else { UNREAD_CALLER }}: $problem" }) }
-            next += 1
-        }
-        true
-    })
-    if failed is .Some(error) { fail error.clone() }
-    g.align()
-    g
-}
-
-/// Adds the IR at `path` to the graph and deletes it. The answer is what went wrong, or "".
-priv fn add_file(mut g: Graph, path: str, outside: bool) -> str needs { std.sys.Fs } {
-    try {
-        g.add(Module.parse(std.sys.Fs.read_text(path)?), outside)
-        std.sys.Fs.remove(path)?
-        ""
-    } catch {
-        std.sys.IoError { kind, .. } => "its IR is unreadable: $kind",
-        std.Malformed { .. } => "its IR is not UTF-8",
+/// The declarations of the server that was installed from `tree`, as bindgen reads them.
+priv fn declarations(tree: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc } fails { std.sys.IoError, base.Stop } {
+    let config = ""
+    for e in std.sys.Fs.list(tree)? { if e.name != "src" && std.sys.Fs.exists("$tree/${e.name}/bin/pg_config")? { config = "$tree/${e.name}/bin/pg_config" } }
+    if config == "" { fail base.Stop { code: 2, why: "$tree has no installed server in it" } }
+    let i = postgres.installs([config])?[0].clone()
+    let out = std.r#test.TempDir.with_prefix("declarations")?
+    defer std.r#test.TempDir.close_quiet(move out)
+    let r = bindgen.Request { out: "${out.path()}/pgsys", include_dir: i.include_dir.clone(), postgres: "${i.bin}/postgres", cppflags: i.cppflags.clone(), fixed: [], rules: "" }
+    bindgen.declarations(r) catch {
+        _ => fail base.Stop { code: 4, why: "cannot read the headers of ${i.version}" }
     }
 }
 
-/// The compiler's first complaint, without the path in front of it.
-priv fn first_error(stderr: str) -> str {
-    for line in stderr.lines() {
-        if std.text.find_sub_in(line, 0, line.len(), "error: ") is .Some(at) { return line[at + 7..line.len()].clone() }
-    }
-    "no message"
-}
-
-/// `USE_ICU` and the like that this tree was configured with.
-priv fn build_options(config: str) -> Vec<str> {
-    [line.split_whitespace()[1].clone() for line in config.lines() if line.starts_with("#define USE_") && line.split_whitespace().len() > 1]
-}
-
-/// The quoted value of `#define NAME "value"`.
-priv fn defined_text(config: str, name: str) -> str {
-    for line in config.lines() {
-        if line.starts_with("#define $name \"") { return line.split("\"")[1].clone() }
-    }
-    ""
-}
-
-/// Counts of each verdict and of each reason for leaving a file out.
-priv fn summary(g: Graph, v: Verdicts, t: Tree, version: str) -> str {
-    let functions: u64 = 0
-    let counts: Map<str, u64> = Map.new()
-    let unknown: Vec<str> = []
-    let called: Set<u64> = Set.new()
-    for f in g.functions { if !f.outside { for c in f.calls { called.insert(c.to) } } }
-    for id in 0..g.functions.len() {
-        let f = g.functions[id]
-        if f.outside || !called.contains(id) && !f.defined { continue }
-        if f.defined && !f.file.starts_with("/") { functions += 1; add_one(mut counts, v.throws[id].text()) }
-        if !f.defined && v.throws[id] == .Unknown { unknown.push(f.name.clone()) }
-    }
-    let out = "Postgres $version: ${t.sources.len()} files, ${t.headers.len()} headers, $functions functions; ${t.callers.len()} files that call it\n"
-    out.push("  ${counts.lookup("error") ?? 0} can reach an error\n")
-    out.push("  ${counts.lookup("unknown") ?? 0} call something unknown, so count as able to\n")
-    out.push("  ${counts.lookup("indirect") ?? 0} call through a function pointer, so count as able to\n")
-    out.push("  ${counts.lookup("no") ?? 0} cannot\n")
-    if !unknown.is_empty() { unknown.sort(); out.push("unknown functions: ${std.text.join(unknown, " ")}\n") }
-    let reasons: Map<str, u64> = Map.new()
-    for s in t.skipped {
-        if s.needs_attention() { out.push("${s.skipped}: ${s.because}\n") }
-        else { add_one(mut reasons, if s.because.starts_with("analyzed as") { "analyzed as part of another file" } else if s.because.starts_with(UNREAD_CALLER) { UNREAD_CALLER.clone() } else { s.because }) }
-    }
-    out.push("${t.skipped.len()} files not analyzed on their own:\n")
-    reasons.for_each { reason, n => out.push("  $n $reason\n") }
-    out
-}
-
-priv fn add_one(mut counts: Map<str, u64>, key: str) { counts.insert(key.clone(), (counts.lookup(key) ?? 0) + 1) }
-
-/// Analyzes one tree. The answer is false if part of the server was left out.
-priv fn run(o: Options) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.os.Libc } fails { std.sys.IoError, std.Malformed, Unusable } {
-    let t = Tree.open(o.tree)?
-    let config = std.sys.Fs.read_text("${o.tree}/src/include/pg_config.h")?
-    let version = defined_text(config, "PG_VERSION")
+priv fn run(o: Options) -> bool needs { std.sys.Host, std.os.Libc } fails { std.sys.IoError, std.Malformed, Unusable, base.Stop } {
     let jobs: u64 = if o.jobs == 0 { std.sys.default_width() } else { o.jobs }
-    let scratch = std.r#test.TempDir.with_prefix("analyze")?
-    defer std.r#test.TempDir.close_quiet(move scratch)
-    let g = compile(mut t, o.clang, jobs, scratch.path())?
-    let v = g.verdicts(Externals.new())
-    if o.output != "" {
-        let facts = g.facts(v, Detail { statics: o.all, calls: o.calls })
-        let out = std.bytes.Bytes.new()
-        out.push_str(std.json.encode(Header { postgres: version.clone(), options: build_options(config), files: t.sources.len(), functions: facts.len() }))
-        out.push_byte('\n')
-        for s in t.skipped { out.push_str(std.json.encode(s)); out.push_byte('\n') }
-        for fact in facts { out.push_str(std.json.encode(fact)); out.push_byte('\n') }
-        std.sys.Fs.write(o.output, std.bytes.Bytes.into_vec(move out))?
+    let whole = true
+    let all: Vec<rules.Contracts> = []
+    let kept: Vec<(Read, Studied)> = []
+    for tree in o.trees {
+        let r = read_tree(Sources { tree: tree.clone(), index: declarations(tree)? }, o.clang, jobs)?
+        if !r.whole { whole = false }
+        std.sys.Stdio.write_out(r.summary)?
+        let s = study(mut r)?
+        for name in o.evidence { if r.graph.find(name) is .Some(id) { std.sys.Stdio.write_out(r.graph.evidence(s.contracts, id))? } }
+        for name in o.why { std.sys.Stdio.write_out(if r.graph.find(name) is .Some(id) { r.graph.explain(r.verdicts, id) } else { "$name: no such function\n" })? }
+        all.push(s.known.clone())
+        if o.check { kept.push((move r, move s)) }
     }
-    std.sys.Stdio.write_out(summary(g, v, t, version))?
-    if o.claims != "" || o.blood != "" || o.callbacks != "" || !o.implement.is_empty() || !o.evidence.is_empty() {
-        let index = if o.declarations == "" { "" } else { std.sys.Fs.read_text(o.declarations)? }
-        let declarations = read_declarations(index)
-        g.link(read_members(index))
-        let contracts = g.contracts()
-        let unclear: Set<u64> = Set.new()
-        let pairs = g.pairs(mut unclear)
-        if o.check { for p in pairs { std.sys.Stdio.write_out(p.text(g))? } }
-        let habits = g.habits(declarations)
-        g.name_constants(mut habits, o.tree, declarations)
-        for name in o.evidence { if g.find(name) is .Some(id) { std.sys.Stdio.write_out(g.evidence(contracts, id))? } }
-        let callbacks: Vec<CallbackClaim> = []
-        if o.callbacks != "" || !o.implement.is_empty() {
-            let found = g.callbacks(index, declarations)
-            let known = g.callback_claims(contracts, habits, v, found, read_structs(index))
-            if !o.with_callbacks.is_empty() {
-                let others: Vec<Vec<CallbackClaim>> = []
-                for path in o.with_callbacks { let text = std.sys.Fs.read_text(path)?; others.push(try { read_callbacks(text)? } catch { std.json.Bad { .. } => fail Unusable { message: "$path is not a file of callbacks" } }) }
-                std.sys.Stdio.write_out("${agree_callbacks(mut known, others)} callbacks settled by other versions\n")?
-            }
-            if o.check {
-                let (breaches, checked) = g.callback_check(contracts, found, known)
-                for b in breaches { std.sys.Stdio.write_out("callback\t${b.kind}\t${b.grade}\t${b.callback}\t${b.what}\t${b.implementation}\n")? }
-                std.sys.Stdio.write_out("${breaches.len()} of $checked facts about callbacks are broken in core\n")?
-            }
-            let lines = std.bytes.Bytes.new()
-            for k in known { lines.push_str(std.json.encode(k)); lines.push_byte('\n') }
-            if o.callbacks != "" { std.sys.Fs.write(o.callbacks, std.bytes.Bytes.into_vec(move lines))? }
-            callbacks = move known
-        }
-        if o.claims == "" && o.blood == "" { return true }
-        let claims = g.claims(contracts, habits, v, declarations, read_structs(index))
-        let ids = [g.declared(d) for d in declarations]
-        let _ = withdraw(mut claims, g.check(contracts, habits, claims, ids))
-        g.claim_pairs(pairs, unclear, mut claims, ids)
-        let others: Vec<Vec<Claim>> = []
-        if !o.with.is_empty() {
-            for path in o.with { let text = std.sys.Fs.read_text(path)?; others.push(try { read_claims(text)? } catch { std.json.Bad { .. } => fail Unusable { message: "$path is not a file of claims" } }) }
-            std.sys.Stdio.write_out("${agree(mut claims, others, habits.mode_names)} claims settled by other versions\n")?
-        }
-        if o.check { for b in g.check(contracts, habits, claims, ids) { std.sys.Stdio.write_out("check\t${b.kind}\t${b.grade}\t${b.function}\t${b.calls}\t${b.broken}\t${b.first}\n")? } }
-        if o.blood != "" {
-            let made = emit(claims, others, o.header, habits.mode_names, callbacks, o.implement)
-            let module = std.bytes.Bytes.new()
-            module.push_str(made.text)
-            std.sys.Fs.write(o.blood, std.bytes.Bytes.into_vec(move module))?
-            std.sys.Stdio.write_out("${made.functions} functions in ${o.blood}, ${made.left_out.len()} left out:\n")?
-            for line in made.left_out { std.sys.Stdio.write_out("  $line\n")? }
-        }
-        if o.claims == "" { return true }
-        let out = std.bytes.Bytes.new()
-        for c in claims { out.push_str(std.json.encode(c)); out.push_byte('\n') }
-        std.sys.Fs.write(o.claims, std.bytes.Bytes.into_vec(move out))?
+    let changed = settle(mut all)
+    for i in 0..all.len() {
+        std.sys.Stdio.write_out("${all[i].version}: ${changed[i].0} functions and ${changed[i].1} callbacks settled by other versions; ${how_many(all[i])}\n")?
+        if o.check { std.sys.Stdio.write_out(breaches(kept[i].0, kept[i].1, all[i]))? }
     }
-    for name in o.why {
-        let answer = if g.find(name) is .Some(id) { g.explain(v, id) } else { "$name: no such function\n" }
-        std.sys.Stdio.write_out(answer)?
-    }
-    !t.skipped.any({ s => s.needs_attention() })
+    if o.output != "" { std.sys.write_text(o.output, rules.write_contracts(all))? }
+    whole
 }
 
 pub fn main() -> u8 needs { std.sys.Host, std.os.Libc } {
@@ -203,6 +57,7 @@ pub fn main() -> u8 needs { std.sys.Host, std.os.Libc } {
         std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("analyze: $path: $kind"); 2 },
         std.Malformed { .. } => { std.sys.Stdio.eprintln("analyze: a file is not UTF-8"); 2 },
         Unusable { message } => { std.sys.Stdio.eprintln("analyze: $message"); 2 },
+        base.Stop { why, .. } => { std.sys.Stdio.eprintln("analyze: $why"); 2 },
         usage => cli.report(usage),
     }
 }

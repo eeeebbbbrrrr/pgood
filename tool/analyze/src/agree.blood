@@ -30,7 +30,7 @@ priv fn demand_here(name: str, numbers: Map<str, str>) -> str {
 }
 
 /// Settles the guesses in `claims` with the claims about `others`. The answer is how many functions changed.
-pub fn agree(mut claims: Vec<Claim>, others: Vec<Vec<Claim>>, modes: Map<str, str>) -> u64 {
+pub fn agree(mut claims: Vec<rules.Claim>, others: Vec<Vec<rules.Claim>>, modes: Map<str, str>) -> u64 {
     let known: Vec<Map<str, u64>> = []
     for list in others { let at: Map<str, u64> = Map.new(); for i in 0..list.len() { at.insert("${list[i].header} ${list[i].function}", i) }; known.push(move at) }
     let numbers: Map<str, str> = Map.new()
@@ -40,11 +40,11 @@ pub fn agree(mut claims: Vec<Claim>, others: Vec<Vec<Claim>>, modes: Map<str, st
     for i in 0..claims.len() {
         let mine = claims[i].clone()
         if mine.result == "builtin" || mine.state_grade == "open" { continue }
-        let same: Vec<Claim> = [mine.clone()]
+        let same: Vec<rules.Claim> = [mine.clone()]
         for o in 0..others.len() {
             let .Some(j) = known[o].lookup("${mine.header} ${mine.function}") else { continue }
             let other = others[o][j].clone()
-            if other.state_grade != "open" && other.params.len() == mine.params.len() && split_type(other.c_type).0 == split_type(mine.c_type).0 { same.push(move other) }
+            if other.state_grade != "open" && other.params.len() == mine.params.len() && rules.split_type(other.c_type).0 == rules.split_type(mine.c_type).0 { same.push(move other) }
         }
         if same.len() == 1 { continue }
         let k = mine.clone()
@@ -98,7 +98,7 @@ pub fn agree(mut claims: Vec<Claim>, others: Vec<Vec<Claim>>, modes: Map<str, st
 }
 
 /// Drops what is begun and never ended, or ended and never begun, and lists the endings of the rest.
-priv fn match_ends(mut claims: Vec<Claim>) {
+priv fn match_ends(mut claims: Vec<rules.Claim>) {
     let (begun, ended) = (Set.new<str>(), Map.new<str, Vec<str>>())
     for c in claims { if c.begins != "" { begun.insert(c.begins.clone()) }; if c.finishes != "" { let known = ended.remove(c.finishes) ?? []; known.push(c.function.clone()); ended.insert(c.finishes.clone(), move known) } }
     for i in 0..claims.len() {
@@ -111,9 +111,3 @@ priv fn match_ends(mut claims: Vec<Claim>) {
     }
 }
 
-/// The claims in a file that `--claims` wrote.
-pub fn read_claims(text: str) -> Vec<Claim> fails { std.json.Bad } {
-    let out: Vec<Claim> = []
-    for line in text.lines() { if line != "" { out.push(std.json.decode<Claim>(line)?) } }
-    out
-}

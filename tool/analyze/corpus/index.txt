@@ -70,3 +70,37 @@ fn	pump_stop	void (void)	extern	pairs.h
 fn	lock_valve	void (void)	extern	pairs.h
 fn	unlock_valve	void (void)	extern	pairs.h
 fn	work	int (int)	extern	pairs.h
+fn	quiet_arithmetic	int (int)	extern	throws.h
+fn	quiet_static	int (int)	extern	throws.h
+fn	quiet_libc	void (char *, const char *)	extern	throws.h
+fn	quiet_assert	void (int)	extern	throws.h
+fn	quiet_dead_branch	void (void)	extern	throws.h
+fn	quiet_even	int (int)	extern	throws.h
+fn	quiet_odd	int (int)	extern	throws.h
+fn	throws_itself	void (int)	extern	throws.h
+fn	throws_below	void (int)	extern	throws.h
+fn	throws_deep	void (int)	extern	throws.h
+fn	throws_in_port	void (int)	extern	throws.h
+fn	throws_warning	void (void)	extern	throws.h
+fn	throws_on_overflow	int (int)	extern	throws.h
+fn	indirect_hook	int (int)	extern	throws.h
+fn	indirect_search	void *(int *, int *, int)	extern	throws.h
+fn	indirect_alloc	void *(void)	extern	throws.h
+fn	unknown_external	void (void)	extern	throws.h
+fn	null_direct	Node *(int)	extern	pointers.h
+fn	null_passed_on	Node *(int)	extern	pointers.h
+fn	null_is_an_error	Node *(int)	extern	pointers.h
+fn	null_read_through	Node *(int)	extern	pointers.h
+fn	new_node	Node *(int)	extern	pointers.h
+fn	new_or_null	Node *(int)	extern	pointers.h
+fn	old_or_new	Node *(int)	extern	pointers.h
+fn	keep_in	void (Node *, Node *)	extern	pointers.h
+fn	keep_global	void (Node *)	extern	pointers.h
+fn	keep_local	int (Node *)	extern	pointers.h
+fn	free_it	void (Node *)	extern	pointers.h
+fn	throws_static	void (int)	extern	throws.h
+fn	throws_fragment	void (int)	extern	throws.h
+fn	common_quiet	int (int)	extern	throws.h
+fn	quiet_own_flag	int (void)	extern	throws.h
+fn	inline_quiet	int (int)	inline	utils/inline.h
+fn	inline_throws	void (void)	inline	utils/inline.h

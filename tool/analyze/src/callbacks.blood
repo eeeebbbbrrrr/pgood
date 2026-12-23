@@ -6,73 +6,6 @@
 /// so they count from three on. Whatever neither says goes to `open`.
 namespace analyze
 
-@derive(std.Json)
-pub struct ArgumentClaim {
-    pub name: str
-    pub c_type: str
-    /// "never" or "maybe"; only for pointers. "maybe" is "strict" if nothing is known.
-    @std.Json(omit_empty: true) pub null: str = ""
-    @std.Json(omit_empty: true) pub null_grade: str = ""
-    /// What it points at lasts at least for the call. "proved" if it is a local variable of the caller, so not a bit longer.
-    @std.Json(omit_empty: true) pub call_only: str = ""
-    /// Where three or more implementations keep it after the call.
-    @std.Json(omit_empty: true) pub kept: Vec<str> = []
-    /// It is what the author gave as this parameter of the function that takes the callback.
-    @std.Json(omit_empty: true) pub given_as: str = ""
-    /// What is locked at every call: "LockBuffer 1" or "LOCKMODE 3".
-    @std.Json(omit_empty: true) pub held: str = ""
-    /// It is empty before the call and read after it: "always", or only after the answer true ("on yes") or false.
-    @std.Json(omit_empty: true) pub fill: str = ""
-}
-
-@derive(std.Json)
-pub struct CallbackClaim {
-    /// `ExecutorStart_hook`, `IndexAmRoutine.amgettuple` or `table_index_build_scan(callback)`.
-    pub callback: str
-    /// "hook", "member" or "parameter".
-    pub kind: str
-    pub header: str
-    pub c_type: str
-    /// Calls in the server, and implementations in core and contrib.
-    pub calls: u64
-    pub implementations: u64
-    /// "required", "optional", or "error" if doing without it is an error once Postgres wants to call it. It is "strict" if
-    /// that is open.
-    @std.Json(omit_empty: true) pub needed: str = ""
-    @std.Json(omit_empty: true) pub needed_grade: str = ""
-    /// What Postgres calls instead if there is none.
-    @std.Json(omit_empty: true) pub default: str = ""
-    /// For a hook: "must" if the previous one, or the default, has to run; and how many implementations see to that.
-    @std.Json(omit_empty: true) pub chain: str = ""
-    pub chained: u64 = 0
-    /// "void", "ignored", "value", "allocated", "borrowed", "static" or "open".
-    pub result: str
-    @std.Json(omit_empty: true) pub result_grade: str = ""
-    @std.Json(omit_empty: true) pub from: Vec<str> = []
-    /// The function that Postgres ends the result with.
-    @std.Json(omit_empty: true) pub ended_by: str = ""
-    @std.Json(omit_empty: true) pub null: str = ""
-    @std.Json(omit_empty: true) pub null_grade: str = ""
-    /// "transaction", or "none" if some call may come without one. It is "strict" if that is open.
-    pub state: str
-    @std.Json(omit_empty: true) pub state_grade: str = ""
-    /// The memory context that is current, by the variable or the member that holds it, or "several".
-    @std.Json(omit_empty: true) pub context: str = ""
-    @std.Json(omit_empty: true) pub context_grade: str = ""
-    /// Each is "yes", "open" or "not seen". Only the calls and their callers nearby were looked at, so that is not a no.
-    pub critical: str
-    pub interrupts_held: str
-    pub lwlocks_held: str
-    /// Whether the callback may raise an error: "may" or "must not". It is "strict" if that is open.
-    pub error: str
-    @std.Json(omit_empty: true) pub error_grade: str = ""
-    @std.Json(omit_empty: true) pub params: Vec<ArgumentClaim> = []
-    @std.Json(omit_empty: true) pub open: Vec<str> = []
-    /// The first few calls and implementations.
-    @std.Json(omit_empty: true) pub called_at: Vec<str> = []
-    @std.Json(omit_empty: true) pub implemented_by: Vec<str> = []
-}
-
 /// A callback before anything is known of it. `place` is its key in `linked.blood`.
 pub struct Callback { pub name: str, pub kind: str, pub header: str, pub c_type: str, pub place: str, pub of: Option<u64>, pub member: str }
 
@@ -107,7 +40,7 @@ pub fn Graph.callbacks(g: Graph, index: str, declarations: Vec<Declaration>) -> 
         }
     }
     for d in declarations {
-        let (_, types) = split_type(d.c_type)
+        let (_, types) = rules.split_type(d.c_type)
         for p in 0..types.len() {
             let t = function_type(types[p], typedefs)
             if t == "" { continue }
@@ -669,7 +602,7 @@ priv fn most_common(words: Vec<str>) -> str {
 priv fn Function.place(f: Function, line: u64) -> str { "${f.file}:$line ${f.name}" }
 
 /// Works out the contract of every callback.
-pub fn Graph.callback_claims(g: Graph, c: Contracts, h: Habits, v: Verdicts, callbacks: Vec<Callback>, structs: Set<str>) -> Vec<CallbackClaim> {
+pub fn Graph.callback_claims(g: Graph, c: Contracts, h: Habits, v: Verdicts, callbacks: Vec<Callback>, structs: Set<str>) -> Vec<rules.CallbackClaim> {
     let sc = g.scene(c, h)
     let nodes: Map<str, Vec<u64>> = Map.new()
     let asked: Map<str, Vec<(u64, u64)>> = Map.new()
@@ -680,9 +613,9 @@ pub fn Graph.callback_claims(g: Graph, c: Contracts, h: Habits, v: Verdicts, cal
     [g.callback_claim(c, h, v, sc, nodes, asked, x, structs) for x in callbacks]
 }
 
-priv fn Graph.callback_claim(g: Graph, c: Contracts, h: Habits, v: Verdicts, sc: Scene, nodes: Map<str, Vec<u64>>, asked: Map<str, Vec<(u64, u64)>>, x: Callback, structs: Set<str>) -> CallbackClaim {
-    let (result, types) = split_type(x.c_type)
-    let k = CallbackClaim { callback: x.name.clone(), kind: x.kind.clone(), header: x.header.clone(), c_type: x.c_type.clone(), calls: 0, implementations: 0, result: "open", state: "open", critical: "open", interrupts_held: "open", lwlocks_held: "open", error: "open" }
+priv fn Graph.callback_claim(g: Graph, c: Contracts, h: Habits, v: Verdicts, sc: Scene, nodes: Map<str, Vec<u64>>, asked: Map<str, Vec<(u64, u64)>>, x: Callback, structs: Set<str>) -> rules.CallbackClaim {
+    let (result, types) = rules.split_type(x.c_type)
+    let k = rules.CallbackClaim { callback: x.name.clone(), kind: x.kind.clone(), header: x.header.clone(), c_type: x.c_type.clone(), result: "open", state: "open", critical: "open", interrupts_held: "open", lwlocks_held: "open", error: "open" }
     // Everywhere that the callback gets to.
     let places: Vec<str> = [x.place.clone()]
     for p in g.links_found.reaches.lookup(x.place) ?? [] { add_place(mut places, p) }
@@ -701,28 +634,28 @@ priv fn Graph.callback_claim(g: Graph, c: Contracts, h: Habits, v: Verdicts, sc:
         for n in nodes.lookup(x.place) ?? [] { for p in g.functions[n].places_called { if p.starts_with("f ") { defaults.insert(std.num.parse_u64(p[2..p.len()]) ?? 0) } } }
         implementations.retain({ id => !defaults.contains(id) })
     }
-    k.calls = calls.len()
-    k.implementations = implementations.len()
+    k.calls = .Some(calls.len())
     k.called_at = [g.functions[s.0].place(g.functions[s.0].sites[s.1].line) for s in calls]
     k.called_at.truncate(6)
     k.implemented_by = [g.functions[id].name.clone() for id in implementations]
     k.implemented_by.truncate(12)
     for p in 0..types.len() {
         let name = most_common([if p < g.functions[id].params.len() && g.functions[id].params.len() == types.len() { g.functions[id].params[p].clone() } else { "" } for id in implementations])
-        k.params.push(ArgumentClaim { name: if name == "" { "arg$p" } else { name }, c_type: types[p].clone() })
+        k.params.push(rules.ArgumentClaim { name: if name == "" { "arg$p" } else { name }, c_type: types[p].clone() })
     }
     g.claim_needed(c, x, calls, asked, places, mut k)
     if x.kind == "hook" {
         for d in defaults.items_view() { k.default = g.functions[d].name.clone() }
         let targets: Set<u64> = Set.new()
+        let chained: u64 = 0
         for d in defaults.items_view() { targets.insert(d) }
         for n in through { targets.insert(n) }
         for id in implementations {
             let f = g.functions[id]
-            if if defaults.is_empty() { f.sites.any({ s => targets.contains(s.to) }) } else { !f.skips(targets) } { k.chained += 1 }
+            if if defaults.is_empty() { f.sites.any({ s => targets.contains(s.to) }) } else { !f.skips(targets) } { chained += 1 }
         }
-        if implementations.len() >= ENOUGH && k.chained == implementations.len() { k.chain = "must" }
-        else if implementations.len() >= ENOUGH && k.chained * 2 <= implementations.len() { k.chain = "may" }
+        if implementations.len() >= ENOUGH && chained == implementations.len() { k.chain = "must" }
+        else if implementations.len() >= ENOUGH && chained * 2 <= implementations.len() { k.chain = "may" }
         else { k.open.push(if k.default == "" { "whether the hook that was there before must run too" } else { "whether the hook that was there before, or ${k.default}, must run" }) }
     }
     if calls.is_empty() { k.open.push("when Postgres calls it: no call was found") }
@@ -733,7 +666,7 @@ priv fn Graph.callback_claim(g: Graph, c: Contracts, h: Habits, v: Verdicts, sc:
 }
 
 /// Whether an extension must supply it.
-priv fn Graph.claim_needed(g: Graph, c: Contracts, x: Callback, calls: Vec<(u64, u64)>, asked: Map<str, Vec<(u64, u64)>>, places: Vec<str>, mut k: CallbackClaim) {
+priv fn Graph.claim_needed(g: Graph, c: Contracts, x: Callback, calls: Vec<(u64, u64)>, asked: Map<str, Vec<(u64, u64)>>, places: Vec<str>, mut k: rules.CallbackClaim) {
     if x.kind == "hook" { return }
     let (goes, fails, asserts) = (false, false, false)
     let left_out = (g.links_found.into.lookup(x.place) ?? []).contains(NOTHING)
@@ -787,7 +720,7 @@ priv fn Graph.held_word(g: Graph, sc: Scene, which: u64, calls: Vec<(u64, u64)>)
 }
 
 /// The state of the backend at the calls, and with it whether an error may be raised.
-priv fn Graph.claim_backend(g: Graph, c: Contracts, h: Habits, v: Verdicts, sc: Scene, calls: Vec<(u64, u64)>, implementations: Vec<u64>, mut k: CallbackClaim) {
+priv fn Graph.claim_backend(g: Graph, c: Contracts, h: Habits, v: Verdicts, sc: Scene, calls: Vec<(u64, u64)>, implementations: Vec<u64>, mut k: rules.CallbackClaim) {
     if calls.is_empty() { return }
     let without = calls.any({ s => let own = sc.states.lookup(s) ?? GIVEN; own == 1 || h.outside[s.0] && c.transaction[s.0] != .Always })
     let within = !without && calls.all({ s => sc.within(s, false) })
@@ -821,7 +754,7 @@ priv fn Graph.claim_backend(g: Graph, c: Contracts, h: Habits, v: Verdicts, sc: 
 }
 
 /// What becomes of the result.
-priv fn Graph.claim_answer(g: Graph, c: Contracts, calls: Vec<(u64, u64)>, implementations: Vec<u64>, result: str, structs: Set<str>, mut k: CallbackClaim) {
+priv fn Graph.claim_answer(g: Graph, c: Contracts, calls: Vec<(u64, u64)>, implementations: Vec<u64>, result: str, structs: Set<str>, mut k: rules.CallbackClaim) {
     if result == "void" { k.result = "void"; return }
     let pointer = result.ends_with("*") || calls.any({ s => g.functions[g.functions[s.0].sites[s.1].to].shape.starts_with("ptr ") }) || implementations.any({ id => g.functions[id].returns_pointer })
     if !pointer {
@@ -860,7 +793,7 @@ priv fn Graph.claim_answer(g: Graph, c: Contracts, calls: Vec<(u64, u64)>, imple
     else { k.open.push("how long its result must live, and who frees it") }
 }
 
-priv fn Graph.claim_arguments(g: Graph, c: Contracts, h: Habits, sc: Scene, x: Callback, calls: Vec<(u64, u64)>, implementations: Vec<u64>, structs: Set<str>, mut k: CallbackClaim) {
+priv fn Graph.claim_arguments(g: Graph, c: Contracts, h: Habits, sc: Scene, x: Callback, calls: Vec<(u64, u64)>, implementations: Vec<u64>, structs: Set<str>, mut k: rules.CallbackClaim) {
     let types = [p.c_type.clone() for p in k.params]
     let same = [id for id in implementations if g.functions[id].params.len() == types.len()]
     let lined: Vec<(u64, u64, Vec<Option<u64>>)> = []
@@ -869,7 +802,7 @@ priv fn Graph.claim_arguments(g: Graph, c: Contracts, h: Habits, sc: Scene, x: C
         else { k.open.push("its arguments do not line up with the C declaration"); return }
     }
     for p in 0..types.len() {
-        let out = ArgumentClaim { name: k.params[p].name.clone(), c_type: types[p].clone() }
+        let out = rules.ArgumentClaim { name: k.params[p].name.clone(), c_type: types[p].clone() }
         let pointer = !structs.contains(types[p]) && (types[p].ends_with("*") || same.any({ id => p < g.functions[id].pointers.len() && g.functions[id].pointers[p] }) || lined.any({ l => l.2.find_index({ q => q == .Some(p) }) is .Some(a) && a < g.functions[g.functions[l.0].sites[l.1].to].pointers.len() && g.functions[g.functions[l.0].sites[l.1].to].pointers[a] }))
         let (null, locals, fills, from): (Nullness, u64, Vec<str>, Vec<Option<u64>>) = (.Never, 0, [], [])
         let held: Vec<str> = []
@@ -909,11 +842,11 @@ priv fn Graph.claim_arguments(g: Graph, c: Contracts, h: Habits, sc: Scene, x: C
 /// An implementation in core or contrib that does not keep to a contract.
 pub struct Breach { pub callback: str, pub kind: str, pub what: str, pub grade: str, pub implementation: str }
 
-priv fn CallbackClaim.breach(k: CallbackClaim, what: str, grade: str, implementation: str) -> Breach { Breach { callback: k.callback.clone(), kind: k.kind.clone(), what: what.clone(), grade: grade.clone(), implementation: implementation.clone() } }
+priv fn breach(k: rules.CallbackClaim, what: str, grade: str, implementation: str) -> Breach { Breach { callback: k.callback.clone(), kind: k.kind.clone(), what: what.clone(), grade: grade.clone(), implementation: implementation.clone() } }
 
 /// Holds every contract against the implementations. Those are correct programs. The answer also says how many there were
 /// to check.
-pub fn Graph.callback_check(g: Graph, c: Contracts, callbacks: Vec<Callback>, claims: Vec<CallbackClaim>) -> (Vec<Breach>, u64) {
+pub fn Graph.callback_check(g: Graph, c: Contracts, callbacks: Vec<Callback>, claims: Vec<rules.CallbackClaim>) -> (Vec<Breach>, u64) {
     let out: Vec<Breach> = []
     let checked: u64 = 0
     for i in 0..callbacks.len() {
@@ -923,13 +856,13 @@ pub fn Graph.callback_check(g: Graph, c: Contracts, callbacks: Vec<Callback>, cl
         for id in g.links_found.holds.lookup(callbacks[i].place) ?? [] {
             let f = g.functions[id]
             if !f.defined || f.params.len() != k.params.len() || f.name == k.default { continue }
-            if k.null == "never" && k.null_grade != "strict" { checked += 1; if c.nulls[id] is .Maybe { .. } { out.push(k.breach("result never NULL", k.null_grade, f.name)) } }
-            if k.error == "must not" && k.error_grade != "strict" { checked += 1; if !f.raises.is_empty() { out.push(k.breach("no error", k.error_grade, f.name)) } }
+            if k.null == "never" && k.null_grade != "strict" { checked += 1; if c.nulls[id] is .Maybe { .. } { out.push(breach(k, "result never NULL", k.null_grade, f.name)) } }
+            if k.error == "must not" && k.error_grade != "strict" { checked += 1; if !f.raises.is_empty() { out.push(breach(k, "no error", k.error_grade, f.name)) } }
             for p in 0..k.params.len() {
                 let a = k.params[p]
-                if a.null == "maybe" && a.null_grade != "strict" { checked += 1; if c.needed[id][p] { out.push(k.breach("${a.name} may be NULL", a.null_grade, f.name)) } }
-                if a.call_only != "" { checked += 1; if c.keeps[id].any({ y => y.param == p && y.place == .Elsewhere }) { out.push(k.breach("${a.name} is good for the call only", a.call_only, f.name)) } }
-                if a.fill == "always" { checked += 1; if !f.uses[p].written && !f.sites.any({ s => s.args.any({ y => y.made_of.any({ r => r.root == Root.Param(p) }) }) }) { out.push(k.breach("${a.name} must be filled in", "proved", f.name)) } }
+                if a.null == "maybe" && a.null_grade != "strict" { checked += 1; if c.needed[id][p] { out.push(breach(k, "${a.name} may be NULL", a.null_grade, f.name)) } }
+                if a.call_only != "" { checked += 1; if c.keeps[id].any({ y => y.param == p && y.place == .Elsewhere }) { out.push(breach(k, "${a.name} is good for the call only", a.call_only, f.name)) } }
+                if a.fill == "always" { checked += 1; if !f.uses[p].written && !f.sites.any({ s => s.args.any({ y => y.made_of.any({ r => r.root == Root.Param(p) }) }) }) { out.push(breach(k, "${a.name} must be filled in", "proved", f.name)) } }
             }
         }
     }

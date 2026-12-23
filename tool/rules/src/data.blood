@@ -1,0 +1,110 @@
+/// The file of contracts that ships with PGOOD, `rules/contracts.jsonl` (07, section 2). One JSON object a line:
+///
+/// - first the format, the versions that were read, and the names of the lock modes by number;
+/// - then each function, by name, once for each group of majors that agree about it;
+/// - then each callback, in the same way.
+///
+/// What has no contract is not there. Evidence stays out too: how many callers did what, and where.
+namespace rules
+
+pub const FORMAT: u32 = 1
+
+/// A lock mode, such as `3 RowExclusiveLock`.
+@derive(std.Json) pub struct Mode { pub number: str, pub name: str }
+
+@derive(std.Json) pub struct Heading { pub format: u32, pub read: Vec<str>, pub modes: Vec<Mode> }
+
+/// What is known about one version of Postgres.
+pub struct Contracts { pub version: str, pub claims: Vec<Claim>, pub callbacks: Vec<CallbackClaim>, pub modes: Map<str, str> }
+
+pub struct BadContracts { pub line: u64, pub why: str }
+
+/// The major of `18.6` or `19rc1`.
+pub fn major_of(version: str) -> u32 {
+    let n: u32 = 0
+    for i in 0..version.len() { let c = version.byte(i); if c < '0' || c > '9' { break }; n = n * 10 + (c - '0').to_u32() }
+    n
+}
+
+/// Whether a file says anything about it. A function that SQL calls has the same contract as all of its kind.
+priv fn is_worth_a_line(c: Claim) -> bool { c.result != "builtin" && c.state_grade != "open" }
+
+/// Adds `text`, which says what holds in `major`, to the lines for `name`.
+priv fn add(mut lines: Map<str, Vec<(Vec<u32>, str)>>, name: str, text: str, major: u32) {
+    let known = lines.remove(name) ?? []
+    if known.find_index({ k => k.1 == text }) is .Some(i) { known[i].0.push(major) } else { known.push(([major], text.clone())) }
+    lines.insert(name.clone(), move known)
+}
+
+priv fn put(mut out: std.bytes.Bytes, lines: Map<str, Vec<(Vec<u32>, str)>>) {
+    let names: Vec<str> = [n.clone() for n in lines.keys_view()]
+    names.sort()
+    for n in names { let .Some(known) = lines.get_view(n) else { continue }
+        for (majors, text) in known.view_of() { out.push_str("{\"majors\":[${std.text.join([std.text.show(m) for m in majors], ",")}],${text[1..text.len()]}\n") } }
+}
+
+pub fn write_contracts(all: Vec<Contracts>) -> str {
+    let functions: Map<str, Vec<(Vec<u32>, str)>> = Map.new()
+    let callbacks: Map<str, Vec<(Vec<u32>, str)>> = Map.new()
+    let modes: Map<str, str> = Map.new()
+    for v in all {
+        let major = major_of(v.version)
+        v.modes.for_each { n, name => modes.insert(n.clone(), name.clone()) }
+        for c in v.claims {
+            if !is_worth_a_line(c) { continue }
+            let k = c.clone()
+            k.callers = []
+            for i in 0..k.params.len() { k.params[i].c_type = "" }
+            add(mut functions, "${c.function} ${c.header}", std.json.encode(k), major)
+        }
+        for c in v.callbacks {
+            let k = c.clone()
+            k.calls = .None
+            k.called_at = []
+            k.implemented_by = []
+            for i in 0..k.params.len() { k.params[i].c_type = "" }
+            add(mut callbacks, c.callback, std.json.encode(k), major)
+        }
+    }
+    let numbers: Vec<str> = [n.clone() for n in modes.keys_view()]
+    numbers.sort()
+    let named = [Mode { number: n.clone(), name: modes.lookup(n) ?? "" } for n in numbers]
+    let out = std.bytes.Bytes.new()
+    out.push_str("${std.json.encode(Heading { format: FORMAT, read: [v.version.clone() for v in all], modes: named })}\n")
+    put(mut out, functions)
+    put(mut out, callbacks)
+    std.text.from_utf8(std.bytes.Bytes.into_vec(move out)) ?? ""
+}
+
+/// What the file says about each version that it was made from.
+pub fn read_contracts(text: str) -> Vec<Contracts> fails { BadContracts } {
+    let out: Vec<Contracts> = []
+    let at: Map<u32, u64> = Map.new()
+    let n: u64 = 0
+    for line in text.lines() {
+        n += 1
+        if line == "" { continue }
+        if n == 1 {
+            let h = std.json.decode<Heading>(line) catch { _ => fail BadContracts { line: 1, why: "no heading" } }
+            if h.format != FORMAT { fail BadContracts { line: 1, why: "format ${h.format}, and this program reads $FORMAT" } }
+            let modes: Map<str, str> = Map.new()
+            for m in h.modes { modes.insert(m.number.clone(), m.name.clone()) }
+            for v in h.read { at.insert(major_of(v), out.len()); out.push(Contracts { version: v.clone(), claims: [], callbacks: [], modes: modes.clone() }) }
+            continue
+        }
+        let majors: Vec<u32> = []
+        if line.contains(",\"callback\":\"") {
+            let k = std.json.decode<CallbackClaim>(line) catch { _ => fail BadContracts { line: n, why: "not a callback" } }
+            let (_, types) = split_type(k.c_type)
+            for i in 0..k.params.len() { if i < types.len() { k.params[i].c_type = types[i].clone() } }
+            for m in k.majors { if at.lookup(m) is .Some(i) { out[i].callbacks.push(k.clone()) } }
+        } else {
+            let c = std.json.decode<Claim>(line) catch { _ => fail BadContracts { line: n, why: "not a function" } }
+            let (_, types) = split_type(c.c_type)
+            for i in 0..c.params.len() { if i < types.len() { c.params[i].c_type = types[i].clone() } }
+            for m in c.majors { if at.lookup(m) is .Some(i) { out[i].claims.push(c.clone()) } }
+        }
+    }
+    if out.is_empty() { fail BadContracts { line: 1, why: "no heading" } }
+    out
+}

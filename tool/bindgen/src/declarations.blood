@@ -1,0 +1,8 @@
+/// For `analyze`: what the headers of an install declare.
+namespace bindgen
+
+/// The text of index.txt (index.blood). `r.out` gets the whole package.
+pub fn declarations(r: Request) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, headers.Schema, std.Malformed, std.Overflow, headers.Stuck } {
+    let _ = bind(r)?
+    std.sys.Fs.read_text("${r.out}/index.txt")?
+}

@@ -27,7 +27,7 @@ test "an unknown kind of control transfer is not missed" {
 }
 
 test "splits arguments at top-level commas only" {
-    let args = split_args("i32 noundef 21, ptr getelementptr inbounds ({ i32, ptr }, ptr @x, i64 8), ptr null")
+    let args = rules.split_args("i32 noundef 21, ptr getelementptr inbounds ({ i32, ptr }, ptr @x, i64 8), ptr null")
     assert args.len() == 3
     assert arg_value(args[0]) == "21"
     assert arg_value(args[1]) == ""
