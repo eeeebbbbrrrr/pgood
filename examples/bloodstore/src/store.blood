@@ -1,0 +1,116 @@
+/// A map from text to text in one piece of memory: how it is laid out, searched, built and merged. Nothing here needs a server.
+namespace bloodstore
+
+/// Keys are unique, and sorted by length and then by bytes, so most steps of a search compare two numbers and read no key.
+/// The order of maps, which `Ord` derives, means nothing. An index needs one.
+@derive(Eq, Ord, bind.Pack)
+pub struct Store {
+    /// Where each key ends in `text`, then where each value ends after the last key: u32, little-endian.
+    ends: Vec<u8>
+    /// All keys, then all values.
+    text: str
+}
+/// The top bit of a value's end: the value is NULL.
+const NULL: u32 = 1 << 31
+
+/// How many pairs it has.
+pub fn Store.len(s: Store) -> u64 { s.ends.len() / 8 }
+priv fn Store.end(s: Store, i: u64) -> u32 { std.bytes.load_u32_le(s.ends, i * 4) }
+/// Where the end numbered `i` puts the start of what follows it.
+priv fn Store.after(s: Store, i: u64) -> u64 { (s.end(i) & ~NULL).to_u64() }
+
+pub fn Store.key(s: Store, i: u64) -> view str from { s } { s.text[if i == 0 { 0 } else { s.after(i - 1) }..s.after(i)] }
+/// `.None` for NULL.
+pub fn Store.value(s: Store, i: u64) -> Option<view str> from { s } {
+    let n = s.len()
+    if s.end(n + i) & NULL != 0 { return .None }
+    let values = if n == 0 { 0 } else { s.after(n - 1) }
+    .Some(s.text[values + (if i == 0 { 0 } else { s.after(n + i - 1) })..values + s.after(n + i)])
+}
+
+/// The order of keys.
+pub fn key_order(a: str, b: str) -> Ordering { if a.len() == b.len() { std.bytes.cmp(a, b) } else { a.len().cmp(b.len()) } }
+
+/// The place of a key, by binary search.
+pub fn Store.find(s: Store, key: str) -> Option<u64> {
+    let (low, high): (u64, u64) = (0, s.len())
+    while low < high {
+        let middle = (low + high) / 2
+        match key_order(s.key(middle), key) {
+            .Less => low = middle + 1
+            .Equal => return .Some(middle)
+            .Greater => high = middle
+        }
+    }
+    .None
+}
+/// The value of a key. `.None` if it is NULL or not there.
+pub fn Store.get(s: Store, key: str) -> Option<view str> from { s } { if s.find(key) is .Some(i) { s.value(i) } else { .None } }
+
+/// A map that is being made. Its keys come in order.
+struct Builder { key_ends: Vec<u8> = [], value_ends: Vec<u8> = [], keys: str = "", values: str = "" }
+fn Builder.add(mut b: Builder, key: str, value: Option<view str>) {
+    b.keys.push(key)
+    b.key_ends.push_u32_le(b.keys.len().to_u32())
+    if value is .Some(v) { b.values.push(v) }
+    b.value_ends.push_u32_le(b.values.len().to_u32() | (if value is .None { NULL } else { 0 }))
+}
+fn Builder.done(move b: Builder) -> Store {
+    let Builder { key_ends, value_ends, keys, values } = move b
+    key_ends.push_bytes(value_ends)
+    keys.push(values)
+    Store { ends: key_ends, text: keys }
+}
+
+/// Of a key that is there twice, the first counts.
+pub fn Store.of(move pairs: Vec<(str, Option<str>)>) -> Store {
+    pairs.sort_by { a, b => key_order(a.0, b.0) }
+    pairs.dedup_by { a, b => a.0 == b.0 }
+    let out = Builder {}
+    for (key, value) in pairs { out.add(key, if value is .Some(v) { .Some(v) } else { .None }) }
+    out.done()
+}
+
+/// Calls `f` with each place in `a` and the place of the same key in `b`.
+fn matched(a: Store, b: Store, f: (u64, Option<u64>) -> ()) {
+    let j: u64 = 0
+    for i in 0..a.len() {
+        while j < b.len() && key_order(b.key(j), a.key(i)) is .Less { j += 1 }
+        f(i, if j < b.len() && a.key(i) == b.key(j) { .Some(j) } else { .None })
+    }
+}
+/// The pairs of both. If both have a key, `b` has the value.
+pub fn Store.with(a: Store, b: Store) -> Store {
+    let out = Builder {}
+    let (i, j): (u64, u64) = (0, 0)
+    while i < a.len() || j < b.len() {
+        let order = if i == a.len() { Ordering.Greater } else if j == b.len() { Ordering.Less } else { key_order(a.key(i), b.key(j)) }
+        if order is .Less { out.add(a.key(i), a.value(i)) } else { out.add(b.key(j), b.value(j)) }
+        if !(order is .Greater) { i += 1 }
+        if !(order is .Less) { j += 1 }
+    }
+    out.done()
+}
+/// The pairs whose keys are not in `keys`.
+pub fn Store.without(s: Store, keys: Store) -> Store {
+    let out = Builder {}
+    matched(s, keys) { i, j => if j is .None { out.add(s.key(i), s.value(i)) } }
+    out.done()
+}
+/// The pairs that `other` does not have, or not with this value.
+pub fn Store.minus(s: Store, other: Store) -> Store {
+    let out = Builder {}
+    matched(s, other) { i, j => if !(j is .Some(at) && s.value(i) == other.value(at)) { out.add(s.key(i), s.value(i)) } }
+    out.done()
+}
+/// The pairs whose keys are in `keys`.
+pub fn Store.slice(s: Store, keys: Store) -> Store {
+    let out = Builder {}
+    for i in 0..keys.len() { if s.find(keys.key(i)) is .Some(at) { out.add(s.key(at), s.value(at)) } }
+    out.done()
+}
+/// Whether it has every pair of `other`.
+pub fn Store.contains(s: Store, other: Store) -> bool {
+    for i in 0..other.len() { if !(s.find(other.key(i)) is .Some(at) && s.value(at) == other.value(i)) { return false } }
+    true
+}

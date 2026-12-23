@@ -1,0 +1,6 @@
+[extension]
+comment = "a map from text to text, like hstore"
+
+[postgres]
+versions = [15, 16, 17, 18, 19]
+default = 18

@@ -1,0 +1,86 @@
+namespace bloodstore
+
+fn read(text: str) -> Store { parsed(text) catch { e => { assert e.message == ""; Store.of([]) } } }
+fn refused(text: str) -> str { let _ = parsed(text) catch { e => return e.message }; "" }
+fn received_as(bytes: [u8]) -> str { shown(pgood.Binary.recv(bytes) catch { e => return e.message }) }
+fn shown(s: Store) -> str { pgood.InOut.print(s) }
+
+test "words, quotes and escapes" {
+    for (text, want) in [
+        ("", ""), ("  ", ""), ("a=>b", "\"a\"=>\"b\""), (" a => b , ", "\"a\"=>\"b\""), ("\"a\"=>\"\"", "\"a\"=>\"\""),
+        ("bb=>1, a=>2", "\"a\"=>\"2\", \"bb\"=>\"1\""), ("a=>1, a=>2", "\"a\"=>\"1\""),
+        ("a=>null, b=>\"null\"", "\"a\"=>NULL, \"b\"=>\"null\""), ("null=>NuLL", "\"null\"=>NULL"),
+        ("\\\"a=>q\\ w", "\"\\\"a\"=>\"q w\""), ("a\\=b=>c=d", "\"a=b\"=>\"c=d\""), ("a=>,b", "\"a\"=>\",b\""),
+        ("\"é\\\\\"=>\"\\\"ü\"", "\"é\\\\\"=>\"\\\"ü\"")
+    ] {
+        assert shown(read(text)) == want
+        assert read(want) == read(text)
+    }
+}
+test "what is wrong, and where" {
+    for text in ["a", "a=", "a=>", "\"a", "a=>\"b", "a=>\\"] { assert refused(text) == "syntax error in bloodstore: unexpected end of string" }
+    for (text, want) in [
+        ("=>b", "\"=\" at position 0"), ("a b=>c", "\"b\" at position 2"), ("a=b", "\"b\" at position 2"),
+        ("a=>b c", "\"c\" at position 5"), ("a=>\"b\"é", "\"é\" at position 6")
+    ] { assert refused(text) == "syntax error in bloodstore, near $want" }
+}
+test "JSON, and what counts as a number" {
+    let s = read("a=>\"q\\\"\", b=>t, c=>f, d=>NULL, e=>-1.5e3, f=>01, g=>1., h=>-, i=>0, j=>1e+")
+    assert s.json(false) == "{\"a\": \"q\\\"\", \"b\": \"t\", \"c\": \"f\", \"d\": null, \"e\": \"-1.5e3\", \"f\": \"01\", \"g\": \"1.\", \"h\": \"-\", \"i\": \"0\", \"j\": \"1e+\"}"
+    assert s.json(true) == "{\"a\": \"q\\\"\", \"b\": true, \"c\": false, \"d\": null, \"e\": -1.5e3, \"f\": \"01\", \"g\": \"1.\", \"h\": \"-\", \"i\": 0, \"j\": \"1e+\"}"
+    assert Store.of([]).json(true) == "{}"
+}
+test "binary input that is not a map" {
+    let bad = "malformed binary bloodstore"
+    assert received_as([0, 0, 0, 0]) == ""
+    assert received_as([0, 0, 0, 1, 0, 0, 0, 1, 'a', 255, 255, 255, 255]) == "\"a\"=>NULL"
+    assert received_as([]) == bad
+    assert received_as([255, 255, 255, 255]) == bad
+    assert received_as([0, 0, 0, 0, 0]) == bad
+    assert received_as([0, 0, 0, 1, 0, 0, 0, 9, 'a']) == bad
+    assert received_as([0, 0, 0, 1, 255, 255, 255, 255]) == "null value not allowed for bloodstore key"
+    assert received_as([0, 0, 0, 1, 0, 0, 0, 1, 255, 255, 255, 255, 255]) == "text in a binary bloodstore is not UTF-8"
+}
+
+/// Pairs over so few keys that two maps share some.
+fn pairs(mut t: std.Tape) -> Vec<(str, Option<str>)> {
+    t.vec(12) { mut t =>
+        let key = ["", "a", "b", "é", "aa", "ab", "\"", "null", "a b", "\\=>"][t.pick(10)].clone()
+        (key, if t.pick(4) == 0 { .None } else { .Some(t.utf8(3)) })
+    }
+}
+/// The same map, as the standard library has it.
+fn model(pairs: Vec<(str, Option<str>)>) -> std.Map<str, Option<str>> {
+    let out: std.Map<str, Option<str>> = std.Map.new()
+    for (k, v) in pairs { if !out.contains(k) { out.insert(k.clone(), v.clone()) } }
+    out
+}
+fn same(s: Store, m: std.Map<str, Option<str>>) -> bool {
+    for i in 0..s.len() {
+        if i > 0 && !(key_order(s.key(i - 1), s.key(i)) is .Less) { return false }
+        if !(m.lookup_str(s.key(i)) is .Some(v) && v == s.value(i).map { move v => v.to_owned() }) { return false }
+    }
+    s.len() == m.len()
+}
+test "maps do what the standard library's do" {
+    verify.property(seed: 81, trials: 2000) { mut t =>
+        let (p, q) = (pairs(mut t), pairs(mut t))
+        let (a, b) = (Store.of(p.clone()), Store.of(q.clone()))
+        let (m, n) = (model(p), model(q))
+        let (joined, without, minus, slice) = (n.clone(), model([]), model([]), model([]))
+        let contains = true
+        for (k, v) in m.entries() {
+            if !n.contains(k) { joined.insert(k.clone(), v.clone()); without.insert(k.clone(), v.clone()) } else { slice.insert(k.clone(), v.clone()) }
+            if !(n.lookup(k) is .Some(w) && w == v) { minus.insert(k.clone(), v.clone()) }
+        }
+        for (k, v) in n.entries() { if !(m.lookup(k) is .Some(w) && w == v) { contains = false } }
+        same(a, m) && same(a.with(b), joined) && same(a.without(b), without) && same(a.minus(b), minus) && same(a.slice(b), slice)
+            && a.contains(b) == contains && (a == b) == (m == n) && (a.cmp(b) is .Equal) == (m == n)
+    }
+}
+test "text and binary go there and back" {
+    verify.property(seed: 82, trials: 2000) { mut t =>
+        let s = Store.of(pairs(mut t))
+        read(shown(s)) == s && received_as(pgood.Binary.send(s)) == shown(s)
+    }
+}

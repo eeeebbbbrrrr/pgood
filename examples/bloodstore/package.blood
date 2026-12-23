@@ -1,0 +1,7 @@
+/// A map from text to text, as a type with functions, operators and index classes.
+Package {
+    name: "bloodstore"
+    src: "src"
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+    test_deps: [Dep { name: "verify", source: .Git { url: "https://github.com/eeeebbbbrrrr/blood.git", rev: "7b58148e39f53ac95334253e60abeb238814fc03", path: "pkg/verify" } }]
+}

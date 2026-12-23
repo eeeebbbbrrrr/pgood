@@ -1,0 +1,155 @@
+/// A map as text in the syntax of hstore, as JSON, and in the binary protocol.
+namespace bloodstore
+
+impl pgood.InOut for Store {
+    fn parse(text: str) -> Store fails { pgood.Error } { parsed(text)? }
+    fn print(s: Store) -> str {
+        let out = ""
+        for i in 0..s.len() {
+            if i > 0 { out.push(", ") }
+            push_quoted(mut out, s.key(i))
+            out.push("=>")
+            match s.value(i) { .Some(v) => push_quoted(mut out, v), .None => out.push("NULL") }
+        }
+        out
+    }
+}
+fn push_quoted(mut out: str, word: str) {
+    out.push("\"")
+    let from: u64 = 0
+    for i in 0..word.len() { if word.byte(i) == '"' || word.byte(i) == '\\' {
+        out.push(word[from..i]); out.push("\\")
+        from = i
+    } }
+    out.push(word[from..]); out.push("\"")
+}
+
+/// `a=>1, "b c"=>"say \"x\"", d=>NULL`. A word needs quotes for spaces, commas and `=`, for no characters at all, and for the
+/// text "null". `\` takes the next character as it is.
+fn parsed(text: str) -> Store fails { pgood.Error } {
+    let p = Parser { text }
+    let pairs: Vec<(str, Option<str>)> = []
+    while p.word('=')? is .Some(key) {
+        p.skip_spaces()
+        p.expect('=')?
+        p.expect('>')?
+        let .Some(value) = p.word(',')? else { fail p.wrong() }
+        let null = !value.quoted && std.text.eq_ignore_ascii_case(value.text, "null")
+        pairs.push((key.text, if null { .None } else { .Some(value.text) }))
+        p.skip_spaces()
+        if p.ended() { break }
+        p.expect(',')?
+    }
+    Store.of(move pairs)
+}
+
+struct Parser { text: view str, at: u64 = 0 }
+struct Word { text: str, quoted: bool }
+
+fn Parser.ended(p: Parser) -> bool { p.at == p.text.len() }
+fn Parser.sees(p: Parser, c: u8) -> bool { !p.ended() && p.text.byte(p.at) == c }
+fn Parser.sees_space(p: Parser) -> bool { !p.ended() && std.bytes.is_space(p.text.byte(p.at)) }
+fn Parser.skip_spaces(mut p: Parser) { while p.sees_space() { p.at += 1 } }
+fn Parser.expect(mut p: Parser, c: u8) fails { pgood.Error } { if p.sees(c) { p.at += 1 } else { fail p.wrong() } }
+fn Parser.wrong(p: Parser) -> pgood.Error {
+    if p.ended() { return pgood.Error.new(pgsys.ERRCODE_SYNTAX_ERROR, "syntax error in bloodstore: unexpected end of string") }
+    let near: view str = p.text[p.at..p.at + std.text.decode_char(p.text, p.at).len]
+    pgood.Error.new(pgsys.ERRCODE_SYNTAX_ERROR, "syntax error in bloodstore, near \"$near\" at position ${p.at}")
+}
+/// The next word, or `.None` at the end. Without quotes it ends at a space or at `stop`. As in hstore, a comma can begin one.
+fn Parser.word(mut p: Parser, stop: u8) -> Option<Word> fails { pgood.Error } {
+    p.skip_spaces()
+    if p.ended() { return .None }
+    let quoted = p.sees('"')
+    if quoted { p.at += 1 } else if stop == '=' && p.sees('=') { fail p.wrong() }
+    let (text, start, from) = ("", p.at, p.at)
+    loop {
+        if p.ended() { if quoted { fail p.wrong() } else { break } }
+        if p.sees('\\') {
+            text.push(p.text[from..p.at])
+            from = p.at + 1
+            if from == p.text.len() { p.at = from; fail p.wrong() }
+            p.at += 2
+        } else if quoted && p.sees('"') || !quoted && p.at > start && (p.sees_space() || p.sees(stop)) { break } else { p.at += 1 }
+    }
+    text.push(p.text[from..p.at])
+    if quoted { p.at += 1 }
+    .Some(Word { text, quoted })
+}
+
+/// The binary form of hstore, so what reads one reads the other: how many pairs, then for each the length and the bytes of its
+/// key and of its value, with -1 for NULL. Numbers are i32, big-endian.
+impl pgood.Binary for Store {
+    fn send(s: Store) -> Vec<u8> {
+        let out: Vec<u8> = []
+        out.push_u32_be(s.len().to_u32())
+        for i in 0..s.len() {
+            out.push_u32_be(s.key(i).len().to_u32())
+            out.push_str(s.key(i))
+            match s.value(i) {
+                .Some(v) => { out.push_u32_be(v.len().to_u32()); out.push_str(v) }
+                .None => out.push_u32_be((-1i32).to_u32())
+            }
+        }
+        out
+    }
+    fn recv(bytes: [u8]) -> Store fails { pgood.Error } {
+        let r = std.bytes.Reader.new(bytes)
+        let pairs: Vec<(str, Option<str>)> = []
+        for _ in 0..number(mut r)?.to_u32() {
+            let .Some(key) = received(mut r)? else { fail pgood.Error.new(pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, "null value not allowed for bloodstore key") }
+            pairs.push((key, received(mut r)?))
+        }
+        if !r.is_empty() { fail malformed() }
+        Store.of(move pairs)
+    }
+}
+fn malformed() -> pgood.Error { pgood.Error.new(pgsys.ERRCODE_INVALID_BINARY_REPRESENTATION, "malformed binary bloodstore") }
+fn number(mut r: std.bytes.Reader) -> i32 fails { pgood.Error } { match r.u32_be() { .Some(n) => n.to_i32(), .None => fail malformed() } }
+fn received(mut r: std.bytes.Reader) -> Option<str> fails { pgood.Error } {
+    let n = number(mut r)?
+    if n < 0 { return .None }
+    let .Some(bytes) = r.take(n.to_u64()) else { fail malformed() }
+    .Some(std.text.from_utf8_slice(bytes) catch { _ => fail pgood.Error.new(pgsys.ERRCODE_CHARACTER_NOT_IN_REPERTOIRE, "text in a binary bloodstore is not UTF-8") })
+}
+
+/// `loose`: `t` and `f` become booleans, and what looks like a number becomes one.
+pub fn Store.json(s: Store, loose: bool) -> str {
+    let out = "{"
+    for i in 0..s.len() {
+        if i > 0 { out.push(", ") }
+        out.push(std.json.encode(s.key(i)))
+        out.push(": ")
+        out.push(match s.value(i) {
+            .None => "null"
+            .Some("t") if loose => "true"
+            .Some("f") if loose => "false"
+            .Some(v) => if loose && is_number(v) { v.to_owned() } else { std.json.encode(v) }
+        })
+    }
+    out.push("}")
+    out
+}
+/// `-12.5e3`, as JSON has it.
+fn is_number(s: str) -> bool {
+    let start: u64 = if s.starts_with("-") { 1 } else { 0 }
+    let at = after_digits(s, start)
+    if at == start || at > start + 1 && s.byte(start) == '0' { return false }
+    if at < s.len() && s.byte(at) == '.' {
+        let from = at + 1
+        at = after_digits(s, from)
+        if at == from { return false }
+    }
+    if at < s.len() && (s.byte(at) == 'e' || s.byte(at) == 'E') {
+        let from = at + 1
+        if from < s.len() && (s.byte(from) == '+' || s.byte(from) == '-') { from += 1 }
+        at = after_digits(s, from)
+        if at == from { return false }
+    }
+    at == s.len()
+}
+fn after_digits(s: str, from: u64) -> u64 {
+    let at = from
+    while at < s.len() && s.byte(at) >= '0' && s.byte(at) <= '9' { at += 1 }
+    at
+}

@@ -4,7 +4,7 @@
 
 It is an example extension in `examples/bloodstore/`, not part of the libraries. The name differs from `hstore`, so it can be installed beside `hstore` and compared.
 
-**Evidence.** Contrib source: `contrib/hstore` in Postgres 16.9. Measurements: Debian's Postgres 17.12 on Linux arm64 in a VM, one run each, so ratios matter and milliseconds do not. **RAN**, **VERIFIED** and **ASSUMED** mean what they mean in [00](00-architecture.md). No `bloodstore` code exists.
+**Evidence.** Contrib source: `contrib/hstore` in Postgres 16.9. Measurements: Debian's Postgres 17.12 on Linux arm64 in a VM, one run each, so ratios matter and milliseconds do not. **RAN**, **VERIFIED** and **ASSUMED** mean what they mean in [00](00-architecture.md). The code is in [`examples/bloodstore`](../../examples/bloodstore).
 
 ## 1. Where hstore can be beaten
 
@@ -26,9 +26,11 @@ What will not be better: small inline values, where both are a binary search ove
 
 ```text
 varlena length      4 bytes, Postgres's
-head                u32: format version in the top 4 bits, pair count in the low 28
+form                1 byte, PGOOD's: a packed value
+ends' length        a varint
 key ends            u32 × count     offset of each key's end, from the start of the keys
-value ends          u32 × count     offset of each value's end; top bit set means NULL
+value ends          u32 × count     offset of each value's end, from the start of the values; top bit set means NULL
+text's length       a varint
 keys                all key bytes, sorted
 values              all value bytes, in key order
 ```
@@ -39,9 +41,10 @@ values              all value bytes, in key order
 - **Compression.** With `pglz`, Postgres can fetch only enough compressed data to cover a slice. With `lz4` it fetches all of it (VERIFIED, `detoast_attr_slice`). So the gain is largest for uncompressed values, then `pglz`. The README says so and shows `ALTER TABLE .. SET STORAGE EXTERNAL`.
 - **When not to slice.** A function that touches most of the value, such as `bloodstore_out` or `||`, detoasts once. Slicing is only for lookups on toasted values.
 - **Duplicate keys:** the first wins. hstore's documentation does not promise which one is kept, so comparisons with it leave duplicates out.
-- `bloodstore_recv` checks everything it reads: order, bounds, UTF-8 or server encoding, and the version. A malformed value is an ERROR, never a trap.
+- **Text is UTF-8**, whatever the encoding of the database.
+- **The binary protocol has hstore's form**, not this one, so a driver that reads hstore reads `bloodstore`. `recv` takes keys in any order and checks bounds, NULL keys and UTF-8. A malformed value is an ERROR, never a trap.
 
-This is a `flat` type (03, section 9.2): `FlatRef<StoreHead, u32>`, whose `items` holds both arrays and whose `rest` holds the keys and values. STORE-P1 read it in place with no `Raw`, no `std.Unsafe` and no effects. It took one addition to `FlatRef`, the `rest` field.
+This is what `@derive(bind.Pack)` makes of a struct with the two fields `ends` and `text`. The spec had a `flat` type here (03, section 9.2), read in place; STORE-P1 showed that it works, but the generator does not build flat types yet. Until it does, every call copies the value once.
 
 ## 3. What it looks like
 
