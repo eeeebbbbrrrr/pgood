@@ -1,0 +1,10 @@
+[extension]
+version = "0.1.0"
+comment = "A notice for each slow query"
+
+[postgres]
+versions = [15, 16, 17, 18, 19]
+default = 18
+
+[run]
+conf = { session_preload_libraries = "slow" }

@@ -66,8 +66,18 @@ fn elsewhere(columns: std.ffi.MutPtr<pgsys.TupleDescData>, i: u64, value: pgsys.
 
 // ---- tests
 
-/// A plugin is given only what was committed, and a test commits nothing. This shows that Postgres finds and starts it.
-@pg.test(conf: "wal_level=logical, output_plugin_libraries=changes") pub fn it_is_a_plugin() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select slot_name from pg_create_logical_replication_slot('mine', 'changes')")? == "mine"
-    pgood.testing.Server.run("select pg_drop_replication_slot('mine')")?
+@pg.test(isolated, conf: "wal_level=logical, output_plugin_libraries=changes") pub fn what_is_committed_comes_out() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
+    let s = pgood.testing.session()?
+    s.run("create table visit (id int primary key, page text)")?
+    s.run("select pg_create_logical_replication_slot('mine', 'changes')")?
+    s.run("insert into visit values (1, 'home')")?
+    s.run("update visit set page = 'about \"us\"'")?
+    s.run("begin; insert into visit values (2, 'lost'); rollback")?
+    s.run("delete from visit")?
+    assert read(mut s)? == [["{\"insert\":\"public.visit\",\"new\":{\"id\":1,\"page\":\"home\"}}"], ["{\"update\":\"public.visit\",\"new\":{\"id\":1,\"page\":\"about \\\"us\\\"\"}}"], ["{\"delete\":\"public.visit\",\"old\":{\"id\":1,\"page\":null}}"]]
+    // An update of a row with a long value that it leaves as it is.
+    s.run("insert into visit select 3, string_agg(md5(n::text), '') from generate_series(1, 400) n")?
+    s.run("update visit set id = 4")?
+    assert read(mut s)?[1] == ["{\"update\":\"public.visit\",\"old\":{\"id\":3,\"page\":null},\"new\":{\"id\":4,\"page\":null}}"]
 }
+fn read(mut s: pgood.testing.Session) -> Vec<Vec<str>> needs { pgood.testing.Sessions } fails { pgood.Error } { s.rows("select data from pg_logical_slot_get_changes('mine', null, null)")? }

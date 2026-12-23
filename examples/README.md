@@ -11,6 +11,7 @@ Each is a complete extension with its tests. Its README says what it does, what 
 | [`stats`](stats) | aggregates, also in parallel and over windows |
 | [`version`](version) | types of your own, with operators, casts and indexes |
 | [`careful`](careful) | a hook |
+| [`slow`](slow) | a hook around something, a setting, and notices |
 | [`stamps`](stamps) | trigger functions, for tables and for events |
 | [`squeeze`](squeeze) | `bytea`, and a function of Postgres that wants a pointer |
 | [`survey`](survey) | queries from a function, through SPI |

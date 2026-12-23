@@ -40,6 +40,7 @@ About PGOOD:
 - **Memory for a moment.** `cx.scratch()` makes a memory context for one change and frees it, so a transaction with a million changes needs no more than its largest row.
 - **Calling a function of SQL.** `row_to_json` does the work, called by its number.
 - **Majors.** Up to 16, Postgres gives a row in a buffer of its own. `@pg.only` keeps both versions of `tuple`, and the rest does not notice.
+- **A test that commits.** A plugin is given only what was committed, so the test is `isolated`: it has a server of its own. [More about tests](../../docs/testing.md).
 
 About [Blood](https://blood-lang.org):
 
@@ -77,7 +78,7 @@ pgood test
 This runs the tests at the end of the source file, in a server that is made for the run and removed after it. The development server is not touched.
 
 ```sh
-pgood test plugin     # only tests with "plugin" in their name
+pgood test committed  # only tests with "committed" in their name
 pgood test all        # on Postgres 15 to 19, after `pgood init all`
 pgood test --release  # with the build that `pgood install` makes
 ```

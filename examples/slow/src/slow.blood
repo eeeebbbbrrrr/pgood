@@ -1,0 +1,59 @@
+/// Says which queries were slow, to whoever sent them: also those inside functions, which the time of the statement hides.
+namespace slow
+
+@pg.init
+pub fn start() needs { pgsys.Raw } fails { pgood.Error } {
+    // Postgres keeps the address of the value, so it is in memory that stays.
+    let value = pgsys.MemoryContextAllocZero(pgsys.Globals.TopMemoryContext().read(), 4)?
+    pgsys.DefineCustomIntVariable(text(c"slow.after"), text(c"How long a query may take before there is a notice. -1 is never."), std.ffi.MutPtr.null(), std.ffi.MutPtr.from_raw(value.raw()), 1000, -1, 2147483647, pgsys.PGC_USERSET, pgsys.GUC_UNIT_MS, std.ffi.CFn.null(), std.ffi.CFn.null(), std.ffi.CFn.null())?
+}
+fn text(s: std.ffi.CStr) -> std.ffi.MutPtr<u8> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(s.as_ptr()) }
+
+pub layer Watch: pgapi.ExecutorRun_hook needs { pgapi.Chain, pgapi.Backend, pgapi.Fields, pgood.Log, pgsys.Raw } {
+    fn call(move h: pgapi.ExecutorRun) -> pgapi.Chained fails { pgood.Error } {
+        let limit = std.num.parse_i64(pgood.c_text(pgsys.GetConfigOption(text(c"slow.after"), false, false)?.raw())) catch { _ => -1 }
+        let query = h.queryDesc
+        let start = pgapi.Backend.GetCurrentTimestamp()
+        let done = h.next()?
+        let ms = (pgapi.Backend.GetCurrentTimestamp() - start) / 1000
+        if limit >= 0 && ms >= limit { if query is .Some(q) { pgood.notice("${ms} ms: ${statement(q)}")? } }
+        done
+    }
+}
+/// The text has everything that was sent together. The plan says which part of it is this statement.
+fn statement(q: pgapi.QueryDesc) -> str needs { pgapi.Fields, pgsys.Raw } {
+    let p = q.get().plannedstmt.read()
+    part(pgood.c_text(q.get().sourceText.raw()), p.stmt_location.to_i64(), p.stmt_len.to_i64())
+}
+/// Postgres gives -1 if it does not know where it starts, and 0 bytes for "until the end".
+fn part(all: str, from: i64, len: i64) -> str {
+    if from < 0 { return all.clone() }
+    let start = from.to_u64()
+    let end = if len == 0 { all.len() } else { start + len.to_u64() }
+    all[start..end].trim().clone()
+}
+
+// ---- tests
+
+test "one statement of several" {
+    let all = "select 1; select 'zwölf' ;\nselect 3"
+    assert part(all, 0, 8) == "select 1" && part(all, 9, 17) == "select 'zwölf'" && part(all, 27, 0) == "select 3"
+    assert part(all, -1, 0) == all
+}
+@pg.test(isolated, conf: "session_preload_libraries=slow") pub fn slow_queries_are_told() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
+    let s = pgood.testing.session()?
+    s.run("create function report() returns void language plpgsql as 'begin perform 1; perform pg_sleep(0.3); end'; set slow.after = '200ms'")?
+    let _ = s.notices()
+    s.run("select 1; select report()")?
+    let told = s.notices()
+    // The inner one is done first.
+    assert told.len() == 2
+    assert told[0].message.contains(" ms: SELECT pg_sleep(0.3)") && told[1].message.contains(" ms: select report()")
+    s.run("set slow.after = -1; select report()")?
+    assert s.notices().is_empty()
+}
+@pg.test pub fn the_setting_has_a_unit() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("set slow.after = '2s'")?
+    assert pgood.testing.Server.value("show slow.after")? == "2s"
+    assert pgood.testing.Server.error("set slow.after = -2")?.sqlstate() == "22023"
+}

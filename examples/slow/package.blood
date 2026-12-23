@@ -1,0 +1,7 @@
+/// Says which queries were slow, to whoever sent them.
+Package {
+    name: "slow"
+    src: "src"
+    ffi: Ffi {}
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}
