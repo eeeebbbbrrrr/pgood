@@ -13,7 +13,7 @@ probes/run -v runtime/frames                             # one probe, with every
 probes/run -l                                            # what each probe proves
 ```
 
-On Debian and Ubuntu, `PG_BINS` defaults to every server under `/usr/lib/postgresql`. Elsewhere it defaults to the `pg_config` on your `PATH`. `-j N` sets how many run at once (4 by default), and `KEEP=1` keeps the working directory of a failure. Every probe starts its own server on a private socket and stops it.
+On Debian and Ubuntu, `PG_BINS` defaults to every server under `/usr/lib/postgresql`. Elsewhere it defaults to the `pg_config` on your `PATH`. `-j N` sets how many run at once (4 by default), and `KEEP=1` keeps the working directory of a failure. Every probe starts its own server on a private socket and stops it. A few tooling probes also need `BLOOD_SRC`, a checkout of Blood at the tag you have installed, and skip without it; the container sets it.
 
 `probes/linux/run` does the same on Linux, in a container with Blood, clang and the PGDG servers for 15 to 19. It takes the same arguments and needs only Docker.
 
