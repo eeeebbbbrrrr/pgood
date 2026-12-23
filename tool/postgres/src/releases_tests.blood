@@ -1,0 +1,41 @@
+namespace postgres
+
+priv fn named(word: str) -> str { match release_of(word) { .Some(r) => "${r.major} ${r.version}", .None => "no" } }
+test "words name releases" {
+    assert named("18") == "18 " && named("pg18") == "18 "
+    assert named("18.6") == "18 18.6" && named("pg18.6") == "18 18.6" && named("19rc1") == "19 19rc1" && named("19beta2") == "19 19beta2"
+    for w in ["", "all", "8", "180", "18.", "18.x", "18.6.1", "18rc", "/usr/bin/pg_config", "pg"] { assert named(w) == "no" }
+}
+priv const FEED: str = "[{\"major\": \"18\", \"latestMinor\": \"7\", \"supported\": true, \"current\": false}, {\"major\": \"20\", \"latestMinor\": \"beta1\", \"supported\": false}]"
+priv fn newest_in(feed: str, major: u32) -> str { try { latest(feed, major)? } catch { base.Stop { why, .. } => why } }
+test "the latest minor comes from the list" {
+    assert newest_in(FEED, 18) == "18.7"
+    assert newest_in(FEED, 20).contains("lists no release of Postgres 20")
+    assert newest_in("<html>", 18).contains("Name the exact version")
+}
+test "versions of a major have an order" { assert rank("19beta2") < rank("19rc1") && rank("19rc1") < rank("19.0") && rank("19.9") < rank("19.10") }
+test "a checksum file" {
+    let sum = known_checksum("18.6") ?? ""
+    assert (checksum_in("$sum  postgresql-18.6.tar.gz\n") ?? "") == sum
+    assert checksum_in("<html>not found") is .None
+}
+test "an archive stays below its own directory" {
+    assert stray_name("pg-1/\npg-1/a/b\npg-1/a..b\n", "pg-1") is .None
+    for bad in ["/etc/passwd", "../x", "pg-1/../../x", "pg-1/a/..", "pg-10/a"] { assert (stray_name("pg-1/a\n$bad\n", "pg-1") ?? "") == bad }
+}
+test "flags follow the major, ICU and the user" {
+    let w = Wish { release: Release { major: 15, version: "" } }
+    assert configure_flags("/p", 15, w, true).contains("--with-icu") && !configure_flags("/p", 15, w, false).contains("--without-icu")
+    assert configure_flags("/p", 18, w, false).contains("--without-icu") && !configure_flags("/p", 18, w, true).contains("--with-icu")
+    assert configure_flags("/p", 18, w, true).contains("--enable-cassert")
+    let plain = Wish { release: Release { major: 18, version: "" }, cassert: false, flags: ["--with-icu"] }
+    let f = configure_flags("/p", 18, plain, false)
+    assert !f.contains("--enable-cassert") && !f.contains("--without-icu") && f[f.len() - 1] == "--with-icu"
+}
+test "a failed build shows its end and what is missing" {
+    assert last_lines("1\n2\n3\n", 2) == "  2\n  3" && last_lines("1", 5) == "  1"
+    assert hint("configure: error: readline library not found\n").contains("readline headers are missing") && hint("other").is_empty()
+}
+test "a file's SHA-256" { provide { std.sys.MemFs } {
+    assert (try { std.sys.write_text("/a", "abc")?; sha256_of("/a")? } catch { _ => "" }) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+} }

@@ -1,0 +1,163 @@
+/// The commands for a checkout's development servers (06, section 5.5).
+namespace pgood
+
+@derive(cli.Value, Eq) pub enum Mode { Smart, Fast, Immediate }
+priv fn signal_of(m: Mode) -> i32 { match m { .Smart => postgres.SIGTERM, .Fast => postgres.SIGINT, .Immediate => postgres.SIGQUIT } }
+
+@derive(cli.Command)
+pub struct Where {
+    /// The project, in place of the current directory.
+    @cli.Command(short: "C") directory: Option<str>
+    /// A named set of servers, which several projects can use, in place of the checkout's own.
+    instance: Option<str>
+    /// One JSON object for each result, on standard output.
+    json: bool
+}
+
+/// What a command line means: whose servers, which majors, and the words that are neither.
+priv struct Aim { at: postgres.Place, majors: Vec<u32>, named: bool, rest: Vec<str> }
+
+priv fn aim(p: base.Paths, words: Vec<str>, w: Where) -> Aim needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
+    let versions: Vec<u32> = []
+    let usual: u32 = 0
+    let at: postgres.Place = match w.instance {
+        .Some(name) => {
+            for r in postgres.registered(config_text(p)?)? { versions.push(r.major); usual = r.major }
+            if versions.is_empty() { versions = postgres.majors(); usual = versions[versions.len() - 1] }
+            postgres.named_place(p, name)?
+        }
+        .None => {
+            let j = project.find_project(w.directory ?? ".")?
+            versions = j.settings.versions.clone()
+            usual = j.settings.usual
+            postgres.place_of(p, j.root, j.name)
+        }
+    }
+    let s = project.select(words, versions, usual) catch { project.BadSelector { word, why } => fail base.Stop { code: 2, why: "$word: $why" } }
+    Aim { at, majors: s.majors.clone(), named: s.filters.len() < words.len(), rest: s.filters.clone() }
+}
+priv fn only_majors(a: Aim) fails { base.Stop } {
+    if !a.rest.is_empty() { fail base.Stop { code: 2, why: "`${a.rest[0]}` is not a major version. Write 18, all or default" } }
+}
+
+priv fn installs_for(majors: Vec<u32>) -> Vec<postgres.Install> needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let have = postgres.installs(known_configs([])?)?
+    let out: Vec<postgres.Install> = []
+    let missing: Vec<str> = []
+    for m in majors {
+        let these = have.filter { i => i.major == m }
+        if these.is_empty() { missing.push("$m") } else { out.push(these[0].clone()) }
+    }
+    if !missing.is_empty() { fail base.Stop { code: 3, why: "no install of Postgres ${std.text.join(missing, ", ")}. Build it: pgood init ${std.text.join(missing, " ")}" } }
+    out
+}
+
+/// The servers that a command without majors means, in the order of their majors.
+priv fn devs_of(at: postgres.Place) -> Vec<postgres.Dev> needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    let out: Vec<postgres.Dev> = []
+    if !std.sys.Fs.exists(at.dir)? { return out }
+    for e in std.sys.Fs.list(at.dir)? { match postgres.look("${at.dir}/${e.name}")? { .Some(d) => out.push(d), .None => {} } }
+    out.sort_by_key { d => d.record.major }
+    out
+}
+
+priv fn start_these(p: base.Paths, at: postgres.Place, majors: Vec<u32>, conf: Vec<str>, json: bool) needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    for s in postgres.start_devs(p, at, installs_for(majors)?, conf)? { show_server(s.dev, if s.fresh { "started" } else { "already running" }, json) }
+    if !json && std.sys.Stdio.is_tty(1) { note("Next: pgood connect ${majors[0]}") }
+}
+priv fn start_command(words: Vec<str>, conf: Vec<str>, w: Where) -> u8 needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let p = base.paths()?
+    let a = aim(p, words, w)?
+    only_majors(a)?
+    start_these(p, a.at, a.majors, conf, w.json)?
+    0
+}
+
+priv fn stop_command(words: Vec<str>, mode: Mode, all: bool, w: Where) -> u8 needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let found = chosen_devs(words, all, w)?
+    let n: u64 = 0
+    for d in found {
+        if !(d.state is .Running) { if !words.is_empty() { show_server(d, "was not running", w.json) }; continue }
+        let _ = postgres.stop_dev(d.dir, signal_of(mode))?
+        show_server(postgres.Dev { dir: d.dir.clone(), record: d.record.clone(), state: .Stopped, pid: 0 }, if all && !w.json { "stopped   ${d.record.checkout}" } else { "stopped" }, w.json)
+        n += 1
+    }
+    if n == 0 && (words.is_empty() || found.is_empty()) && !w.json { note("No server was running.") }
+    0
+}
+/// Those of the majors that are named, else all. With `everywhere`, of every checkout.
+priv fn chosen_devs(words: Vec<str>, everywhere: bool, w: Where) -> Vec<postgres.Dev> needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let p = base.paths()?
+    if everywhere {
+        let wanted = releases_in(words)?
+        return if wanted.is_empty() { postgres.all_devs(p)? } else { postgres.all_devs(p)?.filter { d => wanted.any { r => r.major == d.record.major } } }
+    }
+    let a = aim(p, words, w)?
+    only_majors(a)?
+    let mine = devs_of(a.at)?
+    if a.named { mine.filter { d => a.majors.contains(d.record.major) } } else { mine }
+}
+
+priv fn restart_command(words: Vec<str>, conf: Vec<str>, mode: Mode, w: Where) -> u8 needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let p = base.paths()?
+    let a = aim(p, words, w)?
+    only_majors(a)?
+    let running = devs_of(a.at)?.filter { d => d.state is .Running }
+    let majors = a.majors.clone()
+    if !a.named && !running.is_empty() { majors = []; for d in running { majors.push(d.record.major) } }
+    // Before anything stops: a missing install, or a setting that is no setting.
+    let _ = installs_for(majors)?
+    let _ = postgres.join_conf([], conf)?
+    for d in running { if majors.contains(d.record.major) { let _ = postgres.stop_dev(d.dir, signal_of(mode))? } }
+    start_these(p, a.at, majors, conf, w.json)?
+    0
+}
+
+priv fn status_command(words: Vec<str>, all: bool, w: Where) -> u8 needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let found = chosen_devs(words, all, w)?
+    let last = ""
+    for d in found {
+        // With several checkouts, each has a heading.
+        if all && !w.json {
+            let whose = if d.record.checkout.is_empty() { "--instance ${d.record.database}" } else { d.record.checkout.clone() }
+            if whose != last { say("$whose${if !d.record.checkout.is_empty() && !std.sys.Fs.exists(d.record.checkout)? { "   (this directory is gone)" } else { "" }}\n"); last = whose }
+        }
+        show_server(d, "", w.json)
+    }
+    if found.is_empty() && !w.json { note("No server yet. Start one: pgood start") }
+    0
+}
+
+/// Without --command, psql takes the place of pgood, so the terminal and signals behave as they should.
+priv fn connect_command(words: Vec<str>, sql: Vec<str>, psql: Option<str>, w: Where) -> u8 needs { std.sys.Host, std.sys.ProcSys } fails { base.Stop, std.sys.IoError } {
+    let p = base.paths()?
+    let a = aim(p, words, w)?
+    if a.rest.len() > 1 { fail base.Stop { code: 2, why: "one database at a time: `${a.rest[0]}` or `${a.rest[1]}`?" } }
+    if a.majors.len() > 1 { fail base.Stop { code: 2, why: "one major at a time" } }
+    let i = installs_for(a.majors)?[0].clone()
+    let s = postgres.start_devs(p, a.at, [i.clone()], [])?[0].clone()
+    if s.fresh { note("pg${i.major}  started on port ${s.dev.record.port}") }
+    let program = psql.clone() ?? "${i.bin}/psql"
+    if program.contains("/") && !std.sys.Fs.exists(program)? { program = "psql" }
+    let argv: Vec<str> = ["env"]
+    for (k, _) in std.sys.Env.vars() { if k.starts_with("PG") && !k.starts_with("PGOOD") && k != "PGPASSFILE" { argv.push("-u"); argv.push(k.clone()) } }
+    for x in [program, "-h", s.dev.host(), "-p", "${s.dev.record.port}", "-U", s.dev.record.user.clone(), "-d", if a.rest.is_empty() { s.dev.record.database.clone() } else { a.rest[0].clone() }] { argv.push(x.clone()) }
+    for q in sql { argv.push("-c"); argv.push(q.clone()) }
+    // `env` finds the program on PATH and drops the variables that would lead psql elsewhere.
+    std.sys.exec_replace("/usr/bin/env", argv, std.sys.Env.snapshot()) catch { e => fail base.Stop { code: 3, why: "cannot run psql: ${std.text.show(e)}" } }
+    0
+}
+
+@derive(std.Json) priv struct EnvEvent { format: u32, event: str, PGHOST: str, PGPORT: str, PGUSER: str, PGDATABASE: str }
+priv fn env_command(words: Vec<str>, w: Where) -> u8 needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let a = aim(base.paths()?, words, w)?
+    only_majors(a)?
+    if a.majors.len() > 1 { fail base.Stop { code: 2, why: "one major at a time" } }
+    let m = a.majors[0]
+    let .Some(d) = postgres.look("${a.at.dir}/$m")? else { fail base.Stop { code: 1, why: "pg$m has not been started yet: pgood start $m" } }
+    if !(d.state is .Running) { note("pg$m is not running: pgood start $m") }
+    let r = d.record.clone()
+    if w.json { say("${std.json.encode(EnvEvent { format: FORMAT, event: "env", PGHOST: d.host(), PGPORT: "${r.port}", PGUSER: r.user.clone(), PGDATABASE: r.database.clone() })}\n") }
+    else { say("export PGHOST=${quoted(d.host())} PGPORT=${r.port} PGUSER=${quoted(r.user)} PGDATABASE=${quoted(r.database)}\n") }
+    0
+}

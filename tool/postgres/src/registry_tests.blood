@@ -9,10 +9,20 @@ test "a mistake is named" {
     assert told("[pg.new]\npg_config = \"/a\"\n") == "config.toml: [pg.new] does not name a major version"
     assert told("[pg.17]\nversion = \"17.1\"\n") == "config.toml: [pg.17] has no `pg_config`"
 }
-test "an install is added" { assert after("", 17, "/a") == "[pg.17]\npg_config = \"/a\"\n" }
+test "an install is added" { assert after("", 17, "/a") == "[pg.17]\npg_config = \"/a\"\norigin = \"registered\"\n" }
 test "an install replaces the one of its major, and all else stays" {
     let text = "# mine\n[pg.17]\npg_config = \"/a\"   # built by hand\n\n[cache]\nmax = 1\n"
-    assert after(text, 17, "/b") == text.replace("\"/a\"", "\"/b\"")
+    let now = after(text, 17, "/b")
+    assert now.starts_with("# mine\n[pg.17]\npg_config = \"/b\"   # built by hand\n") && now.ends_with("\n[cache]\nmax = 1\n")
     assert told(after(text, 18, "/c")) == "17=/a 18=/c "
 }
 test "a path with quotes and spaces survives" { assert told(after("", 17, "/a \"b\"/pg_config")) == "17=/a \"b\"/pg_config " }
+test "an install is forgotten, and the others stay" {
+    let text = after(after("[cache]\nmax = 1\n", 17, "/a"), 18, "/b")
+    assert told((try { forget(text, 17)? } catch { _ => "" })) == "18=/b " && (try { forget(text, 17)? } catch { _ => "" }).starts_with("[cache]\nmax = 1\n")
+    assert (try { forget(text, 16)? } catch { _ => "" }) == text
+}
+test "the file remembers which installs are ours" {
+    let ours = try { register("", Registered { major: 18, pg_config: "/a", built: true })? } catch { _ => "" }
+    assert (try { registered(ours)?[0].built } catch { _ => false }) && !(try { registered(after(ours, 18, "/b"))?[0].built } catch { _ => true })
+}

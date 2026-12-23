@@ -1,0 +1,28 @@
+namespace postgres
+
+priv fn sample(home: str, version: str) -> Install { Install { bin: "$home/bin", version: version.clone(), major: 18, include_dir: "", cppflags: [], lib: "$home/lib/postgresql", share: "$home/share/postgresql" } }
+
+test "an image keeps the layout of its install" {
+    let one = image_of(sample("/opt/pg", ""), "/i")
+    assert one.bin == "/i/bin" && one.lib == "/i/lib/postgresql" && one.share == "/i/share/postgresql"
+    let debian = image_of(Install { bin: "/usr/lib/postgresql/17/bin", version: "", major: 17, include_dir: "", cppflags: [], lib: "/usr/lib/postgresql/17/lib", share: "/usr/share/postgresql/17" }, "/i")
+    assert debian.bin == "/i/lib/postgresql/17/bin" && debian.share == "/i/share/postgresql/17"
+    assert shared_root("/a/bc", "/a/b") == "/a" && shared_root("/a", "/b") == ""
+}
+priv fn text_of(p: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(p) catch { _ => "none" } }
+test "adding to an image leaves the install alone, and outlives an upgrade" { provide { std.sys.MemFs } {
+    let r = try {
+        for d in ["bin", "lib/postgresql/bitcode", "share/postgresql/extension"] { std.sys.Fs.make_dir_all("/pg/$d")? }
+        for f in ["bin/postgres", "lib/postgresql/a.so", "share/postgresql/extension/a.control"] { std.sys.write_text("/pg/$f", "original")? }
+        std.sys.write_text("/a.so", "mine")?
+        std.sys.write_text("/b.control", "mine")?
+        let i = sample("/pg", "PostgreSQL 18.6")
+        let im = image_of(i, "/i")
+        let first = im.prepare(i)?
+        let again = im.prepare(i)?
+        im.add("/a.so", ["/b.control"])?
+        let upgraded = im.prepare(sample("/pg", "PostgreSQL 18.7"))?
+        "$first $again $upgraded ${text_of("/pg/lib/postgresql/a.so")} ${text_of("/i/lib/postgresql/a.so")} ${text_of("/i/share/postgresql/extension/b.control")} ${text_of("/pg/share/postgresql/extension/b.control")} ${std.sys.Fs.read_link("/i/share/postgresql/extension/a.control")?}"
+    } catch { e => std.text.show(e) }
+    assert r == "true false true original mine mine none /pg/share/postgresql/extension/a.control"
+} }

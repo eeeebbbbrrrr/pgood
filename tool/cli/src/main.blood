@@ -1,13 +1,64 @@
-/// The `pgood` command (06, section 2.2). It has `init` and `test` so far.
+/// The `pgood` command (06, section 2.2).
 namespace pgood
 
 @derive(cli.Command)
 @cli.Command(name: "pgood", about: "PostgreSQL extensions in Blood")
 pub enum Cmd {
-    /// Register the Postgres installs to use, one for each major.
+    /// Set up the Postgres majors to develop with.
     Init {
-        /// pg_config programs. Without any: those in /usr/lib/postgresql and on PATH, for majors not registered yet.
-        @cli.Command(positional: true) pg_configs: Vec<str>
+        /// Majors or versions to download and build (`18`, `18.6`, `all`), and pg_config programs of installs that you
+        /// have. Without any: what is in /usr/lib/postgresql and on PATH, for majors that are not set up yet.
+        @cli.Command(positional: true) what: Vec<str>
+        build: BuildFlags
+    }
+    /// List, build and remove Postgres installs.
+    Pg { what: PgCmd }
+    /// Start this checkout's development server.
+    Start {
+        /// Majors: `17`, `pg17`, `all`, `default`.
+        @cli.Command(positional: true) majors: Vec<str>
+        /// A server setting, name=value. It is kept for later starts; `name=` drops it.
+        conf: Vec<str>
+        at: Where
+    }
+    /// Stop this checkout's servers: those named, or all that run.
+    Stop {
+        @cli.Command(positional: true) majors: Vec<str>
+        /// smart waits for sessions to end, fast ends them, immediate is like a crash.
+        mode: Mode = Mode.Fast
+        /// The servers of every checkout.
+        all: bool
+        at: Where
+    }
+    /// Stop and start this checkout's servers: those named, or all that run.
+    Restart {
+        @cli.Command(positional: true) majors: Vec<str>
+        /// A server setting, name=value. It is kept for later starts; `name=` drops it.
+        conf: Vec<str>
+        mode: Mode = Mode.Fast
+        at: Where
+    }
+    /// Show this checkout's servers.
+    Status {
+        @cli.Command(positional: true) majors: Vec<str>
+        /// The servers of every checkout.
+        all: bool
+        at: Where
+    }
+    /// Open psql on this checkout's server. Starts it if needed.
+    Connect {
+        /// A major and a database, in any order. The defaults are the project's.
+        @cli.Command(positional: true) words: Vec<str>
+        /// Run this SQL and leave.
+        @cli.Command(short: "c") command: Vec<str>
+        /// Another program that takes psql's arguments.
+        psql: Option<str>
+        at: Where
+    }
+    /// Print the variables that lead psql and other clients to this checkout's server, for `eval "$(pgood env)"`.
+    Env {
+        @cli.Command(positional: true) major: Vec<str>
+        at: Where
     }
     /// Run the project's tests: ordinary ones with `blood test`, and @pg.test functions in a server.
     Test {
@@ -35,13 +86,19 @@ pub enum Cmd {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks } { cli.run<Cmd>() { cmd => dispatch(cmd) } }
+    provide { std.sys.Host, std.sys.ProcSys, std.tasks.PoolTasks } { cli.run<Cmd>() { cmd => dispatch(cmd) } }
 }
-priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(s) catch { _ => {} } }
 
-priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
+priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.tasks.Tasks } {
     try { match cmd {
-        .Init { pg_configs } => init_command(pg_configs)?
+        .Init { what, build } => init_command(what, build)?
+        .Pg { what } => pg_command(what)?
+        .Start { majors, conf, at } => start_command(majors, conf, at)?
+        .Stop { majors, mode, all, at } => stop_command(majors, mode, all, at)?
+        .Restart { majors, conf, mode, at } => restart_command(majors, conf, mode, at)?
+        .Status { majors, all, at } => status_command(majors, all, at)?
+        .Connect { words, command, psql, at } => connect_command(words, command, psql, at)?
+        .Env { major, at } => env_command(major, at)?
         .Test { words, list, jobs, first, seed, timeout, release, keep, pg_config, directory } => {
             let p = project.find_project(directory ?? ".")?
             let s = project.select(words, p.settings.versions, p.settings.usual) catch { project.BadSelector { word, why } => fail base.Stop { code: 2, why: "$word: $why" } }
@@ -49,37 +106,12 @@ priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
                 sessions: (jobs ?? 0).to_u64(), timeout: (timeout ?? 0).to_u64() }
             if o.sessions == 0 { o.sessions = if p.settings.jobs == 0 { 4 } else { p.settings.jobs } }
             if o.timeout == 0 { o.timeout = p.settings.timeout }
-            let configs = pg_config.clone()
-            if configs.is_empty() { for c in (std.sys.Env.var("PGOOD_PG_CONFIG") ?? "").split(":") { if !c.is_empty() { configs.push(c.clone()) } } }
-            if configs.is_empty() { for r in postgres.registered(config_text(base.paths()?)?)? { configs.push(r.pg_config.clone()) } }
-            test_command(p, s, o, configs)?
+            test_command(p, s, o, known_configs(pg_config)?)?
         }
     } } catch {
-        base.Stop { code, why } => { std.sys.Stdio.eprintln("pgood: $why"); code }
-        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("pgood: $path: ${std.text.show(kind)}"); 4 }
+        base.Stop { code, why } => gave_up(code, why)
+        std.sys.IoError { kind, path } => gave_up(4, "$path: ${std.text.show(kind)}")
     }
-}
-
-priv fn config_text(p: base.Paths) -> str needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
-    if std.sys.Fs.exists("${p.shared}/config.toml")? { base.read("${p.shared}/config.toml")? } else { "" }
-}
-priv fn init_command(given: Vec<str>) -> u8 needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
-    let p = base.paths()?
-    std.sys.Fs.make_dir_all(p.shared)?
-    std.sys.Fs.with_lock("${p.shared}/config.lock", .Exclusive) {
-        let text = config_text(p)?
-        let before = postgres.registered(text)?
-        let found = postgres.installs(if given.is_empty() { postgres.usual_places()? } else { given.clone() })?
-        for i in found {
-            if given.is_empty() && (before.any { r => r.major == i.major }) { continue }
-            text = postgres.register(text, postgres.Registered { major: i.major, pg_config: "${i.bin}/pg_config" })?
-        }
-        std.sys.Fs.write_atomic("${p.shared}/config.toml", text)?
-        let all = postgres.registered(text)?
-        if all.is_empty() { fail base.Stop { code: 3, why: "found no Postgres. Give the path of a pg_config: pgood init /path/to/bin/pg_config" } }
-        for r in all { say("pg${r.major}  ${postgres.installs([r.pg_config.clone()])?[0].version}   ${r.pg_config}\n") }
-        0
-    }?
 }
 
 pub struct Options { list: bool, first: bool, release: bool, keep: bool, seed: u64, sessions: u64, timeout: u64 }
@@ -98,7 +130,7 @@ priv fn test_command(p: project.Project, s: project.Selection, o: Options, confi
     let bad: u8 = 0
     for m in s.majors {
         let these = found.filter { i => i.major == m }
-        if these.is_empty() { fail base.Stop { code: 3, why: "no install of Postgres $m: register it with `pgood init /path/to/bin/pg_config`" } }
+        if these.is_empty() { fail base.Stop { code: 3, why: "no install of Postgres $m: set it up with: pgood init $m" } }
         // A major that does not build is a failure like others: the rest still run.
         let good = one_major(p, w, chosen, s, o, paths, these[0]) catch {
             base.Stop { code: 1, why } => { std.sys.Stdio.eprintln("pgood: $why"); false }

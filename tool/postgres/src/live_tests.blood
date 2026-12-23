@@ -1,0 +1,80 @@
+/// Builds a Postgres and runs real servers. Only on request, because the first run downloads and compiles for a minute
+/// or more: PGOOD_LIVE=/an/empty/directory blood test --tag live. The directory keeps the build for the next run.
+namespace postgres
+
+priv fn names_and_sizes(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parts: Vec<str> = []
+    for f in base.files_in(dir)? { let s = std.sys.Fs.stat("$dir/$f")?; parts.push("$f ${s.len} ${s.modified.ns}") }
+    base.key_of(parts)
+}
+priv fn answer(d: Dev, sql: str) -> str needs { std.sys.Host } {
+    try {
+        let c = dial_socket(d.record.socket, d.record.port, d.record.database)?
+        defer c.close()
+        let r = c.simple_query(sql)?
+        if r[0].rows.is_empty() { return "" }
+        match r[0].rows[0][0] { .Some(b) => (std.text.from_utf8_slice(b) ?? "").clone(), .None => "null" }
+    } catch { e => std.text.show(e) }
+}
+
+priv fn while_taken(port: u16, p: base.Paths, at: Place, i: Install) -> Dev needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let taken = std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})?
+    let r: Option<Dev> = try { .Some(start_devs(p, at, [i.clone()], [])?[0].dev.clone()) } catch { _ => .None }
+    std.sys.Net.close_quiet(move taken)
+    match r { .Some(d) => d.clone(), .None => fail base.Stop { code: 1, why: "no start while port $port is taken" } }
+}
+
+priv fn live(home: str) needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let p = base.Paths { fixed: [], rules: "", testing: "", shared: home.clone(), blood: "" }
+    // What a killed build leaves is swept, and is never taken for an install.
+    std.sys.Fs.make_dir_all("$home/pg/18/.build/postgresql-18.7")?
+    let wish = Wish { release: Release { major: 18, version: "18.7" } }
+    let got = obtain(p, wish)?
+    assert !std.sys.Fs.exists("$home/pg/18/.build")? && !(obtain(p, wish)?.built)
+    let i = installs([got.pg_config.clone()])?[0].clone()
+    assert i.release() == "18.7"
+    let before = names_and_sizes("$home/pg/18/18.7")?
+
+    let one = place_of(p, "$home/checkouts/one", "geo")
+    let two = place_of(p, "$home/checkouts/two", "geo")
+    for dir in [one.dir.clone(), two.dir.clone()] { let _ = stop_dev("$dir/18", SIGQUIT)?; if std.sys.Fs.exists(dir)? { std.sys.Fs.remove_tree(dir)? } }
+    let a = start_devs(p, one, [i.clone()], [])?[0].dev.clone()
+    defer { let _ = stop_dev(a.dir, SIGQUIT) catch { _ => .None } }
+    let b = start_devs(p, two, [i.clone()], ["work_mem=5MB"])?[0].dev.clone()
+    defer { let _ = stop_dev(b.dir, SIGQUIT) catch { _ => .None } }
+    assert a.record.port != b.record.port && a.pid != b.pid
+    assert answer(a, "show data_directory") == "${a.dir}/data" && answer(b, "show data_directory") == "${b.dir}/data"
+    assert answer(a, "show work_mem") == "4MB" && answer(b, "show work_mem") == "5MB"
+    assert !start_devs(p, one, [i.clone()], [])?[0].fresh
+
+    // What one checkout installs, neither the other nor the install has.
+    std.sys.write_text("$home/geo.control", "comment = 'live'\ndefault_version = '1'\n")?
+    std.sys.write_text("$home/geo--1.sql", "create function here() returns int language sql as 'select 1';\n")?
+    add_to_dev(one, i, "${i.lib}/plpgsql${if std.os.target() is .MacOs { ".dylib" } else { ".so" }}", ["$home/geo.control", "$home/geo--1.sql"])?
+    let there = "select count(*)::text from pg_available_extensions where name = 'geo'"
+    assert answer(a, there) == "1" && answer(b, there) == "0"
+    assert answer(a, "create extension geo").is_empty() && answer(a, "select here()::text") == "1"
+
+    // A crash, then a port that someone else took meanwhile.
+    std.sys.Process.kill(b.pid.to_u64(), 9) catch { _ => {} }
+    while is_ours(b.pid, b.dir) { std.sys.Clock.sleep(std.time.millis(10)) }
+    match look(b.dir)? { .Some(d) => { assert d.state == .Crashed }, .None => { assert false } }
+    let port = b.record.port
+    let again = while_taken(port, p, two, i)?
+    assert again.record.port != port && answer(again, "show work_mem") == "5MB"
+
+    // A setting that Postgres refuses is not kept.
+    let _ = stop_dev(b.dir, SIGINT)?
+    let why = try { let _ = start_devs(p, two, [i.clone()], ["work_mem=lots"])?; "it started" } catch { base.Stop { why, .. } => why, _ => "" }
+    assert why.contains("work_mem") && why.contains("not kept")
+    assert answer(start_devs(p, two, [i.clone()], [])?[0].dev, "show work_mem") == "5MB"
+
+    assert names_and_sizes("$home/pg/18/18.7")? == before
+}
+
+@tag("live")
+test "live: a build, and two checkouts with a server each" { provide { std.sys.Host } {
+    let .Some(home) = std.sys.Env.var_non_empty("PGOOD_LIVE") else { return }
+    let why = try { live(home)?; "" } catch { base.Stop { why, .. } => why, std.sys.IoError { kind, path } => "$path: ${std.text.show(kind)}" }
+    assert why == ""
+} }

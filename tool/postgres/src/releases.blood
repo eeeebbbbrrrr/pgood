@@ -1,0 +1,63 @@
+/// Postgres releases: what a word such as `18` or `18.6` asks for, and which one is the latest (06, section 5.2).
+namespace postgres
+
+/// The majors that PGOOD supports; `all` means these.
+pub fn majors() -> Vec<u32> { [15, 16, 17, 18, 19] }
+
+/// `version` is empty for the latest minor.
+@derive(Eq, Show) pub struct Release { pub major: u32, pub version: str }
+
+/// `18`, `pg18`, `18.6`, `pg18.6` and `19rc1` name releases.
+pub fn release_of(word: str) -> Option<Release> {
+    let n: view str = if word.starts_with("pg") { word[2..word.len()] } else { word[0..word.len()] }
+    let whole = digits(n, 0)
+    if whole != 2 { return .None }
+    let major = (std.num.parse_u64(n[0..2]) ?? 0).to_u32()
+    if n.len() == 2 { return .Some(Release { major, version: "" }) }
+    for kind in [".", "rc", "beta"] {
+        let from = 2 + kind.len()
+        if n[2..n.len()].starts_with(kind) && digits(n, from) > 0 && from + digits(n, from) == n.len() { return .Some(Release { major, version: n.to_owned() }) }
+    }
+    .None
+}
+priv fn digits(s: str, from: u64) -> u64 {
+    let end = from
+    while end < s.len() && base.digit(s.byte(end)) { end += 1 }
+    end - from
+}
+
+@derive(std.Json) priv struct Listed { major: str, @std.Json(rename: "latestMinor") latest: str }
+/// `feed` is https://www.postgresql.org/versions.json.
+pub fn latest(feed: str, major: u32) -> str fails { base.Stop } {
+    let all = std.json.decode<Vec<Listed>>(feed) catch { e => fail base.Stop { code: 1, why: "cannot read postgresql.org's list of versions: ${std.text.show(e)}. Name the exact version, such as $major.1" } }
+    for l in all { if l.major == "$major" && digits(l.latest, 0) == l.latest.len() { return "$major.${l.latest}" } }
+    fail base.Stop { code: 2, why: "postgresql.org lists no release of Postgres $major. Name the exact version, such as ${major}rc1" }
+}
+
+/// Orders the versions of one major: 19beta2, 19rc1, 19.0, 19.10.
+pub fn rank(version: str) -> u64 {
+    let last = version.len()
+    while last > 0 && base.digit(version.byte(last - 1)) { last -= 1 }
+    let n = std.num.parse_u64(version[last..version.len()]) ?? 0
+    if version.contains("beta") { n } else if version.contains("rc") { 1000 + n } else { 2000 + n }
+}
+
+/// The first word of a .sha256 file.
+pub fn checksum_in(text: str) -> Option<str> {
+    let word = text.trim().split(" ")[0]
+    if word.len() == 64 { .Some(word.clone()) } else { .None }
+}
+/// Checksums of releases that were out when this was written. A file from the server that disagrees is refused, even if
+/// the server has a checksum for it.
+pub fn known_checksum(version: str) -> Option<str> {
+    for (v, sum) in [
+        ("15.20", "9f47c08bb886abf66cdaf3ec871252793cf35083a6b0150e63776c5eb0ca005a")
+        ("16.16", "3e930f3366f675ab26e873d16201201f8e9b6d9bc13686e4465380271145ea2d")
+        ("17.11", "5367f6fb2ec97efe1eb2e0c7926bb33438e51b0bd3a9733b88498056a7dc9a7e")
+        ("17.12", "b46f61048797e9cf1728dd4ac459831f5126c4745581f729500541c86e59a8ac")
+        ("18.6", "983ee554ec53dbeb9b70797bef9fcf4e67e117e7e48ca1463cc80b3ff8e8ff3f")
+        ("18.7", "19c2dc7d8520e10532d082b43c36c4d2dcc6cd9e40506c6f598e7338f84bbde7")
+        ("19.0", "763a0da85d78278db309b7fdc63dc7f980b256507a97384f074a6c78dd6d926a")
+    ] { if v == version { return .Some(sum.clone()) } }
+    .None
+}

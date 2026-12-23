@@ -1,7 +1,7 @@
 /// Which installs this machine has: `[pg.17]` and so on in ~/.pgood/config.toml (06, section 5.1). `pgood init` writes it.
 namespace postgres
 
-@derive(Eq, Show) pub struct Registered { pub major: u32, pub pg_config: str }
+@derive(Eq, Show) pub struct Registered { pub major: u32, pub pg_config: str, pub built: bool = false }
 
 priv fn wrong(why: str) -> base.Stop { base.Stop { code: 2, why: "config.toml: $why" } }
 
@@ -14,7 +14,7 @@ pub fn registered(text: str) -> Vec<Registered> fails { base.Stop } {
     for e in entries {
         let major = std.num.parse_u64(e.key) catch { _ => fail wrong("[pg.${e.key}] does not name a major version") }
         let .Some(path) = e.value.get_str("pg_config") else { fail wrong("[pg.$major] has no `pg_config`") }
-        out.push(Registered { major: major.to_u32(), pg_config: path })
+        out.push(Registered { major: major.to_u32(), pg_config: path, built: (e.value.get_str("origin") ?? "") == "built" })
     }
     out.sort_by_key { r => r.major }
     out
@@ -24,10 +24,18 @@ pub fn registered(text: str) -> Vec<Registered> fails { base.Stop } {
 pub fn register(text: str, r: Registered) -> str fails { base.Stop } {
     let at = "pg.${r.major}"
     let quoted = toml.encode_json(toml.Value.Str { v: r.pg_config.clone() }, false)
+    let origin = if r.built { "\"built\"" } else { "\"registered\"" }
     let there = (registered(text)?).any { o => o.major == r.major }
-    if there { return toml.set_value(text, "$at.pg_config", quoted) catch { e => fail wrong(std.text.show(e)) } }
+    if there { return try { toml.set_value(toml.set_value(text, "$at.pg_config", quoted)?, "$at.origin", origin)? } catch { e => fail wrong(std.text.show(e)) } }
     let gap = if text.is_empty() || text.ends_with("\n\n") { "" } else if text.ends_with("\n") { "\n" } else { "\n\n" }
-    "$text$gap[$at]\npg_config = $quoted\n"
+    "$text$gap[$at]\npg_config = $quoted\norigin = $origin\n"
+}
+
+/// The file without the install of this major.
+pub fn forget(text: str, major: u32) -> str fails { base.Stop } {
+    let there = (registered(text)?).any { r => r.major == major }
+    if !there { return text.clone() }
+    toml.delete_path(text, "pg.$major") catch { e => fail wrong(std.text.show(e)) }
 }
 
 /// pg_config programs in the places where packages put them, for `pgood init` without arguments.

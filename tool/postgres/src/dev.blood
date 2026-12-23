@@ -1,0 +1,278 @@
+/// The development servers of a checkout, one for each major: ~/.pgood/instances/NAME-ID/MAJOR (06, section 5.5).
+/// Each has its own image, data, log and port, so two checkouts of one extension never see each other.
+namespace postgres
+
+/// Whose servers: those of one checkout, or a named set that several projects can use.
+pub struct Place { pub dir: str, pub checkout: str, pub database: str }
+
+/// `root` is the checkout's real path. Two worktrees of one project have different ones.
+pub fn place_of(p: base.Paths, root: str, name: str) -> Place {
+    let safe: Vec<u8> = []
+    for c in std.bytes.of_str(name) { safe.push(if letter(c) { c } else { '_' }) }
+    Place { dir: "${p.shared}/instances/${std.text.from_utf8_slice(safe) ?? ""}-${base.key_of([root.clone()])[0..8]}", checkout: root.clone(), database: name.clone() }
+}
+/// A name has no `-`, and the directory of a checkout always has one.
+pub fn named_place(p: base.Paths, name: str) -> Place fails { base.Stop } {
+    let good = !name.is_empty() && name.len() <= 40
+    for c in std.bytes.of_str(name) { if !letter(c) { good = false } }
+    if !good { fail base.Stop { code: 2, why: "`$name` cannot name an instance: use letters, digits and `_`" } }
+    Place { dir: "${p.shared}/instances/$name", checkout: "", database: name.clone() }
+}
+priv fn letter(c: u8) -> bool { base.digit(c) || c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+/// server.json. It is there before the data is, so data without it is not ours.
+@derive(std.Json, Eq, Show) pub struct Record { pub format: u32, pub checkout: str, pub database: str, pub major: u32, pub version: str, pub port: u16, pub socket: str, pub tcp: bool, pub user: str, pub conf: Vec<str> }
+@derive(Eq, Show) pub enum State { Running, Stopped, Crashed }
+/// `pid` is 0 unless it runs.
+@derive(Eq, Show) pub struct Dev { pub dir: str, pub record: Record, pub state: State, pub pid: u32 }
+
+pub fn Dev.host(d: Dev) -> str { if d.record.tcp { "localhost" } else { d.record.socket.clone() } }
+pub fn Dev.log(d: Dev) -> str { "${d.dir}/server.log" }
+pub fn Dev.url(d: Dev) -> str {
+    if d.record.tcp { "postgresql://${d.record.user}@localhost:${d.record.port}/${d.record.database}" }
+    else { "postgresql:///${d.record.database}?host=${d.record.socket}&port=${d.record.port}&user=${d.record.user}" }
+}
+
+/// What is known about one server. None if there has never been one.
+pub fn look(dir: str) -> Option<Dev> needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    if !std.sys.Fs.exists("$dir/server.json")? { return .None }
+    let text = base.read("$dir/server.json")?
+    let record = std.json.decode<Record>(text) catch { e => fail base.Stop { code: 4, why: "$dir/server.json: ${std.text.show(e)}" } }
+    let d = Dev { dir: dir.clone(), record, state: .Stopped, pid: 0 }
+    let pid = pid_in(std.sys.Fs.read_text("$dir/data/postmaster.pid") catch { _ => "" })
+    if pid != 0 { if is_ours(pid, dir) { d.state = .Running; d.pid = pid } else { d.state = .Crashed } }
+    .Some(d)
+}
+/// The first line of postmaster.pid.
+pub fn pid_in(text: str) -> u32 { (std.num.parse_u64(text.split("\n")[0].trim()) ?? 0).to_u32() }
+/// Numbers of processes are used again, so a number proves nothing. A server names its data directory in its arguments.
+priv fn is_ours(pid: u32, dir: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let args = if std.os.target() is .Linux { (std.sys.Fs.read_text("/proc/$pid/cmdline") catch { _ => "" }).replace("\0", " ") }
+        else { base.output_of("ps", ["ps", "-ww", "-o", "args=", "-p", "$pid"], "") catch { _ => "" } }
+    "${args.trim()} ".contains(" -D $dir/data ")
+}
+/// Every development server on this machine, of all checkouts.
+pub fn all_devs(p: base.Paths) -> Vec<Dev> needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    let out: Vec<Dev> = []
+    let top = "${p.shared}/instances"
+    if !std.sys.Fs.exists(top)? { return out }
+    for a in std.sys.Fs.list(top)? { for b in std.sys.Fs.list("$top/${a.name}")? {
+        match look("$top/${a.name}/${b.name}")? { .Some(d) => out.push(d), .None => {} }
+    } }
+    out.sort_by_key { d => d.dir.clone() }
+    out
+}
+
+/// New settings join the old ones; `name=` drops one.
+pub fn join_conf(old: Vec<str>, new: Vec<str>) -> Vec<str> fails { base.Stop } {
+    let out = old.clone()
+    for s in new {
+        let at = s.find("=") ?? 0
+        let name = s[0..at].trim().clone()
+        let good = !name.is_empty()
+        for c in std.bytes.of_str(name) { if !letter(c) && c != '.' { good = false } }
+        if !good { fail base.Stop { code: 2, why: "`$s` is not a setting: write it as name=value" } }
+        if name == "port" || name == "data_directory" || name == "unix_socket_directories" { fail base.Stop { code: 2, why: "pgood chooses `$name` itself" } }
+        out = out.filter { o => !o.starts_with("$name=") }
+        let value = s[at + 1..s.len()].trim().clone()
+        if !value.is_empty() { out.push("$name=$value") }
+    }
+    out
+}
+/// The server's own configuration file. It reads the one in the data directory first; ALTER SYSTEM still wins over both.
+pub fn conf_text(dir: str, r: Record) -> str {
+    let out = "# Written by pgood at every start. Change it with: pgood restart --conf name=value\ninclude ${quoted("$dir/data/postgresql.conf")}\n"
+    let all: Vec<str> = ["listen_addresses=${if r.tcp { "localhost" } else { "" }}", "port=${r.port}", "unix_socket_directories=${r.socket}", "unix_socket_permissions=0700", "fsync=off", "log_line_prefix=%m [%p] "]
+    for s in r.conf { all.push(s.clone()) }
+    for s in all { let at = s.find("=") ?? 0; out.push("${s[0..at]} = ${quoted(s[at + 1..s.len()])}\n") }
+    out
+}
+priv fn quoted(s: str) -> str { "'${s.replace("\\", "\\\\").replace("'", "''")}'" }
+
+/// `[servers] tcp = false` in config.toml: over TCP, everyone on the machine can connect.
+pub fn wants_tcp(config: str) -> bool {
+    let doc = toml.parse(config) catch { _ => return true }
+    match doc.get("servers") { .Some(s) => s.get_bool("tcp") ?? true, .None => true }
+}
+
+priv const FIRST_PORT: u64 = 20000        // below what Linux and macOS use for outgoing connections
+priv const PORTS: u64 = 8000
+/// The nth port that a server tries. The first depends on nothing but its directory.
+pub fn nth_port(dir: str, n: u64) -> u16 {
+    let h: u64 = 0
+    for c in std.bytes.of_str(base.key_of([dir.clone()])[0..12]) { h = (h * 31 + c.to_u64()) % 1_000_003 }
+    (FIRST_PORT + (h + n) % PORTS).to_u16()
+}
+/// Whether both of localhost's addresses are free. One that this machine does not have is no obstacle. A server's own
+/// port may have old connections waiting on it, which `again` overlooks as Postgres does.
+priv fn free(port: u16, again: bool) -> bool needs { std.sys.Net } {
+    for a in [std.sys.SocketAddr.localhost(port), std.sys.SocketAddr.localhost_v6(port)] {
+        try { let fd = std.sys.Net.listen(a, std.sys.ListenOptions { reuse_addr: again })?; std.sys.Net.close_quiet(move fd) }
+        catch { e => match e.kind { .Other { code } if code == std.os.EADDRINUSE => return false, _ => {} } }
+    }
+    true
+}
+
+/// A socket's path has room for 103 bytes.
+priv fn socket_dir(p: base.Paths) -> str needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
+    let near = "${p.shared}/run"
+    let dir = if near.len() + "/.s.PGSQL.27999".len() <= 103 { near } else { "/tmp/pgood-${std.os.current_euid() ?? 0}" }
+    if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 0o700) catch { std.sys.IoError { kind: .Exists, .. } => {}, _ => ? } }
+    // In /tmp someone else could have made it. Only its owner can list a directory with this mode.
+    let s = std.sys.Fs.lstat(dir)?
+    let ours = s.kind is .Dir && (s.mode & 0o777u16) == 0o700u16 && (try { let _ = std.sys.Fs.list(dir)?; true } catch { _ => false })
+    if !ours { fail base.Stop { code: 2, why: "$dir must be a directory of yours that only you can read. Fix it with: chmod 700 $dir" } }
+    dir
+}
+
+pub struct Started { pub dev: Dev, pub fresh: bool }
+
+/// Starts the servers that are not running, all at once, and waits until each takes connections.
+pub fn start_devs(p: base.Paths, at: Place, list: Vec<Install>, conf: Vec<str>) -> Vec<Started> needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let begun: Vec<(Started, Vec<str>)> = []
+    for i in list { begun.push(launch(p, at, i, conf, [])?) }
+    let out: Vec<Started> = []
+    for n in 0..list.len() { let (s, before) = begun[n].clone(); out.push(settle(p, at, list[n], conf, s, before)?) }
+    out
+}
+
+/// Also gives the settings from before, to go back to if the new ones are wrong.
+priv fn launch(p: base.Paths, at: Place, i: Install, conf: Vec<str>, avoid: Vec<u16>) -> (Started, Vec<str>) needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let dir = "${at.dir}/${i.major}"
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.with_lock("$dir/lock", .Exclusive) {
+        let was = look(dir)?
+        match was {
+            .Some(d) if d.state is .Running => {
+                if !conf.is_empty() && join_conf(d.record.conf, conf)? != d.record.conf { fail base.Stop { code: 2, why: "pg${i.major} is running with other settings. To apply yours: pgood restart ${i.major} --conf name=value" } }
+                (Started { dev: d.clone(), fresh: false }, d.record.conf.clone())
+            }
+            _ => begin(p, at, i, conf, avoid, dir, was)?
+        }
+    }?
+}
+priv fn begin(p: base.Paths, at: Place, i: Install, conf: Vec<str>, avoid: Vec<u16>, dir: str, was: Option<Dev>) -> (Started, Vec<str>) needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let before: Vec<str> = []
+    let port: u16 = 0
+    match was { .Some(d) => { before = d.record.conf.clone(); port = d.record.port }, .None => {} }
+    if was.is_none() && std.sys.Fs.exists("$dir/data")? { fail base.Stop { code: 2, why: "$dir/data was not made by pgood, so pgood does not start it. Move it away" } }
+    let image = image_of(i, "$dir/image")
+    let _ = image.prepare(i)?
+    let config = if std.sys.Fs.exists("${p.shared}/config.toml")? { base.read("${p.shared}/config.toml")? } else { "" }
+    let r = Record { format: 1, checkout: at.checkout.clone(), database: at.database.clone(), major: i.major, version: i.release(), port, socket: socket_dir(p)?, tcp: wants_tcp(config), user: base.output_of("id", ["id", "-un"], "")?.trim().clone(), conf: join_conf(before, conf)? }
+    claim_port(p, dir, mut r, avoid)?
+    if !std.sys.Fs.exists("$dir/data")? {
+        if std.sys.Fs.exists("$dir/data.new")? { std.sys.Fs.remove_tree("$dir/data.new")? }
+        copy_tree(template(p, i)?, "$dir/data.new")?
+        std.sys.Fs.rename("$dir/data.new", "$dir/data")?
+    }
+    // After a crash Postgres looks at the number in the file, and does not start if another program has it now.
+    let old = pid_in(std.sys.Fs.read_text("$dir/data/postmaster.pid") catch { _ => "" })
+    if old != 0 && (try { std.sys.Process.kill(old.to_u64(), 0)?; true } catch { _ => false }) { std.sys.Fs.remove("$dir/data/postmaster.pid")? }
+    std.sys.Fs.write_atomic("$dir/server.conf", conf_text(dir, r))?
+    if std.sys.Fs.exists("$dir/server.log")? { std.sys.Fs.rename("$dir/server.log", "$dir/server.log.old")? }
+    let c = std.sys.argv_command(["${image.bin}/postgres", "-D", "$dir/data", "-c", "config_file=$dir/server.conf"])
+    c.env = .Some(child_env())
+    let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: "$dir/server.log" }, stderr: .MergeStdout, own_group: true, reset_sigpipe: true, detached: true })?
+    let pid: u32 = 0
+    match move child.detach() {
+        .Ok(n) => pid = n
+        .Err(e) => { let std.sys.IoDetachError { child: c, error } = move e; c.abort(); fail error }
+    }
+    // The caller's lock covers the time until Postgres has its own. Otherwise a second start would not see this one.
+    for _ in 0..1000 {
+        if pid_in(std.sys.Fs.read_text("$dir/data/postmaster.pid") catch { _ => "" }) == pid || !is_ours(pid, dir) { break }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    (Started { dev: Dev { dir: dir.clone(), record: r, state: .Running, pid }, fresh: true }, before)
+}
+/// Writes the record with a port that no other server of ours has and that is free now. A server keeps its port.
+priv fn claim_port(p: base.Paths, dir: str, mut r: Record, avoid: Vec<u16>) needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    std.sys.Fs.with_lock(lock_file(p, "ports")?, .Exclusive) {
+        let taken = avoid.clone()
+        for d in all_devs(p)? { if d.dir != dir { taken.push(d.record.port) } }
+        if r.port == 0 || taken.contains(r.port) || !free(r.port, true) {
+            let n: u64 = 0
+            while n < PORTS && (taken.contains(nth_port(dir, n)) || !free(nth_port(dir, n), false)) { n += 1 }
+            if n == PORTS { fail base.Stop { code: 1, why: "no port from $FIRST_PORT to ${FIRST_PORT + PORTS - 1} is free" } }
+            r.port = nth_port(dir, n)
+        }
+        std.sys.Fs.write_atomic("$dir/server.json", std.json.encode(r))?
+    }?
+}
+
+/// Another program can take the port between the test and the start. Postgres goes on with half of localhost, or gives up.
+pub fn lost_its_port(log: str) -> bool { log.contains("Address already in use") || (log.contains("lock file") && log.contains(".s.PGSQL.") && log.contains("already exists")) }
+
+priv fn settle(p: base.Paths, at: Place, i: Install, conf: Vec<str>, first: Started, before: Vec<str>) -> Started needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let s = first.clone()
+    let avoid: Vec<u16> = []
+    loop {
+        let up = wait_ready(s.dev)
+        let log = std.sys.Fs.read_text(s.dev.log()) catch { _ => "" }
+        if s.fresh && lost_its_port(log) && avoid.len() < 20 {
+            avoid.push(s.dev.record.port)
+            let _ = stop_dev(s.dev.dir, SIGINT)?
+            s = launch(p, at, i, conf, avoid)?.0
+            continue
+        }
+        if up { break }
+        // The settings that it did not start with are not kept.
+        let r = s.dev.record.clone()
+        r.conf = before.clone()
+        std.sys.Fs.write_atomic("${s.dev.dir}/server.json", std.json.encode(r))?
+        fail base.Stop { code: 1, why: "pg${i.major} did not start. The end of ${s.dev.log()}:\n${last_lines(log, 8)}${if conf.is_empty() { "" } else { "\nThe new settings are not kept: pgood start ${i.major} goes on with the old ones" }}" }
+    }
+    if s.fresh { furnish(s.dev) catch { e => fail base.Stop { code: 1, why: "pg${i.major}: ${std.text.show(e)}" } } }
+    s
+}
+priv fn wait_ready(d: Dev) -> bool needs { std.sys.Host } {
+    for n in 0..6000 {
+        // During recovery it answers with an error, so only a session counts.
+        if (try { let c = dial_socket(d.record.socket, d.record.port, "postgres")?; c.close(); true } catch { _ => false }) { return true }
+        if n % 10 == 9 && !is_ours(d.pid, d.dir) { return false }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    false
+}
+/// A role for the user of this machine, and the project's database.
+priv fn furnish(d: Dev) needs { std.sys.Host } fails { pg.Error } {
+    let c = dial_socket(d.record.socket, d.record.port, "postgres")?
+    defer c.close()
+    let r = c.simple_query("select 1 from pg_roles where rolname = ${literal(d.record.user)}; select 1 from pg_database where datname = ${literal(d.record.database)}")?
+    if r[0].rows.is_empty() { let _ = c.simple_query("create role ${name(d.record.user)} superuser login")? }
+    if r[1].rows.is_empty() { let _ = c.simple_query("create database ${name(d.record.database)} owner ${name(d.record.user)}")? }
+}
+priv fn literal(s: str) -> str { "'${s.replace("'", "''")}'" }
+priv fn name(s: str) -> str { "\"${s.replace("\"", "\"\"")}\"" }
+
+/// Sends the signal and waits for the end. Gives what was there before.
+pub fn stop_dev(dir: str, signal: i32) -> Option<Dev> needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    if !std.sys.Fs.exists("$dir/server.json")? { return .None }
+    std.sys.Fs.with_lock("$dir/lock", .Exclusive) {
+        let was = look(dir)?
+        match was { .Some(d) if d.state is .Running => {
+            std.sys.Process.kill(d.pid.to_u64(), signal) catch { _ => {} }
+            let n: u64 = 0
+            while is_ours(d.pid, dir) {
+                if n == 1200 { fail base.Stop { code: 1, why: "pg${d.record.major} (PID ${d.pid}) still runs after a minute. Try: pgood stop ${d.record.major} --mode immediate" } }
+                n += 1
+                std.sys.Clock.sleep(std.time.millis(50))
+            }
+        }, _ => {} }
+        was
+    }?
+}
+
+/// For `pgood run`: puts a built extension into this checkout's own image. Sessions that start from now on load it. A
+/// library in shared_preload_libraries needs a restart.
+pub fn add_to_dev(at: Place, i: Install, library: str, extension: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "${at.dir}/${i.major}"
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.with_lock("$dir/lock", .Exclusive) {
+        let image = image_of(i, "$dir/image")
+        // An existing image may be in use, so only `start` replaces one.
+        if !std.sys.Fs.exists(image.dir)? { let _ = image.prepare(i)? }
+        image.add(library, extension)?
+    }?
+}

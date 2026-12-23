@@ -4,7 +4,8 @@ mkdir /tmp/pgood && cd /pgood && tar cf - --exclude=.git --exclude=.dev --exclud
 cd /tmp/pgood/tool
 blood pkg fetch >/dev/null
 bad=0
-blood test || bad=1
+PGOOD_LIVE= blood test || bad=1
+[ -z "$PGOOD_LIVE" ] || blood test --tag live --timeout 900 || bad=1
 blood build pgood.main -o /tmp/pgood/.dev/bin/pgood
 /tmp/pgood/.dev/bin/pgood init
 for p in $(find .. -name pgood.toml); do

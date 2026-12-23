@@ -1,0 +1,45 @@
+namespace postgres
+
+priv fn here() -> base.Paths { base.Paths { fixed: [], rules: "", testing: "", shared: "/h", blood: "" } }
+priv fn record(port: u16) -> Record { Record { format: 1, checkout: "/work/geo", database: "geo", major: 18, version: "18.6", port, socket: "/h/run", tcp: true, user: "me", conf: ["work_mem=1MB"] } }
+priv fn joined(old: Vec<str>, new: Vec<str>) -> str { try { std.text.join(join_conf(old, new)?, " ") } catch { base.Stop { why, .. } => why } }
+
+test "each checkout has its own place, and a name has another" {
+    let a = place_of(here(), "/work/geo", "geo")
+    assert a.dir.starts_with("/h/instances/geo-") && a.dir != place_of(here(), "/work/geo2", "geo").dir && a.dir == place_of(here(), "/work/geo", "geo").dir
+    assert !place_of(here(), "/w", "a/../b").dir.contains("..")
+    assert (try { named_place(here(), "shared")?.dir } catch { _ => "" }) == "/h/instances/shared"
+    for bad in ["", "a-b", "../x", "a b"] { assert (try { let _ = named_place(here(), bad)?; false } catch { _ => true }) }
+}
+test "ports are in the range, and the next ones differ" {
+    for n in 0..9000 { let p = nth_port("/h/instances/geo-1/18", n); assert p >= 20000 && p < 28000 }
+    assert nth_port("/a", 0) != nth_port("/a", 1) && nth_port("/a", 0) == nth_port("/a", 8000)
+}
+test "settings join, replace and drop" {
+    assert joined(["a=1", "b=2"], ["a=3", "c.d=x=y"]) == "b=2 a=3 c.d=x=y" && joined(["a=1"], ["a="]) == ""
+    assert joined([], ["nonsense"]).contains("name=value") && joined([], ["a b=1"]).contains("name=value") && joined([], ["port=1"]).contains("itself")
+}
+test "the configuration file quotes its values" {
+    let r = record(20001)
+    r.conf = ["search_path=\"a'b\"", "x.y=c\\d"]
+    let t = conf_text("/h/it's", r)
+    assert t.contains("include '/h/it''s/data/postgresql.conf'\n") && t.contains("port = '20001'\n")
+    assert t.contains("search_path = '\"a''b\"'\n") && t.contains("x.y = 'c\\\\d'\n")
+}
+test "TCP is on unless config.toml turns it off" { assert wants_tcp("") && wants_tcp("[servers]\n") && !wants_tcp("[servers]\ntcp = false\n") }
+test "a lost port shows in the log, and an address that does not exist is no loss" {
+    assert lost_its_port("LOG:  could not bind IPv6 address \"::1\": Address already in use") && !lost_its_port("LOG:  could not bind IPv6 address \"::1\": Cannot assign requested address")
+    assert lost_its_port("FATAL:  lock file \"/h/run/.s.PGSQL.20001.lock\" already exists") && !lost_its_port("FATAL:  lock file \"postmaster.pid\" already exists")
+}
+test "a record without a live server is stopped or crashed" { provide { std.sys.MemFs, std.sys.Process.Test } {
+    let r = try {
+        std.sys.Fs.make_dir_all("/h/instances/geo-1/18/data")?
+        let none = look("/h/instances/geo-1/18")?.is_none()
+        std.sys.write_text("/h/instances/geo-1/18/server.json", std.json.encode(record(20001)))?
+        let stopped = all_devs(here())?
+        std.sys.write_text("/h/instances/geo-1/18/data/postmaster.pid", "4242\n/h\n")?
+        let crashed = all_devs(here())?
+        none && stopped.len() == 1 && stopped[0].state == .Stopped && stopped[0].record == record(20001) && crashed[0].state == .Crashed && crashed[0].pid == 0
+    } catch { _ => false }
+    assert r
+} }

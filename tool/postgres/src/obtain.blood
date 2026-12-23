@@ -1,0 +1,185 @@
+/// Downloads, checks, builds and installs Postgres into ~/.pgood/pg (06, section 5.2).
+namespace postgres
+
+/// `again` builds also when the version is there already.
+pub struct Wish { pub release: Release, pub cassert: bool = true, pub flags: Vec<str> = [], pub jobs: u64 = 0, pub offline: bool = false, pub again: bool = false }
+pub struct Obtained { pub version: str, pub pg_config: str, pub built: bool }
+
+/// Progress goes to standard error, so that standard output has results only.
+priv fn tell(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(s) }
+priv const SITE: str = "https://ftp.postgresql.org/pub/source"
+
+/// Leaves nothing in place unless everything worked. What a killed build leaves is swept by the next one of that major.
+pub fn obtain(p: base.Paths, w: Wish) -> Obtained needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let major = w.release.major
+    if p.shared.contains(" ") { fail base.Stop { code: 2, why: "Postgres cannot be built below a path with a space: ${p.shared}. Set PGOOD_HOME to another directory" } }
+    let root = "${p.shared}/pg/$major"
+    std.sys.Fs.make_dir_all(root)?
+    let lock = lock_file(p, "pg-$major")?
+    if busy(lock)? { tell("pg$major  waiting: another pgood is building it") }
+    std.sys.Fs.with_lock(lock, .Exclusive) {
+        for e in std.sys.Fs.list(root)? { if e.name.starts_with(".") { std.sys.Fs.remove_tree("$root/${e.name}")? } }
+        let version = if w.release.version.is_empty() { newest(p, w)? } else { w.release.version.clone() }
+        let home = "$root/$version"
+        let there = std.sys.Fs.exists("$home/bin/pg_config")?
+        if !there || w.again {
+            need_tools(major)?
+            build(p, w, version, archive(p, version, w.offline)?, home)?
+        }
+        Obtained { version, pg_config: "$home/bin/pg_config", built: !there || w.again }
+    }?
+}
+
+priv fn newest(p: base.Paths, w: Wish) -> str needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    let major = w.release.major
+    if !w.offline { return latest(fetch("https://www.postgresql.org/versions.json", "", "looking up the latest Postgres $major")?, major)? }
+    let best = ""
+    let dir = "${p.shared}/cache/downloads"
+    if std.sys.Fs.exists(dir)? { for e in std.sys.Fs.list(dir)? {
+        if !e.name.starts_with("postgresql-$major") || !e.name.ends_with(".tar.gz") { continue }
+        let v = e.name["postgresql-".len()..e.name.len() - ".tar.gz".len()]
+        if best.is_empty() || rank(v) > rank(best) { best = v.clone() }
+    } }
+    if best.is_empty() { fail base.Stop { code: 3, why: "no source of Postgres $major has been downloaded yet. Run this once without --offline" } }
+    best
+}
+
+/// To the file `to`, or into the result. `-q` comes first: it ignores the user's .curlrc.
+priv fn fetch(url: str, to: str, what: str) -> str needs { std.sys.Process } fails { base.Stop } {
+    let argv: Vec<str> = ["curl", "-q", "--proto", "=https", "--tlsv1.2", "--fail", "--location", "--silent", "--show-error", "--connect-timeout", "20", "--retry", "2"]
+    if !to.is_empty() { argv.push("--output"); argv.push(to.clone()) }
+    argv.push(url.clone())
+    base.output_of(what, argv, "") catch { base.Stop { code, why } => fail base.Stop { code
+        why: if code == 3 { "$why\nInstall curl." } else if why.contains("404") { "$what: $url does not exist" } else { "${why.trim()}\n$url" } } }
+}
+
+/// The archive of a release, with the right checksum.
+priv fn archive(p: base.Paths, version: str, offline: bool) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { base.Stop, std.sys.IoError } {
+    let dir = "${p.shared}/cache/downloads"
+    let name = "postgresql-$version.tar.gz"
+    let path = "$dir/$name"
+    std.sys.Fs.make_dir_all(dir)?
+    let have = std.sys.Fs.exists(path)? && std.sys.Fs.exists("$path.sha256")?
+    if !have {
+        if offline { fail base.Stop { code: 3, why: "the source of Postgres $version has not been downloaded yet. Run this once without --offline" } }
+        tell("pg$version  downloading $SITE/v$version/$name")
+        let _ = fetch("$SITE/v$version/$name.sha256", "$path.sha256", "downloading Postgres $version")?
+        let _ = fetch("$SITE/v$version/$name", "$path.part", "downloading Postgres $version")?
+        std.sys.Fs.rename("$path.part", path)?
+    }
+    let known = known_checksum(version)
+    let .Some(wanted) = (if known.is_some() { known } else { checksum_in(base.read("$path.sha256")?) }) else { fail base.Stop { code: 1, why: "$path.sha256 has no checksum. Delete it and try again" } }
+    let found = sha256_of(path)?
+    if found != wanted {
+        std.sys.Fs.remove(path)?
+        fail base.Stop { code: 1, why: "the download of Postgres $version is damaged or not the original, and was deleted.\n  SHA-256 $found\n  wanted  $wanted\nTry again; if this repeats, something between you and postgresql.org changes files" }
+    }
+    path
+}
+pub fn sha256_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<u8> = []
+    for b in std.crypto.sha256(std.sys.Fs.read_os(std.path.OsPath.from_str(path))?) { out.push_hex(b.to_u64(), 2, .Lower) }
+    (std.text.from_utf8_slice(out) ?? "").clone()
+}
+
+/// Every name in an archive must be below `top`.
+pub fn stray_name(listing: str, top: str) -> Option<str> {
+    for l in listing.split("\n") { if !l.is_empty() && (!l.starts_with("$top/") || l.contains("/../") || l.ends_with("/..")) { return .Some(l.clone()) } }
+    .None
+}
+
+/// The defaults catch what extension code gets wrong: assertions, and memory that is never zero by chance.
+pub fn configure_flags(prefix: str, major: u32, w: Wish, icu: bool) -> Vec<str> {
+    let out: Vec<str> = ["--prefix=$prefix", "--enable-debug"]
+    if w.cassert { out.push("--enable-cassert"); out.push("CPPFLAGS=-DRANDOMIZE_ALLOCATED_MEMORY") }
+    out.push("CFLAGS=-O1 -g -fno-omit-frame-pointer")
+    if !(w.flags.any { f => f.contains("-icu") }) {
+        // From 16 ICU is on unless refused; before that it is off unless asked for.
+        if icu && major < 16 { out.push("--with-icu") }
+        if !icu && major >= 16 { out.push("--without-icu") }
+    }
+    for f in w.flags { out.push(f.clone()) }
+    out
+}
+
+priv fn runs(argv: Vec<str>) -> bool needs { std.sys.Process } { try { let _ = base.output_of("", argv, "")?; true } catch { _ => false } }
+/// Says everything that is missing at once.
+priv fn need_tools(major: u32) needs { std.sys.Process } fails { base.Stop } {
+    let missing: Vec<str> = []
+    // Since 17 the archives leave out what bison and flex make.
+    let wanted: Vec<str> = if major >= 17 { ["make", "perl", "bison", "flex"] } else { ["make", "perl"] }
+    for t in wanted { if !runs([t.clone(), "--version"]) { missing.push(t.clone()) } }
+    if !runs(["cc", "--version"]) && !runs(["gcc", "--version"]) { missing.push("cc") }
+    if missing.is_empty() { return }
+    fail base.Stop { code: 3, why: "building Postgres needs ${std.text.join(missing, ", ")}. ${advice()}" }
+}
+priv fn advice() -> str {
+    if std.os.target() is .MacOs { "Install Apple's command line tools: xcode-select --install" }
+    else { "On Debian and Ubuntu: apt install build-essential perl bison flex pkg-config libreadline-dev zlib1g-dev libicu-dev\nOn Fedora: dnf install gcc make perl bison flex pkgconf readline-devel zlib-devel libicu-devel" }
+}
+
+priv fn processors() -> u64 needs { std.sys.Process } { try { std.num.parse_u64(base.output_of("", ["getconf", "_NPROCESSORS_ONLN"], "")?.trim())? } catch { _ => 4 } }
+
+/// Postgres keeps its prefix in many files, so it is configured for its final place and installed below another
+/// directory, from which the finished tree is renamed.
+priv fn build(p: base.Paths, w: Wish, version: str, archive: str, home: str) needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let from = std.sys.Clock.now()
+    let top = "postgresql-$version"
+    let work = "${base.above(home)}/.build"
+    std.sys.Fs.make_dir_all(work)?
+    match stray_name(base.output_of("reading $archive", ["tar", "-tzf", archive.clone()], "")?, top) {
+        .Some(n) => fail base.Stop { code: 1, why: "$archive holds a file outside $top: $n" }
+        .None => {}
+    }
+    let _ = base.output_of("unpacking $archive", ["tar", "-xzf", archive.clone(), "-C", work.clone()], "")?
+    let icu = runs(["pkg-config", "--exists", "icu-uc", "icu-i18n"])
+    if !icu { tell("pg$version  building without ICU, because pkg-config does not find it") }
+    let jobs = if w.jobs == 0 { processors() } else { w.jobs }
+    let log = "$home.log"
+    tell("pg$version  building with $jobs jobs; this takes a few minutes. Log: $log")
+    let configure: Vec<str> = ["./configure"]
+    for f in configure_flags(home, w.release.major, w, icu) { configure.push(f.clone()) }
+    std.sys.Fs.write_atomic(log, "")?
+    for argv in [configure, ["make", "-j$jobs", "world-bin"], ["make", "DESTDIR=$work/root", "install-world-bin"]] { step(argv, "$work/$top", log, version)? }
+    let old = "${base.above(home)}/.old"
+    if std.sys.Fs.exists(home)? { std.sys.Fs.rename(home, old)? }
+    std.sys.Fs.rename("$work/root$home", home)?
+    if std.sys.Fs.exists(old)? { std.sys.Fs.remove_tree(old)? }
+    std.sys.Fs.remove_tree(work)?
+    std.sys.Fs.remove(log)?
+    tell("pg$version  built in ${(std.sys.Clock.now() - from) / 1_000_000_000} s")
+}
+priv fn step(argv: Vec<str>, dir: str, log: str, version: str) needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let c = std.sys.argv_command(argv)
+    c.cwd = dir.clone()
+    c.stdout = .File { path: log.clone(), append: true }
+    c.stderr = .MergeStdout
+    // A pgood that was started by make must not hand its flags on.
+    c.env = .Some(child_env().filter { v => !v.starts_with("MAKE") && !v.starts_with("MFLAGS=") && !v.starts_with("DESTDIR=") })
+    let r = std.sys.Process.run_status(c)?
+    if r.status is .Code { code: 0 } { return }
+    let text = std.sys.Fs.read_text(log) catch { _ => "" }
+    fail base.Stop { code: 1, why: "building Postgres $version failed at `${argv[0]}`. The end of $log:\n${last_lines(text, 12)}${hint(text)}" }
+}
+/// What to do about the failures that everyone meets.
+pub fn hint(log: str) -> str {
+    for (sign, what) in [("readline library not found", "the readline headers are"), ("zlib library not found", "the zlib headers are"), ("ICU library not found", "the ICU headers are"), ("no acceptable C compiler", "a C compiler is")] {
+        if log.contains(sign) { return "\n$what missing. ${advice()}" }
+    }
+    ""
+}
+pub fn last_lines(text: str, n: u64) -> str {
+    let all = text.trim().split("\n")
+    let out: Vec<str> = []
+    for i in (if all.len() > n { all.len() - n } else { 0 })..all.len() { out.push("  ${all[i]}") }
+    std.text.join(out, "\n")
+}
+
+/// A lock has its own file, which stays.
+priv fn lock_file(p: base.Paths, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${p.shared}/locks")?
+    "${p.shared}/locks/$name.lock"
+}
+priv fn busy(lock: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { std.sys.Fs.with_lock(lock, .ExclusiveNonBlocking) { false }? } catch { e => if e.kind is .WouldBlock { true } else { fail e } }
+}

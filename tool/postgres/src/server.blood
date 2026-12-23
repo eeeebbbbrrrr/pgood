@@ -56,8 +56,11 @@ pub fn start(p: base.Paths, i: Install, home: str, sessions: u64) -> Server need
 
 /// `pkg/pg` opens TCP only, but takes a descriptor that is already connected.
 pub fn Server.dial(s: Server) -> pg.Conn needs { std.sys.Host } fails { pg.Error } {
-    let fd = std.sys.Unix.connect("${s.socket}/.s.PGSQL.$PORT") catch { e => fail pg.Error.Io(std.text.show(e)) }
-    pg.connect_with_stream(pg.Config { host: "localhost", port: PORT, user: "postgres", database: "postgres", sslmode: .Disable }, pg.TcpTransport.new(move fd))?
+    dial_socket(s.socket, PORT, "postgres")?
+}
+priv fn dial_socket(dir: str, port: u16, database: str) -> pg.Conn needs { std.sys.Host } fails { pg.Error } {
+    let fd = std.sys.Unix.connect("$dir/.s.PGSQL.$port") catch { e => fail pg.Error.Io(std.text.show(e)) }
+    pg.connect_with_stream(pg.Config { host: "localhost", port, user: "postgres", database: database.clone(), sslmode: .Disable }, pg.TcpTransport.new(move fd))?
 }
 /// Waits until the server takes connections, also after a crash.
 pub fn Server.ready(s: Server) -> bool needs { std.sys.Host } {
@@ -70,7 +73,8 @@ pub fn Server.ready(s: Server) -> bool needs { std.sys.Host } {
     false
 }
 
-priv const SIGINT: i32 = 2
+pub const SIGTERM: i32 = 15
+pub const SIGINT: i32 = 2
 pub const SIGQUIT: i32 = 3
 /// A fast shutdown, then an immediate one.
 pub fn Server.stop(s: Server) needs { std.sys.Host } {
