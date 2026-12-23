@@ -1,0 +1,150 @@
+/// Results that are written in place, and the types of a fixed size (03, sections 6.2 and 7.2).
+namespace runtime_tests
+
+@pg.test
+pub fn a_text_is_built_from_pieces(cx: pgood.Context) needs { pgood.Mem } fails { pgood.Error } {
+    let b = cx.text_builder(1)?
+    for n in [0i64, -7, 1234567890, std.i64.MIN] { b.push("<")?; b.push_int(n)?; b.push("é>")? }
+    assert b.len() == 49
+    assert b.finish()?.as_str()? == "<0é><-7é><1234567890é><-9223372036854775808é>"
+    assert cx.text_builder(0)?.finish()?.as_str()? == ""
+}
+@pg.fn pub fn many(cx: pgood.Context, n: i32) -> pgood.Text from { cx } needs { pgood.Mem } fails { pgood.Error } {
+    let b = cx.text_builder(8)?
+    for i in 0..n { b.push_int(i.to_i64())?; b.push(",")? }
+    b.finish()?
+}
+@pg.test
+pub fn a_built_text_is_an_ordinary_one() needs { pgsys.Raw } fails { pgood.Error } {
+    assert query("select many(20000) = (select string_agg(i || ',', '' order by i) from generate_series(0, 19999) i)")? == "t"
+}
+@pg.test(sqlstate: "22021")
+pub fn a_built_text_has_no_zero_byte(cx: pgood.Context) needs { pgood.Mem } fails { pgood.Error } { let b = cx.text_builder(8)?
+    b.push("a\0b")?
+    let _ = b.finish()? }
+@pg.test
+pub fn a_length_can_be_written_into_a_bytea_later(cx: pgood.Context) needs { pgood.Mem } fails { pgood.Error } {
+    let b = cx.bytea_builder(2)?
+    b.push([0u8, 0u8])?; b.push("hello")?
+    b.set_at(0, [1u8, 5u8])
+    let want: [u8] = [1u8, 5u8, 'h', 'e', 'l', 'l', 'o']
+    assert b.len() == 7 && b.finish().as_bytes()? == want
+}
+@pg.fn pub fn set_past_the_end(cx: pgood.Context) -> i32 needs { pgood.Mem } fails { pgood.Error } { let b = cx.bytea_builder(64)?
+    b.push([1u8])?
+    b.set_at(1, [2u8])
+    0 }
+@pg.test
+pub fn writing_past_what_was_pushed_traps() needs { pgsys.Raw } fails { pgood.Error } { assert error_of("select set_past_the_end()")?.message.contains("trap") }
+
+@pg.fn pub fn filled_twice(cx: pgood.Context, a: [f64]) -> pgood.Array<f64> from { cx } needs { pgood.Mem } fails { pgood.Error } {
+    let out = cx.new_array<f64>(a.len())?
+    out.fill() { x => for i in 0..a.len() { x[i] = a[i] * 2.0
+        if a[i] == 13.0 { fail pgood.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, "thirteen") }
+        if a[i] == 14.0 { x[a.len()] = 0.0 } } }?
+    out.finish()
+}
+@pg.test
+pub fn an_array_is_filled_in_place() needs { pgsys.Raw } fails { pgood.Error } {
+    assert query("select filled_twice('{1.5,2,-3}') = '{3,4,-6}' and filled_twice('{}') = '{}'")? == "t"
+    assert query("select filled_twice(array_fill(2::float8, array[1000])) = array_fill(4::float8, array[1000])")? == "t"
+    assert error_of("select filled_twice('{1,13}')")?.message == "thirteen"
+    assert error_of("select filled_twice('{1,14}')")?.message.contains("bounds_check")
+}
+@pg.test
+pub fn arrays_of_each_width_can_be_filled(cx: pgood.Context) needs { pgood.Mem } fails { pgood.Error } {
+    let a = cx.new_array<i16>(3)?
+    a.fill() { x => for i in 0..3 { x[i] = i.to_i16() } }
+    assert a.finish().to_vec()? == [.Some(0i16), .Some(1i16), .Some(2i16)]
+    let b = cx.new_array<bool>(2)?
+    b.fill() { x => x[1] = true }
+    assert b.finish().to_vec()? == [.Some(false), .Some(true)]
+    let c = cx.new_array<pgood.Date>(1)?
+    c.fill() { x => x[0] = pgood.Date { days: -1 } }
+    assert c.finish().get(0)? == .Some(pgood.Date { days: -1 })
+}
+
+@pg.fn pub fn texts_of(a: pgood.Array<pgood.Text>) -> str needs { pgood.Mem } fails { pgood.Error } {
+    let out = "${a.len()?}:"
+    a.each() { x => out.push(match x { .Some(t) => "${t.as_str()?};", .None => "NULL;" }) }?
+    for i in 0..a.len()? + 1 { out.push(match a.get(i)? { .Some(t) => "$i${t.as_str()?} ", .None => "$i- " }) }
+    out
+}
+@pg.fn pub fn number_at(a: pgood.Array<i32>, i: i32) -> Option<i32> needs { pgood.Mem } fails { pgood.Error } { a.get(i.to_u64())? }
+@pg.fn pub fn bounds(a: pgood.Array<i32>) -> Vec<i32> needs { pgood.Mem } fails { pgood.Error } { a.lower_bounds()?.to_vec() }
+@pg.test
+pub fn elements_can_be_read_one_by_one() needs { pgsys.Raw } fails { pgood.Error } {
+    assert query("select texts_of('{a,NULL,ccc}')")? == "3:a;NULL;ccc;0a 1- 2ccc 3- "
+    assert query("select texts_of('{}')")? == "0:0- "
+    assert query("select string_agg(coalesce(number_at('{{1,-2},{3,4}}', i)::text, 'n'), ' ' order by i) from generate_series(0, 4) i")? == "1 -2 3 4 n"
+    assert query("select string_agg(coalesce(number_at('{1,NULL,3}', i)::text, 'n'), ' ' order by i) from generate_series(0, 3) i")? == "1 n 3 n"
+    assert query("select bounds('[-1:0][5:5]={{1},{2}}')")? == "{-1,5}"
+}
+/// Gives back what Postgres makes of `T`, in an array and by itself, to compare in SQL.
+priv fn through<T: pgood.Element + pgood.Shaped + pgood.IntoCell + Copy>(cx: pgood.Context, typ: view str, values: view str) -> bool needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
+    let cxt = pgsys.Globals.CurrentMemoryContext().read()
+    let got = std.ffi.MutPtr.from_raw<u64>(pgsys.palloc0(8)?.raw())
+    let _ = pgsys.SPI_connect()?
+    let _ = pgsys.SPI_execute(pgood.c_string("select '$values'::$typ[]")?, true, 0)?
+    let t = pgsys.Globals.SPI_tuptable().read().read()
+    let null = std.ffi.MutPtr.from_raw<bool>(pgsys.palloc0(8)?.raw())
+    let d = pgsys.SPI_getbinval(t.vals.read(), t.tupdesc, 1, null)?
+    got.write(pgsys.SPI_datumTransfer(d, false, -1)?.v)
+    let _ = pgsys.SPI_finish()?
+    pgsys.Globals.CurrentMemoryContext().write(cxt)
+    let a: pgood.Array<T> = pgood.array_in(cx, got.read())
+    let items = a.to_vec()?
+    let back = pgood.array_out<Option<T>, T>(items)?
+    let one: Option<u64> = match a.get(0)? { .Some(x) => pgood.word_of(x)?, .None => .None }
+    assert one is .Some(_)
+    pgsys.OidFunctionCall2Coll(pgsys.Oid { v: pgsys.F_ARRAY_EQ.to_u32() }, pgsys.Oid { v: 100 }, pgsys.Datum { v: got.read() }, pgsys.Datum { v: back })?.v & 255 == 1
+}
+@pg.test
+pub fn every_element_type_goes_through_unchanged(cx: pgood.Context) needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
+    assert through<i8>(cx, "\"char\"", "{a,NULL,z}")?
+    assert through<pgood.Name>(cx, "name", "{pg_class,NULL,x}")?
+    assert through<pgood.Varchar>(cx, "varchar", "{abc,NULL,\"\"}")?
+    assert through<pgood.BpChar>(cx, "bpchar", "{\"ab  \",NULL}")?
+    assert through<std.Uuid>(cx, "uuid", "{00112233-4455-6677-8899-aabbccddeeff,NULL,ffffffff-ffff-ffff-ffff-fffffffffffe}")?
+    assert through<pgood.Date>(cx, "date", "{2000-01-01,NULL,infinity,-infinity,4713-01-01 BC}")?
+    assert through<pgood.Time>(cx, "time", "{00:00,NULL,24:00}")?
+    assert through<pgood.Timestamp>(cx, "timestamp", "{1999-12-31 23:59:59.999999,NULL,infinity}")?
+    assert through<pgood.TimestampTz>(cx, "timestamptz", "{1970-01-01 00:00+00,NULL,-infinity}")?
+    assert through<pgood.Interval>(cx, "interval", "{1 month -2 days 3 us,NULL,-1 year 5 days -1 second}")?
+}
+@pg.test
+pub fn a_uuid_and_an_interval_mean_the_same_in_blood(cx: pgood.Context) needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
+    let u = std.Uuid { hi: 0x0011223344556677, lo: 0x8899aabbccddeeff }
+    assert output("uuid_out", pgood.word_of(u)? ?? 0)? == "00112233-4455-6677-8899-aabbccddeeff"
+    assert output("interval_out", pgood.word_of(pgood.Interval { months: -14, days: 3, us: -1000000 })? ?? 0)? == query("select '-14 months 3 days -1 second'::interval")?
+}
+priv fn output(f: view str, d: u64) -> str needs { pgsys.Raw } fails { pgood.Error } {
+    let oid = query("select '$f'::regproc::oid::int")?
+    pgood.c_text(pgsys.OidOutputFunctionCall(pgsys.Oid { v: number(oid) }, pgsys.Datum { v: d })?.raw())
+}
+priv fn number(s: str) -> u32 { let n: u32 = 0
+    for b in std.bytes.of_str(s) { n = n * 10 + (b - 48).to_u32() }
+    n }
+@pg.test
+pub fn a_slice_of_a_text_counts_characters(cx: pgood.Context) needs { pgood.Mem } fails { pgood.Error } {
+    let t = cx.text("añb€cd")?
+    assert t.slice(cx, 1, 3)?.as_str()? == "ñb€" && t.slice(cx, 4, 100)?.as_str()? == "cd" && t.slice(cx, 9, 1)?.as_str()? == ""
+    assert t.slice(cx, 0, 1 << 40)?.as_str()? == "añb€cd"
+}
+
+@pg.test
+pub fn dates_agree_with_postgres() needs { pgsys.Raw } fails { pgood.Error } {
+    let ours = ""
+    for i in 0..4000 { ours.push(match (pgood.Date { days: -730119 + i.to_i32() * 911 }).to_std() { .Some(d) => "${std.time.format_date(d)} ", .None => "?" }) }
+    assert ours == query("select string_agg(to_char('2000-01-01'::date - 730119 + i * 911, 'YYYY-MM-DD '), '' order by i) from generate_series(0, 3999) i")?
+}
+
+test "dates and times convert to those of Blood and back" {
+    let d = std.time.parse_date("1999-12-31") catch { _ => { assert false; return } }
+    assert pgood.Date.from_std(d).days == -1 && pgood.Date { days: 0 }.to_std() is .Some(_) && pgood.Date.infinity().to_std() is .None
+    let t = std.time.Timestamp { ns: -1 }
+    assert pgood.Timestamp.from_std(t).us == -946684800000001
+    assert pgood.Timestamp { us: -946684800000000 }.to_std() is .Some(x) && x.ns == 0
+    assert pgood.Timestamp.infinity().to_std() is .None && pgood.TimestampTz { us: 9000000000000000 }.to_std() is .None
+    assert pgood.Timestamp { us: -1 }.date().days == -1 && pgood.Timestamp { us: 86400000000 }.date().days == 1
+}

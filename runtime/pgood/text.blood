@@ -24,6 +24,8 @@ pub fn Text.size(move t: Text) -> u64 needs { Mem } fails { Error } { Mem.size_o
 pub fn Text.inline(move t: Text, cx: Context) -> Text from { cx, t } needs { Mem } fails { Error } { Text { v: Mem.inline(cx, t.v)? } }
 /// A copy that lives as long as `cx`.
 pub fn Text.copy_to(move t: Text, cx: Context) -> Text from { cx } needs { Mem } fails { Error } { Text { v: Mem.copy(cx, t.v)? } }
+/// `len` characters from character `from`, counted from 0, or as many as there are.
+pub fn Text.slice(move t: Text, cx: Context, from: u64, len: u64) -> Text from { cx } needs { Mem } fails { Error } { Text { v: Mem.text_slice(cx, t.v, from, len)? } }
 pub fn Text.varchar(move t: Text) -> Varchar from { t } { Varchar { v: t.v } }
 pub fn Text.bpchar(move t: Text) -> BpChar from { t } { BpChar { v: t.v } }
 pub fn Varchar.text(move t: Varchar) -> Text from { t } { Text { v: t.v } }

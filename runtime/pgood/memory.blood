@@ -30,7 +30,20 @@ pub service Mem {
     fn copy(cx: Context, move v: Contents) -> Contents from { cx } fails { Error };
     fn inline(cx: Context, move v: Contents) -> Contents from { cx, v } fails { Error };
     fn str_of_name(move v: Name) -> view str from { v } fails { Error };
+    fn text_slice(cx: Context, move v: Contents, from: u64, len: u64) -> Contents from { cx } fails { Error };
     fn elements(move v: Contents, s: Shape) -> Elements from { v } fails { Error };
+    fn element(move v: Contents, s: Shape, i: u64) -> Elements from { v } fails { Error };
+    fn extent(move v: Contents) -> Extent from { v } fails { Error };
+    fn pair(d: u64) -> (u64, u64);
+    // What build.blood uses.
+    fn growing(cx: Context, room: u64) -> Growing from { cx } fails { Error };
+    fn append(mut g: Growing, b: [u8]) fails { Error };
+    fn overwrite(mut g: Growing, from: u64, b: [u8]);
+    fn finish_text(move g: Growing) -> Contents from { g } fails { Error };
+    fn finish_bytes(move g: Growing) -> Contents from { g };
+    fn room(cx: Context, s: Shape, n: u64) -> Room from { cx } fails { Error };
+    fn window(mut r: Room, move like: Window) -> Window from {};
+    fn window_back(move w: Window);
 }
 
 /// A child context, for as long as you want: `let scratch = cx.child()?`, then `defer scratch.delete()`.
@@ -151,4 +164,38 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
         defer left(was)
         elements_of(v, s)?
     }
+    fn text_slice(cx: Context, move v: Contents, from: u64, len: u64) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        let most: u64 = 1 << 30
+        let (a, b) = (pgsys.Datum { v: std.num.min(from, most) + 1 }, pgsys.Datum { v: std.num.min(len, most) })
+        Contents { d: pgsys.OidFunctionCall3Coll(pgsys.Oid { v: pgsys.F_SUBSTR_TEXT_INT4_INT4.to_u32() }, pgsys.Oid { v: 0 }, pgsys.Datum { v: v.d }, a, b)?.v, at: cx }
+    }
+    fn element(move v: Contents, s: Shape, i: u64) -> Elements fails { Error } {
+        let was = entered(v.at)
+        defer left(was)
+        element_of(v, s, i)?
+    }
+    fn extent(move v: Contents) -> Extent fails { Error } {
+        let was = entered(v.at)
+        defer left(was)
+        extent_of(v)?
+    }
+    /// By bytes, because a uuid can begin at any address.
+    fn pair(d: u64) -> (u64, u64) { let s = Core.slot().raw()
+        copy_words(s, d, 16)
+        let p = std.ffi.Ptr.from_raw<u64>(s)
+        (p.read_at(0), p.read_at(1)) }
+    fn growing(cx: Context, room: u64) -> Growing fails { Error } { new_growing(cx, room)? }
+    fn append(mut g: Growing, b: [u8]) fails { Error } { append_to(mut g, b)? }
+    fn overwrite(mut g: Growing, from: u64, b: [u8]) { copy_words(g.p + HEADER + from, address_of<u8>(b), b.len()); g.len = g.len }
+    fn finish_text(move g: Growing) -> Contents fails { Error } {
+        let was = entered(g.at)
+        defer left(was)
+        ended_text(move g)?
+    }
+    fn finish_bytes(move g: Growing) -> Contents { Contents { d: ended(g), at: g.at } }
+    fn room(cx: Context, s: Shape, n: u64) -> Room fails { Error } { new_room(cx, s, n)? }
+    fn window(mut r: Room, move like: Window) -> Window { lent_to(r, like) }
+    fn window_back(move w: Window) { returned_from(move w) }
 }

@@ -116,7 +116,7 @@ There is no way to read a NULL as a zero datum in the safe API.
 
 ### 3.5 What is built
 
-`bool`, `"char"`, `int2/4/8`, `float4/8`, `oid`, `text`, `varchar`, `char(n)`, `bytea`, `name`, `void`, NULL for each, and arrays, on five majors. The runtime half is [`runtime/pgood`](../../runtime/pgood/): `mint.blood`, `text.blood`, `array.blood`. The half that writes glue is one table, [`tool/schema/src/value.blood`](../../tool/schema/src/value.blood). It goes by the text of a type; CODEGEN-W4 puts the `SqlType` trait in its place.
+`bool`, `"char"`, `int2/4/8`, `float4/8`, `oid`, `uuid`, `date`, `time`, `timestamp`, `timestamptz`, `interval`, `text`, `varchar`, `char(n)`, `bytea`, `name`, `void`, NULL for each, and arrays, on five majors. The runtime half is [`runtime/pgood`](../../runtime/pgood/): `mint.blood`, `text.blood`, `array.blood`, `fixed.blood`, `build.blood`. The half that writes glue is one table, [`tool/schema/src/value.blood`](../../tool/schema/src/value.blood). It goes by the text of a type; CODEGEN-W4 puts the `SqlType` trait in its place.
 
 | Author writes | C passes | Blood makes |
 |---|---|---|
@@ -131,6 +131,15 @@ There is no way to read a NULL as a zero datum in the safe API.
 - An argument beside an `Option` is checked in Blood, and the error names it: `argument "b" must not be null`.
 - A NULL result is a flag in `PgoodCall`, which C copies to `fcinfo->isnull`.
 - There is no `Cell` for reading: a handle's `to_vec` makes elements with the pure trait `Element`. For writing there is `IntoCell`, the `IntoDatum` of 3.3.
+
+**For the glue: a type that has no row above.** Every type the runtime knows implements `Shaped`, `Element` and `IntoCell`, so one form serves all of them:
+
+| Direction | Blood makes |
+|---|---|
+| a parameter or column, not NULL | `pgood.value_of<T>(cx, d)` of the datum. C has to fetch nothing |
+| a result, column or parameter for Postgres | `pgood.word_of(x)?`, an `Option<u64>`: the datum, made in the current context, or `.None` for NULL |
+
+`uuid` (`std.Uuid`), `Date`, `Time`, `Timestamp`, `TimestampTz` and `Interval` cross this way. For the four that are one number, `[T]` works as for `[i64]`.
 
 Two spellings that Blood refuses, and what to write:
 
@@ -248,14 +257,14 @@ Methods on `Text`; `Bytea` has the same with `as_bytes`:
 | `t.inline(cx)? -> Text from { cx, t }` | detoasts once and returns a handle to the result; returns `t` itself if already inline |
 | `t.size()? -> u64` | reads the header or TOAST pointer only (`toast_raw_datum_size`) |
 | `t.stored_len()? -> u64` | header only (`toast_datum_size`) |
-| `t.slice(cx, off, len)? -> Bytea from { cx }` | 1 copy of the slice. For external uncompressed values it fetches only the chunks needed. |
+| `t.slice(cx, from, len)? -> Text from { cx }` | 1 copy of the slice. For external uncompressed values it fetches only the chunks needed. |
 | `t.prefix_str(cx, n)? -> Text from { cx }` | as `slice`, trimmed to a character boundary with `pg_mbcliplen` |
 | `t.to_owned()? -> str` | 5.1 plus 1 |
 | `t.copy_to(cx)? -> Text from { cx }` | 1 copy, as it is stored |
 | `t.varchar()`, `t.bpchar()`, and `v.text()` back | none |
 | `t.datum() -> pgsys.Datum` | none; for raw calls |
 
-`stored_len`, `prefix_str` and `slice` on `Text` are not built; `slice` is there for `Bytea`. A `Text` has `as_str()?.to_owned()` for `to_owned`.
+`Text.slice` counts characters, from 0, and gives a `Text`; `Bytea.slice` counts bytes. `stored_len` and `prefix_str` are not built. A `Text` has `as_str()?.to_owned()` for `to_owned`.
 
 Three traps for authors, documented with examples:
 
@@ -308,11 +317,11 @@ fn add_words(mut b: pgood.TextBuilder, s: str) needs { pgood.Mem } fails { pgood
 }
 ```
 
-CHECKED against stubs, with free operations in place of methods. The split into two functions is needed because of the `view str` limitation in 5.2.
+Built in `build.blood`. The split into two functions is needed because of the `view str` limitation in 5.2.
 
 ```blood
-pub struct TextBuilder { priv h: u64, priv at: view Context }      // not Copy
-fn finish(move b: TextBuilder) -> Text from { b }
+pub struct TextBuilder { .. }      // not Copy; it holds the address, the length and a view of the context
+pub fn TextBuilder.finish(move b: TextBuilder) -> Text from { b } needs { Mem } fails { Error }
 ```
 
 The two details that matter:
@@ -322,24 +331,27 @@ The two details that matter:
 
 The memory is one palloc chunk with a 4-byte header, grown with `repalloc`, so growth may move data: amortized at most about one extra copy, and none if the capacity was right. `finish` writes the length. The limit is 1 GB minus the header, error `54000`.
 
-| Builder | Makes | Extra |
+| Builder | Makes | Operations |
 |---|---|---|
-| `TextBuilder` | `text`, `varchar`, `json`, `xml` | `push(str)`, `push_char`, `push_i64`, `push_f64` |
-| `ByteaBuilder` | `bytea` | `push_u8`, `push_u32_be`, ..., `set_at(off, bytes)` for back-patching |
-| `FlatBuilder<H, T>` | flat custom types, section 9.2 | `head(h)`, `push(t)` |
-| `cx.new_array<T>(n)` | `NewArray<T>`: array of a fixed type, no nulls | `out.set(i, v)`, below; `finish()` gives the `Array<T>` |
-| `ArrayBuilder<T>` | any array, nulls and dimensions | `push(Option<T>)`; `construct_md_array` at the end |
-| `TupleBuilder` | composites | section 7.6 |
+| `cx.text_builder(room)?` | `text`; `.varchar()` of the result for the others | `push(str)?`, `push_int(i64)?`, `len()`, `finish()?` |
+| `cx.bytea_builder(room)?` | `bytea` | `push([u8])?`, `set_at(from, bytes)` for a length that is known later, `len()`, `finish()` |
+| `cx.new_array<T>(n)?` | an array of `T`, all zero at first, no NULLs | `fill() { out => .. }?`, `finish()` |
+| `FlatBuilder<H, T>` | flat custom types, section 9.2; not built | `head(h)`, `push(t)` |
+| `TupleBuilder` | composites; not built | section 7.6 |
 
-`str` passed to a builder is copied straight into the result, so `b.push("$name: $n")` costs one temporary. `push_i64` avoids it.
+`T` is `bool`, `i16`, `i32`, `i64`, `f32`, `f64`, `Oid`, `Date`, `Timestamp` or `TimestampTz`. Other arrays, and arrays with NULLs, are written as `Vec<Option<T>>`: elements such as `Text` are handles in it, so their bytes are copied once.
+
+`finish` of a text can fail: it refuses a zero byte, and converts where the server is not UTF-8, which costs a copy.
+
+`str` passed to a builder is copied straight into the result, so `b.push("$name: $n")` costs one temporary. `push_int` avoids it.
 
 ### 6.3 Writing through a slice
 
 Blood will not let a slice made from a raw pointer be written: no loan tracks the memory. Two ways exist.
 
-**Positional writes.** `out.set(i, v)` calls `MutPtr.write_at` after a bounds check. No undocumented behavior. This is the **default** and backs every builder. It makes no copy, but it is not faster than making one.
+**Positional writes**, `MutPtr.write_at` after a bounds check. The builders use them. For arrays they took about as long as building a `Vec` and copying it (below), so `NewArray` has no `set`: a sparse write is `out.fill() { x => x[i] = v }`.
 
-**A borrowed `Vec` header.** An empty `Vec<T>` is `{ ptr, len, cap }`, as Blood's language guide documents. The library aims those three words at the palloc block, lends `view_of_mut()` to the author's closure and resets the words to zero in a `defer` before the `Vec` is dropped.
+**A borrowed `Vec` header.** An empty `Vec<T>` is `{ ptr, len, cap }`, as Blood's language guide documents. The library aims those three words at the palloc block, lends `view_of_mut()` to the author's closure and resets the words to zero in a `defer` before the `Vec` is dropped. The library must hold that `Vec` as `mut` while it does so: through a shared borrow Blood remembered the old words, and freed Postgres's memory (RAN).
 
 ```blood
 pub fn vadd(cx: pgood.Context, a: [f64], b: [f64]) -> pgood.Array<f64> from { cx } needs { pgood.Mem } fails { pgood.Error } {
@@ -350,15 +362,15 @@ pub fn vadd(cx: pgood.Context, a: [f64], b: [f64]) -> pgood.Array<f64> from { cx
 }
 ```
 
-This is the shape that RAN on five majors, except that the probe's functions were specific to `f64`. `fill` for `i32` and a 16-byte struct ran too, from code that holds `std.Unsafe`: a service has no generic operations, so safe author code gets named element types only (4.4). The author gets an ordinary `mut [T]`, which vectorizes and works with any function that takes one. The closure sees only a slice, so it cannot `push` past the end. It depends on a layout the guide describes but does not promise. `MutPtr.view_mut(len)` in Blood (U6 in 00) would replace the trick.
+A service has no generic operations, and a trait cannot need one. So the service lends a `Window`, an enum with one case for each element type, and the trait `Flat` packs and unpacks it. The author gets an ordinary `mut [T]`, which vectorizes and works with any function that takes one. The closure sees only a slice, so it cannot `push` past the end. It depends on a layout the guide describes but does not promise. `MutPtr.view_mut(len)` in Blood (U6 in 00) would replace the trick.
 
-**`fill` is in 1.0** (TYPES-P14). On release servers (Linux x86-64, 15 to 19, 1,000 elements) positional writes took 0.74 ns per element, the lent slice 0.21 and C 0.21. Positional writes take about as long as building a `Vec` and copying it, so they save memory and not time. Calls into PGOOD should cost what C costs, and only the slice does. `set` stays for sparse writes.
+**`fill` is in 1.0** (TYPES-P14). On release servers (Linux x86-64, 15 to 19, 1,000 elements) positional writes took 0.74 ns per element, the lent slice 0.21 and C 0.21. Calls into PGOOD should cost what C costs, and only the slice does.
 
 What is known about `fill`:
 
-- A self-test in every build checks the layout. If it fails, `fill` becomes a temporary `Vec` plus one copy. Author code does not change.
+- The runtime's tests check the layout, on every major and platform. If Blood changes it they fail, and `fill` can become a temporary `Vec` plus one copy without a change to author code.
 - A trap inside skips the `defer`. The window then leaks with a foreign pointer in it. Nothing frees it, so this leaks a few dozen bytes and is not a double free (RAN: the backend survived).
-- `new_array` must zero the memory first, for this and for positional writes, so a partly filled array never shows old contents. (The probe did not.)
+- `new_array` must zero the memory first, for this and for positional writes, so a partly filled array never shows old contents.
 
 A one-call form, `cx.f64s(n) { out => ... }`, which allocated and filled and returned, was refused by the build with `BorrowedReturn` when the closure captured borrowed arguments. Hence two steps.
 
@@ -429,19 +441,21 @@ Not planned as safe types: `pg_node_tree`, `pg_ndistinct` and other statistics t
 ### 7.2 Dates and times
 
 ```blood
-@derive(Copy, Eq, Ord, Hash) @repr(C) pub struct Timestamp   { priv us: i64 }    // from 2000-01-01, no zone
-@derive(Copy, Eq, Ord, Hash) @repr(C) pub struct TimestampTz { priv us: i64 }    // UTC
-@derive(Copy, Eq, Ord, Hash) @repr(C) pub struct Date        { priv days: i32 }
-@derive(Copy, Eq, Ord, Hash) @repr(C) pub struct Time        { priv us: i64 }
-@derive(Copy) @repr(C) pub struct Interval { pub us: i64, pub days: i32, pub months: i32 }
+@derive(Copy, Eq, Ord, Hash) pub struct Date        { pub days: i32 }    // since 2000-01-01
+@derive(Copy, Eq, Ord, Hash) pub struct Time        { pub us: i64 }      // since midnight
+@derive(Copy, Eq, Ord, Hash) pub struct Timestamp   { pub us: i64 }      // since 2000-01-01, no zone
+@derive(Copy, Eq, Ord, Hash) pub struct TimestampTz { pub us: i64 }      // the same, in UTC
+@derive(Copy) pub struct Interval { pub us: i64 = 0, pub days: i32 = 0, pub months: i32 = 0 }
 ```
+
+**Built**, in `fixed.blood`. The fields are public: they are what Postgres stores, and arithmetic on them is ordinary arithmetic.
 
 `std.time.Timestamp` is an `i64` of **nanoseconds** (VERIFIED, `std.sig`), which covers about 1677 to 2262. Postgres covers 4713 BC to 294276 AD in microseconds, and has infinities. Mapping to it directly would fail on valid data, so conversions are explicit:
 
-- `t.to_std() -> std.time.Timestamp fails { Error }`: `22008` outside the range or for an infinity.
-- `Timestamp.from_std(x)`: truncates to microseconds, toward negative infinity.
-- `t.is_finite()`, `Timestamp.INFINITY`, `NEG_INFINITY`. For `Interval`, infinities exist from 17; `is_finite` is `true` before that.
-- `Date.to_std()`, `to_ymd()` and arithmetic are pure Blood, tested against `date2j` and `j2date`.
+- `t.to_std() -> Option<std.time.Timestamp>`: `.None` outside the range or for an infinity.
+- `Timestamp.from_std(x)`: rounds down to a microsecond.
+- `t.is_finite()`, `Timestamp.infinity()`, `Timestamp.minus_infinity()`. The infinities of `Interval`, from 17, are its extreme values and have no name here.
+- `Date.to_std() -> Option<std.time.Date>`, `Date.from_std(d)`, and `Timestamp.date()`.
 - Anything needing a time zone (`date_trunc`, local fields, formatting) calls Postgres through a guarded wrapper. Blood's own zone data must never be used: results would differ from SQL.
 - `Interval` has no `Ord` and no `==`, because `1 month` equals `30 days` in SQL. `interval_cmp` is in `pgapi`.
 
@@ -452,7 +466,7 @@ A by-reference type can be viewed in place only if the Blood struct has the same
 - **`timetz`** is 12 bytes with 8-byte alignment. A Blood `@repr(C)` struct of `i64, i32` is 16 bytes, so a view would read 4 bytes past the end.
 - **`uuid`** has `char` alignment, so in a tuple it may start at any address. It is also stored big-endian, while `std.Uuid` is two native `u64`.
 
-`Fixed` types copy their bytes out through a nothrow wrapper and decode them in pure code: `trait FixedBytes { fn size() -> u64; fn from_bytes(b: [u8]) -> Self; fn put(x: Self, mut out: [u8]); }`. For 16 bytes the copy costs less than a branch.
+A type of 16 bytes is copied out by bytes into two words, and the pure trait `Element` makes the value of them. `uuid` and `interval` are read so. For 16 bytes the copy costs less than a branch.
 
 The generator accepts a type as `Pod` only when its `typlen`, `typalign` and the compiler's size and alignment agree. For built-ins a test compares them with `pg_type` on every major.
 
@@ -550,17 +564,16 @@ For `T` by reference and variable in length, such as `text[]`, `[str]` is imposs
 
 ### 8.2 `Array<T>`
 
-**Built:** `a.to_vec()? -> Vec<Option<T>> from { a }` in one pass, with `Text` and `Bytea` elements left in place, and `a.dims()?`. The rest of this list waits for TYPES-W6.
+Built, in `array.blood`, for every type of 3.5 except `[u8]`, which is `Bytea` here:
 
 ```blood
-a.len()   a.dims() -> [i32] from { a }   a.lower_bounds()   a.has_nulls()
-a.get(i)? -> Option<T>                               // T: FromCell, owned
-a.texts(cx)? -> [Option<Text>] from { cx, a }        // one pass, elements in place
-a.f64s()? -> [f64] from { a }                        // and the other built-in fixed types
-a.each() { x => ... }?                               // Option<T>, sequential
+a.len()?   a.dims()? -> [i32] from { a }   a.lower_bounds()?   a.inline(cx)?
+a.get(i)? -> Option<T> from { a }                    // .None for NULL and past the end
+a.each() { x => ... }?                               // Option<T>, in the order they are stored
+a.to_vec()? -> Vec<Option<T>> from { a }             // one pass, `Text` elements left in place
 ```
 
-`get(i)` on fixed-length elements without nulls is an index. Otherwise finding element `i` means walking from the start, and a loop over `get` would be quadratic. A `Copy` handle cannot fill in a cache of its own later, so `a.indexed(cx)? -> Array<T>` makes one pass and returns a handle that has the offsets, 4 bytes per element in `cx`. `each` needs none.
+`get(i)` on elements of a fixed size without NULLs is an index. Otherwise finding element `i` means walking from the start, and a loop over `get` is quadratic: that is what `each` is for. Of a compressed array each call here fetches again, so `inline` it first if you make several.
 
 ### 8.3 Expanded arrays
 
@@ -942,20 +955,20 @@ Open:
 |---|---|---|---|
 | TYPES-W1 | Move the probes to `probes/types/` with negative controls | AR-1 | **done**, and deleted since (14) |
 | TYPES-W2 | `mint.blood` for views and addresses | RUNTIME-W5, BINDINGS-W6 | **done**: 36 lines. The compiler enforces rules 3 to 6; a test or a review has to find a breach of 1 and 2 |
-| TYPES-W3 | By-value types, NULL; then the `Fixed` types | TYPES-W2, CODEGEN-W4 | by-value types and NULL **done** (3.5): the extreme values of each go through unchanged. `Fixed` is open |
+| TYPES-W3 | By-value types, NULL; then the types of a fixed size | TYPES-W2, CODEGEN-W4 | **done** in the runtime (3.5): the extreme values of each go through unchanged. `uuid`, dates and times as parameters and results wait for a row each in the glue's table. `timetz`, `macaddr` and `tid` are open |
 | TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | **done**: every storage form, three encodings, slices |
-| TYPES-W5 | Builders with positional writes | TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | **done**: every storage form, three encodings, slices |
-| TYPES-W6 | The rest of `Array` (8.2), `AnyArray`, expanded arrays | TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | **done**: every storage form, three encodings, slices |
+| TYPES-W5 | Builders that write in place | TYPES-W4 | **done**: `TextBuilder`, `ByteaBuilder`, `NewArray` (6.2). Speed of `fill` is that of TYPES-P14 and was not measured again |
+| TYPES-W6 | The rest of `Array` (8.2), `AnyArray`, expanded arrays | TYPES-W4 | `Array` **done**. `AnyArray` and expanded arrays are open: P11 closed; the PL/pgSQL loop is linear on 18 and later |
 | TYPES-W7 | `Tuple`, `TupleBuilder`, `@pg.composite` support | TYPES-W4, CODEGEN-W5 | P16 closed; works with added and dropped columns |
-| TYPES-W8 | Dates and times | TYPES-W3 | By-value types, NULL; then the `Fixed` types | TYPES-W2, CODEGEN-W4 | by-value types and NULL **done** (3.5): the extreme values of each go through unchanged. `Fixed` is open |
-| TYPES-W9 | `Numeric`, `Decimal`: conversions | TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | **done**: every storage form, three encodings, slices |
-| TYPES-W10 | `Json`, `Jsonb` reader and writer | TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | **done**: every storage form, three encodings, slices |
+| TYPES-W8 | Dates and times | TYPES-W3 | the types and their conversions **done** (7.2), and dates agree with Postgres from year 1 to 9999. What needs a time zone goes through `pgapi` |
+| TYPES-W9 | `Numeric`, `Decimal`: conversions | TYPES-W4 | round trips of generated values |
+| TYPES-W10 | `Json`, `Jsonb` reader and writer | TYPES-W4 | P9 closed |
 | TYPES-W11 | Ranges, multiranges, network, geometric, bit types | TYPES-W3, TYPES-W4 | round trips |
-| TYPES-W12 | Enums, domains, `Any` | TYPES-W3 | By-value types, NULL; then the `Fixed` types | TYPES-W2, CODEGEN-W4 | by-value types and NULL **done** (3.5): the extreme values of each go through unchanged. `Fixed` is open |
+| TYPES-W12 | Enums, domains, `Any` | TYPES-W3 | P19 closed; `ADD VALUE` in another session is seen; wrong result types are refused |
 | TYPES-W13 | Custom types: fixed, flat, packed, I/O, `StableHash` | TYPES-W5, CODEGEN-W5 | P10 closed; dump and restore, and binary `COPY`, round-trip |
 | TYPES-W14 | `Rows`, `@pg.series` | TYPES-W4, RUNTIME-W7, CODEGEN-W5 | early `LIMIT` drops the state; a million rows spill without memory growth |
 | TYPES-W15 | Aggregates: flat and parked state, combine, moving, ordered-set | TYPES-W3, RUNTIME-W7, RUNTIME-W9, CODEGEN-W5 | P12 closed; 1,000,000 groups with parked state |
-| TYPES-W16 | `site.function` | TYPES-W3 | By-value types, NULL; then the `Fixed` types | TYPES-W2, CODEGEN-W4 | by-value types and NULL **done** (3.5): the extreme values of each go through unchanged. `Fixed` is open |
+| TYPES-W16 | `site.function` | TYPES-W3 | NULL and strictness match the executor |
 | TYPES-W18 | Benchmarks for section 12 on a quiet machine, with C equivalents | TYPES-W4, TYPES-W14, TYPES-W15 | recorded per release |
 
 Order: W1, W2, W3, W4 first. They unblock 04's glue and 05's SPI.

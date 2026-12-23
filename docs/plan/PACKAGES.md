@@ -53,7 +53,7 @@ docs/
 | `tool/headers`, `bindgen` | Complete `pgsys` for five majors, and `pgapi` for all functions with a full contract, and services for hooks, callback tables and callbacks that are arguments (07, section 5.4). Finds the layers of an extension and writes what joins them to Postgres |
 | `tool/analyze` | A library, and a program that writes `rules/contracts.jsonl` for five majors. `pgood` does not call it |
 | `tool/rules` | Contracts. No hand-written rules yet |
-| `runtime/c`, `runtime/pgood` | Errors, traps, messages, memory contexts, and values: numbers, text, bytes, names, arrays, NULL. No builders. It is compiled into `pgsys`, because generated wrappers return `pgood.Error` |
+| `runtime/c`, `runtime/pgood` | Errors, traps, messages, memory contexts, and values: numbers, dates and times, uuid, text, bytes, names, arrays, NULL; builders for text, bytea and arrays; soft errors; and state that outlives a call (`Cache`, `Session`). It is compiled into `pgsys`, because generated wrappers return `pgood.Error` |
 | `rules/` | `core.txt`: the macros and functions that the runtime itself needs. `contracts.jsonl`: the contracts of five majors |
 | `lsp`, `vendor`, `examples/` | Not started |
 
