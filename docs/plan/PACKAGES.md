@@ -47,16 +47,15 @@ docs/
 |---|---|
 | `tool/postgres` | Downloads and builds installs; runs test servers, and development servers with private images ([06](06-tooling-and-testing.md), section 5) |
 | `tool/base`, `cli`, `project`, `link`, `testing` | `new`, `run`, `check`, `build`, `expand`, `install`, `package`, `test`, `doctor` and `clean`, on one cached build path ([06](06-tooling-and-testing.md), sections 6 and 8.7), and the commands of `tool/postgres` |
-| `tool/schema` | The install script and the control file, made from the author's annotations (04, section 8): functions, operators, casts, schemas and custom SQL so far |
+| `tool/schema` | From annotations to SQL and glue. `items.blood` reads the annotations, `script.blood` and its neighbours write the install script and the control file (04, section 8). `value.blood` is the table of built-in types, `own.blood` has the author's types, `base.blood` how `@pg.type` is stored. `glue.blood` writes the entry point of a function, `state.blood` those of aggregates, `series.blood` and `trigger.blood` the rest |
 | `tool/source` | Reads every annotation, gates and projection for all majors (06, section 4.4), with numbered mistakes |
-| `schema/src/glue.blood`, `value.blood` | A small stand-in for glue: six annotations. All of the types in [03](03-types-and-calls.md), section 3.5 |
 | `tool/headers`, `bindgen` | Complete `pgsys` for five majors, and `pgapi` for all functions with a full contract, and services for hooks, callback tables and callbacks that are arguments (07, section 5.4). Finds the layers of an extension and writes what joins them to Postgres |
 | `tool/analyze` | A library, and a program that writes `rules/contracts.jsonl` for five majors. `pgood` does not call it |
 | `tool/rules` | Contracts, and joining them with reviewed answers |
 | `tool/release` | Not a package: scripts that make the archives which people install, the installer, and a trial of both in bare containers (06, section 12.4) |
-| `runtime/c`, `runtime/pgood` | Errors, traps, messages, memory contexts, and values: numbers, dates and times, uuid, text, bytes, names, arrays, NULL; builders for text, bytea and arrays; soft errors; and state that outlives a call (`Cache`, `Session`). It is compiled into `pgsys`, because generated wrappers return `pgood.Error` |
+| `runtime/c`, `runtime/pgood` | Errors, traps, messages, memory contexts, and values: numbers, dates and times, uuid, text, bytes, names, arrays, NULL; builders for text, bytea and arrays; soft errors; and state that outlives a call (`Cache`, `Session`). It is compiled into `pgsys`, because generated wrappers return `pgood.Error`. So a file here must not have the name of a generated one, such as `types`, `calls`, `nodes`, `services` or `pgapi`. `custom.blood`, `rows.blood`, `totals.blood`, `series.blood` and `trigger.blood` are what the glue of those annotations calls |
 | `rules/` | `core.txt`: the macros and functions that the runtime itself needs. `contracts.jsonl`: the contracts of five majors. `reviewed.jsonl`: answers to what they leave open, still empty |
-| `examples/` | `careful`: a planner hook with tests |
+| `examples/` | One extension for each subject, each with tests: [the list](../../examples/README.md) |
 | `docs/functions.md`, `docs/callbacks.md` | For authors: functions and which type to write; hooks and callbacks |
 | `lsp`, `vendor` | Not started |
 

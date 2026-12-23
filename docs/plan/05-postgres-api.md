@@ -596,7 +596,7 @@ Cache.regions().update(rebuild) { mut r => .. }?
 
 `@pg.on_relcache_inval` and `@pg.on_syscache_inval(cache)` exist for other needs. They are pure and may only call `pgood.atomic_note(..)` on declared counters.
 
-**Triggers.** 04 generates the entry for `@pg.trigger`. The parameter type is supplied here:
+**Triggers.** The first version has the boundary: 03, section 10.5. The typed parameter below is the next one.
 
 ```blood
 @pg.trigger(name: "places_touch")

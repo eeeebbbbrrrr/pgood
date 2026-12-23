@@ -12,9 +12,7 @@ No generator exists yet. Where this document says generated code ran, the code w
 |---|---|---|
 | G1 | A source generator writes the exports. Blood derives cannot, and do not need to. | 1 |
 | G2 | Annotations are data for the tool. A misspelled or misplaced one is an error, never ignored. | 2 |
-| G3 | The tool never resolves a type name. It pastes the author's spelling into files that open **the author's namespace**, and Blood resolves it. | 4 |
-| G4 | SQL types come from a pure trait, `pgood.SqlType`, evaluated by a small host program. The extension library is not needed, linked or loaded. | 4 |
-| G5 | That program runs **before** glue is generated. Its answers choose the conversion code. | 4, 5 |
+| G3 | A type is found by its full name among the author's types, then in a table of what `pgood` knows. No program runs for it. | 4 |
 | G6 | C is a generated entry point with one conversion per SQL type. Every check and every other conversion is in Blood. | 5 |
 | G7 | A symbol that any supported SQL may name always exists in the library. If there is no code for it, it is a **tombstone** that raises an error. | 6 |
 | G8 | A type is two graph nodes, shell and definition. The graph is then acyclic, and a cycle is an author error. | 8 |
@@ -77,7 +75,7 @@ string     = Blood string, raw string or """ block, WITHOUT interpolation: "$" i
 | `@pg.fn` | `pub fn` | SQL function or procedure |
 | `@pg.operator` | a `@pg.fn` function | operator over it |
 | `@pg.cast` | a one-argument `@pg.fn` function | cast |
-| `@pg.trigger`, `@pg.event_trigger` | `pub fn` taking spec 05's trigger type | trigger function |
+| `@pg.trigger`, `@pg.event_trigger` | `pub fn` taking a `pgapi.TriggerData` or `pgsys.EventTriggerData` | trigger function |
 | `@pg.type` | struct | base type, with its I/O functions |
 | `@pg.enum` | enum without payloads | `CREATE TYPE ... AS ENUM` |
 | `@pg.composite` | struct | `CREATE TYPE ... AS (...)` |
@@ -86,11 +84,12 @@ string     = Blood string, raw string or """ block, WITHOUT interpolation: "$" i
 | `@pg.aggregate` | the state struct | aggregate and its support functions |
 | `@pg.arg` | parameter | name, default, SQL type or `variadic` for one argument |
 | `@pg.schema` | `namespace` | SQL schema for the items in it |
+| `@pg.defaults` | `namespace` | volatility and parallel safety for all functions of the file that do not say it themselves |
 | `@pg.sql`, `@pg.sql_file` | nothing | custom SQL as a graph node |
 | `@pg.only` | anything | version gate (00, section 6.3) |
 | `@pg.test` | `pub fn` | in-server test (06) |
-| `@pg.series` | a state struct with `next` | set-returning function, one value per call (03, section 10.4) |
-| `@pg.opclass` | nothing | operator class for GiST, GIN, SP-GiST or BRIN over `@pg.fn` functions (03, section 9.4) |
+| `@pg.series` | a state struct with `start` and `next` | set-returning function, one value per call (03, section 10.4) |
+| `@pg.opclass` | nothing | operator class for GiST, GIN, SP-GiST or BRIN over `@pg.fn` functions. **Not built**: `CREATE OPERATOR CLASS` in `@pg.sql` with `requires` does it today (03, section 9.4) |
 | `@pg.label`, `@pg.other` | an enum variant | its SQL label; the variant that receives labels the code does not know |
 | `@pg.state`, `@pg.session` | struct, or a function making one | no SQL; state that outlives a call (02, section 6.4) |
 | `@pg.callbacks` | a state struct | a Postgres callback table: FDW, index or table access method, custom scan, output plugin (07, section 5.5) |
@@ -116,8 +115,10 @@ An annotated item must be `pub`: glue lives in another package, and Blood hides 
 | `requires: [path]` | none | Extra ordering edges. |
 | `symbol: "..."` | derived (section 5.3) | For a changed signature (section 11.3). |
 | `sql: "..."`, `sql: false` | generated | Replaces or omits the statement. The C entry still exists. |
-| `trust_domain` | off | Skips the check of a returned domain value (03, section 7.8). |
-| `raw` | off | The author's function takes the `FunctionCallInfo` itself. Needs `pgsys.Raw`. |
+
+There is no `raw`: a parameter of the type `std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>` is the call itself.
+
+**The comment.** The doc comment of an item becomes its `COMMENT ON` in SQL: of a function, a type, an aggregate, a set. Nothing has to be written twice.
 
 **NULL.** If a function has SQL arguments and none is `Option<T>`, it is `STRICT`. Writing `strict` asserts this, and it is an error on a function with an `Option` argument. If some arguments are `Option<T>` and others are not, the function is not `STRICT`, and a NULL for a plain argument raises `22004` before Blood runs. pgrx infers `STRICT` the same way.
 
@@ -177,140 +178,26 @@ The model covers **all majors at once**. A view for major `V` keeps the items wh
 
 ## 4. Resolving types without running the extension
 
-### 4.1 The trait
+**The names in the source are enough.** `tool/schema` reads the types as they are written, makes a full name of each (`Point` in the namespace `geo` is `geo.Point`), and looks it up: first among the types that the author annotated (`own.blood`), then in the table of what `pgood` knows (`value.blood`). The answer has the SQL type, what C passes, and the Blood that converts it. An `Option`, a `Vec` or a slice is taken off first.
 
-```blood
-/// Who creates the SQL type.
-@derive(std.Json, Eq) pub enum Origin { Builtin, Extension { name: str }, Owned { ident: str } }
-/// How a value crosses the glue boundary. The set belongs to spec 03.
-@derive(std.Json, Copy, Eq) pub enum Pass { Bits, Pod, Fixed, Str, Bytes, Slice, Handle, Decode, Label, Row }
-@derive(std.Json, Copy, Eq) pub enum Dir { Both, ArgOnly, ReturnOnly }
-
-@derive(std.Json) pub struct SqlShape {
-    pub sql: str
-    pub origin: Origin
-    pub pass: Pass
-    pub dir: Dir = Dir.Both
-    pub dims: u32 = 0
-    pub nullable: bool = false
-    pub elem_nullable: bool = false
-}
-pub trait SqlType { fn shape() -> SqlShape }
-
-impl SqlType for i32 { fn shape() -> SqlShape { SqlShape.builtin("int4", .Bits) } }
-impl<T: SqlType> SqlType for Option<T> {
-    fn shape() -> SqlShape { SqlShape { nullable: true, ..SqlType.shape<T>() } }
-}
-impl<T: SqlType> SqlType for Vec<T> {
-    fn shape() -> SqlShape {
-        let s = SqlType.shape<T>()
-        s.dims += 1
-        s.elem_nullable = s.nullable
-        s.nullable = false
-        s
-    }
-}
-```
-
-This compiled and ran (C4). Identity (`Origin.Owned.ident`) and spelling (`sql`) are separate, which is the lesson of pgrx 0.18's `TYPE_IDENT`. Wrappers keep the inner identity and change only the shape.
-
-- `pgood` implements `SqlType` for built-in types (03 owns the list).
-- For author types the tool generates the impl. An author may write it by hand to map a type to one that exists already:
-
-```blood
-impl pgood.SqlType for Geometry {
-    fn shape() -> pgood.SqlShape { pgood.SqlShape.external("postgis", "geometry", .Handle) }
-}
-```
-
-### 4.2 Where generated impls go
-
-Blood rejects an impl outside the package of its trait or its type: `orphan_impl`, even when the file opens the type's namespace (C3, RAN). Glue therefore cannot implement `SqlType` for `geo.Point`. The tool adds one file to the **projected copy** of the author's package:
-
-```blood
-// @generated by pgood 0.1.0 from src/geo.blood; do not edit
-namespace geo
-impl pgood.SqlType for Point { fn shape() -> pgood.SqlShape { pgood.SqlShape.owned("geo.Point", .Pod) } }
-```
-
-It is named `<ext>__pgood.blood`, needs no `ffi`, and never appears in the author's tree.
-
-### 4.3 Slots
-
-A **slot** is one place where a type matters to SQL: an argument, a result, a table column, an aggregate state, a composite field. The tool numbers them and writes a program:
-
-```blood
-// @generated by pgood 0.1.0; do not edit
-namespace geo_schema
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
-    let out = ""
-    geo.pgood_slot_0(mut out)
-    geo.pgood_slot_1(mut out)
-    geo.pgood_slot_2(mut out)
-    std.sys.Stdio.write_out(out)?
-}
-namespace geo
-pub fn pgood_slot_0(mut out: str) { pgood.slot<Point>(mut out, 0) }
-pub fn pgood_slot_1(mut out: str) { pgood.slot<f64>(mut out, 1) }
-pub fn pgood_slot_2(mut out: str) { pgood.slot<Option<Point>>(mut out, 2) }
-```
-
-`pgood.slot<T: SqlType>` appends one JSON line:
-
-```json
-{"id":0,"shape":{"sql":"","origin":{"Owned":{"ident":"geo.Point"}},"pass":"Pod","dir":"Both","dims":0,"nullable":false,"elem_nullable":false},"size":16,"align":8}
-```
-
-Both blocks are the form that ran (C4). **Each slot is its own function**, because Blood reports only the first missing impl in a function, even with `--all-errors` (C3, RAN); with one function for all slots, an author would see one type error per run. Three properties matter:
-
-1. **Names resolve as the author wrote them.** A file in another package may open `namespace geo`, and a bare `Point` then means `geo.Point` (C3, RAN). One section is generated per author namespace. This also handles sub-namespaces, where a bare parent name is *not* in scope.
-2. **Size and alignment come from the compiler**, so `INTERNALLENGTH` and `ALIGNMENT` cannot disagree with the struct. They are the size and alignment of the Blood type as spelled: 24 bytes for `Option<Point>`, where `Point` has 16. A type's definition therefore uses a slot for the bare type.
-3. **Nothing from Postgres is linked.** `SqlType` is pure, so no layer and no `extern service` is reached, and the program links as an ordinary executable. This held with an author package that declares `ffi` and contains raw code (C5, RAN).
-
-The program is its own package, `<ext>_schema`, with `caps: [.Stdio]`, because the author's `caps: []` must not be widened. It is a second workspace root beside glue. Both roots checked and built in one workspace (C5, RAN).
-
-Row types such as `Rows<(i64, Point)>` expand lexically into one slot per tuple element. A named struct used as a row must be a `@pg.composite`.
-
-**Cost** on a laptop, for a tiny extension: 1.2 to 2.5 s with an empty store, 0.02 to 0.04 s when nothing changed. The tool always runs it and lets Blood's store decide what is stale.
-
-### 4.4 Errors in types
-
-Each slot is on its own line, and the tool writes `slots.map.json` from generated line to author span. The line is what identifies the slot: Blood's column is that of the call, not of the type. A missing impl looks like this (C3, RAN):
+This needs no trait, no second program, and no build before the glue. A mistake is found before Blood runs, and has the line and column of the type:
 
 ```text
-[check] rejected trait_impl: no impl of `pgood.SqlType` for `geo.Point2` (geo.pgood_slot_9) at schema/src/main.blood:25:37 (expr 0)
+src/geo.blood:31:18: no SQL type stands for `Point2`. Give it one with @pg.composite, @pg.enum or @pg.type [PG0201]
 ```
 
-The tool rewrites it at the author's parameter:
+| What the first plan wanted a program for | How it is answered |
+|---|---|
+| Names resolve as the author wrote them | Every type of the author's files is known by its full name |
+| Size and alignment of a `@repr(C)` struct | Blood lays it out as C does. Only plain fields are allowed in one, and padding is a mistake, so the size is a sum |
+| A type of the author's that wraps another | `@pg.domain`, `@pg.composite` and `@pg.type` say what it is |
+| A type of another extension | `pgsys.Datum` with `@pg.arg(type: "geometry")` |
 
-```text
-error[PG0201]: `Point2` has no SQL type
-  --> src/geo.blood:31:18
-   |
-31 | pub fn area(shape: view Point2) -> f64 {
-   |                         ^^^^^^ parameter `shape` of geo.area
-   = help: add @pg.type to `Point2`, or write `impl pgood.SqlType for geo.Point2`
-```
+**What this cannot see:** a type alias, and a type from another Blood package. Both are "no SQL type stands for". An alias can be written out. For a package that brings its own types, a list that the package ships is the likely way; it is open.
 
-`blood check --json` puts each diagnostic in a string, not in fields, so the tool parses `[stage] rejected code: ... at file:line:col`. Name errors come from the `load` stage and hide later stages, even with `--all-errors` (C3, RAN), so the tool runs `blood check` on the author's package first, then the slots, then glue. Any error located in *glue* is reported as an internal PGOOD error with the generated file attached, since the slot pass should have caught every author mistake.
+**An SQL type that the author names** with `type:` or `returns:` must be stored as the Blood type is: `varchar` for a `str`, `regclass` for a `pgsys.Oid`. Which ones are alike is a table in `value.blood`. Another one is `PG0106`, because reading an `int4` as a `bytea` crashes the server. A `pgsys.Datum` can be of any type.
 
-A shape with `dir: ArgOnly` in a result slot, or the reverse, is reported the same way.
-
-### 4.5 Why not read the compiled library?
-
-pgrx 0.18 replaced a two-build pipeline with metadata in a section of the shared library. This design has a helper program again, so the difference needs stating.
-
-| | pgrx before 0.18 | pgrx 0.18 and later | PGOOD |
-|---|---|---|---|
-| Where metadata comes from | A helper binary linked with the extension | A section in the library | A program that links only type descriptions |
-| Extension compiled | twice, with different configuration | once | once |
-| Needs stand-ins for Postgres symbols | yes | no | no; none is reachable |
-| Can disagree with the library | yes | no | Only through a tool bug: both come from one item model in one run |
-| Works when the target is another platform | awkward | needs an object-file reader | The program runs on the host. Layouts agree on all our targets (C10: RAN on macOS arm64, ASSUMED elsewhere) |
-
-Two facts favor the program. No attribute was found that places Blood data in a named section (a search of `compiler/resolve` and `compiler/syntax`; not proof), and glue generation needs the answers *before* the library exists (G5).
-
-What we give up is recovering SQL from a bare library. The released snapshot (section 11) covers that need.
+The first plan was a pure trait `pgood.SqlType`, evaluated by a small program with one function for each place of a type. It ran as a probe (C3 to C5). It is not built, because it answered nothing that the source does not say.
 
 ## 5. Glue and entry points
 
@@ -324,14 +211,7 @@ The entry point is the template of [02, section 2.1](02-runtime-safety.md). It p
 
 Architecture section 6.4 has glue call `pgood.FromDatum` on the spelled type. **That cannot work for any type held by reference.** Blood traits are pure: a trait method that declares `needs` is `old_syntax`, "traits are strictly pure" (C6, RAN; `compiler/resolve/items.blood`). Reading memory needs `std.Unsafe`.
 
-So glue calls plain generic functions that may declare `needs`, and the resolved `pass` picks which. This is why slots are resolved first.
-
-| `pass` | Argument | Result | Bound |
-|---|---|---|---|
-| `Bits` | the C value itself | the C value itself | a type C has; otherwise `pgood.Bits`, a pure trait |
-| `Pod` | `pgood.pod<T>(datum)` | `pgood.ret_pod(v)?` | `T: Copy`; uses `Ptr.read`, which requires it |
-
-03, section 3.2 owns the full set and the helpers; these two show the form. The table lives in `pgood` as data the tool reads, so adding a `pass` does not change the generator.
+So glue calls plain generic functions that may declare `needs`, and the table of 4 says which. 03, section 3.5 has the forms.
 
 ```blood
 // @generated by pgood 0.1.0 from src/geo.blood; do not edit
@@ -411,15 +291,18 @@ SQL names are quoted only when Postgres requires it. Every statement is preceded
 
 ### 7.1 Base types
 
-`@pg.type(name:, align:, storage:, category:, preferred:, delimiter:, like:, binary, typmod_in:, typmod_out:, analyze:, subscript:)`
+`@pg.type(name:, align:, storage:, category:, preferred:, delimiter:, analyze:, subscript:)`
 
-The author implements `pgood.InOut` (03). `binary` adds `RECEIVE` and `SEND`. The tool generates bodies `<type>_in`, `<type>_out`, `<type>_recv`, `<type>_send`, and this SQL order: shell, support functions, full definition. For a `Pod` type, `INTERNALLENGTH` is the slot's size, `ALIGNMENT` its alignment and `STORAGE = plain`. A written `align:` that disagrees with the compiler is an error. Alignment 16 is rejected: Postgres has nothing above `double`. For other types `INTERNALLENGTH = variable` and `STORAGE = extended` unless given.
+The author implements `pgood.InOut`, and `pgood.Binary` for the binary protocol (03, section 9.3). The order in SQL is: shell, support functions, full definition. How the type is stored follows from the struct:
 
-I/O functions are `IMMUTABLE STRICT PARALLEL SAFE`. The author can override this, for example for input that depends on a setting.
+- `@repr(C) @derive(Copy)`: `INTERNALLENGTH` is the size of the struct, `ALIGNMENT` its alignment, `STORAGE = plain`. Only numbers, `bool` and arrays of these can be fields. **Padding is a mistake at the field**, because Postgres compares and hashes raw bytes in places. The message says how many bytes to fill.
+- `@derive(bind.Pack)`: `INTERNALLENGTH = variable`, `STORAGE = extended`.
+
+I/O functions are `IMMUTABLE STRICT PARALLEL SAFE`.
+
+`like:` was planned and dropped: the struct says all of it, and `like: "int4"` on a larger struct would crash the server. `typmod:` is understood and not built.
 
 **Changing a stored type's shape is the author's responsibility.** PGOOD warns when a release changes the layout of a type (11.2) and does nothing more.
-
-A `Pod` struct with padding is an error, because Postgres compares and hashes raw bytes in places and padding is not stable. `@repr(C, nopad)` satisfies it.
 
 ### 7.2 Operators and casts
 
@@ -435,56 +318,31 @@ Options: `commutator`, `negator`, `restrict`, `join` (strings, SQL names), `hash
 
 ### 7.3 Ordering and hashing
 
-`@pg.ordered` generates `<type>_cmp`, six comparison functions, six operators with standard selectivity functions, and a default btree family and class. **All seven come from one function**, so they cannot disagree:
+`@pg.ordered` makes `<type>_cmp`, six comparison functions, six operators with the standard selectivity functions, and a default btree class. **All of them come from one function**, so they cannot disagree. It is `pgood.compare` over the author's `std.Ord` (03, section 9.4). SQL's `=` is `compare == 0`, not `std.Eq`, which says that NaN differs from itself and would spoil an index.
 
-```blood
-/// Values `std.Ord` calls unordered sort last and equal each other.
-pub fn sql_cmp<T: Ord>(a: T, b: T) -> i32 {
-    let ua = std.Ord.unordered(a)
-    let ub = std.Ord.unordered(b)
-    if ua || ub { return if ua && ub { 0 } else if ua { 1 } else { -1 } }
-    match std.Ord.cmp(a, b) { .Less => -1, .Equal => 0, .Greater => 1 }
-}
-```
-
-RAN for `f64` NaN (C4). This matches how Postgres orders `float8`. SQL `=` is `sql_cmp == 0`, not `std.Eq`, which says NaN differs from itself and would corrupt an index.
-
-`@pg.hashed` generates `FUNCTION 1` and `FUNCTION 2` (seeded) and a hash operator class, and adds `HASHES` to `=`. It requires `pgood.StableHash`, **not** `std.Hash`: results are stored in hash indexes and decide partition placement, so they must never change with a Blood release. 03 must define `StableHash` with a fixed algorithm, and equal values under `sql_cmp` must hash equally.
+`@pg.hashed` makes the plain and the seeded hash function and a hash class, and adds `HASHES` to `=`. What is hashed is 03, section 9.4.
 
 ### 7.4 Aggregates
 
-Marked on the state struct. The functions are ordinary Blood functions, so they can be tested without a server.
+`@pg.aggregate(name:, space:, hypothetical, sort_operator:, parallel_safe)` stands on the struct that is the state, and the struct's methods are the functions: 03, section 11.3 has them, with an example. They are ordinary Blood, so `blood test` can call them.
 
-```blood
-@pg.aggregate(name: "geo_centroid", step: centroid_step, finish: centroid_finish, combine: centroid_combine, parallel_safe)
-@repr(C) @derive(Copy)
-pub struct Centroid { pub n: i64, pub sx: f64, pub sy: f64 }
+The functions of an aggregate are not listed in the annotation. A misspelled `path:` was one more thing to get wrong, and names such as `centroid_step` only repeated what a method says.
 
-pub fn centroid_step(mut s: Centroid, p: view Point) { ... }
-pub fn centroid_combine(mut s: Centroid, other: view Centroid) { ... }
-pub fn centroid_finish(s: view Centroid) -> Option<Point> { ... }
-```
-
-- Aggregate arguments are `step`'s parameters after the state. The result is `finish`'s result, or the state type if there is no `finish`.
-- By default the SQL state is `internal`: one block in the aggregate's memory context, zeroed on first use. Zero must be a valid start; otherwise give `init: path`. Step and final glue refuse calls from outside an aggregate through `AggCheckCallContext`.
-- A `Copy` `@repr(C)` state is one flat block. Any other struct is parked: `Held<T>` keeps it in the aggregate's context and drops it with the group (02, section 6.4; 03, section 11).
-- `state: "sql"` uses the struct's own SQL type. It then needs `@pg.type`.
-- `combine` with an `internal` state requires `bind.Pack` on the struct. The tool generates `SERIALFUNC` and `DESERIALFUNC` from it. The bytes start with the library's build id, because a parallel worker can load a newer file than its leader (V7); a mismatch is an error.
-- `space: N` sets `SSPACE` for a state whose real size is on Blood's heap.
-- Moving aggregates: `inverse:` and `moving_finish:`. Ordered-set and hypothetical: `direct: N`, `hypothetical`. Also `sort_operator:`, `final_modify:`, `final_extra`. `SSPACE` is the slot size.
-
-Glue for step reads the block, calls the function and writes it back. That form ran for step, finish, NULL input and an empty group (C8). `combine` and serialization were not run (C11).
+- The SQL state is always `internal`. `SSPACE` is the size of a flat state, or `space:`.
+- `combine` gives `COMBINEFUNC`, `SERIALFUNC` and `DESERIALFUNC`. `inverse` gives the functions of moving mode. Parameters of `finish` after the state make an ordered-set aggregate.
 
 ### 7.5 Enums, composites, domains, triggers
 
-- **`@pg.enum`**: labels are variant names in snake case, or `@pg.label("...")` on the variant. Order is declaration order. The value-to-OID mapping at run time is 03's.
-- **`@pg.composite`**: one slot per field. pgrx leaves this to hand-written SQL; here the struct is the definition.
-- **`@pg.domain(check: "...")`**: `type Percent = u64 where self <= 100` becomes a domain over the base type. The SQL check is written by hand, because translating the Blood rule could change its meaning. `not_null` is available. Blood traps when a refined value breaks its rule, so glue calls `T.check(n)` and raises `23514`.
-- **`@pg.trigger`**: `RETURNS trigger`, no SQL arguments. The tool does not create triggers on tables; authors do that in `@pg.sql`.
+- **`@pg.enum`**: labels are the names of the variants in snake case, or `@pg.label("...")` on the variant. The order is that of the source.
+- **`@pg.composite`**: each field is a column.
+- **`@pg.domain(check: "...", not_null)`**: `type Percent = i32 where self >= 0 && self <= 100` becomes a domain over the base type. The SQL check is written by hand, because translating the Blood rule could change its meaning.
+- **`@pg.trigger`**, **`@pg.event_trigger`**: no arguments in SQL. The tool does not create triggers on tables; authors do that in `@pg.sql`, or users do.
+
+How their values cross is 03, sections 7.6, 7.8 and 10.5.
 
 ## 8. The SQL graph
 
-**Exists** in `tool/schema`: `script(extension, entities)` gives the install script, or every mistake with its place. It takes plain values ([`entity.blood`](../../tool/schema/src/entity.blood)); nothing makes them from annotations yet, because that needs the slots of 4.3. Written differently from this section's first draft:
+**Exists** in `tool/schema`: `script(extension, entities)` gives the install script, or every mistake with its place. It takes plain values ([`entity.blood`](../../tool/schema/src/entity.blood)), and [`items.blood`](../../tool/schema/src/items.blood) makes them from the annotations. Written differently from this section's first draft:
 
 - A script has headed parts: schemas, types, functions, operators and casts, ordering and hashing, aggregates, the author's SQL. Within a part, statements sort by schema and name, and the functions of a type or an aggregate stay with it. A part repeats where a dependency requires it.
 - `requires: [Point]` means everything that the item makes. A table with an index on `Point` then comes after the operator class.
@@ -729,132 +587,9 @@ The script under test is then byte for byte the script that ships. In pgrx, test
 
 ## 14. End to end
 
-The sources and outputs below match what ran on 15, 16, 17, 18 and 19, in dev and release builds (C8). The glue was written by hand, and the C was generated from it (02, section 2.1). The author's file went through a small projector with the rules of 00, section 6.3.
+The examples are the end-to-end proof: [`examples/`](../../examples/README.md) has one for each subject, and each passes on 15 to 19, in dev and release builds, on macOS and Linux. `pgood expand` in one of them prints what comes of its source: the SQL, the Blood glue, and the C.
 
-### 14.1 Author
-
-```blood
-/// Points.
-namespace geo
-
-@pg.type(name: "geo_point", align: "double")
-@pg.ordered
-@repr(C) @derive(Copy)
-pub struct Point { pub x: f64, pub y: f64 }
-
-impl pgood.InOut for Point { ... }
-impl Ord for Point { ... }
-
-/// Straight-line distance.
-@pg.fn(name: "geo_distance", immutable, parallel_safe)
-@pg.operator(name: "<->", commutator: "<->")
-pub fn distance(a: view Point, b: view Point) -> f64 { ... }
-
-@pg.fn(name: "geo_label", immutable)
-pub fn label(p: Option<Point>, n: i32) -> str { ... }
-
-@pg.aggregate(name: "geo_centroid", step: centroid_step, finish: centroid_finish, parallel_safe)
-@repr(C) @derive(Copy)
-pub struct Centroid { pub n: i64, pub sx: f64, pub sy: f64 }
-pub fn centroid_step(mut s: Centroid, p: view Point) { ... }
-pub fn centroid_finish(s: view Centroid) -> Option<Point> { ... }
-```
-
-The previous release also had `geo_old_area`.
-
-### 14.2 Generated Blood
-
-`geo__pgood.blood` and the slot program are shown in 4.2 and 4.3. Glue for the rest, beside `distance` in 5.2:
-
-```blood
-// src/geo.blood:20 geo.label
-@export("geo_body_label") pub fn pgood_x_label(fcinfo: u64) -> u64 { provide { std.Unsafe, glue.All } { try {
-    let p0: Option<Point> = match pgood.arg(fcinfo, 0) { .Some(d) => .Some(pgood.pod<Point>(d)), .None => .None }
-    pgood.ret_text(label(p0, pgood.Bits.of_bits<i32>(pgood.required(fcinfo, 1, "geo_label")?)))?
-} catch { e => { pgood.hand_over(e)
-    0u64 } } } }
-
-// src/geo.blood:23 geo.Centroid, step
-@export("geo_body_centroid_step") pub fn pgood_x_centroid_step(fcinfo: u64) -> u64 { provide { std.Unsafe, glue.All } { try {
-    let cell = pgood.agg_state(fcinfo, std.mem.size_of<Centroid>())?      // calls AggCheckCallContext
-    let st = pgood.pod<Centroid>(cell)
-    if pgood.arg(fcinfo, 1) is .Some(d) { centroid_step(mut st, pgood.pod<Point>(d)) }
-    std.ffi.MutPtr.from_raw<Centroid>(cell).write(st)
-    cell
-} catch { e => { pgood.hand_over(e)
-    0u64 } } } }
-
-// removed in geo 1.0
-@export("geo_body_old_area") pub fn pgood_x_old_area() { provide { std.Unsafe, glue.All } {
-    pgood.hand_over(pgood.Error.new(0A000, "function \"geo_old_area\" is not available: it was removed in geo 1.0")) } }
-```
-
-`glue.All` stands for the services legal at a SQL function, and `0A000` for the packed code. In the probe these helpers sit in glue and the bodies are named `sql_geo_..`; see [`codegen/common`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/codegen/common).
-
-### 14.3 Generated C
-
-One entry point per body (5.3) and the magic block. The prototype generator wrote it for the probe.
-
-### 14.4 SQL
-
-```sql
-\echo Use "CREATE EXTENSION geo" to load this file. \quit
-
--- src/geo.blood:7 geo.Point
-CREATE TYPE geo_point;
-CREATE FUNCTION geo_point_in(cstring) RETURNS geo_point
-IMMUTABLE STRICT PARALLEL SAFE LANGUAGE c AS 'MODULE_PATHNAME', 'geo_point_in';
-CREATE FUNCTION geo_point_out(geo_point) RETURNS cstring
-IMMUTABLE STRICT PARALLEL SAFE LANGUAGE c AS 'MODULE_PATHNAME', 'geo_point_out';
-CREATE TYPE geo_point (INTERNALLENGTH = 16, INPUT = geo_point_in, OUTPUT = geo_point_out,
-    ALIGNMENT = double, STORAGE = plain);
-
--- src/geo.blood:15 geo.distance
-CREATE FUNCTION geo_distance(a geo_point, b geo_point) RETURNS float8
-IMMUTABLE STRICT PARALLEL SAFE LANGUAGE c AS 'MODULE_PATHNAME', 'geo_distance';
-
--- src/geo.blood:20 geo.label
-CREATE FUNCTION geo_label(p geo_point, n int4) RETURNS text
-IMMUTABLE LANGUAGE c AS 'MODULE_PATHNAME', 'geo_label';
-
--- src/geo.blood:14 operator <->
-CREATE OPERATOR <-> (FUNCTION = geo_distance, LEFTARG = geo_point, RIGHTARG = geo_point, COMMUTATOR = <->);
-
--- src/geo.blood:5 @pg.ordered
-CREATE FUNCTION geo_point_cmp(a geo_point, b geo_point) RETURNS int4
-IMMUTABLE STRICT PARALLEL SAFE LANGUAGE c AS 'MODULE_PATHNAME', 'geo_point_cmp';
--- ... six comparison functions ...
-CREATE OPERATOR = (FUNCTION = geo_point_eq, LEFTARG = geo_point, RIGHTARG = geo_point,
-    COMMUTATOR = =, NEGATOR = <>, RESTRICT = eqsel, JOIN = eqjoinsel, MERGES);
--- ... five more ...
-CREATE OPERATOR FAMILY geo_point_btree_ops USING btree;
-CREATE OPERATOR CLASS geo_point_btree_ops DEFAULT FOR TYPE geo_point USING btree FAMILY geo_point_btree_ops AS
-    OPERATOR 1 <, OPERATOR 2 <=, OPERATOR 3 =, OPERATOR 4 >=, OPERATOR 5 >,
-    FUNCTION 1 geo_point_cmp(geo_point, geo_point);
-
--- src/geo.blood:23 geo.Centroid
-CREATE FUNCTION geo_centroid_step(state internal, p geo_point) RETURNS internal
-IMMUTABLE PARALLEL SAFE LANGUAGE c AS 'MODULE_PATHNAME', 'geo_centroid_step';
-CREATE FUNCTION geo_centroid_finish(state internal) RETURNS geo_point
-IMMUTABLE PARALLEL SAFE LANGUAGE c AS 'MODULE_PATHNAME', 'geo_centroid_finish';
-CREATE AGGREGATE geo_centroid(geo_point) (SFUNC = geo_centroid_step, STYPE = internal, SSPACE = 24,
-    FINALFUNC = geo_centroid_finish, PARALLEL = SAFE);
-```
-
-Statement order here is grouped for reading. The tool's order is that of 8.2.
-
-### 14.5 Results on every major
-
-```text
-select '0,0'::geo_point <-> '3,4', geo_label('1,2', 7), geo_label(null, 8);   5|(1.0,2.0)#7|nowhere#8
-select geo_label('1,2', null);      ERROR:  argument 2 of function geo_label must not be null
-select 'nope'::geo_point;           ERROR:  invalid geo_point: "nope"
-explain ... where p = '3,13';       Index Only Scan using t_p_idx on t
-select geo_centroid(p) from t;      4.5,1000.5
-select geo_old_area('1,1');         ERROR:  function "geo_old_area" is not available: it was removed in geo 1.0
-```
-
-The step function, declared as an ordinary function and called outside an aggregate, was refused. `amvalidate` accepted the operator class, and `DROP EXTENSION` left nothing behind.
+An earlier version of this section had a hand-written `geo` extension, from the time before there was a generator.
 
 ## 15. Interfaces and conflicts
 
@@ -930,12 +665,12 @@ Open:
 | CODEGEN-W1 | Move P1 to P9 into `probes/`. Done, on macOS arm64 | AR-1 | one command reproduces them |
 | CODEGEN-W2 | Annotation parser and error codes. **Parser, names, keys, value types and places: done** ([`known.blood`](../../tool/source/src/known.blood)). Numbered codes (2.5) and the rules between the options of `@pg.fn`: **done** | TOOLING-5 | rejection suite for section 2 passes |
 | CODEGEN-W3 | Collector and item model. **Done**; `items.blood` in `tool/schema` makes SQL objects of them | W2 | agrees with `blood map --sig` on every example |
-| CODEGEN-W4 | `SqlType` in `pgood`, sidecar, slot program, error mapping. Owns the trait; impls come with each type in 03 | W3 | missing impl is reported at the author's column |
-| CODEGEN-W5 | Glue, entry points, magic, export list, `<ext>_drop_state` | W4, RUNTIME-W4, RUNTIME-W5, TYPES-W3, TOOLING-7 | the example in 14 is generated and passes on 15 to 19 |
+| CODEGEN-W4 | Which SQL type a type is, and its mistakes. By names instead of a trait and a program (4) | W3 | **done**: a type without one is reported at its line and column |
+| CODEGEN-W5 | Glue, entry points, magic, export list, the function that drops states | W4, RUNTIME-W4, RUNTIME-W5, TYPES-W3, TOOLING-7 | **done** for every annotation of 2.2 that makes an SQL object, but `@pg.opclass`. `symbol:` is open |
 | CODEGEN-W6 | Graph, order, renderer for functions, types, custom SQL, schemas | W4 | **done**; annotations feed functions, operators, casts, schemas and custom SQL. Graph properties hold; golden SQL installs |
-| CODEGEN-W7 | Operators, casts, ordering, hashing | W5, W6, TYPES-W13 | SQL **done**. `amvalidate` clean |
-| CODEGEN-W8 | The `@pg.aggregate` annotation and SQL, all options. TYPES-W15 owns state and glue helpers | W6, TYPES-W15 | SQL **done**, all options. P11 closed; parallel and moving results equal serial ones |
-| CODEGEN-W9 | Enums, composites, domains, and the SQL of triggers | W6, TYPES-W7, TYPES-W12 | SQL **done**. Round trips on every major |
+| CODEGEN-W7 | Operators, casts, ordering, hashing | W5, W6, TYPES-W13 | **done** |
+| CODEGEN-W8 | The `@pg.aggregate` annotation and SQL | W6, TYPES-W15 | **done**: the methods of the state (7.4) |
+| CODEGEN-W9 | Enums, composites, domains, and the SQL of triggers | W6, TYPES-W7, TYPES-W12 | **done** |
 | CODEGEN-W10 | Control file, versioned libraries | W6, TOOLING-6 | Control file, library name and refusals **done** (`control.blood`). Upgrade scripts for versioned libraries, and the refusal together with settings or hooks, are to come. P7 with generated files; each refused combination has a test |
 | CODEGEN-W11 | Tombstones and surface comparison | W5, W12 | P9 with generated files |
 | CODEGEN-W12 | Snapshots and `pgood release` | W6 | an old install script is rebuilt byte for byte |
