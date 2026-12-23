@@ -1,6 +1,5 @@
-# What tool/linux/run does in the container. The checkout is read-only, so the work happens in a copy.
+# What tool/linux/run does in the container. The source is a copy, in /tmp/pgood.
 set -e
-mkdir /tmp/pgood && cd /pgood && tar cf - --exclude=.git --exclude=.dev --exclude=.blood --exclude=.pgood . | tar xf - -C /tmp/pgood
 cd /tmp/pgood/tool
 blood pkg fetch >/dev/null
 bad=0
