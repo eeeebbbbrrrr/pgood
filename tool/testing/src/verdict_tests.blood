@@ -37,6 +37,9 @@ test "nobody is to blame for a backend that was killed" {
     let r: Vec<Ran> = [Ran { index: 4, pid: 1, ms: 6001, ending: .Lost { told: false } }, Ran { index: 7, pid: 2, ms: 1, ending: .Lost { told: false } }]
     assert blame(r, 1000) == Blame { guilty: .None, again: [7] }
 }
+test "a test that was told of a crash is not to blame, even if no other test was lost" {
+    assert blame([Ran { index: 4, pid: 1, ms: 1, ending: .Lost { told: true } }], 1000) == Blame { guilty: .None, again: [4] }
+}
 test "an order has every test once and depends on the seed alone" {
     let a = shuffled(50, 7)
     assert a == shuffled(50, 7) && a != shuffled(50, 8)

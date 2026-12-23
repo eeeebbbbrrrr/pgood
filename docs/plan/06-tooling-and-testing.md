@@ -415,7 +415,7 @@ An added function takes about 4 s, because Blood then looks at the whole workspa
 
 **What is checked when.** `build` and `run` compile what SQL can reach, which is what makes them fast. A mistake in a function that nothing calls yet shows up in `check`.
 
-**Keeping data.** `run` compares the script with the one that made the extension. If only the library is new, nothing is dropped: new sessions load it, and tables stay. If the script changed, the extension is dropped and created in one transaction. If objects of the author's depend on it, Postgres refuses, and `run` names them and suggests `--fresh`. The server starts again if `[run] conf` changed, or if it preloads the library and that is new.
+**Keeping data.** `run` compares the script with the one that made the extension. If only the library is new, nothing is dropped: new sessions load it, and tables stay. If the script changed, the extension is dropped and created in one transaction. If objects of the author's depend on it, Postgres refuses, and `run` names them and suggests `--fresh`. The server starts again if `[run] conf` changed, or if it preloads the library and that is new. A setting that leaves `pgood.toml` leaves the server; those given with `pgood restart --conf` stay. Extensions in `[run] create` are created whenever they are missing.
 
 ### 6.2 Profiles
 
@@ -632,6 +632,7 @@ It differs from this section so far:
 - **Settings.** Tests with equal `conf` share a server, and the servers run one after the other. The library is found by its name, so `conf: "shared_preload_libraries=NAME"` preloads it. Tests whose server does not start are reported as not run.
 - **Dependencies.** The project's `package.lock` names the Blood packages that it uses. The runner writes the file if there is none.
 - **Installs come from `--pg-config`, `PGOOD_PG_CONFIG` or `pgood init`.** Tests run in an image of the install with the extension in it.
+- **A crash ends every session of the server.** Postgres tells the others that it was not them, so such a test is never blamed: it runs again alone, once the server is back, and again if it is told so then. That includes a session that ends during the checks after its test.
 - **The runner's own checks after a test** are `pgood_call`, the transaction level, the interrupt counts and saved errors. Memory growth and Postgres's leak warnings are not checked.
 - A cancel is the session's `statement_timeout`. After as long again, but at most 5 s, the backend gets `SIGQUIT`, which restarts the server's other sessions; their tests run again.
 - The keys of `pgood.toml` that work are all of `[extension]` that a control file has, `[postgres] versions` and `default`, `[run] database`, `create` and `conf`, and `[test] timeout` and `jobs`. Others are refused, with a suggestion.

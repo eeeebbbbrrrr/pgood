@@ -32,11 +32,11 @@ pub fn Dev.bring_up(d: Dev, database: str, w: Wanted, fresh: bool) -> Outcome ne
         d.have_database(database, fresh)?
         let c = dial_socket(d.record.socket, d.record.port, database)?
         defer c.close()
+        let _ = c.simple_query("set client_min_messages = warning")?
+        for e in w.first { let _ = c.simple_query("create extension if not exists ${name(e)} cascade")? }
         let there = !c.simple_query("select 1 from pg_extension where extname = ${literal(w.name)}")?[0].rows.is_empty()
         if there && before.sql == now.sql { if before.library == now.library { Outcome.Same } else { Outcome.NewLibrary } }
         else {
-            let _ = c.simple_query("set client_min_messages = warning")?
-            for e in w.first { let _ = c.simple_query("create extension if not exists ${name(e)} cascade")? }
             // In one transaction: if the new one is refused, the old one stays.
             let _ = c.simple_query("begin")?
             if there { let _ = c.simple_query("drop extension ${name(w.name)}")? }

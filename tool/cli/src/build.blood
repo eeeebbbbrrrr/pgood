@@ -117,15 +117,22 @@ priv fn run_command(words: Vec<str>, r: RunOptions, o: Where) -> u8 needs { std.
 /// A running server with the settings of pgood.toml. It starts again if those have changed, or if it has loaded the
 /// library itself and that is an old one.
 priv fn server_for(j: Job, at: postgres.Place, m: Made, database: str) -> postgres.Dev needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
-    match postgres.look("${at.dir}/${m.install.major}")? {
+    let dir = "${at.dir}/${m.install.major}"
+    let kept = "$dir/project-settings"          // the names of the settings that pgood.toml had when it last started
+    let old = (std.sys.Fs.read_text(kept) catch { _ => "" }).split("\n").filter { n => !n.is_empty() }
+    let conf = postgres.renewed([n.clone() for n in old], j.p.settings.conf)
+    match postgres.look(dir)? {
         .Some(d) if d.state is .Running => {
-            let conf = postgres.join_conf(d.record.conf, j.p.settings.conf)?
-            let preloaded = conf.any { c => c.starts_with("shared_preload_libraries=") && c.contains(j.p.settings.control.name) }
-            if conf != d.record.conf || (preloaded && !d.has_library(database, base.read("${base.above(m.built.library)}/built")?)) { let _ = postgres.stop_dev(d.dir, postgres.SIGINT)? }
+            let all = postgres.join_conf(d.record.conf, conf)?
+            let preloaded = all.any { c => c.starts_with("shared_preload_libraries=") && c.contains(j.p.settings.control.name) }
+            if all != d.record.conf || (preloaded && !d.has_library(database, base.read("${base.above(m.built.library)}/built")?)) { let _ = postgres.stop_dev(d.dir, postgres.SIGINT)? }
         }
         _ => {}
     }
-    postgres.start_devs(j.paths, at, [m.install.clone()], j.p.settings.conf)?[0].dev.clone()
+    let dev = postgres.start_devs(j.paths, at, [m.install.clone()], conf)?[0].dev.clone()
+    let names = std.text.join([c[0..c.find("=") ?? c.len()].clone() for c in j.p.settings.conf], "\n")
+    if names != std.text.join(old, "\n") { std.sys.Fs.write_atomic(kept, names)? }
+    dev
 }
 
 /// Postgres's refusal, at the author's line if the script says where that SQL is from.

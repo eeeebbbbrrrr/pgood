@@ -126,6 +126,13 @@ priv fn socket_dir(p: base.Paths) -> str needs { std.sys.Fs } fails { base.Stop,
     dir
 }
 
+/// What to give join_conf so that settings which came from pgood.toml go when they leave it. `names`: those it had.
+pub fn renewed(names: Vec<str>, now: Vec<str>) -> Vec<str> {
+    let out = now.clone()
+    for n in names { if !(now.any { s => s.starts_with("$n=") }) { out.push("$n=") } }
+    out
+}
+
 pub struct Started { pub dev: Dev, pub fresh: bool }
 
 /// Starts the servers that are not running, all at once, and waits until each takes connections.

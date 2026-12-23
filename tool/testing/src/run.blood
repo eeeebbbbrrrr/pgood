@@ -51,10 +51,15 @@ pub fn run_all(s: postgres.Server, p: Plan) -> Vec<(Ran, Verdict)> needs { std.s
         if broke { noticed(s, round) }
         if (broke || round.is_empty()) && !s.ready() { fail base.Stop { code: 1, why: "the server went away and did not come back; see ${s.log}" } }
         for i in b.again {
-            let alone = one_round(s, p, [i], 1)
-            noticed(s, alone)
-            for r in alone { done.insert(i); out.push((r.clone(), p.verdict(r))) }
-            if !s.ready() { fail base.Stop { code: 1, why: "the server went away and did not come back; see ${s.log}" } }
+            // The server may still be ending sessions for the crash before, and then this one says so.
+            for attempt in 0..ATTEMPTS {
+                let alone = one_round(s, p, [i], 1)
+                noticed(s, alone)
+                if !s.ready() { fail base.Stop { code: 1, why: "the server went away and did not come back; see ${s.log}" } }
+                if attempt + 1 < ATTEMPTS && (alone.is_empty() || (alone.any { r => r.ending is .Lost { told: true } })) { continue }
+                for r in alone { done.insert(i); out.push((r.clone(), p.verdict(r))) }
+                break
+            }
         }
         if p.first_only && (out.any { x => !(x.1 is .Passed) }) { return out }
         waiting = waiting.filter { i => !done.contains(i) }
@@ -74,6 +79,7 @@ priv fn noticed(s: postgres.Server, round: Vec<Ran>) needs { std.sys.Fs, std.sys
         }
     }
 }
+const ATTEMPTS: u64 = 5
 
 /// Runs tests on `sessions` workers until all are done, or the server stops taking connections.
 priv fn one_round(s: postgres.Server, p: Plan, order: Vec<u64>, sessions: u64) -> Vec<Ran> needs { std.sys.Host, std.tasks.Tasks } {
@@ -136,11 +142,20 @@ priv fn one(mut c: pg.Conn, index: u64, name: str, limit_ms: u64) -> Ran needs {
     }
     let ms = ((std.sys.Clock.now() - from) / 1_000_000)
     if !(ending is .Lost { .. }) {
-        left = try {
+        let r: Result<str, pg.Error> = try {
             let _ = c.simple_query("rollback")?
             let r = c.simple_query("select pgood_tests.pgood_left_behind()")?
             cell(r[0].rows[0], 0)
-        } catch { e => "a session that cannot go on: ${std.text.show(e)}" }
+        }
+        match r {
+            .Ok(what) => left = what.clone()
+            .Err(e) => {
+                left = "a session that cannot go on: ${std.text.show(e)}"
+                // Another test's crash can also end the session here, after the test. That is not this test's doing.
+                let broke = ending_of(.Err(e), mut c)
+                if broke is .Lost { .. } { ending = broke; left = "" }
+            }
+        }
     }
     Ran { index, pid, ms, ending, left }
 }
@@ -148,7 +163,7 @@ priv fn ending_of(r: Result<(), pg.Error>, mut c: pg.Conn) -> Ending {
     match r {
         .Ok(_) => .Done
         .Err(.Server(e)) if e.code != "57P02" && e.severity != "FATAL" => .Raised { code: e.code.clone(), message: e.message.clone(), detail: e.detail.clone() }
-        .Err(.Server(_)) => .Lost { told: true }
+        .Err(.Server(e)) => .Lost { told: e.code == "57P02" }
         .Err(_) => .Lost { told: c.drain_notices().any { n => n.code == "57P02" } }
     }
 }

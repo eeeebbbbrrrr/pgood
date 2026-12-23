@@ -51,7 +51,7 @@ pub fn blame(round: Vec<Ran>, limit_ms: u64) -> Blame {
             if !told { suspects.push(r.index) }
         }
     }
-    let guilty: Option<u64> = if killed { .None } else if suspects.len() == 1 { .Some(suspects[0]) } else if lost.len() == 1 { .Some(lost[0]) } else { .None }
+    let guilty: Option<u64> = if killed { .None } else if suspects.len() == 1 { .Some(suspects[0]) } else { .None }
     let again: Vec<u64> = []
     for i in lost { if guilty != .Some(i) { again.push(i) } }
     Blame { guilty, again }

@@ -46,6 +46,24 @@ test "from new to a query on every major, and through three edits" {
     }
 }
 
+test "the server has the settings that pgood.toml has now, and no others" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        fresh("settings")
+        defer { let _ = did(["stop", "-C", ".try/settings"]) }
+        let file = ".try/settings/pgood.toml"
+        let text = std.sys.Fs.read_text(file) catch { _ => "" }
+        let ask: Vec<str> = ["run", "-C", ".try/settings", "-c", "select '<' || current_setting('work_mem') || '/' || current_setting('shared_preload_libraries') || '>'"]
+        assert did(ask).contains("<4MB/>")
+        write(file, "$text\n[run]\nconf = { work_mem = \"66MB\", shared_preload_libraries = \"settings\" }\n")
+        assert did(ask).contains("<66MB/settings>")
+        write(file, "$text\n[run]\nconf = { work_mem = \"nonsense\" }\n")
+        let wrong = did(ask)
+        assert wrong.starts_with("code(1)") && wrong.contains("invalid value for parameter \"work_mem\": \"nonsense\"")
+        write(file, text)
+        assert did(ask).contains("<4MB/>")
+    }
+}
+
 /// The places and messages of a report, or what a program in wrong/ says at its end that they must be.
 fn places(text: str, before: str) -> str {
     let out: Vec<str> = []
