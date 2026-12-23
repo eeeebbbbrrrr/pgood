@@ -1,0 +1,14 @@
+extern int dive_depth, gate_owner, lamp, pump, valve;
+extern void dive_begin(int deep);
+extern void dive_commit(int fast);
+extern void dive_rollback(void);
+extern _Bool gate_try(int owner);
+extern int gate_enter(int owner);
+extern void gate_leave(void);
+extern void lamp_on(void);
+extern void lamp_off(void);
+extern void pump_start(void);
+extern void pump_stop(void);
+extern void lock_valve(void);
+extern void unlock_valve(void);
+extern int work(int x);

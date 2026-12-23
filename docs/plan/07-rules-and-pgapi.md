@@ -232,7 +232,9 @@ Clang turns each file into LLVM IR at `-O1` without inlining. The analyzer joins
 | **An output counts only after a yes** | callers read it after true and never after false | `Option` |
 | **An object must have been filled** | the functions that callers pass it to only after a yes | a separate type, `TupleTableSlotFilled` |
 
-The last four are how the tool learns rows 9, 13, 17 and 18 of section 6. No Postgres function is named for them.
+| **It begins something that another function ends** | what both do to the same global memory, and that callers always reach one of the endings (4.5) | a linear type, `SubTransaction`, even if the C function returns nothing |
+
+The four above it are how the tool learns rows 9, 13, 17 and 18 of section 6. No Postgres function is named for them.
 
 **How C passes a struct depends on the processor, so nothing goes by position.** On x86-64 a `RelFileLocator` of 12 bytes takes two arguments in the IR, on arm64 one, and a large struct result adds an argument in front. The analyzer matches arguments to C parameters by name: clang calls the parts `x.coerce0` and `x.coerce1`, and no C name has a dot. If the count still differs from the declaration, the function is left open. Before this, every argument after such a struct had its neighbor's name on Linux: in 22 to 27 public functions of each major, and in 6 to 10 of them a claim about NULL or writing sat on the wrong argument (RAN, old and new analyzer on 15.19 to 19.0). `ReadRecentBuffer` showed it by not compiling. In `ReadBufferWithoutRelcache` nothing failed: "may be NULL" sat on `permanent`, a `bool`, and was missing from `strategy`.
 
@@ -279,6 +281,8 @@ A second agent read 30 of the 120 that were left before NULL was settled too: 15
 
 Following pointers through members and arguments (4.4) came after these tables. Compared with the analyzer before it, on 18.6: no lock demand changed, `state` changed for 140 functions, open questions for 112 and the kind of result for 11, and core breaks no kind of claim more often. The sample of 4.3 was not judged again.
 
+**clang leaves an argument out of a file's own copy of an inline function if the file always passes the same constant.** The call then does not show it. Until callbacks were typed, the analyzer took that for "never NULL", and the core check could not see it either: `table_tuple_insert(rel, slot, cid, 0, NULL)`, the usual call, would have been refused. It now compares the copy with the full definition: a NULL that only the copy passes on is that argument. This changed 17 NULL claims on 18.6: 10 are now proved, and 7 are open because the file leaves out two pointers at once.
+
 **Two limits of the core check.** A caller that passes NULL has already made the answer "may be NULL", so the zero in the first row tests only the proved claims. And 87 of the functions that need a transaction are also reached from processes without one; the claim stays, because it can only refuse.
 
 ### 4.3 How often it is right
@@ -316,10 +320,10 @@ What 18.6 has, settled with the other majors, and how many of the callbacks that
 | | In the headers | Called in core | Transaction | Error allowed | Required or not | Result's lifetime | Arguments: NULL |
 |---|---|---|---|---|---|---|---|
 | Hooks | 35 | 34 | 24 | 24 | | 29 | 55 of 72 |
-| Table members | 415 | 399 | 328 | 263 | 375 | 356 | 649 of 772 |
-| Parameters | 149 | 138 | 99 | 77 | 133 | 120 | 107 of 157 |
+| Table members | 415 | 400 | 265 | 197 | 353 | 350 | 652 of 774 |
+| Parameters | 149 | 137 | 71 | 44 | 127 | 107 | 106 of 155 |
 
-**Core's own callbacks break 20 of 1,429 facts.** At least 17 of them are true facts that one implementation may ignore: `evalfunc` gets NULL for `isnull` from callers that want no result (13), `object_field_start` can get no name (3), and `execPlaceToPage` may not raise an error because it runs in a critical section, although core's own has an `elog(ERROR)` for the impossible case.
+**Core's own callbacks break 20 of 1,438 facts.** At least 17 of them are true facts that one implementation may ignore: `evalfunc` gets NULL for `isnull` from callers that want no result (13), `object_field_start` can get no name (3), and `execPlaceToPage` may not raise an error because it runs in a critical section, although core's own has an `elog(ERROR)` for the impossible case.
 
 **Two blind samples**, frozen before a judge that saw no claims read the source. Same family of model as the author. An answer is wrong if it accepts bad code, strict if it refuses good code.
 
@@ -335,12 +339,47 @@ What 18.6 has, settled with the other majors, and how many of the callbacks that
 - The first sample also called 11 results ignored that callers do look at. That rule now speaks of pointers only.
 - 21 of its 28 wrong answers said that no lock is held, or interrupts, after a look at the nearest callers only. **This is now always open.** It is most of the difference in the last column, so the second sample is not simply better: it says less.
 - The three wrong answers of the second: an `ErrorContextCallback` may not raise an error; `ExprEvalStep.d` is a union and no callback; `readstoplist(wordop)` may not return NULL. The first two rules were corrected afterwards, and that is not judged again.
-- **Known to be still wrong** from the first sample: a logical decoding callback can run without a transaction in a walsender (3 claims say that one is open), `tuple_insert_speculative` gets NULL for `bistate`, and `index_bulk_delete(callback)` is required.
+- **Five claims of the first sample that accepted bad code are corrected** (RAN, not judged again): logical decoding callbacks that can run without a transaction in a walsender, `tuple_insert_speculative`, which gets NULL for `bistate`, and `index_bulk_delete(callback)`. The last is now required and says that some calls ask for it and others do not.
 - **Evidence from calls alone was no worse than with implementations.** That holds for what a call shows. What a habit shows, such as how long a result must live, stays open for them.
 
-**"A transaction is open" is `shown`, not proved.** A path from outside a transaction counts against it only if it is at most eight calls long. Longer ones join calls made on different conditions: `main` reaches the executor through the privilege check of a setting. That number is a judgment, and the three wrong claims above are its price.
+**"A transaction is open" is `shown`, not proved.** It is claimed only if no way was found from outside a transaction to the call. If there is one, the claim is open and names it. A way ends where the source shows that nobody takes it:
+
+- at a function that every path of asserts a transaction or relies on one;
+- at a branch that the constants handed down from outside exclude;
+- after a call that gave something only a transaction can own;
+- at a pointer to a function, unless every caller on the way names the function that it passes.
+
+A pointer read from a global variable, such as the list of what runs at exit, leads to everything that core puts there.
+
+This replaces a limit of eight calls, which was a judgment. On 18.6, 254 of 571 callbacks have a transaction, 106 may not, and 211 are open; for 71 of those, no way was found from the start of the server at all. Some of the ways that remain are real: `IdentifySystem` sends rows from a walsender, so `TupleTableSlotOps.clear` runs without a transaction. Others are not: `SendTimeLineHistory` cannot reach the planner, and the analyzer does not see which receiver it uses. Those claims are open, which costs the author, never the server.
 
 **Whether the hook that was there before must run is open for every hook**: no hook has three implementations that all show it. So the author has to say it (5.4).
+
+### 4.5 What begins and must end
+
+RAN on the five majors on macOS; see the end of this section for Linux. `BeginInternalSubTransaction` returns nothing, and forgetting to end it is an error that no C compiler sees. The analyzer finds such pairs without a list of names:
+
+- **An effect**: a function changes global memory, such as a stack pointer, a counter or a flag, and another changes it back.
+- **A duty**: those that begin also reach an ending on every path that returns, or hand the duty to their own callers. From ten calls on this counts as shown. With fewer the claim is `strict`, and one caller alone is only a question above the function.
+- If the change depends on the result, so does the duty: `LWLockConditionalAcquire` gives an `Option`.
+
+| Begins (18.6) | Ends | Calls that do, and do not |
+|---|---|---|
+| `BeginInternalSubTransaction` | `ReleaseCurrentSubTransaction`, `RollbackAndReleaseCurrentSubTransaction` | 3, 0; so `strict` |
+| `SPI_connect`, `SPI_connect_ext` | `SPI_finish` | 27, 0 |
+| `XLogBeginInsert` | `XLogInsert` | 120, 0 |
+| `PushActiveSnapshot` and two like it | `PopActiveSnapshot` | 44, 2 |
+| `LWLockAcquire`, `LWLockConditionalAcquire` and three more | `LWLockRelease` | 520, 16 |
+| `ReplicationSlotAcquire`, `ReplicationSlotCreate`; not in 19 | `ReplicationSlotRelease`, `ReplicationSlotDropAcquired` | 11, 0 |
+| `SetupHistoricSnapshot`, `pq_startmsgread`, `pgstat_report_wait_start` and three more | one or two each | 100, 0 |
+
+Seven more pairs have one caller each, such as `InitWalRecovery`; those are questions, not types. A single major with too few callers is settled by the others, as in 4.2. The types refuse a subtransaction left open, ended only if nothing fails, or ended twice, and an SPI connection never finished ([`inferred`](../../probes/rules/inferred/)).
+
+**What runs after an error, and what does not** (02, section 2.5). An ending *runs* if core calls it in the branch after a caught error, as PL/pgSQL calls `RollbackAndReleaseCurrentSubTransaction`. It *does nothing* while an error waits if such a function also changes its memory back: then the abort does its work. `ReleaseCurrentSubTransaction`, `SPI_finish`, `LWLockRelease` and `PopActiveSnapshot` are of this kind. If neither shows, the function says so as `OPEN`.
+
+**If the ending itself fails**, its handle is gone. Where core then ends the same thing in another way, a second function hands it back: `ReleaseCurrentSubTransaction_or_back(move s) -> Option<SubTransaction>`. The ordinary function does not change, so the ordinary caller pays nothing.
+
+**What it misses**: a duty that is not in global memory, such as `LockRelationForExtension`; a function that needs the thing begun, such as `XLogRegisterData`; and which lock `LWLockRelease` is given.
 
 ## 5. Generated shapes
 
@@ -419,19 +458,27 @@ pub fn ExecutorStartPrev.call(move p: ExecutorStartPrev, a: ExecutorStart) needs
 - The chain calls the previous hook if there was one, else the function in `standard`, such as `standard_ExecutorStart`. A hook with `standard = "none"` does nothing in that case.
 - The rule also gives the entry kind, and the few hooks that cannot use the normal wrapper: `emit_log_hook` is `error_in_flight` (02, section 8.1).
 
-**Generated from source alone today** (RAN with Blood 0.0.19 on five majors; `--implement ExecutorStart_hook=on_start`): one entry function for each callback, which calls the author's function.
+**Generated from source alone today** (RAN with Blood 0.0.19 on five majors; `--implement ExecutorStart_hook=OnStart`): a service with the contract, and the function through which Postgres calls it. The author writes the layer.
 
 ```blood
-/// OPEN: whether the hook that was there before, or standard_ExecutorStart, must run
+pub service ExecutorStart_hook_calls {
+    /// OPEN: whether the hook that was there before, or standard_ExecutorStart, must run
+    fn ExecutorStart_hook(queryDesc: QueryDesc, eflags: i32, move before: ExecutorStart_hook_before) fails { Error };
+}
 pub fn ExecutorStart_hook_entry(queryDesc: QueryDesc, eflags: i32, move before: ExecutorStart_hook_before)
-    needs { Transaction, Backend, Chain } fails { Error } { on_start(queryDesc, eflags, move before)? }
+    needs { Transaction, Backend, Chain } fails { Error } { provide { OnStart } { .. } }
+
+// the author's
+layer OnStart: ExecutorStart_hook_calls needs { Chain } {
+    fn ExecutorStart_hook(q: QueryDesc, flags: i32, move before: ExecutorStart_hook_before) fails { Error } { Chain.ExecutorStart_hook_next(move before, q, flags)? }
+}
 ```
 
 - `before` is linear, so forgetting it does not compile. `Chain` has two functions that consume it: `_next` calls the one before, `_skip` says that this hook does all the work.
-- A parameter of another type, a service that Postgres does not provide at that point and a missing function are errors. The error names the generated entry, not always the author's line.
-- Each open question is a comment above the entry, and the type is the strict one: `Option` for a pointer, no `fails`, only `Backend`.
-- **If the entry may fail, the author's function must say `fails { Error }` too, even if it never does.** Blood 0.0.19 refuses `?` on a call that cannot fail.
-- The names and the struct argument above are still the plan; the entry has the C names and separate parameters.
+- **The error is at the author's line**, and the compiler names a missing or an extra member. A service that Postgres does not provide at that point is refused too.
+- **An operation that cannot fail does not say `fails`.** One that may fail where the contract allows no error does not compile.
+- Each open question is a comment in the service, and the type is the strict one: `Option` for a pointer, no `fails`, only `Backend`.
+- The names and the struct argument above are still the plan; the service has the C names and separate parameters.
 
 The C side, one wrapper and one saved pointer per hook an extension uses, is emitted by 04. Modes such as `before`, `after` and `depth()` are 05's.
 
@@ -452,7 +499,9 @@ pub fn Places.IterateForeignScan(mut s: Places, node: pgood.Ref<pgsys.ForeignSca
 - Missing required members, a misspelled companion, and a wrong signature are errors at the author's line. A member that this major lacks is an error that names the range, unless gated.
 - 04 emits the C wrappers, the filled-in struct and the handler function. State is `Held` in 02's `Bound`.
 
-The same entries exist for tables, `--implement IndexAmRoutine=my_:amgettuple`: one for each member that Postgres calls unasked, and for each optional member that is named. They exist for parameters too, `--implement 'table_index_build_scan(callback)=on_row'`. State is not typed yet: `callback_state` is a `Pointer`. Where a callback must keep what it was given, nothing says so yet.
+The same exists for tables, `--implement IndexAmRoutine=MyIndex:amgettuple`: one operation for each member that Postgres calls unasked, and for each optional member that is named. Members that may run without a transaction are in a second layer, `MyIndexAnytime`.
+
+It exists for parameters too, and there **the state has the author's type**: `--implement 'table_index_build_scan(callback)=OnRow:Count'` gives the callback `mut state: Count`, and adds `table_index_build_scan_with_OnRow(.., mut callback_state: Count)`, which passes both. So the two sides agree or do not compile. The plain function stays, with an `OPEN` line. Where a callback must keep what it was given, nothing says so yet.
 
 A row-producing member has a parameter that C does not: `SlotWriter`, from the rule `slot = "ss_ScanTupleSlot"`. The rule says which slot to fill; `pgood` does the filling.
 
@@ -634,7 +683,7 @@ P4 comes next.
 | RULES-W9 | Drafting and refutation workflow, sampling | RULES-W2, RULES-W3 | P3, first measured by hand in M0, repeated through the tools with the same or better result |
 | RULES-W10 | The rules themselves, all majors | RULES-W4, RULES-W7, RULES-W8, RULES-W9 | zero unreviewed, zero stale |
 | RULES-W11 | Generated contract tests | RULES-W5, TOOLING-11 | runs for each `wrapped` function whose arguments can be made; the leak check is clean |
-| RULES-W13 | Infer contracts, with proved facts, habits of callers and guesses kept apart. **Done** for signatures on five majors, macOS and Linux x86-64. Callback contracts are API-23 (4.4). Left: page lock assertions, joining platforms as majors are joined | RULES-W3 | [`probes/rules/inferred`](../../probes/rules/inferred/) passes: a module generated from source alone compiles in five majors and refuses the misuses of section 6 that it covers |
+| RULES-W13 | Infer contracts, with proved facts, habits of callers and guesses kept apart. **Done** for signatures on five majors, macOS and Linux x86-64. Callback contracts are API-23 (4.4), and what begins and must end is in 4.5. Left: page lock assertions, joining platforms as majors are joined | RULES-W3 | [`probes/rules/inferred`](../../probes/rules/inferred/) passes: a module generated from source alone compiles in five majors and refuses the misuses of section 6 that it covers |
 | RULES-W12 | Reference documentation from rules, with evidence links | RULES-W10 | every `pgapi` item says what it owns, needs and does not check |
 
 ## 11. Costs measured

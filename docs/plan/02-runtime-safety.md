@@ -55,7 +55,7 @@ ErrorData *pgsys_table_open(uint32 a0, int32 a1, uint64 *ret) { PGOOD_WRAP(*ret 
 - **Nothrow**: what is proved unable to raise (01 section 7.2) gets a plain call that returns its value. So does a macro or a `volatile` global that only reads.
 - `MemoryContextDelete` is guarded. It runs reset callbacks, and those are arbitrary code (VERIFIED, `MemoryContextCallResetCallbacks`).
 
-**An entry point** is this, for each function or callback that Postgres calls. It is the template for CODEGEN-W4 and W5. The probes generate theirs from `@export` declarations with [`entries.awk`](../../probes/bindings/common/entries.awk), which stands in for the glue generator.
+**An entry point** is this, for each function or callback that Postgres calls. It is the template for CODEGEN-W4 and W5. The probes generate theirs from `@export` declarations with [`entries.awk`](../../probes/bindings/common/entries.awk), which stands in for the glue generator. For callbacks whose contract the analyzer inferred, [`join.awk`](../../probes/bindings/common/join.awk) generates the entry, in C and in Blood, and the inferred answer to "may it raise?" picks `PGOOD_ENTER` or `PGOOD_CALLBACK`.
 
 ```c
 extern int32 sql_add(int32, int64);                 /* the Blood export */
@@ -666,6 +666,8 @@ P9 ([`cost`](../../probes/runtime/cost/)), release build, best of five runs of 2
 | One release: the test for a waiting error, and a guarded call | | 4.7 to 5.3 | 8.1 to 9.7 |
 | One nothrow call | 1.0 | 1.1 | 1.5 |
 | One interrupt check with nothing pending | 1.0 | 0.8 | 1.2 to 1.4 |
+
+A hook that only calls the rest of its chain adds about 7 ns on macOS (18.6 and 19rc1). The same hook in C adds about 0.1, or 4 with a `PG_TRY` ([`callbacks`](../../probes/bindings/callbacks/), assertion-enabled servers). It is the third row and one guarded call.
 
 **The third row is what real functions pay.** The first two are for bodies that provably call nothing outside Blood (VERIFIED, `export_is_pure_leaf`).
 

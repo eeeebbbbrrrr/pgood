@@ -16,7 +16,12 @@ pub enum Step {
     Return(u64)
     /// A counter in a global variable goes up or down by one, or is set to zero.
     Count { of: str, by: Counted }
+    /// Memory that belongs to the whole backend is written: its name, and what becomes of it.
+    Change { of: str, to: Changed }
 }
+
+/// One more, one less, zero, what the memory itself pointed at, or anything else.
+@derive(std.Eq, Copy) pub enum Changed { Set, Up, Down, Zero, Popped }
 
 @derive(std.Eq, Copy) pub enum Counted { Up, Down, Zero }
 
@@ -47,6 +52,132 @@ pub struct Trace {
     pub values: Vec<Birth> = []
     pub tests: Vec<Tested> = []
     pub merges: Vec<Merged> = []
+    pub forks: Vec<Fork> = []
+    pub choices: Vec<Choice> = []
+    /// The calls whose result has the name that a fork may ask about.
+    pub answers: Map<str, u64> = Map.new()
+}
+
+/// A block that goes to `yes` if `asks` holds, and to `no` if not.
+pub struct Fork { pub from: u64, pub asks: str, pub yes: u64, pub no: u64 }
+
+/// A branch or a switch that depends on one parameter and on constants. `formula` computes a number from the parameter, last
+/// operator last: `p 2 or 6 eq`. Block `from` then goes to the block beside that number, or to `other`.
+pub struct Choice { pub from: u64, pub param: u64, pub formula: Vec<str>, pub to: Vec<(i64, u64)>, pub other: u64 }
+
+const OPERATORS: str = "and or xor add sub"
+
+/// `value` as a `Choice.formula`, if it is made of one parameter and constants. `param` gets that parameter.
+priv fn Flow.formula(f: Flow, value: str, mut param: Option<u64>, mut out: Vec<str>, depth: u64) -> bool {
+    if value == "true" { out.push("1"); return true }
+    if value == "false" { out.push("0"); return true }
+    if !value.starts_with("%") { if (try std.num.parse_i64(value)).ok() is .None { return false }; out.push(value.clone()); return true }
+    if f.body.parts.lookup(value) is .Some(p) {
+        if param is .Some(other) && other != p { return false }
+        param = .Some(p)
+        out.push("p")
+        return true
+    }
+    let .Some(at) = f.body.definitions.lookup(value) else { return false }
+    if depth > 6 { return false }
+    let op = op_of(f.body.instructions[at].text).to_owned()
+    let words = op.split_whitespace()
+    if op.starts_with("zext ") || op.starts_with("freeze ") || op.starts_with("sext i32 ") { return f.formula(converted(op), mut param, mut out, depth + 1) }
+    if !op.starts_with("icmp ") && !OPERATORS.split_whitespace().contains(words[0]) { return false }
+    let args = split_args(op)
+    if args.len() != 2 || !f.formula(arg_value(args[0]), mut param, mut out, depth + 1) || !f.formula(arg_value(args[1]), mut param, mut out, depth + 1) { return false }
+    out.push(if op.starts_with("icmp ") { if words[1] == "samesign" { words[2].clone() } else { words[1].clone() } } else { words[0].clone() })
+    true
+}
+
+/// A 32-bit number without its sign.
+priv fn unsigned(n: i64) -> i64 { if n < 0 { n + 4294967296 } else { n } }
+
+priv fn Choice.number(c: Choice, given: i64) -> Option<i64> {
+    let stack: Vec<i64> = []
+    for word in c.formula {
+        if word == "p" { stack.push(given); continue }
+        if (try std.num.parse_i64(word)).ok() is .Some(n) { stack.push(n); continue }
+        let b = (try stack.pop()).ok()?
+        let a = (try stack.pop()).ok()?
+        let yes = false
+        match word {
+            "and" => { stack.push(a & b); continue },
+            "or" => { stack.push(a | b); continue },
+            "xor" => { stack.push(a ^ b); continue },
+            "add" => { stack.push(a + b); continue },
+            "sub" => { stack.push(a - b); continue },
+            "eq" => yes = a == b,
+            "ne" => yes = a != b,
+            "slt" => yes = a < b,
+            "sle" => yes = a <= b,
+            "sgt" => yes = a > b,
+            "sge" => yes = a >= b,
+            "ult" => yes = unsigned(a) < unsigned(b),
+            "ule" => yes = unsigned(a) <= unsigned(b),
+            "ugt" => yes = unsigned(a) > unsigned(b),
+            "uge" => yes = unsigned(a) >= unsigned(b),
+            _ => return .None,
+        }
+        stack.push(if yes { 1 } else { 0 })
+    }
+    (try stack.pop()).ok()
+}
+
+/// The blocks that can run if parameter `param` is `given`.
+pub fn Trace.runs_with(t: Trace, param: u64, given: i64) -> Vec<bool> {
+    let only: Map<u64, u64> = Map.new()
+    for c in t.choices { if c.param == param && c.number(given) is .Some(n) { only.insert(c.from, if c.to.find_index({ x => x.0 == n }) is .Some(i) { c.to[i].1 } else { c.other }) } }
+    let out = [false for _ in t.blocks]
+    if out.is_empty() { return out }
+    out[0] = true
+    let queue: Vec<u64> = [0]
+    while (try queue.pop()).ok() is .Some(b) {
+        for n in t.next[b] { if !out[n] && (only.lookup(b) ?? n) == n { out[n] = true; queue.push(n) } }
+    }
+    out
+}
+
+/// The blocks that cannot run if control never goes from block `from` to `to`.
+pub fn Trace.reach_without(t: Trace, from: u64, to: u64) -> Vec<bool> {
+    let missed = [true for _ in t.blocks]
+    missed[0] = false
+    let queue: Vec<u64> = [0]
+    while (try queue.pop()).ok() is .Some(b) { for n in t.next[b] { if missed[n] && !(b == from && n == to) { missed[n] = false; queue.push(n) } } }
+    missed
+}
+
+/// A name for a condition, the same wherever the same thing is asked, and whether the answer is turned around.
+priv fn Flow.asks(f: Flow, condition: str, depth: u64) -> (str, bool) {
+    if f.body.definitions.lookup(condition) is .Some(at) && depth < 8 {
+        let op = op_of(f.body.instructions[at].text).to_owned()
+        let args = split_args(op)
+        if op.starts_with("xor i1 ") && arg_value(args[1]) == "true" { let (name, turned) = f.asks(arg_value(args[0]), depth + 1); return (name, !turned) }
+        if op.starts_with("trunc ") || op.starts_with("zext ") || op.starts_with("freeze ") { return f.asks(converted(op), depth + 1) }
+        if op.starts_with("icmp ") {
+            let (a, b) = (arg_value(args[0]), arg_value(args[1]))
+            let word = op.split_whitespace()[1].clone()
+            if (word == "eq" || word == "ne") && (b == "0" || b == "null") { let (name, turned) = f.asks(a, depth + 1); return (name, turned != (word == "eq")) }
+            let sides = [f.key(a, 0), f.key(b, 0)]
+            return ("${if word == "ne" { "eq" } else { word }} ${if sides[0] == "" { a } else { sides[0] }} ${if sides[1] == "" { b } else { sides[1] }}", word == "ne")
+        }
+    }
+    let name = f.key(condition, 0)
+    (if name == "" { condition.clone() } else { name }, false)
+}
+
+/// What storing `value` makes of the memory at `address`; None if it stays as it is.
+priv fn Flow.changed(f: Flow, address: str, value: str) -> Option<Changed> {
+    if value == "0" || value == "null" || value == "false" { return .Some(.Zero) }
+    if f.body.definitions.lookup(value) is .Some(at) {
+        let op = op_of(f.body.instructions[at].text).to_owned()
+        if op.starts_with("add ") {
+            let sides = split_args(op)
+            if f.key(arg_value(sides[0]), 0) == "*$address" { return .Some(if arg_value(sides[1]).starts_with("-") { .Down } else { .Up }) }
+        }
+    }
+    let key = f.key(value, 0)
+    if key == "*$address" { .None } else if key.starts_with("**$address") { .Some(.Popped) } else { .Some(.Set) }
 }
 
 /// The offset and the name of the member whose address is in `value`. clang names the address after the member.
@@ -78,7 +209,7 @@ fn Flow.key(f: Flow, value: str, depth: u64) -> str {
         let args = split_args(op)
         let out = f.key(arg_value(args[1]), depth + 1)
         if out == "" { return "" }
-        for i in 2..args.len() { let index = arg_value(args[i]); out.push(if index.starts_with("%") { "+${f.key(index, depth + 1)}" } else { "+$index" }) }
+        for i in 2..args.len() { let index = arg_value(args[i]); if index.starts_with("!") { continue }; out.push(if index.starts_with("%") { "+${f.key(index, depth + 1)}" } else { "+$index" }) }
         return out
     }
     if CONVERSIONS.split_whitespace().contains(word.to_owned()) { return f.key(converted(op), depth + 1) }
@@ -124,6 +255,7 @@ pub fn Flow.trace(f: Flow) -> Trace {
                 let args = split_args(op)
                 if args[0].contains(" i32 ") && f.counted(args) is .Some((of, by)) { steps.push(.Count { of: of.clone(), by }) }
                 let address = f.key(arg_value(args[1]), 0)
+                if (address.starts_with("@") || address.starts_with("*@")) && !address.contains("%") && f.changed(address, arg_value(args[0])) is .Some(to) { steps.push(.Change { of: address.clone(), to }) }
                 let local = local_of(f, address)
                 if local != "" { steps.push(.Write(n.id(f, local))) }
                 let value = f.key(arg_value(args[0]), 0)
@@ -143,10 +275,38 @@ pub fn Flow.trace(f: Flow) -> Trace {
                 for a in 0..call.args.len() { let key = f.key(arg_value(call.args[a]), 0); if key != "" { values.push((a, n.id(f, key))) } }
                 steps.push(.Call { at: i, values: move values })
                 if defined_value(text) is .Some(name) {
+                    out.answers.insert(name.clone(), i)
                     for (from, to) in f.zero.lookup(name) ?? [] { out.tests.push(Tested { from, to, at: i, nonzero: false }) }
                     for (from, to) in f.nonzero.lookup(name) ?? [] { out.tests.push(Tested { from, to, at: i, nonzero: true }) }
                 }
             }
+        }
+        let last = f.body.instructions[f.first[b + 1] - 1].text.clone()
+        if last.starts_with("  br i1 %") {
+            let targets = labels(last)
+            if f.names.lookup(targets[0]) is .Some(yes) && f.names.lookup(targets[1]) is .Some(no) && yes != no {
+                let (asks, turned) = f.asks(last[8..name_end(last, 8)].clone(), 0)
+                out.forks.push(Fork { from: b, asks, yes: if turned { no } else { yes }, no: if turned { yes } else { no } })
+                let (param, formula): (Option<u64>, Vec<str>) = (.None, [])
+                if f.formula(last[8..name_end(last, 8)].clone(), mut param, mut formula, 0) && param is .Some(p) { out.choices.push(Choice { from: b, param: p, formula: move formula, to: [(1, yes)], other: no }) }
+            }
+        }
+        for i in f.first[b]..f.first[b + 1] {
+            let text = f.body.instructions[i].text
+            if !text.starts_with("  switch ") { continue }
+            let (param, formula): (Option<u64>, Vec<str>) = (.None, [])
+            if !f.formula(arg_value(split_args(op_of(text).to_owned())[0]), mut param, mut formula, 0) { break }
+            let .Some(p) = param else { break }
+            let .Some(other) = f.names.lookup(labels(text)[0]) else { break }
+            let to: Vec<(i64, u64)> = []
+            for k in i + 1..f.first[b + 1] {
+                let line = f.body.instructions[k].text
+                let goal = labels(line)
+                if goal.is_empty() { continue }
+                if (try std.num.parse_i64(arg_value(split_args(line)[0]))).ok() is .Some(n) && f.names.lookup(goal[0]) is .Some(block) { to.push((n, block)) }
+            }
+            out.choices.push(Choice { from: b, param: p, formula: move formula, to: move to, other })
+            break
         }
         out.blocks.push(move steps)
     }

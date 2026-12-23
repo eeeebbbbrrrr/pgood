@@ -40,8 +40,13 @@ exported() { if [ "$OS" = darwin ]; then nm -gU "$1" | awk '{print substr($3,2)}
 missing() { [ "$OS" = darwin ] && return; nm -D --undefined-only "$1" | awk '$1=="U" && $2 !~ /@/ {print $2}' | sort -u > "$1.u"
   nm -D --defined-only "$PG_BIN/postgres" | awk '{print $3}' | sort -u | comm -23 "$1.u" -; }
 
+new_cluster() { chmod 700 "$1"; must "$PG_BIN/initdb" -D "$1" -U postgres --no-sync -A trust --no-locale -E UTF8; }
+server_stamp() { ls -lL "$PG_BIN/postgres" | cksum | tr ' ' -; }
+# clone FROM TO   copies what is in one directory into another, sharing blocks where the filesystem can
+clone() { if [ "$OS" = darwin ]; then cp -Rc "$1/." "$2" 2>/dev/null || cp -R "$1/." "$2"; else cp -R --reflink=auto "$1/." "$2"; fi; }
+
 # pg_up [config lines..]   a new cluster in $WORK/pg, socket only, stopped automatically
-pg_up() { local c; PGD=$WORK/pg; rm -rf "$PGD"; must "$PG_BIN/initdb" -D "$PGD" -U postgres --no-sync -A trust --no-locale -E UTF8
+pg_up() { local c; PGD=$WORK/pg; rm -rf "$PGD"; once "cluster-$(server_stamp)" new_cluster; mkdir -m 700 "$PGD"; must clone "$MADE" "$PGD"
   { echo "listen_addresses=''"; echo "unix_socket_directories='$WORK'"; echo "fsync=off"; for c in "$@"; do echo "$c"; done; } >> "$PGD/postgresql.conf"
   must "$PG_BIN/pg_ctl" -D "$PGD" -l "$WORK/pg.log" -w start; }
 pg_down() { [ -f "${PGD:-/nonexistent}/postmaster.pid" ] && "$PG_BIN/pg_ctl" -D "$PGD" -m "${1:-immediate}" -w stop >/dev/null 2>&1; return 0; }
@@ -50,3 +55,12 @@ crashes() { grep -cE 'terminated by signal|PANIC|TRAP:' "$WORK/pg.log"; }       
 no_crash() { local n; n=$(crashes); [ "$n" = 0 ] && ok "${1:-no backend died}" || bad "${1:-no backend died}" "$(grep -E 'terminated by signal|PANIC|TRAP:' "$WORK/pg.log")"; }
 # Line numbers in Postgres's own files move between releases.
 plain() { sed -E 's/^psql:[^ ]*: //; s/([a-z_]+\.c):[0-9]+/\1:N/'; }
+
+# once KEY COMMAND..   runs COMMAND DIR for the first test that asks, and sets MADE to DIR for all of them. The others wait.
+# KEY must name everything that the result depends on. FRESH=1 makes it anew, for tests of what makes it. DIR keeps its
+# name from the start, because generated files refer to it; the file DIR.made says that it is complete.
+once() { local key=$1 d; shift; [ -z "${FRESH:-}" ] || key=$key-$$-$RANDOM; d=${PROBE_CACHE:-$WORK/cache}/$key; MADE=$d; [ ! -f "$d.made" ] || return 0
+  mkdir -p "${d%/*}"; exec 9>> "$d.lock"; perl -MFcntl=:flock -e 'open my $f, ">>&=", 9 or die; flock $f, LOCK_EX or die'
+  if [ ! -f "$d.made" ]; then rm -rf "$d"; mkdir "$d"; "$@" "$d" 9>&- || { bad "setup: $1"; exit 1; }; : > "$d.made"; fi
+  exec 9>&-; }
+digest() { (cd "$1" && find . -name .blood -prune -o -type f -print | LC_ALL=C sort | tr '\n' '\0' | xargs -0 cksum) | cksum | tr ' ' -; }   # of a directory

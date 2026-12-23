@@ -8,6 +8,7 @@ typedef struct Forester {
 	void (*prune) (Tree *tree);
 	int (*measure) (Tree *tree);
 	void (*walk) (Tree *tree, Visit visit, void *state);
+	int (*girth) (Tree *tree);
 } Forester;
 extern void standard_grow(Tree *tree, const char *why);
 extern void tree_grow(Tree *tree, const char *why);
@@ -15,3 +16,6 @@ extern void tree_grow_quietly(Tree *tree);
 extern int tree_measure(const Forester *f, Tree *tree);
 extern Tree *tree_plant(const Forester *f, int n);
 extern void tree_walk(const Forester *f, Tree *tree, Visit visit, void *state);
+extern int tree_girth(int kind, Tree *tree);
+extern void tree_put(Tree *tree, int *where);
+static inline void tree_mark(Tree *tree, int *where) { tree_put(tree, where); }

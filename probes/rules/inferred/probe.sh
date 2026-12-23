@@ -5,7 +5,7 @@
 . "$PROBES/rules/common/analyzer.sh"
 . "$PROBES/bindings/common/common.sh"
 generator "$WORK/bindgen"
-HEADERS="access/table.h access/tableam.h access/genam.h catalog/indexing.h executor/tuptable.h storage/bufmgr.h utils/syscache.h"
+HEADERS="access/table.h access/tableam.h access/genam.h catalog/indexing.h executor/tuptable.h storage/bufmgr.h utils/syscache.h access/xact.h executor/spi.h"
 mkdir -p t/src; echo 'Package { name: "t", src: "src" }' > t/package.blood
 check() { { cat "$module"; printf 'pub fn w(%s\n' "$prog" | sed "s/CACHE/$cache/"; } > t/src/t.blood; (cd t && blood check .) 2>&1; }
 good() { prog=$(cat); runs "$v accepts: $1" check; }
@@ -141,6 +141,31 @@ B
 b: Buffer) -> u32 needs { Backend } fails { Error } { Backend.BufferGetBlockNumber(b)? }
 B
 
+  good "a subtransaction, rolled back if the work in it fails" <<'B'
+n: i32) needs { Transaction } fails { Error } {
+    let s = Transaction.BeginInternalSubTransaction(.None)?
+    { errdefer { try { Transaction.RollbackAndReleaseCurrentSubTransaction(move s)? } catch { _ => {} } }
+        Transaction.CommandCounterIncrement()? }
+    Transaction.ReleaseCurrentSubTransaction(move s)?
+}
+B
+  good "one that is rolled back if its release fails too" <<'B'
+n: i32) needs { Transaction } fails { Error } {
+    let s = Transaction.BeginInternalSubTransaction(.None)?
+    if Transaction.ReleaseCurrentSubTransaction_or_back(move s) is .Some(back) { Transaction.RollbackAndReleaseCurrentSubTransaction(move back)? }
+}
+B
+  # Which service has it depends on the release: from 18.7 on it can drop portals, which takes a transaction.
+  finish=$(awk '/^pub service /{ s = $3 } /^ *fn SPI_finish\(/{ print s; exit }' "$module")
+  good "an SPI connection, finished on every path" <<B
+q: CString) -> i32 needs { Transaction, Backend } fails { Error } {
+    let (_, spi) = Backend.SPI_connect()?
+    defer { let _ = try $finish.SPI_finish(move spi) }
+    Transaction.CommandCounterIncrement()?
+    0
+}
+B
+
   # Misuse. The numbers are those of section 1 of the rules document.
   wrong "1 a relation used after table_close" use_after_move <<'B'
 oid: u32, f: ForkNumber) -> u32 needs { Transaction } fails { Error } {
@@ -161,6 +186,32 @@ n: i32) needs { Transaction, Backend } fails { Error } {
     if n == 1 { return }
     Transaction.ReleaseSysCache(move t)
 }
+B
+  wrong "a subtransaction left open" linear_not_consumed <<'B'
+n: i32) needs { Transaction } fails { Error } { let s = Transaction.BeginInternalSubTransaction(.None)? }
+B
+  wrong "a subtransaction that is ended only if nothing fails" linear_not_consumed <<'B'
+n: i32) needs { Transaction } fails { Error } {
+    let s = Transaction.BeginInternalSubTransaction(.None)?
+    Transaction.CommandCounterIncrement()?
+    Transaction.ReleaseCurrentSubTransaction(move s)?
+}
+B
+  wrong "a subtransaction ended twice" use_after_move <<'B'
+n: i32) needs { Transaction } fails { Error } {
+    let s = Transaction.BeginInternalSubTransaction(.None)?
+    Transaction.ReleaseCurrentSubTransaction(move s)?
+    Transaction.RollbackAndReleaseCurrentSubTransaction(move s)?
+}
+B
+  wrong "a release whose failure nobody looks at" linear_not_consumed <<'B'
+n: i32) needs { Transaction } fails { Error } {
+    let s = Transaction.BeginInternalSubTransaction(.None)?
+    let _ = Transaction.ReleaseCurrentSubTransaction_or_back(move s)
+}
+B
+  wrong "an SPI connection never finished" linear_not_consumed <<'B'
+n: i32) needs { Backend } fails { Error } { let (_, _) = Backend.SPI_connect()? }
 B
   wrong "3 what an index lent, returned after index_close" live_view <<'B'
 oid: u32, a: Relation) -> view FmgrInfo from { a } needs { Transaction } fails { Error } {

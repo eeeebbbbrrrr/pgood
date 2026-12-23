@@ -1,0 +1,2 @@
+macro Page BufferGetPage(Buffer b)
+macro BlockNumber RelationGetNumberOfBlocks(Relation r)

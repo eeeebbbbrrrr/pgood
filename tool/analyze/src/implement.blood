@@ -1,14 +1,15 @@
 /// Settles what is known of each callback with other Postgres versions, and writes the Blood functions through which
 /// Postgres calls an extension. No name of a Postgres function is in this file.
 ///
-/// For each callback that an author implements there is an **entry function** that calls the author's function. So the
-/// compiler holds the author's function against the contract: a wrong type, a missing function, a service that is not there
-/// and an error that may not be raised are all refused. What is open is written above the entry as `OPEN`, and the entry
-/// then has the stricter type.
+/// The contract of each callback is an operation of a Blood **service**, and the author writes a **layer** for it. So the
+/// compiler holds the author's function against the contract, at the author's line: a wrong type, a missing function, a
+/// service that is not there and an error that may not be raised are all refused. A layer need not say `fails` if it cannot.
+/// Postgres calls an entry function, which provides the layer. What is open is written above the operation as `OPEN`, and
+/// the operation then has the stricter type.
 namespace analyze
 
-/// A callback to write, and the author's function for it.
-priv struct Wanted { claim: u64, by: str }
+/// A callback to write, and the author's layer for it. With `state`, the type of what the author hands to the callback.
+pub struct Wanted { pub claim: u64, pub by: str, pub state: str = "" }
 
 /// How many claims say `said`, and how many of those have evidence.
 priv fn with_evidence(answers: Vec<(str, str)>, said: str) -> u64 {
@@ -94,15 +95,16 @@ pub fn read_callbacks(text: str) -> Vec<CallbackClaim> fails { std.json.Bad } {
     out
 }
 
-/// What `wanted` asks for: `ExecutorStart_hook=on_start` one callback, `IndexAmRoutine=am_:amgettuple,amrestrpos` a table with
-/// those of its optional members. The second answer is what is wrong with it.
-priv fn find_wanted(claims: Vec<CallbackClaim>, wanted: Vec<str>, mut problems: Vec<str>) -> Vec<Wanted> {
+/// What `wanted` asks for: `ExecutorStart_hook=OnStart` one callback, `table_index_build_scan(callback)=OnRow:Count` one that
+/// is an argument, with the type of its state, `IndexAmRoutine=MyIndex:amgettuple,amrestrpos` a table with those of its
+/// optional members. `problems` gets what is wrong with it.
+pub fn find_wanted(claims: Vec<CallbackClaim>, wanted: Vec<str>, mut problems: Vec<str>) -> Vec<Wanted> {
     let out: Vec<Wanted> = []
     for w in wanted {
         let sides = w.split("=")
-        if sides.len() != 2 { problems.push("$w: write CALLBACK=FUNCTION or STRUCT=PREFIX:MEMBER,MEMBER"); continue }
-        if claims.find_index({ k => k.callback == sides[0] }) is .Some(i) { out.push(Wanted { claim: i, by: sides[1].clone() }); continue }
+        if sides.len() != 2 { problems.push("$w: write CALLBACK=LAYER, FUNCTION(PARAMETER)=LAYER:STATE or STRUCT=LAYER:MEMBER,MEMBER"); continue }
         let parts = sides[1].split(":")
+        if claims.find_index({ k => k.callback == sides[0] }) is .Some(i) { out.push(Wanted { claim: i, by: parts[0].clone(), state: if parts.len() > 1 { parts[1].clone() } else { "" } }); continue }
         let chosen: Vec<str> = if parts.len() > 1 { [m.clone() for m in parts[1].split(",")] } else { [] }
         let table = "${sides[0]}."
         let members: Vec<str> = []
@@ -111,7 +113,7 @@ priv fn find_wanted(claims: Vec<CallbackClaim>, wanted: Vec<str>, mut problems: 
             if !k.callback.starts_with(table) { continue }
             let member = k.callback[table.len()..k.callback.len()].clone()
             members.push(member.clone())
-            if k.needed == "required" || chosen.contains(member) { out.push(Wanted { claim: i, by: "${parts[0]}$member" }) }
+            if k.needed == "required" || chosen.contains(member) { out.push(Wanted { claim: i, by: parts[0].clone() }) }
         }
         if members.is_empty() { problems.push("${sides[0]}: no such callback or table in the headers") }
         for m in chosen { if !members.contains(m) { problems.push("${sides[0]} has no callback $m") } }
@@ -119,13 +121,18 @@ priv fn find_wanted(claims: Vec<CallbackClaim>, wanted: Vec<str>, mut problems: 
     out
 }
 
+/// Whether C says nothing about what is behind the pointer.
+pub fn is_untyped(c_type: str) -> bool { c_type.replace(" ", "") == "void*" }
+
 /// A name for the callback that Blood accepts: `table_index_build_scan(callback)` is `table_index_build_scan_callback`.
 priv fn entry_name(callback: str) -> str { callback.replace("(", "_").replace(")", "").replace(".", "_") }
 
-/// The entry functions for `wanted`, and the C types they use.
+/// The services and entry functions for `wanted`, and the operations of `Chain`. `used` and `plain_values` get the C types.
 pub fn Plan.entries(p: Plan, claims: Vec<CallbackClaim>, wanted: Vec<str>, mut used: Set<str>, mut plain_values: Set<str>, mut problems: Vec<str>) -> (str, str) {
     let none = Shape {}
     let (text, chain) = ("", "")
+    // The operations for one layer. A layer says once what it needs, so what runs without a transaction has its own.
+    let tables: Vec<(str, str)> = []
     for w in find_wanted(claims, wanted, mut problems) {
         let k = claims[w.claim]
         let name = entry_name(k.callback)
@@ -154,6 +161,9 @@ pub fn Plan.entries(p: Plan, claims: Vec<CallbackClaim>, wanted: Vec<str>, mut u
                 if a.null == "maybe" { type_text = if how == "" { "Option<view $type_text>" } else { "Option<$type_text>" } }
             }
             if a.given_as != "" { notes.push("$given is what was given as ${a.given_as}.") }
+            let is_state = is_untyped(types[i]) && a.given_as != ""
+            if is_state && w.state != "" { type_text = w.state.clone(); how = "mut " }
+            else if is_state { notes.push("OPEN: what $given is. Name its type: `${k.callback}=${w.by}:TYPE`") }
             if a.call_only != "" { notes.push("$given is gone after the call.") }
             if k.from.contains(a.name) { lenders.push(given.clone()) }
             arguments.push("$how$given: $type_text")
@@ -178,6 +188,10 @@ pub fn Plan.entries(p: Plan, claims: Vec<CallbackClaim>, wanted: Vec<str>, mut u
         let returns = if answer == "" { "" } else { " -> $answer$lent" }
         let throws = if k.error == "may" { " fails { Error }" } else { "" }
         let ask = if k.error == "may" { "?" } else { "" }
+        let (table, operation) = if k.kind == "member" { let sides = k.callback.split("."); (sides[0].clone(), sides[1].clone()) } else { (name.clone(), name.clone()) }
+        let apart = k.kind == "member" && k.state != "transaction"
+        let service = "${table}_calls${if apart { "_anytime" } else { "" }}"
+        let layer = "${w.by}${if apart { "Anytime" } else { "" }}"
         for (held, what) in [(k.critical.clone(), "in a critical section"), (k.interrupts_held.clone(), "with interrupts held"), (k.lwlocks_held.clone(), "with an LWLock held")] { if held == "yes" { notes.push("It is called $what.") } }
         let services = if k.state == "transaction" { "Transaction, Backend" } else { "Backend" }
         if k.kind == "hook" {
@@ -190,10 +204,16 @@ pub fn Plan.entries(p: Plan, claims: Vec<CallbackClaim>, wanted: Vec<str>, mut u
             services.push(", Chain")
         }
         let unseen = [what.clone() for (held, what) in [(k.critical.clone(), "a critical section"), (k.interrupts_held.clone(), "held interrupts"), (k.lwlocks_held.clone(), "an LWLock")] if held == "not seen"]
-        for n in notes { text.push("/// $n\n") }
-        if !unseen.is_empty() { text.push("/// OPEN: only the nearest callers were searched for ${std.text.join(unseen, ", ")}, and had none\n") }
-        for o in k.open { text.push("/// OPEN: $o\n") }
-        text.push("pub fn ${name}_entry(${std.text.join(arguments, ", ")})$returns needs { $services }$throws { ${w.by}(${std.text.join(passed, ", ")})$ask }\n")
+        let about = ""
+        for n in notes { about.push("    /// $n\n") }
+        if !unseen.is_empty() { about.push("    /// OPEN: only the nearest callers were searched for ${std.text.join(unseen, ", ")}, and had none\n") }
+        for o in k.open { about.push("    /// OPEN: $o\n") }
+        about.push("    fn $operation(${std.text.join(arguments, ", ")})$returns$throws;\n")
+        if tables.find_index({ x => x.0 == service }) is .Some(at) { tables[at].1.push(about) } else { tables.push((service.clone(), move about)) }
+        text.push("pub fn ${name}_entry(${std.text.join(arguments, ", ")})$returns needs { $services }$throws { provide { $layer } { $service.$operation(${std.text.join(passed, ", ")})$ask } }\n")
     }
-    (move text, move chain)
+    let all = ""
+    for (service, body) in tables { all.push("pub service $service {\n$body}\n") }
+    all.push(text)
+    (move all, move chain)
 }

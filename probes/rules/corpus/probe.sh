@@ -113,7 +113,40 @@ is "a member that is called unasked, one that is asked for, one that is missed w
 is "a result that is read through untested is never NULL" never "$(callback Forester.plant null)"
 is "a function handed on through a table is called" "1 required" "$(grep '^{"callback":"tree_walk(visit)"' callbacks | grep -oE '"calls":[0-9]*' | sed 's/.*://') $(of 'tree_walk(visit)' needed)"
 is "and gets a pointer that is gone after the call" proved "$(of 'tree_walk(visit)' call_only)"
+is "a member that is called in a copy of its table" "1 required" "$(grep '^{"callback":"Forester.girth"' callbacks | grep -oE '"calls":[0-9]*' | sed 's/.*://') $(of Forester.girth needed)"
+is "a NULL that clang leaves out of the call" "never [] maybe proved" "$(params tree_mark null | tr '\n' ' ' | sed 's/maybe.*//')[] $(params tree_mark null | tail -1) $(params tree_mark null_grade | tail -1)"
 has "core keeps to all of it" '^0 of [0-9]+ facts about callbacks are broken' callbacks.log
+
+# What begins and ends though no function returns it or takes it, in pairs.c.
+is "a begin that returns nothing, and what may end it" "Dive [dive_commit,dive_rollback]" "$(value claims dive_begin begins) $(value claims dive_begin ended_by)"
+is "after an error a rollback runs, and the abort does what a commit does" "runs skipped" "$(value claims dive_rollback after_error) $(value claims dive_commit after_error)"
+is "a commit that fails hands back what the rollback needs" "back " "$(value claims dive_commit if_it_fails) $(value claims dive_rollback if_it_fails)"
+is "a begin that may say no" "Gate true" "$(value claims gate_try begins) $(value claims gate_try begins_if)"
+is "a release that a rollback does too, and one that none was seen to do" "skipped " "$(value claims unlock_valve after_error) $(value claims gate_leave after_error)"
+is "control: what half of the callers leave is no duty, but a question" " [whether it begins something that must be ended: some callers end it and some do not]" "$(value claims lamp_on begins) $(value claims lamp_on notes)"
+is "control: one caller alone is no duty, but a question" " [whether what it begins must be ended by pump_stop: one caller alone shows it]" "$(value claims pump_start begins) $(value claims pump_start notes)"
+analyzer server --declarations declarations --claims pairs.claims --header pairs.h --blood thing.blood > emitted
+has "the question is written above the function" 'OPEN: whether what it begins must be ended by pump_stop' thing.blood
+B='needs { Backend } fails { Error }'
+runs "a program that ends what it begins, also on an error" module "pub fn w(x: i32) -> i32 $B { let d = Backend.dive_begin(1)?
+  let y = { errdefer Backend.dive_rollback(move d)
+    Backend.work(x)? }
+  Backend.dive_commit(0, move d)?
+  y }"
+runs "a program that rolls back after a commit that failed" module "pub fn w() $B { let d = Backend.dive_begin(1)?
+  if Backend.dive_commit_or_back(0, move d) is .Some(again) { Backend.dive_rollback(move again) } }"
+runs "a program that ends what it was given only if it was" module "pub fn w() $B { if Backend.gate_try(1) is .Some(g) { Backend.gate_leave(move g) } }"
+rejects "a program that never ends it" linear_not_consumed module "pub fn w() $B { let d = Backend.dive_begin(1)? }"
+rejects "one that forgets it on an error" linear_not_consumed module "pub fn w(x: i32) $B { let d = Backend.dive_begin(1)?
+  let _ = Backend.work(x)?
+  Backend.dive_rollback(move d) }"
+rejects "one that ends it twice" use_after_move module "pub fn w() $B { let d = Backend.dive_begin(1)?
+  Backend.dive_rollback(move d)
+  Backend.dive_rollback(move d) }"
+rejects "one that drops what a failure handed back" linear_not_consumed module "pub fn w() $B { let d = Backend.dive_begin(1)?
+  let _ = Backend.dive_commit_or_back(0, move d) }"
+rejects "one that ends another thing" type_mismatch module "pub fn w() $B { let d = Backend.dive_begin(1)?
+  Backend.gate_leave(move d) }"
 
 # The analyzer must not be quiet about a hole.
 cp -R server broken; echo 'int broken(void) { return nowhere; }' >> broken/src/backend/other.c

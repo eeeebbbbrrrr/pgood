@@ -64,6 +64,8 @@ pub struct Function {
     pub trace: Trace = Trace {}
     /// Its type, as in `Call.shape`.
     pub shape: str = ""
+    /// How often it passes on or stores a constant NULL.
+    pub nulls_passed: u64 = 0
     /// It stands for what is called through these places, as in `linked.blood`.
     pub places_called: Vec<str> = []
     pub asked: Vec<Asked> = []
@@ -83,9 +85,13 @@ pub struct CallSite {
     /// The C name of each argument in the file's own copy of the callee, if it has one: clang leaves out of a copy what
     /// the file never uses. `Graph.align` then puts the arguments where the full definition has them.
     pub names: Vec<str> = []
+    /// How often that copy passes on or stores a constant NULL.
+    pub copy_nulls: u64 = 0
     /// For a call through a pointer: whether a test has ruled out that the pointer is NULL, and what happens to a result
     /// that is NULL.
     pub guarded: bool = false
+    /// For a call through a pointer: it is read from a global variable, and not from an object that was handed in.
+    pub from_global: bool = false
     pub without: Without = .Unasked
 }
 
@@ -99,6 +105,8 @@ pub struct SiteArg { pub at: u64, pub made_of: Vec<Rooted>, pub constant: str, p
     /// missing from the list is never NULL: it points at static memory.
     pub nulls: Vec<NullFrom> = []
     pub local: bool = false
+    /// clang left it out, because the file always passes the same constant, which may be NULL.
+    pub unseen: bool = false
 }
 
 pub struct Put { pub value: Vec<Rooted>, pub place: Vec<Rooted> }
@@ -162,10 +170,12 @@ pub fn Graph.add(mut g: Graph, m: Module, outside: bool) {
         private.insert(move name, id)
     }
     let tests: Set<str> = Set.new()
+    let nulls: Map<str, u64> = Map.new()
     let start: u64 = 0
     for i in 0..lines.len() {
         if lines[i].starts_with("define ") { start = i }
         if lines[i] == "}" && lines[start].contains(" i1 @") && validity_test(lines.view_of()[start..i]) is .Some(name) { tests.insert(name.clone()) }
+        if lines[i] == "}" && callee_at(lines[start], 0) is .Some((at, end)) && copies.contains(plain_name(lines[start], at, end)) { nulls.insert(plain_name(lines[start], at, end), nulls_in(lines.view_of()[start..i])) }
     }
     for table in m.tables {
         let found: Vec<Entry> = []
@@ -175,7 +185,7 @@ pub fn Graph.add(mut g: Graph, m: Module, outside: bool) {
     }
     for i in 0..lines.len() {
         if lines[i].starts_with("define ") { start = i }
-        if lines[i] == "}" { g.add_function(m, private, copies, lines.view_of()[start..i], tests, outside) }
+        if lines[i] == "}" { g.add_function(m, private, copies, nulls, lines.view_of()[start..i], tests, outside) }
     }
 }
 
@@ -184,6 +194,17 @@ pub fn Graph.add(mut g: Graph, m: Module, outside: bool) {
 fn Graph.places(g: Graph, to: u64, names: Vec<str>) -> Vec<Option<u64>> {
     if names.is_empty() { return g.functions[to].places.clone() }
     [g.functions[to].params.find_index({ p => p == n }) for n in names]
+}
+
+/// How often a function passes on or stores a constant NULL.
+priv fn nulls_in(lines: [str]) -> u64 {
+    let out: u64 = 0
+    for line in lines {
+        if line.starts_with("  store ptr null,") { out += 1 }
+        if !line.contains("call ") { continue }
+        for part in line.split("ptr ") { if part.starts_with("null") || part.starts_with("noundef null") { out += 1 } }
+    }
+    out
 }
 
 /// The C parameter for IR argument `at`. What comes after the last one is for `...`.
@@ -197,12 +218,21 @@ pub fn Graph.align(mut g: Graph) {
         for i in 0..g.functions[id].sites.len() {
             let to = g.functions[id].sites[i].to
             let places = g.places(to, g.functions[id].sites[i].names)
-            if is_plain(places) { continue }
             let count = g.functions[to].params.len()
+            // clang leaves an argument out if the file always passes the same constant. Which one, the call does not show.
+            let dropped: Vec<u64> = if g.functions[id].sites[i].names.is_empty() { [] } else { [p for p in 0..count if !places.contains(.Some(p))] }
+            if is_plain(places) && dropped.is_empty() { continue }
             let at = g.functions[id].sites[i].at
             let args: Vec<SiteArg> = []
             for a in g.functions[id].sites[i].args {
                 if place_of(places, a.at, count) is .Some(p) && !args.any({ x => x.at == p }) { args.push(SiteArg { at: p, made_of: a.made_of.clone(), constant: a.constant.clone(), gives: a.gives.clone(), nulls: a.nulls.clone(), local: a.local }) }
+            }
+            // But where the full definition passes the parameter on, the file's copy passes the constant.
+            let pointers = [p for p in dropped if p < g.functions[to].pointers.len() && g.functions[to].pointers[p]].len()
+            let null = g.functions[id].sites[i].copy_nulls > g.functions[to].nulls_passed
+            for p in dropped {
+                let pointer = p < g.functions[to].pointers.len() && g.functions[to].pointers[p]
+                args.push(SiteArg { at: p, made_of: [], constant: if pointer && null && pointers == 1 { "null" } else { "" }, nulls: [if pointer && null && pointers == 1 { .Constant } else { .Memory }], unseen: pointer && null && pointers > 1 })
             }
             g.functions[id].sites[i].args = move args
             for b in 0..g.functions[id].trace.blocks.len() {
@@ -251,7 +281,7 @@ priv fn validity_test(lines: [str]) -> Option<str> {
     .None
 }
 
-priv fn Graph.add_function(mut g: Graph, m: Module, private: Map<str, u64>, copies: Map<str, Vec<str>>, lines: [str], tests: Set<str>, outside: bool) {
+priv fn Graph.add_function(mut g: Graph, m: Module, private: Map<str, u64>, copies: Map<str, Vec<str>>, nulls: Map<str, u64>, lines: [str], tests: Set<str>, outside: bool) {
     let define = lines[0]
     let .Some((at, end)) = callee_at(define, 0) else { return }
     let name = plain_name(define, at, end)
@@ -260,7 +290,7 @@ priv fn Graph.add_function(mut g: Graph, m: Module, private: Map<str, u64>, copi
     let layout = layout_of(define)
     let flow = Flow.new(Body.parse(lines), tests, m.constants)
     let body = flow.body
-    let f = Function { name, line, defined: true, outside, params: layout.names.clone(), pointers: layout.pointers.clone(), addresses: layout.addresses.clone(), places: layout.places.clone() }
+    let f = Function { name, line, defined: true, outside, params: layout.names.clone(), pointers: layout.pointers.clone(), addresses: layout.addresses.clone(), places: layout.places.clone(), nulls_passed: nulls_in(lines) }
     f.shape = shape_of(define)
     f.general = m.source.ends_with(".h")
     f.public = !outside && (!private.contains(f.name) || file.starts_with("src/include/"))
@@ -295,7 +325,7 @@ priv fn Graph.add_function(mut g: Graph, m: Module, private: Map<str, u64>, copi
             for call in from.calls { f.sources.push(Source { to: g.resolve(private, call.callee), tested: call.tested }) }
         }
     }
-    g.note_flow(m, private, copies, flow, id, mut f)
+    g.note_flow(m, private, copies, nulls, flow, id, mut f)
     g.define(id, move f)
 }
 
@@ -317,7 +347,7 @@ priv fn Graph.through(mut g: Graph, places: Vec<str>, shape: str) -> u64 {
 const REPORTS: str = "errstart errstart_cold errfinish errcode errmsg errmsg_internal errmsg_plural errdetail errdetail_internal errhint ExceptionalCondition gettext"
 
 /// Records what `flow` says about the function's result, its parameters and its calls.
-priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies: Map<str, Vec<str>>, flow: Flow, id: u64, mut f: Function) {
+priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies: Map<str, Vec<str>>, nulls: Map<str, u64>, flow: Flow, id: u64, mut f: Function) {
     let always = flow.unavoidable()
     f.uses = flow.param_uses(always)
     f.nulls = flow.null_points()
@@ -368,7 +398,7 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
                 let gives: Vec<str> = if call.args[i].starts_with("ptr ") { [p.clone() for p in flow.places_of(m, private, mut g, id, value) if p != NOWHERE && !p.starts_with("p ")] } else { [] }
                 if !made_of.is_empty() || !gives.is_empty() || !nulls.is_empty() || local { args.push(SiteArg { at: i, made_of: move made_of, constant: "", gives: move gives, nulls: move nulls, local }) }
             }
-            f.sites.push(CallSite { at, to, line: m.line_of(step.text), always: always[flow.block_of[at]], args: move args, fate: flow.fate(at), names: if call.callee is .Named(callee) { copies.lookup(callee) ?? [] } else { [] }, guarded: call.through != "" && flow.guarded(call.through, flow.block_of[at]), without: if call.through != "" && defined_value(step.text) is .Some(name) { flow.without(name, "") } else { .Unasked } })
+            f.sites.push(CallSite { at, to, line: m.line_of(step.text), always: always[flow.block_of[at]], args: move args, fate: flow.fate(at), names: if call.callee is .Named(callee) { copies.lookup(callee) ?? [] } else { [] }, copy_nulls: if call.callee is .Named(callee) { nulls.lookup(callee) ?? 0 } else { 0 }, guarded: call.through != "" && flow.guarded(call.through, flow.block_of[at]), from_global: call.through != "" && { let from = flow.roots(call.through); from.any({ x => x.root is .Global | .Static }) && !from.any({ x => x.root is .Param(_) | .Local || x.root is .Value(_) && x.reach is .Inside | .Loaded }) }, without: if call.through != "" && defined_value(step.text) is .Some(name) { flow.without(name, "") } else { .Unasked } })
         } else if step.text.starts_with("  store ptr %") || step.text.starts_with("  store i64 %") || step.text.starts_with("  store i32 %") {
             let args = split_args(step.text)
             let value = flow.roots(arg_value(args[0]))

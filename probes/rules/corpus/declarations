@@ -54,3 +54,19 @@ field	Forester.plant	8	Tree *(*)(int)
 field	Forester.prune	16	void (*)(Tree *)
 field	Forester.measure	24	int (*)(Tree *)
 field	Forester.walk	32	void (*)(Tree *, Visit, void *)
+field	Forester.girth	40	int (*)(Tree *)
+fn	tree_girth	int (int, Tree *)	extern	callbacks.h
+fn	tree_mark	void (Tree *, int *)	inline	callbacks.h
+fn	dive_begin	void (int)	extern	pairs.h
+fn	dive_commit	void (int)	extern	pairs.h
+fn	dive_rollback	void (void)	extern	pairs.h
+fn	gate_try	bool (int)	extern	pairs.h
+fn	gate_enter	int (int)	extern	pairs.h
+fn	gate_leave	void (void)	extern	pairs.h
+fn	lamp_on	void (void)	extern	pairs.h
+fn	lamp_off	void (void)	extern	pairs.h
+fn	pump_start	void (void)	extern	pairs.h
+fn	pump_stop	void (void)	extern	pairs.h
+fn	lock_valve	void (void)	extern	pairs.h
+fn	unlock_valve	void (void)	extern	pairs.h
+fn	work	int (int)	extern	pairs.h

@@ -87,7 +87,7 @@ pub fn name_words(name: str) -> Vec<str> {
 }
 
 /// The words as a type name.
-priv fn type_name(words: Vec<str>) -> str {
+pub fn type_name(words: Vec<str>) -> str {
     let out = ""
     for w in words { if w != "" { let first = std.text.ascii_upper_str(w); out.push("${first[0..1]}${w[1..w.len()]}") } }
     out
@@ -210,13 +210,33 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
     let plain_values: Set<str> = Set.new()
     let services: Vec<(str, str)> = [("Backend", ""), ("Transaction", "")]
     let functions: str = ""
+    let begun: Set<str> = Set.new()
+    // Things that may keep what they were begun with.
+    let holding: Set<str> = Set.new()
+    for c in claims { if c.begins != "" && c.params.any({ a => a.kept.contains("elsewhere") }) { holding.insert(c.begins.clone()) } }
+    // For a function that takes a callback which an author writes: the callback's parameter, the layer, the state's parameter
+    // and its type.
+    let given: Map<str, (str, str, str, str)> = Map.new()
+    let ignored: Vec<str> = []
+    for w in find_wanted(callbacks, implement, mut ignored) {
+        let k = callbacks[w.claim]
+        if k.kind != "parameter" { continue }
+        let function = k.callback.split("(")[0].clone()
+        let state = if k.params.find_index({ a => is_untyped(a.c_type) && a.given_as != "" }) is .Some(i) { k.params[i].given_as.clone() } else { "" }
+        given.insert(function.clone(), (k.callback[function.len() + 1..k.callback.len() - 1].clone(), w.by.clone(), state, w.state.clone()))
+        if !claims.any({ c => c.function == function && headers.contains(c.header) }) { out.left_out.push("$function: add its header, so that ${w.by} can be passed to it") }
+    }
     for c in claims {
         if !headers.contains(c.header) { continue }
         let (result, types) = split_type(c.c_type)
-        let problems = c.open.clone()
+        // What is open about an argument that may be missing is no question as long as nobody gives it.
+        let missing: Vec<str> = []
+        for a in c.params { if a.null == "maybe" && !c.from.contains(a.name) && (c.open.contains("whether it ends ${a.name}") || c.open.contains("how long ${a.name} is kept")) { missing.push(a.name.clone()) } }
+        let problems = [o.clone() for o in c.open if !missing.any({ m => o == "whether it ends $m" || o == "how long $m is kept" })]
         // What an object is filled with may live in the scan that it came from.
         let object = if c.params.find_index({ a => a.filled == "object" }) is .Some(i) { c.params[i].name.clone() } else { "result" }
         for a in c.params {
+            if missing.contains(a.name) { continue }
             if a.kept.any({ k => k != "result" && k != "elsewhere" && k != object }) { problems.push("${a.name} is kept in ${std.text.join(a.kept, ", ")}") }
             if a.ends != "" && a.needs != "" { problems.push("it ends two things, ${a.name} and what ${a.needs.split_whitespace()[0]} did to it") }
         }
@@ -240,6 +260,7 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
         for i in 0..types.len() {
             let a = c.params[i]
             let name = argument_name(a.name)
+            if missing.contains(a.name) { continue }
             if output_type(c, a) is .Some(t) { answers.push(t); continue }
             let kind = base_type(types[i])
             let k: view Shape = p.shapes.get_view(kind) ?? none
@@ -284,6 +305,8 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
             out.functions += 1
             continue
         }
+        let things: str = std.text.join(name_words(c.finishes), "_")
+        if c.finishes != "" { begun.insert(c.finishes.clone()); if arguments.any({ a => a.starts_with("$things:") }) { things = "held_$things" }; arguments.push("move $things: ${c.finishes}") }
         let kept = c.result != "value" && c.result != "void"
         let answer: str = match c.result {
             "void" => "",
@@ -302,9 +325,29 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
             else if answers.len() > 1 { answer = "Option<(${std.text.join(answers, ", ")})>" }
         }
         if c.null == "maybe" && answer != "" { answer = "Option<$answer>" }
+        if c.begins != "" {
+            begun.insert(c.begins.clone())
+            if holding.contains(c.begins) {
+                kept = true
+                for a in c.params { if a.kept.contains("elsewhere") { lenders.push(argument_name(a.name)) } }
+                if lenders.is_empty() { arguments.push("cx: Context"); lenders.push("cx") }
+            }
+            answer = if c.begins_if == "true" { "Option<${c.begins}>" } else if answer == "" { c.begins.clone() } else { "($answer, ${c.begins})" }
+        }
         out.functions += 1
         let lent = if !lenders.is_empty() && kept { " from { ${std.text.join(lenders, ", ")} }" } else { "" }
         if !moded && !ends_moded {
+            // The callback and what it is handed go together, so they are not two arguments.
+            if given.lookup(c.function) is .Some((callback, layer, state, type_text)) && (state == "" || type_text != "") {
+                let fixed: Vec<str> = []
+                for a in arguments { if a.starts_with("${argument_name(callback)}: ") { continue }; fixed.push(if state != "" && a.starts_with("${argument_name(state)}: ") { "mut ${argument_name(state)}: $type_text" } else { a.clone() }) }
+                services[at].1.push("    /// With the callback `$layer`${if state == "" { "" } else { ", which gets $state" }}.\n    fn ${c.function}_with_$layer(${std.text.join(fixed, ", ")})${if answer == "" { "" } else { " -> $answer" }}$lent$throws;\n")
+                if state != "" { services[at].1.push("    /// OPEN: whether $callback expects what is given as $state.\n") }
+            }
+            if c.if_it_fails == "back" { services[at].1.push("    /// For a caller that can end it in another way: if this fails, the error waits and the answer is what was to be ended.\n    fn ${c.function}_or_back(${std.text.join(arguments, ", ")}) -> Option<${c.finishes}>;\n") }
+            for m in missing { services[at].1.push("    /// OPEN: whether it ends or keeps $m, so it gets NULL there.\n") }
+            for n in c.notes { services[at].1.push("    /// OPEN: $n.\n") }
+            if c.after_error != "" { services[at].1.push(if c.after_error == "runs" { "    /// It runs while an error waits.\n" } else { "    /// While an error waits it does nothing: the abort does it.\n" }) }
             services[at].1.push("    fn ${c.function}(${std.text.join(arguments, ", ")})${if answer == "" { "" } else { " -> $answer" }}$lent$throws;\n")
             continue
         }
@@ -374,6 +417,9 @@ pub fn emit(claims: Vec<Claim>, others: Vec<Vec<Claim>>, headers: Vec<str>, mode
             text.push("pub struct $own { priv inner: view $name }\npub fn $own.${s.field()}(o: $own) -> view $name from { o } { o.inner }\n")
         }
     }
+    let things: Vec<str> = [n.clone() for n in begun.items_view()]
+    things.sort()
+    for name in things { text.push("/// Something begun, which must be ended.\npub linear struct $name { priv begun: bool${if holding.contains(name) { ", priv lease: view Anchor" } else { "" }} }\n") }
     let made: Vec<str> = [n.clone() for n in owned.keys_view()]
     made.sort()
     for own in made {

@@ -61,6 +61,19 @@ pub struct Claim {
     /// For a function such as `LockBuffer`, which turns something on or off by a constant: the argument, the
     /// constant's argument, and the constants from off to most on.
     @std.Json(omit_empty: true) pub switches: Vec<str> = []
+    /// The thing that a call begins, though C does not say so, and the functions that end it. With `begins_if`, only if the
+    /// answer is that.
+    @std.Json(omit_empty: true) pub begins: str = ""
+    @std.Json(omit_empty: true) pub begins_if: str = ""
+    @std.Json(omit_empty: true) pub begins_grade: str = ""
+    @std.Json(omit_empty: true) pub ended_by: Vec<str> = []
+    /// The thing that a call ends. While an error waits, "runs": it is what callers do then; "skipped": the abort does it.
+    @std.Json(omit_empty: true) pub finishes: str = ""
+    @std.Json(omit_empty: true) pub after_error: str = ""
+    /// If it fails, "back": callers then end the thing in another way, so the failure has to hand it back.
+    @std.Json(omit_empty: true) pub if_it_fails: str = ""
+    /// What is not known but does not keep the function from being used.
+    @std.Json(omit_empty: true) pub notes: Vec<str> = []
     /// What a person still has to decide.
     @std.Json(omit_empty: true) pub open: Vec<str> = []
     /// Callers seen: calls, released, partly released, dropped, handed on, tested, read untested.
@@ -344,10 +357,12 @@ priv fn Graph.claim_param(g: Graph, c: Contracts, h: Habits, id: u64, p: u64, ty
         let (null, grade) = if c.needed[id][p] { ("never", Grade.Proved) }
             else if n.nulls[p] > 0 { ("maybe", Grade.Proved) }
             else if f.uses[p].tested { ("maybe", Grade.Shown) }
+            else if n.unseen[p] { ("maybe", Grade.Strict) }
             else if n.calls >= ENOUGH { ("never", Grade.Shown) }
             else { ("never", Grade.Strict) }
         out.null = null.clone()
         out.null_grade = grade.text()
+        if null == "maybe" && grade == .Strict { claim.notes.push("whether ${out.name} can be NULL: some callers always pass the same, and clang leaves that out") }
         if c_type.contains("(*)") { claim.open.push("the callback ${out.name}") }
         out.written = if f.uses[p].written { if f.uses[p].read { "read and written" } else { "written" } } else { "" }
     }

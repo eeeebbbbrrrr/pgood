@@ -46,6 +46,8 @@ pub struct Counts {
     pub calls: u64 = 0
     /// For each parameter, how many calls pass a constant NULL or zero.
     pub nulls: Vec<u64> = []
+    /// For each parameter, whether some call passes what one cannot see.
+    pub unseen: Vec<bool> = []
 }
 
 /// How often callers use a value again after passing it as one argument.
@@ -625,11 +627,11 @@ fn Contracts.trusts(c: Contracts, f: Function, s: CallSite) -> bool {
 
 /// Adds up what callers do.
 priv fn Graph.count(g: Graph, c: Contracts) -> Vec<Counts> {
-    let out: Vec<Counts> = [Counts { nulls: [0u64 for _ in f.params] } for f in g.functions]
+    let out: Vec<Counts> = [Counts { nulls: [0u64 for _ in f.params], unseen: [false for _ in f.params] } for f in g.functions]
     for f in g.functions {
         for s in f.sites {
             out[s.to].calls += 1
-            for a in s.args { if (a.constant == "null" || a.constant == "0") && a.at < out[s.to].nulls.len() { out[s.to].nulls[a.at] += 1 } }
+            for a in s.args { if (a.constant == "null" || a.constant == "0") && a.at < out[s.to].nulls.len() { out[s.to].nulls[a.at] += 1 } else if a.unseen && a.at < out[s.to].unseen.len() { out[s.to].unseen[a.at] = true } }
             if s.fate.tested { out[s.to].tested += 1 } else if s.fate.read || c.trusts(f, s) { out[s.to].untested += 1 }
             if s.fate.lost { continue }
             let ends: Vec<u64> = []

@@ -26,7 +26,7 @@ if [ "${1:-}" = --one ]; then   # --one PROBE PG_BIN|- MODE OUTDIR
   exit 0
 fi
 
-jobs=4 list=; while getopts j:lv c; do case $c in j) jobs=$OPTARG ;; l) list=1 ;; v) export VERBOSE=1 ;; *) exit 2 ;; esac; done; shift $((OPTIND - 1))
+jobs=$(( ($(getconf _NPROCESSORS_ONLN) + 1) / 2 )) list=; while getopts j:lv c; do case $c in j) jobs=$OPTARG ;; l) list=1 ;; v) export VERBOSE=1 ;; *) exit 2 ;; esac; done; shift $((OPTIND - 1))
 if [ -z "${PG_BINS:-}" ]; then PG_BINS=$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null || dirname "$(command -v pg_config || echo -/-)"); fi
 field() { sed -nE "s/^# $1: *//p" "$here/$2/probe.sh"; }
 # A function, because bash 3.2 cannot parse case inside $( ).
@@ -51,6 +51,9 @@ if [ -z "${ANY_BLOOD:-}" ] && [ "$(cat "$home/pin" 2>/dev/null)" != "$BLOOD_COMM
 export BLOOD_SRC=${BLOOD_SRC:-$home/src}
 [ -n "$work" ] || { echo "nothing to run" >&2; exit 2; }
 out=${PROBE_OUT:-$(mktemp -d /tmp/pgprobes.XXXXXX)}; mkdir -p "$out"; : > "$out/results.tsv"
+# What tests share is made once and kept here (lib.sh, `once`). Name a directory to keep it between runs.
+export PROBE_CACHE=${PROBE_CACHE:-$out/cache}; mkdir -p "$PROBE_CACHE"
 echo "$work" | while read -r p b m; do echo "$p $b $m $out"; done | xargs -P "$jobs" -L 1 bash "$here/run" --one
 want=$(echo "$work" | wc -l | tr -d ' '); got=$(wc -l < "$out/results.tsv" | tr -d ' ')
 awk -F'\t' -v w="$want" -v g="$got" -v o="$out" '{c[$5]++; n+=$6} END {printf "\n%d runs passed, %d failed, %d skipped; %d checks. Logs: %s\n", c["pass"], c["FAIL"], c["skip"], n, o; if (w != g) print w-g " runs left no result"; exit(c["FAIL"] > 0 || w != g)}' "$out/results.tsv"
+code=$?; [ "$PROBE_CACHE" != "$out/cache" ] || rm -rf "$PROBE_CACHE"; exit $code

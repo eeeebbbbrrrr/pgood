@@ -252,6 +252,20 @@ pub fn Module.member_at(m: Module, args: Vec<str>) -> Option<(str, u64)> {
     .None
 }
 
+/// The struct and the offset in it of what is `offset` bytes into a `c_type`. For a struct inside another it is the inner one.
+pub fn Module.member_in(m: Module, c_type: str, offset: u64) -> Option<(str, u64)> {
+    if !c_type.starts_with("%struct.") { return .None }
+    let at: u64 = 0
+    for part in parts_of(m, c_type) {
+        let s = size_of(m, part)
+        at = (at + s.align - 1) / s.align * s.align
+        if at == offset && !part.starts_with("%") { return .Some((c_type[8..c_type.len()].clone(), at)) }
+        if offset < at + s.size { return if offset < at { .None } else { m.member_in(part, offset - at) } }
+        at += s.size
+    }
+    .None
+}
+
 /// One past the end of the type that `text` starts with.
 priv fn type_end(text: str) -> u64 {
     if text.starts_with("%") { return name_end(text, 0) }

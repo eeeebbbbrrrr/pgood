@@ -1,0 +1,461 @@
+/// Functions that begin something and functions that end it, where C shows neither: `BeginInternalSubTransaction` returns
+/// nothing and `ReleaseCurrentSubTransaction` takes nothing.
+///
+/// Two kinds of evidence must agree. The source shows that one function leaves some memory of the backend changed, and
+/// that another changes it back. And the callers of the first reach one of the second on every path that returns.
+namespace analyze
+
+pub struct Begin {
+    pub function: u64
+    /// "true": it begins something only if it answers so.
+    pub when: str
+    /// Calls after which every path ends it, and calls after which none does. The rest is mixed.
+    pub ended: u64
+    pub left: u64
+    /// The source shows that it always begins the thing, and that it ends nothing of the kind on the way.
+    pub sure: bool = false
+}
+
+@derive(Copy) pub struct Ending {
+    pub function: u64
+    /// Calls before which every path began it, and calls before which none did.
+    pub held: u64
+    pub unheld: u64
+    /// Calls in the branch that runs after an error was caught, and in the part that is guarded.
+    pub caught: u64
+    pub guarded: u64
+    /// Without it, some caller would never end the thing.
+    pub needed: bool = false
+    /// Some caller that fails in this function ends the same thing by another one.
+    pub retried: bool = false
+    /// It runs after an error, or an ending that does so changes the same memory back.
+    pub after_error: AfterError = .Unknown
+}
+
+@derive(std.Eq, Copy) pub enum AfterError { Runs, Covered, Unknown }
+
+pub struct Pair { pub memory: Vec<str>, pub begins: Vec<Begin>, pub endings: Vec<Ending> }
+
+/// How often something holds on all paths, on none, and on some.
+@derive(Copy) priv struct Tally { yes: u64 = 0, no: u64 = 0, mixed: u64 = 0 }
+/// Nearly all callers do it.
+priv fn Tally.holds(t: Tally) -> bool { t.yes > 0 && t.no * 9 <= t.yes }
+priv fn Tally.add(mut t: Tally, some: bool, none: bool) { if some && none { t.mixed += 1 } else if some { t.yes += 1 } else if none { t.no += 1 } }
+
+/// By how much a function may change some memory when it returns, from two less to two more, as a mask.
+const NOTHING_CHANGED: u64 = 4
+const MORE: u64 = 8 | 16
+const LESS: u64 = 1 | 2
+
+priv fn moved(mask: u64, by: u64) -> u64 {
+    let out: u64 = 0
+    for i in 0u64..5u64 {
+        if mask & (1u64 << i) == 0 { continue }
+        for k in 0u64..5u64 {
+            if by & (1u64 << k) == 0 { continue }
+            // Both count from two less.
+            if i + k < 2 || i + k > 6 { return LOST }
+            out = out | 1u64 << (i + k - 2)
+        }
+    }
+    out
+}
+/// Further away than the mask can say.
+const LOST: u64 = 1u64 << 40
+
+priv fn Changed.moves(c: Changed, now: u64) -> u64 {
+    match c {
+        .Up => moved(now, 8),
+        .Down | .Popped => moved(now, 2),
+        .Set => if now == 2 { NOTHING_CHANGED } else { 8 },
+        // What was begun before in this function is ended; otherwise it ends what the caller began.
+        .Zero => (if now & MORE != 0 { NOTHING_CHANGED } else { 0 }) | (if now & (LESS | NOTHING_CHANGED) != 0 { 2 } else { 0 }),
+    }
+}
+
+/// How `f` leaves the memory `of`, if its callees have these effects.
+priv fn Function.effect(f: Function, of: str, effects: Map<u64, u64>) -> u64 {
+    let into = [0u64 for _ in f.trace.blocks]
+    into[0] = NOTHING_CHANGED
+    let queue: Vec<u64> = [0]
+    let out: u64 = 0
+    while (try queue.pop()).ok() is .Some(b) {
+        let now = into[b]
+        for s in f.trace.blocks[b] {
+            match s {
+                .Change { of: place, to } => if place == of { now = to.moves(now) },
+                .Call { at, .. } => if f.site(at) is .Some(i) && effects.lookup(f.sites[i].to) is .Some(by) { now = moved(now, by) },
+                _ => {},
+            }
+            if now & LOST != 0 { return 0 }
+        }
+        if f.trace.ends[b] { out = out | now }
+        for n in f.trace.next[b] { if into[n] | now != into[n] { into[n] = into[n] | now; queue.push(n) } }
+    }
+    if out == NOTHING_CHANGED || out & MORE != 0 && out & LESS != 0 { 0 } else { out }
+}
+
+/// What is known on the way to each block of a function, found when somebody asks.
+priv struct Paths {
+    back: Vec<Vec<u64>>
+    places: Map<u64, (u64, u64)>
+    fork: Map<u64, u64>
+    /// For each fork, the blocks that are out of reach if the condition may not hold, and if it must not fail.
+    needs: Vec<(Vec<bool>, Vec<bool>)>
+}
+
+priv fn Trace.paths(t: Trace) -> Paths {
+    let out = Paths { back: [[] for _ in t.blocks], places: Map.new(), fork: Map.new(), needs: [] }
+    for b in 0..t.blocks.len() {
+        for n in t.next[b] { out.back[n].push(b) }
+        for i in 0..t.blocks[b].len() { if t.blocks[b][i] is .Call { at, .. } { out.places.insert(at, (b, i)) } }
+    }
+    for i in 0..t.forks.len() {
+        let k = t.forks[i]
+        out.fork.insert(k.from, i)
+        out.needs.push((t.reach_without(k.from, k.yes), t.reach_without(k.from, k.no)))
+    }
+    out
+}
+
+/// The conditions that hold, or do not, whenever block `b` runs.
+priv fn Paths.known(p: Paths, t: Trace, b: u64) -> Map<str, bool> {
+    let out: Map<str, bool> = Map.new()
+    let split: Set<str> = Set.new()
+    for i in 0..t.forks.len() {
+        for (holds, there) in [(true, p.needs[i].0[b]), (false, p.needs[i].1[b])] {
+            if !there { continue }
+            if out.lookup(t.forks[i].asks) is .Some(other) && other != holds { split.insert(t.forks[i].asks.clone()) }
+            out.insert(t.forks[i].asks.clone(), holds)
+        }
+    }
+    for name in split.items_view() { let _ = out.remove(name) }
+    out
+}
+
+/// Whether control can go from block `b` to `n` if the conditions stay as they are `known`.
+priv fn Paths.open_to(p: Paths, t: Trace, b: u64, n: u64, known: Map<str, bool>) -> bool {
+    let .Some(i) = p.fork.lookup(b) else { return true }
+    let .Some(holds) = known.lookup(t.forks[i].asks) else { return true }
+    n == (if holds { t.forks[i].yes } else { t.forks[i].no })
+}
+
+/// The functions that begin and that end one thing.
+priv struct Sides { begins: Set<u64>, ends: Set<u64> }
+
+/// Follows every path from the call at `at` forward, or backward, to where the thing is ended, or was begun. The answer is
+/// whether some path gets there, and whether some path does not. One thing may be begun inside another.
+priv fn Function.walk(f: Function, p: Paths, at: u64, sides: Sides, forward: bool, answer: Option<bool>) -> (bool, bool) {
+    let t = f.trace
+    let .Some((start, index)) = p.places.lookup(at) else { return (false, false) }
+    let known = p.known(t, start)
+    if answer is .Some(holds) { t.answers.for_each { name, call => if call == at { known.insert(name.clone(), holds) } } }
+    let (some, none) = (false, false)
+    let seen: Set<(u64, u64)> = Set.new()
+    let queue: Vec<(u64, u64, u64)> = [(start, if forward { index + 1 } else { index }, 1)]
+    while (try queue.pop()).ok() is .Some((b, from, depth)) {
+        let steps = if forward { t.blocks[b].len() - from } else { from }
+        let done = false
+        for k in 0..steps {
+            let .Call { at: here, .. } = t.blocks[b][if forward { from + k } else { from - 1 - k }] else { continue }
+            let .Some(i) = f.site(here) else { continue }
+            let to = f.sites[i].to
+            if (if forward { sides.begins } else { sides.ends }).contains(to) { depth += 1 }
+            else if (if forward { sides.ends } else { sides.begins }).contains(to) { depth -= 1; if depth == 0 { some = true; done = true; break } }
+        }
+        if done || depth > 5 { continue }
+        if if forward { t.ends[b] } else { b == 0 } { none = true }
+        for n in if forward { t.next[b] } else { p.back[b] } {
+            if !(if forward { p.open_to(t, b, n, known) } else { p.open_to(t, n, b, known) }) || !seen.insert((n, depth)) { continue }
+            queue.push((n, if forward { 0u64 } else { t.blocks[n].len() }, depth))
+        }
+    }
+    (some, none)
+}
+
+/// The search over the whole graph.
+priv struct Search {
+    /// For each function, the calls to it: caller and site.
+    calls: Vec<Vec<(u64, u64)>>
+    paths: Map<u64, Paths>
+}
+
+priv fn Function.readable(f: Function) -> bool { !f.is_detour() && f.places_called.is_empty() && !f.trace.blocks.is_empty() }
+
+/// What each function does to the memory `of`: what is sure enough to count in its callers, and all that was seen.
+/// A function that only may change it counts if it does so itself, or through a function that others cannot call.
+priv fn Graph.effects(g: Graph, s: Search, of: str, writers: Vec<u64>) -> (Map<u64, u64>, Map<u64, u64>) {
+    let (sure, seen) = (Map.new<u64, u64>(), Map.new<u64, u64>())
+    let turns: Map<u64, u64> = Map.new()
+    let queue = writers.clone()
+    while (try queue.pop()).ok() is .Some(id) {
+        let n = turns.lookup(id) ?? 0
+        let f = g.functions[id]
+        if !f.readable() || n > 6 { continue }
+        turns.insert(id, n + 1)
+        let effect = f.effect(of, sure)
+        if effect == 0 { let _ = seen.remove(id) } else { seen.insert(id, effect) }
+        if effect.popcount() > 1 && !writers.contains(id)
+            && !f.sites.any({ c => !g.functions[c.to].public && sure.lookup(c.to) is .Some(e) && e.popcount() == 1 })
+            && f.sites.any({ c => g.functions[c.to].public && seen.contains(c.to) }) { effect = 0 }
+        if effect == (sure.lookup(id) ?? 0) { continue }
+        if effect == 0 { let _ = sure.remove(id) } else { sure.insert(id, effect) }
+        for (caller, _) in s.calls[id] { queue.push(caller) }
+    }
+    (move sure, move seen)
+}
+
+/// Adds up what the callers of `id` do. Functions in `inside` belong to the thing themselves and are no witnesses.
+priv fn Graph.witnesses(g: Graph, mut s: Search, id: u64, sides: Sides, inside: Sides, forward: bool, answer: Option<bool>, depth: u64) -> Tally {
+    let out = Tally {}
+    for (caller, i) in s.calls[id].clone() {
+        if inside.begins.contains(caller) || inside.ends.contains(caller) { continue }
+        let f = g.functions[caller]
+        // Whoever returns the answer leaves it to the next caller to look at it.
+        if answer is .Some(_) && f.sites[i].fate.lasts.contains(.Returned) { continue }
+        if !s.paths.contains(caller) { s.paths.insert(caller, f.trace.paths()) }
+        let .Some(p) = s.paths.get_view(caller) else { continue }
+        let (some, none) = f.walk(p, f.sites[i].at, sides, forward, answer)
+        // A private function that leaves it on every path may do so for its callers, if they do the rest.
+        if none && !some && answer is .None && !f.public && depth < NEAR && !s.calls[caller].is_empty() {
+            let wider = Sides { begins: sides.begins.clone(), ends: sides.ends.clone() }
+            if forward { wider.begins.insert(caller) } else { wider.ends.insert(caller) }
+            let n = g.witnesses(mut s, caller, wider, inside, forward, .None, depth + 1)
+            if n.holds() { out.yes += 1; continue }
+        }
+        out.add(some, none)
+    }
+    out
+}
+
+/// Whether the result of a call to `id` goes to a function in `ends`: then the result is the thing.
+priv fn Graph.is_handle(g: Graph, s: Search, id: u64, ends: Set<u64>) -> bool {
+    for (caller, i) in s.calls[id] {
+        let f = g.functions[caller]
+        if f.sites.any({ c => ends.contains(c.to) && c.args.any({ a => a.made_of.any({ r => r.root == Root.Value(f.sites[i].at) && r.reach == .Itself }) }) }) { return true }
+    }
+    false
+}
+
+/// The pair that shares `memory`, if callers agree that there is one.
+priv fn Graph.pair(g: Graph, mut s: Search, memory: str, effects: Map<u64, u64>, mut unclear: Set<u64>) -> Option<Pair> {
+    let all = Sides { begins: Set.new(), ends: Set.new() }
+    effects.for_each { id, e => let _ = if e & MORE != 0 { all.begins.insert(id) } else { all.ends.insert(id) } }
+    if all.begins.is_empty() || all.ends.is_empty() { return .None }
+    let sides = Sides { begins: all.begins.clone(), ends: all.ends.clone() }
+    let out = Pair { memory: [memory.clone()], begins: [], endings: [] }
+    // What turns out not to begin or end it for its callers is a call like any other in the next round.
+    for _ in 0..3 {
+        // A public function that turned out to leave it to nobody is a witness against it.
+        let inside = Sides { begins: sides.begins.clone(), ends: sides.ends.clone() }
+        out.begins.clear()
+        out.endings.clear()
+        for id in all.begins.items_view() {
+            let f = g.functions[id]
+            if !sides.begins.contains(id) || !f.public || f.outside || f.returns_pointer || g.is_handle(s, id, sides.ends) { continue }
+            let n = g.witnesses(mut s, id, sides, inside, true, .None, 0)
+            let sure = effects.lookup(id) == .Some(8) && !f.sites.any({ c => all.ends.contains(c.to) })
+            if !sure && f.shape.starts_with("i1 ") {
+                let (yes, no) = (g.witnesses(mut s, id, sides, inside, true, .Some(true), 0), g.witnesses(mut s, id, sides, inside, true, .Some(false), 0))
+                if yes.holds() && no.yes == 0 && no.mixed == 0 { out.begins.push(Begin { function: id, when: "true", ended: yes.yes, left: yes.no }); continue }
+            }
+            if n.holds() || sure && n.yes + n.mixed > 0 { out.begins.push(Begin { function: id, when: "", ended: n.yes, left: n.no, sure }); continue }
+            // Something is begun, but too many callers leave it.
+            if n.yes + n.mixed > 0 { unclear.insert(id) }
+        }
+        for id in all.ends.items_view() {
+            let f = g.functions[id]
+            if !sides.ends.contains(id) || !f.public || f.outside { continue }
+            let n = g.witnesses(mut s, id, sides, inside, false, .None, 0)
+            if n.yes > 0 && n.yes >= n.no { out.endings.push(Ending { function: id, held: n.yes, unheld: n.no, caught: 0, guarded: 0 }) }
+        }
+        for id in all.begins.items_view() { if g.functions[id].public && !out.begins.any({ x => x.function == id }) { let _ = sides.begins.remove(id) } }
+        for id in all.ends.items_view() { if g.functions[id].public && !out.endings.any({ x => x.function == id }) { let _ = sides.ends.remove(id) } }
+    }
+    // An ending with which nothing more is ended than without only happens to come before another one.
+    for i in 0..out.endings.len() {
+        let e = out.endings[i]
+        let others = Sides { begins: sides.begins.clone(), ends: Set.new() }
+        for id in sides.ends.items_view() { if id != e.function { others.ends.insert(id) } }
+        let less = e.held >= SHOWN
+        for b in out.begins {
+            let answer: Option<bool> = if b.when == "" { .None } else { .Some(true) }
+            if !less && g.witnesses(mut s, b.function, others, sides, true, answer, 0).yes < b.ended { less = true }
+        }
+        out.endings[i].needed = less
+    }
+    // That a thing must be ended is what callers show. Then every function that begins it is one of the pair.
+    if !out.endings.is_empty() && out.begins.any({ b => b.left * 9 <= b.ended && b.ended > 0 }) { return .Some(move out) }
+    for b in out.begins { unclear.insert(b.function) }
+    .None
+}
+
+/// So many callers are evidence of their own.
+pub const SHOWN: u64 = 10
+
+/// Calls in the branch after `sigsetjmp` caught an error, and calls in the part that it guards.
+priv fn Graph.guards(g: Graph, mut s: Search, p: Pair) -> Pair {
+    let out = Pair { memory: p.memory.clone(), begins: [Begin { function: b.function, when: b.when.clone(), ..b } for b in p.begins], endings: [] }
+    let places: Vec<(Set<u64>, Set<u64>)> = []
+    for e in p.endings {
+        let (caught, guarded) = (Set.new<u64>(), Set.new<u64>())
+        let (n, m) = (0u64, 0u64)
+        for (caller, i) in s.calls[e.function].clone() {
+            let f = g.functions[caller]
+            if !f.sites.any({ c => g.functions[c.to].name.contains("sigsetjmp") }) { continue }
+            if !s.paths.contains(caller) { s.paths.insert(caller, f.trace.paths()) }
+            let .Some(p) = s.paths.get_view(caller) else { continue }
+            let .Some((b, _)) = p.places.lookup(f.sites[i].at) else { continue }
+            let known = p.known(f.trace, b)
+            f.trace.answers.for_each { name, at =>
+                if f.site(at) is .Some(k) && g.functions[f.sites[k].to].name.contains("sigsetjmp") && known.lookup(name) is .Some(jumped) {
+                    let _ = if jumped { n += 1; caught.insert(caller) } else { m += 1; guarded.insert(caller) }
+                }
+            }
+        }
+        out.endings.push(Ending { caught: n, guarded: m, ..e })
+        places.push((move caught, move guarded))
+    }
+    for i in 0..out.endings.len() {
+        for k in 0..out.endings.len() { if i != k { for caller in places[i].1.items_view() { if places[k].0.contains(caller) { out.endings[i].retried = true } } } }
+    }
+    out
+}
+
+/// Whether `id` changes one of `memory` back, itself or through what it calls, a few calls away.
+priv fn Graph.undoes(g: Graph, id: u64, memory: Vec<str>) -> bool {
+    let now: Vec<u64> = [id]
+    let seen: Set<u64> = Set.new()
+    for _ in 0..NEAR + 1 {
+        let next: Vec<u64> = []
+        for x in now {
+            let f = g.functions[x]
+            if !seen.insert(x) || !f.readable() { continue }
+            for b in f.trace.blocks { for s in b { if s is .Change { of, to } && (to == .Zero || to == .Down || to == .Popped) && memory.contains(of) { return true } } }
+            for c in f.sites { next.push(c.to) }
+        }
+        now = move next
+    }
+    false
+}
+
+/// All pairs. Each function is in one of them at most.
+///
+/// `unclear` gets the functions that begin something which some callers end and too many do not.
+pub fn Graph.pairs(g: Graph, mut unclear: Set<u64>) -> Vec<Pair> {
+    let s = Search { calls: [[] for _ in g.functions], paths: Map.new() }
+    let writers: Map<str, Vec<u64>> = Map.new()
+    for id in 0..g.functions.len() {
+        let f = g.functions[id]
+        if !f.readable() { continue }
+        for i in 0..f.sites.len() { s.calls[f.sites[i].to].push((id, i)) }
+        for b in f.trace.blocks { for x in b { if x is .Change { of, .. } {
+            let known = writers.remove(of) ?? []
+            if !known.contains(id) { known.push(id) }
+            writers.insert(of.clone(), move known)
+        } } }
+    }
+    let names: Vec<str> = [n.clone() for n in writers.keys_view()]
+    names.sort()
+    let found: Vec<Pair> = []
+    for name in names {
+        let (sure, _) = g.effects(s, name, writers.lookup(name) ?? [])
+        let .Some(p) = g.pair(mut s, name, sure, mut unclear) else { continue }
+        // The same functions often change several things at once.
+        let .Some(k) = found.find_index({ x => x.begins.any({ b => p.begins.any({ c => c.function == b.function }) }) && x.endings.any({ b => p.endings.any({ c => c.function == b.function }) }) }) else { found.push(move p); continue }
+        found[k].memory.push(name.clone())
+        for b in p.begins { if !found[k].begins.any({ x => x.function == b.function }) { found[k].begins.push(Begin { function: b.function, when: b.when.clone(), ..b }) } }
+        for e in p.endings { if !found[k].endings.any({ x => x.function == e.function }) { found[k].endings.push(e) } }
+    }
+    // One function can end one thing only: the one that its callers most often hold.
+    let best: Map<u64, (u64, u64)> = Map.new()
+    for k in 0..found.len() { for e in found[k].endings { let score = if e.held > e.unheld { e.held - e.unheld } else { 0 }; if best.lookup(e.function) is .None || best.lookup(e.function) is .Some(old) && old.0 < score { best.insert(e.function, (score, k)) } } }
+    let out: Vec<Pair> = []
+    for k in 0..found.len() {
+        let kept = [e for e in found[k].endings if best.lookup(e.function) is .Some(b) && b.1 == k]
+        found[k].endings = move kept
+        let p = g.guards(mut s, found[k])
+        let real = [e for e in p.endings if e.needed || e.caught > 0]
+        p.endings = move real
+        if !p.endings.is_empty() { out.push(move p) }
+    }
+    // What runs after an error and changes other things back as well is an abort. What it covers need not be ended twice.
+    let aborts: Vec<u64> = []
+    for k in 0..out.len() { for e in out[k].endings { if e.caught > 0 { for j in 0..out.len() { if j != k && g.undoes(e.function, out[j].memory) && !aborts.contains(e.function) { aborts.push(e.function) } } } } }
+    for k in 0..out.len() {
+        for i in 0..out[k].endings.len() {
+            let e = out[k].endings[i]
+            out[k].endings[i].after_error = if e.caught > 0 { .Runs } else if aborts.any({ a => g.undoes(a, out[k].memory) }) { .Covered } else { .Unknown }
+        }
+    }
+    out
+}
+
+/// One line for each pair, for whoever has to judge it.
+pub fn Pair.text(p: Pair, g: Graph) -> str {
+    let begins = ["${g.functions[b.function].name}${if b.when == "" { "" } else { " if ${b.when}" }} ${b.ended}/${b.left}" for b in p.begins]
+    let endings = ["${g.functions[e.function].name} ${e.held}/${e.unheld}${match e.after_error { .Runs => " runs after an error", .Covered => " covered by an abort", .Unknown => "" }}${if e.retried { ", retried" } else { "" }}" for e in p.endings]
+    "pair\t${std.text.join(begins, ", ")}\t${std.text.join(endings, ", ")}\t${std.text.join(p.memory, " ")}\n"
+}
+
+/// What the thing is called: the words that its functions share, as in `SubTransaction`.
+fn thing_name(begin: str, ending: str) -> str {
+    let words = name_words(begin)
+    let shared = [w.clone() for w in name_words(ending) if words.contains(w)]
+    if shared.is_empty() { ended_name(ending) } else { type_name(shared) }
+}
+
+/// Writes the pairs into the claims of their functions. A pair that one caller alone shows is left to a person.
+pub fn Graph.claim_pairs(g: Graph, pairs: Vec<Pair>, unclear: Set<u64>, mut claims: Vec<Claim>, ids: Vec<Option<u64>>) {
+    let of: Map<u64, u64> = Map.new()
+    let types: Set<str> = Set.new()
+    for i in 0..claims.len() {
+        if ids[i] is .Some(id) { of.insert(id, i) }
+        let (result, params) = split_type(claims[i].c_type)
+        types.insert(std.text.ascii_lower_str(base_type(result)))
+        for p in params { types.insert(std.text.ascii_lower_str(base_type(p))) }
+    }
+    for id in unclear.items_view() {
+        if of.lookup(id) is .Some(i) && !pairs.any({ p => p.begins.any({ b => b.function == id }) }) { claims[i].notes.push("whether it begins something that must be ended: some callers end it and some do not") }
+    }
+    for p in pairs {
+        let endings = [e for e in p.endings if of.contains(e.function)]
+        if endings.is_empty() { continue }
+        endings.sort_by { a, b => b.held.cmp(a.held) }
+        let names: Vec<str> = [g.functions[e.function].name.clone() for e in endings]
+        let ended: u64 = 0
+        let main: Option<str> = .None
+        let most: u64 = 0
+        for b in p.begins { ended += b.ended; if of.contains(b.function) && (main is .None || b.ended > most) { main = .Some(g.functions[b.function].name.clone()); most = b.ended } }
+        let .Some(first) = main else { continue }
+        if ended < 2 {
+            for b in p.begins { if of.lookup(b.function) is .Some(i) { claims[i].notes.push("whether what it begins must be ended by ${std.text.join(names, " or ")}: one caller alone shows it") } }
+            continue
+        }
+        let name = thing_name(first, names[0])
+        if types.contains(std.text.ascii_lower_str(name)) { name = "Held$name" }
+        for b in p.begins {
+            let .Some(i) = of.lookup(b.function) else { continue }
+            claims[i].begins = name.clone()
+            claims[i].begins_if = b.when.clone()
+            claims[i].begins_grade = (if b.sure { Grade.Proved } else if b.ended >= SHOWN { Grade.Shown } else { Grade.Strict }).text()
+            claims[i].ended_by = names.clone()
+            // What it keeps, the thing may keep. Whether something else does so for longer, nobody has looked.
+            for a in claims[i].params {
+                let question = "how long ${a.name} is kept"
+                if !a.kept.contains("elsewhere") || !claims[i].open.contains(question) { continue }
+                let left = [q.clone() for q in claims[i].open if q != question]
+                claims[i].open = move left
+                claims[i].notes.push("whether ${a.name} is kept for longer than the $name")
+            }
+        }
+        for e in endings {
+            let i = of.lookup(e.function) ?? 0
+            claims[i].finishes = name.clone()
+            claims[i].after_error = match e.after_error { .Runs => "runs", .Covered => "skipped", .Unknown => "" }
+            claims[i].if_it_fails = if e.retried && claims[i].throws != "no" { "back" } else { "" }
+            if e.unheld * 9 > e.held { claims[i].notes.push("${e.unheld} of ${e.held + e.unheld} calls in core show nothing that began it: such a function has to be handed the ${name}") }
+            if e.after_error == .Unknown { claims[i].notes.push("whether it may be left out while an error waits: no abort was seen to end this") }
+        }
+    }
+}

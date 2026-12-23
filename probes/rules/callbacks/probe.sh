@@ -6,22 +6,36 @@
 . "$PROBES/bindings/common/common.sh"
 generator "$WORK/bindgen"
 mkdir -p t/src; echo 'Package { name: "t", src: "src" }' > t/package.blood
-# The functions that a program leaves out, with the types that their entries ask for.
-stubs() {
-  sed -nE 's/^pub fn [A-Za-z_0-9]+_entry(\(.*) needs \{([^}]*)\}( fails \{ Error \})? \{ ([A-Za-z_0-9]+)\(.*/\4 fn \4\1 needs {\2}\3/p' "$module" |
-    while read -r name stub; do
-      if grep -q "^fn $name(" own || [ "$name" = "$missing" ]; then continue; fi
-      case $name,$stub in
-        on_start,*) echo "$stub { Chain.ExecutorStart_hook_next(move before, queryDesc, eflags)? }" ;;
-        on_plan,*) echo "$stub { Chain.planner_hook_next(move before, parse, query_string, cursorOptions, boundParams, $more cx)? }" ;;
-        *"fails { Error }") echo "$stub { fail Error { code: 0 } }" ;;
-        *"-> bool"*) echo "$stub { false }" ;;
-        *) echo "$stub {}" ;;
-      esac
-    done
+# A program is written as layers: `== NAME` starts one, and `== rest` starts what stands beside them. What a layer leaves
+# out of its service, and layers that are left out altogether, are filled in here.
+part() { awk -v want="$1" '/^== /{on = ($2 == want); next} on' own; }
+layer() {
+  if grep -q "^== $1" own; then needs=$(sed -n "s/^== $1 / /p" own); else case $1 in OnStart | OnPlan) needs=' needs { Chain }' ;; *) needs= ;; esac; fi
+  echo "layer $1: $2$needs {"
+  part "$1"
+  sed -n "/^pub service $2 {/,/^}/p" "$module" | sed -nE 's/^    (fn .*);$/\1/p' | while IFS= read -r op; do
+    name=${op#fn }; name=${name%%(*}
+    if part "$1" | grep -q "^ *fn $name(" || [ "$name" = "$missing" ]; then continue; fi
+    op=${op% fails \{ Error \}}; op=$(echo "$op" | sed -E 's/ from \{[^}]*\}//')
+    case $name,$op in
+      ExecutorStart_hook,*) echo "fn $name(${op#*\(} fails { Error } { Chain.ExecutorStart_hook_next(move before, queryDesc, eflags)? }" ;;
+      planner_hook,*) echo "fn $name(${op#*\(} fails { Error } { Chain.planner_hook_next(move before, parse, query_string, cursorOptions, boundParams, $more cx)? }" ;;
+      *"-> bool") echo "$op { false }" ;;
+      *"-> "*) echo "$op fails { Error } { fail Error { code: 0 } }" ;;
+      *) echo "$op {}" ;;
+    esac
+  done
+  echo "}"
 }
 missing=
-check() { { cat "$module"; sed "s/MORE /$typed/; s/PASS /$more/" own; stubs; } > t/src/t.blood; (cd t && blood check .) 2>&1; }
+program() {
+  cat "$module"
+  echo 'pub struct Count { pub rows: u64 }'
+  { layer OnStart ExecutorStart_hook_calls; layer OnPlan planner_hook_calls
+    layer MyIndex IndexAmRoutine_calls; layer MyIndexAnytime IndexAmRoutine_calls_anytime
+    layer OnRow table_index_build_scan_callback_calls; part rest; } | sed "s/MORE /$typed/; s/PASS /$more/"
+}
+check() { program > t/src/t.blood; (cd t && blood check .) 2>&1; }
 good() { cat > own; runs "$v accepts: $1" check; }
 wrong() { cat > own; rejects "$v refuses: $1" "$2" check; }
 
@@ -39,11 +53,11 @@ for x in $versions; do
   v=${x%%|*}; x=${x#*|}; tree=${x%|*} index=${x#*|} module=$WORK/$v.blood others=
   for y in $versions; do [ "${y%%|*}" = "$v" ] || others="$others --with-callbacks ${y%%|*}.alone"; done
   analyzer "$tree" -j 4 --declarations "$index" $others --header access/tableam.h --blood "$module" --callbacks "$v.claims" --check \
-    --implement ExecutorStart_hook=on_start --implement planner_hook=on_plan --implement IndexAmRoutine=my_:amgettuple \
-    --implement 'table_index_build_scan(callback)=on_row' > "$v.log"
+    --implement ExecutorStart_hook=OnStart --implement planner_hook=OnPlan --implement IndexAmRoutine=MyIndex:amgettuple \
+    --implement 'table_index_build_scan(callback)=OnRow:Count' > "$v.log"
   is "$v: the analyzer wrote the entries" 0 $?
   note "$v: $(grep 'callbacks settled' "$v.log"), and $(grep 'facts about' "$v.log")"
-  is "$v: what is open is written above an entry" yes "$(grep -B4 '^pub fn ExecutorStart_hook_entry' "$module" | grep -q '^/// OPEN: whether the hook that was there before' && echo yes)"
+  is "$v: what is open is written above an entry" yes "$(grep -B4 '^    fn ExecutorStart_hook(' "$module" | grep -q '^ */// OPEN: whether the hook that was there before' && echo yes)"
   is "$v: an optional member that was not asked for has no entry" 0 "$(grep -c '^pub fn IndexAmRoutine_ammarkpos_entry' "$module")"
 
   more= typed=                                                      # the planner has one more parameter from 19 on
@@ -51,69 +65,121 @@ for x in $versions; do
   : > own; runs "$v: entries with nothing but the right types are valid" check
 
   # A hook with a chain.
-  good "a hook that calls the one before it" <<'B'
-fn on_start(q: QueryDesc, flags: i32, move before: ExecutorStart_hook_before) needs { Transaction, Backend, Chain } fails { Error } { Chain.ExecutorStart_hook_next(move before, q, flags)? }
+  good "a hook that calls the one before it, in a layer that says nothing about errors" <<'B'
+== OnStart needs { Chain }
+fn ExecutorStart_hook(q: QueryDesc, flags: i32, move before: ExecutorStart_hook_before) fails { Error } { Chain.ExecutorStart_hook_next(move before, q, flags)? }
 B
   good "a hook that raises an error on one path, and says that it drops the rest" <<'B'
-fn on_start(q: QueryDesc, flags: i32, move before: ExecutorStart_hook_before) needs { Chain } fails { Error } {
+== OnStart needs { Chain }
+fn ExecutorStart_hook(q: QueryDesc, flags: i32, move before: ExecutorStart_hook_before) fails { Error } {
     if flags == 1 { Chain.ExecutorStart_hook_skip(move before)
         fail Error { code: 1 } }
     Chain.ExecutorStart_hook_next(move before, q, flags)?
 }
 B
+  good "a hook that cannot fail and does not say that it can" <<'B'
+== OnStart needs { Chain }
+fn ExecutorStart_hook(q: QueryDesc, flags: i32, move before: ExecutorStart_hook_before) { Chain.ExecutorStart_hook_skip(move before) }
+B
   wrong "a hook that forgets the one before it" linear_not_consumed <<'B'
-fn on_start(q: QueryDesc, flags: i32, move before: ExecutorStart_hook_before) needs { Chain } fails { Error } { let _ = flags }
+== OnStart
+fn ExecutorStart_hook(q: QueryDesc, flags: i32, move before: ExecutorStart_hook_before) { let _ = flags }
 B
   wrong "a hook that forgets it on one path" linear_not_consumed <<'B'
-fn on_start(q: QueryDesc, flags: i32, move before: ExecutorStart_hook_before) needs { Chain } fails { Error } {
+== OnStart needs { Chain }
+fn ExecutorStart_hook(q: QueryDesc, flags: i32, move before: ExecutorStart_hook_before) fails { Error } {
     if flags == 1 { return }
     Chain.ExecutorStart_hook_next(move before, q, flags)?
 }
 B
   wrong "a hook that calls the one before it twice" use_after_move <<'B'
-fn on_start(q: QueryDesc, flags: i32, move before: ExecutorStart_hook_before) needs { Chain } fails { Error } {
+== OnStart needs { Chain }
+fn ExecutorStart_hook(q: QueryDesc, flags: i32, move before: ExecutorStart_hook_before) fails { Error } {
     Chain.ExecutorStart_hook_next(move before, q, flags)?
     Chain.ExecutorStart_hook_next(move before, q, flags)?
 }
 B
   wrong "a hook with a parameter of another type" type_mismatch <<'B'
-fn on_start(q: Relation, flags: i32, move before: ExecutorStart_hook_before) needs { Chain } fails { Error } { Chain.ExecutorStart_hook_skip(move before) }
+== OnStart needs { Chain }
+fn ExecutorStart_hook(q: Relation, flags: i32, move before: ExecutorStart_hook_before) { Chain.ExecutorStart_hook_skip(move before) }
 B
   good "a planner that hands on what the one before it made" <<'B'
-fn on_plan(q: Query, text: Option<view CString>, options: i32, bound: Option<view ParamListInfo>, MORE cx: Context, move before: planner_hook_before) -> view PlannedStmt from { cx } needs { Chain } fails { Error } { Chain.planner_hook_next(move before, q, text, options, bound, PASS cx)? }
+== OnPlan needs { Chain }
+fn planner_hook(q: Query, text: Option<view CString>, options: i32, bound: Option<view ParamListInfo>, MORE cx: Context, move before: planner_hook_before) -> view PlannedStmt fails { Error } { Chain.planner_hook_next(move before, q, text, options, bound, PASS cx)? }
 B
   wrong "a planner that takes parameters for granted that may be missing" type_mismatch <<'B'
-fn on_plan(q: Query, text: Option<view CString>, options: i32, bound: ParamListInfo, MORE cx: Context, move before: planner_hook_before) -> view PlannedStmt from { cx } needs { Chain } fails { Error } { Chain.planner_hook_next(move before, q, text, options, .Some(bound), PASS cx)? }
+== OnPlan needs { Chain }
+fn planner_hook(q: Query, text: Option<view CString>, options: i32, bound: ParamListInfo, MORE cx: Context, move before: planner_hook_before) -> view PlannedStmt fails { Error } { Chain.planner_hook_next(move before, q, text, options, .Some(bound), PASS cx)? }
 B
   wrong "a planner that returns nothing" type_mismatch <<'B'
-fn on_plan(q: Query, text: Option<view CString>, options: i32, bound: Option<view ParamListInfo>, MORE cx: Context, move before: planner_hook_before) needs { Chain } fails { Error } { Chain.planner_hook_skip(move before) }
+== OnPlan needs { Chain }
+fn planner_hook(q: Query, text: Option<view CString>, options: i32, bound: Option<view ParamListInfo>, MORE cx: Context, move before: planner_hook_before) { Chain.planner_hook_skip(move before) }
 B
 
   # A table.
   good "an index scan step that raises an error" <<'B'
-fn my_amgettuple(scan: IndexScanDesc, dir: ScanDirection) -> bool needs { Transaction, Backend } fails { Error } { fail Error { code: 1 } }
+== MyIndex
+fn amgettuple(scan: IndexScanDesc, dir: ScanDirection) -> bool fails { Error } { fail Error { code: 1 } }
 B
-  missing=my_ambuild
-  wrong "a table without a member that Postgres calls unasked" unbound_name </dev/null
-  missing=my_amgettuple
-  wrong "an optional member that was named but not written" unbound_name </dev/null
+  missing=ambuild
+  wrong "a table without a member that Postgres calls unasked" layer_service_mismatch </dev/null
+  missing=amgettuple
+  wrong "an optional member that was named but not written" layer_service_mismatch </dev/null
   missing=
+  wrong "a member that the table does not have" layer_service_mismatch <<'B'
+== MyIndex
+fn amgetnothing(scan: IndexScanDesc) {}
+B
   wrong "a step that does not say whether it found a row" type_mismatch <<'B'
-fn my_amgettuple(scan: IndexScanDesc, dir: ScanDirection) needs { Backend } fails { Error } {}
+== MyIndex
+fn amgettuple(scan: IndexScanDesc, dir: ScanDirection) {}
 B
   wrong "a vacuum step that trusts statistics that may be missing" type_mismatch <<'B'
-fn my_amvacuumcleanup(info: IndexVacuumInfo, stats: IndexBulkDeleteResult, cx: Context) -> Option<view IndexBulkDeleteResult> from { stats, cx } fails { Error } { .Some(stats) }
+== MyIndex
+fn amvacuumcleanup(info: IndexVacuumInfo, stats: IndexBulkDeleteResult, cx: Context) -> Option<view IndexBulkDeleteResult> { .Some(stats) }
+B
+  wrong "a member that needs a transaction where none may be open" missing_provider <<'B'
+== MyIndexAnytime needs { Transaction }
+fn amvalidate(opclass: u32) -> bool { true }
 B
 
-  # A parameter that is a function.
+  # A parameter that is a function, with the author's own state.
   good "a row of an index build, counted or refused" <<'B'
-fn on_row(index: Relation, tid: ItemPointer, values: Datum_pointer, isnull: bool_pointer, alive: bool, state: Pointer) needs { Backend } fails { Error } { if !alive { fail Error { code: 2 } } }
+== OnRow
+fn table_index_build_scan_callback(index: Relation, tid: ItemPointer, values: Datum_pointer, isnull: bool_pointer, alive: bool, mut state: Count) fails { Error } {
+    if !alive { fail Error { code: 2 } }
+    state.rows += 1
+}
 B
-  wrong "a callback that needs a service that Postgres does not give it" service_wiring <<'B'
-fn on_row(index: Relation, tid: ItemPointer, values: Datum_pointer, isnull: bool_pointer, alive: bool, state: Pointer) needs { Chain } fails { Error } { let _ = alive }
+  good "an index build that hands its state to the callback" <<'B'
+== rest
+fn build(heap: Relation, index: Relation, info: IndexInfo) -> u64 needs { Transaction } fails { Error } {
+    let count = Count { rows: 0 }
+    let _ = Transaction.table_index_build_scan_with_OnRow(heap, index, info, true, false, mut count)?
+    count.rows
+}
+B
+  wrong "an index build that hands it something else" type_mismatch <<'B'
+== rest
+struct Other { rows: u64 }
+fn build(heap: Relation, index: Relation, info: IndexInfo) needs { Transaction } fails { Error } {
+    let count = Other { rows: 0 }
+    let _ = Transaction.table_index_build_scan_with_OnRow(heap, index, info, true, false, mut count)?
+}
+B
+  wrong "a callback that takes its state for something else" type_mismatch <<'B'
+== rest
+struct Other { rows: u64 }
+== OnRow
+fn table_index_build_scan_callback(index: Relation, tid: ItemPointer, values: Datum_pointer, isnull: bool_pointer, alive: bool, mut state: Other) { state.rows += 1 }
+B
+  wrong "a callback that needs a service that Postgres does not give it" missing_provider <<'B'
+== OnRow needs { Chain }
 B
   wrong "a callback that gives away the relation it was only lent" moved_read_param <<'B'
-fn on_row(index: Relation, tid: ItemPointer, values: Datum_pointer, isnull: bool_pointer, alive: bool, state: Pointer) needs { Backend } fails { Error } { taken(move index) }
+== OnRow
+fn table_index_build_scan_callback(index: Relation, tid: ItemPointer, values: Datum_pointer, isnull: bool_pointer, alive: bool, mut state: Count) { taken(move index) }
+== rest
 fn taken(move r: Relation) { let Relation { .. } = move r }
 B
 done

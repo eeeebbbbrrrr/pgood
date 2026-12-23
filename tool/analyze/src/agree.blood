@@ -81,10 +81,34 @@ pub fn agree(mut claims: Vec<Claim>, others: Vec<Vec<Claim>>, modes: Map<str, st
             if a.filled != "" || same.any({ c => c.params[p].filled != "" }) { a.filled = decide([Vote { said: c.params[p].filled.clone(), sure: 1 } for c in same], a.filled) }
             k.params[p] = move a
         }
+        // A thing begun must end, so both sides are settled in the same way, and below only what fits together stays.
+        k.begins = decide([Vote { said: c.begins.clone(), sure: 1 } for c in same], mine.begins)
+        // What the source proves here stays, or its ending would ask for something that nobody can have.
+        if mine.begins_grade == "proved" { k.begins = mine.begins.clone() }
+        k.finishes = decide([Vote { said: c.finishes.clone(), sure: 1 } for c in same], mine.finishes)
+        for c in same {
+            if k.begins != "" && mine.begins == "" && c.begins == k.begins { k.begins_if = c.begins_if.clone(); k.begins_grade = "shown" }
+            if k.finishes != "" && k.after_error == "" && c.finishes == k.finishes { k.after_error = c.after_error.clone(); k.if_it_fails = c.if_it_fails.clone() }
+        }
         if std.json.encode(k) != std.json.encode(mine) { changed += 1 }
         claims[i] = move k
     }
+    match_ends(mut claims)
     changed
+}
+
+/// Drops what is begun and never ended, or ended and never begun, and lists the endings of the rest.
+priv fn match_ends(mut claims: Vec<Claim>) {
+    let (begun, ended) = (Set.new<str>(), Map.new<str, Vec<str>>())
+    for c in claims { if c.begins != "" { begun.insert(c.begins.clone()) }; if c.finishes != "" { let known = ended.remove(c.finishes) ?? []; known.push(c.function.clone()); ended.insert(c.finishes.clone(), move known) } }
+    for i in 0..claims.len() {
+        if claims[i].begins == "" && claims[i].finishes == "" && claims[i].ended_by.is_empty() { continue }
+        let c = claims[i].clone()
+        c.ended_by = if c.begins == "" { [] } else { ended.lookup(c.begins) ?? [] }
+        if c.ended_by.is_empty() { c.begins = ""; c.begins_if = ""; c.begins_grade = "" }
+        if !begun.contains(c.finishes) { c.finishes = ""; c.after_error = ""; c.if_it_fails = "" }
+        claims[i] = move c
+    }
 }
 
 /// The claims in a file that `--claims` wrote.

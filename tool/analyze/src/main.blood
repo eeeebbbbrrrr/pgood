@@ -8,7 +8,7 @@ priv struct Options {
     @cli.Command(value_name: "INDEX", default: "", help: "the declarations of the server headers, from bindgen's index.txt; needed for --claims") declarations: str,
     @cli.Command(value_name: "FILE", default: "", help: "write what each declared function's Blood signature can say, one JSON object a line") claims: str,
     @cli.Command(value_name: "FILE", default: "", help: "write what Postgres guarantees each callback and expects of it, one JSON object a line") callbacks: str,
-    @cli.Command(value_name: "CALLBACK=FUNCTION", help: "add an entry to --blood through which Postgres calls FUNCTION: ExecutorStart_hook=on_start, or a table with its optional members, IndexAmRoutine=my_:amgettuple (repeatable)") implement: Vec<str>,
+    @cli.Command(value_name: "CALLBACK=LAYER", help: "add a service to --blood for which you write LAYER, and through which Postgres calls it: ExecutorStart_hook=OnStart, a table with its optional members, IndexAmRoutine=MyIndex:amgettuple, or an argument with the type of its state, 'table_index_build_scan(callback)=OnRow:Count' (repeatable)") implement: Vec<str>,
     @cli.Command(value_name: "FILE", help: "--callbacks of another Postgres version, to settle those with (repeatable)") with_callbacks: Vec<str>,
     @cli.Command(value_name: "FILE", help: "claims about another Postgres version, to settle guesses with (repeatable)") with: Vec<str>,
     @cli.Command(value_name: "HEADER", help: "write a Blood module for HEADER, such as access/table.h, to --blood (repeatable; needs --declarations)") header: Vec<str>,
@@ -140,6 +140,9 @@ priv fn run(o: Options) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Std
         let declarations = read_declarations(index)
         g.link(read_members(index))
         let contracts = g.contracts()
+        let unclear: Set<u64> = Set.new()
+        let pairs = g.pairs(mut unclear)
+        if o.check { for p in pairs { std.sys.Stdio.write_out(p.text(g))? } }
         let habits = g.habits(declarations)
         g.name_constants(mut habits, o.tree, declarations)
         for name in o.evidence { if g.find(name) is .Some(id) { std.sys.Stdio.write_out(g.evidence(contracts, id))? } }
@@ -166,6 +169,7 @@ priv fn run(o: Options) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Std
         let claims = g.claims(contracts, habits, v, declarations, read_structs(index))
         let ids = [g.declared(d) for d in declarations]
         let _ = withdraw(mut claims, g.check(contracts, habits, claims, ids))
+        g.claim_pairs(pairs, unclear, mut claims, ids)
         let others: Vec<Vec<Claim>> = []
         if !o.with.is_empty() {
             for path in o.with { let text = std.sys.Fs.read_text(path)?; others.push(try { read_claims(text)? } catch { std.json.Bad { .. } => fail Unusable { message: "$path is not a file of claims" } }) }

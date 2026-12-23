@@ -1,0 +1,163 @@
+/// What an author writes: two hooks, the callback of an index build, and an index access method that keeps its rows in a
+/// plain list. `mode` says how each should fail: 1 a Postgres error, 2 a trap, 3 the author's own error.
+namespace ext
+
+/// What this extension uses besides the services that the contract gives it.
+pub bundle Own = { rt.Pg, rt.Statics }
+
+pub fn fail_as(mode: i32) needs { std.Unsafe, Own } fails { pgood.Error } {
+    if mode > 0 && mode < 4 { rt.Statics.mode().write(0) }      // once
+    if mode == 1 { let _ = pgsys.OidFunctionCall2Coll(pgsys.Oid { v: 154 }, pgsys.Oid { v: 0 }, pgsys.Datum { v: 1 }, pgsys.Datum { v: 0 })? }     // int4div
+    if mode == 2 { let _ = [1i32][mode.to_u64() + 7] }
+    if mode == 3 { fail pgood.Error.new(16777248, "the author gave up") }
+}
+fn mode() -> i32 needs { std.Unsafe, Own } { rt.Statics.mode().read() }
+fn seen(who: i64) needs { std.Unsafe, Own } { let n = rt.Statics.starts()
+    n.write(n.read() + who) }
+
+// ---- hooks. Modes 1 to 3 fail before the rest of the chain, 11 to 13 after it. The planner has 21 to 23 and 31 to 33.
+
+pub layer OnStart: pg.ExecutorStart_hook_calls needs { pg.Chain, std.Unsafe, Own } {
+    fn ExecutorStart_hook(q: pg.QueryDesc, flags: i32, move before: pg.ExecutorStart_hook_before) fails { pgood.Error } {
+        seen(1)
+        rt.Statics.inside().write(rt.Statics.inside().read() + 1)
+        defer rt.Statics.inside().write(rt.Statics.inside().read() - 1)
+        if mode() > 0 && mode() < 10 { pg.Chain.ExecutorStart_hook_skip(move before)
+            fail_as(mode())?
+            return }
+        pg.Chain.ExecutorStart_hook_next(move before, q, flags)?
+        fail_as(mode() - 10)?
+    }
+}
+pub layer OnPlan: pg.planner_hook_calls needs { pg.Chain, std.Unsafe, Own } {
+    fn planner_hook(q: pg.Query, text: Option<view pg.CString>, options: i32, bound: Option<view pg.ParamListInfo>, cx: pg.Context, move before: pg.planner_hook_before) -> view pg.PlannedStmt fails { pgood.Error } {
+        seen(1000)
+        if mode() > 20 && mode() < 30 { errdefer pg.Chain.planner_hook_skip(move before)
+            fail_as(mode() - 20)? }
+        let plan = pg.Chain.planner_hook_next(move before, q, text, options, bound, cx)?
+        fail_as(mode() - 30)?
+        plan
+    }
+}
+
+// ---- the callback of an index build, with state that owns heap memory. Modes 41 to 43 fail at the third row.
+
+@derive(Copy) @repr(C) pub struct Entry { pub key: u64, pub block: u32, pub offset: u32 }
+pub struct Rows { pub list: Vec<Entry>, pub nulls: u64 }
+pub layer OnRow: pg.table_index_build_scan_callback_calls needs { std.Unsafe, Own } {
+    fn table_index_build_scan_callback(index: pg.Relation, tid: pg.ItemPointer, values: pg.Datum_pointer, isnull: pg.bool_pointer, alive: bool, mut state: Rows) fails { pgood.Error } {
+        if state.list.len() == 2 { fail_as(mode() - 40)? }
+        if std.ffi.MutPtr.from_raw<bool>(pg.raw_bool_pointer(isnull)).read() { state.nulls += 1
+            return }
+        state.list.push(entry(tid.raw(), values.raw()))
+    }
+}
+fn entry(tid: u64, values: u64) -> Entry needs { std.Unsafe, Own } {
+    let t = std.ffi.MutPtr.from_raw<pgsys.ItemPointerData>(tid).read()
+    Entry { key: std.ffi.MutPtr.from_raw<u64>(values).read(), block: t.ip_blkid.bi_hi.to_u32() * 65536 + t.ip_blkid.bi_lo.to_u32(), offset: t.ip_posid.to_u32() }
+}
+
+// ---- the access method. Modes 51 to 53 fail while a row is fetched. Pages are not logged, so it does not survive a crash.
+
+const HEAD: u64 = 24                                    // of a page
+const ROOM: u64 = 500                                   // entries on a page
+@derive(Copy) @repr(C) struct Place { page: u32, at: u32 }
+
+fn rel(r: pg.Relation) -> std.ffi.MutPtr<pgsys.RelationData> needs { std.Unsafe, Own } { std.ffi.MutPtr.from_raw(r.raw()) }
+fn head(b: i32) -> std.ffi.MutPtr<pgsys.PageHeaderData> needs { std.Unsafe, Own } fails { pgood.Error } { std.ffi.MutPtr.from_raw(pgsys.BufferGetPage(b)?.raw()) }
+fn entries(b: i32) -> std.ffi.MutPtr<Entry> needs { std.Unsafe, Own } fails { pgood.Error } { std.ffi.MutPtr.from_raw<Entry>(head(b)?.raw() + HEAD) }
+fn count(b: i32) -> u64 needs { std.Unsafe, Own } fails { pgood.Error } { (head(b)?.read().pd_lower.to_u64() - HEAD) / 16 }
+fn pages(r: std.ffi.MutPtr<pgsys.RelationData>) -> u32 needs { std.Unsafe, Own } fails { pgood.Error } { pgsys.RelationGetNumberOfBlocks(r)? }
+fn open(r: std.ffi.MutPtr<pgsys.RelationData>, page: u32, lock: i32) -> i32 needs { std.Unsafe, Own } fails { pgood.Error } {
+    let b = pgsys.ReadBuffer(r, page)?
+    pgsys.LockBuffer(b, lock)?
+    b
+}
+/// Appends to the last page, or to a new one.
+fn append(r: std.ffi.MutPtr<pgsys.RelationData>, e: Entry) needs { std.Unsafe, Own } fails { pgood.Error } {
+    let n = pages(r)?
+    let b = if n == 0 { fresh(r)? } else { open(r, n - 1, pgsys.BUFFER_LOCK_EXCLUSIVE)? }
+    if count(b)? >= ROOM { pgsys.UnlockReleaseBuffer(b)?
+        b = fresh(r)? }
+    let k = count(b)?
+    entries(b)?.write_at(k, e)
+    pgsys.PageHeaderData.pd_lower(head(b)?).write((HEAD + 16 * (k + 1)).to_u16())
+    pgsys.MarkBufferDirty(b)?
+    pgsys.UnlockReleaseBuffer(b)?
+}
+fn fresh(r: std.ffi.MutPtr<pgsys.RelationData>) -> i32 needs { std.Unsafe, Own } fails { pgood.Error } {
+    let b = open(r, pgsys.InvalidBlockNumber, pgsys.BUFFER_LOCK_EXCLUSIVE)?
+    pgsys.PageInit(std.ffi.MutPtr.from_raw(head(b)?.raw()), 8192, 0)?
+    b
+}
+
+pub layer Am: pg.IndexAmRoutine_calls needs { pg.Transaction, std.Unsafe, Own } {
+    fn ambuild(heap: pg.Relation, index: pg.Relation, info: pg.IndexInfo, cx: pg.Context) -> view pg.IndexBuildResult fails { pgood.Error } {
+        let rows = Rows { list: [], nulls: 0 }
+        let n = pg.Transaction.table_index_build_scan_with_OnRow(heap, index, info, true, false, mut rows)?
+        for e in rows.list { append(rel(index), e)? }
+        let r = std.ffi.MutPtr.from_raw<pgsys.IndexBuildResult>(pgsys.palloc0(std.mem.size_of<pgsys.IndexBuildResult>())?.raw())
+        r.write(pgsys.IndexBuildResult { heap_tuples: n, index_tuples: rows.list.len().to_f64() })
+        pg.IndexBuildResult.lent(cx, r.raw())?
+    }
+    fn ambuildempty(index: pg.Relation) fails { pgood.Error } { fail pgood.Error.new(rt.INTERNAL_ERROR, "no unlogged tables") }
+    fn aminsert(index: pg.Relation, values: pg.Datum_pointer, isnull: pg.bool_pointer, tid: pg.ItemPointer, heap: Option<view pg.Relation>, unique: pg.IndexUniqueCheck, unchanged: bool, info: Option<view pg.IndexInfo>) -> bool fails { pgood.Error } {
+        if !std.ffi.MutPtr.from_raw<bool>(pg.raw_bool_pointer(isnull)).read() { append(rel(index), entry(tid.raw(), values.raw()))? }
+        false
+    }
+    fn ambulkdelete(info: pg.IndexVacuumInfo, stats: Option<view pg.IndexBulkDeleteResult>, callback: pg.IndexBulkDeleteCallback, state: Option<view pg.Pointer>, cx: pg.Context) -> view pg.IndexBulkDeleteResult fails { pgood.Error } { fail pgood.Error.new(rt.INTERNAL_ERROR, "rows cannot be removed") }
+    fn amvacuumcleanup(info: pg.IndexVacuumInfo, stats: Option<view pg.IndexBulkDeleteResult>, cx: pg.Context) -> Option<view pg.IndexBulkDeleteResult> { stats }
+    fn amcostestimate(root: pg.PlannerInfo, path: pg.IndexPath, loops: f64, mut startup: pg.Cost, mut total: pg.Cost, mut selectivity: pg.Selectivity) -> (f64, f64) {
+        std.ffi.MutPtr.from_raw<f64>(startup.raw()).write(0.0)
+        std.ffi.MutPtr.from_raw<f64>(total.raw()).write(1.0)
+        std.ffi.MutPtr.from_raw<f64>(selectivity.raw()).write(0.01)
+        (0.0, 1.0)
+    }
+    fn amoptions(options: u64, validate: bool, cx: pg.Context) -> Option<view pg.bytea> { .None }
+    fn ambeginscan(index: pg.Relation, nkeys: i32, norderbys: i32, cx: pg.Context) -> view pg.IndexScanDesc fails { pgood.Error } {
+        let s = pgsys.RelationGetIndexScan(rel(index), nkeys, norderbys)?
+        pgsys.IndexScanDescData.opaque(s).write(std.ffi.MutPtr.from_raw(pgsys.palloc0(std.mem.size_of<Place>())?.raw()))
+        pg.IndexScanDesc.lent(cx, s.raw())?
+    }
+    fn amrescan(scan: pg.IndexScanDesc, keys: Option<view pg.ScanKey>, nkeys: i32, orderbys: Option<view pg.ScanKey>, norderbys: i32) {
+        let s = std.ffi.MutPtr.from_raw<pgsys.IndexScanDescData>(scan.raw()).read()
+        if keys is .Some(k) { for i in 0..nkeys.to_u64() { s.keyData.write_at(i, std.ffi.MutPtr.from_raw<pgsys.ScanKeyData>(k.raw()).read_at(i)) } }
+        std.ffi.MutPtr.from_raw<Place>(s.opaque.raw()).write(Place { page: 0, at: 0 })
+    }
+    fn amgettuple(scan: pg.IndexScanDesc, dir: pg.ScanDirection) -> bool fails { pgood.Error } {
+        let p = std.ffi.MutPtr.from_raw<pgsys.IndexScanDescData>(scan.raw())
+        let s = p.read()
+        let at = std.ffi.MutPtr.from_raw<Place>(s.opaque.raw())
+        fail_as(mode() - 50)?
+        while at.read().page < pages(s.indexRelation)? {
+            let b = open(s.indexRelation, at.read().page, pgsys.BUFFER_LOCK_SHARE)?
+            let n = count(b)?
+            while at.read().at.to_u64() < n {
+                let e = entries(b)?.read_at(at.read().at.to_u64())
+                at.write(Place { at: at.read().at + 1, ..at.read() })
+                if !matches(s, e.key)? { continue }
+                pgsys.IndexScanDescData.xs_heaptid(p).write(pgsys.ItemPointerData { ip_blkid: pgsys.BlockIdData { bi_hi: (e.block / 65536).to_u16(), bi_lo: (e.block % 65536).to_u16() }, ip_posid: e.offset.to_u16() })
+                pgsys.IndexScanDescData.xs_recheck(p).write(false)
+                pgsys.UnlockReleaseBuffer(b)?
+                return true
+            }
+            pgsys.UnlockReleaseBuffer(b)?
+            at.write(Place { page: at.read().page + 1, at: 0 })
+        }
+        false
+    }
+    fn amendscan(scan: pg.IndexScanDesc) {}
+}
+fn matches(s: pgsys.IndexScanDescData, key: u64) -> bool needs { std.Unsafe, Own } fails { pgood.Error } {
+    for i in 0..s.numberOfKeys.to_u64() {
+        let k = s.keyData.add(i)
+        if k.read().sk_flags != 0 { return false }      // a NULL
+        if pgsys.FunctionCall2Coll(pgsys.ScanKeyData.sk_func(k), k.read().sk_collation, pgsys.Datum { v: key }, k.read().sk_argument)?.v == 0 { return false }
+    }
+    true
+}
+/// Its contract does not allow an error, so there is no `fails` here and C reports what goes wrong. Modes 61 to 63.
+pub layer AmAnytime: pg.IndexAmRoutine_calls_anytime needs { std.Unsafe, Own } {
+    fn amvalidate(opclass: u32) -> bool { try { fail_as(mode() - 60)?
+        true } catch { _ => false } }
+}

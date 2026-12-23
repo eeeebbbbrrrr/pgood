@@ -64,6 +64,11 @@ fn Flow.place_at(f: Flow, m: Module, mut g: Graph, instruction: str, address: st
     }
     if address.starts_with("@") { return ["v ${plain_name(address, 0, address.len())}"] }
     let name = member_name(address)
+    // A copy of a struct in a local variable, such as what a function returned.
+    if args.len() == 3 && args[0].ends_with(" i8") && f.body.definitions.lookup(arg_value(args[1])) is .Some(b) && op_of(f.body.instructions[b].text).starts_with("alloca %struct.") && (try std.num.parse_u64(arg_value(args[2]))).ok() is .Some(offset) {
+        let op = op_of(f.body.instructions[b].text)
+        if m.member_in(split_args(op[7..op.len()])[0], offset) is .Some((of, in_it)) { let _ = g.tagged.insert(of.clone()); return ["m $of $in_it"] }
+    }
     if name == "" { return [NOWHERE.clone()] }
     if f.member_of(address) is .Some((offset, _)) { return ["n $name $offset"] }
     // clang made one access of two in different members, and chooses the offset.

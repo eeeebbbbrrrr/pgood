@@ -145,10 +145,6 @@ priv fn add_levels(a: u64, b: u64) -> u64 {
     out
 }
 
-/// More calls than this between a call and the place outside a transaction that it may come from say nothing.
-const LONG: u64 = 8
-const NOWHERE_NEAR: u64 = 1000000
-
 /// The state of the backend after it has aborted a transaction because of an error.
 const FAILED: u64 = 4
 
@@ -162,7 +158,10 @@ priv struct Scene {
     /// Functions that are called inside a transaction only. A call after a branch that may have ended one counts as inside:
     /// mostly the branch has started another, or the same condition guards the call.
     inside: Vec<bool>
-    /// The functions that something calls outside of one, for all that is known.
+    ways: Ways
+    /// The functions that something calls inside of one, and those that something calls outside, for all that is known. A
+    /// long way joins calls that were made on different conditions, so a function can wrongly be in the second list.
+    started: Vec<bool>
     exposed: Vec<bool>
     states: Map<(u64, u64), u64>
     /// The levels of each counter at each call.
@@ -173,6 +172,123 @@ priv struct Scene {
 
 /// Whether a call through a pointer has more than `MANY` functions behind it, or some that nobody can name.
 priv fn Graph.leads_everywhere(g: Graph, id: u64) -> bool { let f = g.functions[id]; !f.places_called.is_empty() && (f.sites.len() > MANY || f.places_called.any({ p => g.unsure.contains(p) })) }
+
+/// Which functions run outside a transaction, as far as one can see, and what each parameter can be then: some constants, or
+/// anything. So a call that is only made for other constants does not count: `set_config_option` looks up privileges in a
+/// catalog only for a `context` that the start of the server never passes.
+priv struct Ways {
+    reached: Vec<bool>
+    given: Vec<Vec<Option<Vec<i64>>>>
+    /// The pointers that are read from a global variable, such as the list of what to do at exit.
+    global: Vec<bool>
+    /// The functions that end a transaction, or a part of one, or abort one. What they call just after an abort is guarded in
+    /// ways that one cannot see.
+    aborting: Set<u64>
+    /// Who called it so first.
+    from: Vec<Option<u64>>
+    /// The blocks of a function that can run if a parameter is this.
+    blocks: Map<(u64, u64, i64), Vec<bool>>
+    /// The blocks of a function in which it has something that only a transaction can give it.
+    holding: Map<u64, Vec<bool>>
+}
+
+/// Whether `block` runs only after a call gave something that a resource owner remembers. Then there is a transaction, unless
+/// processes without one may make that call as well: they own buffers, for example.
+priv fn Graph.holds_one(g: Graph, mut w: Ways, c: Contracts, h: Habits, id: u64, block: u64) -> bool {
+    let f = g.functions[id]
+    if !w.holding.contains(id) {
+        let out = [false for _ in f.trace.blocks]
+        for t in f.trace.tests {
+            if !t.nonzero || !(f.site(t.at) is .Some(i) && c.acquires[f.sites[i].to] && !h.outside[f.sites[i].to]) { continue }
+            let without = f.trace.reach_without(t.from, t.to)
+            for b in 0..out.len() { if without[b] { out[b] = true } }
+        }
+        w.holding.insert(id, move out)
+    }
+    w.holding.get_view(id) is .Some(all) && all[block]
+}
+
+priv fn Graph.spread_outside(g: Graph, mut w: Ways, c: Contracts, h: Habits, near: Vec<Vec<(u64, u64)>>, states: Map<(u64, u64), u64>, asserts: Vec<bool>) {
+    let calls: Vec<Vec<(u64, u64)>> = [[] for _ in g.functions]
+    for to in 0..near.len() { if !asserts[to] { for s in near[to] { calls[s.0].push((s.1, to)) } } }
+    let places: Vec<Map<u64, (u64, u64)>> = [{ let at: Map<u64, (u64, u64)> = Map.new(); for b in 0..f.trace.blocks.len() { for k in 0..f.trace.blocks[b].len() { if f.trace.blocks[b][k] is .Call { at: here, .. } { at.insert(here, (b, k)) } } }; at } for f in g.functions]
+    // Whoever has just ended a transaction calls from outside, whether it was reached from there or not.
+    let queue: Vec<u64> = [id for id in 0..g.functions.len() if w.reached[id] || calls[id].any({ c => let own = states.lookup((id, c.0)) ?? GIVEN; own == 1 || own == FAILED && !w.aborting.contains(id) })]
+    // Of functions that arrived through a parameter, such as the comparators of all heaps, nobody says which one this call
+    // reaches. Each may run outside of a transaction, but that says nothing about what it calls.
+    let mixed = [!f.places_called.is_empty() && !f.places_called.all({ p => (g.links_found.into.lookup(p) ?? []).all({ x => x.starts_with("f ") || x == NOTHING }) }) for f in g.functions]
+    let waiting = [false for _ in g.functions]
+    for id in queue { waiting[id] = true }
+    let done: u64 = 0
+    while done < queue.len() {
+        let id = queue[done]
+        done += 1
+        waiting[id] = false
+        let f = g.functions[id]
+        let named = g.handed_functions(w, id)
+        // Its own calls lead nowhere, since anybody may pass another one.
+        if named is .Some(list) { for to in list { if to < w.reached.len() && !w.reached[to] && !asserts[to] && g.functions[to].shape == f.shape { w.reached[to] = true; w.from[to] = .Some(id); if !waiting[to] { waiting[to] = true; queue.push(to) } } } }
+        for (site, to) in calls[id] {
+            if named is .Some(list) && !list.contains(to) { continue }
+            let own = states.lookup((id, site)) ?? GIVEN
+            // It may still be as it was given, as in the main loop, which starts one for some of its messages only.
+            // After an abort there is none, unless another was started, but the abort itself says nothing.
+            if own & RELIED != 0 || own & FAILED != 0 && w.aborting.contains(id) || !(own == 1 || own == FAILED || own & GIVEN != 0 && w.reached[id]) { continue }
+            let place = places[id].lookup(f.sites[site].at)
+            if w.reached[id] && place is .Some((block, _)) && (!g.can_run(mut w, id, block) || g.holds_one(mut w, c, h, id, block)) { continue }
+            let grown = !w.reached[to] || f.sites[site].from_global && !w.global[to]
+            if f.sites[site].from_global { w.global[to] = true }
+            for p in 0..w.given[to].len() {
+                let next: Option<Vec<i64>> = .None
+                if f.sites[site].args.find_index({ a => a.at == p }) is .Some(a) && (try std.num.parse_i64(f.sites[site].args[a].constant.replace("true", "1").replace("false", "0"))).ok() is .Some(n) { next = .Some([n]) }
+                else if f.sites[site].args.find_index({ a => a.at == p }) is .Some(a) && f.sites[site].args[a].made_of.is_empty() && f.sites[site].args[a].gives.len() == 1 && f.sites[site].args[a].gives[0].starts_with("f ") { next = .Some([g.number_of(f.sites[site].args[a].gives[0])]) }
+                else if place is .Some((b, k)) && w.reached[id] && f.trace.blocks[b][k] is .Call { values, .. } && values.find_index({ x => x.0 == p }) is .Some(v) && f.trace.values[values[v].1] is .Param(q) && q < w.given[id].len() { next = w.given[id][q].clone() }
+                if !w.reached[to] { w.given[to][p] = move next; continue }
+                let .Some(old) = w.given[to][p].clone() else { continue }
+                let .Some(more) = next else { w.given[to][p] = .None; grown = true; continue }
+                let before = old.len()
+                for n in more { if !old.contains(n) { old.push(n) } }
+                if old.len() == before { continue }
+                grown = true
+                w.given[to][p] = if old.len() > MANY { .None } else { .Some(move old) }
+            }
+            if !w.reached[to] { w.from[to] = .Some(id) }
+            w.reached[to] = true
+            if (grown || g.functions[to].places_called.any({ x => x.starts_with("p ") })) && !waiting[to] && (!mixed[id] || named is .Some(_) || w.global[id]) { waiting[to] = true; queue.push(to) }
+        }
+    }
+}
+
+/// A function in a set of constants.
+priv fn Graph.number_of(g: Graph, place: str) -> i64 { (std.num.parse_u64(place[2..place.len()]) ?? 0).to_i64() }
+
+/// The functions that a call through a parameter reaches outside a transaction, if every caller there names one.
+priv fn Graph.handed_functions(g: Graph, w: Ways, id: u64) -> Option<Vec<u64>> {
+    let places = g.functions[id].places_called
+    if places.len() != 1 || !places[0].starts_with("p ") { return .None }
+    let words = places[0].split_whitespace()
+    let (of, at) = (std.num.parse_u64(words[1]) ?? 0, std.num.parse_u64(words[2]) ?? 0)
+    if at >= w.given[of].len() { return .None }
+    let numbers = w.given[of][at].clone()?
+    .Some([n.to_u64() for n in numbers])
+}
+
+/// Whether `block` of a function can run with what is given to it outside a transaction.
+priv fn Graph.can_run(g: Graph, mut w: Ways, id: u64, block: u64) -> bool {
+    let asked: Vec<u64> = []
+    for c in g.functions[id].trace.choices { if !asked.contains(c.param) { asked.push(c.param) } }
+    for p in asked {
+        if p >= w.given[id].len() { continue }
+        let .Some(known) = w.given[id][p].clone() else { continue }
+        let some = false
+        for n in known {
+            if !w.blocks.contains((id, p, n)) { w.blocks.insert((id, p, n), g.functions[id].trace.runs_with(p, n)) }
+            if w.blocks.get_view((id, p, n)) is .Some(runs) && runs[block] { some = true; break }
+        }
+        if !some { return false }
+    }
+    true
+}
 
 priv fn Graph.scene(g: Graph, c: Contracts, h: Habits) -> Scene {
     let callers: Vec<Vec<(u64, u64)>> = [[] for _ in g.functions]
@@ -194,7 +310,9 @@ priv fn Graph.scene(g: Graph, c: Contracts, h: Habits) -> Scene {
     for s in g.follow(mut tx, []) { states.insert((s.caller, s.site), s.own) }
     // A subtransaction is part of a transaction. And what still runs while one is taken down is guarded in ways that one cannot
     // see: it counts for nothing.
-    for name in ["AbortTransaction", "CleanupTransaction", "StartSubTransaction", "CommitSubTransaction", "AbortSubTransaction", "CleanupSubTransaction"] { if g.find(name) is .Some(id) { for i in 0..g.functions[id].sites.len() { states.insert((id, i), FAILED) } } }
+    let aborting: Set<u64> = Set.new()
+    for name in ["AbortTransaction", "AbortOutOfAnyTransaction", "CleanupTransaction", "StartSubTransaction", "CommitSubTransaction", "AbortSubTransaction", "CleanupSubTransaction"] { if g.find(name) is .Some(id) { aborting.insert(id); for i in 0..g.functions[id].sites.len() { states.insert((id, i), FAILED) } } }
+    if g.find("AbortCurrentTransaction") is .Some(id) { for (caller, _) in callers[id] { aborting.insert(caller) } }
     let levels: Vec<Map<(u64, u64), u64>> = [g.levels(CRITICAL, callers), g.levels(HOLDOFF, callers), g.levels(LWLOCKS, callers)]
     // Whoever commits is in a transaction until it holds interrupts off.
     for name in ["CommitTransaction", "PrepareTransaction"] {
@@ -205,41 +323,20 @@ priv fn Graph.scene(g: Graph, c: Contracts, h: Habits) -> Scene {
     // function that nobody in the server calls, nobody can say.
     let main = g.find("main") ?? 0
     let near: Vec<Vec<(u64, u64)>> = [[s for s in list if !g.functions[s.0].is_detour() && !g.functions[s.0].places_called.any({ p => g.unsure.contains(p) })] for list in callers]
-    let inside: Vec<bool> = [asserts[id] || !ends.contains(id) && !g.functions[id].is_detour() && id != main && id != INDIRECT && !h.outside[id] && (callers[id].is_empty() || !callers[id].all({ s => g.functions[s.0].is_detour() })) for id in 0..g.functions.len()]
-    let changed = true
-    while changed {
-        changed = false
-        for id in 0..inside.len() {
-            if !inside[id] || asserts[id] { continue }
-            if !near[id].all({ s => let own = states.lookup(s) ?? GIVEN; own & (2 | RELIED | FAILED) != 0 || own & GIVEN != 0 && inside[s.0] }) { inside[id] = false; changed = true }
-        }
-    }
+    let inside: Vec<bool> = [asserts[id] || !ends.contains(id) && !g.functions[id].is_detour() && id != main && id != INDIRECT && (callers[id].is_empty() || !callers[id].all({ s => g.functions[s.0].is_detour() })) for id in 0..g.functions.len()]
+    let ways = Ways { reached: [!x for x in inside], global: [false for _ in inside], given: [[.None for _ in f.params] for f in g.functions], from: [.None for _ in inside], blocks: Map.new(), aborting: move aborting, holding: Map.new() }
+    g.spread_outside(mut ways, c, h, near, states, asserts)
+    for id in 0..inside.len() { inside[id] = !ways.reached[id] }
     // Somebody must have started one.
     let started: Vec<bool> = [asserts[id] for id in 0..g.functions.len()]
-    changed = true
+    let changed = true
     while changed {
         changed = false
         for id in 0..started.len() { if !started[id] && callers[id].any({ s => started[s.0] || (states.lookup(s) ?? GIVEN) & (2 | RELIED) != 0 }) { started[id] = true; changed = true } }
     }
     let exposed = [!x for x in inside]
-    // How many calls away each function is from the last place that is surely outside. A long way there is mostly one that
-    // no program goes: it joins calls that were made on different conditions.
-    let away: Vec<u64> = [if exposed[id] && (id == main || h.outside[id] || ends.contains(id) || callers[id].all({ s => g.functions[s.0].is_detour() })) { 0 } else { NOWHERE_NEAR } for id in 0..g.functions.len()]
-    changed = true
-    while changed {
-        changed = false
-        for id in 0..away.len() {
-            if !exposed[id] { continue }
-            for s in near[id] {
-                let own = states.lookup(s) ?? GIVEN
-                if own & (2 | RELIED | FAILED) != 0 { continue }
-                let from = if own == 1 { 0 } else { away[s.0] }
-                if from + 1 < away[id] { away[id] = from + 1; changed = true }
-            }
-        }
-    }
-    inside = [started[id] && (!exposed[id] || away[id] > LONG) for id in 0..g.functions.len()]
-    Scene { nulls: g.parameter_nulls(c, callers), writes: g.touches(true), reads: g.touches(false), levels: move levels, contexts: g.contexts(callers), states: move states, inside: move inside, exposed: move exposed, callers: move callers }
+    inside = [started[id] && !exposed[id] for id in 0..g.functions.len()]
+    Scene { nulls: g.parameter_nulls(c, callers), writes: g.touches(true), reads: g.touches(false), levels: move levels, contexts: g.contexts(callers), states: move states, ways: move ways, inside: move inside, started: move started, exposed: move exposed, callers: move callers }
 }
 
 /// Whether argument `at` can be NULL at this call. Only for a pointer.
@@ -651,37 +748,33 @@ priv fn Graph.claim_needed(g: Graph, c: Contracts, x: Callback, calls: Vec<(u64,
         if p < g.functions[id].uses.len() && g.functions[id].uses[p].tested { if g.functions[id].uses[p].needed { asserts = true } else { goes = true } }
     }
     let unguarded = calls.any({ s => !g.functions[s.0].sites[s.1].guarded })
-    let answer = if goes && fails { ("error", "proved") } else if goes { ("optional", "proved") } else if left_out && !fails { ("required", "strict") } else if asserts { ("required", "proved") } else if fails { ("error", "proved") }
+    let answer = if goes && fails { ("error", "proved") } else if goes && unguarded { ("required", "strict") } else if goes { ("optional", "proved") } else if left_out && !fails { ("required", "strict") } else if asserts { ("required", "proved") } else if fails { ("error", "proved") }
         else if calls.is_empty() { ("required", "strict") } else if unguarded { ("required", "proved") } else { ("required", "strict") }
     k.needed = answer.0.clone()
     k.needed_grade = answer.1.clone()
-    if k.needed_grade == "strict" { k.open.push(if left_out { "when it may be missing: core leaves it out somewhere, but no call asks whether it is there" } else { "whether it may be missing" }) }
+    if k.needed_grade == "strict" { k.open.push(if left_out { "when it may be missing: core leaves it out somewhere, but no call asks whether it is there" } else if goes { "whether it may be missing: some calls ask, others do not" } else { "whether it may be missing" }) }
 }
 
-/// The shortest chain of calls to one of `calls` on which nothing shows that a transaction was started.
+/// Whether a call is made inside a transaction, or while one is taken down. With `somehow` it is enough that it can be.
+priv fn Scene.within(sc: Scene, call: (u64, u64), somehow: bool) -> bool {
+    let own = sc.states.lookup(call) ?? GIVEN
+    if own & RELIED != 0 || own & FAILED != 0 && sc.ways.aborting.contains(call.0) { return true }
+    if own & GIVEN == 0 { return own & 2 != 0 }
+    if somehow { own & 2 != 0 || sc.started[call.0] } else { sc.inside[call.0] }
+}
+
+/// A chain of calls to one of `calls` on which nothing shows that a transaction was started.
 priv fn Graph.way_without(g: Graph, sc: Scene, calls: Vec<(u64, u64)>) -> str {
-    let came: Map<u64, u64> = Map.new()
-    let now: Vec<u64> = []
-    for x in calls { let own = sc.states.lookup(x) ?? GIVEN; if own & (2 | RELIED | FAILED) == 0 && (own == 1 || sc.exposed[x.0]) && !came.contains(x.0) { came.insert(x.0, x.0); if own == 1 { return g.functions[x.0].name.clone() }; now.push(x.0) } }
-    while !now.is_empty() {
-        let next: Vec<u64> = []
-        for x in now {
-            let id = x
-            let last = sc.callers[x].is_empty() || g.functions[x].is_detour()
-            for s in sc.callers[x] {
-                let own = sc.states.lookup(s) ?? GIVEN
-                if own & (2 | RELIED | FAILED) != 0 || own != 1 && !sc.exposed[s.0] || g.leads_everywhere(s.0) || came.contains(s.0) { continue }
-                came.insert(s.0, id)
-                if own == 1 { id = s.0; last = true; break }
-                next.push(s.0)
-            }
-            if last {
-                let (out, at) = (g.functions[id].name.clone(), id)
-                while (came.lookup(at) ?? at) != at { at = came.lookup(at) ?? at; out.push(" > ${g.functions[at].name}") }
-                return out
-            }
+    for x in calls {
+        let own = sc.states.lookup(x) ?? GIVEN
+        if sc.within(x, false) || own != 1 && !sc.exposed[x.0] { continue }
+        let (out, at) = (g.functions[x.0].name.clone(), x.0)
+        for _ in 0..40 {
+            let .Some(up) = sc.ways.from[at] else { break }
+            out = "${g.functions[up].name} > $out"
+            at = up
         }
-        now = move next
+        return out
     }
     "nobody knows"
 }
@@ -697,8 +790,14 @@ priv fn Graph.held_word(g: Graph, sc: Scene, which: u64, calls: Vec<(u64, u64)>)
 priv fn Graph.claim_backend(g: Graph, c: Contracts, h: Habits, v: Verdicts, sc: Scene, calls: Vec<(u64, u64)>, implementations: Vec<u64>, mut k: CallbackClaim) {
     if calls.is_empty() { return }
     let without = calls.any({ s => let own = sc.states.lookup(s) ?? GIVEN; own == 1 || h.outside[s.0] && c.transaction[s.0] != .Always })
-    let within = calls.all({ s => let own = sc.states.lookup(s) ?? GIVEN; own & (2 | RELIED | FAILED) != 0 || own & GIVEN != 0 && sc.inside[s.0] })
-    if within { k.state = "transaction"; k.state_grade = if calls.all({ s => c.transaction[s.0] == .Always || c.snapshot[s.0] == .Always }) { "proved" } else { "shown" } }
+    let within = !without && calls.all({ s => sc.within(s, false) })
+    // What core puts there runs at the same calls. If all of it needs a transaction, then a way without one is a way that no
+    // program goes.
+    let needing = [id for id in implementations if c.transaction[id] == .Always || c.snapshot[id] == .Always].len()
+    let instead = k.default != "" && g.find(k.default) is .Some(d) && (c.transaction[d] == .Always || c.snapshot[d] == .Always)
+    let somehow = calls.all({ s => sc.within(s, true) })
+    if !within && somehow && (instead || needing >= ENOUGH && needing == implementations.len()) { k.state = "transaction"; k.state_grade = "shown" }
+    else if within { k.state = "transaction"; k.state_grade = if calls.all({ s => c.transaction[s.0] == .Always || c.snapshot[s.0] == .Always }) { "proved" } else { "shown" } }
     else if without { k.state = "none"; k.state_grade = "shown" }
     else { k.state = "none"; k.state_grade = "strict"; k.open.push("whether a transaction is open: ${g.way_without(sc, calls)}") }
     let contexts: Vec<str> = []
@@ -716,7 +815,7 @@ priv fn Graph.claim_backend(g: Graph, c: Contracts, h: Habits, v: Verdicts, sc: 
     let raise = [id for id in implementations if !g.functions[id].raises.is_empty() || v.throws[id] == .Error && g.functions[id].calls.any({ s => !g.functions[s.to].raises.is_empty() })]
     if k.critical == "yes" { k.error = "must not"; k.error_grade = "proved" }
     else if calls.any({ s => (sc.states.lookup(s) ?? GIVEN) & FAILED != 0 || sc.callers[s.0].any({ x => (sc.states.lookup(x) ?? GIVEN) & FAILED != 0 }) }) { k.error = "must not"; k.error_grade = "strict"; k.open.push("whether it may raise an error: it also runs while a transaction ends") }
-    else if k.critical == "not seen" && within { k.error = "may"; k.error_grade = "shown" }
+    else if k.critical == "not seen" && k.state == "transaction" { k.error = "may"; k.error_grade = "shown" }
     else if k.critical == "not seen" && k.state_grade != "strict" && raise.len() >= ENOUGH { k.error = "may"; k.error_grade = "shown" }
     else { k.error = "must not"; k.error_grade = "strict"; k.open.push("whether it may raise an error") }
 }

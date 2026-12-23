@@ -10,21 +10,25 @@ assertions() { printf '%s\n' $FLAGS | cat - "$INC/pg_config.h" | grep -qE '^(-D|
 # Exact counts hold for one kind of build: macOS arm64, assertions on.
 reference_build() { [ "$OS" = darwin ] && [ "$(uname -m)" = arm64 ] && assertions; }
 
-# generator OUT      builds bindgen
-generator() { cp -R "$PROBES/bindings/common/gen" "$WORK/gen"; (cd "$WORK/gen" && must blood build -o "$1"); }
+# generator OUT      bindgen, compiled once for all tests
+generator() { GEN=$(digest "$PROBES/bindings/common/gen"); once "generator-$GEN" compile_generator; ln -sf "$MADE/bindgen" "$1"; copy_generator "$WORK"; }
+copy_generator() { mkdir "$1/gen"; cp -R "$PROBES"/bindings/common/gen/* "$1/gen"; }       # not its .blood
+compile_generator() { copy_generator "$1"; (cd "$1/gen" && must blood build -o "$1/bindgen"); }
+server_id() { echo "$1 $(ls -lL "$1/postgres") $GEN" | cksum | tr ' ' -; }      # of the server in BIN and of the generator
 
 server_exports() { if [ "$OS" = darwin ]; then nm -gU "$1" | awk '{ print substr($3, 2) }'; else nm -D --defined-only "$1" | awk '{ sub(/@.*/, "", $3); print $3 }'; fi | sort -u; }
 
 # bindings BIN DIR   writes a complete pgsys package for one server into DIR. A file `rules` in the
 # current directory adds macros (gen/src/rules.blood).
-bindings() { use_server "$1"; mkdir -p "$2/src"
-  FLAGS="$FLAGS -I$2"
+bindings() { use_server "$1"; once "bindings-$(server_id "$1")-$(cat $([ -f rules ] && echo rules) < /dev/null | cksum | tr ' ' -)" write_bindings "$1"
+  mkdir -p "$2"; cp -R "$MADE/." "$2"; FLAGS="$FLAGS -I$2 -ivfsoverlay $2/overlay.yaml -idirafter $2/missing"; }
+write_bindings() { mkdir -p "$2/src"; FLAGS="$FLAGS -I$2"
   cp "$PROBES"/bindings/common/gen/base/*.blood "$2/src"; cp "$PROBES"/bindings/common/gen/base/pgood.? "$2"
   cat $([ -f rules ] && echo rules) < /dev/null > "$2/rules"
   settle "$2"
   sort_macros "$2/all.h" "$2/macros"
   server_exports "$1/postgres" > "$2/exports"
-  "$WORK/bindgen" "$2" "$INC" "$2/all.h" "$2/exports" "$2/macros/integers" $FLAGS > "$2/log" 2>&1 || { bad "bindgen" "$(head -30 "$2/log")"; exit 1; }; }
+  "$WORK/bindgen" "$2" "$INC" "$2/all.h" "$2/exports" "$2/macros/integers" $FLAGS > "$2/log" 2>&1 || { bad "bindgen" "$(head -30 "$2/log")"; return 1; }; }
 
 # variant DIR OPTION|-OPTION..   the package that a build of the current server with these options in pg_config.h
 # switched on, or off, would give. Expects $PWD/built from `bindings`, and SERVER_INC and SERVER_FLAGS, its INC and
