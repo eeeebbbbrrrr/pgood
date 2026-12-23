@@ -1,0 +1,69 @@
+/// Holds each contract against the headers of this install. A contract was learned from one minor version and may be used
+/// with another, and a fix can change a function: 18.7 has one that gives a `bool` where 18.6 gave a list. `c_type` in the
+/// contract is the signature that it was learned from. No name of a Postgres function is in this file.
+namespace bindgen
+
+/// The contracts that fit, and a line for report.txt about each function whose own contract does not.
+pub struct Fitting { pub claims: Vec<rules.Claim>, pub report: Vec<str> }
+
+/// For each function, the contract of this major, `all[own]`. If that does not fit, the one of the nearest other major that
+/// has the signature of the headers: a change that was made in one minor version is mostly older in the next major.
+pub fn fitting(m: headers.Model, f: headers.Facts, bound: Map<str, Below>, more: Vec<headers.Function>, all: Vec<rules.Contracts>, own: u64) -> Fitting {
+    let out = Fitting { claims: [], report: [] }
+    let order: Vec<u64> = [i for i in 0..all.len() if i != own]
+    let major = rules.major_of(all[own].version).to_i64()
+    order.sort_by_key { i => let d = rules.major_of(all[i].version).to_i64() - major; if d < 0 { -d * 2 + 1 } else { d * 2 } }
+    let elsewhere: Map<str, Vec<rules.Claim>> = Map.new()
+    for c in all[own].claims {
+        let .Some(below) = bound.get_view(c.function) else { continue }
+        let .Some(x) = declared(m, more, c.function) else { continue }
+        let why = misfit(m, f, c, x, below)
+        if why == "" { out.claims.push(c.clone()); continue }
+        if elsewhere.is_empty() { for i in order { for o in all[i].claims { let list = elsewhere.remove(o.function) ?? []; list.push(o.clone()); elsewhere.insert(o.function.clone(), move list) } } }
+        let found = ""
+        for o in elsewhere.lookup(c.function) ?? [] {
+            if misfit(m, f, o, x, below) == "" { out.claims.push(o.clone()); found = "; the contract for `${o.c_type}` of another major fits"; break }
+        }
+        if found == "" { found = "; it is not in pgapi" }
+        out.report.push("${c.function}: its contract is for `${c.c_type}` and does not fit `${x.typ}`: $why$found")
+    }
+    out
+}
+
+pub fn declared(m: headers.Model, more: Vec<headers.Function>, name: str) -> Option<headers.Function> {
+    if m.functions.get_view(name) is .Some(x) { return .Some(x.to_owned()) }
+    for x in more { if x.name == name { return .Some(x.clone()) } }
+    .None
+}
+
+/// The result and the parameters of a C function type in Blood. A type that the headers do not have is its C text.
+priv fn shape_of(m: headers.Model, f: headers.Facts, c_type: str) -> Vec<str> {
+    let .Fn { params, ret, .. } = m.ctype(c_type, "") else { return [] }
+    let need = Needed.new()
+    let out = [if ret.view() is .Void { "void" } else { blood_type(m, f, ret.view(), mut need) ?? "?" }]
+    for p in params { out.push(blood_type(m, f, headers.decay(p.clone()), mut need) ?? "?") }
+    out
+}
+
+/// What is wrong with `c` for the function `x`, "" if nothing is.
+pub fn misfit(m: headers.Model, f: headers.Facts, c: rules.Claim, x: headers.Function, below: Below) -> str {
+    let (learned, here) = (shape_of(m, f, c.c_type), shape_of(m, f, x.typ))
+    if learned.is_empty() || here.is_empty() { return "one of them is not a function" }
+    if learned.len() != here.len() || x.args.len() + 1 != here.len() || below.params.len() + 1 != here.len() { return "another number of parameters" }
+    if learned[0] != here[0] || learned[0] == "?" { return "another result" }
+    for i in 1..here.len() { if learned[i] != here[i] || learned[i] == "?" { return "parameter $i has another type" } }
+    if c.params.len() != x.args.len() { return "it describes another number of parameters than its own signature has" }
+    for i in 0..x.args.len() {
+        let name = x.args[i].name.clone()
+        if name != "" && c.params[i].name != name && c.params.any({ p => p.name == name }) { return "another order of parameters" }
+    }
+    // What the contract says must also be possible for such types.
+    let names = [p.name.clone() for p in c.params]
+    for n in c.from { if n != "(the context)" && !names.contains(n) { return "it speaks of $n, which is no parameter" } }
+    if (c.result == "void") != (below.result == "") { return "it is wrong about whether there is a result" }
+    if c.null == "maybe" && !can_be_missing(below.result) { return "its result cannot be NULL" }
+    for i in 0..names.len() { if c.params[i].null == "maybe" && !can_be_missing(below.params[i]) { return "${names[i]} cannot be NULL" } }
+    ""
+}
+/// A pointer, or a number for which 0 is none.
+priv fn can_be_missing(t: str) -> bool { let zero = zero_of(t); t.starts_with("std.ffi.") || zero != "" && zero != "false" && zero != "0.0" }

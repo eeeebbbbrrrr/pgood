@@ -1,0 +1,99 @@
+/// A server whose functions are not those that the contracts were learned from.
+namespace bindgen
+
+priv const OTHER_HEADER: str = """
+#include "postgres.h"
+#define PG_VERSION_NUM 180007
+typedef struct MemoryContextData { int id; } MemoryContextData;
+typedef MemoryContextData *MemoryContext;
+extern MemoryContext CurrentMemoryContext;
+typedef struct Thing { int id; } Thing;
+typedef struct Other { int id; } Other;
+extern Thing *same(Thing *a, int n);
+extern bool backported(Thing *a);
+extern bool result_changed(Thing *a);
+extern Thing *result_gone(Thing *a);
+extern void result_new(Thing *a);
+extern Thing *one_more(Thing *a, int n);
+extern Thing *one_less(Thing *a);
+extern Thing *swapped(Thing *to, Thing *from);
+extern Thing *renamed(Thing *source);
+extern Thing *other_kind(Other *a);
+extern Thing *other_number(Thing *a, int64 n);
+extern bool never_null(Thing *a);
+extern Thing *speaks_of_another(Thing *a);
+"""
+priv const OTHER_SERVER: str = """
+#include "access/things.h"
+MemoryContext CurrentMemoryContext;
+Thing *same(Thing *a, int n) { return a; }
+bool backported(Thing *a) { return true; }
+bool result_changed(Thing *a) { return true; }
+Thing *result_gone(Thing *a) { return a; }
+void result_new(Thing *a) { }
+Thing *one_more(Thing *a, int n) { return a; }
+Thing *one_less(Thing *a) { return a; }
+Thing *swapped(Thing *to, Thing *from) { return to; }
+Thing *renamed(Thing *source) { return source; }
+Thing *other_kind(Other *a) { return 0; }
+Thing *other_number(Thing *a, int64 n) { return a; }
+bool never_null(Thing *a) { return true; }
+Thing *speaks_of_another(Thing *a) { return a; }
+"""
+/// `result` may be NULL and is part of the first parameter, or is a plain value.
+priv fn contract(major: u32, name: str, c_type: str, params: str, lent: bool) -> str {
+    let names = [p.clone() for p in params.split(" ")]
+    let params = [rules.ParamClaim { name: n.clone(), null: if n == "n" { "" } else { "never" } } for n in names]
+    let c = rules.Claim { majors: [major], function: name.clone(), header: "access/things.h", c_type: c_type.clone(), result: if c_type.starts_with("void") { "void" } else if lent { "borrowed" } else { "value" }, null: if lent { "maybe" } else { "" }, state: "anytime", state_grade: "proved", throws: "error", from: if lent { [if name == "speaks_of_another" { "b" } else { names[0].clone() }] } else { [] }, params }
+    std.json.encode(c)
+}
+
+test "a contract that does not fit the headers is not used" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let lines: Vec<str> = [
+            "{\"format\":1,\"read\":[\"17.1\",\"18.1\",\"19.1\"],\"modes\":[]}"
+            contract(18, "same", "Thing *(Thing *, int)", "a n", true)
+            contract(18, "backported", "Thing *(Thing *)", "a", true)
+            contract(17, "backported", "Thing *(Thing *)", "a", true)
+            contract(19, "backported", "bool (Thing *)", "a", false)
+            contract(18, "result_changed", "Thing *(Thing *)", "a", true)
+            contract(18, "result_gone", "void (Thing *)", "a", false)
+            contract(18, "result_new", "Thing *(Thing *)", "a", true)
+            contract(18, "one_more", "Thing *(Thing *)", "a", true)
+            contract(18, "one_less", "Thing *(Thing *, int)", "a n", true)
+            contract(18, "swapped", "Thing *(Thing *, Thing *)", "from to", true)
+            contract(18, "renamed", "Thing *(Thing *)", "a", true)
+            contract(18, "other_kind", "Thing *(Thing *)", "a", true)
+            contract(18, "other_number", "Thing *(Thing *, int)", "a n", true)
+            contract(18, "never_null", "bool (Thing *)", "a", true)
+            contract(18, "speaks_of_another", "Thing *(Thing *)", "a", true)
+        ]
+        let s = Small { headers: [("access/things.h", OTHER_HEADER)], server: OTHER_SERVER, contracts: std.text.join(lines, "\n") }
+        let _ = bind_small(t.path(), s)?
+        let said = blood("check", t.path())?
+        if said != "" { std.sys.Stdio.eprintln(said) }
+        assert said == ""
+        let api = std.sys.Fs.read_text("${t.path()}/out/src/pgapi.blood")?
+        let typed: Vec<str> = []
+        for l in api.lines() { if l.starts_with("    fn ") && l.ends_with(";") { typed.push(l[7..l.find("(") ?? 7].clone()) } }
+        typed.sort()
+        assert typed == ["backported", "renamed", "same"]
+        assert api.contains("fn backported(a: Thing) -> bool")
+        let report = std.sys.Fs.read_text("${t.path()}/out/report.txt")?
+        for (name, why) in [
+            ("backported", "another result; the contract for `bool (Thing *)` of another major fits")
+            ("result_changed", "another result; it is not in pgapi")
+            ("result_gone", "another result; it is not in pgapi")
+            ("result_new", "another result; it is not in pgapi")
+            ("one_more", "another number of parameters; it is not in pgapi")
+            ("one_less", "another number of parameters; it is not in pgapi")
+            ("swapped", "another order of parameters; it is not in pgapi")
+            ("other_kind", "parameter 1 has another type; it is not in pgapi")
+            ("other_number", "parameter 2 has another type; it is not in pgapi")
+            ("never_null", "its result cannot be NULL; it is not in pgapi")
+            ("speaks_of_another", "it speaks of b, which is no parameter; it is not in pgapi")
+        ] { assert report.lines().any({ l => l.starts_with("$name: its contract is for ") && l.ends_with(why) }) }
+    }
+}

@@ -412,6 +412,8 @@ Seven more pairs have one caller each, such as `InitWalRecovery`; those are ques
 | Left out | 1,298 | 1,385 | 1,284 | 1,355 | 1,404 |
 | `blood check`, seconds | 7 | 8 | 9 | 11 | 12 |
 
+**A contract is used only for the signature that it was learned from.** Users have other minors than we read, and a fix can change a function: `remove_useless_self_joins` returns a list in 18.6 and a `bool` in 18.7. So `bindgen` compares `c_type` in each contract with the headers of the install: the result, and the number, order and types of the parameters. It also checks that the contract is possible for those types: a `bool` cannot be NULL. If the contract of this major does not fit, it takes that of the nearest major whose signature does, here 19's. If there is none, the function is only in `pgsys`. `report.txt` lists each case.
+
 `typed.txt` beside the package says why each function was left out. **Callbacks (5.4, 5.5) are not generated yet.**
 
 ### 5.1 Types and services

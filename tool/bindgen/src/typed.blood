@@ -10,6 +10,8 @@ pub struct Typed {
     pub full: u64, pub partial: u64
     /// What a build for an extension needs for the callbacks that it implements.
     pub callbacks: Vec<Piece>
+    /// For report.txt: contracts that do not fit these headers.
+    pub misfits: Vec<str>
 }
 
 /// What the generator knows of one install.
@@ -36,11 +38,12 @@ priv const SERVICES: str = "Backend Transaction"
 priv fn is_true_or_false(c: rules.Claim) -> bool { c.result == "value" && c.c_type.starts_with("bool (") }
 
 /// The parameters and the result as `pgsys` has them, for each function that it has.
-pub fn bound_functions(m: headers.Model, f: headers.Facts, bound: Map<str, bool>) -> Map<str, Below> {
+/// `more` are those that no header declares.
+pub fn bound_functions(m: headers.Model, f: headers.Facts, bound: Map<str, bool>, more: Vec<headers.Function>) -> Map<str, Below> {
     let out: Map<str, Below> = Map.new()
     let need = Needed.new()
     bound.for_each { name, fails =>
-        let .Some(x) = m.functions.get_view(name) else { return }
+        let .Some(x) = declared(m, more, name) else { return }
         let params = [qualified(blood_type(m, f, headers.decay(m.ctype(a.typ, "")), mut need) ?? "()") for a in x.args]
         let result = match m.ctype(x.typ, "") { .Fn { ret, .. } => if ret.view() is .Void { "" } else { qualified(blood_type(m, f, ret.view(), mut need) ?? "()") }, _ => "" }
         out.insert(name.clone(), Below { params: move params, result, fails })
@@ -268,10 +271,10 @@ priv fn Module.with_modes(mut m: Module, mut o: Operation, bounds: Vec<str>, giv
 }
 
 /// `all` is what is known of every major, and `major` the one to write the module for.
-pub fn emit(headers_: headers.Model, facts: headers.Facts, bound: Map<str, bool>, all: Vec<rules.Contracts>, major: u32) -> Typed {
-    let .Some(own) = all.find_index({ v => rules.major_of(v.version) == major }) else { return Typed { text: "", left_out: ["pgapi: nothing is known about Postgres $major"], full: 0, partial: 0, callbacks: [] } }
-    let below = bound_functions(headers_, facts, bound)
-    let claims = [c.clone() for c in all[own].claims if below.contains(c.function)]
+pub fn emit(headers_: headers.Model, facts: headers.Facts, bound: Map<str, bool>, all: Vec<rules.Contracts>, major: u32, more: Vec<headers.Function>) -> Typed {
+    let .Some(own) = all.find_index({ v => rules.major_of(v.version) == major }) else { return Typed { text: "", left_out: ["pgapi: nothing is known about Postgres $major"], full: 0, partial: 0, callbacks: [], misfits: [] } }
+    let below = bound_functions(headers_, facts, bound, more)
+    let Fitting { claims, report } = fitting(headers_, facts, below, more, all, own)
     let others: Vec<Vec<rules.Claim>> = [v.claims.clone() for v in all]
     let names = Names.new(headers_)
     let s = Install { plan: plan(names, claims, others), names: move names, bound: move below }
@@ -300,7 +303,7 @@ pub fn emit(headers_: headers.Model, facts: headers.Facts, bound: Map<str, bool>
     if direct != "" { text.push("/// Calls that write into Blood variables.\npub extern service Direct {\n$direct}\n") }
     text.push(services)
     text.push(m.generic)
-    Typed { text: move text, left_out: m.left_out.clone(), full: m.full, partial: m.partial, callbacks: move pieces }
+    Typed { text: move text, left_out: m.left_out.clone(), full: m.full, partial: m.partial, callbacks: move pieces, misfits: move report }
 }
 
 /// Blood has methods only on types whose names begin with a capital letter.
@@ -380,11 +383,11 @@ priv fn Module.types(mut m: Module, s: Install, modes: Map<str, str>) -> str {
 }
 
 /// Adds `src/pgapi.blood` to a package that `bind` has made, from the text of rules/contracts.jsonl. The result is
-/// whether it has `Direct`, which the bundle `pgsys.Headers` must then name.
-pub fn write_typed(out: str, m: headers.Model, f: headers.Facts, bound: Map<str, bool>, contracts: str, major: u32) -> bool needs { std.sys.Fs } fails { std.sys.IoError, headers.Stuck } {
+/// whether it has `Direct`, which the bundle `pgsys.Headers` must then name, and lines for report.txt.
+pub fn write_typed(out: str, m: headers.Model, f: headers.Facts, bound: Map<str, bool>, contracts: str, major: u32, more: Vec<headers.Function>) -> (bool, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, headers.Stuck } {
     let all = rules.read_contracts(contracts) catch { rules.BadContracts { line, why } => fail headers.Stuck { why: "rules/contracts.jsonl:$line: $why" } }
-    let t = emit(m, f, bound, all, major)
+    let t = emit(m, f, bound, all, major, more)
     std.sys.write_text("$out/src/pgapi.blood", t.text)?
     std.sys.write_text("$out/typed.txt", "full\t${t.full}\npartial\t${t.partial}\nleft out\t${t.left_out.len()}\n${std.text.join(t.left_out, "\n")}\n")?
-    t.text.contains("extern service Direct")
+    (t.text.contains("extern service Direct"), t.misfits.clone())
 }
