@@ -1,0 +1,47 @@
+namespace project
+
+/// A project with one file, projected for 18, and glue for its function `f`.
+priv fn reported(diagnostic: str) -> str {
+    provide { std.sys.MemFs } {
+        try {
+            std.sys.Fs.make_dir_all("/q/src")?
+            std.sys.write_text("/q/package.blood", "Package { name: \"q\" }")?
+            std.sys.write_text("/q/src/q.blood", "namespace q\n\n@pg.fn pub fn f() -> i32 { \"a\" }\n")?
+            let w = project(Project { root: "/q", name: "q", settings: Settings { versions: [18], usual: 18 } })?
+            let glue = "namespace glue\n@export(\"${w.items[0].symbol()}\") pub fn f_() { }\n"
+            let (f, own) = fault_in(diagnostic, "q", glue, w)
+            "${if own { "own" } else { "glue" }} ${f.show(1)}"
+        } catch { _ => "failed" }
+    }
+}
+test "Blood's report becomes a place, a reason and the author's line" {
+    assert reported("[check] rejected type_mismatch: expected `i32`, found `str` (q.f) at q/src/q.blood:3:28 (expr 1)\n  --> q/src/q.blood:3:28\n   |\n") ==
+        "own src/q.blood:3:28: expected `i32`, found `str` [type_mismatch]\n  3 | @pg.fn pub fn f() -> i32 { \"a\" }\n    |                            ^\n"
+}
+test "other places and hints follow" {
+    let s = reported("[access] rejected borrowed: `a` is borrowed (q.f) at q/src/q.blood:3:8 (expr 1)\n  --> q/src/q.blood:3:8\n at q/src/q.blood:1:1 (expr 0): borrowed here\n  hint: let it go")
+    assert s.ends_with("  src/q.blood:1:1: borrowed here\n  hint: let it go\n")
+}
+test "a mistake in glue is told at the author's function" {
+    let at = "at glue/src/glue.blood:2:1 (expr 1)\n  --> glue/src/glue.blood:2:1"
+    assert reported("[check] rejected service_wiring: this call needs `std.sys.Fs` (glue.f_) $at").starts_with("glue src/q.blood:3:1: `f` needs `std.sys.Fs`, which functions that Postgres calls do not have")
+    assert reported("[check] rejected type_mismatch: expected `pgood.Error`, found `q.Bad` (glue.f_) $at").starts_with("glue src/q.blood:3:1: `f` fails with `q.Bad`, but")
+}
+test "a mistake that is nobody's function is ours" {
+    assert reported("[check] rejected odd: what is this (pgood.x) at pgsys/src/a.blood:2:1 (expr 1)\n  --> pgsys/src/a.blood:2:1").contains("this is a bug in PGOOD")
+}
+test "the same mistake in several majors is told once" {
+    let f = fault("a", 1, 2, "x", "why", "text")
+    let all = merged([(15, f.clone()), (16, f), (16, fault("a", 1, 1, "x", "why", "text"))])
+    assert all.len() == 2 && all[0].majors == [16] && all[1].majors == [15, 16]
+    assert all[1].show(3).starts_with("a:1:2: why [x] (pg15, pg16)\n") && all[1].show(2).starts_with("a:1:2: why [x]\n")
+}
+test "a line of the script leads back to the author's" {
+    let script = "-- made by pgood\n\n-- src/a.blood:12 geo.f\nCREATE FUNCTION f();\n\n-- sql/b.sql:1 b\nSELECT 1;\n  SELCT 2;"
+    assert origin(script, 4) == .Some(("src/a.blood", 12)) && origin(script, 8) == .Some(("sql/b.sql", 1)) && origin(script, 1) == .None
+    assert same_line("a\nSELECT 1;\n  SELCT 2;\n", 1, "SELCT 2;") == (3, 3)
+    assert same_line("a\nb", 2, "CREATE FUNCTION f();") == (2, 1)
+}
+test "a slice has the whole blocks that were asked for" {
+    assert slice("a x\nb\n\nc\n\nd x", ["x"]) == "a x\nb\n\nd x" && slice("a\n\nb", []) == "a\n\nb" && slice("a", ["z"]).is_empty()
+}
