@@ -15,7 +15,7 @@ pub fn bindings(p: base.Paths, i: postgres.Install) -> Bindings needs { std.sys.
     parts.push(contracts.clone())
     parts.push(reviewed.clone())
     let dir = "${p.shared}/bindings/${base.key_of(parts)}"
-    let r = bindgen.Request { out: dir.clone(), include_dir: i.include_dir.clone(), postgres: "${i.bin}/postgres", cppflags: i.cppflags.clone(), fixed: p.fixed.clone(), rules: base.read(p.rules)?, clang: clang.clone(), contracts, reviewed }
+    let r = bindgen.Request { major: i.major.to_u64(), out: dir.clone(), include_dir: i.include_dir.clone(), postgres: "${i.bin}/postgres", cppflags: i.cppflags.clone(), fixed: p.fixed.clone(), rules: base.read(p.rules)?, clang: clang.clone(), contracts, reviewed }
     let b = Bindings { dir: dir.clone(), flags: r.flags(), blood: if clang == "clang" { [p.blood.clone()] } else { ["env", "BLOOD_CC=$clang", p.blood.clone()] } }
     let _ = base.once(dir) {
         std.sys.Stdio.eprintln("making bindings for ${i.version}")

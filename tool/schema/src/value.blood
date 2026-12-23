@@ -43,6 +43,13 @@ priv fn handle(t: str) -> Option<(str, str, str)> {
         "pgood.Bytea" => .Some(("bytea", "Bytea", ""))
         "pgood.Jsonb" => .Some(("jsonb", "Jsonb", ""))
         "pgood.Name" => .Some(("name", "Name", ""))
+        "pgood.Numeric" => .Some(("numeric", "Numeric", ""))
+        "pgood.Range<i32>" => .Some(("int4range", "Range<i32>", ""))
+        "pgood.Range<i64>" => .Some(("int8range", "Range<i64>", ""))
+        "pgood.Range<pgood.Numeric>" => .Some(("numrange", "Range<pgood.Numeric>", ""))
+        "pgood.Range<pgood.Date>" => .Some(("daterange", "Range<pgood.Date>", ""))
+        "pgood.Range<pgood.Timestamp>" => .Some(("tsrange", "Range<pgood.Timestamp>", ""))
+        "pgood.Range<pgood.TimestampTz>" => .Some(("tstzrange", "Range<pgood.TimestampTz>", ""))
         _ => .None
     }
 }
@@ -117,7 +124,7 @@ pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool) -> Option<Taken> {
         k = Taken { sql: .Some(plain(sql)), abi: ["u64", "u64"], c: ["uint64", "uint64"], before: "\tstruct varlena *v$n = ${unless_null}PG_GETARG_VARLENA_PP($n);\n", value: read, null: "a$n == 0", fallible: t == "str" }
         k.gives = if strict { ["(uint64) VARDATA_ANY(v$n)", "VARSIZE_ANY_EXHDR(v$n)"] } else { ["v$n ? (uint64) VARDATA_ANY(v$n) : 0", "v$n ? VARSIZE_ANY_EXHDR(v$n) : 0"] }
     } else if handle(t) is .Some((sql, name, as_)) {
-        k = Taken { sql: .Some(plain(sql)), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: "pgood.$name.from_datum(cx_, pgsys.Datum { v: a$n })$as_", null: "a$n == 0" }
+        k = Taken { sql: .Some(plain(sql)), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: if name.contains("<") { "pgood.value<pgood.$name>(cx_, a$n)" } else { "pgood.$name.from_datum(cx_, pgsys.Datum { v: a$n })$as_" }, null: "a$n == 0" }
     } else if inside(t, "pgood.Array<", ">") is .Some(e) {
         let .Some(sql) = element(e, false) else { return .None }
         k = Taken { sql: .Some(plain("$sql[]")), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: "pgood.array_in<$e>(cx_, a$n)", null: "a$n == 0" }

@@ -478,12 +478,13 @@ The generator accepts a type as `Pod` only when its `typlen`, `typalign` and the
 
 ### 7.4 `numeric`
 
-The layout is private to `numeric.c`, so we do not read it.
+`pgood.Numeric` is a handle ([`numeric.blood`](../../runtime/pgood/numeric.blood)).
 
-- `Numeric` is a handle. Arithmetic, comparison and rounding are `pgapi.builtins.numeric_add` and the rest, the functions that SQL uses.
-- `Numeric.from_i64(cx, v)?` uses `int64_to_numeric`.
-- `n.to_i64()?` uses the version's no-throw form: `numeric_int4_opt_error` exists on 15 to 18, `numeric_int8_opt_error` on 17 and 18, and 19 renames both to `*_safe` with an error context (VERIFIED in headers). On 15 and 16 `to_i64` goes through a guarded `numeric_int8`.
-- `n.to_decimal()?` decodes `numeric_send` output, a public and stable format, into `pkg/decimal`'s 16-byte `Decimal`. Error `22003` when it does not fit. That type holds far fewer digits than `numeric`, so the conversion is never implicit: the author asks for it by writing `Decimal`.
+- **Reading is in place.** `n.read()?` gives the digits over Postgres's own bytes, and `to_i64`, `to_f64` and `text` work them out: no call into Postgres, no allocation for a number that fits. The layout is private to `numeric.c`, but it is on disk in every table and in every `jsonb`, so it cannot change. The `jsonb` reader uses the same code. Tests compare it with what Postgres prints and casts.
+- `to_i64` is `.None` for a fraction, NaN, an infinity, and what does not fit. It never rounds.
+- **Computing is Postgres's.** `plus`, `minus`, `times`, `over`, `round` and `compare` call the functions behind SQL's operators, with their precision and their errors. So do `cx.numeric(text)?`, `cx.numeric_of(i64)?` and `cx.numeric_of_f64(f64)?`.
+- `n.to_owned()?` copies it into a `pgood.OwnedNumeric`, for the state of an aggregate or a cache. `lend(cx)?` gives the handle back.
+- `Decimal` of `pkg/decimal` is not connected. It holds far fewer digits.
 
 ### 7.5 `json` and `jsonb`
 
@@ -517,16 +518,15 @@ match doc.read()?.get("city")? { .Some(.Text(name)) => .Some(name.to_owned()), _
 ### 7.7 Ranges
 
 ```blood
-@derive(Copy) pub enum RangeBound<T> { Unbounded, Inclusive { v: T }, Exclusive { v: T } }
+@derive(Copy) pub enum RangeBound<T> { Unbounded, Inclusive(T), Exclusive(T) }
 @derive(Copy) pub enum RangeOf<T> { Empty, Span { lower: RangeBound<T>, upper: RangeBound<T> } }
-
-pub fn Range.parts<T>(r: Range<T>) -> RangeOf<T> ..                               // range_deserialize, guarded
-pub fn Range.make<T>(cx: Context, r: RangeOf<T>) -> Range<T> from { cx } ..
 ```
 
-`parts` returns bounds as stored. `make` calls `make_range`, which applies the type's canonical function, so `[1,3]` over `int4` comes back as `[1,4)`. A function that returns a range should expect that. Bounds over `text` or `numeric` are handles into the range's memory. `make_range` gained an error-context argument in 16 (VERIFIED in headers); the shim hides it.
-
-Operators such as `range_contains` and `range_overlaps` are in `pgapi`.
+- `pgood.Range<T>` is a handle for `T` = `i32`, `i64`, `pgood.Numeric`, `Date`, `Timestamp` and `TimestampTz`. Each names one SQL type, from `int4range` to `tstzrange`.
+- **`r.read()?` gives the bounds**, read in place, by the layout in `rangetypes.h`. A `Numeric` in them is a handle into the range. No look into a cache of Postgres, which `range_deserialize` needs.
+- **`cx.range(lower, upper)?` and `cx.empty_range()?` make one** with `make_range`, so Postgres checks the bounds and applies the canonical form: `[1,3]` over `int4` comes back as `[1,4)`.
+- `make_range` has one parameter more from 16 on. The runtime has a file for each form (`range_to15.blood`, `range_from16.blood`), and the generator takes the one that fits.
+- Multiranges are a `pgsys.Datum`. So are ranges of other types.
 
 ### 7.8 Enums and domains
 
@@ -670,7 +670,7 @@ pub trait Binary {
 - Both are pure, so both can be tested without a server.
 - An error of `parse` is what a user sees for a bad literal: `fail pgood.bad_input("version", text)` has the words of Postgres. It is a soft error on 16 and later (02, section 3.2), so `pg_input_is_valid` works.
 - A type with `impl pgood.Binary` gets `RECEIVE` and `SEND`. No word in the annotation is needed. By custom, integers are big-endian.
-- `parse` takes an owned `str`, so the glue makes one copy: Blood refuses to split a lent text that a function calls `str` (`view_escapes`).
+- `parse` takes a `str`, which is lent. It can be split. Blood refuses a call only if the function gives a clone of a lent text back (`view_escapes`), although a clone copies the bytes.
 - **Typmod**, as in `vec(3)`, is not built. `pgood` says so for `typmod:`.
 - **Subscripts and statistics.** `@pg.type(subscript: f, analyze: g)` name functions with an `internal` argument (7.9). `f` returns a `pgsys.SubscriptRoutines` that `pgapi.SubscriptRoutines_table.fill` has filled with the author's layers: `runtime/tests/src/subscripts.blood` is a complete one, with its errors.
 
@@ -977,9 +977,9 @@ Open:
 | TYPES-W6 | The rest of `Array` (8.2), `AnyArray`, expanded arrays | TYPES-W4 | `Array` **done**. `AnyArray` and expanded arrays are open: P11 closed; the PL/pgSQL loop is linear on 18 and later |
 | TYPES-W7 | `Tuple`, `TupleBuilder`, `@pg.composite` support | TYPES-W4, CODEGEN-W5 | `@pg.composite` **done** (7.6): added and dropped columns are tested. `Tuple` opens, changes and makes a row of any type; typed access waits for the version with safe SPI |
 | TYPES-W8 | Dates and times | TYPES-W3 | the types and their conversions **done** (7.2), and dates agree with Postgres from year 1 to 9999. What needs a time zone goes through `pgapi` |
-| TYPES-W9 | `Numeric`, `Decimal`: conversions | TYPES-W4 | round trips of generated values |
+| TYPES-W9 | `Numeric`: conversions, arithmetic | TYPES-W4 | **done** (7.4): equal to Postgres's own output, casts and order for signs, fractions, extremes, NaN, and values of 80,000 digits |
 | TYPES-W10 | `Json`, `Jsonb` reader and writer | TYPES-W4 | the reader **done**, in place (7.5): equal to what Postgres prints for documents of 1 to 400 keys. Writing goes through text |
-| TYPES-W11 | Ranges, multiranges, network, geometric, bit types | TYPES-W3, TYPES-W4 | round trips |
+| TYPES-W11 | Ranges, multiranges, network, geometric, bit types | TYPES-W3, TYPES-W4 | the six built-in ranges **done** (7.7): taken apart and made again, they are the same. The others are a `pgsys.Datum` |
 | TYPES-W12 | Enums, domains, `Any` | TYPES-W3 | enums and domains **done** (7.8). `anyelement` is a `pgsys.Datum`; a typed `Any` is open |
 | TYPES-W13 | Custom types: fixed, laid out, packed, I/O, hashing | TYPES-W5, CODEGEN-W5 | fixed, packed and read in place, text and binary I/O, `HashKey`, subscripts and statistics **done** (9). Results are still copied once; typmod is open |
 | TYPES-W14 | Rows, `@pg.series` | TYPES-W4, RUNTIME-W7, CODEGEN-W5 | **done** (10.3, 10.4) |
@@ -1008,7 +1008,6 @@ Order: W1, W2, W3, W4 first. They unblock 04's glue and 05's SPI.
 | `PG_GETARG_*` in C with typed bodies | 04 rejected it: C would need the resolved types. |
 | A cache that detoasts each argument once per call, invisibly | Hides the cost and keeps the copy alive. `flat()` says it in the code. |
 | Always detoast on entry | Wastes work for functions that only test NULL, return the argument or read a header. |
-| Reading `numeric` digits directly | Private layout; a change would corrupt values silently. |
 | `std.time.Timestamp` for `timestamptz` | Cannot hold valid values (7.2). |
 | CBOR for packed types, as pgrx | `pkg/cbor` exists and would work. Field names in every value cost space, and the self-description is not used. An author can still choose it by writing `FromCell`. |
 | Value-per-call as the default for sets | Slower per row, state cannot borrow, and no gain in `FROM`. |

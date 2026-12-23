@@ -38,6 +38,13 @@ pub service Mem {
     /// What jsonb.blood uses. `b` lasts as long as `at`.
     fn text_of(at: Context, b: [u8]) -> view str from { at, b } fails { Error };
     fn jsonb(cx: Context, text: view str) -> Contents from { cx } fails { Error };
+    fn numeric(cx: Context, x: NumericFrom) -> Contents from { cx } fails { Error };
+    /// `f` is the number of Postgres's function.
+    fn numeric_of(cx: Context, f: i32, a: Contents, b: Contents) -> Contents from { cx } fails { Error };
+    fn numeric_round(cx: Context, a: Contents, decimals: i32) -> Contents from { cx } fails { Error };
+    fn numeric_order(a: Contents, b: Contents) -> i32 fails { Error };
+    fn bound(b: [u8], from: u64, s: Shape) -> (Word, u64);
+    fn range(cx: Context, oid: i32, lower: Edge, upper: Edge, empty: bool) -> Contents from { cx } fails { Error };
     // What laid.blood uses.
     fn piece(cx: Context, move r: Rest, from: u64, len: u64) -> [u8] from { cx, r } fails { Error };
     fn piece_of_text(cx: Context, move r: Rest, from: u64, len: u64) -> view str from { cx, r } fails { Error };
@@ -117,6 +124,10 @@ priv fn entered(cx: Context) -> u64 needs { pgsys.Raw } {
     was.raw()
 }
 priv fn left(was: u64) needs { pgsys.Raw } { pgsys.Globals.CurrentMemoryContext().write(pointer(was)) }
+
+/// A function of SQL that is built in, by its number. None of these looks at a collation.
+priv fn sql1(f: i32, a: u64) -> u64 needs { pgsys.Raw } fails { Error } { pgsys.OidFunctionCall1Coll(pgsys.Oid { v: f.to_u32() }, pgsys.Oid { v: 0 }, pgsys.Datum { v: a })?.v }
+priv fn sql2(f: i32, a: u64, b: u64) -> u64 needs { pgsys.Raw } fails { Error } { pgsys.OidFunctionCall2Coll(pgsys.Oid { v: f.to_u32() }, pgsys.Oid { v: 0 }, pgsys.Datum { v: a }, pgsys.Datum { v: b })?.v }
 
 pub layer Mem.Live: Mem needs { pgsys.Raw } {
     fn child(cx: Context) -> Child fails { Error } {
@@ -216,6 +227,32 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
         let was = entered(cx)
         defer left(was)
         Contents { d: pgsys.OidFunctionCall1Coll(pgsys.Oid { v: pgsys.F_JSONB_IN.to_u32() }, pgsys.Oid { v: 0 }, pgsys.Datum { v: c_string(text)?.raw() })?.v, at: cx }
+    }
+    fn numeric(cx: Context, x: NumericFrom) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Contents { d: match x {
+            .Text(s) => pgsys.OidInputFunctionCall(pgsys.Oid { v: pgsys.F_NUMERIC_IN.to_u32() }, c_string(s)?, pgsys.Oid { v: 0 }, -1)?.v
+            .Int(n) => pgsys.int64_to_numeric(n)?.raw()
+            .Float(f) => sql1(pgsys.F_NUMERIC_FLOAT8, f.to_bits())?
+        }, at: cx }
+    }
+    fn numeric_of(cx: Context, f: i32, a: Contents, b: Contents) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Contents { d: sql2(f, a.d, b.d)?, at: cx }
+    }
+    fn numeric_round(cx: Context, a: Contents, decimals: i32) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Contents { d: sql2(pgsys.F_ROUND_NUMERIC_INT4, a.d, decimals.to_i64().to_u64())?, at: cx }
+    }
+    fn numeric_order(a: Contents, b: Contents) -> i32 fails { Error } { sql2(pgsys.F_NUMERIC_CMP, a.d, b.d)?.to_u32().to_i32() }
+    fn bound(b: [u8], from: u64, s: Shape) -> (Word, u64) { bound_at(b, from, s) }
+    fn range(cx: Context, oid: i32, lower: Edge, upper: Edge, empty: bool) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Contents { d: new_range(oid, lower, upper, empty)?, at: cx }
     }
     fn growing(cx: Context, room: u64) -> Growing fails { Error } { new_growing(cx, room)? }
     fn append(mut g: Growing, b: [u8]) fails { Error } { append_to(mut g, b)? }

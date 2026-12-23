@@ -32,6 +32,8 @@ namespace geo
 | `bytea` | `[u8]` | `Vec<u8>` |
 | `date`, `time`, `timestamp`, `timestamptz`, `interval` | `pgood.Date`, `pgood.Time`, `pgood.Timestamp`, `pgood.TimestampTz`, `pgood.Interval` | the same |
 | `uuid` | `std.Uuid` | the same |
+| `numeric` | `pgood.Numeric` | the same, made with `cx.numeric_of(5)?` or `cx.numeric("1.19")?` |
+| `int4range`, `int8range`, `numrange`, `daterange`, `tsrange`, `tstzrange` | `pgood.Range<i32>`, `<i64>`, `<pgood.Numeric>`, `<pgood.Date>`, `<pgood.Timestamp>`, `<pgood.TimestampTz>` | the same, made with `cx.range(.Inclusive(a), .Exclusive(b))?` |
 | `jsonb` | `pgood.Jsonb` | the same, made with `cx.jsonb(text)?` |
 | `oid`, `"char"` | `pgsys.Oid`, `i8` | the same |
 | an array | see below | `Vec<T>`, `Vec<Option<T>>` if elements can be NULL |
@@ -43,7 +45,7 @@ SQL has no numbers without a sign. A type that is not here is a mistake, which `
 
 **Another SQL type that is stored alike** can be named: `@pg.arg(type: "varchar") s: view str`, `@pg.fn(returns: "json")` with a `str`, `@pg.arg(type: "regclass") t: pgsys.Oid`. If it is stored differently, that is a mistake too.
 
-**Any other type**, such as `numeric`, `record` or `anyelement`, is a `pgsys.Datum`, and you say which: `@pg.arg(type: "anyelement") x: pgsys.Datum`. It is a bare word: you decide how to read it, with `pgsys`. A row, whatever its type, is opened by `pgood.Tuple.open(cx, x)?`, which has its columns by name ([`tuple.blood`](../runtime/pgood/tuple.blood)).
+**Any other type**, such as `inet`, `record` or `anyelement`, is a `pgsys.Datum`, and you say which: `@pg.arg(type: "anyelement") x: pgsys.Datum`. It is a bare word: you decide how to read it, with `pgsys`. A row, whatever its type, is opened by `pgood.Tuple.open(cx, x)?`, which has its columns by name ([`tuple.blood`](../runtime/pgood/tuple.blood)).
 
 ## Arrays
 

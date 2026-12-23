@@ -21,7 +21,7 @@ fn declarations(tree: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.E
     let i = postgres.installs([config])?[0].clone()
     let out = std.r#test.TempDir.with_prefix("declarations")?
     defer std.r#test.TempDir.close_quiet(move out)
-    let r = bindgen.Request { out: "${out.path()}/pgsys", include_dir: i.include_dir.clone(), postgres: "${i.bin}/postgres", cppflags: i.cppflags.clone(), fixed: [], rules: "" }
+    let r = bindgen.Request { major: i.major.to_u64(), out: "${out.path()}/pgsys", include_dir: i.include_dir.clone(), postgres: "${i.bin}/postgres", cppflags: i.cppflags.clone(), fixed: [], rules: "" }
     bindgen.declarations(r) catch {
         _ => fail base.Stop { code: 4, why: "cannot read the headers of ${i.version}" }
     }
