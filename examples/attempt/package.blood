@@ -1,0 +1,7 @@
+/// Statements that may fail, each in a subtransaction of its own.
+Package {
+    name: "attempt"
+    src: "src"
+    ffi: Ffi {}
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}

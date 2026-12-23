@@ -1,0 +1,7 @@
+[extension]
+version = "0.1.0"
+comment = "Counts rows and finds values in all tables of a schema"
+
+[postgres]
+versions = [15, 16, 17, 18, 19]
+default = 18

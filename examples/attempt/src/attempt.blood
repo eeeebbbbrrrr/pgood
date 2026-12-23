@@ -1,0 +1,59 @@
+/// Runs statements that may fail, and goes on. What a failed one did is undone; the rest of the transaction stays. It is what
+/// `begin .. exception when others` does in PL/pgSQL, made of the same functions of Postgres.
+namespace attempt
+
+/// Runs a statement. NULL if it worked, else what went wrong.
+@pg.fn
+pub fn attempt(cx: pgood.Context, statement: view str) -> Option<str> needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+    match failure(cx, statement)? { .Some(e) => .Some(e.message), .None => .None }
+}
+
+/// Runs statements one after the other, and tells how each went.
+@pg.fn(returns_table: "statement, sqlstate, message")
+pub fn attempt_all(cx: pgood.Context, statements: [str], row: (view str, str, str) -> () fails E) needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw } fails { pgood.Error, E } {
+    for s in statements {
+        match failure(cx, s)? { .Some(e) => row(s, e.sqlstate(), e.message)?, .None => row(s, "00000", "ok")? }
+    }
+}
+
+/// The error that a statement ends with.
+fn failure(cx: pgood.Context, statement: view str) -> Option<pgood.Error> needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+    let owner = pgsys.Globals.CurrentResourceOwner().read()
+    let part = pgapi.Transaction.BeginInternalSubTransaction(.None)?
+    let failed: Option<pgood.Error> = try { run(cx, statement)?; .None } catch { e => .Some(e) }
+    if failed is .None { pgapi.Transaction.ReleaseCurrentSubTransaction(move part)? } else { pgapi.Transaction.RollbackAndReleaseCurrentSubTransaction(move part)? }
+    // Postgres leaves its own memory context and resource owner behind.
+    pgsys.Globals.CurrentMemoryContext().write(cx.raw())
+    pgsys.Globals.CurrentResourceOwner().write(owner)
+    // A copy of the error is returned. Postgres would still raise the original, unless it is recovered from.
+    if failed is .Some(e) { pgood.recover(e.clone())? }
+    failed
+}
+fn run(cx: pgood.Context, statement: view str) needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+    let (_, spi) = pgapi.Backend.SPI_connect()?
+    defer pgapi.Backend.SPI_finish(move spi)?
+    let code = pgapi.Transaction.SPI_execute(pgapi.CString.lent(cx, pgood.c_string(statement)?), false, 0)?
+    if code < 0 { fail pgood.Error.new(pgsys.ERRCODE_FEATURE_NOT_SUPPORTED, "this cannot run inside a function: $statement") }
+}
+
+// ---- tests
+
+@pg.test pub fn what_fails_is_undone_and_the_rest_stays() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("create temp table t (n int primary key)")?
+    let all = pgood.testing.Server.rows("select sqlstate, message from attempt_all(array['insert into t values (1), (2)', 'insert into t values (3), (1)', 'insert into t values (4)', 'insert into u values (1)', 'commit'])")?
+    assert all == [["00000", "ok"], ["23505", "duplicate key value violates unique constraint \"t_pkey\""], ["00000", "ok"], ["42P01", "relation \"u\" does not exist"], ["0A000", "this cannot run inside a function: commit"]]
+    assert pgood.testing.Server.value("select string_agg(n::text, ' ' order by n) from t")? == "1 2 4"
+}
+@pg.test pub fn one_alone() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select attempt('select 1')")? == "NULL"
+    assert pgood.testing.Server.value("select attempt('select 1/0')")? == "division by zero"
+    assert pgood.testing.Server.value("select attempt('select attempt(''select 1/0'') / 2')")?.starts_with("operator does not exist")
+}
+/// Thousands of errors, and nothing of them is left.
+@pg.test pub fn many_attempts() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select count(attempt('select 1/' || n % 2)) from generate_series(1, 5000) n")? == "2500"
+}
+/// A statement that is cancelled is not an attempt that failed: the user wants all of it to end.
+@pg.test(sqlstate: "57014") pub fn a_cancel_goes_through() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("select attempt('select pg_cancel_backend(pg_backend_pid()), pg_sleep(20)')")?
+}

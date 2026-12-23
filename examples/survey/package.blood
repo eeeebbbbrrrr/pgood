@@ -1,0 +1,7 @@
+/// Functions that run queries of their own.
+Package {
+    name: "survey"
+    src: "src"
+    ffi: Ffi {}
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}
