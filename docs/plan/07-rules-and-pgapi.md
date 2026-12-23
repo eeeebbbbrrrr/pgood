@@ -181,12 +181,23 @@ A nullable result that no rule or fact has marked is the most likely wrong wrapp
 | `nullable = true` | NULL is allowed and means something | `Option<Ref<T>>` |
 | `out = true` | written by the callee | becomes part of the result tuple |
 | `len = "param"` | pointer and length pair | `[T]` or `[u8]` |
-| `mutates = [..]` | names borrowed results that this call makes stale | the handle is taken `mut`, so the checker rejects earlier borrows |
+| `changes = true` | this call may free, move or overwrite what an earlier result points at that came from this argument | `mut` and `Exclusive<T>`, so the checker rejects the earlier result |
 | `text = true` | a C string | `str`, converted once |
 
 `majors` limits one parameter too, for those that only some majors have: `flags = { fixed = "0", majors = "19" }`.
 
-`mutates` is how scans work: `heap_getnext` takes `mut` scan and lends a tuple from it, so holding the previous row across the call is a borrow error.
+**`changes` is how scans work.** `systable_getnext` overwrites or frees the row that it returned before:
+
+```blood
+let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None)?
+defer pgapi.Transaction.systable_endscan(move s)
+while pgapi.Transaction.systable_getnext(mut s.sysscan, cx)? is .Some(row) { .. }    // holding `row` over the next step: live_view
+```
+
+- The owner has its thing in a public field of type `Exclusive<SysScanDesc>`, and only that can be passed to a call that changes it. `s.sysscan()` still lends a plain view for calls that only look. A helper function takes `mut s: pgapi.Exclusive<pgapi.SysScanDesc>`.
+- It has to be a field. Blood has no mutable view as a result, and a view that a method lends does not count as a use of the owner, so `step(s.sysscan())` twice would leave the first row readable.
+- A thing that Postgres only lends, such as the scan in a callback, has no such handle. `pgapi.exclusive(x)` makes one with `pgsys.Raw`: the word of the caller that nobody else uses what came from it. `pgapi.done` ends it.
+- **Not checked:** a type that no function hands out as owned, such as `StringInfo` or an executor node, has no owner to hold the field. There the generated comment says that the earlier result is gone.
 
 **Narrower types carry a condition from the call that establishes it to the call that needs it**, so nothing is tested when they are used. Lock modes, page locks and filled slots are inferred (4.1). These need a rule (CHECKED in [`probes/rules/misuse/types`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse/types)):
 
@@ -262,6 +273,7 @@ Clang turns each file into LLVM IR at `-O1` without inlining. The analyzer joins
 | What the result points into | the returned pointer, traced back | a `view` that borrows from it |
 | NULL, or `InvalidOid` and the like | the returned value, traced; what callers test and pass | `Option` |
 | The call ends an argument, or keeps it in the result | the function and its callees | `move`; a borrow |
+| **The call changes what an earlier result points at** | what the call writes and frees, met with where results point (4.1.1) | `mut` of an `Exclusive<T>` |
 | **A page lock is held, and which** | a function that callers switch on and off by a constant, `LockBuffer`, and the state of the buffer at each call | a guard for each constant |
 | **A relation lock is held, and which** | the mode that callers opened the relation with; `CheckRelationLockedByMe` assertions | the lock mode as a type parameter |
 | **An output counts only after a yes** | callers read it after true and never after false | `Option` |
@@ -278,6 +290,20 @@ The claims for 18.6 now differ between the platforms for 22 of 11,019 functions,
 - **A type that the IR does not show proves nothing.** Whether it names a small struct depends on the processor, and LLVM shows a union as one of its members. A struct passed by value counts as free of pointers only if it was seen to be; otherwise what becomes of its pointers is open.
 - **A lock is an atomic store on arm64 and assembly on x86-64.** Both the atomic and the volatile accesses count as reads and writes.
 - **Real differences remain**: `bms_num_members` calls through a function pointer on x86-64 only, so it can raise an error only there. So a claim made on one platform can accept bad code on another. How the shipped claims cover all platforms is open: joining them as majors are joined (4.2) is the obvious way, and nothing does it yet.
+
+#### 4.1.1 What an earlier result points at
+
+[`changes.blood`](../../tool/analyze/src/changes.blood) gives each result an address in the argument that it came from: so many bytes into it, or what one of its members points at. It collects what every function writes and frees in the same terms, through all calls, those through access method tables too. Where the two meet, the call changes the argument. No function is named for it, except that `readdir` of the C library reuses its argument.
+
+Without more it says that 676 functions of 18.6 change something, most of them true and useless: `index_beginscan` may free the cache that only `spgGetCache` lends. So core decides, as in 4.2:
+
+- **The two calls must be made on the same thing, one after the other, somewhere in core**, or the function changes its own earlier result. The others are listed by `--check` as `unmet` and are not claimed.
+- **What core still uses after the call, or gives to it, is not changed by it.** `systable_recheck_tuple` takes the row. 8 claims fall by this, listed as `held`.
+- A write counts only if the function that returned the result fills that place anew each time. A free always counts. Filling a place that is still zero is not a change.
+
+The analysis of 18.6 alone gives 48 functions, and 54 with what the other majors show (4.2). `hash_seq_search` does not: it moves on, and the entry before stays where it is until somebody removes it.
+
+**A result in a static buffer stays `raw`** (`timestamptz_to_str`, `pg_localtime`). Any other function may call it again, the error report included, so no argument could stand for it.
 
 ### 4.2 Grades, and three tests that need no judge
 

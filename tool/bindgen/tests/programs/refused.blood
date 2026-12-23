@@ -83,17 +83,47 @@ pub fn never_unpinned(r: view pgapi.Relation) -> u32 needs { pgapi.Transaction, 
     pgapi.Backend.BufferGetBlockNumber(b)?
 }
 // 9. a row used without asking whether the scan found one: type_mismatch
-pub fn row_untested(s: view pgapi.TableScanDesc, mut slot: pgapi.TupleTableSlot, null: view pgapi.bool_pointer) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+pub fn row_untested(s: view pgapi.TableScanDesc, mut slot: pgapi.Exclusive<pgapi.TupleTableSlot>, null: view pgapi.bool_pointer) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
     let _ = pgapi.Backend.slot_getattr(pgapi.Transaction.table_scan_getnextslot(s, 1, mut slot)?, 1, null)?
 }
 // 9. a slot read before anything filled it: type_mismatch
 pub fn slot_empty(slot: view pgapi.TupleTableSlot, null: view pgapi.bool_pointer) needs { pgapi.Backend } fails { pgood.Error } { let _ = pgapi.Backend.slot_getattr(slot, 1, null)? }
 // 10. a row used after the next one was fetched into its slot: live_view
-pub fn row_overwritten(s: view pgapi.TableScanDesc, mut slot: pgapi.TupleTableSlot, null: view pgapi.bool_pointer) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+pub fn row_overwritten(s: view pgapi.TableScanDesc, mut slot: pgapi.Exclusive<pgapi.TupleTableSlot>, null: view pgapi.bool_pointer) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
     let .Some(row) = pgapi.Transaction.table_scan_getnextslot(s, 1, mut slot)? else { return }
     let _ = pgapi.Transaction.table_scan_getnextslot(s, 1, mut slot)? is .Some(_)
     let _ = pgapi.Backend.slot_getattr(row, 1, null)?
 }
+// 10. a row of a scan used after the next one was fetched: live_view
+pub fn row_before_the_last(oid: pgsys.Oid, cx: view pgapi.MemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+    let r = pgapi.table_open(oid, pgapi.AccessShareLock {})?
+    defer pgapi.table_close(move r, pgapi.AccessShareLock {})
+    let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None)?
+    defer pgapi.Transaction.systable_endscan(move s)
+    let .Some(first) = pgapi.Transaction.systable_getnext(mut s.sysscan, cx)? else { return }
+    let _ = pgapi.Transaction.systable_getnext(mut s.sysscan, cx)? is .Some(_)
+    let _ = pgapi.Backend.heap_copytuple(.Some(first), cx)? is .Some(_)
+}
+// 10. the same for a scan of a table: live_view
+pub fn heap_row_before_the_last(mut s: pgapi.Exclusive<pgapi.TableScanDesc>, cx: view pgapi.MemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+    let first = pgapi.Transaction.heap_getnext(mut s, 1)?
+    let _ = pgapi.Transaction.heap_getnext(mut s, 1)? is .Some(_)
+    let _ = pgapi.Backend.heap_copytuple(first, cx)? is .Some(_)
+}
+// 10. the TID of an index scan kept over a step: live_view
+pub fn tid_before_the_last(mut s: pgapi.Exclusive<pgapi.IndexScanDesc>) -> bool needs { pgapi.Transaction } fails { pgood.Error } {
+    let a = pgapi.Transaction.index_getnext_tid(mut s, 1)?
+    let _ = pgapi.Transaction.index_getnext_tid(mut s, 1)? is .Some(_)
+    a is .Some(_)
+}
+// 10. a directory entry kept over the next: live_view
+pub fn entry_before_the_last(mut d: pgapi.DIR, name: view pgapi.CString) -> bool needs { pgapi.Backend } fails { pgood.Error } {
+    let a = pgapi.Backend.ReadDir(mut d, name)?
+    let _ = pgapi.Backend.ReadDir(mut d, name)? is .Some(_)
+    a is .Some(_)
+}
+// 10. a scan stepped through something that only looks at it: convention_mismatch
+pub fn step_through_a_view(s: view pgapi.SysScanDesc, cx: view pgapi.MemoryContext) needs { pgapi.Transaction } fails { pgood.Error } { let _ = pgapi.Transaction.systable_getnext(s, cx)? is .Some(_) }
 // 13. an insert into a catalog opened with AccessShareLock: trait_impl
 pub fn weak_lock(oid: pgsys.Oid, t: view pgapi.HeapTuple) needs { pgapi.Transaction } fails { pgood.Error } {
     let r = pgapi.table_open(oid, pgapi.AccessShareLock {})?

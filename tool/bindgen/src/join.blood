@@ -8,8 +8,8 @@ pub enum Held {
     Lent
     /// It holds the C value, of this type.
     Whole(str)
-    /// It holds a view of `inner`, which its method lends. `modes` are the locks that somebody demands of such a thing.
-    Owner { inner: str, modes: Vec<(u64, str)>, linear: bool }
+    /// It holds a view of `inner`, which its method lends. `only` is the field with the `Exclusive` handle, if it has one. `modes` are the locks that somebody demands of such a thing.
+    Owner { inner: str, modes: Vec<(u64, str)>, linear: bool, only: str }
     /// A public field: `BufferShare` has the `Buffer` that it locks. `owned` if the field is not a view.
     Within { field: str, inner: str, owned: bool }
 }
@@ -105,10 +105,11 @@ fn plain(t: str) -> str { t.split("<")[0].clone() }
 
 /// What C gets for `e` of type `t`: an expression and its type, which is "address" for a bare address.
 priv fn behind(kinds: Map<str, Held>, t: str, e: str) -> (str, str) {
+    if t.starts_with("Exclusive<") { return behind(kinds, t[10..t.len() - 1].clone(), "$e.v") }
     match kinds.lookup(plain(t)) {
         .Some(.Lent) => ("address_of<$t>($e)", "address")
         .Some(.Whole(c)) => ("$e.p", c)
-        .Some(.Owner { inner, .. }) => behind(kinds, inner, "$e.r")
+        .Some(.Owner { inner, only, .. }) => behind(kinds, inner, if only == "" { "$e.r" } else { "$e.$only.v" })
         .Some(.Within { field, inner, .. }) => behind(kinds, inner, "$e.$field")
         .None => (e.clone(), t.clone())
     }
@@ -118,7 +119,10 @@ priv fn taken(kinds: Map<str, Held>, t: str, e: str) -> (str, str, str) {
     match kinds.lookup(plain(t)) {
         .Some(.Whole("()")) => ("let ${plain(t)} { .. } = move $e\n", "", "()")
         .Some(.Whole(c)) => ("let ${plain(t)} { p: ${e}_, .. } = move $e\n", "${e}_", c)
-        .Some(.Owner { inner, .. }) => { let (x, c) = behind(kinds, inner, "${e}_"); ("let ${plain(t)} { r: ${e}_, .. } = move $e\n", x, c) }
+        .Some(.Owner { inner, only, .. }) => {
+            let (x, c) = behind(kinds, inner, "${e}_")
+            (if only == "" { "let ${plain(t)} { r: ${e}_, .. } = move $e\n" } else { "let ${plain(t)} { $only: only_$e, .. } = move $e\n        let Exclusive { v: ${e}_ } = move only_$e\n" }, x, c)
+        }
         .Some(.Within { field, inner, owned }) => {
             let open = "let ${plain(t)} { $field: ${e}_ } = move $e\n"
             if owned { let (more, x, c) = taken(kinds, inner, "${e}_"); ("$open        $more", x, c) } else { let (x, c) = behind(kinds, inner, "${e}_"); (open, x, c) }
@@ -171,9 +175,10 @@ priv fn raised(kinds: Map<str, Held>, t: str, c: str, lender: Option<Argument>) 
     }
     match kinds.lookup(plain(t)) {
         .Some(.Whole(own)) => { let e = as_c("r_", c, own); if e == "" { "" } else { "$t { p: $e, lease: standing<Anchor>(1) }" } }
-        .Some(.Owner { inner, modes, .. }) => {
+        .Some(.Owner { inner, modes, only, .. }) => {
             if !c.starts_with("std.ffi.") { return "" }
-            let out = "${plain(t)} { r: standing<$inner>(r_.raw()), "
+            let thing = "standing<$inner>(r_.raw())"
+            let out = "${plain(t)} { ${if only == "" { "r: $thing" } else { "$only: Exclusive { v: $thing }" }}, "
             for (n, held) in modes.view_of() { out.push("held_$n: standing<$held>(r_.raw()), ") }
             "${out}lease: standing<Anchor>(1)${if t.contains("<") { ", mode: .None" } else { "" }} }"
         }
@@ -235,7 +240,8 @@ pub fn Operation.body(o: Operation, kinds: Map<str, Held>, b: Below, mut direct:
     if o.outputs.len() > 1 { answer = "if r_ { .Some((${std.text.join(["out_$n" for n in 0..o.outputs.len()], ", ")})) } else { .None }" }
     if o.filled != "" {
         let t = lender_type(o.arguments, o.object)
-        answer = "if r_ { .Some(at_address<$t, ${o.filled}>(${o.object}, address_of<$t>(${o.object}))) } else { .None }"
+        let (address, _) = behind(kinds, t, o.object)
+        answer = "if r_ { .Some(at_address<$t, ${o.filled}>(${o.object}, ${address})) } else { .None }"
     }
     if o.begins != "" {
         let thing = "${o.begins} { begun: true, lease: standing<Anchor>(1) }"
@@ -296,6 +302,13 @@ pub fn put<T: std.Copy>(cx: MemoryContext, move value: T) -> std.ffi.MutPtr<T> n
 @derive(Copy) pub struct Lasting<T> { priv v: view T }
 /// The word of whoever calls it that `x` lasts that long.
 pub fn lasting<T: ?Discard>(x: T) -> Lasting<T> from {} needs { pgsys.Raw } { Lasting { v: standing<T>(address_of<T>(x)) } }
+/// The only handle through which something can be changed, so what an earlier call returned from it is not in use any more.
+/// Whoever owns the thing has one.
+pub linear struct Exclusive<T> { priv v: view T }
+pub fn Exclusive.it<T>(x: Exclusive<T>) -> view T from { x } { x.v }
+/// The word of whoever calls it that nobody else uses `x` or anything that came from it. `done` ends the handle, not `x`.
+pub fn exclusive<T: ?Discard>(x: T) -> Exclusive<T> from { x } needs { pgsys.Raw } { Exclusive { v: standing<T>(address_of<T>(x)) } }
+pub fn done<T: ?Discard>(move x: Exclusive<T>) { let Exclusive { .. } = move x }
 /// The author's state as C hands it on. `aim` makes `w[0][0]` what is at `p`, until it is called with 0.
 pub fn pointer_to<S>(x: S) -> view Pointer from { x } needs { pgsys.Raw } { at_address<S, Pointer>(x, address_of<S>(x)) }
 pub fn aim<S>(mut w: Vec<Vec<S>>, p: u64, n: u64) needs { pgsys.Raw } {

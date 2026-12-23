@@ -191,6 +191,7 @@ priv fn Graph.made(g: Graph) -> Vec<Vec<Made>> {
     let fixed: Set<u64> = Set.new()
     for name in "$IN_CURRENT $IN_GIVEN".split_whitespace() { if g.ids.lookup(name) is .Some(id) { out[id] = [Made.Fresh]; fixed.insert(id) } }
     for name in RETURNS_ARGUMENT.split_whitespace() { if g.ids.lookup(name) is .Some(id) && !g.functions[id].defined { out[id] = [Made.Param { at: 0, reach: .Itself }] } }
+    for name in REUSES_ARGUMENT.split_whitespace() { if g.ids.lookup(name) is .Some(id) && !g.functions[id].defined { out[id] = [Made.Param { at: 0, reach: .Inside }] } }
     for name in RETURNS_INSIDE.split_whitespace() { if g.ids.lookup(name) is .Some(id) && !g.functions[id].defined { out[id] = [Made.Param { at: 0, reach: .Inside }] } }
     let changed = true
     while changed {

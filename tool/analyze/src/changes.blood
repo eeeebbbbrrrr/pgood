@@ -1,0 +1,426 @@
+/// Finds the calls that make an earlier result stale: `heap_getnext` overwrites the tuple that it returned before.
+///
+/// A result that is part of an argument has an address there: some bytes into the argument, or whatever a member of it
+/// points at. A call changes the argument if it, or what it calls, writes to such an address or frees what is there.
+namespace analyze
+
+/// Where a pointer points: `off` bytes into `root`, or into what was read from `place`. -1 stands for an unknown distance.
+/// `chain` has every place that was read on the way.
+pub struct Spot { pub root: Root, pub place: str, pub off: i64, pub chain: Vec<str> }
+
+/// Something is written to memory. `member` is the place, and starts `inner` bytes before in the innermost struct.
+/// `deep` if more than a number changes there.
+pub struct Wrote { pub spots: Vec<Spot>, pub member: str, pub inner: i64, pub deep: bool }
+
+/// Functions of the C library that write into their first argument what they return a pointer to.
+const REUSES_ARGUMENT: str = "readdir"
+
+/// Everything that `value` may point at.
+fn Flow.spots(f: Flow, m: Module, mut g: Graph, value: str) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    let seen: Set<str> = Set.new()
+    f.find_spots(m, mut g, value, Spot { root: .Null, place: "", off: 0, chain: [] }, mut seen, mut out)
+    out
+}
+
+priv fn first_word(op: str) -> str { op[0..std.text.find_byte_in(op, 0, op.len(), ' ')].clone() }
+
+priv fn Flow.find_spots(f: Flow, m: Module, mut g: Graph, value: str, so_far: Spot, mut seen: Set<str>, mut out: Vec<Spot>) {
+    if f.body.parts.lookup(value) is .Some(p) { out.push(Spot { root: .Param(p), ..so_far.clone() }); return }
+    if !value.starts_with("%") || !seen.insert("$value ${so_far.place}") { return }
+    let .Some(at) = f.body.definitions.lookup(value) else { return }
+    let text = f.body.instructions[at].text.clone()
+    let op = op_of(text).to_owned()
+    let next = so_far.clone()
+    if op.starts_with("phi ") { for (_, x) in phi_inputs(op) { f.find_spots(m, mut g, x, so_far, mut seen, mut out) } }
+    else if op.starts_with("select ") { let args = rules.split_args(op); f.find_spots(m, mut g, arg_value(args[1]), so_far, mut seen, mut out); f.find_spots(m, mut g, arg_value(args[2]), so_far, mut seen, mut out) }
+    else if op.starts_with("getelementptr ") {
+        let args = rules.split_args(op)
+        if next.place == "" {
+            let by: Option<i64> = if args.len() > 2 && args[0].ends_with(" i8") { (try std.num.parse_i64(arg_value(args[2]))).ok() } else { .None }
+            next.off = if by is .Some(n) && next.off >= 0 { next.off + n } else { -1 }
+        }
+        f.find_spots(m, mut g, arg_value(args[1]), next, mut seen, mut out)
+    } else if op.starts_with("load ") {
+        let address = arg_value(rules.split_args(op)[1])
+        for place in f.place_at(m, mut g, text, address) {
+            let one = so_far.clone()
+            one.chain.push(place.clone())
+            if one.place == "" { one.place = place.clone(); one.off = 0 }
+            f.find_spots(m, mut g, address, one, mut seen, mut out)
+        }
+    } else if parse_call(text) is .Some(_) { next.root = .Value(at); out.push(move next) }
+    else if CONVERSIONS.split_whitespace().contains(first_word(op)) { f.find_spots(m, mut g, converted(op), so_far, mut seen, mut out) }
+}
+
+/// What an instruction writes, if others can see it and it is not the first value that the place gets.
+fn Flow.wrote(f: Flow, m: Module, mut g: Graph, at: u64, empties: Map<str, Vec<(u64, u64)>>) -> Option<Wrote> {
+    let text = f.body.instructions[at].text.clone()
+    let op = op_of(text).to_owned()
+    let (address, copies) = if op.starts_with("store ") { (arg_value(rules.split_args(op)[1]), false) }
+        else if parse_call(text) is .Some(call) && call.callee is .Named(name) && (name.starts_with("llvm.memcpy.") || name.starts_with("llvm.memmove.") || name.starts_with("llvm.memset.")) { (arg_value(call.args[0]), true) }
+        else { return .None }
+    let spots = f.spots(m, mut g, address)
+    if spots.is_empty() || f.was_empty(at, address, empties) { return .None }
+    let places = f.place_at(m, mut g, text, address)
+    let member = if places.is_empty() || !places[0].starts_with("m ") && !places[0].starts_with("n ") { "" } else { places[0].clone() }
+    let inner: i64 = if !copies && member.starts_with("m ") { (try std.num.parse_i64(member.split_whitespace()[2])).ok() ?? 0 } else { 0 }
+    let deep = copies || member == "" || op.starts_with("store ptr ")
+    .Some(Wrote { spots: move spots, member, inner, deep })
+}
+
+/// By address: the edges on which what was loaded from it is NULL or zero.
+fn Flow.empties(f: Flow) -> Map<str, Vec<(u64, u64)>> {
+    let out: Map<str, Vec<(u64, u64)>> = Map.new()
+    f.zero.for_each { value, edges =>
+        let .Some(d) = f.body.definitions.lookup(value) else { return }
+        let op = op_of(f.body.instructions[d].text).to_owned()
+        if !op.starts_with("load ") { return }
+        let key = f.key(arg_value(rules.split_args(op)[1]), 0)
+        if key == "" { return }
+        let known = out.remove(key) ?? []
+        known.append_move(edges.clone())
+        out.insert(key, move known)
+    }
+    out
+}
+
+/// Whether instruction `at` only runs if what was at `address` is NULL or zero.
+fn Flow.was_empty(f: Flow, at: u64, address: str, empties: Map<str, Vec<(u64, u64)>>) -> bool {
+    if empties.is_empty() { return false }
+    let .Some(closed) = empties.get_view(f.key(address, 0)) else { return false }
+    f.unreachable(at, closed)
+}
+/// Whether control reaches `at` only over one of the edges `closed`.
+priv fn Flow.unreachable(f: Flow, at: u64, closed: view Vec<(u64, u64)>) -> bool {
+    let seen: Set<u64> = Set.new()
+    let queue: Vec<u64> = [0]
+    seen.insert(0)
+    while (try queue.pop()).ok() is .Some(b) { for n in f.next[b] { if !closed.contains((b, n)) && seen.insert(n) { queue.push(n) } } }
+    !seen.contains(f.block_of[at])
+}
+
+/// Whether the call at `at` gets something to fill: it runs only if the thing, or a number in it, is still zero. That does not
+/// hold for a parameter, whose numbers say how far it is.
+fn Flow.fills(f: Flow, at: u64, value: str, empties: Map<str, Vec<(u64, u64)>>) -> bool {
+    if f.was_empty(at, value, empties) { return true }
+    if empties.is_empty() || f.body.parts.lookup(value) is .Some(_) { return false }
+    let key = f.key(value, 0)
+    if key == "" || !key.contains("*") { return false }
+    for k in empties.keys_view() { if k.starts_with("$key+") && empties.get_view(k) is .Some(closed) && f.unreachable(at, closed) { return true } }
+    false
+}
+
+/// Puts the names of structs into the places, as `settled` does.
+fn Function.settle_spots(mut f: Function, members: Map<str, Vec<str>>) {
+    for s in mut f.lent { settle_spot(mut s, members) }
+    for w in mut f.wrote { let now = settled(w.member, members); w.member = move now; for s in mut w.spots { settle_spot(mut s, members) } }
+    for c in mut f.sites { for a in mut c.args { for s in mut a.spots { settle_spot(mut s, members) } } }
+}
+priv fn settle_spot(mut s: Spot, members: Map<str, Vec<str>>) {
+    let place = settled(s.place, members)
+    let chain = [settled(p, members) for p in s.chain]
+    s.place = move place
+    s.chain = move chain
+}
+
+/// Addresses in parameters. As text: `@ 96` is 96 bytes into the parameter, `@` the parameter itself, `= PLACE` the member
+/// itself, and `* PLACE` what the member points at. `!` before it says that it is freed, not only written.
+priv struct Marks {
+    /// By function: the parameter and the address of the result.
+    lent: Vec<Set<(u64, str)>>
+    /// The members that were read on the way to the result.
+    through: Vec<Set<(u64, str)>>
+    written: Vec<Set<(u64, str)>>
+}
+
+/// No result is taken for part of a parameter so far into it. A function that calls itself with `p + 8` would never end.
+priv const FARTHEST: i64 = 4096
+
+/// Where `what` in an argument is for the caller, if the argument points at `s`; "" if nobody can say.
+priv fn seen_from(s: Spot, what: str, most: i64) -> str {
+    if !what.starts_with("@") { return what.clone() }
+    if s.place != "" { return "* ${s.place}" }
+    let more: i64 = if what == "@" { 0 } else { (try std.num.parse_i64(what[2..what.len()])).ok() ?? -1 }
+    if s.off < 0 || more < 0 || s.off + more > most { "" } else if what == "@" && s.off == 0 { "@" } else { "@ ${s.off + more}" }
+}
+
+/// The parameters that a pointer comes from, and its address in each. `through` gets the members on the way.
+priv fn Graph.sources(g: Graph, k: Marks, f: Function, s: Spot, mut out: Set<(u64, str)>, mut through: Set<(u64, str)>, depth: u64) {
+    let here = if s.place != "" { "* ${s.place}" } else if s.off < 0 { "" } else if s.off == 0 { "@" } else { "@ ${s.off}" }
+    if s.root is .Param(p) {
+        if here != "" { let _ = out.insert((p, here)) }
+        for x in s.chain { let _ = through.insert((p, "= $x")) }
+        return
+    }
+    let .Value(at) = s.root else { return }
+    let .Some(i) = f.site(at) else { return }
+    let to = f.sites[i].to
+    if depth == 0 { return }
+    for a in f.sites[i].args {
+        let some = false
+        for (q, what) in k.lent[to].items_view() {
+            if q != a.at { continue }
+            some = true
+            for inner in a.spots {
+                // What was read from the result is the last step; otherwise the result's own address counts.
+                let w = if s.place != "" { here.clone() } else { seen_from(inner, what, FARTHEST) }
+                let one = Spot { root: inner.root, place: "", off: 0, chain: inner.chain.clone() }
+                if w.starts_with("* ") { one.place = w[2..w.len()].clone() }
+                else if w != "" && s.off >= 0 { one.off = s.off + (if w == "@" { 0 } else { (try std.num.parse_i64(w[2..w.len()])).ok() ?? 0 }) }
+                else { one.off = -1 }
+                g.sources(k, f, one, mut out, mut through, depth - 1)
+            }
+        }
+        if !some { continue }
+        let params: Vec<u64> = []
+        for r in a.made_of { if r.root is .Param(p) && r.reach != .Keyed && !params.contains(p) { params.push(p) } }
+        for p in params {
+            for x in s.chain { let _ = through.insert((p, "= $x")) }
+            for (q, what) in k.through[to].items_view() { if q == a.at { let _ = through.insert((p, what.clone())) } }
+        }
+    }
+}
+
+priv fn max_of(a: i64, b: i64) -> i64 { if a > b { a } else { b } }
+priv fn add_all(mut into: Set<(u64, str)>, more: Set<(u64, str)>) -> bool {
+    let news = false
+    for (p, what) in more.items_view() { if !what.ends_with(NOWHERE) && into.insert((p, what.clone())) { news = true } }
+    news
+}
+
+/// Goes over `todo` and then over the callers of whatever changed.
+priv fn Graph.marks(g: Graph, c: Contracts) -> Marks {
+    let k = Marks { lent: [Set.new() for _ in g.functions], through: [Set.new() for _ in g.functions], written: [Set.new() for _ in g.functions] }
+    for name in REUSES_ARGUMENT.split_whitespace() { if g.ids.lookup(name) is .Some(id) { for all in [(0u64, "* $name")] { let _ = k.lent[id].insert(all.clone()); let _ = k.written[id].insert(all.clone()) } } }
+    let callers: Vec<Vec<u64>> = [[] for _ in g.functions]
+    for id in 0..g.functions.len() { for s in g.functions[id].sites { if callers[s.to].is_empty() || callers[s.to][callers[s.to].len() - 1] != id { callers[s.to].push(id) } } }
+    let skip = [!f.defined || f.is_detour() for f in g.functions]
+    for id in 0..skip.len() { if g.leads_everywhere(id) { skip[id] = true } }
+    let queue: Vec<u64> = [id for id in 0..g.functions.len()]
+    let waiting = [true for _ in g.functions]
+    while (try queue.pop()).ok() is .Some(id) {
+        waiting[id] = false
+        if skip[id] { continue }
+        let f = g.functions[id]
+        let (out, through) = (Set.new<(u64, str)>(), Set.new<(u64, str)>())
+        if f.places_called.is_empty() { for s in f.lent { g.sources(k, f, s, mut out, mut through, 2) } }
+        else { for s in f.sites { for a in s.args { for r in a.made_of { if r.root is .Param(p) {
+            for (q, what) in k.lent[s.to].items_view() { if q == a.at { let _ = out.insert((p, what.clone())) } }
+            for (q, what) in k.through[s.to].items_view() { if q == a.at { let _ = through.insert((p, what.clone())) } }
+        } } } } }
+        let news = add_all(mut k.lent[id], out)
+        if add_all(mut k.through[id], through) || news { for x in callers[id] { if !waiting[x] { waiting[x] = true; queue.push(x) } } }
+    }
+    let wanted: Set<str> = Set.new()
+    for all in k.lent { for (_, what) in all.items_view() { let _ = wanted.insert(what.clone()) } }
+    // Offsets only grow on the way to a caller, so what is written past the last result meets none.
+    let most: i64 = 0
+    for what in wanted.items_view() { if what.starts_with("@ ") { most = max_of(most, (try std.num.parse_i64(what[2..what.len()])).ok() ?? 0) } }
+    for id in 0..g.functions.len() {
+        if skip[id] { continue }
+        let f = g.functions[id]
+        for w in f.wrote {
+            for s in w.spots {
+                let (found, unused) = (Set.new<(u64, str)>(), Set.new<(u64, str)>())
+                g.sources(k, f, s, mut found, mut unused, 2)
+                for (p, x) in found.items_view() {
+                    if x.starts_with("* ") { if w.deep && wanted.contains(x) { let _ = k.written[id].insert((p, x.clone())) }; continue }
+                    let off: i64 = if x == "@" { 0 } else { (try std.num.parse_i64(x[2..x.len()])).ok() ?? 0 }
+                    let _ = k.written[id].insert((p, "@ $off"))
+                    if w.inner > 0 && off > w.inner { let _ = k.written[id].insert((p, "@ ${off - w.inner}")) }
+                }
+            }
+        }
+        // What is freed is gone, if a member pointed at it.
+        for s in f.sites { for d in c.disposals[s.to] {
+            if !d.whole || d.how is .Pointer | .Owner { continue }
+            for a in s.args { if a.at == d.param { for x in a.spots {
+                let (found, unused) = (Set.new<(u64, str)>(), Set.new<(u64, str)>())
+                g.sources(k, f, x, mut found, mut unused, 2)
+                for (p, y) in found.items_view() { if y.starts_with("* ") && wanted.contains(y) { let _ = k.written[id].insert((p, "!$y")) } }
+            } } }
+        } }
+    }
+    for id in 0..g.functions.len() { waiting[id] = true; queue.push(id) }
+    while (try queue.pop()).ok() is .Some(id) {
+        waiting[id] = false
+        if skip[id] { continue }
+        let f = g.functions[id]
+        let more: Set<(u64, str)> = Set.new()
+        for s in f.sites {
+            if k.written[s.to].is_empty() || g.functions[s.to].is_detour() { continue }
+            for a in s.args {
+                if a.fills { continue }
+                if !f.places_called.is_empty() { for r in a.made_of { if r.root is .Param(p) { for (q, what) in k.written[s.to].items_view() { if q == a.at { let _ = more.insert((p, what.clone())) } } } }; continue }
+                if a.spots.is_empty() || !k.written[s.to].items_view().any({ w => w.0 == a.at }) { continue }
+                let (found, unused) = (Set.new<(u64, str)>(), Set.new<(u64, str)>())
+                for x in a.spots { g.sources(k, f, x, mut found, mut unused, 1) }
+                for (p, y) in found.items_view() {
+                    let at = Spot { root: .Null, place: if y.starts_with("* ") { y[2..y.len()].clone() } else { "" }, off: if y.starts_with("@ ") { (try std.num.parse_i64(y[2..y.len()])).ok() ?? -1 } else { 0 }, chain: [] }
+                    for (q, what) in k.written[s.to].items_view() { if q == a.at { let w = seen_from(at, what, most); if w.starts_with("@") || w.starts_with("!") || wanted.contains(w) { let _ = more.insert((p, w)) } } }
+                }
+            }
+        }
+        if add_all(mut k.written[id], more) { for x in callers[id] { if !waiting[x] { waiting[x] = true; queue.push(x) } } }
+    }
+    k
+}
+
+/// A call in core that uses what `lender` returned after a call of `changer` on the same thing.
+pub struct Held { pub lender: str, pub changer: str, pub param: str, pub place: str }
+/// What a call of `changer` makes stale: the results of `lenders`.
+pub struct Stale { pub changer: str, pub param: str, pub c_type: str, pub lenders: Vec<str> }
+/// `unmet` are the calls that would, but that core never makes on the same thing.
+pub struct Staleness { pub held: Vec<Held>, pub stale: Vec<Stale>, pub unmet: Vec<Stale> }
+
+/// Says which parameters each function changes. What core itself keeps across a call is not changed by it, and the answer
+/// lists where that spoke against the source.
+fn Graph.claim_changes(g: Graph, c: Contracts, mut claims: Vec<rules.Claim>, ids: Vec<Option<u64>>) -> Staleness {
+    let k = g.marks(c)
+    // By type and address: the claims whose result is there, and through which parameter.
+    let lenders: Map<str, Vec<(u64, u64)>> = Map.new()
+    for i in 0..claims.len() {
+        let .Some(id) = ids[i] else { continue }
+        if claims[i].result == "value" || claims[i].result == "void" || claims[i].params.len() != g.functions[id].params.len() { continue }
+        for (p, what) in k.lent[id].items_view() {
+            if what == "@" || p >= claims[i].params.len() || !claims[i].from.contains(claims[i].params[p].name) { continue }
+            let key = "${claims[i].params[p].c_type} $what"
+            let known = lenders.remove(key) ?? []
+            if !known.contains((i, p)) { known.push((i, p)) }
+            lenders.insert(key, move known)
+        }
+    }
+    // Who changes what whose result points at: by function and parameter of the changer.
+    let against: Map<(u64, u64), Vec<(u64, u64)>> = Map.new()
+    let changers: Vec<(u64, u64, Vec<(u64, u64)>)> = []
+    for i in 0..claims.len() {
+        let .Some(id) = ids[i] else { continue }
+        if claims[i].params.len() != g.functions[id].params.len() { continue }
+        for p in 0..claims[i].params.len() {
+            if claims[i].params[p].ends != "" { continue }
+            let from: Set<(u64, u64)> = Set.new()
+            for (q, what) in k.written[id].items_view() {
+                if q != p { continue }
+                let freed = what.starts_with("!")
+                let place: str = if freed { what[1..what.len()].clone() } else { what.clone() }
+                let .Some(l) = lenders.get_view("${claims[i].params[p].c_type} $place") else { continue }
+                // What the lender never fills again is a thing of its own, and a write to it is no new result.
+                for (x, at) in l.view_of() { if ids[x] is .Some(lender) && (freed || k.written[lender].contains((at, place.clone()))) { let _ = from.insert((x, at)) } }
+            }
+            if from.is_empty() { continue }
+            let list: Vec<(u64, u64)> = [x for x in from.items_view()]
+            list.sort_by { a, b => a.0.cmp(b.0) }
+            let by_function: Vec<(u64, u64)> = []
+            for (l, q) in list { if ids[l] is .Some(lender) { by_function.push((lender, q)) } }
+            against.insert((id, p), move by_function)
+            changers.push((i, p, move list))
+        }
+    }
+    let (kept, together) = g.kept_across(against)
+    let held: Vec<Held> = []
+    let stale: Vec<Stale> = []
+    let unmet: Vec<Stale> = []
+    for (i, p, list) in changers {
+        let .Some(id) = ids[i] else { continue }
+        let left: Vec<str> = []
+        let apart: Vec<str> = []
+        for (l, q) in list {
+            let .Some(lender) = ids[l] else { continue }
+            match kept.get_view((id, p, lender, q)) {
+                .Some(place) => held.push(Held { lender: claims[l].function.clone(), changer: claims[i].function.clone(), param: claims[i].params[p].name.clone(), place: place.to_owned() })
+                .None => {
+                    // Calls that nobody makes on the same thing: true, but it would cost every author a handle for nothing.
+                    if lender == id || together.contains((id, p, lender, q)) { add_place(mut left, claims[l].function) } else { add_place(mut apart, claims[l].function) }
+                }
+            }
+        }
+        if !left.is_empty() {
+            claims[i].params[p].changes = .Some(true)
+            stale.push(Stale { changer: claims[i].function.clone(), param: claims[i].params[p].name.clone(), c_type: claims[i].params[p].c_type.clone(), lenders: move left })
+        }
+        if !apart.is_empty() { unmet.push(Stale { changer: claims[i].function.clone(), param: claims[i].params[p].name.clone(), c_type: claims[i].params[p].c_type.clone(), lenders: move apart }) }
+    }
+    Staleness { held, stale, unmet }
+}
+
+/// Where core uses the result of a lender after the call of a changer, both about the same value. `against` has the lenders
+/// for each function and parameter that changes something; the answer is by changer, parameter, lender and its parameter.
+priv fn Graph.kept_across(g: Graph, against: Map<(u64, u64), Vec<(u64, u64)>>) -> (Map<(u64, u64, u64, u64), str>, Set<(u64, u64, u64, u64)>) {
+    let out: Map<(u64, u64, u64, u64), str> = Map.new()
+    let together: Set<(u64, u64, u64, u64)> = Set.new()
+    for f in g.functions {
+        if !f.defined || f.sites.len() < 2 { continue }
+        // The calls that have each value: site, parameter.
+        let having: Map<u64, Vec<(u64, u64)>> = Map.new()
+        for b in f.trace.blocks { for step in b { if step is .Call { at, values } && f.site(at) is .Some(s) { for (p, v) in values {
+            let known = having.remove(v) ?? []
+            known.push((s, p))
+            having.insert(v, move known)
+        } } } }
+        having.for_each { _, calls =>
+            if calls.len() < 2 { return }
+            for (s, p) in calls {
+                let changer = f.sites[s].to
+                let .Some(lenders) = against.get_view((changer, p)) else { continue }
+                for (t, q) in calls {
+                    let key = (changer, p, f.sites[t].to, q)
+                    if s == t || !lenders.contains((f.sites[t].to, q)) { continue }
+                    if together.contains(key) && out.contains(key) { continue }
+                    let (first, then) = (f.sites[t].at, f.sites[s].at)
+                    let .Some(v) = f.trace.values.find_index({ y => y == Birth.Call(first) }) else { continue }
+                    let what = f.after(first, v, then)
+                    if what is .Never { continue }
+                    let _ = together.insert(key)
+                    if what is .Needed { out.insert(key, "${f.file}:${f.sites[s].line}") }
+                }
+            }
+        }
+    }
+    (move out, move together)
+}
+
+/// What becomes of a result of the call at `first`: `Met` if the call at `then` can come after it, `Needed` if that one is
+/// given the result, or somebody uses it afterwards. It goes along with every name that the result has on the way.
+priv enum After { Never, Met, Needed }
+
+priv fn Function.after(f: Function, first: u64, v: u64, then: u64) -> After {
+    let seen: Set<str> = Set.new()
+    let queue: Vec<(u64, Vec<u64>, bool)> = []
+    let met = false
+    for b in 0..f.trace.blocks.len() { if f.trace.blocks[b].any({ s => s is .Call { at, .. } && at == first }) { queue.push((b, [], false)) } }
+    while (try queue.pop()).ok() is .Some((b, start, passed)) {
+        let names = start.clone()
+        let on = passed
+        // It begins at the first call, and ends where that call comes again.
+        let begun = !start.is_empty()
+        let stopped = false
+        for s in f.trace.blocks[b] {
+            match s {
+                .Call { at, values } => {
+                    if at == first { if begun { stopped = true; break }; begun = true; names.push(v); continue }
+                    if !begun { continue }
+                    let given = values.any({ x => names.contains(x.1) })
+                    if at == then { met = true; on = true }
+                    if on && given { return .Needed }
+                }
+                .Copy { to, from } => {
+                    let has = names.contains(from)
+                    names = [n for n in names if n != to]
+                    if has { names.push(to) }
+                }
+                .Return(x) => if on && names.contains(x) { return .Needed },
+                _ => {}
+            }
+        }
+        if stopped || names.is_empty() { continue }
+        for n in f.trace.next[b] {
+            let there = [x for x in names if !f.trace.merges.any({ m => m.from == b && m.to == n && m.value == x })]
+            for m in f.trace.merges { if m.from == b && m.to == n && names.contains(m.source) && !there.contains(m.value) { there.push(m.value) } }
+            if there.is_empty() { continue }
+            there.sort()
+            if seen.insert("$n $on ${std.text.join(["$x" for x in there], " ")}") { queue.push((n, move there, on)) }
+        }
+    }
+    if met { .Met } else { .Never }
+}

@@ -62,6 +62,8 @@ struct Shape {
     /// Lock modes that somebody demands, by number: the name of the mode.
     pub demanded: Map<u64, str> = Map.new()
     pub filled: bool = false
+    /// Some call changes what an earlier result points at, so whoever owns one has the only handle for such calls.
+    pub changing: bool = false
 }
 
 struct Guard { constant: str, suffix: str }
@@ -105,7 +107,8 @@ fn plan(names: Names, claims: Vec<rules.Claim>, others: Vec<Vec<rules.Claim>>) -
             let s = out.shapes.remove(base) ?? Shape {}
             s.names.insert(rules.argument_name(p.name), (s.names.lookup(rules.argument_name(p.name)) ?? 0) + 1)
             if p.ends == "memory" && c.result == "void" && types.len() == 1 && c.open.is_empty() { s.freeing.push((c.function.clone(), c.header.clone())) }
-            if p.filled == "object" { s.filled = true }
+            if p.filled == "object" { s.filled = true; s.changing = true }
+            if p.changes is .Some(true) { s.changing = true }
             let words = p.needs.split_whitespace()
             if words.len() == 3 && words[0] == "LOCKMODE" { s.demanded.insert(std.num.parse_u64(words[1]) ?? 0, words[2].clone()) }
             if c.switches.len() > 3 && c.switches[0] == p.name { for on in c.switches.view_of()[3..c.switches.len()] { let sides = on.split_whitespace(); s.guards.push(Guard { constant: sides[0].clone(), suffix: constant_suffix(sides[1], c.function) }) } }

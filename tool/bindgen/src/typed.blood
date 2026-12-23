@@ -58,6 +58,8 @@ priv fn Install.is_thing(s: Install, a: rules.ParamClaim, c_type: str, below: st
     a.null != "" || s.plan.is_single(s.names.kind(c_type))
 }
 fn Plan.is_single(p: Plan, kind: str) -> bool { if p.shapes.get_view(kind) is .Some(s) { s.single() } else { false } }
+fn Plan.changing(p: Plan, kind: str) -> bool { if p.shapes.get_view(kind) is .Some(s) { s.changing && !s.groups.is_empty() && !s.single() } else { false } }
+fn Plan.field(p: Plan, kind: str) -> str { if p.shapes.get_view(kind) is .Some(s) { s.field() } else { "" } }
 
 fn Module.leave(mut m: Module, name: str, why: str) { m.left_out.push("$name: $why") }
 
@@ -89,6 +91,7 @@ priv fn Module.function(mut m: Module, s: Install, c: rules.Claim) {
     let moded = ender != "" && shape.moded.contains(ender)
     let o = Operation { service: if c.state == "anytime" { 0 } else { 1 }, name: c.function.clone(), function: c.function.clone(), throws: c.throws != "no" && !c.params.any({ a => a.ends != "" }), runs: c.after_error == "runs", ends: c.finishes != "" }
     let bounds: Vec<str> = []
+    let c_changes = ""
     let ends_moded = ""
     let kept = c.result != "value" && c.result != "void"
     for i in 0..types.len() {
@@ -114,18 +117,18 @@ priv fn Module.function(mut m: Module, s: Install, c: rules.Claim) {
                     t = s.plan.owned(kind, c.function)
                     if t != kind { m.owner(s, t, kind, c.function) }
                     if k.moded.contains(c.function) { ends_moded = t.clone(); t = "$t<AnyLock>" }
-                } else if k.frees == c.function { t = s.plan.owned(kind, c.function); m.kinds.insert(t.clone(), Held.Owner { inner: kind.clone(), modes: [], linear: false }) }
+                } else if k.frees == c.function { t = s.plan.owned(kind, c.function); m.kinds.insert(t.clone(), Held.Owner { inner: kind.clone(), modes: [], linear: false, only: "" }) }
                 else { m.leave(c.function, "it ends $name, and nothing says who gives such a thing"); return }
             } else {
                 let words = a.needs.split_whitespace()
                 if words.len() == 3 && words[0] == "LOCKMODE" { t = "$kind${rules.type_name(mode_words(words[2]))}" }
                 else if words.len() == 3 && k.guards.find_index({ g => g.constant == words[1] }) is .Some(g) { t = "$kind${k.guards[g].suffix}" }
-                else if a.filled == "object" { how = "mut " }
+                else if (a.filled == "object" || a.changes is .Some(true)) && s.plan.changing(kind) { how = "mut "; t = "Exclusive<$kind>" }
+                else if a.filled == "object" || a.changes is .Some(true) && k.single() { how = "mut " }
+                else if a.changes is .Some(true) { c_changes = name.clone() }
                 else if a.filled == "filled" { t = "${kind}Filled" }
-                // Of something that is only borrowed nobody could promise that no one else looks.
-                else if a.written.contains("written") && k.single() { how = "mut " }
             }
-            if a.null == "maybe" { t = if how == "" && !k.single() { "Option<view $t>" } else { "Option<$t>" } }
+            if a.null == "maybe" && !t.starts_with("Exclusive<") { t = if how == "" && !k.single() { "Option<view $t>" } else { "Option<$t>" } }
             if a.kept.contains("session") && how != "move " {
                 let inner = if t.starts_with("Option<") { t[7..t.len() - 1].clone().replace("view ", "") } else { "" }
                 if inner != "" { t = "Option<Lasting<$inner>>" } else { t = "Lasting<$t>" }
@@ -158,7 +161,7 @@ priv fn Module.function(mut m: Module, s: Install, c: rules.Claim) {
         "allocated" if is_pointer => {
             m.thing(base, below.result)
             o.core = "view $base"
-            if shape.frees != "" { o.core = s.plan.owned(base, shape.frees); m.kinds.insert(o.core.clone(), Held.Owner { inner: base.clone(), modes: [], linear: false }) }
+            if shape.frees != "" { o.core = s.plan.owned(base, shape.frees); m.kinds.insert(o.core.clone(), Held.Owner { inner: base.clone(), modes: [], linear: false, only: "" }) }
         }
         _ => if below.result == "pgsys.Datum" { o.core = "LentDatum" } else if is_pointer { m.thing(base, below.result); o.core = "view $base" } else { o.core = below.result.clone(); borrows = false }
     }
@@ -186,6 +189,8 @@ priv fn Module.function(mut m: Module, s: Install, c: rules.Claim) {
     for x in missing { o.about.push("    /// OPEN: whether it ends or keeps $x, so it gets NULL there.\n") }
     for n in c.notes { o.about.push("    /// OPEN: $n.\n") }
     if o.about == "" { m.full += 1 } else { m.partial += 1 }
+    // Nobody owns such a thing, so no type can say that this is the only handle.
+    if c_changes != "" { o.about.push("    /// What an earlier call returned from $c_changes is not valid any more after this one. The compiler does not check that.\n") }
     for d in c.documents { o.about.push("    /// $d\n") }
     if c.after_error != "" { o.about.push(if c.after_error == "runs" { "    /// It runs while an error waits.\n" } else { "    /// While an error waits it does nothing: the abort does it.\n" }) }
     if c.if_it_fails == "back" {
@@ -211,7 +216,7 @@ priv fn Module.owner(mut m: Module, s: Install, own: str, kind: str, ender: str)
     if s.plan.shapes.get_view(kind) is .Some(k) && k.moded.contains(ender) {
         for n in 0u64..20u64 { if k.demanded.lookup(n) is .Some(mode) { modes.push((n, "$kind${rules.type_name(mode_words(mode))}")) } }
     }
-    m.kinds.insert(own.clone(), Held.Owner { inner: kind.clone(), modes: move modes, linear: true })
+    m.kinds.insert(own.clone(), Held.Owner { inner: kind.clone(), modes: move modes, linear: true, only: if s.plan.changing(kind) { s.plan.field(kind) } else { "" } })
 }
 
 /// `LockBuffer(buffer, mode)`: one operation that takes each lock, and one that gives it back.
@@ -237,7 +242,7 @@ priv fn lock_arguments(at: u64, n: str) -> Vec<Give> { if at == 0 { [Give.Given(
 /// The same owner with another mode in its type.
 priv fn Module.with_mode(m: Module, own: str, from: str) -> str {
     let fields = "r"
-    if m.kinds.lookup(own) is .Some(.Owner { modes, .. }) { for (n, _) in modes.view_of() { fields.push(", held_$n") } }
+    if m.kinds.lookup(own) is .Some(.Owner { modes, only, .. }) { if only != "" { fields = only.clone() }; for (n, _) in modes.view_of() { fields.push(", held_$n") } }
     "let $own { $fields, lease, .. } = move $from\n    $own { $fields, lease, mode: .None }"
 }
 
@@ -394,14 +399,14 @@ priv fn Module.types(mut m: Module, s: Install, modes: Map<str, str>) -> str {
     m.kinds.for_each { n, h => if h is .Owner { .. } { owners.push(n.clone()) } }
     owners.sort()
     for own in owners {
-        let .Some(.Owner { inner, modes, linear }) = m.kinds.lookup(own) else { continue }
+        let .Some(.Owner { inner, modes, linear, only }) = m.kinds.lookup(own) else { continue }
         let k: view Shape = s.plan.shapes.get_view(inner) ?? none
         let field = k.field()
         let moded = !k.moded.is_empty() && k.enders.any({ e => k.moded.contains(e) && s.plan.owned(inner, e) == own })
         let (l, mode) = if moded { ("<L>", ", priv mode: Option<L>") } else { ("", "") }
         let held = ""
         for (n, t) in modes.view_of() { held.push(", priv held_$n: view $t") }
-        text.push("pub ${if linear { "linear " } else { "" }}struct $own$l { priv r: view $inner$held, priv lease: view Anchor$mode }\npub fn $own.$field$l(o: $own$l) -> view $inner from { o } { o.r }\n")
+        text.push("pub ${if linear { "linear " } else { "" }}struct $own$l { ${if only == "" { "priv r: view $inner" } else { "pub $only: Exclusive<$inner>" }}$held, priv lease: view Anchor$mode }\npub fn $own.$field$l(o: $own$l) -> view $inner from { o } { ${if only == "" { "o.r" } else { "o.$only.v" }} }\n")
         for (n, _) in modes.view_of() {
             let words = mode_words(k.demanded.lookup(n) ?? "")
             text.push("pub fn $own.${std.text.join(words, "_")}<L: AtLeast${rules.type_name(words)}>(o: $own<L>) -> view $inner${rules.type_name(words)} from { o } { o.held_$n }\n")

@@ -79,6 +79,7 @@ pub fn agree(mut claims: Vec<rules.Claim>, others: Vec<Vec<rules.Claim>>, modes:
                 } else if a.needs != "" && without > named.len() { a.needs = ""; a.needs_grade = "" }
             }
             if a.filled != "" || same.any({ c => c.params[p].filled != "" }) { a.filled = decide([Vote { said: c.params[p].filled.clone(), sure: 1 } for c in same], a.filled) }
+            if [c.function.clone() for c in same if c.params[p].changes is .Some(true)].len() * 2 > same.len() { a.changes = .Some(true) }
             k.params[p] = move a
         }
         // A thing begun must end, so both sides are settled in the same way, and below only what fits together stays.

@@ -104,7 +104,7 @@ priv struct Scene {
 }
 
 /// Whether a call through a pointer has more than `MANY` functions behind it, or some that nobody can name.
-priv fn Graph.leads_everywhere(g: Graph, id: u64) -> bool { let f = g.functions[id]; !f.places_called.is_empty() && (f.sites.len() > MANY || f.places_called.any({ p => g.unsure.contains(p) })) }
+fn Graph.leads_everywhere(g: Graph, id: u64) -> bool { let f = g.functions[id]; !f.places_called.is_empty() && (f.sites.len() > MANY || f.places_called.any({ p => g.unsure.contains(p) })) }
 
 /// Which functions run outside a transaction, as far as one can see, and what each parameter can be then: some constants, or
 /// anything. So a call that is only made for other constants does not count: `set_config_option` looks up privileges in a

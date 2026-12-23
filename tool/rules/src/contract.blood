@@ -21,6 +21,8 @@ pub struct ParamClaim {
     /// "output": it says something only after the answer true. "object": the same, of an object that lives on.
     /// "filled": the object must have been filled like that.
     @std.Json(omit_empty: true) pub filled: str = ""
+    /// The call may free, move or overwrite what an earlier result points at that is part of this argument.
+    @std.Json(omit_empty: true) pub changes: Option<bool> = .None
 }
 
 @derive(std.Json)

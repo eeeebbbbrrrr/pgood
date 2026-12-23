@@ -105,3 +105,10 @@ fn	quiet_own_flag	int (void)	extern	throws.h
 fn	inline_quiet	int (int)	inline	utils/inline.h
 fn	inline_throws	void (void)	inline	utils/inline.h
 fn	look	int (int, struct Key *)	inline	utils/lookup.h
+fn	walk_next	Row *(Walk *)	extern	scans.h
+fn	walk_copy	Row *(Walk *)	extern	scans.h
+fn	walk_check	bool (Walk *, Row *)	extern	scans.h
+fn	walk_move	Row *(Walk *)	extern	scans.h
+fn	walk_keep	Row *(Walk *)	extern	scans.h
+fn	walk_forget	void (Walk *)	extern	scans.h
+fn	walk_count	void (Walk *)	extern	scans.h

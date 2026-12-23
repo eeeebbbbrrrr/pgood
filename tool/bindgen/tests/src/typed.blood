@@ -32,7 +32,7 @@ fn rows(r: view pgapi.Relation, wanted: view pgapi.HeapTuple, cx: view pgapi.Mem
     let n: i32 = 0
     let found = false
     let len = wanted.raw().read().t_len
-    while pgapi.Transaction.systable_getnext(s.sysscan(), cx)? is .Some(t) {
+    while pgapi.Transaction.systable_getnext(mut s.sysscan, cx)? is .Some(t) {
         n += 1
         if t.raw().read().t_len == len && same_place(t, wanted) { found = true }
     }

@@ -200,6 +200,7 @@ pub fn Graph.link(mut g: Graph, members: Map<str, Vec<str>>) {
         }
         g.functions[id].places_called = move now
     }
+    for id in 0..g.functions.len() { g.functions[id].settle_spots(members) }
     let links = g.links(members)
     for p in [p.clone() for p in g.unsure.items_view()] { let _ = g.unsure.insert(settled(p, members)) }
     for id in 0..g.functions.len() {

@@ -47,6 +47,9 @@ pub struct Function {
     pub nulls: Vec<NullPoint> = []
     /// Each pointer written to memory that is not a local variable: what it is, and where it goes.
     pub puts: Vec<Put> = []
+    /// Where its result points, and what it writes, as in `changes.blood`.
+    pub lent: Vec<Spot> = []
+    pub wrote: Vec<Wrote> = []
     pub trace: Trace = Trace {}
     /// Its type, as in `Call.shape`.
     pub shape: str = ""
@@ -86,7 +89,7 @@ pub struct Asked { pub place: str, pub then: Without, pub instead: Option<u64>, 
 
 /// Argument `at`: what it is made of. `constant` is its text if it is a constant.
 /// `gives` lists the places that a function pointer in it may come from, as in `linked.blood`.
-pub struct SiteArg { pub at: u64, pub made_of: Vec<Rooted>, pub constant: str, pub gives: Vec<str> = []
+pub struct SiteArg { pub at: u64, pub made_of: Vec<Rooted>, pub constant: str, pub gives: Vec<str> = [], pub spots: Vec<Spot> = [], pub fills: bool = false
     /// How a pointer can be NULL here, and whether it is the address of a local variable of the caller. An argument that is
     /// missing from the list is never NULL: it points at static memory.
     pub nulls: Vec<NullFrom> = []
@@ -244,7 +247,7 @@ pub fn Graph.align(mut g: Graph) {
             let at = g.functions[id].sites[i].at
             let args: Vec<SiteArg> = []
             for a in g.functions[id].sites[i].args {
-                if place_of(places, a.at, count) is .Some(p) && !args.any({ x => x.at == p }) { args.push(SiteArg { at: p, made_of: a.made_of.clone(), constant: a.constant.clone(), gives: a.gives.clone(), nulls: a.nulls.clone(), local: a.local }) }
+                if place_of(places, a.at, count) is .Some(p) && !args.any({ x => x.at == p }) { args.push(SiteArg { at: p, made_of: a.made_of.clone(), constant: a.constant.clone(), gives: a.gives.clone(), spots: a.spots.clone(), fills: a.fills, nulls: a.nulls.clone(), local: a.local }) }
             }
             // But where the full definition passes the parameter on, the file's copy passes the constant.
             let pointers = [p for p in dropped if p < g.functions[to].pointers.len() && g.functions[to].pointers[p]].len()
@@ -348,11 +351,14 @@ const REPORTS: str = "errstart errstart_cold errfinish errcode errmsg errmsg_int
 priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies: Map<str, Vec<str>>, nulls: Map<str, u64>, flow: Flow, id: u64, mut f: Function) {
     let always = flow.unavoidable()
     f.uses = flow.param_uses(always)
+    let empties = flow.empties()
     f.nulls = flow.null_points()
     let reports = REPORTS.split_whitespace()
     f.trace = flow.trace()
     for at in 0..flow.body.instructions.len() {
         let step = flow.body.instructions[at]
+        if flow.wrote(m, mut g, at, empties) is .Some(w) { f.wrote.push(w.clone()) }
+        if step.text.starts_with("  ret ") && !step.text.starts_with("  ret void") { for s in flow.spots(m, mut g, arg_value(rules.split_args(step.text)[0])) { f.lent.push(s.clone()) } }
         if step.text.starts_with("  store ptr ") {
             // How a handler function fills in its table of functions, and an extension a hook.
             let sides = rules.split_args(step.text)
@@ -394,7 +400,7 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
                 made_of.retain({ r => !(r.root is .Constant | .Static | .Local || r.root is .Global && r.reach != .Loaded) })
                 // Which parameter it is, `made_of` says.
                 let gives: Vec<str> = if call.args[i].starts_with("ptr ") { [p.clone() for p in flow.places_of(m, private, mut g, id, value) if p != NOWHERE && !p.starts_with("p ")] } else { [] }
-                if !made_of.is_empty() || !gives.is_empty() || !nulls.is_empty() || local { args.push(SiteArg { at: i, made_of: move made_of, constant: "", gives: move gives, nulls: move nulls, local }) }
+                if !made_of.is_empty() || !gives.is_empty() || !nulls.is_empty() || local { args.push(SiteArg { at: i, made_of: move made_of, constant: "", gives: move gives, nulls: move nulls, spots: if call.args[i].starts_with("ptr ") || call.args[i].starts_with("i64 ") { flow.spots(m, mut g, value) } else { [] }, fills: flow.fills(at, value, empties), local }) }
             }
             f.sites.push(CallSite { at, to, line: m.line_of(step.text), always: always[flow.block_of[at]], args: move args, fate: flow.fate(at), names: if call.callee is .Named(callee) { copies.lookup(callee) ?? [] } else { [] }, copy_nulls: if call.callee is .Named(callee) { nulls.lookup(callee) ?? 0 } else { 0 }, guarded: call.through != "" && flow.guarded(call.through, flow.block_of[at]), from_global: call.through != "" && { let from = flow.roots(call.through); from.any({ x => x.root is .Global | .Static }) && !from.any({ x => x.root is .Param(_) | .Local || x.root is .Value(_) && x.reach is .Inside | .Loaded }) }, without: if call.through != "" && defined_value(step.text) is .Some(name) { flow.without(name, "") } else { .Unasked } })
         } else if step.text.starts_with("  store ptr %") || step.text.starts_with("  store i64 %") || step.text.starts_with("  store i32 %") {
