@@ -258,6 +258,7 @@ pub enum Cmd {
 | `blood` | check, build, test, lsp | the one in the archive |
 | `clang` | wrappers, entry points, final link, and the last step of Blood | 16. The tool takes `clang`, or if that is older the newest of `clang-24` to `clang-16`, or `PGOOD_CLANG`. Debian 12's `clang` is 14, so there it is `clang-16`. |
 | `nm`, `objcopy`, `objdump` | exports, packages, on Linux | binutils |
+| `ld.lld`, optional | faster release builds, on Linux (6.2) | the clang's own version |
 | `make`, `perl`, `bison`, `flex` | building Postgres from source | as Postgres documents |
 | `curl` | downloads | any with `--proto` |
 | `psql`, `initdb`, `pg_ctl`, `pg_config` | servers and sessions | from the install |
@@ -416,12 +417,23 @@ An added function takes about 4 s, because Blood then looks at the whole workspa
 | | dev | release | test |
 |---|---|---|---|
 | `blood build` | `--dev --symbols` | `--release --symbols` | as dev, or release with `-r` |
+| Inlining by the linker | no | yes, on Linux if clang finds `lld` | in a release |
 | C | `-O1 -g` | `-O2 -g` | as chosen |
 | Glue | shipped entries | shipped entries | plus `@pg.test`, `@pg.bench` |
 | Fault points | off | not compiled | compiled |
 | Symbols | kept | split out | kept |
 
 `--symbols` is needed for line tables: without it the archive had no `.blood` line entries, in dev or release (RAN). It also stores the absolute workspace path; archives without it had none (RAN). A package therefore puts `/NAME///..`, as long as the workspace path, in its place in Blood's archive before linking, splits the line numbers off, and refuses files that name the project, `~/.pgood` or the home directory.
+
+**Inlining by the linker.** Blood compiles each function apart, so without it even a function that reads one address is a call. In a release, `--lto full` leaves LLVM's bitcode in the archive, and the linker makes the code. On Linux only `lld` reads that. It is not required: without it a release is built as before, and one line says that it would be faster with it. The guards around Postgres's functions are C and never bitcode, so nothing is moved across a `sigsetjmp`. RAN, Debian x86-64, Postgres 18, with and without:
+
+| | without | with |
+|---|---|---|
+| bloodstore, one million small maps: `->`, `@>`, `\|\|` | 342, 334, 845 ms | 247, 241, 635 ms |
+| A first release build of bloodstore, of the template | 8.6 s, 7.6 s | 11.7 s, 9.3 s |
+| The library of bloodstore, of the template | 543 kB, 270 kB | 410 kB, 186 kB |
+
+The same functions are exported either way, two packages of one source are still identical, and a crash still finds its line. On macOS that needs `-object_path_lto`, because `dsymutil` reads the line numbers from the object that the linker makes.
 
 Tests have a workspace of their own, `test-ws`. With one for both, `run` and `test` in turn would each compile the glue again, and one would wait for the other. It costs about 100 MB for each major.
 

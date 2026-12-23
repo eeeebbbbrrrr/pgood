@@ -11,14 +11,22 @@ pub fn compile(flags: Vec<str>, from: str, to: str, more: Vec<str>) needs { std.
     let _ = base.output_of("compiling $from", argv, "")?
 }
 
+/// Whether the linker can inline across functions. On Linux only lld reads what Blood writes for that; clang knows where it is.
+pub fn can_inline(clang: str) -> bool needs { std.sys.Process } {
+    if std.os.target() is .MacOs { return true }
+    try { let _ = base.output_of("looking for lld", [clang.clone(), "-fuse-ld=lld", "-Wl,--version"], "")?; true } catch { _ => false }
+}
+
 /// Links a library that exports only `exports`. On Linux a symbol that nobody defines links in silence, so it is looked for.
-pub fn link(clang: str, server: str, exports: Vec<str>, objects: Vec<str>, out: str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+pub fn link(clang: str, server: str, exports: Vec<str>, objects: Vec<str>, out: str, inlines: bool) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
     let mac = std.os.target() is .MacOs
     let argv: Vec<str> = [clang.clone(), "-o", out.clone()]
     for o in objects { argv.push(o.clone()) }
     base.put("$out.exports", export_list(exports, mac))?
     if mac { for f in ["-bundle", "-bundle_loader", "$server", "-Wl,-dead_strip", "-Wl,-reproducible", "-Wl,-exported_symbols_list,$out.exports"] { argv.push(f.clone()) } }
     else { for f in ["-shared", "-Wl,--gc-sections", "-Wl,--version-script=$out.exports"] { argv.push(f.clone()) } }
+    // On macOS dsymutil finds the line numbers in what the linker compiled, which is otherwise deleted.
+    if inlines { argv.push("-O2"); argv.push(if mac { "-Wl,-object_path_lto,$out.o" } else { "-fuse-ld=lld" }) }
     if std.sys.Fs.exists(out)? { std.sys.Fs.remove(out)? }     // macOS remembers the signature of the old file
     let _ = base.output_of("linking $out", argv, "")?
     if mac { return }
