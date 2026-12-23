@@ -423,7 +423,11 @@ pg18  stopped
 | `#[pg_extern]` | `@pg.fn` |
 | `#[derive(PostgresType)]` | `@pg.type`; the text form is always yours |
 | `TableIterator`, `SetOfIterator` | a last parameter `row`, or `@pg.series` |
+| `#[pg_aggregate]`, `#[pg_operator]`, `#[pg_trigger]` | `@pg.aggregate`, `@pg.operator`, `@pg.trigger` |
+| `AnyElement`, `VariadicArray<T>` | `pgood.Any`; `[T]` with `@pg.arg(variadic)`, or `[pgood.Any]` |
+| `AnyNumeric`, `Range<T>`, `JsonB` | `pgood.Numeric`, `pgood.Range<T>`, `pgood.Jsonb`, all read in place |
 | `#[pg_test]` | `@pg.test` |
+| `cargo pgrx schema` | `pgood expand` |
 | `error!`, `ereport!`, panics | `fail` and `?`, and `fails` in the signature |
 | `pg_sys` and `unsafe` | `pgapi`, whose types state the rules; `pgsys` with `needs { pgsys.Raw }` for the rest |
 | features `pg15` to `pg19` | `versions` in `pgood.toml`; `@pg.only(min: 17)` on what differs |
