@@ -1,6 +1,6 @@
 # 07. Rules and pgapi
 
-How PGOOD learns the contracts of Postgres's internal API and generates Blood that states them, so that the compiler refuses misuse. It owns R11, R13 and R14, and serves R4 and R8. It defines the rule files, the vocabulary they use, what a tool derives and what a person decides, and the shape of the generated `pgapi`.
+How PGOOD learns the contracts of Postgres's internal API and generates Blood that states them, so that the compiler refuses misuse. It owns R11, R13 and R14, and serves R4 and R8. It defines what a tool infers, the rule files for the rest, and the shape of the generated `pgapi`.
 
 [01-bindings.md](01-bindings.md) reads headers and emits `pgsys`. This document takes the same model, adds the rules, and emits `pgapi`. [02](02-runtime-safety.md) owns the wrappers and `Held`; [05](05-postgres-api.md) owns the hand-written parts of the server API.
 
@@ -8,22 +8,25 @@ How PGOOD learns the contracts of Postgres's internal API and generates Blood th
 
 ## 1. The problem and the answer
 
-A C prototype says `Relation table_open(Oid relationId, LOCKMODE lockmode)`. It does not say that the result must be closed with `table_close` and the same lock mode, that it is never null, that the call needs a transaction, that it can raise an error, or that it checks no privileges. A good wrapper needs all five.
+A C prototype says `Relation table_open(Oid relationId, LOCKMODE lockmode)`. It does not say that the result must be closed with `table_close`, that it is never null, that the call needs a transaction, that it can raise an error, or that it checks no privileges.
 
-There are about 9,900 functions in the server headers of 18.6. Writing wrappers by hand for five majors is what R13 forbids. Deriving everything from the headers is not possible, because the facts are not there. Most of them are in the **source**: in the function, in its assertions, and in what every caller in core and contrib does with the result. So PGOOD infers them by program (section 4). What cannot be inferred is **data**, a rule written once for all majors. The code is generated from headers, inferred contracts and rules.
+The headers do not hold these facts, but the **source** does: in the function, in its assertions, and in what every caller in core and contrib does with it. So the order of work is:
 
-**Infer first, draft what is left.** Until M0 this document had agents draft every rule and used the analyzer to check them. RULES-P8 measured the reverse on 18.6, for the 8,086 functions that are not SQL-callable: 84% get a signature with nothing left open, 56% without a guess that errs on the strict side, and 48 of 58 complete signatures in a random sample were right in every part. A module for `table.h`, `bufmgr.h`, `syscache.h` and `genam.h`, written from inferred facts alone, compiles and refuses 16 of 21 misuses. A complete signature is not a complete contract: page locks, lock modes and outputs that are valid only on some status are not inferred yet. Sections 4 and 8 are being rewritten around this.
+1. **Infer.** `tool/analyze` reads each function and all its callers in five majors, and states what must be true (section 4).
+2. **Emit.** The generator turns that into Blood types, which refuse misuse at compile time (section 5).
+3. **Decide the rest.** Where inference says "open", a person or an agent writes a rule, as data, once for all majors (sections 2 and 8). A function without an answer is left out of `pgapi` and stays in `pgsys`.
 
-The surface is large but not uniform, which is what makes this tractable. Counted by regular expression over 18.6's headers, approximate:
+The headers of 18.6 declare 8,086 functions that are not SQL-callable (RAN; RULES-P8):
 
-| Group | Functions | What a rule must add |
+| | 18.6 | 15.19 to 19rc1 |
 |---|---|---|
-| SQL-callable, `Datum f(PG_FUNCTION_ARGS)` | 2,960 | nothing for each: one class rule (3.6) |
-| No pointer or handle in or out | 1,800 | usually only the required state |
-| Pointers in, none returned | 3,500 | nullability, whether an argument is kept or consumed |
-| Returns a pointer or handle | 1,620 | also who owns it and how long it lives |
+| Nothing left open | 6,900, 85% | 83 to 85% |
+| Also without a guess on the strict side | 4,358, 54% | 54 to 55% |
+| Left open for section 8 | 1,186 | 1,132 to 1,264 |
 
-The five majors share most of it: 8,748 functions exist in all five, and 89% of those have the same declaration in each (P5). A fact about `table_open` is written once.
+The other functions in the headers, about 2,000 to 3,000 a major, are SQL-callable and need one class rule (3.6). The five majors share most of the surface: 8,748 functions exist in all five, and 89% of those have the same declaration in each (P5).
+
+**A complete signature is not a complete contract.** The analyzer is silent about what it does not find, and section 4.3 measures how often. A wrong type that refuses good code or accepts bad code is worse than a gap, so thin evidence means "open".
 
 ## 2. Rule files
 
@@ -59,19 +62,16 @@ reviewed = "agent:draft, human:class"
 like     = "table_open"
 returns  = { owned = "table_close", with = ["lockmode"], nullable = true }
 
-[table_openrv_extended]
-like     = "try_table_open"
-params   = { relation = { borrowed = true } }
 ```
 
 - **`like`** copies another item's rule; keys given here win.
 - **`majors = "15..18"`** limits an entry. A rule without it covers every major that has the item. When a contract really changed, two entries with adjacent ranges say so. An entry whose range matches no major is an error.
-- **Order of precedence:** item, then class, then analyzer fact, then default. A class rule never overrides an item rule. Two class rules that match one item and disagree are an error.
+- **Order of precedence:** `proved` claim, item, class, other claims. Only a rule that names a `proved` claim overrules it. A class rule never overrides an item rule. Two class rules that match one item and disagree are an error.
 - **Parameters are named, with a position check.** Postgres renames parameters now and then. If a rule's name is missing in some major the tool reports it and proposes the new name.
 
 ### 2.1 Verdicts
 
-Every function, struct, global, hook, callback and macro in the server headers of every supported major has exactly one:
+Every function, struct, global, hook, callback and macro in the server headers of every supported major has exactly one. An inferred claim with nothing open counts as `wrapped`, without a rule:
 
 | Verdict | Meaning |
 |---|---|
@@ -153,17 +153,14 @@ A nullable result that no rule or fact has marked is the most likely wrong wrapp
 
 `mutates` is how scans work: `heap_getnext` takes `mut` scan and lends a tuple from it, so holding the previous row across the call is a borrow error.
 
-**Narrower types carry a condition from the call that establishes it to the call that needs it.** They come only from operations that yield one, so nothing is tested when they are used. All were checked with `blood check` ([`probes/rules/misuse/types`](../../probes/rules/misuse/types/)).
+**Narrower types carry a condition from the call that establishes it to the call that needs it**, so nothing is tested when they are used. Lock modes, page locks and filled slots are inferred (4.1). These need a rule (CHECKED in [`probes/rules/misuse/types`](../../probes/rules/misuse/types/)):
 
 | Type | Comes from | Needed by |
 |---|---|---|
-| `Relation<L>`, with the lock mode as a type | `table_open(oid, AccessExclusive {})` | `FlushRelationBuffers` takes `Relation<AccessExclusive>`; `index_insert` needs a mode that is marked `Writes` |
-| `MvccSnapshot` | `GetActiveSnapshot`, `GetTransactionSnapshot`, `GetLatestSnapshot`. Every `PushActiveSnapshot` in core passes one of these, a query's snapshot or one handed down from them. `SnapshotSelf`, `SnapshotAny` and dirty snapshots are plain `Snapshot` | `index_beginscan_bitmap` |
+| `MvccSnapshot` | `GetActiveSnapshot`, `GetTransactionSnapshot`, `GetLatestSnapshot`. Dirty snapshots, `SnapshotSelf` and `SnapshotAny` are plain `Snapshot` | `index_beginscan_bitmap` |
 | `BitmapScan` | `index_beginscan_bitmap` | `index_getbitmap`; no row can be fetched from it |
 | `NextTid`, used once | `index_getnext_tid` | `index_fetch_heap` |
-| `LockedPage` | an exclusive content lock | `MarkBufferDirty`, `MarkBufferDirtyHint` |
-
-A lock mode known only at run time gives `Relation<AnyLock>`, which has no `Writes`. Blood's service operations cannot be generic, so those over a lock mode are plain functions that call one.
+| a relation with a lock mode | `BuildIndexInfo` and others that hand one on through memory | `index_insert`, `FlushRelationBuffers` |
 
 ### 3.4 Callback tables
 
@@ -208,124 +205,166 @@ requires = "transaction"
 evidence = [{ source = "src/backend/utils/fmgr/fmgr.c", symbol = "DirectFunctionCall1Coll" }]
 sample   = ["upper", "int4pl", "numeric_add", "jsonb_object_field"]
 
-[[class]]
-name     = "copy-node-field-getters"
-match    = { name = "get_*", header = "utils/lsyscache.h", returns = "char *" }
-returns  = { allocated = "current", nullable = true }
 ```
 
 `builtin` takes argument and result types, strictness and collation use from `pg_proc.dat`, joined through `pg_proc.prosrc`. A function whose SQL signature uses `internal`, or which returns a set, gets `raw` with that reason from the same class.
 
 Other classes expected to pay: list functions, `make*` node constructors, `*_internal` functions, I/O functions, `Assert*` helpers, `*ShmemSize` and `*ShmemInit`, resource owner internals, and each header that belongs to one subsystem extensions cannot use.
 
-### 3.7 A whole rule
-
-```toml
-[index_insert]
-verdict   = "wrapped"
-returns   = { status = "false means recheck later, for UNIQUE_CHECK_PARTIAL only" }
-requires  = "transaction"
-wrapper   = "guarded"
-params    = { indexInfo = { type = "IndexInfo<L: Writes>" }, indexRelation = { fixed = "indexInfo.index" } }
-documents = ["The values and the TID must belong to the same row.", "Checks no privileges."]
-```
-
 ## 4. What the analyzer derives
 
-[`tool/analyze`](../../tool/analyze/README.md) reads Postgres **source** with clang. It runs when PGOOD is developed, once per major and minor adopted, and its output in `rules/facts/` ships with the tool. A user's machine never runs it and does not need Postgres source.
+[`tool/analyze`](../../tool/analyze/README.md) reads Postgres **source** with clang. It runs when PGOOD is developed, once per adopted minor, and its output ships with the tool. A user's machine never runs it. The source tree must be configured and built, with assertions. All numbers here RAN on macOS arm64. The probes `corpus`, `postgres` and `inferred` pass there and on Linux x86-64.
 
-**How it works (RAN on all five majors).** The build's own lists of linked objects pick the files, `src/port` and `src/common` included, so the source tree must be configured and built. Clang turns each file into LLVM IR at `-O1` without inlining, and each header with `static inline` functions too. The analyzer joins the calls of all files into one graph and works backward from the jump.
+Clang turns each file into LLVM IR at `-O1` without inlining. The analyzer joins all files into one graph: 20,271 functions in 861 files for 18.6. Calls through a struct member go to every function that core and contrib store in that member. One major takes about 30 s.
 
-| | 15.19 | 16.15 | 17.11 | 18.6 | 19rc1 |
-|---|---|---|---|---|---|
-| Files, headers | 795, 86 | 811, 111 | 831, 118 | 861, 131 | 884, 140 |
-| Functions | 17,370 | 18,537 | 19,398 | 20,271 | 21,027 |
-| Can raise an error | 13,126 | 14,091 | 13,658 | 14,160 | 14,667 |
-| Reach only a function pointer; count as "can" | 674 | 629 | 1,669 | 1,764 | 1,783 |
-| Cannot | 3,570 | 3,817 | 4,071 | 4,347 | 4,577 |
-| Facts for public functions: size, and with `gzip -9` | 1.8 MB, 239 kB | 1.9 MB, 246 kB | 1.9 MB, 259 kB | 2.0 MB, 272 kB | 2.1 MB, 278 kB |
+### 4.1 What is inferred
 
-The jump in the fourth row is `palloc`: from 17 on, its error is raised behind the memory context's function pointer. A run takes 13 to 45 s, depending on what else the 12 cores are doing. Every file that is not analyzed on its own has a reason in the output, a file of the server that does not compile fails the run, and every function that the five servers export has a fact ([`probes/rules`](../../probes/rules/)).
-
-**F9's first numbers were wrong in three ways.** Its script reproduces exactly on 18.6 (23,803 functions, 19,924 can, 2,655 cannot), and compared by name with the analyzer:
-
-- 8,663 of its "functions" were pieces that LLVM split off (`name.cold.1`), 8,627 of them among those that can.
-- It called 241 functions safe that are not, `appendStringInfo` among them. It did not look at `src/port` and `src/common`, and took any function it had not seen for harmless. 226 of the 241 reach an error, 15 a function pointer.
-- It merged `static` functions with the same name in different files. That made 22 functions look worse than they are.
-
-A wrong "cannot" would have left out a guard, so the rule is now that anything unknown counts as "can".
-
-| Fact | How | Strength, 18.6 |
+| Fact | From | Becomes |
 |---|---|---|
-| Can raise an error, and through which call | the call graph reaches a jump, a function pointer or an unknown function | "cannot" is proven for that build; `--why` prints the path |
-| What it raises | level, SQLSTATE and message of each `ereport` in the function itself | direct |
-| Returns NULL, itself or by passing on another's | the returned value traced back through the function, past the tests that rule NULL out | "itself": no clear mistake in 46 sampled; "passes on": 8 wrong of 53, where a flag argument excludes NULL. Together about 96%. Never proves absence |
-| Allocates its result: always or sometimes, in the current context or another | the same trace reaches `palloc` and friends | "always": no mistake in 94 sampled. "Sometimes" says little: `relation_open` |
-| Asserts on arguments | the text of each `Assert` | direct; only in a build with assertions |
-| Stores an argument, and in which other argument | the pointer is written to memory that is not a local, here or in a callee | a hint: true of 1,101 public functions, often of a cache or a scan's own bookkeeping. Not measured |
-| Frees an argument | it reaches `pfree` or `repalloc` | a hint, not measured |
+| Can raise an error | the graph reaches a jump, a function pointer or an unknown function | `fails`. "Cannot" is proven for that build |
+| Needs a transaction | a path to an assertion of one, a catalog or a heavyweight lock; what the processes without transactions call is exempt | the service, `Transaction` or `Backend` |
+| Who ends the result | the resource owner remembers it, or callers give it back | a linear type |
+| What the result points into | the returned pointer, traced back | a `view` that borrows from it |
+| NULL, or `InvalidOid` and the like | the returned value, traced; what callers test and pass | `Option` |
+| The call ends an argument, or keeps it in the result | the function and its callees | `move`; a borrow |
+| **A page lock is held, and which** | a function that callers switch on and off by a constant, `LockBuffer`, and the state of the buffer at each call | a guard for each constant |
+| **A relation lock is held, and which** | the mode that callers opened the relation with; `CheckRelationLockedByMe` assertions | the lock mode as a type parameter |
+| **An output counts only after a yes** | callers read it after true and never after false | `Option` |
+| **An object must have been filled** | the functions that callers pass it to only after a yes | a separate type, `TupleTableSlotFilled` |
 
-**Dropped: "takes locks" and "checks privileges".** Error reporting itself reaches locks and catalogs, so about 14,100 of the 20,271 functions of 18.6 reach each of them. The list of direct calls (`--calls`) answers the useful part. **Not built:** whether a caller tests a callback for NULL, which needs the names of struct members, and pairs of acquire and release functions.
+The last four are how the tool learns rows 9, 13, 17 and 18 of section 6. No Postgres function is named for them.
 
-Facts describe one build: code behind an option that build lacks is not seen, so the header line lists the options. Loadable modules (`plpgsql`, `libpqwalreceiver`) are not analyzed. Between 17.11 and 18.6, 1,098 of about 11,500 lines changed or appeared; between 18.6 and 19rc1, 1,395 of about 11,800.
+**How C passes a struct depends on the processor, so nothing goes by position.** On x86-64 a `RelFileLocator` of 12 bytes takes two arguments in the IR, on arm64 one, and a large struct result adds an argument in front. The analyzer matches arguments to C parameters by name: clang calls the parts `x.coerce0` and `x.coerce1`, and no C name has a dot. If the count still differs from the declaration, the function is left open. Before this, every argument after such a struct had its neighbor's name on Linux: in 22 to 27 public functions of each major, and in 6 to 10 of them a claim about NULL or writing sat on the wrong argument (RAN, old and new analyzer on 15.19 to 19.0). `ReadRecentBuffer` showed it by not compiling. In `ReadBufferWithoutRelcache` nothing failed: "may be NULL" sat on `permanent`, a `bool`, and was missing from `strategy`.
 
-**Derived facts never decide by themselves, with one exception.** They fill in a draft, contradict a wrong rule, and mark a rule stale. The exception is a fact that makes the wrapper more careful: "can throw" forces a guard, and "may return NULL" forces `Option`, whatever the rule says. To overrule either, a rule must name the fact and give an argument.
+The claims for 18.6 now differ between the platforms for 22 of 11,019 functions, and no argument has another name. Three things follow from the comparison:
 
-What stays with a reviewer: whether a borrowed pointer survives the next call, which context an allocation belongs to when it is not the current one, whether an argument is retained indirectly, and whether the function makes sense to call from an extension at all.
+- **A type that the IR does not show proves nothing.** Whether it names a small struct depends on the processor, and LLVM shows a union as one of its members. A struct passed by value counts as free of pointers only if it was seen to be; otherwise what becomes of its pointers is open.
+- **A lock is an atomic store on arm64 and assembly on x86-64.** Both the atomic and the volatile accesses count as reads and writes.
+- **Real differences remain**: `bms_num_members` calls through a function pointer on x86-64 only, so it can raise an error only there. So a claim made on one platform can accept bad code on another. How the shipped claims cover all platforms is open: joining them as majors are joined (4.2) is the obvious way, and nothing does it yet.
+
+### 4.2 Grades, and three tests that need no judge
+
+| Grade | Means |
+|---|---|
+| `proved` | It follows from the source |
+| `shown` | Callers do it, above a threshold. It can be wrong |
+| `strict` | Nothing is known, so this is the choice that can only refuse good code |
+| open | The evidence is missing or contradicts itself. No signature |
+
+**Core is a corpus of correct programs, so a claim that core breaks is wrong, or costs its authors a test.** `--check` holds each claim against every call in core and contrib. A `shown` or `strict` claim that more than 10% of its calls break is withdrawn or opened. What is left on 18.6:
+
+| Claim | Functions | Calls | Broken | Functions over 10% |
+|---|---|---|---|---|
+| An argument is never NULL | 4,356 | 72,693 | 0 | 0 |
+| The result is owned: proved, shown, strict | 98 | 2,525 | 1.3% | 3 |
+| The result is not owned | 413 | 21,115 | 0.2% | 3 |
+| An argument ends with the call | 123 | 5,579 | 2.2% | 3 |
+| The result does not outlive what it borrows | 70 | 1,439 | 4.0% | 5 |
+| The result may be missing, proved | 550 | 7,812 | 10.4% | 62 |
+| The result may be missing, shown or strict | 96 | 1,541 | 3.8% | 13 |
+
+- **The guesses that refused most good code** were "needs a transaction" for functions that the checkpointer or startup process also call, 381 of them, and "may be NULL" where no caller tests. Both rules now look at these callers.
+- "May be missing, proved" stays although core breaks it: `copyObject` returns NULL for NULL. The author pays with a test.
+- What is left under "outlives" is mostly the caller's own copy of a set that `bms_add_members` returns, not misuse.
+
+**Majors check each other.** A guess that only one major makes is an accident of who calls what there: 17.11 alone said that `BufferGetPage` needs a lock. With `--with`, evidence from any major beats a guess without evidence, a demand needs a majority, and a proof of "needs a transaction" in one major counts for all, so that one source tree builds for each. Among functions with an unchanged declaration and nothing open:
+
+| | 15 to 16 | 16 to 17 | 17 to 18 | 18 to 19 |
+|---|---|---|---|---|
+| Compared | 5,519 | 5,993 | 6,288 | 6,275 |
+| Differ, each major alone | 56 | 273 | 115 | 96 |
+| Differ, settled together | 15 | 12 | 19 | 23 |
+
+A second agent read 30 of the 120 that were left before NULL was settled too: 15 were real. "Can raise an error" was real 13 times of 17, such as `fetch_att` in 16; "may be NULL" never, 0 of 9, which is why it is settled now. `MarkBufferDirtyHint` rightly keeps its difference: a share lock is enough before 19.
+
+**Two limits of the core check.** A caller that passes NULL has already made the answer "may be NULL", so the zero in the first row tests only the proved claims. And 87 of the functions that need a transaction are also reached from processes without one; the claim stays, because it can only refuse.
+
+### 4.3 How often it is right
+
+**RAN on 18.6, with the analyzer frozen before the sample was drawn.** An agent that saw neither the claims nor this document answered 96 questions from the source. The author of the analyzer, who knew the claims, then checked the 16 disagreements in the source and agreed with the judge on all of them. Both are the same family of model.
+
+| Claim | Agreed | Disagreements |
+|---|---|---|
+| Page lock demanded | 11 of 12 | `XLogRegisterBuffer` needs none with `REGBUF_NO_CHANGE` |
+| Relation lock demanded; any will do | 7 of 7; 6 of 6 | |
+| Output counts only after a yes | 11 of 14 | 3 are set to `InvalidOid` on false, so `None` loses nothing |
+| A strict duty; new memory without one | 10 of 10; 5 of 5 | |
+| Needs no transaction | 12 of 12 | |
+| Needs a transaction | 6 of 8 | `fmgr_info_cxt`, `RelationCacheInvalidate`: some uses have none |
+| **All claims** | **68 of 74, 92%** (83 to 96%) | **all 6 refuse good code; none accepts bad code** |
+| Left open: is there really a question? | 5 of 8 | 3 could have been answered |
+| **Silent**: no page lock or output rule was stated | **7 of 14** | 5 lock demands and 2 outputs were missed, and these accept bad code |
+
+The earlier facts (ownership, borrows, NULL) were measured in the first run of P8: 48 of 58 complete signatures were right in every part. That sample has not been redrawn.
+
+**What it does not find:**
+
+- **Changed after the freeze, and not judged again.** Running the probe on all majors showed that `ReadBufferExtended` accepted a NULL relation from 17 on, although it reads through it: a test anywhere in a function hid the read. The sample had no question about NULL, and a clean sample is not a proof. The fix changed 135 of about 10,500 NULL claims for arguments on 18.6: 3 now refuse NULL, 25 now allow it, and the others changed grade.
+- **A demand that few callers show.** `visibilitymap_clear_locked` asserts an exclusive page lock, and the analyzer does not read that assertion yet. This is the cheapest next step.
+- **A relation that reaches the call through memory.** So nothing is said about the lock mode for `index_insert` and `FlushRelationBuffers` (rows 13 and 16).
+- **The content of function pointers that core does not fill.** The table of targets closed 18 functions and opened 7: most open results come from memory, such as a hash table, not from a pointer to a function.
+- Which arguments must belong together, and privileges. These are for section 8.
 
 ## 5. Generated shapes
 
-`pgapi` is one package, generated per install beside `pgsys` (01, section 9). F7 compiled and ran this shape in miniature, with C stubs in place of Postgres; F8 checked it at full size.
+`pgapi` is one package, generated per install beside `pgsys` (01, section 9). `tool/analyze` writes the signatures today ([`probes/rules/inferred`](../../probes/rules/inferred/)); RULES-W5 joins them to bindgen's calls. F8 checked the older shape at full size.
 
-### 5.1 Services
+### 5.1 Types and services
 
-One per header, named after its path: `access/table.h` is `pgapi.access_table`. C names are kept, so the Postgres source and its comments remain the documentation.
+| C | Blood |
+|---|---|
+| a pointer or a handle, `HeapTuple` | one linear type with the C name. What is only lent is a `view` of it |
+| a result that must be given back | a linear type that **lends the C type as a field**: `t.tuple`, no call |
+| new memory | a `view` from a context. If a function frees it early, a type for that |
+| a lock taken by a constant | a guard that borrows what it locks: `BufferShare`, and `BufferExclusive`, which lends a `BufferShare` |
+| a relation's lock mode | `Table<RowExclusiveLock>`. `t.row_exclusive()` exists only for modes that are at least that strong. A mode chosen at run time is `AnyLock` |
+| an output or a filled object | `Option` |
+
+**Names come from the source, by rule.** The only words in the generator are English verbs such as "release" and "end".
+
+| Name | Rule | Examples |
+|---|---|---|
+| Function | the C name | `table_open` |
+| Owned type | the function that ends it, without its verb. "Owned" goes in front if a C type has that name | `ReleaseSysCache` gives `SysCache`, `systable_endscan` gives `SystableScan`, `index_endscan` gives `OwnedIndexScan` |
+| Field | what most functions call a parameter of that type | `tuple`, `rel`, `scan` |
+| Guard | the C type and the constant's words that the function's name does not have | `BUFFER_LOCK_EXCLUSIVE` gives `BufferExclusive` and `LockBufferExclusive` |
 
 ```blood
-namespace pgapi
-
-/// Release with `table_close`. Does not check privileges.
-pub linear struct Relation { priv p: u64, priv lockmode: i32, priv lease: pgood.Anchor }
-
-pub service access_table {
-    fn table_open(relationId: pgsys.Oid, lockmode: i32) -> Relation fails { pgood.Error };
-    fn table_close(move relation: Relation);
-    fn relation_ref(relation: Relation) -> pgood.Ref<pgsys.RelationData> from { relation };
+// before; the types of `r` and `t` were `Relation_table_close` and `HeapTuple_ReleaseSysCache`
+    let r = Transaction.table_open(oid, 1)?
+    let .Some(t) = Transaction.SearchSysCache1(1, 2)? else { return 0 }
+    let tuple = t.get()
+    if !Transaction.systable_recheck_tuple(s, tuple)? { return 0 }
+    let rel = r.get()
+    Transaction.RelationGetNumberOfBlocksInFork(rel, f)?
+// after
+pub fn grow(oid: u32, s: SysScanDesc, f: ForkNumber) -> u32 needs { Transaction } fails { Error } {
+    let r = table_open(oid, AccessShareLock {})?
+    defer table_close(move r, AccessShareLock {})
+    let .Some(t) = Transaction.SearchSysCache1(1, 2)? else { return 0 }
+    defer Transaction.ReleaseSysCache(move t)
+    if !Transaction.systable_recheck_tuple(s, t.tuple)? { return 0 }
+    Transaction.RelationGetNumberOfBlocksInFork(r.rel, f)?
 }
 ```
 
-```blood
-fn natts(rel: pgsys.Oid) -> i32 needs { pgapi.access_table, pgood.Peek } fails { pgood.Error } {
-    let r = pgapi.access_table.table_open(rel, 1)?
-    defer pgapi.access_table.table_close(move r)
-    pgapi.RelationData.rd_refcnt(r.get())
-}
-```
-
-- `table_close` takes no lock mode: `with = ["lockmode"]` made the handle remember it. Closing while keeping the lock is `table_close_keep_lock`, generated because the rule lists `0` as a meaningful value.
-- Opening functions for relations are generic over the lock mode (3.3). The listing shows the shape that F7 ran, before that was added.
-- **Header moves.** A service is named after the header that declares the function in the newest supported major. 96 functions have moved at least once (P5). In an older major the function still appears under the newest name, so author code does not change.
-- **A function missing in some majors** is missing from that major's service. Author code gates it with `@pg.only`, and the build error in the other majors names the range from the index.
-- **A signature that changed** follows each major by default. A rule may give one shape for all, where an added argument has a value that means "as before", with evidence.
-- `Mem`-class parameters: a function with an `allocated` result gains a leading `cx: pgood.Context`.
-- The layer that implements a service needs `std.Unsafe` and `pgsys`'s shim service. Authors never see either.
+- **Services are `Transaction` and `Backend` in the inferred module.** One service per header, split by required state (3.5), remains the target for `pgapi`; RULES-W5 merges the two.
+- Functions generic over a lock mode are plain functions, because a service operation cannot be generic (CHECKED).
+- **A context is an argument**, `cx`, as [00](00-architecture.md) section 4 has it.
+- **Header moves.** A service is named after the header that declares the function in the newest supported major. 96 functions have moved at least once (P5). Author code does not change.
+- **A function missing in some majors** is missing there. Author code gates it with `@pg.only`, and the build error names the range.
+- **A signature that changed** follows each major. A rule may give one shape for all, where an added argument has a value that means "as before".
+- **Left out**: every function with something open, and those that end two things at once, such as `UnlockReleaseBuffer`. For seven headers of 18.6 that is 41 functions of 247.
 
 ### 5.2 Field access
 
-`Ref<T>` is a pointer with a lender. One accessor per field, in a namespace named after the struct:
+`Ref<T>` is a pointer with a lender. One accessor per field, in a namespace named after the struct (CHECKED and run as a test, F7).
 
-```blood
-namespace pgapi.Query
-pub fn commandType(r: pgood.Ref<pgsys.Query>) -> pgsys.CmdType needs { pgood.Peek }
-```
-
-CHECKED and run as a test (F7). `pgood.Peek` is a small service of typed loads. `Ref<T>`, `Anchor` and `Peek` are in `pgood` (00, sections 4.4 and 5.1). A pointer field returns `Option<Ref<U>> from { r }` unless a rule says it is never null. An embedded struct returns a `Ref` into it. A `List *` returns `pgood.ListRef<T>` when a rule gives the element type, which for node trees comes from the comments that `gen_node_support.pl` also relies on, reviewed. Writing a field is raw.
-
-Bitfields and flexible arrays use 01's C accessors.
+`pgapi.Query.commandType(q)` reads one field and needs `pgood.Peek`. `Ref<T>`, `Anchor` and `Peek` are in `pgood` (00, sections 4.4 and 5.1). A pointer field returns `Option<Ref<U>> from { r }` unless a rule says it is never null. An embedded struct returns a `Ref` into it. A `List *` returns `pgood.ListRef<T>` when a rule gives the element type. Writing a field is raw. Bitfields and flexible arrays use 01's C accessors.
 
 ### 5.3 Structs that own
 
-A `linear` handle is generated for each type that some `owned` rule returns. If two functions return the same C type with different release functions (`table_open`, `index_open`), there are two handle types, and both lend `Ref<pgsys.RelationData>`.
+Two ending functions that core uses for the same results give one type; two that it never mixes give two, so `systable_endscan` does not take a scan from `systable_beginscan_ordered`. If every function returns a C type with the same duty, that type itself is the owned one, such as `Buffer`.
 
 ### 5.4 Hooks
 
@@ -402,7 +441,7 @@ F7 compiled one right program and these eight wrong ones. Each is a test for eve
 | 7 | Make a `Ref` from an integer without `std.Unsafe` | `service_wiring` |
 | 8 | Keep a hook's argument in a `Vec` that outlives the call | `convention_mismatch` |
 
-The rules of section 8 add these. The programs are checked against signatures only, in [`probes/rules/misuse/types`](../../probes/rules/misuse/types/), each beside an accepted one:
+These come from reading callers. A module made by inference alone refuses rows 1, 2, 3, 5, 6, 9 (the missing test), 10 (rows, not TIDs), 13 (catalogs, not `index_insert`), 17 and 18, and accepts 16 ([`probes/rules/inferred`](../../probes/rules/inferred/): RAN on five majors, macOS and Linux x86-64, 15 correct and 22 wrong programs each). The others need rules. The programs are checked against signatures only, in [`probes/rules/misuse/types`](../../probes/rules/misuse/types/), each beside an accepted one:
 
 | # | Wrong program | Rejected with |
 |---|---|---|
@@ -421,16 +460,7 @@ The limits are those of 00 section 4.3: these are catches by an incomplete check
 
 ## 7. Coverage and reports
 
-`pgood dev rules status`, a command of the repository and not of the shipped tool, prints for each major:
-
-```text
-pg18   functions 9,884   wrapped 0   raw 0   omit 0   unreviewed 9,884   stale 0
-       structs   1,495   ...
-       hooks        33   ...
-       tables       23   members 0 / 0
-```
-
-(Counts are illustrative until RULES-W2 exists.)
+`pgood dev rules status`, a command of the repository and not of the shipped tool, prints for each major how many functions, structs, hooks and callback tables are inferred, wrapped by a rule, `raw`, `omit`, open and stale.
 
 - Every extension build reports unreviewed items **that the extension uses**, and `pgood info` gives the totals.
 - PGOOD's CI prints the totals on every change, forbids them to rise, and from M6 requires zero unreviewed and zero stale. No release happens before that (R14).
@@ -439,23 +469,32 @@ pg18   functions 9,884   wrapped 0   raw 0   omit 0   unreviewed 9,884   stale 0
 
 ## 8. How the rest gets written
 
-For what inference leaves open.
+People and agents get only what inference leaves open. For 18.6 that is 1,186 functions:
 
-Nobody writes 10,000 rules by hand, and nobody should trust 10,000 rules that no one checked. The work is divided by who is good at what:
+| What is open | Functions | Who answers |
+|---|---|---|
+| What the result points at or comes from | 494 | an agent; often a class rule, such as "an entry of a hash table lasts as long as the table" |
+| Which context its new memory is in | 274 | an agent |
+| No source in this build | 134 | nobody until a build has it |
+| How long an argument is kept | 132 | an agent |
+| Ownership: ends it, takes it over, must go to a function | 93 | two refuters |
+| `va_list` and `...` | 29 | `omit` |
+| Lock state on return, callbacks | 30 | two refuters |
 
-1. **The analyzer** produces facts for every item.
-2. **Class rules** are written first. They should cover most of the surface.
-3. **AI agents draft the remaining items**, a header at a time, with the function's source, its callers and its facts at hand. A draft must cite evidence, and may answer `raw`.
-4. **The tool checks** every draft: the cited symbol exists in every major in range; no fact contradicts it; the release function takes the right type; the generated code compiles in all five majors. **A parameter that only some majors have needs its own claim**, or the draft is rejected.
-5. **A second agent, given the rule and the source but not the first one's reasoning**, tries to refute it. It also gets the differences between the function's bodies in the five majors, and works through a list: relation kinds without a table access method, row type against descriptor, new parameters, lock modes, and the state left after a "false" or NULL result. Headers that handle scans, slots, buffers or pages get **two refuters who do not see each other's work**. A rule with one confirmed error is read again as a whole, by someone who did not refute it. **A disagreement, or a question the function's source does not settle, goes to an agent that studies every caller in core and contrib** and decides from how Postgres uses the function. In doubt it picks the narrower type, or documents the condition. Each batch has planted errors, and is redone if one is missed; finding them all proves little (9.1).
-6. **A reviewing agent that took no part in the batch** checks class rules, all `nothrow` rules without a proof, all rules that overrule a fact, and a random sample of each batch. The maintainer is asked about goals and trade-offs, not about Postgres internals that can be looked up. If the sample shows more than one error in fifty, the batch is redone. The sample is drawn from rules nobody disputed, because drafters share mistakes.
-7. **Generated tests** exercise what can be exercised: call with a missing object, call inside a failing transaction, leak checks after success and failure, on assert builds.
+They also write what no type can say: the sentences in `documents` (3.5), and the groups of arguments that belong together (8.1, #3). And they look at what the analyzer is silent about in headers for buffers, pages, slots and scans, because half of a small sample was missing there (4.3).
 
-`reviewed` records who did which of these. The order of work follows value: what `pgood` itself uses, then hooks and callback tables, then the headers pgrx extensions include most, then the rest. The order does not change the finish line.
+1. **Class rules** come first, then single items, a header at a time.
+2. **A draft** gets the claim with its grades, the evidence (`--evidence`), and the source in five majors. It may answer `raw`. It cannot overrule a `proved` claim without naming it and giving an argument.
+3. **The tool checks** that cited symbols exist in every major in range, that no proved claim contradicts the draft, that the code compiles in all majors, and that **core does not break the rule** (4.2).
+4. **A second agent tries to refute it**, given the rule and the source but not the reasoning. Headers for scans, slots, buffers and pages get two who do not see each other's work. A disagreement goes to an agent that studies every caller.
+5. **A reviewing agent that took no part** checks class rules, every `nothrow` without a proof, every overruled claim, and a random sample. More than one error in fifty, and the batch is redone. The maintainer is asked about goals, not about Postgres internals that can be looked up.
+6. **Generated tests** call with a missing object, call inside a failing transaction, and check for leaks, on assert builds.
+
+`reviewed` records who did which. The order of work follows value: what `pgood` uses, hooks and callback tables, the headers that extensions include most, then the rest.
 
 ### 8.1 Rules for drafters
 
-Decided by reading every caller in core and contrib of five majors, and by C tests. A refuter checks a draft against the same list. None of them asks for a check at run time.
+Decided by reading every caller in core and contrib of five majors, and by C tests. The analyzer now applies 2 and 7 by itself, and 1 through 4.2.
 
 | # | Rule | Learned from |
 |---|---|---|
@@ -483,63 +522,49 @@ These compile. Each is a sentence in the documentation of the functions it names
 | Lock a page of a table exclusively, then scan the table | RAN: 15 to 18 hang, and `statement_timeout` does not end it. 19rc1 fails an assertion | The scan and the page both borrow the relation, and neither knows the other |
 | Lock one page through two pins | the backend waits for itself. In C, an unlock through either pin releases the only lock | Blood sees two pins, not one page (checked: it compiles) |
 | Lock a system catalog's page exclusively, then do anything that reads a catalog | RAN: assertion. Without assertions the backend waits for itself (`AssertBufferLocksPermitCatalogRead` in `bufmgr.c`) | Which relation it is is known only at run time |
-| Hold an LWLock or page lock across `subxact` or SPI | an aborted subtransaction releases every LWLock, so the guard protects nothing (VERIFIED, `AbortSubTransaction`) | A closure may use every service of the function around it, so "no SPI in here" cannot be said |
-| Advance a scan inside a `subxact` that began after it | Postgres raises an ERROR if the scan has to move to another page | The closure may use outer values |
+| Hold an LWLock or page lock across a subtransaction that fails, or across SPI | an aborted subtransaction releases every LWLock, so the guard protects nothing (VERIFIED, `AbortSubTransaction`) | Nothing ties the lock to the subtransaction, and code that holds a lock may call anything else that its function may |
+| Advance a scan inside a subtransaction that began after it | Postgres raises an ERROR if the scan has to move to another page | Nothing ties the scan to the subtransaction it began in |
 | Pass `InvalidBlockNumber` to `ReadBufferExtended` | RAN: it adds a block to the relation. `Storage.extend` is the operation for that | A block number is any `u32` |
 | Read the active snapshot, user ID or a setting between a caught error and its abort | the failed code's value (02) | State of the backend, not of a value |
 | Values, TID and row type that do not match the relation | wrong index entries or misread columns | Known only at run time |
 
 ### 8.3 A new major
 
-Adding a major: run 01 and the analyzer over it, extend ranges for everything unchanged, and review what is new or stale. From P5, 145 to 432 declarations change with each major. Bodies change more often than declarations; the number has not been measured (RULES-P5).
+Adding a major: run 01 and the analyzer over it, settle its claims with those of the others, extend ranges for everything unchanged, and review what is new, open or stale. From 18.6 to 19rc1, 23 of 6,275 settled signatures changed under an unchanged declaration. From P5, 145 to 432 declarations change with each major. Bodies change more often than declarations; the number has not been measured (RULES-P5).
 
 ## 9. Probes
 
-Done: F7 (shape), F8 (scale), F9 (analysis), and P2 on 18.6: about 190 sampled functions, judged by hand from their `return` and allocation lines; kept "allocates always" and "may return NULL", with the limits in section 4. P3 is answered in 9.1: the target was not met. **P7: do these misuses do damage without an error, and can types refuse them? Yes, and mostly (section 6, rows 9 to 18).** Four C programs in [`probes/rules/misuse`](../../probes/rules/misuse/) return a row that never existed, fetch `k=99` for `k=10`, put an index entry into the wrong index, and empty a page of a table under `AccessShareLock`. Each has the correct use as its control. The C programs RAN on 15 to 19, on macOS with assertions and on Linux x86-64 without. Open, with P3 kept for its repeat in RULES-W9:
+Done: F7 (shape), F8 (scale), F9 (analysis), P2 and P8 (section 4). P3 is answered in 9.1: the target was not met. **P7: do these misuses do damage without an error, and can types refuse them? Yes, and mostly (section 6, rows 9 to 18).** Four C programs in [`probes/rules/misuse`](../../probes/rules/misuse/) return a row that never existed, fetch `k=99` for `k=10`, put an index entry into the wrong index, and empty a page of a table under `AccessShareLock`. Each has the correct use as its control. The C programs RAN on 15 to 19, on macOS with assertions and on Linux x86-64 without. Open, with P3 kept for its repeat in RULES-W9:
 
 | ID | Question | Smallest program | Expected | Fallback |
 |---|---|---|---|---|
 | RULES-P1 | How much of 18.6 do class rules and facts cover before anyone writes an item rule? | 20 class rules over the 18.6 model | over 70% of functions | more drafting by agents; the finish line stays |
 | RULES-P3 | How often is an agent's draft wrong? | 5 headers of different kinds, about 200 functions, drafted twice, refuted, and judged from the source | under 2% wrong after refutation. **RAN: 11.3% before, 3.1% after** (9.1) | taken: a stricter workflow (section 8) and more `raw` for scans, slots and buffers |
-| RULES-P8 | How much of each function's contract can be inferred, and how often is it right? | extend the analyzer; compare with the settled rules, the judged drafts of P3 and a fresh sample | precision for each kind of fact; the share of functions with nothing left open | rules and agents for that kind of fact |
+| RULES-P8 | How much of each function's contract can be inferred, and how often is it right? | the analyzer over five majors; core as a test; a blind judge | **RAN**: 85% with nothing open; 68 of 74 claims of the new kinds right, and the 6 others only refuse good code; 7 of 14 silences right (4.3) | rules and agents for what is open |
 | RULES-P4 | Does the shape hold against the real server? | `access_table`, `lsyscache`, `ExecutorStart` and a five-member FDW, generated from rules, on five majors with assertions | F7's results, no leak warnings | fix the shape before writing more rules |
 | RULES-P5 | How many cited definitions change between two minors and between two majors? | hash every function body in 18.x and 19 | under 15% per major | hash the control-flow facts instead of the text |
 | RULES-P6 | Does a callback table with every member present compile, and how large is it? | `TableAmRoutine` with stub companions on 15 and 19 | builds; only used wrappers are linked | emit wrappers only for companions that exist |
 
-P4 comes next. P3 missed its target by a little overall and by a lot for one kind of claim, so R14 stays possible but needs more checking than planned.
+P4 comes next.
 
 ### 9.1 RULES-P3: how often a drafted rule is wrong
 
-**RAN once, by hand, in M0.** The tools of RULES-W1 and W2 do not exist yet. One AI agent judged the truth, not the maintainer.
-
-**Method.** `access/genam.h` (40 functions), `executor/tuptable.h` (32), `utils/resowner.h` (17), `storage/bufmgr.h` (68) and every second function of `utils/lsyscache.h` (62) in 18.6: 219 functions, chosen before drafting, plus 14 structs, callback tables and hooks. Two agents drafted all of them separately, with the analyzer's facts for five majors and the source of 15.19, 16.15, 17.11, 18.6 and 19rc1. Four other agents each tried to refute half of one draft, without its reasoning; five errors were planted in each half. The judge then read the 18.6 body of every wrapped function and compared the bodies in the other majors. "After" counts a rule as wrong if at least one of its errors was not reported, and assumes that every reported error is then fixed correctly.
-
-The drafters used section 3 plus trial keys for preconditions and for by-value results that mean "none".
+**RAN once, by hand, in M0**, before inference existed. Two agents drafted 219 functions of `genam.h`, `tuptable.h`, `resowner.h`, `bufmgr.h` and `lsyscache.h` in 18.6, separately. Four others each tried to refute half of one draft. A judge, also an agent, read the source of every wrapped function.
 
 | Claim | Wrong before | After refutation (95% interval) |
 |---|---|---|
 | Ownership and release | 0 of 227 | 0 (0 to 1.6%) |
-| Nullability, including "none" values and outputs | 4 of 295, 1.4% | 0 (0 to 1.2%) |
-| Lifetime and borrowing | 5 of 227, 2.2% | 2, 0.9% (0.1 to 3.1%) |
-| Can throw, `nothrow` | 0 of 319 | 0 (0 to 1.1%) |
-| `requires` | 0 of 319 | 0 (0 to 1.1%) |
-| Preconditions: locks, flags, relation kind, row type | 31 of 319, 9.7% | 8, 2.5% (1.1 to 4.9%) |
-| **Rules with any error** | **36 of 319, 11.3%** (8.0 to 15.3%) | **10, 3.1%** (1.5 to 5.7%) |
-| Of those, could corrupt or crash memory | 23, 7.2% | 7, 2.2% (0.9 to 4.5%) |
+| Nullability, "none" values, outputs | 4 of 295 | 0 (0 to 1.2%) |
+| Lifetime and borrowing | 5 of 227 | 2 (0.1 to 3.1%) |
+| Can throw; `requires` | 0 of 319; 0 of 319 | 0; 0 |
+| Preconditions: locks, flags, relation kind, row type | 31 of 319 | 8, 2.5% (1.1 to 4.9%) |
+| **Rules with any error** | **36 of 319, 11.3%** | **10, 3.1%** (1.5 to 5.7%) |
 
-Each draft of a function counts once, so 319 is 156 plus 163 wrapped rules, not 319 independent functions; the true intervals are wider. The drafts differ: 9.6% and 12.9% wrong before, 5.8% and 0.6% after. `raw` was the answer for 27% and 23% of functions.
-
-- **The mechanical checks changed no number after refutation.** Comparing parameter lists found the missing `flags` of 19 in 7 rules, all of which the refuters had also reported. Comparing `nothrow` with "can throw" gave 9 alarms, all false. Whether generated code compiles could not be checked.
-- **Agreement is not truth.** 12 errors were in both drafts. The drafters said "high confidence" for 25 of the 36 wrong rules.
-- **Refuters vary more than drafters.** On the scan and slot headers one reported 6 of 13 errors, another 16 of 17. Both found all their planted errors, 20 of 20 over the four, so planted errors measure attention and not skill. No refutation was clearly false.
-- **The kind of header decides.** `lsyscache.h`: 2 of 123 rules wrong. `genam.h`, `tuptable.h` and `bufmgr.h`: 34 of 192.
-- **Typical errors:** a slot that must not be read after `index_getnext_slot` returns false; a view or partitioned table where the code needs a table access method; a tuple whose row type does not match the slot; what 19 newly demands (`TupleDescFinalize`, `flags`, share-exclusive locks).
-
-**Limits.** All agents and the judge are the same family of model, so a mistake they all make is invisible here. The judge had seen the refuters' summaries, and did not read every function called at depth. The rates after refutation are therefore lower bounds. The five headers are harder than the average header.
-
-**Cost.** 1.5 million tokens for both drafts and four refuters, or about 3,300 tokens for each item drafted and refuted once. For 10,000 items that is about 33 million tokens and 14 hours of agent time, before class rules reduce it and before a second refuter and people add to it. This is a straight-line estimate from one run.
-
-**What it changed.** The run showed what section 3 could not say: preconditions, the state after a false result, "none" values, ownership through outputs, and locks held on return. Section 3 now has types or keys for these, says that they are `raw`, or has them documented. The questions the refuters left open were settled from Postgres's callers, which gave the rules in 8.1.
+- **Preconditions are the hard part**, for agents as for the analyzer. 34 of the 36 wrong rules were in `genam.h`, `tuptable.h` and `bufmgr.h`.
+- **Agreement is not truth.** 12 errors were in both drafts, and 25 of the 36 came with "high confidence".
+- **Refuters vary more than drafters**: 6 of 13 errors found by one, 16 of 17 by another, though both found all planted errors.
+- All agents were the same family of model, so the rates after refutation are lower bounds.
+- Drafting and refuting took about 3,300 tokens for each item. Only 1,186 functions a major are open now, not 10,000.
 
 ## 10. Work items
 
@@ -556,7 +581,7 @@ Each draft of a function counts once, so 319 is 156 plus 163 wrapped rules, not 
 | RULES-W9 | Drafting and refutation workflow, sampling | RULES-W2, RULES-W3 | P3, first measured by hand in M0, repeated through the tools with the same or better result |
 | RULES-W10 | The rules themselves, all majors | RULES-W4, RULES-W7, RULES-W8, RULES-W9 | zero unreviewed, zero stale |
 | RULES-W11 | Generated contract tests | RULES-W5, TOOLING-11 | runs for each `wrapped` function whose arguments can be made; the leak check is clean |
-| RULES-W13 | Infer contracts: ownership pairs, borrows, NULL results, required context, held locks. Proved facts and habits of callers are kept apart, each with a measured precision | RULES-W3 | P8 repeated on five majors; a header generated from inferred facts alone compiles and refuses the misuses of section 6 that it covers |
+| RULES-W13 | Infer contracts, with proved facts, habits of callers and guesses kept apart. **Done** for signatures on five majors, macOS and Linux x86-64. Left: page lock assertions, NULL settled between majors | RULES-W3 | [`probes/rules/inferred`](../../probes/rules/inferred/) passes: a module generated from source alone compiles in five majors and refuses the misuses of section 6 that it covers |
 | RULES-W12 | Reference documentation from rules, with evidence links | RULES-W10 | every `pgapi` item says what it owns, needs and does not check |
 
 ## 11. Costs measured
@@ -569,16 +594,14 @@ Each draft of a function counts once, so 319 is 156 plus 163 wrapped rules, not 
 | Store size | 127 MB |
 | In the finished library | one shim symbol |
 
-The synthetic P5 package took 5.1 s to rebuild because the edit was in the same file. With `pgapi` as its own package, an author's edit does not rebuild it.
-
 Struct accessors, callback tables and documentation comments were not in that measurement. TOOLING-P9 covers the full set.
 
 ## 12. Risks
 
 | Risk | Response |
 |---|---|
-| A wrong rule makes a wrapper that lies | Measured: 3.1% of rules after one refuter, nearly all missing preconditions (9.1), which now become types or documentation. Facts veto; careful defaults; two refuters for scans, slots and buffers; sampling; contract tests. The documentation shows the evidence and says that its list of conditions may be incomplete |
-| R14 is a large amount of review | Class rules first, P1 measured early, `raw` always available. P3 puts drafting at tens of millions of tokens; the reading by people is the larger cost and is not measured |
+| A wrong claim or rule makes a wrapper that lies | Core is the first test: a guess that it breaks is withdrawn (4.2). Of 74 sampled claims none accepted bad code, but half of 14 silences did (4.3), so buffers, pages, slots and scans get two reviewers. The documentation says that its list of conditions may be incomplete |
+| R14 is a large amount of review | Inference closes 85% of functions; class rules and agents get the rest, and `raw` is always available |
 | Agents produce plausible but wrong evidence | The tool checks that each symbol exists; a second agent works without the first one's argument. Two agents can share a mistake, so agreement is also sampled |
 | The service list in a signature grows long | Authors declare bundles; helpers in one file usually share a header |
 | Postgres's contracts live in comments that are wrong or missing | Source beats comments; when neither settles it, `raw` |

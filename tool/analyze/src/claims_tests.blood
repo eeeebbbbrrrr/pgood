@@ -1,0 +1,60 @@
+namespace analyze
+
+priv fn claim(function: str, grade: str, state: str, needs: str) -> Claim {
+    let p = ParamClaim { name: "b", c_type: "Buffer", needs: needs.clone() }
+    Claim { function: function.clone(), header: "h", c_type: "void (Buffer)", inline: false, result: "void", state: state.clone(), state_grade: grade.clone(), throws: "error", params: [p], callers: [0, 0, 0, 0, 0, 0, 0] }
+}
+
+test "names come from the function that ends a thing" {
+    assert ended_name("ReleaseSysCache") == "SysCache"
+    assert ended_name("index_endscan") == "IndexScan"
+    assert ended_name("table_close") == "Table"
+    assert ended_name("FreeAccessStrategy") == "AccessStrategy"
+    assert name_words("TIDBitmapFree") == ["tid", "bitmap", "free"]
+}
+
+test "a guess that one version alone makes is dropped, and one that it alone lacks is added" {
+    let alone: Vec<Claim> = [claim("f", "shown", "anytime", "Lock 1 SHARE")]
+    let plain: Vec<Claim> = [claim("f", "shown", "anytime", "")]
+    let _ = agree(mut alone, [plain.clone(), plain.clone()], Map.new())
+    assert alone[0].params[0].needs == ""
+    let modes: Map<str, str> = Map.new()
+    modes.insert("7", "SHARE")
+    let lacks = plain.clone()
+    let _ = agree(mut lacks, [[claim("f", "shown", "anytime", "Lock 1 SHARE")], [claim("f", "shown", "anytime", "Lock 1 SHARE")]], modes)
+    assert lacks[0].params[0].needs == "Lock 7 SHARE"
+}
+
+test "how much a lock must be may differ between versions" {
+    let mine: Vec<Claim> = [claim("f", "shown", "anytime", "Lock 3 EXCLUSIVE")]
+    let other: Vec<Claim> = [claim("f", "shown", "anytime", "Lock 1 SHARE")]
+    let _ = agree(mut mine, [other.clone(), other.clone()], Map.new())
+    assert mine[0].params[0].needs == "Lock 3 EXCLUSIVE"
+}
+
+test "evidence beats no evidence, and what is proved stays" {
+    let guess: Vec<Claim> = [claim("f", "strict", "transaction", "")]
+    let shown: Vec<Claim> = [claim("f", "shown", "anytime", "")]
+    let _ = agree(mut guess, [shown.clone()], Map.new())
+    assert guess[0].state == "anytime"
+    let proved: Vec<Claim> = [claim("f", "proved", "transaction", "")]
+    let _ = agree(mut proved, [shown.clone(), shown.clone()], Map.new())
+    assert proved[0].state == "transaction"
+}
+
+test "core withdraws a guess that it contradicts, but not what is proved" {
+    let owned = claim("f", "shown", "anytime", "")
+    owned.result = "owned"
+    owned.result_grade = "shown"
+    let claims: Vec<Claim> = [owned.clone()]
+    assert withdraw(mut claims, [Broken { claim: 0, function: "f", kind: "owned, but never given back", grade: "proved", calls: 10, broken: 5, first: "" }]) == 0
+    assert withdraw(mut claims, [Broken { claim: 0, function: "f", kind: "owned, but never given back", grade: "shown", calls: 100, broken: 5, first: "" }]) == 0
+    assert withdraw(mut claims, [Broken { claim: 0, function: "f", kind: "owned, but never given back", grade: "shown", calls: 10, broken: 5, first: "" }]) == 1
+    assert claims[0].open.len() == 1
+}
+
+test "a file of claims reads back as it was written" {
+    let c = claim("f", "shown", "anytime", "Lock 1 SHARE")
+    let back = read_claims("${std.json.encode(c)}\n")?
+    assert std.json.encode(back[0]) == std.json.encode(c)
+}

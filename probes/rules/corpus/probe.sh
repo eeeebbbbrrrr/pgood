@@ -43,17 +43,64 @@ is "owned through another function, or NULL" "owned maybe" "$(value claims thing
 is "borrowed from its argument" "borrowed [t]" "$(value claims thing_size result) $(value claims thing_size from)"
 mkdir -p module/src; echo 'Package { name: "pg", src: "src" }' > module/package.blood
 module() { { cat thing.blood; echo "$1"; } > module/src/pg.blood; (cd module && blood check . 2>&1); }
-T='needs { Transaction } fails { Error }'
+T='needs { Transaction, Backend } fails { Error }'
 runs "the module takes a correct program" module "pub fn w() $T { let t = Transaction.thing_open(1)?
   Transaction.thing_close(move t) }"
 rejects "and refuses a leak" linear_not_consumed module "pub fn w() $T { let t = Transaction.thing_open(1)?
-  let _ = Transaction.thing_size(t) }"
-rejects "a use after the end" live_view module "pub fn w() -> int_pointer $T { let t = Transaction.thing_open(1)?
-  let n = Transaction.thing_size(t)
+  let _ = Backend.thing_size(t) }"
+rejects "a use after the end" live_view module "pub fn w(a: Thing) -> view int_pointer from { a } $T { let t = Transaction.thing_open(1)?
+  let n = Backend.thing_size(t)
   Transaction.thing_close(move t)
   n }"
 rejects "and a result used untested" type_mismatch module "pub fn w() $T { let t = Transaction.thing_try_open(1)?
   Transaction.thing_close(move t) }"
+
+# Rules that only habits of callers show, in habits.c.
+params() { fact claims "$1" | sed -E 's/.*"params":\[(.*)\].*/\1/' | grep -oE "\"$2\":\"[^\"]*\"" | sed 's/^[^:]*://' | tr -d '"'; }   # params FUNCTION KEY
+is "a constant switches a lock on and off" "[box,mode,0 BOX_UNLOCK,1 BOX_SHARE,2 BOX_EXCLUSIVE]" "$(value claims box_lock switches)"
+is "a change needs the lock, exclusively" "box_lock 2 BOX_EXCLUSIVE" "$(params box_change needs)"
+is "a look needs it shared" "box_lock 1 BOX_SHARE" "$(params box_look needs)"
+is "control: giving the box back needs no lock" "" "$(params box_give needs)"
+is "an insert needs a relation opened with enough" "LOCKMODE 3 RowExclusiveLock" "$(params rel_insert needs)"
+is "control: a count is content with any mode" "" "$(params rel_count needs)"
+is "an output says something only after a yes" output "$(params find_size filled)"
+is "a call through a table that handlers fill in" "borrowed [from]" "$(value claims begin_any result) $(value claims begin_any from)"
+is "a call through a constant table" allocated "$(value claims make_any result)"
+sed 's/, &n)) box_change(n); }$/, \&n)) box_change(n); else box_change(n); }/' $S/backend/habits.c > habits.c; cp -R server careless; cp habits.c careless/src/backend/habits.c
+analyzer careless --declarations declarations --claims careless.claims > careless.out
+is "control: if callers look after a no, nothing is claimed" "" "$(fact careless.claims find_size | grep -o '"filled"')"
+
+# A struct passed by value arrives as one argument, two or an address, by processor. The answers may not depend on it.
+cat > x86 <<'X'
+#!/bin/sh
+case $(uname) in Darwin) t=x86_64-apple-macos11 ;; *) t=x86_64-linux-gnu ;; esac
+exec ${CC:-clang} --target=$t "$@" -idirafter /usr/include/$(uname -m)-linux-gnu
+X
+chmod +x x86; ./x86 -S -emit-llvm -O1 -fno-discard-value-names -I$S/include -o structs.ll $S/backend/structs.c
+has "control: x86-64 passes a struct in two parts" 'key_read\(i64 %key.coerce0, i32 %key.coerce1' structs.ll
+analyzer server --clang "$PWD/x86" --declarations declarations --claims x86.claims > x86.out
+is "x86-64 gives the same claims" "" "$(diff claims x86.claims)"
+all_params() { fact claims "$1" | grep -oE '"name":"[^"]*"|"null":"[^"]*"|"written":"[^"]*"' | sed 's/^"\([a-z]\)[a-z]*":"\(.*\)"/\2/' | tr '\n' ' '; }
+is "a pointer after a struct" "key out never written " "$(all_params key_read)"
+is "a pointer before one that keeps it" "[to]" "$(fact claims key_put | grep -oE '"kept":\[[^]]*' | sed 's/.*://' | tr -d '"')]"
+is "a result that points into what follows a struct" "borrowed [list]" "$(value claims key_pick result) $(value claims key_pick from)"
+is "a struct returned through an address is no argument" "from never n " "$(all_params wide_make)"
+is "NULL given after a struct" "wide more maybe " "$(all_params wide_sum)"
+is "a struct handed on through a table" "borrowed [list]" "$(value claims pick_any result) $(value claims pick_any from)"
+
+is "a struct whose pointer is kept in the result" "[result]" "$(fact claims node_make | grep -oE '"kept":\[[^]]*' | sed 's/.*://' | tr -d '"')]"
+is "a struct in memory that holds pointers is open" "[what becomes of the pointers in crate, if it has any]" "$(value claims node_note open)"
+is "control: a struct of numbers alone is not" "" "$(value claims wide_make open)$(value claims wide_sum open)"
+is "a result that holds pointers is open" "[where the pointers in its Pair come from, if it has any]" "$(value claims pair_of open)"
+
+has "control: x86-64 returns a pointer inside a struct" 'define .*\{ i8, ptr \} @tagged_of' structs.ll
+is "a struct that holds a new pointer is not a new pointer" "open open" "$(value claims tagged_of result) $(value x86.claims tagged_of result)"
+is "an atomic store writes" "latch never written " "$(all_params latch_open)"
+is "an atomic exchange reads and writes" "latch never read and written " "$(all_params latch_take)"
+is "control: a volatile read does not write" "latch never " "$(all_params latch_look)"
+
+is "control: what is only filled by asking must have been filled" "object filled" "$(fact claims jar_try | grep -oE '"filled":"[^"]*' | sed 's/.*"//') $(fact claims jar_pour | grep -oE '"filled":"[^"]*' | sed 's/.*"//')"
+is "a lock that is mostly taken without asking need not have been" " " "$(fact claims bolt_try | grep -oE '"filled":"[^"]*' | sed 's/.*"//') $(fact claims bolt_draw | grep -oE '"filled":"[^"]*' | sed 's/.*"//')"
 
 # The analyzer must not be quiet about a hole.
 cp -R server broken; echo 'int broken(void) { return nowhere; }' >> broken/src/backend/other.c

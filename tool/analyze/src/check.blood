@@ -1,0 +1,143 @@
+/// Holds each claim against every call in core and contrib. Those are correct programs, so a claim that many of them
+/// break is wrong, and needs nobody to judge it. A claim that they keep may still be wrong, if it accepts bad code.
+namespace analyze
+
+/// Calls that a kind of claim about one function covers, and calls that break it.
+pub struct Broken { pub claim: u64, pub function: str, pub kind: str, pub grade: str, pub calls: u64, pub broken: u64, pub first: str }
+
+/// More broken calls than this, in percent, and a claim that was only a guess is withdrawn.
+const TOLERATED: u64 = 10
+
+/// Withdraws the guesses that core contradicts. What is proved stays: there the caller knows something that the type
+/// cannot say, or the check misreads it.
+pub fn withdraw(mut claims: Vec<Claim>, broken: Vec<Broken>) -> u64 {
+    let withdrawn: u64 = 0
+    for b in broken {
+        if b.broken * 100 <= b.calls * TOLERATED || b.grade == "proved" || b.grade == "" { continue }
+        let k = claims[b.claim].clone()
+        if b.kind == UNTESTED {
+            // Enough callers rely on a result, and hardly any asks.
+            if b.broken < ENOUGH || k.callers[5] * 10 > b.broken { continue }
+            k.null = "never"
+            k.null_grade = "shown"
+        } else if b.kind == LEAKED || b.kind == GIVEN_BACK || b.kind == OUTLIVED {
+            k.open.push("core contradicts this: ${b.kind}")
+        } else { continue }
+        claims[b.claim] = move k
+        withdrawn += 1
+    }
+    withdrawn
+}
+
+const UNTESTED: str = "result may be NULL, but is used untested"
+const LEAKED: str = "owned, but never given back"
+const GIVEN_BACK: str = "not owned, but given back"
+const OUTLIVED: str = "result borrows from an argument, but outlives it"
+
+/// Whether value `v` is used by a call after the call at `from`, before it gets a new value there.
+priv fn Function.used_after(f: Function, from: u64, v: u64) -> bool {
+    let seen: Set<u64> = Set.new()
+    let first: u64 = 0
+    let begin: u64 = 0
+    for b in 0..f.trace.blocks.len() { for i in 0..f.trace.blocks[b].len() { if f.trace.blocks[b][i] is .Call { at, .. } && at == from { first = b; begin = i + 1 } } }
+    let queue: Vec<(u64, u64)> = [(first, begin)]
+    while (try queue.pop()).ok() is .Some((b, start)) {
+        let stopped = false
+        for i in start..f.trace.blocks[b].len() {
+            if f.trace.blocks[b][i] is .Call { at, values } {
+                if f.trace.values[v] == Birth.Call(at) { stopped = true; break }
+                if values.any({ x => x.1 == v }) { return true }
+            }
+        }
+        if !stopped { for n in f.trace.next[b] { if seen.insert(n) { queue.push((n, 0)) } } }
+    }
+    false
+}
+
+/// Only for claims with nothing open. `claims` has one entry for each declaration; `ids` gives the function of each.
+pub fn Graph.check(g: Graph, c: Contracts, h: Habits, claims: Vec<Claim>, ids: Vec<Option<u64>>) -> Vec<Broken> {
+    let of: Map<u64, u64> = Map.new()
+    for i in 0..claims.len() { if ids[i] is .Some(id) && claims[i].open.is_empty() { of.insert(id, i) } }
+    let first: Map<(u64, str), str> = Map.new()
+    let tally: Map<(u64, str), (u64, u64)> = Map.new()
+    for f in g.functions {
+        for s in f.sites {
+            let .Some(i) = of.lookup(s.to) else { continue }
+            let k = claims[i]
+            // Does the caller use the result as if it could not be missing?
+            if k.null == "maybe" {
+                let trusted = !s.fate.tested && !s.fate.lost && (s.fate.read || g.passed_on(f, s, claims, of))
+                count(mut tally, mut first, "${f.file}:${s.line}", i, UNTESTED.clone(), trusted)
+            }
+            if k.result == "owned" && !s.fate.lost { count(mut tally, mut first, "${f.file}:${s.line}", i, LEAKED.clone(), !s.fate.lasts.any({ e => e is .Returned | .Stored }) && !s.fate.earlier.any({ e => e is .Returned | .Stored }) && !g.gives_back(c, f, s, false)) }
+            if k.result == "borrowed" || k.result == "static" || k.result == "same" { count(mut tally, mut first, "${f.file}:${s.line}", i, GIVEN_BACK.clone(), g.gives_back(c, f, s, true)) }
+            for p in 0..k.params.len() {
+                if k.params[p].null == "never" { count(mut tally, mut first, "${f.file}:${s.line}", i, "argument never NULL, but is", s.args.any({ a => a.at == p && a.constant == "null" })) }
+            }
+            // What a result borrows from must not end before its last use.
+            if k.result == "borrowed" || k.result == "same" || k.params.any({ p => p.kept.contains("result") }) {
+                if g.outlived(c, f, s, k) is .Some(broken) { count(mut tally, mut first, "${f.file}:${s.line}", i, OUTLIVED.clone(), broken) }
+            }
+        }
+    }
+    for i in 0..claims.len() {
+        let .Some(id) = ids[i] else { continue }
+        if !claims[i].open.is_empty() { continue }
+        for p in 0..claims[i].params.len() {
+            if claims[i].params[p].ends != "" && c.uses.lookup((id, p)) is .Some(u) { let now = tally.lookup((i, "argument ends, but is used later")) ?? (0u64, 0u64); tally.insert((i, "argument ends, but is used later"), (now.0 + u.passed, now.1 + u.used_later)) }
+        }
+        if claims[i].state == "transaction" && h.outside[id] { tally.insert((i, "needs a transaction, but may be called outside of one"), (1, 1)) }
+    }
+    let out: Vec<Broken> = []
+    tally.for_each { key, n =>
+        let k = claims[key.0]
+        let grade = if key.1.starts_with("result may") { k.null_grade.clone() } else if key.1.starts_with("needs") { k.state_grade.clone() } else if key.1.starts_with("argument never") { "" } else { k.result_grade.clone() }
+        out.push(Broken { claim: key.0, function: k.function.clone(), kind: key.1.clone(), grade, calls: n.0, broken: n.1, first: first.lookup(key) ?? "" })
+    }
+    out
+}
+
+priv fn count(mut tally: Map<(u64, str), (u64, u64)>, mut first: Map<(u64, str), str>, place: str, i: u64, kind: str, broken: bool) {
+    if broken { let known = first.lookup((i, kind.clone())) ?? ""; if known.len() < 200 { first.insert((i, kind.clone()), "$known $place") } }
+    let now = tally.lookup((i, kind.clone())) ?? (0u64, 0u64)
+    tally.insert((i, kind.clone()), (now.0 + 1, if broken { now.1 + 1 } else { now.1 }))
+}
+
+/// Whether the result goes straight to an argument that is claimed never to be NULL.
+priv fn Graph.passed_on(g: Graph, f: Function, s: CallSite, claims: Vec<Claim>, of: Map<u64, u64>) -> bool {
+    for list in [s.fate.lasts.clone(), s.fate.earlier.clone()] {
+        for e in list {
+            let .Passed { at, arg } = e else { continue }
+            let .Some(j) = f.site(at) else { continue }
+            let .Some(k) = of.lookup(f.sites[j].to) else { continue }
+            if arg < claims[k].params.len() && claims[k].params[arg].null == "never" { return true }
+        }
+    }
+    false
+}
+
+/// Whether the result goes to a function that ends it. With `only_duty`, freeing memory early does not count.
+priv fn Graph.gives_back(g: Graph, c: Contracts, f: Function, s: CallSite, only_duty: bool) -> bool {
+    for list in [s.fate.lasts.clone(), s.fate.earlier.clone()] {
+        for e in list { if e is .Passed { at, arg } && f.site(at) is .Some(j) && c.ends(f.sites[j].to, arg) is .Some(how) && how != .Pointer && (how != .Memory || !only_duty) { return true } }
+    }
+    false
+}
+
+/// Whether the result is used after something it borrows from has ended; None if none of that ends here.
+priv fn Graph.outlived(g: Graph, c: Contracts, f: Function, s: CallSite, k: Claim) -> Option<bool> {
+    let .Some(v) = f.trace.values.find_index({ x => x == Birth.Call(s.at) }) else { return .None }
+    let lenders: Vec<u64> = []
+    for b in f.trace.blocks { for step in b { if step is .Call { at, values } && at == s.at { for (a, x) in values { if a < k.params.len() && (k.from.contains(k.params[a].name) || k.params[a].kept.contains("result")) { lenders.push(x) } } } } }
+    let ended: Option<bool> = .None
+    for b in f.trace.blocks {
+        for step in b {
+            let .Call { at, values } = step else { continue }
+            let .Some(j) = f.site(at) else { continue }
+            for (a, x) in values {
+                if lenders.contains(x) && c.ends(f.sites[j].to, a) is .Some(how) && how != .Pointer { let used = f.used_after(at, v); ended = .Some(used || ended == .Some(true)) }
+            }
+        }
+    }
+    ended
+}

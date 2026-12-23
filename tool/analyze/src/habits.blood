@@ -1,0 +1,479 @@
+/// What callers always do around a call, found without naming any Postgres function: switches such as `LockBuffer`,
+/// the lock mode a relation was opened with, and results that say whether an argument was filled in.
+namespace analyze
+
+/// A function whose constant argument `by` puts argument `arg` into a state, and `off` takes it out again.
+pub struct Switch { pub function: u64, pub arg: u64, pub by: u64, pub off: str, pub on: Vec<str>, pub calls: u64 }
+
+/// Every pair of an argument and a constant of the calls to one function on one value.
+priv struct Group { arg: u64, by: u64, constants: Vec<str>, functions: u64 }
+
+const BEFORE: u64 = 1
+const FRESH: u64 = 1u64 << 40
+
+/// Fewer calls than this do not make a habit.
+const ENOUGH_HABIT: u64 = 10
+
+pub fn Graph.switches(g: Graph) -> Vec<Switch> {
+    // Functions that get two different constants with one value, in enough callers.
+    let found: Map<(u64, u64, u64), Group> = Map.new()
+    for f in g.functions {
+        let here: Map<(u64, u64, u64, u64), Vec<str>> = Map.new()
+        for b in f.trace.blocks {
+            for s in b {
+                let .Call { at, values } = s else { continue }
+                let .Some(i) = f.site(at) else { continue }
+                if !g.functions[f.sites[i].to].shape.starts_with("void ") { continue }
+                for c in f.sites[i].args {
+                    if c.constant == "" || c.constant == "null" || c.constant == "true" || c.constant == "false" { continue }
+                    for (a, v) in values {
+                        let key = (f.sites[i].to, a, c.at, v)
+                        let known = here.lookup(key) ?? []
+                        if !known.contains(c.constant) { known.push(c.constant.clone()) }
+                        here.insert(key, move known)
+                    }
+                }
+            }
+        }
+        here.for_each { key, constants =>
+            if constants.len() > 1 {
+                let name = (key.0, key.1, key.2)
+                let known = found.remove(name) ?? Group { arg: key.1, by: key.2, constants: [], functions: 0 }
+                known.functions += 1
+                for c in constants { if !known.constants.contains(c) { known.constants.push(c.clone()) } }
+                found.insert(name, move known)
+            }
+        }
+    }
+    let out: Vec<Switch> = []
+    for key in found.keys_view() {
+        let .Some(n) = found.get_view(key) else { continue }
+        if n.functions < ENOUGH || n.constants.len() > 6 { continue }
+        if g.switch(key.0, n) is .Some(s) { out.push(move s) }
+    }
+    out
+}
+
+/// Whether the constants alternate: one of them always comes after another, and the others never do.
+priv fn Graph.switch(g: Graph, function: u64, n: Group) -> Option<Switch> {
+    let rule = Rule { by: .Some(n.by), masks: [(n.constants[i].clone(), 2u64 << i) for i in 0..n.constants.len()] }
+    let k = Family { other: BEFORE }
+    k.passes.insert((function, n.arg), move rule)
+    // For each constant: calls in a known state, and those right after another constant.
+    let known = [0u64 for _ in n.constants]
+    let after = [[0u64 for _ in n.constants] for _ in n.constants]
+    for s in g.follow(mut k, []) {
+        if s.to != function || s.arg != n.arg || s.mask & UNKNOWN != 0 { continue }
+        let site = g.functions[s.caller].sites[s.site]
+        let .Some(a) = site.args.find_index({ x => x.at == n.by }) else { continue }
+        let .Some(c) = n.constants.find_index({ x => x == site.args[a].constant }) else { continue }
+        known[c] += 1
+        for i in 0..n.constants.len() { if s.mask & (2u64 << i) != 0 && i != c { after[c][i] += 1 } }
+    }
+    for off in 0..n.constants.len() {
+        let others: u64 = 0
+        for i in 0..n.constants.len() { others += after[off][i] }
+        if known[off] < ENOUGH_HABIT || others * 10 < known[off] * 9 { continue }
+        let on: Vec<str> = []
+        for i in 0..n.constants.len() {
+            if i == off { continue }
+            let direct: u64 = 0
+            for j in 0..n.constants.len() { if j != off { direct += after[i][j] } }
+            if known[i] > 0 && direct * 4 <= known[i] { on.push(n.constants[i].clone()) }
+        }
+        on.sort_by { a, b => (std.num.parse_u64(a) ?? 0).cmp(std.num.parse_u64(b) ?? 0) }
+        if !on.is_empty() { return .Some(Switch { function, arg: n.arg, by: n.by, off: n.constants[off].clone(), on: move on, calls: known[off] }) }
+    }
+    .None
+}
+
+/// For each argument of each function, how many callers pass it in which states: bit by bit, and unknown.
+pub struct Given { pub known: u64 = 0, pub unknown: u64 = 0, pub bits: Vec<u64> = [], pub only: Vec<u64> = [], pub callers: Set<u64> = Set.new() }
+
+pub fn tally(seen: Vec<Seen>, bits: u64) -> Map<(u64, u64), Given> {
+    let out: Map<(u64, u64), Given> = Map.new()
+    for s in seen {
+        let n = out.remove((s.to, s.arg)) ?? Given { bits: [0u64 for _ in 0..bits], only: [0u64 for _ in 0..bits] }
+        if s.mask & UNKNOWN != 0 || s.mask == 0 { n.unknown += 1 } else {
+            n.known += 1
+            n.callers.insert(s.caller)
+            for b in 0..bits { if s.mask & (1u64 << b) != 0 { n.bits[b] += 1; if s.mask == 1u64 << b { n.only[b] += 1 } } }
+        }
+        out.insert((s.to, s.arg), move n)
+    }
+    out
+}
+
+/// The family of a switch: which `on` constant holds for each value. A value starts in the state `BEFORE` if it is the
+/// result of a call after which others switch it on.
+pub fn Graph.switched(g: Graph, s: Switch) -> Family {
+    let rule = Rule { by: .Some(s.by), masks: [(s.off.clone(), BEFORE)] }
+    for i in 0..s.on.len() { rule.masks.push((s.on[i].clone(), 2u64 << i)) }
+    // Switching on what is on already would never end, so a result that someone switches on first thing is off.
+    let fresh = Family { other: FRESH }
+    fresh.passes.insert((s.function, s.arg), rule.clone())
+    let off: Map<u64, Vec<str>> = Map.new()
+    for x in g.follow(mut fresh, []) {
+        if x.to != s.function || x.arg != s.arg || x.mask != FRESH { continue }
+        let f = g.functions[x.caller]
+        let site = f.sites[x.site]
+        let .Some(c) = site.args.find_index({ a => a.at == s.by }) else { continue }
+        if !s.on.contains(site.args[c].constant) { continue }
+        for b in f.trace.blocks {
+            for step in b {
+                let .Call { at, values } = step else { continue }
+                if at != site.at { continue }
+                for (a, v) in values {
+                    if a != s.arg { continue }
+                    let .Call(from) = f.trace.values[v] else { continue }
+                    let .Some(j) = f.site(from) else { continue }
+                    let known = off.lookup(f.sites[j].to) ?? []
+                    let how = f.sites[j].constants()
+                    if !known.contains(how) { known.push(move how) }
+                    off.insert(f.sites[j].to, move known)
+                }
+            }
+        }
+    }
+    let k = Family { other: UNKNOWN }
+    k.passes.insert((s.function, s.arg), move rule)
+    off.for_each { to, like => k.births.insert(to, Rule { mask: BEFORE, like: like.clone() }) }
+    k
+}
+
+/// What callers do next with one argument of a function that says whether it did something, on either answer.
+pub struct Answered {
+    pub calls: u64 = 0
+    /// Calls after which it is read.
+    pub yes: u64 = 0
+    pub no: u64 = 0
+    /// The functions that get it next, with their argument, and how often.
+    pub yes_to: Map<(u64, u64), u64> = Map.new()
+    pub no_to: Map<(u64, u64), u64> = Map.new()
+    pub local: bool = false
+}
+
+/// Goes on from block `from`, without its first `skip` steps, to the next thing that happens to value `v` on each path.
+priv fn Function.next_events(f: Function, from: u64, skip: u64, v: u64, mut read: bool, mut to: Vec<(u64, u64)>) {
+    let seen: Set<u64> = Set.new()
+    let queue: Vec<u64> = [from]
+    while (try queue.pop()).ok() is .Some(b) {
+        if !seen.insert(b) { continue }
+        let stopped = false
+        for i in (if seen.len() == 1 { skip } else { 0 })..f.trace.blocks[b].len() {
+            match f.trace.blocks[b][i] {
+                .Read(x) => if x == v { read = true; stopped = true },
+                .Write(x) => if x == v { stopped = true },
+                .Call { at, values } => for (a, x) in values { if x == v && f.site(at) is .Some(i) { if !to.contains((f.sites[i].to, a)) { to.push((f.sites[i].to, a)) }; stopped = true } },
+                _ => {},
+            }
+            if stopped { break }
+        }
+        if !stopped { for n in f.trace.next[b] { queue.push(n) } }
+    }
+}
+
+pub fn Graph.answers(g: Graph) -> Map<(u64, u64), Answered> {
+    let out: Map<(u64, u64), Answered> = Map.new()
+    for f in g.functions {
+        let tests: Map<u64, Vec<Tested>> = Map.new()
+        for t in f.trace.tests { let known = tests.lookup(t.at) ?? []; known.push(t); tests.insert(t.at, move known) }
+        for b in 0..f.trace.blocks.len() {
+            for s in f.trace.blocks[b] {
+                let .Call { at, values } = s else { continue }
+                let .Some(i) = f.site(at) else { continue }
+                let to = f.sites[i].to
+                if !g.functions[to].shape.starts_with("i1 ") { continue }
+                let here = tests.lookup(at) ?? []
+                if here.is_empty() { continue }
+                for (a, v) in values {
+                    if a >= g.functions[to].pointers.len() || !g.functions[to].pointers[a] { continue }
+                    let n = out.remove((to, a)) ?? Answered {}
+                    n.calls += 1
+                    if f.trace.values[v] == .Local { n.local = true }
+                    for side in [true, false] {
+                        let read = false
+                        let next: Vec<(u64, u64)> = []
+                        for t in here { if t.nonzero == side { f.next_events(t.to, 0, v, mut read, mut next) } }
+                        if read { if side { n.yes += 1 } else { n.no += 1 } }
+                        for x in next {
+                            if x == (to, a) { continue }
+                            if side { n.yes_to.insert(x, (n.yes_to.lookup(x) ?? 0) + 1) } else { n.no_to.insert(x, (n.no_to.lookup(x) ?? 0) + 1) }
+                        }
+                    }
+                    out.insert((to, a), move n)
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A state that an argument has to be in: `least` is the constant that puts it there, or a weaker one does.
+@derive(Copy) pub struct Demand { pub least: u64, pub grade: Grade, pub known: u64 }
+
+/// How a function that answers yes or no fills in an argument.
+@derive(std.Eq, Copy) pub enum Filled { OnYes }
+
+pub struct Habits {
+    pub switches: Vec<Switch> = []
+    /// For each switch: arguments that must be on, and at least with which of its `on` constants.
+    pub switched: Vec<Map<(u64, u64), Demand>> = []
+    /// Functions whose result may be on already.
+    pub born_on: Vec<Set<u64>> = []
+    /// Arguments that a function turns on (`Some` of the constant's place), or may leave in another state.
+    pub turned: Vec<Map<(u64, u64), Option<u64>>> = []
+    /// Arguments of which the caller holds a lock, by the number of the mode.
+    pub locks: Map<(u64, u64), Demand> = Map.new()
+    /// Arguments that say something only after a yes, and arguments that must have been filled in like that.
+    pub filled: Map<(u64, u64), u64> = Map.new()
+    pub readers: Map<(u64, u64), u64> = Map.new()
+    /// Those of the filled arguments that are objects, with their C types.
+    pub objects: Set<(u64, u64)> = Set.new()
+    pub object_types: Set<str> = Set.new()
+    /// The names of constants: by function and value for switches, and by value for lock modes.
+    pub constants: Map<(u64, str), str> = Map.new()
+    pub mode_names: Map<str, str> = Map.new()
+    /// Functions that processes without transactions call.
+    pub outside: Vec<bool> = []
+}
+
+/// Fewer callers that all hold a lock may do so for reasons of their own.
+const ENOUGH_LOCKS: u64 = 5
+
+pub fn Graph.habits(g: Graph, declarations: Vec<Declaration>) -> Habits {
+    let out = Habits { switches: g.switches() }
+    for s in out.switches {
+        let k = g.switched(s)
+        let demands: Map<(u64, u64), Demand> = Map.new()
+        tally(g.follow(mut k, []), s.on.len() + 1).for_each { key, n =>
+            if n.known < ENOUGH || n.callers.len() < ENOUGH || n.only[0] > 0 || n.bits[0] * 4 > n.known || key.0 == s.function { return }
+            // The first constant that some caller is content with.
+            let least: u64 = 0
+            while least + 1 < s.on.len() && n.only[least + 1] == 0 && n.bits[least + 1] * 4 <= n.known { least += 1 }
+            demands.insert(key, Demand { least, grade: .Shown, known: n.known })
+        }
+        let on: Set<u64> = Set.new()
+        k.births.for_each { id, r => if r.mask & ~(BEFORE | UNKNOWN | FRESH) != 0 { let _ = on.insert(id) } }
+        let turned: Map<(u64, u64), Option<u64>> = Map.new()
+        k.passes.for_each { key, r =>
+            if key.0 == s.function || r.mask == GIVEN { return }
+            let exact: Option<u64> = .None
+            for i in 0..s.on.len() { if r.mask == 2u64 << i { exact = .Some(i) } }
+            turned.insert(key, exact)
+        }
+        out.turned.push(move turned)
+        out.switched.push(move demands)
+        out.born_on.push(move on)
+    }
+    // Only types of objects that something fills can be asked for filled.
+    out.locks = g.lock_demands(declarations)
+    g.fill_demands(mut out)
+    for d in declarations {
+        let .Some(id) = g.declared(d) else { continue }
+        let (_, types) = split_type(d.c_type)
+        for p in 0..types.len() { if out.objects.contains((id, p)) { out.object_types.insert(types[p].clone()) } }
+    }
+    out.outside = g.outside()
+    out
+}
+
+/// The mode that callers opened a relation with, where all of them hold at least that.
+priv fn Graph.lock_demands(g: Graph, declarations: Vec<Declaration>) -> Map<(u64, u64), Demand> {
+    let modes = Family { other: UNKNOWN }
+    for d in declarations {
+        let (_, types) = split_type(d.c_type)
+        let .Some(by) = types.find_index({ t => t == "LOCKMODE" }) else { continue }
+        let .Some(id) = g.ids.lookup(d.name) else { continue }
+        if g.functions[id].returns_pointer { modes.births.insert(id, Rule { by: .Some(by), masks: [("$m", 1u64 << m) for m in 1u64..9u64] }) }
+    }
+    let out: Map<(u64, u64), Demand> = Map.new()
+    tally(g.follow(mut modes, []), 9).for_each { key, n =>
+        let least: u64 = 0
+        while least < 9 && n.bits[least] == 0 { least += 1 }
+        if n.known >= ENOUGH_LOCKS && n.callers.len() >= ENOUGH_LOCKS && n.unknown * 4 <= n.known && least > 1 { out.insert(key, Demand { least, grade: .Shown, known: n.known }) }
+    }
+    // An assertion says so outright, and it holds for whoever passes the argument on.
+    let check = g.find("CheckRelationLockedByMe") ?? 0
+    let changed = check != 0
+    while changed {
+        changed = false
+        for id in 0..g.functions.len() {
+            let f = g.functions[id]
+            for s in f.sites {
+                for a in s.args {
+                    let least: u64 = if s.to == check && a.at == 0 && f.asserts.any({ x => x.contains("CheckRelationLockedByMe(") && !x.contains("||") }) {
+                        if s.args.find_index({ x => x.at == 1 }) is .Some(m) { std.num.parse_u64(s.args[m].constant) ?? 0 } else { 0 }
+                    } else if s.always && out.lookup((s.to, a.at)) is .Some(d) && d.grade == .Proved { d.least } else { 0 }
+                    if least < 2 || a.made_of.len() != 1 || a.made_of[0].reach != .Itself { continue }
+                    let .Param(p) = a.made_of[0].root else { continue }
+                    if out.lookup((id, p)) is .Some(d) && d.grade == .Proved { continue }
+                    out.insert((id, p), Demand { least, grade: .Proved, known: 0 })
+                    changed = true
+                }
+            }
+        }
+    }
+    out
+}
+
+/// How often each argument is something that another function has just written to without being asked for an answer.
+priv fn Graph.just_written(g: Graph, writes: Vec<Vec<bool>>) -> Map<(u64, u64), u64> {
+    let out: Map<(u64, u64), u64> = Map.new()
+    for f in g.functions {
+        let asked: Set<u64> = Set.new()
+        for t in f.trace.tests { let _ = asked.insert(t.at) }
+        for b in 0..f.trace.blocks.len() {
+            for i in 0..f.trace.blocks[b].len() {
+                let .Call { at, values } = f.trace.blocks[b][i] else { continue }
+                if asked.contains(at) { continue }
+                let .Some(site) = f.site(at) else { continue }
+                let to = f.sites[site].to
+                for (a, v) in values {
+                    if a >= writes[to].len() || !writes[to][a] { continue }
+                    let read = false
+                    let next: Vec<(u64, u64)> = []
+                    f.next_events(b, i + 1, v, mut read, mut next)
+                    for x in next { out.insert(x, (out.lookup(x) ?? 0) + 1) }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Which arguments each function may write to, or read from, itself or through others.
+priv fn Graph.touches(g: Graph, write: bool) -> Vec<Vec<bool>> {
+    let out: Vec<Vec<bool>> = [[if write { u.written } else { u.read } for u in f.uses] for f in g.functions]
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..out.len() {
+            for s in g.functions[id].sites {
+                for a in s.args {
+                    if a.at >= out[s.to].len() || !out[s.to][a.at] { continue }
+                    for r in a.made_of { if r.root is .Param(p) && (r.reach is .Itself | .Inside || write && r.reach == .Loaded) && p < out[id].len() && !out[id][p] { out[id][p] = true; changed = true } }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Finds arguments that callers look at only after a yes. For a local variable, looking is reading it. For an object
+/// that lives on, such as a slot, it is passing it to a reader, a function that never gets it after a no, and that gets
+/// it from a function that says nothing at most three times as often as after a yes.
+priv fn Graph.fill_demands(g: Graph, mut h: Habits) {
+    let writes = g.touches(true)
+    let reads = g.touches(false)
+    let answers = g.answers()
+    let others = g.just_written(writes)
+    let objects: Vec<(u64, u64)> = []
+    answers.for_each { key, n =>
+        if !writes[key.0][key.1] || n.calls < ENOUGH { return }
+        if n.local && n.yes >= ENOUGH && n.no == 0 && !reads[key.0][key.1] { h.filled.insert(key, n.yes) }
+        if !n.local { objects.push(key) }
+    }
+    let changed = true
+    while changed {
+        changed = false
+        let yes: Map<(u64, u64), u64> = Map.new()
+        let no: Set<(u64, u64)> = Set.new()
+        for key in objects {
+            let .Some(n) = answers.get_view(key) else { continue }
+            n.yes_to.for_each { x, c => yes.insert(x, (yes.lookup(x) ?? 0) + c) }
+            n.no_to.for_each { x, _ => let _ = no.insert(x) }
+        }
+        h.readers = Map.new()
+        yes.for_each { x, c => if c >= ENOUGH_LOCKS && !no.contains(x) && !writes_only(g, x) && (others.lookup(x) ?? 0) <= c * 3 { h.readers.insert(x, c) } }
+        let left = [key for key in objects if answers.get_view(key) is .Some(n) && read_by(n, h.readers) >= ENOUGH]
+        changed = left.len() < objects.len()
+        objects = move left
+    }
+    for key in objects { if answers.get_view(key) is .Some(n) { h.filled.insert(key, read_by(n, h.readers)); h.objects.insert(key) } }
+    // Who only passes on the answer passes on what it means. The compiler puts many such functions into their callers.
+    changed = true
+    while changed {
+        changed = false
+        for id in 0..g.functions.len() {
+            let f = g.functions[id]
+            if f.result.len() != 1 || f.result[0].reach != .Itself { continue }
+            let .Value(at) = f.result[0].root else { continue }
+            let .Some(i) = f.site(at) else { continue }
+            for a in f.sites[i].args {
+                let from = (f.sites[i].to, a.at)
+                if h.filled.lookup(from) is .Some(n) && a.made_of.len() == 1 && a.made_of[0].reach == .Itself && a.made_of[0].root is .Param(p) && !h.filled.contains((id, p)) {
+                    h.filled.insert((id, p), n)
+                    if h.objects.contains(from) { h.objects.insert((id, p)) }
+                    changed = true
+                }
+            }
+        }
+    }
+}
+
+priv fn read_by(n: Answered, readers: Map<(u64, u64), u64>) -> u64 { let out: u64 = 0; n.yes_to.for_each { x, c => if readers.contains(x) { out += c } }; out }
+priv fn writes_only(g: Graph, x: (u64, u64)) -> bool { x.1 >= g.functions[x.0].uses.len() || g.functions[x.0].uses[x.1].written && !g.functions[x.0].uses[x.1].read }
+
+/// What processes that never have a transaction may call, such as the startup process and the checkpointer: those
+/// whose main function gets nowhere near to starting one. The walk does not go through what
+/// tests for a transaction or is near an assertion of one.
+priv fn Graph.outside(g: Graph) -> Vec<bool> {
+    let out = [false for _ in g.functions]
+    let .Some(start) = g.find("StartTransaction") else { return out }
+    let tx = Family { global: true, depth: 5 }
+    tx.passes.insert((start, BACKEND), Rule { mask: 2 })
+    let seen = g.follow(mut tx, [])
+    let steps = g.steps_to_need(false)
+    let asks = g.find("IsTransactionState") ?? 0
+    let closed: Vec<bool> = [g.functions[id].is_detour() || steps[id] is .Some(n) && n < NEAR || g.functions[id].sites.any({ s => s.to == asks }) for id in 0..g.functions.len()]
+    let queue: Vec<u64> = []
+    for f in g.functions {
+        if !f.name.starts_with("(member ") || !f.name.contains(" main_fn ") { continue }
+        for s in f.sites { if !tx.passes.contains((s.to, BACKEND)) { queue.push(s.to) } }
+    }
+    let next: Vec<Vec<u64>> = [[] for _ in g.functions]
+    for s in seen { if s.own & ~(GIVEN | 1) == 0 && !closed[s.to] && !tx.passes.contains((s.to, BACKEND)) { next[s.caller].push(s.to) } }
+    while (try queue.pop()).ok() is .Some(id) { if !out[id] { out[id] = true; for to in next[id] { queue.push(to) } } }
+    out
+}
+
+pub fn Habits.name_of(h: Habits, function: u64, constant: str) -> str { h.constants.lookup((function, constant.clone())) ?? constant.clone() }
+
+/// Reads the names of the constants of switches and of lock modes from the calls in the source under `tree`.
+pub fn Graph.name_constants(g: Graph, mut h: Habits, tree: str, declarations: Vec<Declaration>) needs { std.sys.Fs } {
+    // Which argument of which function is a named constant, and whether it is a lock mode.
+    let wanted: Map<u64, (u64, bool)> = Map.new()
+    for d in declarations {
+        let (_, types) = split_type(d.c_type)
+        if types.find_index({ t => t == "LOCKMODE" }) is .Some(p) && g.declared(d) is .Some(id) { wanted.insert(id, (p, true)) }
+    }
+    for s in h.switches { wanted.insert(s.function, (s.by, false)) }
+    let texts: Map<str, Vec<str>> = Map.new()
+    let votes: Map<(u64, str, str), u64> = Map.new()
+    for f in g.functions {
+        for s in f.sites {
+            let .Some((by, mode)) = wanted.lookup(s.to) else { continue }
+            let .Some(a) = s.args.find_index({ x => x.at == by }) else { continue }
+            if s.args[a].constant == "" || s.line == 0 || f.file == "" { continue }
+            if !texts.contains(f.file) { texts.insert(f.file.clone(), [l.clone() for l in ((try std.sys.Fs.read_text("$tree/${f.file}")).ok() ?? "").lines()]) }
+            let .Some(lines) = texts.get_view(f.file) else { continue }
+            let text = ""
+            for i in s.line - 1..s.line + 2 { if i < lines.len() { text.push("${lines[i]} ") } }
+            let .Some(at) = std.text.find_sub_in(text, 0, text.len(), "${g.functions[s.to].name}(") else { continue }
+            let given = split_args(text[at + g.functions[s.to].name.len() + 1..text.len()])
+            if by >= given.len() { continue }
+            let word = given[by].split(")")[0].trim().clone()
+            if word == "" || word.byte(0) < 'A' || word.byte(0) > 'Z' || word.contains(" ") || word.contains("-") || word.contains("(") { continue }
+            let key = (if mode { INDIRECT } else { s.to }, s.args[a].constant.clone(), word)
+            let so_far = votes.lookup(key) ?? 0; votes.insert(key, so_far + 1)
+        }
+    }
+    let best: Map<(u64, str), u64> = Map.new()
+    votes.for_each { key, n =>
+        let short = (key.0, key.1.clone())
+        if n <= (best.lookup(short) ?? 0) { return }
+        best.insert(short.clone(), n)
+        if key.0 == INDIRECT { h.mode_names.insert(key.1.clone(), key.2.clone()) } else { h.constants.insert(short, key.2.clone()) }
+    }
+}

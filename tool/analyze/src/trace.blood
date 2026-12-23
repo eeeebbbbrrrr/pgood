@@ -1,0 +1,190 @@
+/// A function reduced to what happens to each value, in order: which calls it is passed to, where it is read and
+/// written, and which way control goes after a test. `state.blood` runs states over it.
+namespace analyze
+
+@derive(std.Eq, Copy)
+pub enum Birth { Param(u64), Call(u64), Memory, Global, Local, Merge }
+
+pub enum Step {
+    /// The call at instruction `at`, with the arguments that have a name here: argument, value.
+    Call { at: u64, values: Vec<(u64, u64)> }
+    /// `to` now holds what `from` holds.
+    Copy { to: u64, from: u64 }
+    /// Memory at the address is read, or written.
+    Read(u64)
+    Write(u64)
+    Return(u64)
+}
+
+/// An edge taken only if the result of the call at `at` is zero, or is not.
+@derive(Copy) pub struct Tested { pub from: u64, pub to: u64, pub at: u64, pub nonzero: bool }
+/// On this edge `value` becomes `source`.
+@derive(Copy) pub struct Merged { pub from: u64, pub to: u64, pub value: u64, pub source: u64 }
+
+pub struct Trace {
+    pub blocks: Vec<Vec<Step>> = []
+    pub next: Vec<Vec<u64>> = []
+    pub ends: Vec<bool> = []
+    pub values: Vec<Birth> = []
+    pub tests: Vec<Tested> = []
+    pub merges: Vec<Merged> = []
+}
+
+/// The offset and the name of the member whose address is in `value`. clang names the address after the member.
+pub fn Flow.member_of(f: Flow, value: str) -> Option<(u64, str)> {
+    let at = f.body.definitions.lookup(value)?
+    let op = op_of(f.body.instructions[at].text)
+    if !op.starts_with("getelementptr ") { return .None }
+    let args = split_args(op)
+    if args.len() < 3 || !args[0].ends_with(" i8") || args[2].contains("%") { return .None }
+    let end = value.len()
+    while end > 1 && value.byte(end - 1) >= '0' && value.byte(end - 1) <= '9' { end -= 1 }
+    let name = value[1..end].clone()
+    if name == "" || name.contains(".") || name.starts_with("arrayidx") { return .None }
+    .Some((std.num.parse_u64(arg_value(args[2])) ?? 0, name))
+}
+
+/// The struct members that the pointer `through` was loaded from, as offsets and names with a `|` between them: clang
+/// makes one call of two that look alike.
+pub fn Flow.loaded_member(f: Flow, through: str) -> Option<(str, str)> {
+    let at = f.body.definitions.lookup(through)?
+    let op = op_of(f.body.instructions[at].text)
+    if op.starts_with("load ptr, ptr %") {
+        let address = arg_value(split_args(op)[1])
+        if f.member_of(address) is .Some((offset, name)) { return .Some(("$offset", name)) }
+        // Or it chooses between two offsets, and names the address after one of them.
+        let from = f.body.definitions.lookup(address)?
+        let args = split_args(op_of(f.body.instructions[from].text))
+        if args.len() < 3 || !args[0].starts_with("getelementptr ") || !args[0].ends_with(" i8") { return .None }
+        let choice = f.body.definitions.lookup(arg_value(args[2]))?
+        let sides = split_args(op_of(f.body.instructions[choice].text))
+        if !sides[0].starts_with("select ") || sides[1].contains("%") || sides[2].contains("%") { return .None }
+        let end = address.len()
+        while end > 1 && address.byte(end - 1) >= '0' && address.byte(end - 1) <= '9' { end -= 1 }
+        return .Some(("${arg_value(sides[1])}|${arg_value(sides[2])}", address[1..end].clone()))
+    }
+    if !op.starts_with("phi ") { return .None }
+    let (offsets, names): (Vec<str>, Vec<str>) = ([], [])
+    for (_, value) in phi_inputs(op.to_owned()) {
+        if value == through { return .None }
+        let from = f.body.definitions.lookup(value)?
+        let load = op_of(f.body.instructions[from].text)
+        if !load.starts_with("load ptr, ptr %") { return .None }
+        let (offset, name) = f.member_of(arg_value(split_args(load)[1]))?
+        if !names.contains(name) { offsets.push("$offset"); names.push(name) }
+    }
+    .Some((std.text.join(offsets, "|"), std.text.join(names, "|")))
+}
+
+/// A name for what `value` is, the same for two instructions that compute the same thing. "" is for constants.
+priv fn Flow.key(f: Flow, value: str, depth: u64) -> str {
+    if value.starts_with("@") { return value.clone() }
+    if !value.starts_with("%") || depth > 12 { return "" }
+    let .Some(at) = f.body.definitions.lookup(value) else { return value.clone() }
+    let op = op_of(f.body.instructions[at].text).to_owned()
+    let word: view str = op[0..std.text.find_byte_in(op, 0, op.len(), ' ')]
+    if word == "load" {
+        let inner = f.key(arg_value(split_args(op)[1]), depth + 1)
+        return if inner == "" { "" } else { "*$inner" }
+    }
+    if word == "getelementptr" {
+        let args = split_args(op)
+        let out = f.key(arg_value(args[1]), depth + 1)
+        if out == "" { return "" }
+        for i in 2..args.len() { let index = arg_value(args[i]); out.push(if index.starts_with("%") { "+${f.key(index, depth + 1)}" } else { "+$index" }) }
+        return out
+    }
+    if CONVERSIONS.split_whitespace().contains(word.to_owned()) { return f.key(converted(op), depth + 1) }
+    value.clone()
+}
+
+/// The values of one function by key.
+priv struct Names { ids: Map<str, u64>, keys: Vec<str>, values: Vec<Birth> }
+
+priv fn Names.id(mut n: Names, f: Flow, key: str) -> u64 {
+    if n.ids.lookup(key) is .Some(id) { return id }
+    let origin: Birth = if key.starts_with("*@") || key.starts_with("@") { .Global } else if key.starts_with("*") || key.contains("+") { .Memory }
+        else if f.body.parts.lookup(key) is .Some(p) { .Param(p) }
+        else if f.body.definitions.lookup(key) is .Some(at) {
+            let op = op_of(f.body.instructions[at].text)
+            if parse_call(f.body.instructions[at].text) is .Some(_) { .Call(at) } else if op.starts_with("phi ") { .Merge } else if op.starts_with("alloca ") { .Local } else { .Memory }
+        } else { .Memory }
+    n.values.push(origin)
+    n.keys.push(key.clone())
+    n.ids.insert(key.clone(), n.values.len() - 1)
+    n.values.len() - 1
+}
+
+/// The local variable whose memory an address is in, or "".
+priv fn local_of(f: Flow, key: str) -> str {
+    let end = std.text.find_byte_in(key, 0, key.len(), '+')
+    let base = key[0..end].clone()
+    if f.body.definitions.lookup(base) is .Some(at) && op_of(f.body.instructions[at].text).starts_with("alloca ") { base } else { "" }
+}
+
+pub fn Flow.trace(f: Flow) -> Trace {
+    let n = Names { ids: Map.new(), keys: [], values: [] }
+    let out = Trace { next: f.next.clone(), ends: f.ends.clone() }
+    for b in 0..f.next.len() {
+        let steps: Vec<Step> = []
+        for i in f.first[b]..f.first[b + 1] {
+            let text = f.body.instructions[i].text
+            let op = op_of(text).to_owned()
+            if op.starts_with("load ") {
+                let local = local_of(f, f.key(arg_value(split_args(op)[1]), 0))
+                if local != "" { steps.push(.Read(n.id(f, local))) }
+            } else if op.starts_with("store ") {
+                let args = split_args(op)
+                let address = f.key(arg_value(args[1]), 0)
+                let local = local_of(f, address)
+                if local != "" { steps.push(.Write(n.id(f, local))) }
+                let value = f.key(arg_value(args[0]), 0)
+                if value != "" && !value.starts_with("@") && address != "" { steps.push(.Copy { to: n.id(f, "*$address"), from: n.id(f, value) }) }
+            } else if op.starts_with("ret ") && !op.starts_with("ret void") {
+                let value = f.key(arg_value(split_args(op)[0]), 0)
+                if value != "" { steps.push(.Return(n.id(f, value))) }
+            } else if parse_call(text) is .Some(call) {
+                if call.callee is .Named(name) && name.starts_with("llvm.") { continue }
+                let values: Vec<(u64, u64)> = []
+                for a in 0..call.args.len() { let key = f.key(arg_value(call.args[a]), 0); if key != "" { values.push((a, n.id(f, key))) } }
+                steps.push(.Call { at: i, values: move values })
+                if defined_value(text) is .Some(name) {
+                    for (from, to) in f.zero.lookup(name) ?? [] { out.tests.push(Tested { from, to, at: i, nonzero: false }) }
+                    for (from, to) in f.nonzero.lookup(name) ?? [] { out.tests.push(Tested { from, to, at: i, nonzero: true }) }
+                }
+            }
+        }
+        out.blocks.push(move steps)
+    }
+    // A phi matters if it was used above. Its inputs may be phis too.
+    let known: u64 = 0
+    while known < n.values.len() {
+        let id = known
+        known += 1
+        if n.values[id] != .Merge { continue }
+        let key = n.keys[id].clone()
+        let .Some(at) = f.body.definitions.lookup(key) else { continue }
+        for (from, incoming) in phi_inputs(op_of(f.body.instructions[at].text).to_owned()) {
+            let source = f.key(incoming, 0)
+            if source == "" { continue }
+            if f.names.lookup(from) is .Some(b) { out.merges.push(Merged { from: b, to: f.block_of[at], value: id, source: n.id(f, source) }) }
+        }
+    }
+    out.values = n.values.clone()
+    out
+}
+
+/// The trace of a function that calls each of `targets` on a path of its own, with these arguments and values.
+pub fn Trace.of_member(targets: Vec<Vec<(u64, u64)>>, params: u64) -> Trace {
+    let out = Trace { values: [Birth.Param(p) for p in 0..params] }
+    out.blocks.push([])
+    out.next.push([i + 1 for i in 0..targets.len()])
+    out.ends.push(false)
+    for i in 0..targets.len() {
+        out.values.push(.Call(i))
+        out.blocks.push([Step.Call { at: i, values: targets[i].clone() }, Step.Return(params + i)])
+        out.next.push([])
+        out.ends.push(true)
+    }
+    out
+}

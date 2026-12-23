@@ -177,7 +177,8 @@ priv fn Flow.trace_roots(f: Flow, value: str, reach: Reach, mut seen: Set<str>, 
         return
     }
     if !value.starts_with("%") { add_origin(mut out, if value == "0" { .Null } else { .Constant }, reach); return }
-    if f.body.params.find_index({ p => p == value }) is .Some(p) { add_origin(mut out, .Param(p), reach); return }
+    if value == f.body.result { add_origin(mut out, .Local, reach); return }
+    if f.body.parts.lookup(value) is .Some(p) { add_origin(mut out, .Param(p), reach); return }
     let .Some(at) = f.body.definitions.lookup(value) else { return }
     let mark: u64 = match reach { .Itself => 0, .Inside => 1, .Loaded => 2, .Keyed => 3 }
     if !seen.insert("$value $mark") { return }
@@ -200,6 +201,8 @@ priv fn Flow.trace_roots(f: Flow, value: str, reach: Reach, mut seen: Set<str>, 
         f.trace_roots(arg_value(split_args(op)[1]), .Loaded, mut seen, mut out)
     } else if word == "alloca" { add_origin(mut out, .Local, reach) }
     else if CONVERSIONS.split_whitespace().contains(word.to_owned()) { f.trace_roots(converted(op), reach, mut seen, mut out) }
+    else if word == "extractvalue" { f.trace_roots(arg_value(split_args(op)[0]), reach, mut seen, mut out) }
+    else if word == "insertvalue" { for part in split_args(op)[0..2] { let v = arg_value(part); if v.starts_with("%") { f.trace_roots(v, reach, mut seen, mut out) } } }
     else if ARITHMETIC.split_whitespace().contains(word.to_owned()) {
         let args = split_args(op)
         let (a, b) = (arg_value(args[0]), arg_value(args[1]))
@@ -233,6 +236,22 @@ priv fn Flow.aliases(f: Flow, name: str) -> (Set<str>, Set<str>) {
         }
     }
     (same, inside)
+}
+
+/// `name` and the addresses computed from it alone: they are bad if it is NULL.
+priv fn Flow.addresses_in(f: Flow, name: str) -> Set<str> {
+    let out: Set<str> = Set.new()
+    let queue: Vec<str> = [name.clone()]
+    while (try queue.pop()).ok() is .Some(value) {
+        if !out.insert(value.clone()) { continue }
+        for at in f.users.lookup(value) ?? [] {
+            let text = f.body.instructions[at].text
+            let .Some(result) = defined_value(text) else { continue }
+            let op = op_of(text)
+            if op.starts_with("getelementptr ") && arg_value(split_args(op)[1]) == value { queue.push(result) }
+        }
+    }
+    out
 }
 
 /// One value while its life is followed. A set of its names is a bit mask: a name in it holds the value at
@@ -271,7 +290,11 @@ priv fn Flow.touch(f: Flow, at: u64, n: Life) -> Touch {
         out.acts.push((n.bit(arg_value(args[0])), .Stored))
         out.acts.push((n.bit(arg_value(args[1])), .Read))
     } else if op.starts_with("load ") { out.acts.push((n.bit(arg_value(split_args(op)[1])), .Read)) }
-    else if !op.starts_with("phi ") && defined_value(text) is .Some(result) {
+    else if exchanges(op) {
+        let args = split_args(op)
+        out.acts.push((n.bit(arg_value(args[0])), .Read))
+        for a in 1..args.len() { out.acts.push((n.bit(arg_value(args[a])), .Stored)) }
+    } else if !op.starts_with("phi ") && defined_value(text) is .Some(result) {
         out.defines = n.bit(result)
         for used in used_names(text) { out.from_names = out.from_names | n.bit(used) }
     }
@@ -470,7 +493,7 @@ priv fn Flow.trace_null(f: Flow, value: str, block: u64, to: Option<u64>, assump
     if safe { return }
     let at = f.body.definitions.lookup(value)
     let why: Option<NullFrom> = if value == "null" || value == "0" { .Some(.Constant) }
-        else if f.body.params.find_index({ p => p == value }) is .Some(p) { .Some(.Param(p)) }
+        else if f.body.parts.lookup(value) is .Some(p) { .Some(.Param(p)) }
         else if at is .Some(i) {
             if parse_call(f.body.instructions[i].text) is .Some(_) { .Some(.Call(i)) }
             else if op_of(f.body.instructions[i].text).starts_with("load ") { .Some(.Memory) }
@@ -543,14 +566,18 @@ pub fn Flow.param_uses(f: Flow, unavoidable: Vec<bool>) -> Vec<ParamUse> {
             use.needed = !open.items_view().any({ b => f.returns(b) })
         }
         let (same, inside) = f.aliases(name)
+        let direct = f.addresses_in(name)
         for set in [same.items_view(), inside.items_view()] {
             for value in set {
                 for at in f.users.lookup(value) ?? [] {
                     let text = f.body.instructions[at].text
                     let .Some(address) = accessed(text) else { continue }
                     if address != value { continue }
-                    if op_of(text).starts_with("store ") { use.written = true } else { use.read = true }
-                    if unavoidable[f.block_of[at]] && !use.tested { use.needed = true }
+                    let op = op_of(text)
+                    if op.starts_with("store ") || exchanges(op) { use.written = true }
+                    if !op.starts_with("store ") { use.read = true }
+                    // A test does not help on a path that every call takes, unless another value may have replaced this one.
+                    if unavoidable[f.block_of[at]] && direct.contains(value) { use.needed = true }
                 }
             }
         }

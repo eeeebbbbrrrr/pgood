@@ -7,9 +7,11 @@ priv struct Options {
     @cli.Command(short: "o", value_name: "FILE", default: "", help: "write facts here, one JSON object a line") output: str,
     @cli.Command(value_name: "INDEX", default: "", help: "the declarations of the server headers, from bindgen's index.txt; needed for --claims") declarations: str,
     @cli.Command(value_name: "FILE", default: "", help: "write what each declared function's Blood signature can say, one JSON object a line") claims: str,
+    @cli.Command(value_name: "FILE", help: "claims about another Postgres version, to settle guesses with (repeatable)") with: Vec<str>,
     @cli.Command(value_name: "HEADER", help: "write a Blood module for HEADER, such as access/table.h, to --blood (repeatable; needs --declarations)") header: Vec<str>,
     @cli.Command(value_name: "FILE", default: "", help: "where the Blood module goes") blood: str,
     @cli.Command(value_name: "FUNCTION", help: "print what is known about FUNCTION and what each caller does with its result (repeatable)") evidence: Vec<str>,
+    @cli.Command(help: "hold each claim against every call in core and contrib, and print kind, grade, function, calls, broken and where") check: bool,
     @cli.Command(value_name: "FUNCTION", help: "print how FUNCTION can throw (repeatable)") why: Vec<str>,
     @cli.Command(help: "write static functions too") all: bool,
     @cli.Command(help: "write what each function calls too") calls: bool,
@@ -42,6 +44,7 @@ priv fn compile(mut t: Tree, clang: str, jobs: u64, scratch: str) -> Graph needs
         true
     })
     if failed is .Some(error) { fail error.clone() }
+    g.align()
     g
 }
 
@@ -130,12 +133,25 @@ priv fn run(o: Options) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Std
     }
     std.sys.Stdio.write_out(summary(g, v, t, version))?
     if o.claims != "" || o.blood != "" || !o.evidence.is_empty() {
+        let index = if o.declarations == "" { "" } else { std.sys.Fs.read_text(o.declarations)? }
+        let declarations = read_declarations(index)
+        g.link_members(read_members(index))
         let contracts = g.contracts()
+        let habits = g.habits(declarations)
+        g.name_constants(mut habits, o.tree, declarations)
         for name in o.evidence { if g.find(name) is .Some(id) { std.sys.Stdio.write_out(g.evidence(contracts, id))? } }
         if o.claims == "" && o.blood == "" { return true }
-        let claims = g.claims(contracts, v, read_declarations(std.sys.Fs.read_text(o.declarations)?))
+        let claims = g.claims(contracts, habits, v, declarations, read_structs(index))
+        let ids = [g.declared(d) for d in declarations]
+        let _ = withdraw(mut claims, g.check(contracts, habits, claims, ids))
+        let others: Vec<Vec<Claim>> = []
+        if !o.with.is_empty() {
+            for path in o.with { let text = std.sys.Fs.read_text(path)?; others.push(try { read_claims(text)? } catch { std.json.Bad { .. } => fail Unusable { message: "$path is not a file of claims" } }) }
+            std.sys.Stdio.write_out("${agree(mut claims, others, habits.mode_names)} claims settled by other versions\n")?
+        }
+        if o.check { for b in g.check(contracts, habits, claims, ids) { std.sys.Stdio.write_out("check\t${b.kind}\t${b.grade}\t${b.function}\t${b.calls}\t${b.broken}\t${b.first}\n")? } }
         if o.blood != "" {
-            let made = emit(claims, o.header)
+            let made = emit(claims, others, o.header, habits.mode_names)
             let module = std.bytes.Bytes.new()
             module.push_str(made.text)
             std.sys.Fs.write(o.blood, std.bytes.Bytes.into_vec(move module))?

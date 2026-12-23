@@ -1,0 +1,11 @@
+typedef struct Key { int a, b, c; } Key;
+typedef struct Wide { long v[8]; } Wide;
+typedef struct Pickers { int kind; int *(*pick) (Key key, int *list); } Pickers;
+typedef union Cell { void *p; int i; } Cell;
+typedef struct Node { Cell first; long count; } Node;
+typedef struct Crate { int *items[4]; int count; } Crate;
+typedef struct Pair { int *a; long n; } Pair;
+typedef struct Tagged { char kind; int *at; } Tagged;
+typedef struct Latch { int taken; } Latch;
+typedef struct Bolt { int state; } Bolt;
+typedef struct Jar { int state; } Jar;

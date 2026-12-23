@@ -2,3 +2,44 @@ fn	thing_open	Thing *(int)	extern	thing.h
 fn	thing_try_open	Thing *(int)	extern	thing.h
 fn	thing_close	void (Thing *)	extern	thing.h
 fn	thing_size	int *(Thing *)	extern	thing.h
+fn	box_lock	void (int, int)	extern	habits.h
+fn	box_take	int (int)	extern	habits.h
+fn	box_give	void (int)	extern	habits.h
+fn	box_change	void (int)	extern	habits.h
+fn	box_look	int (int)	extern	habits.h
+fn	rel_open	Rel *(int, LOCKMODE)	extern	habits.h
+fn	rel_close	void (Rel *, LOCKMODE)	extern	habits.h
+fn	rel_insert	void (Rel *)	extern	habits.h
+fn	rel_count	int (Rel *)	extern	habits.h
+fn	find_size	bool (int, int *)	extern	habits.h
+fn	begin_any	int *(Methods *, int *)	extern	habits.h
+fn	make_any	void *(const Makers *, int)	extern	habits.h
+field	Methods.begin	8
+field	Makers.make	8
+fn	key_read	int (Key, int *)	extern	structs.h
+fn	key_put	void (Key, int *, int **)	extern	structs.h
+fn	key_pick	int *(Key, int *)	extern	structs.h
+fn	wide_make	Wide (int *, int)	extern	structs.h
+fn	wide_sum	int (Wide, int *)	extern	structs.h
+fn	pick_any	int *(const Pickers *, Key, int *)	extern	structs.h
+field	Pickers.pick	8
+field	Wide.v	0
+field	Key.a	0
+fn	node_make	Node *(Cell)	extern	structs.h
+fn	node_note	int (Crate)	extern	structs.h
+fn	pair_of	Pair (int *)	extern	structs.h
+field	Cell.p	0
+field	Node.count	8
+field	Crate.count	32
+field	Pair.a	0
+fn	tagged_of	Tagged (int *)	extern	structs.h
+fn	latch_open	void (Latch *)	extern	structs.h
+fn	latch_take	int (Latch *)	extern	structs.h
+fn	latch_look	int (volatile Latch *)	extern	structs.h
+field	Tagged.at	8
+field	Latch.taken	0
+fn	bolt_try	bool (Bolt *)	extern	structs.h
+fn	bolt_shoot	void (Bolt *)	extern	structs.h
+fn	bolt_draw	void (Bolt *)	extern	structs.h
+fn	jar_try	bool (Jar *)	extern	structs.h
+fn	jar_pour	void (Jar *)	extern	structs.h

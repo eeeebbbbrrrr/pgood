@@ -1,0 +1,95 @@
+/// Compares the claims about one Postgres version with those about others. Most functions follow the same rules in all
+/// of them, so a guess that holds in one version alone is probably an accident of who calls what there. And one source
+/// tree can only be built for all versions if their signatures agree.
+namespace analyze
+
+/// What a function's claim says about one question, in one version.
+priv struct Vote { said: str, sure: u64 }
+
+/// How much a grade counts: a guess made without evidence yields to any evidence.
+priv fn weight(grade: str) -> u64 { if grade == "proved" { 2 } else if grade == "shown" { 1 } else { 0 } }
+
+/// The answer that most versions with the best evidence give; `safe` if they are split.
+priv fn decide(votes: Vec<Vote>, safe: str) -> str {
+    let best: u64 = 0
+    for v in votes { if v.sure > best { best = v.sure } }
+    let counts: Map<str, u64> = Map.new()
+    for v in votes { if v.sure == best { counts.insert(v.said.clone(), (counts.lookup(v.said) ?? 0) + 1) } }
+    let (most, answer, split) = (0u64, safe.clone(), false)
+    counts.for_each { said, n => if n > most { most = n; answer = said.clone(); split = false } else if n == most { split = true } }
+    if split { safe.clone() } else { answer }
+}
+
+/// The demand without its number, which can differ between versions: `LockBuffer BUFFER_LOCK_EXCLUSIVE`.
+priv fn demand_name(needs: str) -> str { let w = needs.split_whitespace(); if w.len() == 3 { "${w[0]} ${w[2]}" } else { "" } }
+
+/// The same demand with the number that it has in this version.
+priv fn demand_here(name: str, numbers: Map<str, str>) -> str {
+    let w = name.split_whitespace()
+    if w.len() == 2 && numbers.lookup(w[1]) is .Some(n) { "${w[0]} $n ${w[1]}" } else { "" }
+}
+
+/// Settles the guesses in `claims` with the claims about `others`. The answer is how many functions changed.
+pub fn agree(mut claims: Vec<Claim>, others: Vec<Vec<Claim>>, modes: Map<str, str>) -> u64 {
+    let known: Vec<Map<str, u64>> = []
+    for list in others { let at: Map<str, u64> = Map.new(); for i in 0..list.len() { at.insert("${list[i].header} ${list[i].function}", i) }; known.push(move at) }
+    let numbers: Map<str, str> = Map.new()
+    modes.for_each { n, name => numbers.insert(name.clone(), n.clone()) }
+    for c in claims { if c.switches.len() > 2 { for s in c.switches.view_of()[2..c.switches.len()] { let w = s.split_whitespace(); numbers.insert(w[1].clone(), w[0].clone()) } } }
+    let changed: u64 = 0
+    for i in 0..claims.len() {
+        let mine = claims[i].clone()
+        if mine.result == "builtin" || mine.state_grade == "open" { continue }
+        let same: Vec<Claim> = [mine.clone()]
+        for o in 0..others.len() {
+            let .Some(j) = known[o].lookup("${mine.header} ${mine.function}") else { continue }
+            let other = others[o][j].clone()
+            if other.state_grade != "open" && other.params.len() == mine.params.len() && split_type(other.c_type).0 == split_type(mine.c_type).0 { same.push(move other) }
+        }
+        if same.len() == 1 { continue }
+        let k = mine.clone()
+        if k.state_grade != "proved" {
+            k.state = decide([Vote { said: c.state.clone(), sure: if c.state_grade == "proved" { 1 } else { weight(c.state_grade) } } for c in same], "transaction")
+            // Proved in one version: asked for in all, so that one source tree builds for each.
+            if same.any({ c => c.state == "transaction" && c.state_grade == "proved" }) { k.state = "transaction" }
+            if k.state != mine.state { k.state_grade = "shown" }
+        }
+        if k.null != "" && k.null_grade != "proved" {
+            k.null = decide([Vote { said: c.null.clone(), sure: if c.null_grade == "proved" { 1 } else { weight(c.null_grade) } } for c in same if c.null != ""], "maybe")
+            if k.null != mine.null { k.null_grade = "shown" }
+        }
+        // Whether something is a duty may not depend on which version's callers show it.
+        if k.result == "allocated" && k.open.is_empty() && same.any({ c => c.result == "owned" && c.result_grade != "strict" }) { k.open.push("other versions return a duty here") }
+        for p in 0..k.params.len() {
+            let a = k.params[p].clone()
+            // A caller's NULL is evidence; a test in one version alone is not. NULL is refused if they are split.
+            if a.null != "" && a.null_grade != "proved" {
+                a.null = decide([Vote { said: c.params[p].null.clone(), sure: weight(c.params[p].null_grade) } for c in same if c.params[p].null != ""], "never")
+                if a.null != mine.params[p].null { a.null_grade = "shown" }
+            }
+            if a.needs_grade != "proved" {
+                // Whether there is a demand is for all to say. How much it asks can really differ: a share lock was enough
+                // for `MarkBufferDirtyHint` before 19.
+                let without: u64 = 0
+                let named: Vec<Vote> = []
+                for c in same { if c.params[p].needs == "" { without += 1 } else { named.push(Vote { said: demand_name(c.params[p].needs), sure: 1 }) } }
+                if a.needs == "" && named.len() > without {
+                    a.needs = demand_here(decide(named, named[0].said), numbers)
+                    a.needs_grade = if a.needs == "" { "" } else { "shown" }
+                } else if a.needs != "" && without > named.len() { a.needs = ""; a.needs_grade = "" }
+            }
+            if a.filled != "" || same.any({ c => c.params[p].filled != "" }) { a.filled = decide([Vote { said: c.params[p].filled.clone(), sure: 1 } for c in same], a.filled) }
+            k.params[p] = move a
+        }
+        if std.json.encode(k) != std.json.encode(mine) { changed += 1 }
+        claims[i] = move k
+    }
+    changed
+}
+
+/// The claims in a file that `--claims` wrote.
+pub fn read_claims(text: str) -> Vec<Claim> fails { std.json.Bad } {
+    let out: Vec<Claim> = []
+    for line in text.lines() { if line != "" { out.push(std.json.decode<Claim>(line)?) } }
+    out
+}

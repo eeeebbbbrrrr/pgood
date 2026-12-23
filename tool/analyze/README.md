@@ -36,12 +36,13 @@ One JSON object a line: a header, then each file that was not analyzed on its ow
 ## Claims: what a Blood signature can say
 
 ```sh
-./analyze TREE --declarations index.txt --claims claims.jsonl                        # index.txt comes from bindgen
-./analyze TREE --declarations index.txt --header access/table.h --blood table.blood  # a Blood module for a header
+./analyze TREE --declarations index.txt --claims 18.jsonl                            # index.txt comes from bindgen
+./analyze TREE --declarations index.txt --claims 18.jsonl --check                    # hold each claim against every call in core
+./analyze TREE --declarations index.txt --with 17.jsonl --with 19.jsonl --header access/table.h --blood table.blood
 ./analyze TREE --evidence table_open                                                 # what each caller does with the result
 ```
 
-One JSON object for each function in the server headers: who owns the result, what it borrows from, what may be NULL, which arguments the call ends or keeps, and whether it needs a transaction. `Claim` in [`src/api.blood`](src/api.blood) documents every key. That file also holds every threshold.
+One JSON object for each function in the server headers: who owns the result, what it borrows from, what may be NULL, which arguments the call ends or keeps, which lock an argument needs, which outputs count only after a yes, and whether it needs a transaction. `Claim` in [`src/api.blood`](src/api.blood) documents every key.
 
 | Grade | Means |
 |---|---|
@@ -49,7 +50,9 @@ One JSON object for each function in the server headers: who owns the result, wh
 | `shown` | Most callers do it. It can be wrong. |
 | `strict` | Nothing is known, so this is the choice that can only refuse good code. |
 
-`open` lists what a person still has to decide. **A claim with nothing open is still not the whole contract**: lock modes, page locks and outputs that are valid only on some statuses are not inferred, and nothing says so.
+`open` lists what a person still has to decide. **A claim with nothing open is still not the whole contract**: a demand that few callers show is missed, and nothing says so. Section 4.3 of the rules document has the measurements.
+
+`--with` settles guesses with the claims about other versions. Give it files made without `--with`. `--check` prints kind, grade, function, calls, broken calls and where they are, separated by tabs.
 
 ## How it works
 
@@ -61,6 +64,10 @@ One JSON object for each function in the server headers: who owns the result, wh
 | `graph.blood` | Joins all files into one call graph and spreads each fact through it. |
 | `flow.blood` | Follows one function's values: where a result comes from, what happens to a call's result on each path. |
 | `contract.blood` | Spreads ownership, NULL, lifetime and state through the call graph, and counts what callers do. |
+| `trace.blood`, `state.blood` | Follow a value through one function in order, and what state it is in at each call. |
+| `habits.blood` | Finds functions that switch a lock on and off, what must be locked or filled, and what runs without a transaction. |
+| `check.blood` | Holds claims against every call in core, and withdraws guesses that it contradicts. |
+| `agree.blood` | Settles guesses between versions. |
 | `api.blood` | Joins that with the C declarations and grades it. |
 | `emit.blood` | Writes a Blood module from the claims. |
 | `externals.blood` | What the C library and ICU can do. A function that is not listed counts as able to throw. |

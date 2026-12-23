@@ -1,0 +1,214 @@
+/// Runs states over traces: which state a value is in at each call, across the whole call graph.
+///
+/// A state is a bit in a mask, and a mask lists the states that a value may be in. So "is locked here" means that the
+/// mask has no other bit. What the states mean is up to a `Family`: the mode in which a page is locked, for one.
+namespace analyze
+
+/// Where a value came from does not say.
+pub const UNKNOWN: u64 = 1u64 << 63
+/// The state that the function's caller gave the parameter. Only inside one function.
+pub const GIVEN: u64 = 1u64 << 62
+
+/// What a call does to the state of an argument, or gives its result.
+pub struct Rule {
+    /// The argument whose constant decides, and the state for each constant. Any other value of it: unknown.
+    pub by: Option<u64> = .None
+    pub masks: Vec<(str, u64)> = []
+    /// The new state if nothing decides. `GIVEN` in it means that the old one may survive.
+    pub mask: u64 = 0
+    /// For a result: `mask` only holds for calls with one of these lists of constants. Any other: unknown.
+    pub like: Vec<str> = []
+    /// What the call's own result says, if it is tested.
+    pub if_true: u64 = 0
+    pub if_false: u64 = 0
+}
+
+/// One thing to follow. `global` means the state of the backend instead of a value.
+pub struct Family {
+    /// By callee: the state of its result.
+    pub births: Map<u64, Rule> = Map.new()
+    /// By callee and argument.
+    pub passes: Map<(u64, u64), Rule> = Map.new()
+    /// The result of any other call, and a local variable.
+    pub other: u64 = 0
+    pub global: bool = false
+    /// Calls between a function and the one that changes the state, at most; 0 for any number. Anything can lead to
+    /// anything in the end, by ways that nobody takes.
+    pub depth: u64 = 0
+    /// Some rule has `if_true`.
+    pub tests: bool = false
+}
+
+/// A value passed to a call, and the states it may be in just before.
+@derive(Copy) pub struct Seen {
+    pub caller: u64, pub site: u64, pub to: u64, pub arg: u64, pub mask: u64
+    pub given: u64
+    /// The states set inside the caller itself, with `GIVEN` for what it was given.
+    pub own: u64 = 0
+}
+
+/// The backend's state is passed to every call as this argument.
+pub const BACKEND: u64 = 1000
+const NOBODY: u64 = 1000000
+
+priv struct Run { seen: Vec<Seen>, exits: Vec<(u64, u64)>, birth: u64 }
+
+priv fn Rule.at(r: Rule, s: CallSite) -> u64 {
+    if !r.like.is_empty() { return if r.like.contains(s.constants()) { r.mask } else { UNKNOWN } }
+    let .Some(by) = r.by else { return r.mask }
+    let .Some(a) = s.args.find_index({ x => x.at == by }) else { return UNKNOWN }
+    let constant = s.args[a].constant
+    if constant == "" { return UNKNOWN }
+    for (text, mask) in r.masks { if text == constant { return mask } }
+    UNKNOWN
+}
+
+/// The arguments that are constants, by which calls of one function with different flags are told apart.
+pub fn CallSite.constants(s: CallSite) -> str { std.text.join(["${a.at}=${a.constant}" for a in s.args if a.constant != ""], " ") }
+
+/// `rule` applied to a value in one of the states `old`.
+priv fn apply(new: u64, old: u64) -> u64 { if new & GIVEN != 0 { new & ~GIVEN | old } else { new } }
+
+priv fn Function.run(f: Function, id: u64, k: Family, record: bool) -> Run {
+    let out = Run { seen: [], exits: [], birth: 0 }
+    let t = f.trace
+    let count = if k.global { 1u64 } else { t.values.len() }
+    if t.blocks.is_empty() || count == 0 { return out }
+    let start: Vec<u64> = if k.global { [GIVEN] } else { [match v { .Param(_) => GIVEN, .Local => k.other, .Call(_) | .Merge => 0, _ => UNKNOWN } for v in t.values] }
+    // Tests that say something: the edge, the value and its state.
+    let edges: Vec<(u64, u64, u64, u64)> = []
+    let results: Map<u64, u64> = Map.new()
+    if !k.global {
+        for v in 0..t.values.len() { if t.values[v] is .Call(at) { results.insert(at, v) } }
+        if k.tests {
+            let passed: Map<u64, Vec<(u64, u64)>> = Map.new()
+            for b in t.blocks { for s in b { if s is .Call { at, values } { passed.insert(at, values.clone()) } } }
+            for e in t.tests {
+                let .Some(i) = f.site(e.at) else { continue }
+                for (a, v) in passed.lookup(e.at) ?? [] {
+                    if k.passes.get_view((f.sites[i].to, a)) is .Some(r) && r.if_true != 0 { edges.push((e.from, e.to, v, if e.nonzero { r.if_true } else { r.if_false })) }
+                }
+            }
+        }
+    }
+    let into: Vec<Vec<u64>> = [[] for _ in t.blocks]
+    into[0] = start.clone()
+    let exits = [0u64 for _ in 0..count]
+    // The first rounds find the states at the start of each block; the last one writes them down.
+    let queue: Vec<u64> = [0]
+    let waiting: Set<u64> = Set.new()
+    let last = false
+    loop {
+        let .Some(b) = (try queue.pop()).ok() else {
+            if last || !record { break }
+            last = true
+            for i in 0..t.blocks.len() { if !into[i].is_empty() { queue.push(i) } }
+            continue
+        }
+        let _ = waiting.remove(b)
+        let now = into[b].clone()
+        for s in t.blocks[b] {
+            match s {
+                .Call { at, values } => {
+                    let .Some(i) = f.site(at) else { continue }
+                    let to = f.sites[i].to
+                    if k.global {
+                        if last { out.seen.push(Seen { caller: id, site: i, to, arg: BACKEND, mask: now[0], given: 0 }) }
+                        if k.passes.get_view((to, BACKEND)) is .Some(r) { now[0] = apply(r.mask, now[0]) }
+                        continue
+                    }
+                    let set: Vec<u64> = []
+                    for (a, v) in values {
+                        if last { out.seen.push(Seen { caller: id, site: i, to, arg: a, mask: now[v], given: if t.values[v] is .Param(p) { p } else { NOBODY } }) }
+                        if k.passes.get_view((to, a)) is .Some(r) { now[v] = apply(r.at(f.sites[i]), now[v]); set.push(v) }
+                    }
+                    // The callee may put something else where this was read from.
+                    if !values.is_empty() { for v in 0..count { if t.values[v] == .Memory && !set.contains(v) { now[v] = UNKNOWN } } }
+                    if results.lookup(at) is .Some(v) { now[v] = if k.births.get_view(to) is .Some(r) { r.at(f.sites[i]) } else { k.other } }
+                },
+                .Copy { to, from } => if !k.global { now[to] = now[from] },
+                .Return(v) => if !k.global { out.birth = out.birth | (if now[v] & GIVEN != 0 { UNKNOWN } else { now[v] }) },
+                _ => {},
+            }
+        }
+        if t.ends[b] { for v in 0..count { exits[v] = exits[v] | now[v] } }
+        if last { continue }
+        for n in t.next[b] {
+            let then = now.clone()
+            if !k.global {
+                for m in t.merges { if m.from == b && m.to == n { then[m.value] = now[m.source] } }
+                for (from, to, v, mask) in edges { if from == b && to == n { then[v] = mask } }
+            }
+            let changed = into[n].is_empty()
+            if changed { into[n] = then.clone() } else { for v in 0..count { if into[n][v] | then[v] != into[n][v] { into[n][v] = into[n][v] | then[v]; changed = true } } }
+            if changed && waiting.insert(n) { queue.push(n) }
+        }
+    }
+    if k.global { out.exits.push((BACKEND, exits[0])) } else { for v in 0..count { if t.values[v] is .Param(p) { out.exits.push((p, exits[v])) } } }
+    out
+}
+
+/// Every call in the server and its callers with the states of its arguments. `k` gains rules for all functions
+/// that change a state through others, and `roots` have callers that are not in the graph.
+pub fn Graph.follow(g: Graph, mut k: Family, roots: Vec<(u64, u64)>) -> Vec<Seen> {
+    let callers: Vec<Vec<u64>> = [[] for _ in g.functions]
+    for id in 0..g.functions.len() { for s in g.functions[id].sites { if callers[s.to].is_empty() || callers[s.to][callers[s.to].len() - 1] != id { callers[s.to].push(id) } } }
+    let given: Set<u64> = Set.new()
+    let queue: Vec<u64> = []
+    let waiting: Set<u64> = Set.new()
+    for id in 0..g.functions.len() {
+        let has = k.births.contains(id) || k.passes.contains((id, BACKEND))
+        for a in 0..g.functions[id].params.len() { if k.passes.contains((id, a)) { has = true } }
+        if has { given.insert(id); for c in callers[id] { if waiting.insert(c) { queue.push(c) } } }
+    }
+    let rounds: u64 = 0
+    let far: Map<u64, u64> = Map.new()
+    while (try queue.pop()).ok() is .Some(id) {
+        let _ = waiting.remove(id)
+        rounds += 1
+        if given.contains(id) || !g.functions[id].defined || g.functions[id].is_detour() || rounds > 400000 { continue }
+        if k.depth > 0 {
+            let least = k.depth
+            for s in g.functions[id].sites { if k.passes.contains((s.to, BACKEND)) { let d = far.lookup(s.to) ?? 0; if d < least { least = d } } }
+            if least == k.depth { continue }
+            far.insert(id, least + 1)
+        }
+        let r = g.functions[id].run(id, k, false)
+        let changed = false
+        for (p, mask) in r.exits {
+            if mask == GIVEN || mask == 0 { continue }
+            let before = if k.passes.get_view((id, p)) is .Some(x) { x.mask } else { GIVEN }
+            // Only ever more: a function in a cycle would not settle otherwise.
+            if before | mask != before || !k.passes.contains((id, p)) && mask != GIVEN { k.passes.insert((id, p), Rule { mask: if k.passes.contains((id, p)) { before | mask } else { mask } }); changed = true }
+        }
+        if r.birth != 0 && r.birth != k.other {
+            let before = if k.births.get_view(id) is .Some(x) { x.mask } else { 0 }
+            if before | r.birth != before { k.births.insert(id, Rule { mask: before | r.birth }); changed = true }
+        }
+        if changed { for c in callers[id] { if waiting.insert(c) { queue.push(c) } } }
+    }
+    let seen: Vec<Seen> = []
+    for id in 0..g.functions.len() { let r = g.functions[id].run(id, k, true); for s in r.seen { seen.push(s) } }
+    // Now what each function is given: all that its callers may pass.
+    let entry: Map<(u64, u64), u64> = Map.new()
+    for (id, mask) in roots { entry.insert((id, BACKEND), mask) }
+    let changed = true
+    while changed {
+        changed = false
+        for s in seen {
+            let mask = s.resolved(entry, callers)
+            let before = entry.lookup((s.to, s.arg)) ?? 0
+            if before | mask != before { entry.insert((s.to, s.arg), before | mask); changed = true }
+        }
+    }
+    [Seen { mask: s.resolved(entry, callers), own: s.mask, ..s } for s in seen]
+}
+
+/// The mask with what the caller itself was given put in.
+priv fn Seen.resolved(s: Seen, entry: Map<(u64, u64), u64>, callers: Vec<Vec<u64>>) -> u64 {
+    if s.mask & GIVEN == 0 { return s.mask }
+    let p = if s.arg == BACKEND { BACKEND } else { s.given }
+    if p == NOBODY { return s.mask & ~GIVEN | UNKNOWN }
+    let from = entry.lookup((s.caller, p)) ?? 0
+    s.mask & ~GIVEN | from | (if callers[s.caller].is_empty() && from == 0 { UNKNOWN } else { 0 })
+}

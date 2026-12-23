@@ -59,11 +59,15 @@ pub struct Contracts {
     pub made: Vec<Vec<Made>>
     pub disposals: Vec<Vec<Disposal>>
     pub keeps: Vec<Vec<Keep>>
+    /// Functions whose result something else refers to as well, such as a global table.
+    pub shared: Vec<bool>
     /// Functions whose result is remembered by a resource owner.
     pub acquires: Vec<bool>
     pub nulls: Vec<Null>
     pub counts: Vec<Counts>
     pub transaction: Vec<Need>
+    /// How many calls away the evidence for that is.
+    pub steps: Vec<Option<u64>>
     pub snapshot: Vec<Need>
     /// Functions whose new memory may be in another context than the caller's current one.
     pub elsewhere: Vec<bool>
@@ -95,7 +99,8 @@ pub fn Graph.contracts(mut g: Graph) -> Contracts {
     }
     let disposals = g.disposals()
     g.cancel(mut disposals)
-    let c = Contracts { keeps: g.keeps(), acquires: g.acquires(disposals), nulls: g.null_results(), made: move made, disposals: move disposals, counts: [], transaction: g.need(["IsTransactionState()"], true), snapshot: g.need(["ActiveSnapshotSet()", "HaveRegisteredOrActiveSnapshot()"], false), open_ended: g.open_ended(), elsewhere: g.elsewhere(), uses: Map.new(), needed: g.needed() }
+    let (keeps, shared) = g.keeps()
+    let c = Contracts { keeps: move keeps, shared: move shared, acquires: g.acquires(disposals), nulls: g.null_results(), made: move made, disposals: move disposals, counts: [], transaction: g.need(["IsTransactionState()"], true), steps: g.steps_to_need(true), snapshot: g.need(["ActiveSnapshotSet()", "HaveRegisteredOrActiveSnapshot()"], false), open_ended: g.open_ended(), elsewhere: g.elsewhere(), uses: Map.new(), needed: g.needed() }
     c.uses = g.argument_uses()
     c.counts = g.count(c)
     c
@@ -262,11 +267,13 @@ priv fn Graph.cancel(g: Graph, mut disposals: Vec<Vec<Disposal>>) {
     while changed {
         changed = false
         for id in 0..remembers.len() {
+            // What some method may do besides is no reason to think that this function does.
+            if g.functions[id].name.starts_with("(member ") { continue }
             for s in g.functions[id].sites {
                 for k in remembers[s.to].clone() {
                     for a in s.args {
                         if a.at != k { continue }
-                        for r in a.made_of { if r.root is .Param(p) && !remembers[id].contains(p) { remembers[id].push(p); changed = true } }
+                        for r in a.made_of { if r.root is .Param(p) && r.reach != .Loaded && !remembers[id].contains(p) { remembers[id].push(p); changed = true } }
                     }
                 }
             }
@@ -308,43 +315,52 @@ priv fn Graph.forgets(g: Graph, f: Function, at: u64, disposals: Vec<Vec<Disposa
     f.sites.any({ s => s.args.any({ a => a.made_of.any({ r => r.root == Root.Value(at) && r.reach == .Itself }) && disposals[s.to].any({ d => d.param == a.at && d.how == .Owner }) }) })
 }
 
-/// Where each function keeps its parameters.
-priv fn Graph.keeps(g: Graph) -> Vec<Vec<Keep>> {
+/// Where each function keeps its parameters, and whether it keeps its result somewhere too.
+priv fn Graph.keeps(g: Graph) -> (Vec<Vec<Keep>>, Vec<bool>) {
     let held: Vec<Vec<u64>> = [f.held() for f in g.functions]
     let out: Vec<Vec<Keep>> = [[] for _ in g.functions]
-    for id in 0..out.len() {
-        let f = g.functions[id]
-        for p in f.puts { for v in p.value { if v.root is .Param(param) { for place in f.places(p.place, held[id]) { add_keep(mut out[id], param, place) } } } }
-        // Code behind a pointer made the result, and nobody can say what it kept.
-        for s in f.sites {
-            if s.to != INDIRECT || !f.returns_pointer || !held[id].contains(s.at) { continue }
-            for a in s.args { for r in a.made_of { if r.root is .Param(param) && r.reach == .Itself && f.pointers[param] { add_keep(mut out[id], param, .Result) } } }
-        }
-    }
+    // For each function, where the objects that it makes end up: what they hold is kept there too.
+    let homes: Vec<Vec<(u64, KeptIn)>> = [[] for _ in g.functions]
     let changed = true
     while changed {
         changed = false
         for id in 0..out.len() {
             let f = g.functions[id]
+            for p in f.puts { if keep_at(mut out[id], mut homes[id], p.value, f.places(p.place, held[id], homes[id])) { changed = true } }
             for s in f.sites {
+                // Code behind a pointer made the result, and nobody can say what it kept.
+                if s.to == INDIRECT && f.returns_pointer && held[id].contains(s.at) {
+                    for a in s.args { for r in a.made_of { if r.root is .Param(param) && r.reach == .Itself && f.pointers[param] && add_keep(mut out[id], param, .Result) { changed = true } } }
+                }
                 // The owner's list is not a use of the object.
                 if g.functions[s.to].name.starts_with("ResourceOwnerRemember") { continue }
                 for k in out[s.to].clone() {
                     let .Some(a) = s.args.find_index({ x => x.at == k.param }) else { continue }
                     let places: Vec<KeptIn> = match k.place {
                         .Elsewhere => [KeptIn.Elsewhere],
-                        .Result => if held[id].contains(s.at) { [KeptIn.Result] } else { [] },
-                        .Param(q) => if s.args.find_index({ x => x.at == q }) is .Some(t) { f.places(s.args[t].made_of, held[id]) } else { [] },
+                        .Result => if held[id].contains(s.at) { [KeptIn.Result] } else { [h.1 for h in homes[id] if h.0 == s.at] },
+                        .Param(q) => if s.args.find_index({ x => x.at == q }) is .Some(t) { f.places(s.args[t].made_of, held[id], homes[id]) } else { [] },
                     }
-                    for r in s.args[a].made_of {
-                        if !(r.root is .Param(_)) || !(r.reach is .Itself | .Inside) { continue }
-                        if r.root is .Param(param) { for place in places { if add_keep(mut out[id], param, place) { changed = true } } }
-                    }
+                    if keep_at(mut out[id], mut homes[id], s.args[a].made_of, places) { changed = true }
                 }
             }
         }
     }
-    out
+    let shared: Vec<bool> = [homes[id].any({ h => h.1 != .Result && g.functions[id].result.any({ r => r.root == Root.Value(h.0) && r.reach is .Itself | .Inside }) }) for id in 0..out.len()]
+    (move out, move shared)
+}
+
+/// Notes that `value` is kept in `places`. The answer is whether that is news.
+priv fn keep_at(mut out: Vec<Keep>, mut homes: Vec<(u64, KeptIn)>, value: Vec<Rooted>, places: Vec<KeptIn>) -> bool {
+    let news = false
+    for r in value {
+        if !(r.reach is .Itself | .Inside) { continue }
+        for place in places {
+            if r.root is .Param(param) && add_keep(mut out, param, place) { news = true }
+            if r.root is .Value(at) && !homes.contains((at, place)) { homes.push((at, place)); news = true }
+        }
+    }
+    news
 }
 
 /// The values that are the function's result, or that it stores in the result.
@@ -363,12 +379,12 @@ priv fn Function.held(f: Function) -> Vec<u64> {
 }
 
 /// Names the memory that these roots point at. An object that stays inside the function does not count.
-priv fn Function.places(f: Function, roots: Vec<Rooted>, held: Vec<u64>) -> Vec<KeptIn> {
+priv fn Function.places(f: Function, roots: Vec<Rooted>, held: Vec<u64>, homes: Vec<(u64, KeptIn)>) -> Vec<KeptIn> {
     let out: Vec<KeptIn> = []
     for r in roots {
         match r.root {
             .Param(q) => out.push(.Param(q)),
-            .Value(at) => if held.contains(at) { out.push(.Result) },
+            .Value(at) => { if held.contains(at) { out.push(.Result) }; for (from, place) in homes { if from == at && !out.contains(place) { out.push(place) } } },
             .Global | .Static | .Owner => out.push(.Elsewhere),
             _ => {},
         }
@@ -447,7 +463,7 @@ priv fn Graph.needed(g: Graph) -> Vec<Vec<bool>> {
                 if !s.always { continue }
                 for a in s.args {
                     if a.at >= out[s.to].len() || !out[s.to][a.at] || a.made_of.len() != 1 || a.made_of[0].reach != .Itself { continue }
-                    if a.made_of[0].root is .Param(p) && p < out[id].len() && !out[id][p] && !g.functions[id].uses[p].tested { out[id][p] = true; changed = true }
+                    if a.made_of[0].root is .Param(p) && p < out[id].len() && !out[id][p] { out[id][p] = true; changed = true }
                 }
             }
         }
@@ -457,7 +473,7 @@ priv fn Graph.needed(g: Graph) -> Vec<Vec<bool>> {
 
 /// Functions through which nearly everything is reachable, for reasons that have nothing to do with what a
 /// caller asks for: a pending interrupt, and error reports.
-priv fn Function.is_detour(f: Function) -> bool { f.name == "ProcessInterrupts" || f.file.ends_with("/elog.c") || f.name == "(function pointer)" }
+fn Function.is_detour(f: Function) -> bool { f.name == "ProcessInterrupts" || f.file.ends_with("/elog.c") || f.name == "(function pointer)" }
 
 priv fn Graph.elsewhere(g: Graph) -> Vec<bool> {
     let given = IN_GIVEN.split_whitespace()
@@ -484,7 +500,7 @@ priv fn Graph.open_ended(g: Graph) -> Vec<bool> {
         changed = false
         for id in 0..out.len() {
             let f = g.functions[id]
-            if out[id] || f.is_detour() || f.file.contains("/utils/mmgr/") || f.name.starts_with("(") { continue }
+            if out[id] || f.is_detour() || f.file.contains("/utils/mmgr/") || f.name == "(function pointer)" { continue }
             for s in f.sites { if s.to == INDIRECT || out[s.to] { out[id] = true; changed = true; break } }
         }
     }
@@ -492,7 +508,7 @@ priv fn Graph.open_ended(g: Graph) -> Vec<bool> {
 }
 
 /// Who needs the state that one of `conditions` asserts. With `owner`, using `CurrentResourceOwner` counts too.
-priv fn Graph.need(g: Graph, conditions: Vec<str>, owner: bool) -> Vec<Need> {
+fn Graph.need(g: Graph, conditions: Vec<str>, owner: bool) -> Vec<Need> {
     let out: Vec<Need> = [.Nothing for _ in g.functions]
     for id in 0..out.len() {
         let f = g.functions[id]
@@ -514,6 +530,28 @@ priv fn Graph.need(g: Graph, conditions: Vec<str>, owner: bool) -> Vec<Need> {
                 if next != out[id] && out[id] != .Always { out[id] = next; changed = true }
             }
         }
+    }
+    out
+}
+
+/// How many calls away each function is from an assertion that there is a transaction or, with `owner`, from the use of
+/// the current resource owner.
+fn Graph.steps_to_need(g: Graph, owner: bool) -> Vec<Option<u64>> {
+    let callers: Vec<Vec<u64>> = [[] for _ in g.functions]
+    let out: Vec<Option<u64>> = [.None for _ in g.functions]
+    let now: Vec<u64> = []
+    for id in 0..out.len() {
+        let f = g.functions[id]
+        if f.is_detour() { continue }
+        for s in f.sites { callers[s.to].push(id) }
+        if f.asserts.any({ a => a.contains("IsTransactionState()") && !a.contains("!IsTransactionState()") }) || owner && f.sites.any({ s => g.functions[s.to].name.starts_with("ResourceOwner") && s.args.any({ a => a.made_of.any({ r => r.root == Root.Owner }) }) }) { now.push(id) }
+    }
+    let steps: u64 = 0
+    while !now.is_empty() {
+        let next: Vec<u64> = []
+        for id in now { if out[id] is .None { out[id] = .Some(steps); next.append_move(callers[id].clone()) } }
+        now = move next
+        steps += 1
     }
     out
 }
@@ -551,7 +589,7 @@ pub fn Contracts.ends(c: Contracts, callee: u64, arg: u64) -> Option<Means> {
         if !d.whole || !d.sure { continue }
         if d.how == .Pointer && u.passed < 3 { continue }
         // Two tests of one condition look like four paths, so some use after the end is noise.
-        let most = if d.how == .Pointer || !c.demands(callee, arg) { u.passed / 10 } else { u.passed / 4 }
+        let most = if d.how == .Owner { u.passed / 3 } else if d.how == .Pointer || !c.demands(callee, arg) { u.passed / 10 } else { u.passed / 4 }
         if u.used_later > most { continue }
         if best is .None || best is .Some(.Pointer) || best is .Some(.Memory) && d.how != .Pointer { best = .Some(d.how) }
     }
@@ -567,6 +605,14 @@ pub fn Contracts.may_end(c: Contracts, callee: u64, arg: u64) -> bool {
 /// Whether ending the argument also gives up something that its memory context would not: a call that must not be left out.
 pub fn Contracts.demands(c: Contracts, callee: u64, arg: u64) -> bool { c.disposals[callee].any({ d => d.param == arg && d.how != .Memory }) }
 
+/// Whether the result goes to an argument that cannot be NULL.
+priv fn Contracts.trusts(c: Contracts, f: Function, s: CallSite) -> bool {
+    for list in [s.fate.lasts.clone(), s.fate.earlier.clone()] {
+        for e in list { if e is .Passed { at, arg } && f.site(at) is .Some(i) && arg < c.needed[f.sites[i].to].len() && c.needed[f.sites[i].to][arg] { return true } }
+    }
+    false
+}
+
 /// Adds up what callers do.
 priv fn Graph.count(g: Graph, c: Contracts) -> Vec<Counts> {
     let out: Vec<Counts> = [Counts { nulls: [0u64 for _ in f.params] } for f in g.functions]
@@ -574,7 +620,7 @@ priv fn Graph.count(g: Graph, c: Contracts) -> Vec<Counts> {
         for s in f.sites {
             out[s.to].calls += 1
             for a in s.args { if (a.constant == "null" || a.constant == "0") && a.at < out[s.to].nulls.len() { out[s.to].nulls[a.at] += 1 } }
-            if s.fate.tested { out[s.to].tested += 1 } else if s.fate.read { out[s.to].untested += 1 }
+            if s.fate.tested { out[s.to].tested += 1 } else if s.fate.read || c.trusts(f, s) { out[s.to].untested += 1 }
             if s.fate.lost { continue }
             let ends: Vec<u64> = []
             let (handed_on, dropped) = (false, false)
