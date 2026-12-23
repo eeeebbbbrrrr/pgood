@@ -252,9 +252,38 @@ pub fn check(p: Project, w: Projected, m: Plan, paths: base.Paths, b: Bindings) 
     let mark = "${home(p, m.major)}/checked"
     let k = key(p, m, b, "check")?
     if done(mark, k)? { return false }
-    blood(p, w, m, b, assemble(p, m, paths, b)?, ["check", p.name.clone(), "glue"], "")?
+    checked_in(p, w, m, b, assemble(p, m, paths, b)?)?
     base.put(mark, k)?
     true
+}
+/// Blood reads all of the bindings again for each check, which takes seconds, unless the workspace is on its stage. Then it
+/// reads what has changed. A new declaration needs a new stage, in an empty store: in an old one the staging does not help.
+/// The check has a store of its own, because the build keeps its results in the usual one. What the staging refuses, the
+/// check would have refused too.
+priv fn checked_in(p: Project, w: Projected, m: Plan, b: Bindings, ws: str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, Faults, std.sys.IoError } {
+    let store = "$ws/.check"
+    let k = base.key_of([b.dir.clone(), declared(m.glue.blood), std.text.join([declared(text) for (_, text) in m.sources], "\n")])
+    if !done("$ws/staged", k)? {
+        if std.sys.Fs.exists(store)? { std.sys.Fs.remove_tree(store)? }
+        blood(p, w, m, b, ws, ["load", "--db", store.clone(), "--stage-only", "."], "")?
+        base.put("$ws/staged", k)?
+    }
+    blood(p, w, m, b, ws, ["check", "--db", store, p.name.clone(), "glue"], "")?
+}
+/// The lines that begin a declaration, up to its name.
+priv fn declared(text: str) -> str {
+    let out: Vec<str> = []
+    for l in text.split("\n") {
+        let words = l.trim().split(" ")
+        for n in 0..std.num.min(words.len(), 4) {
+            if !(["fn", "struct", "enum", "const", "layer", "service", "trait", "impl", "type", "test", "namespace", "use", "union"].any { k => k == words[n] }) { continue }
+            let end = l.len()
+            for c in ["(", "{", ":", "="] { end = std.num.min(end, l.find(c) ?? end) }
+            out.push(l[0..end].trim().clone())
+            break
+        }
+    }
+    std.text.join(out, "\n")
 }
 
 /// The test version, ready to be compiled without its C. `blood check` neither uses a generic function with the types that it
