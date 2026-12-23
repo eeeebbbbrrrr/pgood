@@ -713,6 +713,7 @@ priv fn Graph.callback_claim(g: Graph, c: Contracts, h: Habits, v: Verdicts, sc:
     g.claim_needed(c, x, calls, asked, places, mut k)
     if x.kind == "hook" {
         for d in defaults.items_view() { k.default = g.functions[d].name.clone() }
+        if defaults.is_empty() && (asked.lookup(x.place) ?? []).any({ a => g.functions[a.0].asked[a.1].works && calls.any({ s => s.0 == a.0 }) }) { k.without = "work" }
         let targets: Set<u64> = Set.new()
         let chained: u64 = 0
         for d in defaults.items_view() { targets.insert(d) }

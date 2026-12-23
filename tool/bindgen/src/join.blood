@@ -251,7 +251,8 @@ pub fn Operation.body(o: Operation, kinds: Map<str, Held>, b: Below, mut direct:
     if o.back != "" { return "$before        try { ${if result { "let _ = " } else { "" }}$call; .None } catch { _ => .Some(${o.back} { begun: true, lease: standing<Anchor>(1) }) }\n" }
     if b.fails && !o.throws {
         // Whoever found that it raises nothing was wrong. The error waits, and is raised when Blood returns.
-        call = if result { "try { $call } catch { _ => wrong<${b.result}>() }" } else { "try { $call } catch { _ => {} }" }
+        let failed = if o.service == 2 { "e => pgood.pass_on(move e)" } else { "_ => {}" }
+        call = if result { "try { $call } catch { _ => wrong<${b.result}>() }" } else { "try { $call } catch { $failed }" }
         if o.ends && !o.runs && !result && answer == "" { call = "if pgood.waiting().is_null() { $call }" }
     }
     "$before$within        ${if answer == "" { if result && o.core == "" { "let _ = $call" } else { call } } else if result { "let r_ = $call\n        $answer" } else { "$call\n        $answer" }}\n"

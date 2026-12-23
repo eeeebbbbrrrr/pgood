@@ -96,7 +96,10 @@ fn Module.outside(m: Module, text: str) -> str {
 
 /// What a hook gets: its parameters, and the rest of the chain. `next` uses it up, so nobody goes on twice. A hook without
 /// a result has to return the proof that it went on, or said that it does not.
-priv fn chain_of(base: str, default: str, o: Operation, fields: Vec<str>, answer: str, raises: bool) -> str {
+///
+/// If nothing was there before and Postgres has no function for that case, there is nothing to call. What Postgres does then
+/// is for the author to say wherever that is more than nothing, so `next` gives an `Option`.
+priv fn chain_of(base: str, k: rules.CallbackClaim, o: Operation, fields: Vec<str>, answer: str, raises: bool) -> str {
     let (declared, given, taken, passed) = ("", "", "", "")
     for i in 0..fields.len() {
         let name = o.arguments[i].name.clone()
@@ -107,11 +110,16 @@ priv fn chain_of(base: str, default: str, o: Operation, fields: Vec<str>, answer
         taken.push(", $name")
     }
     let cx = if o.in_context { ", cx: MemoryContext" } else { "" }
-    let out = "/// The parameters of a hook, and what ran here before${if default == "" { "" } else { ", or `$default`" }}.\npub struct $base { ${declared}priv before_: Before }\n"
+    let out = "/// The parameters of a hook, and what ran here before${if k.default == "" { ", if anything did" } else { ", or `${k.default}`" }}.\npub struct $base { ${declared}priv before_: Before }\n"
     out.push("pub fn ${method(base, "given")}(before_: u64$given) -> $base needs { pgsys.Raw } { $base { before_: Before { p: std.ffi.MutPtr.from_raw(before_) }$taken } }\n")
     let call = "Chain.${o.name}(move before_$passed)${if raises { "?" } else { "" }}"
-    if answer == "Chained" { call.push("\n    Chained { went_on: true }") }
-    out.push("/// Runs the rest, with the parameters as they are now.\npub fn $base.next(move h: $base$cx) -> $answer${if o.in_context { " from { cx }" } else { "" }} needs { Chain }${if raises { " fails { pgood.Error }" } else { "" }} {\n    let $base { before_$taken } = move h\n    $call\n}\n")
+    let alone = k.default == ""
+    let choice = alone && (answer != "Chained" || k.without == "work")
+    let gives = if choice { "Option<$answer>" } else { answer.clone() }
+    let why = if !alone { "" } else if !choice { "/// If nothing ran here before, this does nothing.\n" } else if answer == "Chained" { "/// `.None` if nothing ran here before. Postgres would do work of its own then, which a hook replaces: do it, and return\n/// `Chained.by_hand()`.\n" } else { "/// `.None` if nothing ran here before: say what the answer is then.\n" }
+    if answer == "Chained" { call.push("\n    ${if choice { ".Some(Chained { went_on: true })" } else { "Chained { went_on: true }" }}") } else if choice { call = ".Some($call)" }
+    if alone { call = "if before_.p.is_null() { return ${if choice { ".None" } else { "Chained { went_on: true }" }} }\n    $call" }
+    out.push("/// Runs the rest, with the parameters as they are now.\n${why}pub fn $base.next(move h: $base$cx) -> $gives${if o.in_context { " from { cx }" } else { "" }} needs { Chain }${if raises { " fails { pgood.Error }" } else { "" }} {\n    let $base { before_$taken } = move h\n    $call\n}\n")
     if answer == "Chained" { out.push("/// This hook does all of the work, and nothing else runs.\npub fn $base.skip(move h: $base) -> Chained { Chained { went_on: false } }\n") }
     out
 }
@@ -133,7 +141,7 @@ fn Module.callbacks(mut m: Module, s: Install, h: headers.Model, f: headers.Fact
     let text = ""
     for (service, body) in out.services { text.push("pub service $service {\n$body}\n") }
     for t in tables { text.push("/// Puts the functions of this extension into the table. The other members are the author's.\npub service ${t}_table { fn fill(r: pgsys.${ident(t)}) -> pgsys.${ident(t)}; }\n") }
-    if out.before != "" { text.push("/// What a hook hides.\npub struct Before { priv p: std.ffi.MutPtr<()> }\n/// The rest of a hook's chain ran, or was left out on purpose.\npub struct Chained { priv went_on: bool }\n") }
+    if out.before != "" { text.push("/// What a hook hides.\npub struct Before { priv p: std.ffi.MutPtr<()> }\n/// The rest of a hook's chain ran, or was left out on purpose.\npub struct Chained { priv went_on: bool }\n/// For a hook that did what Postgres does if there is none.\npub fn Chained.by_hand() -> Chained { Chained { went_on: true } }\n") }
     text.push(out.before)
     (text, out.pieces.clone())
 }
@@ -316,7 +324,7 @@ fn Module.callback(mut m: Module, s: Install, h: headers.Model, f: headers.Facts
     }
     if hook {
         m.kinds.insert("Before", Held.Whole("std.ffi.MutPtr<()>"))
-        all.before.push(chain_of(base, k.default, o, fields, answer, raises))
+        all.before.push(chain_of(base, k, o, fields, answer, raises))
         let first: Vec<Argument> = [Argument { name: "before_", how: "move", typ: "Before" }]
         for i in 0..o.arguments.len() { first.push(Argument { typ: if fields[i].starts_with("Option<") { fields[i].clone() } else { o.arguments[i].typ.clone() }, ..o.arguments[i].clone() }) }
         o.arguments = first
@@ -349,7 +357,7 @@ priv fn entry_in_c(k: rules.CallbackClaim, table: str, result: str, wire: str, t
     let out = "\nextern $answer pgood_on_@NAME@(${or_void(types)});\nextern $result $head;\n$result\n$head\n{\n"
     if wire != "" { out.push("\t$answer\t\tret = 0;\n\n") }
     if raising != "" { out.push("\tif ($raising)\n\t{\n\t\tPGOOD_ENTER($call, pgood_raise);\n\t}\n\telse\n\t{\n\t\tPGOOD_CALLBACK($call);\n\t}\n}\n") }
-    else { out.push("\t${if k.error == "may" { "PGOOD_ENTER($call, pgood_raise)" } else { "PGOOD_CALLBACK($call)" }};\n${if wire == "" { "" } else { "\treturn ($result) ret;\n" }}}\n") }
+    else { out.push("\t${if k.error == "may" { "PGOOD_ENTER($call, pgood_raise)" } else { "${if k.kind == "hook" { "PGOOD_HOOK" } else { "PGOOD_CALLBACK" }}($call)" }};\n${if wire == "" { "" } else { "\treturn ($result) ret;\n" }}}\n") }
     let sides = k.callback.split(".")
     if k.kind == "hook" { out.push("uint64\t\tpgood_before_@NAME@;\n") }
     if k.kind != "parameter" { out.push("static __typeof__(${if k.kind == "hook" { k.callback.clone() } else { "(($table *) 0)->${sides[1]}" }}) const check_@NAME@ __attribute__((unused)) = entry_@NAME@;\n") }

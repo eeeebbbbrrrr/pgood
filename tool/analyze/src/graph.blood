@@ -85,7 +85,8 @@ pub struct CallSite {
 }
 
 /// Someone reads a function pointer from `place` and asks whether it is NULL. `instead` is the function that is called then.
-pub struct Asked { pub place: str, pub then: Without, pub instead: Option<u64>, pub line: u64 }
+/// `works`: something is called only then.
+pub struct Asked { pub place: str, pub then: Without, pub instead: Option<u64>, pub works: bool, pub line: u64 }
 
 /// Argument `at`: what it is made of. `constant` is its text if it is a constant.
 /// `gives` lists the places that a function pointer in it may come from, as in `linked.blood`.
@@ -376,7 +377,7 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
                 // Whoever only keeps the answer goes on without the function.
                 let then = if flow.zero.contains(name) { flow.without(name, flow.called_shape(name)) } else { Without.Goes }
                 let instead: Option<u64> = if then is .Instead(at) && parse_call(flow.body.instructions[at].text) is .Some(call) && call.callee is .Named(callee) { .Some(g.resolve(private, callee)) } else { .None }
-                f.asked.push(Asked { place: place.clone(), then, instead, line: m.line_of(step.text) })
+                f.asked.push(Asked { place: place.clone(), then, instead, works: flow.works_without(name), line: m.line_of(step.text) })
             }
         }
         if parse_call(step.text) is .Some(call) {

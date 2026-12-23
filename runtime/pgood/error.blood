@@ -2,7 +2,7 @@
 namespace pgood
 
 /// `PgoodCall` in pgood.h: one call from Postgres into Blood.
-@derive(Copy) @repr(C) pub struct Call { pub outer: u64, pub error: std.ffi.MutPtr<pgsys.ErrorData>, pub isnull: bool }
+@derive(Copy) @repr(C) pub struct Call { pub outer: u64, pub error: std.ffi.MutPtr<pgsys.ErrorData>, pub isnull: bool, pub back: u64, pub trapped: bool, pub passed: bool }
 
 pub extern service Core {
     @c_symbol("pgood_call") fn current() -> std.ffi.MutPtr<std.ffi.MutPtr<Call>>;
@@ -104,6 +104,11 @@ pub fn recover(move e: Error) needs { std.Unsafe, Core } fails { Error } {
     if is_cancel(waiting()) { fail read(waiting()) }
     discard(move e)
 }
+
+/// The error came from the hook that was there before, so Postgres gets it although this hook must not raise one.
+pub fn pass_on(move e: Error) needs { std.Unsafe, Core } { let _ = move e
+    let c = Core.current().read()
+    c.write(Call { passed: true, ..c.read() }) }
 
 /// The first error waits; a cancel takes its place.
 pub fn keep(e: std.ffi.MutPtr<pgsys.ErrorData>) needs { std.Unsafe, Core } {

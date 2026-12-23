@@ -17,6 +17,27 @@ test "no header is dropped, and every record has a form in Blood" {
     }
 }
 
+/// A hook without a function of Postgres behind it has nothing to run if it was the first. It crashed for want of this test.
+test "each hook can be the first one, and hooks.blood has one of each" {
+    provide { std.sys.Host } {
+        let text = std.sys.Fs.read_text("pgsys/src/pgapi.blood")?
+        let ours = std.sys.Fs.read_text("bindgen_tests/src/hooks.blood")?
+        let bad: Vec<str> = []
+        for piece in text.split("\n/// The parameters of a hook, and what ran here before")[1..].to_vec() {
+            let part = piece.clone()
+            let name = part[(part.find("pub struct ") ?? 0) + 11..part.len()].split_whitespace()[0].clone()
+            if part.lines()[0].contains(", or `") { continue }
+            let rest = part[part.find("pub fn $name.next(") ?? 0..part.len()].clone()
+            let next = rest[0..rest.find("\n}\n") ?? rest.len()].clone()
+            if !next.contains("if before_.p.is_null() { return ") { bad.push(name.clone()) }
+            // These are not meant for extensions, or for none yet.
+            if name != "emit_log" && !name.starts_with("pg_") && !ours.contains("pgapi.${name}_hook ") { bad.push("$name is not in hooks.blood") }
+        }
+        for b in bad { std.sys.Stdio.eprintln(b) }
+        assert bad.is_empty()
+    }
+}
+
 /// Compiles ../programs in a workspace of its own beside `pgsys`, once for all programs, and compares the reason for each
 /// refusal with the one above the function in refused.blood.
 test "the types refuse known mistakes, and accept correct programs" {

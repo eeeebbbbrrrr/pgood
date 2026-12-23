@@ -12,6 +12,7 @@ typedef struct PgoodCall
 	bool		isnull;			/* the result is NULL */
 	sigjmp_buf *back;			/* where a trap goes in an entry point that must not raise */
 	bool		trapped;		/* a trap here is not reported, or not again */
+	bool		passed;			/* the error is that of the hook before this one */
 } PgoodCall;
 
 extern PgoodCall *pgood_call;
@@ -60,5 +61,14 @@ extern void pgood_raise(void) __attribute__((noreturn));
 	uint32 const h_ = InterruptHoldoffCount, q_ = QueryCancelHoldoffCount; \
 	sigjmp_buf	b_; \
 	PGOOD_ENTER(c_.back = &b_; if (!sigsetjmp(b_, 0)) CALL, PGOOD_REPORT); \
+	InterruptHoldoffCount = h_; \
+	QueryCancelHoldoffCount = q_
+
+/* The same for a hook. An error of the hook that was there before is none of its business and goes on, as it does in C. */
+#define PGOOD_PASS() if (c_.passed) pgood_raise(); PGOOD_REPORT()
+#define PGOOD_HOOK(CALL) \
+	uint32 const h_ = InterruptHoldoffCount, q_ = QueryCancelHoldoffCount; \
+	sigjmp_buf	b_; \
+	PGOOD_ENTER(c_.back = &b_; if (!sigsetjmp(b_, 0)) CALL, PGOOD_PASS); \
 	InterruptHoldoffCount = h_; \
 	QueryCancelHoldoffCount = q_

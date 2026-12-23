@@ -602,6 +602,7 @@ pub fn Flow.param_uses(f: Flow, unavoidable: Vec<bool>) -> Vec<ParamUse> {
 /// What happens where `value` is zero. `shape` is the type of a function that may stand in for it, if it is one.
 pub fn Flow.without(f: Flow, value: str, shape: str) -> Without {
     let out = Without.Unasked
+    let otherwise = f.otherwise(value)
     for (_, to) in f.zero.lookup(value) ?? [] {
         let (returns, asserts, instead) = (false, false, Without.Unasked)
         let seen: Set<u64> = Set.new()
@@ -613,7 +614,7 @@ pub fn Flow.without(f: Flow, value: str, shape: str) -> Without {
                 let .Some(call) = parse_call(f.body.instructions[i].text) else { continue }
                 if call.callee is .Named(name) {
                     if name == "ExceptionalCondition" { asserts = true }
-                    if b == to && shape != "" && shape_of_call(f.body.instructions[i].text) == shape { instead = .Instead(i) }
+                    if b == to && !otherwise.contains(to) && shape != "" && shape_of_call(f.body.instructions[i].text) == shape { instead = .Instead(i) }
                 }
             }
             for n in f.next[b] { queue.push(n) }
@@ -623,6 +624,35 @@ pub fn Flow.without(f: Flow, value: str, shape: str) -> Without {
         if out == .Unasked || here == .Goes || here is .Instead(_) { out = here }
     }
     out
+}
+
+/// The blocks that come where `value` is not zero.
+priv fn Flow.otherwise(f: Flow, value: str) -> Set<u64> {
+    let seen: Set<u64> = Set.new()
+    for (from, to) in f.nonzero.lookup(value) ?? [] {
+        // In a loop, the test comes again.
+        let queue: Vec<u64> = [to]
+        while (try queue.pop()).ok() is .Some(b) {
+            if b == from || !seen.insert(b) { continue }
+            for n in f.next[b] { queue.push(n) }
+        }
+    }
+    seen
+}
+
+/// Whether the function calls something only where `value` is zero, so that this work is left out where it is not.
+pub fn Flow.works_without(f: Flow, value: str) -> bool {
+    let otherwise = f.otherwise(value)
+    let seen: Set<u64> = Set.new()
+    let queue: Vec<u64> = [to for (_, to) in f.zero.lookup(value) ?? []]
+    while (try queue.pop()).ok() is .Some(b) {
+        if otherwise.contains(b) || !seen.insert(b) { continue }
+        for i in f.first[b]..f.first[b + 1] {
+            if parse_call(f.body.instructions[i].text) is .Some(call) && call.callee is .Named(name) && !name.starts_with("llvm.") && name != "ExceptionalCondition" { return true }
+        }
+        for n in f.next[b] { queue.push(n) }
+    }
+    false
 }
 
 /// Whether `value` is compared with NULL.

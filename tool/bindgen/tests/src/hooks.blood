@@ -1,0 +1,217 @@
+/// Hooks for which Postgres has no function of its own: `next()` has nothing to run unless another extension was there first.
+/// Each has a layer here that goes on, and the first test sees to it that Postgres calls it. `package_tests.blood` tells if
+/// a hook is missing in this file.
+namespace bindgen_tests
+
+/// How often each hook ran and how often something was there before it, where a rollback does not undo it and a child of the
+/// postmaster finds it.
+fn tallies() -> std.ffi.MutPtr<i32> needs { pgsys.Raw } fails { pgood.Error } {
+    let at = pgsys.find_rendezvous_variable(std.ffi.MutPtr.from_raw(c"bindgen_tests.ran".as_ptr()))?
+    if at.read().is_null() { at.write(std.ffi.MutPtr.from_raw(pgsys.MemoryContextAllocZero(pgsys.Globals.TopMemoryContext().read(), 256)?.raw())) }
+    std.ffi.MutPtr.from_raw(at.read().raw())
+}
+fn ran(n: u64) needs { pgsys.Raw } fails { pgood.Error } { let at = tallies()?.add(n)
+    at.write(at.read() + 1) }
+
+pub layer OnShmemRequest: pgapi.shmem_request_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.shmem_request) -> pgapi.Chained fails { pgood.Error } { ran(0)?; h.next()? }
+}
+pub layer OnShmemStartup: pgapi.shmem_startup_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.shmem_startup) -> pgapi.Chained fails { pgood.Error } { ran(1)?; h.next()? }
+}
+pub layer OnClientAuthentication: pgapi.ClientAuthentication_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.ClientAuthentication) -> pgapi.Chained fails { pgood.Error } { ran(2)?; h.next()? }
+}
+pub layer OnPostParseAnalyze: pgapi.post_parse_analyze_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.post_parse_analyze) -> pgapi.Chained fails { pgood.Error } { ran(3)?; h.next()? }
+}
+pub layer OnObjectAccess: pgapi.object_access_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.object_access) -> pgapi.Chained fails { pgood.Error } { ran(4)?; h.next()? }
+}
+pub layer OnObjectAccessHookStr: pgapi.object_access_hook_str_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.object_access_hook_str) -> pgapi.Chained fails { pgood.Error } { ran(5)?; h.next()? }
+}
+pub layer OnCheckPassword: pgapi.check_password_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.check_password) -> pgapi.Chained fails { pgood.Error } { ran(6)?; h.next()? }
+}
+pub layer OnSetRelPathlist: pgapi.set_rel_pathlist_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.set_rel_pathlist) -> pgapi.Chained fails { pgood.Error } { ran(7)?; h.next()? }
+}
+pub layer OnSetJoinPathlist: pgapi.set_join_pathlist_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.set_join_pathlist) -> pgapi.Chained fails { pgood.Error } { ran(8)?; h.next()? }
+}
+pub layer OnCreateUpperPaths: pgapi.create_upper_paths_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.create_upper_paths) -> pgapi.Chained fails { pgood.Error } { ran(9)?; h.next()? }
+}
+@pg.only(min: 15, max: 18)
+pub layer OnGetRelationInfo: pgapi.get_relation_info_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.get_relation_info) -> pgapi.Chained fails { pgood.Error } { ran(10)?; h.next()? }
+}
+@pg.only(min: 19)
+pub layer OnBuildSimpleRel: pgapi.build_simple_rel_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.build_simple_rel) -> pgapi.Chained fails { pgood.Error } { ran(11)?; h.next()? }
+}
+@pg.only(min: 19)
+pub layer OnJoinPathSetup: pgapi.join_path_setup_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.join_path_setup) -> pgapi.Chained fails { pgood.Error } { ran(12)?; h.next()? }
+}
+@pg.only(min: 19)
+pub layer OnJoinrelSetup: pgapi.joinrel_setup_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.joinrel_setup) -> pgapi.Chained fails { pgood.Error } { ran(13)?; h.next()? }
+}
+@pg.only(min: 19)
+pub layer OnPlannerSetup: pgapi.planner_setup_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.planner_setup) -> pgapi.Chained fails { pgood.Error } { ran(14)?; h.next()? }
+}
+@pg.only(min: 19)
+pub layer OnPlannerShutdown: pgapi.planner_shutdown_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.planner_shutdown) -> pgapi.Chained fails { pgood.Error } { ran(15)?; h.next()? }
+}
+@pg.only(min: 18)
+pub layer OnExplainPerNode: pgapi.explain_per_node_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.explain_per_node) -> pgapi.Chained fails { pgood.Error } { ran(16)?; h.next()? }
+}
+@pg.only(min: 18)
+pub layer OnExplainPerPlan: pgapi.explain_per_plan_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.explain_per_plan) -> pgapi.Chained fails { pgood.Error } { ran(17)?; h.next()? }
+}
+@pg.only(min: 18)
+pub layer OnExplainValidateOptions: pgapi.explain_validate_options_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.explain_validate_options) -> pgapi.Chained fails { pgood.Error } { ran(18)?; h.next()? }
+}
+pub layer OnFmgr: pgapi.fmgr_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.fmgr) -> pgapi.Chained fails { pgood.Error } { ran(19)?; h.next()? }
+}
+pub layer OnNeedsFmgr: pgapi.needs_fmgr_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.needs_fmgr) -> bool fails { pgood.Error } {
+        ran(20)?
+        let oid = h.fn_oid
+        let before = h.next()?
+        if before is .Some(_) { ran(40)? }
+        before ?? (act()? == "fmgr" && oid.v >= 16384)
+    }
+}
+pub layer OnExecutorCheckPerms: pgapi.ExecutorCheckPerms_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.ExecutorCheckPerms) -> bool fails { pgood.Error } { ran(21)?; h.next()? ?? true }
+}
+pub layer OnGetAttavgwidth: pgapi.get_attavgwidth_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.get_attavgwidth) -> i32 fails { pgood.Error } { ran(22)?; h.next()? ?? 0 }
+}
+pub layer OnGetIndexStats: pgapi.get_index_stats_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.get_index_stats) -> bool fails { pgood.Error } { ran(23)?; h.next()? ?? false }
+}
+pub layer OnGetRelationStats: pgapi.get_relation_stats_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.get_relation_stats) -> bool fails { pgood.Error } { ran(24)?; h.next()? ?? false }
+}
+pub layer OnRowSecurityPolicyHookPermissive: pgapi.row_security_policy_hook_permissive_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.row_security_policy_hook_permissive, cx: pgapi.MemoryContext) -> Option<view pgapi.List> fails { pgood.Error } { ran(25)?; h.next(cx)? ?? .None }
+}
+pub layer OnRowSecurityPolicyHookRestrictive: pgapi.row_security_policy_hook_restrictive_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.row_security_policy_hook_restrictive, cx: pgapi.MemoryContext) -> Option<view pgapi.List> fails { pgood.Error } { ran(26)?; h.next(cx)? ?? .None }
+}
+pub layer OnExplainGetIndexName: pgapi.explain_get_index_name_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.explain_get_index_name, cx: pgapi.MemoryContext) -> view pgapi.CString fails { pgood.Error } {
+        ran(27)?
+        let id = h.indexId
+        match h.next(cx)? { .Some(name) => name, .None => pgapi.CString.lent(cx, pgsys.get_rel_name(id)?) }
+    }
+}
+pub layer OnJoinSearch: pgapi.join_search_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.join_search, cx: pgapi.MemoryContext) -> view pgapi.RelOptInfo fails { pgood.Error } {
+        ran(28)?
+        let (root, levels, rels) = (h.root.raw(), h.levels_needed, match h.initial_rels { .Some(l) => l.raw(), .None => std.ffi.MutPtr.null<pgsys.List>() })
+        match h.next(cx)? { .Some(rel) => rel, .None => pgapi.RelOptInfo.lent(cx, pgsys.standard_join_search(root, levels, rels)?) }
+    }
+}
+@pg.only(min: 15, max: 16)
+pub layer OnExplainOneQuery: pgapi.ExplainOneQuery_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.ExplainOneQuery) -> pgapi.Chained fails { pgood.Error } {
+        ran(29)?
+        let (query, options, es) = (h.query.raw(), h.cursorOptions, h.es.raw())
+        let text = match h.queryString { .Some(t) => t.raw(), .None => std.ffi.MutPtr.null() }
+        if h.next()? is .Some(done) { return done }
+        let plan = pgsys.pg_plan_query(query, text, options, std.ffi.MutPtr.null())?
+        pgsys.ExplainOnePlan(plan, std.ffi.MutPtr.null(), es, text, std.ffi.MutPtr.null(), std.ffi.MutPtr.null(), std.ffi.MutPtr.null(), std.ffi.MutPtr.null())?
+        pgapi.Chained.by_hand()
+    }
+}
+
+/// The place of each in `tallies`, and the majors that have it.
+priv const ALL: str = """
+0 shmem_request 15 99
+1 shmem_startup 15 99
+2 ClientAuthentication 15 99
+3 post_parse_analyze 15 99
+4 object_access 15 99
+5 object_access_hook_str 15 99
+6 check_password 15 99
+7 set_rel_pathlist 15 99
+8 set_join_pathlist 15 99
+9 create_upper_paths 15 99
+10 get_relation_info 15 18
+11 build_simple_rel 19 99
+12 join_path_setup 19 99
+13 joinrel_setup 19 99
+14 planner_setup 19 99
+15 planner_shutdown 19 99
+16 explain_per_node 18 99
+17 explain_per_plan 18 99
+18 explain_validate_options 18 99
+19 fmgr 15 99
+20 needs_fmgr 15 99
+21 ExecutorCheckPerms 15 99
+22 get_attavgwidth 15 99
+23 get_index_stats 15 99
+24 get_relation_stats 15 99
+25 row_security_policy_hook_permissive 15 99
+26 row_security_policy_hook_restrictive 15 99
+27 explain_get_index_name 15 99
+28 join_search 15 99
+29 ExplainOneQuery 15 16
+"""
+
+@pg.test(conf: "shared_preload_libraries=bindgen_tests")
+pub fn a_hook_can_go_on_when_nothing_was_there_before_it() needs { pgsys.Raw } fails { pgood.Error } {
+    let major = std.num.parse_i64(query("show server_version_num")?) ?? 0
+    let _ = query("create role hooked password 'secret'; create table h1 (k int, t text); create table h2 (k int, t text);
+insert into h1 select i, i from generate_series(1, 500) i; insert into h2 select * from h1;
+create index h1_x on h1 ((k + 1)); analyze h1; analyze h2;
+grant select on h1 to hooked; alter table h1 enable row level security; create policy p on h1 using (k > 0);
+create function hooked() returns int language plpgsql as $$$$ begin return 7; end $$$$")?
+    assert query("select count(*) from h1 join h2 using (k) where h1.k + 1 < 11 group by h1.t is null order by 1")? == "9"
+    assert query("set local enable_seqscan = off; explain (costs off) select * from h1 where k + 1 = 5")?.contains("Scan")
+    let _ = query("set local role hooked; select count(*) from h1; reset role")?
+    now("fmgr")?
+    assert query("select hooked()")? == "7"
+    let at = tallies()?
+    let still: Vec<str> = []
+    for l in ALL.lines() {
+        let w = l.split_whitespace()
+        if w.len() == 4 && major / 10000 >= (std.num.parse_i64(w[2]) ?? 0) && major / 10000 <= (std.num.parse_i64(w[3]) ?? 0) && at.read_at(std.num.parse_u64(w[0]) ?? 0) == 0 { still.push(w[1].clone()) }
+    }
+    assert std.text.join(still, " ") == ""
+    assert at.read_at(40) == 0
+}
+
+/// The hook that was there before is a function of Postgres here: these take and give what needs_fmgr_hook does.
+@pg.callback_addresses
+pub extern service Earlier {
+    @c_symbol("pgood_before_needs_fmgr_hook") fn before() -> std.ffi.MutPtr<u64>;
+    @c_symbol("get_func_retset") fn answers() -> std.ffi.MutPtr<()>;
+    @c_symbol("get_index_isclustered") fn raises() -> std.ffi.MutPtr<()>;
+}
+@pg.test
+pub fn what_was_there_before_runs_and_answers() needs { pgsys.Raw, Earlier } fails { pgood.Error } {
+    let _ = query("create function hooked() returns int language plpgsql as $$$$ begin return 7; end $$$$")?
+    Earlier.before().write(Earlier.answers().raw())
+    defer Earlier.before().write(0)
+    assert query("select hooked()")? == "7"
+    assert tallies()?.read_at(40) > 0
+}
+@pg.test(sqlstate: "XX000", error: "cache lookup failed for index")
+pub fn an_error_of_what_was_there_before_goes_on() needs { pgsys.Raw, Earlier } fails { pgood.Error } {
+    let _ = query("create function hooked() returns int language plpgsql as $$$$ begin return 7; end $$$$")?
+    Earlier.before().write(Earlier.raises().raw())
+    defer Earlier.before().write(0)
+    let _ = query("select hooked()")?
+}

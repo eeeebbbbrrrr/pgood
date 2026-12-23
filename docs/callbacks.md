@@ -23,6 +23,17 @@ pub layer Careful: pgapi.planner_hook needs { pgapi.Chain, pgapi.Fields, pgsys.R
 - **`h` has the parameters** under their C names, and what ran here before you: the hook of another extension, or Postgres's own function.
 - **`h.next()?` runs that**, with the parameters as they are now. To change one, assign it first: `h.cursorOptions = 0`. It uses `h` up, so running it twice does not compile. To use a parameter afterwards, take it out before: `let q = h.queryDesc`.
 - **You cannot forget it.** A hook without a result returns `pgapi.Chained`, which only `h.next()` and `h.skip()` give. `skip` says that nothing else shall run. A hook with a result returns that, usually what `next` gave.
+- **Often nothing was there before.** For some hooks Postgres then has a function of its own, such as `standard_planner`, and `next` runs that. For the others the type of `h.next()` tells you what to do:
+
+  | `h.next()?` gives | If nothing was there before |
+  |---|---|
+  | the hook's own type | There is a function of Postgres, and it ran. |
+  | `pgapi.Chained` | The function of Postgres ran. If it has none, nothing happens, which is what Postgres does without a hook. |
+  | `Option<T>` | `.None`: say what the answer is. `h.next()? ?? true` for `ExecutorCheckPerms_hook`, `h.next()? ?? false` for `get_relation_stats_hook`. `pgood` does not guess, because it is not always false or 0. |
+  | `Option<pgapi.Chained>` | `.None`: Postgres would do work of its own, which a hook replaces. Do that work, and return `pgapi.Chained.by_hand()`. So far only `ExplainOneQuery_hook` in 15 and 16. |
+
+  The comment above `next` in the generated `pgapi.blood` says which it is.
+- **An error of the hook before you goes on to Postgres**, also in a hook that may raise none of its own.
 - **An error needs no care.** Use `fail` or `?` anywhere. The statement ends with your error, and the rest does not run.
 - `cx` is the memory that is current at the call. It is there when the result lives in memory.
 
