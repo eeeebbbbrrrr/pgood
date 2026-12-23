@@ -233,7 +233,7 @@ Not over-designed, though they look it: tombstones, images, per-entry services a
 | Trap while holding an LWLock or buffer pin | Postgres resources are released by the abort. PGOOD's own count is not (M4). |
 | Hook chain across two PGOOD extensions | Holds for `before`, `after` and `around`, because each library has its own frame stack and every wrapper pops. Breaks for `finally` (C3) and `depth()` (M3). |
 | Query cancel in a long loop | Arrives if the loop checks. Can be swallowed by `subxact` (M1). |
-| Set-returning function abandoned early | Materialize: nothing is left. Per call: the design is sound, but TYPES-P17 has not run. |
+| Set-returning function abandoned early | Materialize: nothing is left. Per call: the state is released (TYPES-P17, RAN). |
 | Cached plan or custom type across an upgrade | M6, M10, M11. The symbol rule and tombstones in 04 cover the rest well. |
 | Parallel worker loading the library | Loading works. Version skew does not (M7). |
 | Borrowed datum outliving its context | Rejected for anchored handles. Not for `Kept<T>` (C4). |
@@ -274,7 +274,7 @@ Written while reconciling the specs. **Fixed** means that the affected specs now
 
 | # | Disposition | What changed |
 |---|---|---|
-| M1 | **Fixed**, RAN (F3) | `57014` rolls back and leaves the frame aborted. `pgood.subxact_any` is the named opt-out. 02 section 5.1; exit criterion of RUNTIME-W6. |
+| M1 | **Fixed**, RAN (F3, then in Blood in `runtime/cancel`, which found that a loop could ignore the refusals forever) | `57014` rolls back and leaves the frame aborted. `pgood.subxact_any` is the named opt-out. 02 section 5.1; exit criterion of RUNTIME-W6. |
 | M2 | **Fixed**, RAN (F4) | A stronger rule than proposed: rollback always runs to the recorded floor, and the owner is restored only if the transaction is still the same one. Refreshing the frame in the commit shim is RUNTIME-P16's fallback. 02 section 2.2. |
 | M3 | **Fixed**, RAN (F10) | As proposed: `PG_FINALLY` around the decrement, only for hooks that call `depth()`. 05 section 5. |
 | M4 | **Fixed another way**, RAN (F6) | No count of our own. `InterruptHoldoffCount` is raised by LWLocks and page locks on every major and is reset by the server's own error handling. `subxact` and SPI refuse while it is not zero, and writes check that the lock is still held. 02 section 5.2, 05 section 2.6. |
@@ -307,7 +307,7 @@ Written while reconciling the specs. **Fixed** means that the affected specs now
 | Item | Disposition |
 |---|---|
 | Allocator interposition | **Deferred.** 02 section 6.6 keeps the design; trap counts come first. |
-| `fill` | **Deferred.** Positional writes are the default; TYPES-P14 measures whether more is needed. |
+| `fill` | **Deferred.** Positional writes are the default; TYPES-P14 measured them at 1.5 to 5 times a slice's loop time, so an array writer that lends a slice may still be needed; decided with TYPES-W5. |
 | `Lent`, `Held` | **Kept**, as the review expected. Each has a conformance probe. |
 | `.deb`, `.rpm`, editor extensions, launcher | **Deferred** to M8, as separate items. |
 | Drafted upgrade scripts | **Deferred** to M8. `verify` is in M7. |

@@ -222,7 +222,7 @@ pub fn SpiConn.find(c: SpiConn, name: str) -> Option<Cursor> from { c } ..
 pub fn SpiRows.len(r: SpiRows) -> u64
 pub fn SpiRows.row(r: SpiRows, i: u64) -> Row from { r }
 pub fn Row.get<T: pgood.FromCell>(r: Row, col: u32) -> Option<T> .. fails { Error }
-pub fn Row.text(r: Row, col: u32) -> Option<Text> from { r } ..
+pub fn Row.text(move r: Row, col: u32) -> Option<Text> from { r } ..
 pub fn Text.copy_to(t: Text, cx: Context) -> Text from { cx } ..
 pub fn Cursor.fetch(mut c: Cursor, n: i64) -> Batch from { c } ..
 pub fn Cursor.detach(move c: Cursor) -> str                                       // keeps the portal open
@@ -834,7 +834,7 @@ pgrx reaches these only through raw bindings. A search of `pgrx/src` and the exa
 
 For 00's upstream list: **U6**, a public `MutPtr.view_mut(len)`; **U7**, address-based atomics under `std.Unsafe`. U8 is withdrawn, since `Held` replaced the box.
 
-A15 has partial results: anchors were enforced through `let .Some(x) = .. else`, through `Vec`, and through a closure that tried to stash its argument. `Map` and enum payloads are untested.
+A15 is answered: anchors hold through `let .Some(x) = .. else`, `Vec`, `Map`, enum payloads and closures. Two holes in Blood remain, and 00 section 4.3 covers them with a lint.
 
 ## 17. Probes
 

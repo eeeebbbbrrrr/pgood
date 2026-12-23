@@ -1,0 +1,228 @@
+/// Follows pointers through one function: where a value comes from and whether it can be NULL.
+///
+/// clang -O1 output is in SSA form, so each name has one defining instruction, and the control flow
+/// shows which tests a value has passed.
+namespace analyze
+
+priv struct Block { successors: Vec<str> }
+
+/// A step from one block to the next, by label. `to` is "" for the end of `from` itself.
+priv struct Edge { from: str, to: str }
+
+/// One function's instructions, indexed by the value each defines.
+pub struct Body {
+    pub params: Vec<str>
+    pub instructions: Vec<Instruction>
+    /// Which instruction defines a value.
+    priv definitions: Map<str, u64>
+    /// Blocks by label, such as `%entry`.
+    priv blocks: Map<str, Block>
+    /// The tests of a value against NULL, by that value: the names of the comparison results.
+    priv null_tests: Map<str, Vec<str>>
+    /// The branches on a comparison result.
+    priv branches: Map<str, Vec<u64>>
+    /// The blocks that read or write through a value, joined as `value block`: a NULL would crash there.
+    priv used: Set<str>
+}
+
+pub struct Instruction { pub text: str, pub block: str }
+
+/// Where a pointer can come from.
+pub struct Origins {
+    /// It can be the constant NULL.
+    pub null: bool = false
+    /// It points at a local variable of this function.
+    pub local: bool = false
+    /// It is something else: loaded from memory, the address of a global, or the result of an indirect call.
+    pub other: bool = false
+    /// It is, or points into, these parameters.
+    pub params: Vec<u64> = []
+    pub calls: Vec<Origin>
+}
+
+/// A call whose result is the pointer. `tested` means that no path brings a NULL result this far.
+pub struct Origin { pub callee: str, pub tested: bool }
+
+/// The text after `%x = ` in an instruction that defines a value.
+priv fn defined_value(text: str) -> Option<str> {
+    if !text.starts_with("  %") { return .None }
+    let end = name_end(text, 2)
+    if !text[end..text.len()].starts_with(" = ") { return .None }
+    let name: view str = text[2..end]
+    .Some(name.to_owned())
+}
+
+/// Every `label %x` in a line.
+priv fn labels(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while std.text.find_sub_in(text, at, text.len(), "label %") is .Some(found) {
+        let end = name_end(text, found + 6)
+        out.push(text[found + 6..end].clone())
+        at = end
+    }
+    out
+}
+
+/// Reads a function from its `define` line up to, not including, its closing brace.
+pub fn Body.parse(lines: [str]) -> Body {
+    let define = lines[0]
+    let body = Body { params: [], instructions: [], definitions: Map.new(), blocks: Map.new(), null_tests: Map.new(), branches: Map.new(), used: Set.new() }
+    let open = callee_at(define, 0)
+    if open is .Some((_, end)) {
+        for arg in split_args(define[end + 1..bracket_end(define, end) - 1]) { body.params.push(arg_value(arg)) }
+    }
+    let block = "%0"
+    let successors: Vec<str> = []
+    for i in 1..lines.len() {
+        let text = lines[i]
+        if !text.starts_with(" ") && std.text.find_byte_in(text, 0, text.len(), ':') < text.len() {
+            body.blocks.insert(move block, Block { successors: move successors })
+            successors = []
+            block = "%${text[0..std.text.find_byte_in(text, 0, text.len(), ':')]}"
+            continue
+        }
+        successors.append_move(labels(text))
+        body.add(text, block)
+    }
+    body.blocks.insert(move block, Block { successors: move successors })
+    body
+}
+
+priv fn Body.add(mut b: Body, text: str, block: str) {
+    let at = b.instructions.len()
+    if defined_value(text) is .Some(name) {
+        let op: view str = text[operation(text)..text.len()]
+        if op.starts_with("icmp ") && null_compared(op) is .Some(value) {
+            let tests = b.null_tests.lookup(value) ?? []
+            tests.push(name.clone())
+            b.null_tests.insert(value.clone(), move tests)
+        }
+        b.definitions.insert(name.clone(), at)
+    } else if text.starts_with("  br i1 %") {
+        let comparison: view str = text[8..name_end(text, 8)]
+        let users = b.branches.lookup_str(comparison) ?? []
+        users.push(at)
+        b.branches.insert(comparison.to_owned(), move users)
+    }
+    if accessed(text) is .Some(address) { let _ = b.used.insert("${b.object(address)} $block") }
+    b.instructions.push(Instruction { text: text.clone(), block: block.clone() })
+}
+
+/// The address that a load or a store goes through.
+priv fn accessed(text: str) -> Option<str> {
+    let op: view str = text[operation(text)..text.len()]
+    if !op.starts_with("load ") && !op.starts_with("store ") { return .None }
+    .Some(arg_value(split_args(op)[1]))
+}
+
+/// The value that an address was computed from, when it is the address of a member.
+priv fn Body.object(b: Body, address: str) -> str {
+    let value = address.clone()
+    while b.definitions.lookup(value) is .Some(at) {
+        let text = b.instructions[at].text
+        let op: view str = text[operation(text)..text.len()]
+        if !op.starts_with("getelementptr ") { break }
+        value = arg_value(split_args(op)[1])
+    }
+    value
+}
+
+/// The value in `icmp eq ptr %x, null` or `icmp ne ptr %x, null`.
+priv fn null_compared(op: str) -> Option<str> {
+    if !op.starts_with("icmp eq ptr %") && !op.starts_with("icmp ne ptr %") { return .None }
+    let end = name_end(op, 12)
+    if !op[end..op.len()].starts_with(", null") { return .None }
+    let value: view str = op[12..end]
+    .Some(value.to_owned())
+}
+
+/// The edges a value takes when a test found it is not NULL.
+priv fn Body.not_null_edges(b: Body, value: str) -> Vec<Edge> {
+    let edges: Vec<Edge> = []
+    for comparison in b.null_tests.lookup(value) ?? [] {
+        let Some(at) = b.definitions.lookup(comparison) else { continue }
+        let equal = b.instructions[at].text.contains(" icmp eq ")
+        for branch in b.branches.lookup(comparison) ?? [] {
+            let targets = labels(b.instructions[branch].text)
+            edges.push(Edge { from: b.instructions[branch].block.clone(), to: if equal { targets[1].clone() } else { targets[0].clone() } })
+        }
+    }
+    edges
+}
+
+/// Whether `value`, defined in block `home`, can still be NULL when control takes `edge`.
+priv fn Body.may_be_null_at(b: Body, value: str, home: str, edge: Edge) -> bool {
+    let safe = b.not_null_edges(value)
+    let seen: Set<str> = Set.new()
+    let queue: Vec<str> = [home.clone()]
+    while (try queue.pop()).ok() is .Some(block) {
+        if !seen.insert(block.clone()) || b.used.contains("$value $block") { continue }
+        if block == edge.from && edge.to == "" { return true }
+        let .Some(here) = b.blocks.get_view(block) else { continue }
+        for next in here.successors {
+            if safe.any({ e => e.from == block && e.to == next }) { continue }
+            if block == edge.from && next == edge.to { return true }
+            queue.push(next.clone())
+        }
+    }
+    false
+}
+
+/// Where `value` can come from when it is used at the end of `block`.
+pub fn Body.origins(b: Body, value: str, block: str) -> Origins {
+    let out = Origins { calls: [] }
+    let seen: Set<str> = Set.new()
+    b.trace(value, Edge { from: block.clone(), to: "" }, false, mut seen, mut out)
+    out
+}
+
+/// Adds the origins of `value` as it is when control takes `edge`. `tested` means a later test already
+/// ruled out NULL.
+priv fn Body.trace(b: Body, value: str, edge: Edge, tested: bool, mut seen: Set<str>, mut out: Origins) {
+    if value == "null" { if !tested { out.null = true }; return }
+    if value == "undef" || value == "poison" { return }
+    if b.params.find_index({ p => p == value }) is .Some(p) {
+        if !out.params.contains(p) { out.params.push(p) }
+        return
+    }
+    let .Some(at) = b.definitions.lookup(value) else { out.other = true; return }
+    let text = b.instructions[at].text
+    let home = b.instructions[at].block
+    let safe = tested || !b.may_be_null_at(value, home, edge)
+    if !seen.insert("$value $safe") { return }
+    let op: view str = text[operation(text)..text.len()]
+    if op.starts_with("phi ") {
+        for (from, incoming) in phi_inputs(op) { b.trace(incoming, Edge { from: from.clone(), to: home.clone() }, safe, mut seen, mut out) }
+    } else if op.starts_with("select ") {
+        let args = split_args(op[7..op.len()])
+        b.trace(arg_value(args[1]), edge, safe, mut seen, mut out)
+        b.trace(arg_value(args[2]), edge, safe, mut seen, mut out)
+    } else if op.starts_with("getelementptr ") {
+        // An address inside an object is not the object: keep only what it says about arguments and locals.
+        let base = Origins { calls: [] }
+        b.trace(arg_value(split_args(op)[1]), edge, true, mut seen, mut base)
+        out.local = out.local || base.local
+        out.other = out.other || base.other || !base.calls.is_empty()
+        for p in base.params { if !out.params.contains(p) { out.params.push(p) } }
+    } else if op.starts_with("alloca ") {
+        out.local = true
+    } else if parse_call(text) is .Some(call) && call.callee is .Named(name) {
+        out.calls.push(Origin { callee: name.clone(), tested: safe })
+    } else {
+        out.other = true
+    }
+}
+
+/// The inputs of `phi ptr [ %a, %x ], [ null, %y ]` as pairs of label and value.
+priv fn phi_inputs(op: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let at: u64 = 0
+    while std.text.find_sub_in(op, at, op.len(), "[ ") is .Some(open) {
+        let end = bracket_end(op, open)
+        let pair = split_args(op[open + 1..end - 1])
+        out.push((pair[1].clone(), pair[0].clone()))
+        at = end
+    }
+    out
+}

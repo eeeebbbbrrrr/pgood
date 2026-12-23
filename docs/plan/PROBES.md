@@ -74,19 +74,19 @@ Postgres 17.12 on the machine of P7, one run each. The numbers and what they sta
 
 ## F1 to F6, F10. Fixes for the review's findings: work
 
-Source: [`probes/fixes`](../../probes/fixes/), a C extension with the shapes of 02 and 05. Each has a control that shows the failure. Assert builds of all five majors gave the same results; 15 to 17 print two more context lines.
+Source: [`probes/fixes`](../../probes/fixes/), a C extension with the shapes of 02 and 05. Each has a control that shows the failure. Assert builds of all five majors gave the same results, and so did release builds on Linux x86-64.
 
 | ID | Question | Result |
 |---|---|---|
 | F1 | Does the original error survive a `finally` body that fails? | Yes: `22012` reached the client after an inner error was caught. V1 had lost it. |
 | F2 | Can a log hook run without touching the message in flight? | Yes, with a fixed buffer and no guarded call. V2 had crashed. |
-| F3 | Can a loop of recovered errors be canceled? | Yes, with the rule that `57014` keeps the frame aborted. Control: the cancel was swallowed. |
+| F3 | Can a loop of recovered errors be canceled? | Yes, with the rule that `57014` keeps the frame aborted. Control: the cancel was swallowed. **The C stand-in left its loop by itself. Real Blood code can go on ignoring the refusals**, so 02 section 5.1 now ends such a loop with a trap (`runtime/cancel`). |
 | F4 | Is a session usable after commit, subtransaction and trap in a procedure? | Yes, when rollback always runs to the recorded floor. Control: `FATAL` at the next `ROLLBACK`. |
 | F5 | Does a generation detect a dead `Kept` value? | Yes, after a reset, and after a new context took the same address. |
 | F6 | Does `InterruptHoldoffCount` see page locks and LWLocks? | Yes, both, on every major including 19. It is back to 0 after a failure under a lock. |
 | F10 | Does a nesting counter survive errors? | With `PG_FINALLY`, yes. A plain counter was 3 too high after three nested failures. |
 
-These are C stand-ins. The same behavior through generated Blood is the exit criterion of RUNTIME-W2, RUNTIME-W7, RUNTIME-W9 and API-6.
+These are C stand-ins. F1 to F4 have since run as Blood in `probes/runtime`. The same behavior through generated Blood is the exit criterion of RUNTIME-W2, RUNTIME-W7, RUNTIME-W9 and API-6.
 
 ## F7. The shape of generated `pgapi`: works in miniature
 
@@ -113,7 +113,18 @@ An unchanged `pgapi` is cached when only the extension changes.
 
 ## F9. Analyzing Postgres source with clang: practical
 
-`clang -O1 -emit-llvm` over 871 backend files of 18.6 took 15.8 s on 12 cores. 75 files failed: fragments meant to be included, and optional libraries; not all were diagnosed. Of 23,803 functions, 19,924 can reach an error, and 2,655 cannot and make no indirect call on the way. `bms_is_member` and `LWLockRelease` can raise an error; `MemoryContextSwitchTo` and `list_member_ptr` cannot.
+Source: [`tool/analyze`](../../tool/analyze/), written in Blood, with [`probes/rules`](../../probes/rules/). It reads a built source tree and says for each function whether it can raise an error, and why.
+
+| | 15.19 | 16.15 | 17.11 | 18.6 | 19rc1 |
+|---|---|---|---|---|---|
+| Functions | 17,370 | 18,537 | 19,398 | 20,271 | 21,027 |
+| Can raise an error | 13,126 | 14,091 | 13,658 | 14,160 | 14,667 |
+| Only through a function pointer; counts as "can" | 674 | 629 | 1,669 | 1,764 | 1,783 |
+| Cannot | 3,570 | 3,817 | 4,071 | 4,347 | 4,577 |
+
+A run takes 13 to 45 seconds. Every function the five servers export has an answer, and a throw planted in a copy of 19rc1 was found and changed 32 answers. `bms_is_member` and `LWLockRelease` can raise an error; `MemoryContextSwitchTo` and `list_member_ptr` cannot.
+
+**The first version was wrong.** It called 241 functions safe that are not, `appendStringInfo` among them, because it skipped `src/port` and `src/common` and took an unseen function for harmless. Unknown now counts as "can". "Cannot" still holds only for the build and platform analyzed. The analyzer has not run on Linux.
 
 ## V1 to V7. Failures the review reproduced
 
@@ -125,11 +136,11 @@ Each spec has the details. "Kept" means that the program is in `probes/`; the ot
 
 | Area | What ran | Majors | Program |
 |---|---|---|---|
-| Four-package workspace, layers over `std.Unsafe`, borrowed text, nested SPI, aborted frames (00: A1, A3) | works; 20,000 caught errors left no stray contexts | 15 to 19, release; 18, dev | Kept: [`probes/workspace`](../../probes/workspace/) |
-| `std.Unsafe` grants, two libraries in one backend, context lifetimes, projection of the example, `caps: []`, editor service (A2, A4, A7 to A9, A12) | works | 18 where a server is involved | AR-1 |
+| Four-package workspace, layers over `std.Unsafe`, borrowed text, nested SPI, aborted frames (00: A1, A3) | works; 20,000 caught errors left no stray contexts | 15 to 19, macOS and Linux x86-64 | [`probes/workspace`](../../probes/workspace/) |
+| `std.Unsafe` grants, two libraries in one backend, traps in callbacks, context lifetimes, projection of the example, `caps: []` (00: A2, A4 to A9, A13, A15, A16) | works, apart from two holes in Blood's ownership checker (below) | 15 to 19 where a server is involved, macOS and Linux x86-64 | [`probes/arch`](../../probes/arch/) |
 | Bindings for five majors, with 7,000 or so shims: layouts match C, a test extension runs (01) | works | 15 to 19 | BINDINGS-W1 |
-| Frames, `fork` after preload, errors while saving an error, nested subtransactions, cancel, stack limit (02: P1 to P11) | works | 15 to 19 for most | RUNTIME-W1 |
-| Text, arrays, `Pod` views, NULLs, both kinds of set-returning function, 300,000 parked aggregate states (03: P1 to P4, P6) | works | 15 to 19 | TYPES-W1 |
+| Frames, `fork` after preload, errors while saving an error, nested subtransactions, cancel, traps, stack limit, `malloc` failure (02: P1 to P11, P16) | works; found seven mistakes in 02, now fixed (its table C7 to C13) | 15 to 19, macOS and Linux x86-64 | [`probes/runtime`](../../probes/runtime/) |
+| Text, arrays, `Pod` views, NULLs, both kinds of set-returning function, parked aggregate states, flat types, UTF-8 checks (03: P1 to P6, P13, P14, P17; 08: STORE-P1) | works; element-by-element writes are slower than planned | 15 to 19, macOS and Linux x86-64 | [`probes/types`](../../probes/types/) |
 | One source projected for each major, generated SQL in order, tombstones for removed symbols, `@derive` limits, slot layout (04) | works | 15 to 19, macOS and Linux x86-64 | [`probes/codegen`](../../probes/codegen/) |
 | Chained hook, FDW with state, LWLock guard, worker, SPI's `read_only` rule, settings; 23 wrong programs refused (05) | works | 15 to 19, macOS and Linux x86-64 | [`probes/api`](../../probes/api/) |
 | CLI in Blood, `pkg/pg` over a socket, relocated image, a server test runner (06: R1 to R11) | works | 15 to 19 for images | TOOLING-1 |
@@ -139,6 +150,9 @@ Each spec has the details. "Kept" means that the program is in `probes/`; the ot
 Behavior of Blood 0.0.19 that the design has to respect:
 
 - **A closure passed to C exits the process when it traps**, with status 101. A named `@c_fn` is contained. PGOOD never passes closures to C.
+- **The ownership checker has two holes that compile and read freed memory** (00, section 4.3): a generic function that returns its type parameter from two sources, one of them a callback (`Vec.fold`, `Map.update_or_insert`), and `Vec.append_copy`. A lint refuses them until Blood does.
+- **`mut` on a parameter does not end borrows** unless the body writes the parameter or passes it to a service operation.
+- **On Linux, two Blood libraries loaded without an export list crash the backend**: the second calls into the first. Every PGOOD library links with one.
 - **Deep recursion is a segmentation fault**, not a trap. Recursive code calls `check_stack()`.
 - **A null address turned into a typed pointer traps.** Addresses cross as `u64`.
 - **Blood drops a local after its last use**, not at the end of its scope, so an address can outlive its owner within one function.

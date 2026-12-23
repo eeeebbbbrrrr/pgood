@@ -1,0 +1,2 @@
+#define PG_VERSION "0.1"
+#define USE_ASSERT_CHECKING 1

@@ -197,23 +197,42 @@ Other classes expected to pay: list functions, `make*` node constructors, `*_int
 
 ## 4. What the analyzer derives
 
-`tool/analyze` reads Postgres **source** with clang. It runs when PGOOD is developed, once per major and minor adopted, and its output in `rules/facts/` ships with the tool. A user's machine never runs it and does not need Postgres source.
+[`tool/analyze`](../../tool/analyze/README.md) reads Postgres **source** with clang. It runs when PGOOD is developed, once per major and minor adopted, and its output in `rules/facts/` ships with the tool. A user's machine never runs it and does not need Postgres source.
 
-F9 established that this is practical: `clang -O1 -emit-llvm` over 871 backend files of 18.6 took 15.8 s on 12 cores and gave a call graph of 23,803 functions. 75 files did not compile on their own; most are fragments meant to be included, and the rest are optional libraries. They have not all been diagnosed.
+**How it works (RAN on all five majors).** The build's own lists of linked objects pick the files, `src/port` and `src/common` included, so the source tree must be configured and built. Clang turns each file into LLVM IR at `-O1` without inlining, and each header with `static inline` functions too. The analyzer joins the calls of all files into one graph and works backward from the jump.
 
-| Fact | How | Strength |
+| | 15.19 | 16.15 | 17.11 | 18.6 | 19rc1 |
+|---|---|---|---|---|---|
+| Files, headers | 795, 86 | 811, 111 | 831, 118 | 861, 131 | 884, 140 |
+| Functions | 17,370 | 18,537 | 19,398 | 20,271 | 21,027 |
+| Can raise an error | 13,126 | 14,091 | 13,658 | 14,160 | 14,667 |
+| Reach only a function pointer; count as "can" | 674 | 629 | 1,669 | 1,764 | 1,783 |
+| Cannot | 3,570 | 3,817 | 4,071 | 4,347 | 4,577 |
+| Facts for public functions: size, and with `gzip -9` | 1.8 MB, 239 kB | 1.9 MB, 246 kB | 1.9 MB, 259 kB | 2.0 MB, 272 kB | 2.1 MB, 278 kB |
+
+The jump in the fourth row is `palloc`: from 17 on, its error is raised behind the memory context's function pointer. A run takes 13 to 45 s, depending on what else the 12 cores are doing. Every file that is not analyzed on its own has a reason in the output, a file of the server that does not compile fails the run, and every function that the five servers export has a fact ([`probes/rules`](../../probes/rules/)).
+
+**F9's first numbers were wrong in three ways.** Its script reproduces exactly on 18.6 (23,803 functions, 19,924 can, 2,655 cannot), and compared by name with the analyzer:
+
+- 8,663 of its "functions" were pieces that LLVM split off (`name.cold.1`), 8,627 of them among those that can.
+- It called 241 functions safe that are not, `appendStringInfo` among them. It did not look at `src/port` and `src/common`, and took any function it had not seen for harmless. 226 of the 241 reach an error, 15 a function pointer.
+- It merged `static` functions with the same name in different files. That made 22 functions look worse than they are.
+
+A wrong "cannot" would have left out a guard, so the rule is now that anything unknown counts as "can".
+
+| Fact | How | Strength, 18.6 |
 |---|---|---|
-| Can raise an error | call graph reaches `errfinish`, `pg_re_throw`, `siglongjmp` | F9: 19,924 can; 2,655 cannot, with no indirect call on the way; the other functions reach only an indirect call and count as "can" |
-| Returns NULL on some path | `return NULL`, or a tail call to a function that may | one-sided: finds NULLs, does not prove absence |
-| Allocates its result | the returned value flows from `palloc` and friends | strong when the flow is direct |
-| Asserts on arguments | `Assert(PointerIsValid(x))`, `Assert(IsTransactionState())` | direct evidence for `nullable` and `requires` |
-| Checks privileges | reaches `aclcheck_error`, `object_aclcheck`, `pg_class_aclcheck` | shows where a check exists, not that it suffices |
-| Takes or releases locks | reaches `LockRelation*`, `LWLockAcquire` | documentation |
-| Stores an argument | a pointer parameter is written to memory that is not a local | suggests `kept` or `consumed` |
-| Caller tests a callback for NULL | load of the member followed by a comparison | evidence for `optional` |
-| Assigned release function | naming pairs plus call sites that pass one's result to the other | a suggestion only |
+| Can raise an error, and through which call | the call graph reaches a jump, a function pointer or an unknown function | "cannot" is proven for that build; `--why` prints the path |
+| What it raises | level, SQLSTATE and message of each `ereport` in the function itself | direct |
+| Returns NULL, itself or by passing on another's | the returned value traced back through the function, past the tests that rule NULL out | "itself": no clear mistake in 46 sampled; "passes on": 8 wrong of 53, where a flag argument excludes NULL. Together about 96%. Never proves absence |
+| Allocates its result: always or sometimes, in the current context or another | the same trace reaches `palloc` and friends | "always": no mistake in 94 sampled. "Sometimes" says little: `relation_open` |
+| Asserts on arguments | the text of each `Assert` | direct; only in a build with assertions |
+| Stores an argument, and in which other argument | the pointer is written to memory that is not a local, here or in a callee | a hint: true of 1,101 public functions, often of a cache or a scan's own bookkeeping. Not measured |
+| Frees an argument | it reaches `pfree` or `repalloc` | a hint, not measured |
 
-Only the first has run. The rest are ASSUMED to be worth building (RULES-P2).
+**Dropped: "takes locks" and "checks privileges".** Error reporting itself reaches locks and catalogs, so about 14,100 of the 20,271 functions of 18.6 reach each of them. The list of direct calls (`--calls`) answers the useful part. **Not built:** whether a caller tests a callback for NULL, which needs the names of struct members, and pairs of acquire and release functions.
+
+Facts describe one build: code behind an option that build lacks is not seen, so the header line lists the options. Loadable modules (`plpgsql`, `libpqwalreceiver`) are not analyzed. Between 17.11 and 18.6, 1,098 of about 11,500 lines changed or appeared; between 18.6 and 19rc1, 1,395 of about 11,800.
 
 **Derived facts never decide by themselves, with one exception.** They fill in a draft, contradict a wrong rule, and mark a rule stale. The exception is a fact that makes the wrapper more careful: "can throw" forces a guard, and "may return NULL" forces `Option`, whatever the rule says. To overrule either, a rule must name the fact and give an argument.
 
@@ -385,12 +404,11 @@ Adding a major: run 01 and the analyzer over it, extend ranges for everything un
 
 ## 9. Probes
 
-Done: F7 (shape), F8 (scale), F9 (analysis). Open:
+Done: F7 (shape), F8 (scale), F9 (analysis), and P2 on 18.6: about 190 sampled functions, judged by hand from their `return` and allocation lines; kept "allocates always" and "may return NULL", with the limits in section 4. Open:
 
 | ID | Question | Smallest program | Expected | Fallback |
 |---|---|---|---|---|
 | RULES-P1 | How much of 18.6 do class rules and facts cover before anyone writes an item rule? | 20 class rules over the 18.6 model | over 70% of functions | more drafting by agents; the finish line stays |
-| RULES-P2 | Are the derived facts other than "can throw" right often enough to help? | "may return NULL" and "allocates" for 200 functions, checked by hand | over 95% right when they claim something | drop the fact; reviewers supply it |
 | RULES-P3 | How often is an agent's draft wrong? | 5 headers of different kinds, about 200 functions, drafted twice and checked by the maintainer | under 2% wrong after refutation | narrower vocabulary, more `raw`, larger samples |
 | RULES-P4 | Does the shape hold against the real server? | `access_table`, `lsyscache`, `ExecutorStart` and a five-member FDW, generated from rules, on five majors with assertions | F7's results, no leak warnings | fix the shape before writing more rules |
 | RULES-P5 | How many cited definitions change between two minors and between two majors? | hash every function body in 18.x and 19 | under 15% per major | hash the control-flow facts instead of the text |
@@ -404,7 +422,7 @@ RULES-P3 and P4 come first. If P3 fails badly, R14 becomes much more expensive, 
 |---|---|---|---|
 | RULES-W1 | Rule format, loader, precedence, error messages | BINDINGS-W4 | the examples here load; each documented mistake has a test |
 | RULES-W2 | Verdict accounting, evidence hashes, stale detection, `status` | RULES-W1, BINDINGS-W10 | every item of five majors is listed once; editing a cited function in a copy of the source reopens its rule |
-| RULES-W3 | Analyzer: call graph and "can throw", then the other facts | none | F9's result reproduced for five majors with every skipped file explained; a planted throw is found |
+| RULES-W3 | Analyzer: call graph and "can throw", then the other facts. **Done on macOS**; Linux has not run | none | F9 corrected and repeated for five majors with every skipped file explained; a planted throw is found |
 | RULES-W4 | Class rules, and `builtin` through `pg_proc.dat` | RULES-W1, RULES-W3, TYPES-W3 | P1 measured; ten built-in functions of different types agree with SQL |
 | RULES-W5 | Emit services, owned handles, `Ref` accessors | RULES-W1, BINDINGS-W6, RUNTIME-W5 | P4's function part; section 6 rows 1 to 3 and 6 to 8 |
 | RULES-W6 | Emit hooks and chain | RULES-W5, CODEGEN-W5 | P4's hook part; every hook of five majors compiles; section 6 row 4 |

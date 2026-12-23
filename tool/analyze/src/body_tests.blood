@@ -1,0 +1,107 @@
+namespace analyze
+
+priv fn returned(source: str) -> Origins {
+    let body = Body.parse(source.lines())
+    let last = body.instructions[body.instructions.len() - 1]
+    body.origins(arg_value(last.text), last.block)
+}
+
+test "a result that is passed on" {
+    let o = returned("""
+define ptr @f(i32 noundef %id) {
+entry:
+  %r = tail call ptr @open(i32 noundef %id)
+  ret ptr %r
+""")
+    assert !o.null && !o.other
+    assert o.calls.len() == 1 && o.calls[0].callee == "open" && !o.calls[0].tested
+}
+
+test "NULL on one path" {
+    let o = returned("""
+define ptr @f(ptr noundef %p) {
+entry:
+  %t = icmp eq ptr %p, null
+  br i1 %t, label %out, label %more
+more:
+  %r = tail call ptr @g(ptr noundef nonnull %p)
+  br label %out
+out:
+  %v = phi ptr [ null, %entry ], [ %r, %more ]
+  ret ptr %v
+""")
+    assert o.null
+    assert o.calls.len() == 1
+}
+
+test "a NULL result that raises an error does not come back" {
+    let o = returned("""
+define ptr @f() {
+entry:
+  %r = tail call ptr @g()
+  %t = icmp eq ptr %r, null
+  br i1 %t, label %bad, label %good
+bad:
+  tail call void @abort()
+  unreachable
+good:
+  ret ptr %r
+""")
+    assert o.calls.len() == 1 && o.calls[0].tested
+}
+
+test "a test on only one of two paths proves nothing" {
+    let o = returned("""
+define ptr @f(i1 %c) {
+entry:
+  %r = tail call ptr @g()
+  br i1 %c, label %check, label %good
+check:
+  %t = icmp ne ptr %r, null
+  br i1 %t, label %good, label %bad
+bad:
+  unreachable
+good:
+  ret ptr %r
+""")
+    assert o.calls.len() == 1 && !o.calls[0].tested
+}
+
+test "an address inside an argument belongs to the argument" {
+    let o = returned("""
+define ptr @f(ptr noundef %p) {
+entry:
+  %q = getelementptr inbounds i8, ptr %p, i64 8
+  ret ptr %q
+""")
+    assert o.params.len() == 1 && o.params[0] == 0
+    assert !o.null && !o.other && !o.local
+}
+
+test "a loop does not trace for ever" {
+    let o = returned("""
+define ptr @f(ptr noundef %p) {
+entry:
+  br label %loop
+loop:
+  %q = phi ptr [ %p, %entry ], [ %n, %loop ]
+  %n = load ptr, ptr %q, align 8
+  %t = icmp eq ptr %n, null
+  br i1 %t, label %out, label %loop
+out:
+  ret ptr %q
+""")
+    assert o.params.len() == 1 && o.other
+}
+
+test "a pointer that was read through is not NULL" {
+    let o = returned("""
+define ptr @f() {
+entry:
+  %r = tail call ptr @g()
+  %m = getelementptr inbounds i8, ptr %r, i64 8
+  %n = load i32, ptr %m, align 4
+  ret ptr %r
+""")
+    assert o.calls.len() == 1 && o.calls[0].tested
+}

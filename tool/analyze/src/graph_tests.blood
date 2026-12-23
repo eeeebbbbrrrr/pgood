@@ -1,0 +1,133 @@
+namespace analyze
+
+/// Two files of a small server. `check` is a different static function in each.
+priv fn server() -> Graph {
+    let g = Graph.new()
+    g.add(Module.parse("""
+source_filename = "src/backend/a.c"
+@.str = private constant [5 x i8] c"id %u\\00", align 1
+@.str.1 = private constant [7 x i8] c"x > 0\\00\\00", align 1
+define void @errfinish() !dbg !2 {
+  tail call void @siglongjmp(ptr @buf, i32 1), !dbg !3
+  unreachable
+}
+define internal void @check(i32 %x) !dbg !4 {
+  %c = tail call i1 @errstart_cold(i32 noundef 21, ptr noundef null)
+  %d = tail call i32 @errcode(i32 noundef 151027844)
+  %e = tail call i32 (ptr, ...) @errmsg(ptr noundef nonnull @.str, i32 %x)
+  tail call void @errfinish(), !dbg !3
+  unreachable
+}
+define ptr @open(i32 %x) !dbg !5 {
+  tail call void @check(i32 %x), !dbg !3
+  %p = tail call ptr @palloc(i64 8)
+  ret ptr %p
+}
+define ptr @palloc(i64 %n) !dbg !6 {
+  %r = tail call ptr %fn(i64 %n)
+  ret ptr %r
+}
+!0 = !DIFile(filename: "src/backend/a.c", directory: "/x")
+!2 = distinct !DISubprogram(name: "errfinish", file: !0, line: 1)
+!3 = !DILocation(line: 7, column: 1, scope: !2)
+!4 = distinct !DISubprogram(name: "check", file: !0, line: 5)
+!5 = distinct !DISubprogram(name: "open", file: !0, line: 9)
+!6 = distinct !DISubprogram(name: "palloc", file: !0, line: 14)
+"""))
+    g.add(Module.parse("""
+source_filename = "src/backend/b.c"
+@.str = private constant [6 x i8] c"n > 0\\00", align 1
+define internal void @check(i32 %x) !dbg !1 {
+  tail call void @ExceptionalCondition(ptr noundef nonnull @.str, ptr @.str, i32 3)
+  unreachable
+}
+define i32 @quiet(i32 %x) !dbg !2 {
+  tail call void @check(i32 %x)
+  ret i32 %x
+}
+define void @odd() !dbg !3 {
+  tail call void @from_nowhere()
+  ret void
+}
+define void @link_into(ptr %item, ptr %list) !dbg !4 {
+  store ptr %item, ptr %list, align 8
+  ret void
+}
+define void @link_local(ptr %item) !dbg !5 {
+  %here = alloca ptr, align 8
+  call void @link_into(ptr %item, ptr %here)
+  ret void
+}
+define void @link_global(ptr %item) !dbg !6 {
+  %l = load ptr, ptr @all, align 8
+  call void @link_into(ptr %item, ptr %l)
+  ret void
+}
+declare void @ExceptionalCondition(ptr, ptr, i32)
+!0 = !DIFile(filename: "src/backend/b.c", directory: "/x")
+!1 = distinct !DISubprogram(name: "check", file: !0, line: 1)
+!2 = distinct !DISubprogram(name: "quiet", file: !0, line: 2)
+!3 = distinct !DISubprogram(name: "odd", file: !0, line: 3)
+!4 = distinct !DISubprogram(name: "link_into", file: !0, line: 4)
+!5 = distinct !DISubprogram(name: "link_local", file: !0, line: 5)
+!6 = distinct !DISubprogram(name: "link_global", file: !0, line: 6)
+"""))
+    g.add(Module.parse("""
+define void @ExceptionalCondition(ptr %a, ptr %b, i32 %c) {
+  tail call void @abort()
+  unreachable
+}
+"""))
+    g
+}
+
+priv fn fact(name: str) -> Fact fails { NotFound } {
+    let g = server()
+    let facts = g.facts(g.verdicts(Externals.new()), Detail { statics: true, calls: true })
+    let .Some(at) = facts.find_index({ f => f.function == name }) else { fail NotFound {} }
+    facts[at].clone()
+}
+
+test "an error is found through a static function" {
+    let f = fact("open")?
+    assert f.throws == "error" && f.via == "check"
+}
+
+test "static functions with one name stay apart" {
+    assert fact("quiet")?.throws == "no"
+}
+
+test "a function pointer and an unknown function count as able to throw" {
+    assert fact("palloc")?.throws == "indirect"
+    let f = fact("odd")?
+    assert f.throws == "unknown" && f.via == "from_nowhere"
+}
+
+test "what an ereport says is recorded" {
+    let g = server()
+    let .Some(id) = g.functions.find_index({ f => f.name == "check" }) else { assert false; return }
+    assert g.functions[id].raises == [Raise { level: "ERROR", sqlstate: "42809", message: "id %u" }]
+}
+
+test "a new object is followed through its callers" {
+    let f = fact("open")?
+    assert f.allocates == "always" && f.context == "current" && f.returns_null == ""
+}
+
+test "a stored argument is followed to where it is stored" {
+    assert fact("link_into")?.keeps == ["item in list"]
+    assert fact("link_local")?.keeps.is_empty()
+    assert fact("link_global")?.keeps == ["item"]
+}
+
+test "the explanation names each step" {
+    let g = server()
+    let .Some(id) = g.find("open") else { assert false; return }
+    assert g.explain(g.verdicts(Externals.new()), id) == """
+open: error
+  src/backend/a.c:7: open calls check
+  src/backend/a.c:7: check calls errfinish
+  src/backend/a.c:7: errfinish calls siglongjmp
+
+"""
+}

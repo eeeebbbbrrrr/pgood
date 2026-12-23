@@ -1,0 +1,7 @@
+/// Reads Postgres source with clang and derives facts about each function. See README.md.
+Package {
+    name: "analyze"
+    src: "src"
+    entry: "analyze.main"
+    ffi: Ffi {}
+}

@@ -1,0 +1,156 @@
+/// Chooses what to compile from a built Postgres source tree, and accounts for the rest.
+///
+/// The build itself says what is in the server: each directory's `objfiles.txt` and the two
+/// `_srv` libraries. That is right on every platform and for every set of configure options,
+/// where a list of exceptions kept here would not be.
+namespace analyze
+
+/// Where the server's own C files are.
+const SOURCE_DIRS: str = "src/backend src/common src/port src/timezone"
+
+/// A file that was not analyzed, and the reason.
+@derive(std.Json)
+pub struct Skipped { pub skipped: str, pub because: str }
+
+pub struct Tree {
+    pub root: str
+    /// Files to compile, relative to the root. A header gets a compilation of its own for its inline functions.
+    pub sources: Vec<str> = []
+    pub headers: Vec<str> = []
+    pub skipped: Vec<Skipped> = []
+    /// `-I` and `-D` options that configure added.
+    priv options: Vec<str> = []
+}
+
+/// Why a tree cannot be used.
+pub struct Unusable { pub message: str }
+
+pub fn Tree.open(root: str) -> Tree needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Unusable } {
+    let t = Tree { root: root.clone() }
+    if !std.sys.Fs.exists("$root/src/Makefile.global")? { fail Unusable { message: "$root is not a configured Postgres source tree" } }
+    for word in std.sys.Fs.read_text("$root/src/Makefile.global")?.split_whitespace() {
+        if (word.starts_with("-I/") || word.starts_with("-D")) && !word.contains("$$") && !t.options.contains(word) { t.options.push(word.clone()) }
+    }
+    let files: Vec<str> = []
+    for dir in SOURCE_DIRS.split_whitespace() { walk(root, dir, mut files)? }
+    if !files.any({ f => f.ends_with("/objfiles.txt") }) { fail Unusable { message: "$root has not been built: no objfiles.txt under src/backend" } }
+    let linked = linked_files(root, files)?
+    let left: Vec<str> = []
+    let includes: Map<str, str> = Map.new()
+    for file in files {
+        if !file.ends_with(".c") { continue }
+        let names = included_sources(std.sys.Fs.read_text("$root/$file")?)
+        for name in move names { includes.insert(move name, file.clone()) }
+        if linked.contains(file) { t.sources.push(file.clone()) } else { left.push(file.clone()) }
+    }
+    for file in left {
+        let because = explain(root, file, includes, t.sources)?
+        t.skipped.push(Skipped { skipped: file.clone(), because })
+    }
+    let headers: Vec<str> = []
+    walk(root, "src/include", mut headers)?
+    for file in headers {
+        if file.ends_with(".h") && std.sys.Fs.read_text("$root/$file")?.contains("inline ") { t.headers.push(file.clone()) }
+    }
+    t
+}
+
+/// Every file under `dir`, sorted, relative to the root.
+priv fn walk(root: str, dir: str, mut out: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let entries = std.sys.Fs.list("$root/$dir")?
+    entries.sort_by { a, b => a.name.cmp(b.name) }
+    for entry in entries {
+        if entry.kind is .Dir { walk(root, "$dir/${entry.name}", mut out)? } else { out.push("$dir/${entry.name}") }
+    }
+}
+
+/// The C files whose objects the build linked into the server.
+priv fn linked_files(root: str, files: Vec<str>) -> Set<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Unusable } {
+    let linked: Set<str> = Set.new()
+    for file in files {
+        if !file.ends_with("/objfiles.txt") { continue }
+        for object in std.sys.Fs.read_text("$root/$file")?.split_whitespace() {
+            if object.ends_with(".o") { let _ = linked.insert("${object[0..object.len() - 2]}.c") }
+        }
+    }
+    for library in ["src/common/libpgcommon_srv.a", "src/port/libpgport_srv.a"] {
+        let list = std.sys.command("ar")
+        list.args = ["t", "$root/$library"]
+        let listed = std.sys.Process.run_status(list)?
+        if !(listed.status is .Code(0)) { fail Unusable { message: "cannot list $root/$library: ${listed.stderr.trim()}" } }
+        for object in listed.stdout.split_whitespace() {
+            if object.ends_with("_srv.o") { let _ = linked.insert("${std.path.parent(library) ?? ""}/${object[0..object.len() - 6]}.c") }
+        }
+    }
+    linked
+}
+
+/// The names in `#include "x.c"` lines, without directories.
+priv fn included_sources(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    while std.text.find_sub_in(text, at, text.len(), "#include \"") is .Some(found) {
+        let end = std.text.find_byte_in(text, found + 10, text.len(), '"')
+        let path = text[found + 10..end].clone()
+        if path.ends_with(".c") { out.push(base_name(path)) }
+        at = end
+    }
+    out
+}
+
+priv fn base_name(path: str) -> str {
+    let b: [u8] = path
+    let from = if std.bytes.rfind_byte(b, '/') is .Some(at) { at + 1 } else { 0 }
+    let name: view str = path[from..path.len()]
+    name.to_owned()
+}
+
+/// Why the build did not link `file`.
+priv fn explain(root: str, file: str, includes: Map<str, str>, sources: Vec<str>) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let name = base_name(file)
+    let dir = std.path.parent(file) ?? ""
+    if includes.lookup(name) is .Some(by) { return "analyzed as part of $by, which includes it" }
+    for source in sources {
+        if source.starts_with(dir) && (try std.sys.Fs.read_link("$root/$source")).ok() is .Some(target) && base_name(target) == name { return "analyzed as $source, a link to it" }
+    }
+    let text = std.sys.Fs.read_text("$root/$file")?
+    if file.contains("win32") || name == "dirmod.c" || name == "open.c" || text.contains("Win32") && dir == "src/port" { return "Windows only" }
+    if text.contains("not expected to be compiled for backend") { return "client programs only" }
+    if text.contains("\nmain(") || text.contains("int main(") { return "a separate program" }
+    if dir.contains("/jit/llvm") || file.contains("openssl") || file.contains("gssapi") { return "an option this build was configured without" }
+    let parent = std.path.parent(dir) ?? ""
+    for makefile in ["$root/$dir/Makefile", "$root/$parent/Makefile"] {
+        if !std.sys.Fs.exists(makefile)? { continue }
+        let rules = std.sys.Fs.read_text(makefile)?
+        if rules.contains("Makefile.shlib") || rules.contains("proc.mk") { return "in a loadable module, not in the server" }
+    }
+    if dir == "src/port" || dir == "src/backend/port" { return "for platforms that lack something this one has" }
+    UNEXPLAINED.clone()
+}
+
+pub const UNEXPLAINED: str = "UNEXPLAINED: not linked into the server"
+
+/// The clang command that writes the IR of `file` to `output`.
+///
+/// -O1 gives SSA form and drops branches that cannot run; -fno-inline keeps calls as the source has
+/// them. -fwrapv and -fno-strict-aliasing are how Postgres is built: without -fwrapv, clang may
+/// delete an overflow check, and the error behind it.
+pub fn Tree.command(t: Tree, clang: str, file: str, output: str) -> std.sys.Command {
+    let c = std.sys.command(clang)
+    c.cwd = t.root.clone()
+    c.args = ["-S", "-emit-llvm", "-O1", "-fno-inline", "-fwrapv", "-fno-strict-aliasing", "-fno-discard-value-names", "-gline-tables-only", "-w", "-DBUILDING_DLL", "-U_FORTIFY_SOURCE", "-D_FORTIFY_SOURCE=0", "-Isrc/include", "-o", output.clone()]
+    for option in t.options { c.args.push(option.clone()) }
+    if file.ends_with(".h") {
+        // clang drops an inline function that nothing uses, unless it is marked as used.
+        for word in ["-Dinline=inline __attribute__((used))", "-include", "postgres.h", "-x", "c"] { c.args.push(word.clone()) }
+    }
+    c.args.push(file.clone())
+    c
+}
+
+/// Part of the server is missing from the facts, or nobody knows whether it is.
+pub fn Skipped.needs_attention(s: Skipped) -> bool {
+    s.because == UNEXPLAINED || s.skipped.ends_with(".c") && s.because.starts_with(DOES_NOT_COMPILE)
+}
+
+pub const DOES_NOT_COMPILE: str = "does not compile"

@@ -236,19 +236,19 @@ Deduplicated from the specs, in the order they should run. "Decides" names the d
 | 2 | **Linux behavior**: RUNTIME-P12, TYPES-P7, API-P10, BINDINGS-P1, CODEGEN-P10 | Do all results repeat on x86-64 and arm64, with distribution servers? | per-platform code, or none | M0 to M2 |
 | 3 | TOOLING-P5 | Does `BLOOD_CPU=generic` remove AVX2, std included? | rebuild std for packages, or require v3 and check at load | M0 |
 | 4 | RULES-P3 | How often is a drafted rule wrong? | agents draft with sampling, or much narrower rules and more `raw` | M0 |
-| 5 | RULES-P2, P5 | Are derived facts right? How much changes between versions? | which facts to build; what to hash | M0 to M2 |
-| 6 | A15, A16, A13 | Do anchors hold through `Map` and enum payloads? Can settings be faked in tests? Can an external package use `pgood`? | a lint against holders; where the settings layer lives; `[[library]]` | M0 |
+| 5 | RULES-P5 | How much do derived facts change between versions? (P2, whether they are right, is answered in 07.) | what to hash | M2 |
+| 6 | A15, A16, A13 | **Answered.** Anchors hold through every holder, but not through some generic functions; settings can be faked in tests; an external package cannot depend on `pgood` | the lint of 00 section 4.3 (AR-11); `[[library]]` | done |
 | 7 | BINDINGS-P2, P3, P4, P7, P8, P9 | Does the clang route hold for every version, type, layout and compiler flag? | per-version readers; field access only through pointers | M1 to M2 |
-| 8 | RUNTIME-P16, P17, P18 | Is a frame right after `COMMIT`? Does a failed load recover? | refresh in the commit shim; refuse reload | M1 to M3 |
+| 8 | RUNTIME-P17, P18 | Does a failed load recover? (P16, a frame after `COMMIT`, is answered: it is right.) | refuse reload | M1 to M3 |
 | 9 | RUNTIME-P15, P20 | Can Blood run during an abort, and inside the log hook? | C flags read later; a C-only log hook | M2 |
 | 10 | RULES-P4, BINDINGS-P5, P6 | Does the generated API work in a real server? Can one service hold 3,000 functions? | the shape of `pgapi`; a table for built-ins | M2 |
 | 11 | RULES-P1 | How much do class rules cover? | how rule work is staffed | M2 |
 | 12 | TOOLING-P9 | How large and slow are complete bindings? | whole API, or only the headers used | M2 |
 | 13 | TOOLING-P7, P8, P4 | Is the toolchain isolated? Do parallel builds corrupt a cache? Do images work with split distribution layouts? | a cache per project (R16); copying installs | M1 to M3 |
 | 14 | CODEGEN-P12, P13, P15, P11 | Does glue scale to 1,000 functions and every form? Do parallel aggregates work? | one glue file or many; aggregate state kinds | M3 to M4 |
-| 15 | RUNTIME-P13, P19, TYPES-P12, P17, P19, RULES-P6 | Is parked state right in caches, after `fork`, in parallel plans, on early `LIMIT` and after an extension is recreated? | accessor form; which entries may own state | M3 to M4 |
-| 16 | TYPES-P5, P10, P18 | Can flat types be declared as designed? Is the packed format stable? | annotation shape; our own codec | M4 |
-| 17 | TYPES-P9, P11, P13, P14, P15, P16 | Is the `jsonb` reader right? Arrays in place? Bad UTF-8? Other encodings? | fallbacks that cost a copy or a call | M3 to M5 |
+| 15 | RUNTIME-P13, P19, TYPES-P12, P19, RULES-P6 | Is parked state right in caches, after `fork`, in parallel plans, and after an extension is recreated? | accessor form; which entries may own state | M3 to M4 |
+| 16 | TYPES-P10, P18 | Is the packed format stable? (P5, flat types as designed, is answered: yes.) | our own codec | M4 |
+| 17 | TYPES-P9, P11, P15, P16 | Is the `jsonb` reader right? Arrays in place? Other encodings? | fallbacks that cost a copy or a call | M3 to M5 |
 | 18 | TOOLING-P2, P3, P6 | Do sanitizers and Valgrind see Blood code? Can the editor proxy relay safely? | which memory tools CI trusts | M0 to M5 |
 | 19 | API-P6, P7, P8, P9, P11, P12, P13 | Cost per row of callbacks; parallel scans; recovery; tree walking; deep hooks; shared memory | batching; raw-only features | M4 to M5 |
 | 20 | RUNTIME-P14 | Do soft errors work with `COPY ... ON_ERROR`? | soft errors, or hard ones only | M5 |
@@ -284,6 +284,7 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 
 | Priority | Request | What it removes |
 |---|---|---|
+| 0 | U12: two holes in the ownership checker that compile and read freed memory | a lint, and a gap in every promise about memory |
 | 1 | U1, U6: turn an address and length into a slice, read-only and writable | the one layout trick all zero-copy reads depend on |
 | 2 | U3: contain a trap in a closure passed to C; U5: trap on stack overflow in library builds | two ways to lose the whole backend |
 | 3 | U2: let a root grant `std.Unsafe` to a named dependency | tool-managed copies of `pgood` |
@@ -292,7 +293,7 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 
 ## 9. Gaps, stated plainly
 
-- **Linux is mostly untested**: only the boundary probe has run there (P7). So are musl, which Blood does not support, and Intel Macs, for which Blood has no toolchain.
+- **Linux arm64 is mostly untested**: only the boundary probe has run there (P7). Finished suites run on x86-64. So are musl, which Blood does not support, and Intel Macs, for which Blood has no toolchain.
 - **The fixes for the review's crash findings ran as C stand-ins**, not as Blood under generated glue. The exit criteria of M1 to M4 repeat them for real.
 - **`pgapi` ran against C stubs only.** RULES-P4 is the first run against a server.
 - **Probe programs for most RAN claims are still in local scratch space.** Until M0 moves them, only `probes/` can be reproduced by someone else.

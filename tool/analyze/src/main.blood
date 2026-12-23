@@ -1,0 +1,138 @@
+/// The command line: compile a tree, build the graph, write the facts, print a summary.
+namespace analyze
+
+@derive(cli.Command)
+priv struct Options {
+    @cli.Command(positional: true, value_name: "TREE", help: "a Postgres source tree that has been built") tree: str,
+    @cli.Command(short: "o", value_name: "FILE", default: "", help: "write facts here, one JSON object a line") output: str,
+    @cli.Command(value_name: "FUNCTION", help: "print how FUNCTION can throw (repeatable)") why: Vec<str>,
+    @cli.Command(help: "write static functions too") all: bool,
+    @cli.Command(help: "write what each function calls too") calls: bool,
+    @cli.Command(value_name: "PATH", default: "clang", help: "the clang to use") clang: str,
+    @cli.Command(short: "j", value_name: "N", default: "0", help: "compilations at once (0: one per processor)") jobs: u64,
+}
+
+/// Compiles every file of `t` and adds it to a graph. A file that fails joins the skipped ones.
+/// Files finish in any order but are added in order, so one tree always gives the same facts.
+priv fn compile(mut t: Tree, clang: str, jobs: u64, scratch: str) -> Graph needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let files: Vec<str> = []
+    for file in t.sources { files.push(file.clone()) }
+    for file in t.headers { files.push(file.clone()) }
+    let commands = [t.command(clang, files[i], "$scratch/$i.ll") for i in 0..files.len()]
+    let g = Graph.new()
+    let next: u64 = 0
+    // The compiler's complaint about each file that is done, "" if there was none.
+    let done: Vec<Option<str>> = [.None for _ in files]
+    let outputs: Vec<std.sys.Output> = []
+    let progress = std.sys.batch_progress()
+    let failed = std.sys.run_batch_each(commands, jobs, mut outputs, mut progress, { p, o =>
+        done[p.last_index] = .Some(if o.status is .Code(0) { "" } else { first_error(o.stderr) })
+        while next < files.len() && done[next] is .Some(complaint) {
+            let problem = if complaint == "" { add_file(mut g, "$scratch/$next.ll") } else { complaint.clone() }
+            if problem != "" { t.skipped.push(Skipped { skipped: files[next].clone(), because: "$DOES_NOT_COMPILE: $problem" }) }
+            next += 1
+        }
+        true
+    })
+    if failed is .Some(error) { fail error.clone() }
+    g
+}
+
+/// Adds the IR at `path` to the graph and deletes it. The answer is what went wrong, or "".
+priv fn add_file(mut g: Graph, path: str) -> str needs { std.sys.Fs } {
+    try {
+        g.add(Module.parse(std.sys.Fs.read_text(path)?))
+        std.sys.Fs.remove(path)?
+        ""
+    } catch {
+        std.sys.IoError { kind, .. } => "its IR is unreadable: $kind",
+        std.Malformed { .. } => "its IR is not UTF-8",
+    }
+}
+
+/// The compiler's first complaint, without the path in front of it.
+priv fn first_error(stderr: str) -> str {
+    for line in stderr.lines() {
+        if std.text.find_sub_in(line, 0, line.len(), "error: ") is .Some(at) { return line[at + 7..line.len()].clone() }
+    }
+    "no message"
+}
+
+/// `USE_ICU` and the like that this tree was configured with.
+priv fn build_options(config: str) -> Vec<str> {
+    [line.split_whitespace()[1].clone() for line in config.lines() if line.starts_with("#define USE_") && line.split_whitespace().len() > 1]
+}
+
+/// The quoted value of `#define NAME "value"`.
+priv fn defined_text(config: str, name: str) -> str {
+    for line in config.lines() {
+        if line.starts_with("#define $name \"") { return line.split("\"")[1].clone() }
+    }
+    ""
+}
+
+/// Counts of each verdict and of each reason for leaving a file out.
+priv fn summary(g: Graph, v: Verdicts, t: Tree, version: str) -> str {
+    let functions: u64 = 0
+    let counts: Map<str, u64> = Map.new()
+    let unknown: Vec<str> = []
+    for id in 0..g.functions.len() {
+        let f = g.functions[id]
+        if f.defined && !f.file.starts_with("/") { functions += 1; add_one(mut counts, v.throws[id].text()) }
+        if !f.defined && v.throws[id] == .Unknown { unknown.push(f.name.clone()) }
+    }
+    let out = "Postgres $version: ${t.sources.len()} files, ${t.headers.len()} headers, $functions functions\n"
+    out.push("  ${counts.lookup("error") ?? 0} can reach an error\n")
+    out.push("  ${counts.lookup("unknown") ?? 0} call something unknown, so count as able to\n")
+    out.push("  ${counts.lookup("indirect") ?? 0} call through a function pointer, so count as able to\n")
+    out.push("  ${counts.lookup("no") ?? 0} cannot\n")
+    if !unknown.is_empty() { unknown.sort(); out.push("unknown functions: ${std.text.join(unknown, " ")}\n") }
+    let reasons: Map<str, u64> = Map.new()
+    for s in t.skipped {
+        if s.needs_attention() { out.push("${s.skipped}: ${s.because}\n") }
+        else { add_one(mut reasons, if s.because.starts_with("analyzed as") { "analyzed as part of another file" } else { s.because }) }
+    }
+    out.push("${t.skipped.len()} files not analyzed on their own:\n")
+    reasons.for_each { reason, n => out.push("  $n $reason\n") }
+    out
+}
+
+priv fn add_one(mut counts: Map<str, u64>, key: str) { counts.insert(key.clone(), (counts.lookup(key) ?? 0) + 1) }
+
+/// Analyzes one tree. The answer is false if part of the server was left out.
+priv fn run(o: Options) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.os.Libc } fails { std.sys.IoError, std.Malformed, Unusable } {
+    let t = Tree.open(o.tree)?
+    let config = std.sys.Fs.read_text("${o.tree}/src/include/pg_config.h")?
+    let version = defined_text(config, "PG_VERSION")
+    let jobs: u64 = if o.jobs == 0 { std.sys.default_width() } else { o.jobs }
+    let scratch = std.r#test.TempDir.with_prefix("analyze")?
+    defer std.r#test.TempDir.close_quiet(move scratch)
+    let g = compile(mut t, o.clang, jobs, scratch.path())?
+    let v = g.verdicts(Externals.new())
+    if o.output != "" {
+        let facts = g.facts(v, Detail { statics: o.all, calls: o.calls })
+        let out = std.bytes.Bytes.new()
+        out.push_str(std.json.encode(Header { postgres: version.clone(), options: build_options(config), files: t.sources.len(), functions: facts.len() }))
+        out.push_byte('\n')
+        for s in t.skipped { out.push_str(std.json.encode(s)); out.push_byte('\n') }
+        for fact in facts { out.push_str(std.json.encode(fact)); out.push_byte('\n') }
+        std.sys.Fs.write(o.output, std.bytes.Bytes.into_vec(move out))?
+    }
+    std.sys.Stdio.write_out(summary(g, v, t, version))?
+    for name in o.why {
+        let answer = if g.find(name) is .Some(id) { g.explain(v, id) } else { "$name: no such function\n" }
+        std.sys.Stdio.write_out(answer)?
+    }
+    !t.skipped.any({ s => s.needs_attention() })
+}
+
+pub fn main() -> u8 needs { std.sys.Host, std.os.Libc } {
+    try {
+        if run(cli.parse<Options>(std.os.args())?)? { 0 } else { 1 }
+    } catch {
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("analyze: $path: $kind"); 2 },
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("analyze: a file is not UTF-8"); 2 },
+        Unusable { message } => { std.sys.Stdio.eprintln("analyze: $message"); 2 },
+        usage => cli.report(usage),
+    }
+}

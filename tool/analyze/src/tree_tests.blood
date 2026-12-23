@@ -1,0 +1,13 @@
+namespace analyze
+
+test "only included C files are fragments" {
+    let names = included_sources("#include \"postgres.h\"\n#include \"regc_lex.c\"\n#include \"utils/data.c\"\n")
+    assert names == ["regc_lex.c", "data.c"]
+}
+
+test "a file that should be in the server and is not needs attention" {
+    assert Skipped { skipped: "src/backend/a.c", because: "$DOES_NOT_COMPILE: no" }.needs_attention()
+    assert Skipped { skipped: "src/backend/a.c", because: UNEXPLAINED.clone() }.needs_attention()
+    assert !Skipped { skipped: "src/include/port/win.h", because: "$DOES_NOT_COMPILE: no" }.needs_attention()
+    assert !Skipped { skipped: "src/timezone/zic.c", because: "a separate program" }.needs_attention()
+}

@@ -1,0 +1,85 @@
+/// What is written for each function: one JSON object a line, sorted by name.
+namespace analyze
+
+/// The first line of a facts file.
+@derive(std.Json)
+pub struct Header { pub postgres: str, pub options: Vec<str>, pub files: u64, pub functions: u64 }
+
+/// Absent keys mean "no evidence", never "no". Only `throws: "no"` is a proof.
+@derive(std.Json)
+pub struct Fact {
+    pub function: str
+    pub file: str
+    /// "no", or how it can: "error", "unknown" (an external function) or "indirect" (a function pointer).
+    pub throws: str
+    /// The next function on the shortest way to the throw.
+    @std.Json(omit_empty: true) pub via: str
+    @std.Json(omit_empty: true) pub raises: Vec<Raise>
+    /// It may return NULL: "itself", or the function whose NULL it passes on.
+    @std.Json(omit_empty: true) pub returns_null: str
+    /// "always" or "sometimes".
+    @std.Json(omit_empty: true) pub allocates: str
+    /// "current" if every allocation is surely in the caller's current context, else "other".
+    @std.Json(omit_empty: true) pub context: str
+    /// Conditions that assert builds check in the function itself.
+    @std.Json(omit_empty: true) pub asserts: Vec<str>
+    /// Parameters that may be stored in memory that outlives the call: "x", or "x in y" if parameter
+    /// y points at that memory.
+    @std.Json(omit_empty: true) pub keeps: Vec<str>
+    @std.Json(omit_empty: true) pub frees: Vec<str>
+    /// The functions it calls. Function pointers appear as "(function pointer)".
+    @std.Json(omit_empty: true) pub calls: Vec<str>
+}
+
+priv fn stored_names(f: Function, stores: Vec<Store>) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in stores {
+        if s.param >= f.params.len() { continue }
+        out.push(if s.into is .Some(p) && p < f.params.len() { "${f.params[s.param]} in ${f.params[p]}" } else { f.params[s.param].clone() })
+    }
+    out.sort()
+    out
+}
+
+/// How much to write: `static` functions, and the list of calls of each function.
+@derive(Copy) pub struct Detail { pub statics: bool, pub calls: bool }
+
+/// The facts about every function that is public, or that `detail` asks for.
+pub fn Graph.facts(g: Graph, v: Verdicts, detail: Detail) -> Vec<Fact> {
+    let nullable = g.nullable()
+    let allocates = g.allocates()
+    let stores = g.stores()
+    let freed = g.freed()
+    let out: Vec<Fact> = []
+    for id in 0..g.functions.len() {
+        let f = g.functions[id]
+        if !f.defined || !detail.statics && !f.public || f.file.starts_with("/") { continue }
+        let (when, current) = allocates[id]
+        let callees: Vec<str> = if detail.calls { [g.functions[c.to].name.clone() for c in f.calls] } else { [] }
+        callees.sort()
+        callees.dedup()
+        out.push(Fact {
+            function: f.name.clone(), file: f.file.clone(), throws: v.throws[id].text(),
+            via: if v.via[id] is .Some(site) { g.functions[site.to].name.clone() } else { "" },
+            raises: [r.clone() for r in f.raises if r.level != ""],
+            returns_null: match nullable[id] { .None => "", .Some(by) => if by == id { "itself" } else { g.functions[by].name.clone() } },
+            allocates: match when { .No => "", .Sometimes => "sometimes", .Always => "always" },
+            context: if when == .No { "" } else if current { "current" } else { "other" },
+            asserts: f.asserts.clone(), keeps: stored_names(f, stores[id]),
+            frees: [f.params[p].clone() for p in freed[id] if p < f.params.len()], calls: callees,
+        })
+    }
+    out.sort_by { a, b => a.function.cmp(b.function).then(a.file.cmp(b.file)) }
+    out
+}
+
+/// The way from a function to its throw, one call a line.
+pub fn Graph.explain(g: Graph, v: Verdicts, id: u64) -> str {
+    let out = "${g.functions[id].name}: ${v.throws[id].text()}\n"
+    let at = id
+    while v.via[at] is .Some(site) {
+        out.push("  ${g.functions[at].file}:${site.line}: ${g.functions[at].name} calls ${g.functions[site.to].name}\n")
+        at = site.to
+    }
+    out
+}
