@@ -1,0 +1,5 @@
+namespace wrong
+
+@pg.fn @pg.operator(name: "<<<", commutator: ">>>") pub fn less(a: i32, b: i32) -> bool { a < b }
+
+// check src/wrong.blood:3:8: the commutator of `<<<` would be operator >>> (int4, int4), which this extension does not make [PG0308]

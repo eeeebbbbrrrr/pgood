@@ -1,0 +1,7 @@
+namespace wrong
+
+pub layer Index: pgapi.IndexAmRoutine_calls {
+    fn ambuildempty(index: pgapi.Relation) fails { pgood.Error } { }
+}
+
+// check src/wrong.blood:3:1: Postgres calls more of IndexAmRoutine than this extension has: amvalidate (pgapi.IndexAmRoutine_calls_anytime) [PG0108]

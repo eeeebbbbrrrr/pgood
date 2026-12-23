@@ -13,7 +13,7 @@ test "what Postgres calls by itself" {
     let r = exported("namespace a\n@pg.init pub fn i() { }\n@pg.callback(type: \"MemoryContextCallbackFunction\") pub fn c(at: u64) { }\n@pg.hook(emit_log, before) pub fn h(e: u64) { }\n@pg.callback_addresses\npub extern service S { fn x() -> u64 }")
     assert std.text.join([e.symbol() for e in r], " ") == "pgood_init pgood_callback_c pgood_hook_emit_log a.S"
     assert refused("@pg.callback(type: \"MemoryContextCallbackFunction\")\npub fn c() { }") == "3:1 this callback takes one `u64` and returns nothing"
-    assert refused("@pg.hook(planner, around)\npub fn h(e: u64) { }") == "2:1 only @pg.hook(emit_log, before) is implemented so far"
+    assert refused("@pg.hook(planner, around)\npub fn h(e: u64) { }") == "2:1 @pg.hook is only for (emit_log, before). Any other hook is a layer: `pub layer OnStart: pgapi.ExecutorStart_hook { .. }`, see docs/callbacks.md"
     assert refused("@pg.callback_addresses pub service S { }") == "2:24 @pg.callback_addresses goes on an `extern` service"
 }
 test "what a test must end with" {

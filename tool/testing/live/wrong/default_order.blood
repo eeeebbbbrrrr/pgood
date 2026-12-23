@@ -1,0 +1,7 @@
+namespace wrong
+
+@pg.fn pub fn a(@pg.arg(default: "1") n: i32, m: i32) -> i32 { n + m }
+@pg.fn pub fn b(@pg.arg(variadic) all: Vec<i32>, last: i32) -> i32 { last }
+
+// check src/wrong.blood:3:8: `m` has no default, but an argument before it has one [PG0307]
+// check src/wrong.blood:4:8: `all` is variadic, so it must be the last argument [PG0307]

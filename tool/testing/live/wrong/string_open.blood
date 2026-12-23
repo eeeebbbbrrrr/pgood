@@ -1,0 +1,6 @@
+namespace wrong
+
+@pg.fn pub fn a() -> str { "never ends }
+@pg.fn pub fn b() -> i32 { 1 }
+
+// check src/wrong.blood:3:28: this string has no end [PG0101]

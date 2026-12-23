@@ -1,0 +1,7 @@
+namespace wrong
+
+pub struct Inner { a: i32 }
+@pg.composite pub struct Outer { inner: Inner, name: str }
+@pg.fn pub fn a(o: Outer) -> i32 { o.inner.a }
+
+// check src/wrong.blood:4:41: no SQL type stands for `wrong.Inner` [PG0201]

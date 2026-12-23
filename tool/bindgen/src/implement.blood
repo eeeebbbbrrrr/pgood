@@ -46,7 +46,7 @@ pub fn implement(callbacks: str, layers: Vec<Layer>) -> Joined fails { std.json.
             let p = pieces[i]
             let name = if p.kind == "parameter" { l.service[10..l.service.len()].clone() } else { entry_name(p.callback) }
             let state = if p.state == 0 { "" } else { l.state(p) }
-            if p.state > 0 && state == "" { j.problems.push((n, "the type of the author's state is not in the parameters of ${entry_name(p.callback)}")); continue }
+            if p.state > 0 && state == "" { j.problems.push((n, "${entry_name(p.callback)} needs one more parameter at its end, for your own state: `mut state: T`, with a type of yours. pgood takes the type from there")); continue }
             addresses.push("    @c_symbol(\"entry_$name\") fn $name() -> std.ffi.MutPtr<()>;\n")
             let include = "\n#include \"${p.header}\"\n"       // once: not every header has a guard
             if p.header != "" && !j.c.contains(include) { j.c.push(include) }

@@ -127,9 +127,9 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
         "init" => .Init
         "trigger" => .Trigger
         "event_trigger" => .EventTrigger
-        "callback" => { if n.text("type") != "MemoryContextCallbackFunction" { fail wrong(n.span, NOT_YET, "only @pg.callback(type: \"MemoryContextCallbackFunction\") is implemented so far") }
+        "callback" => { if n.text("type") != "MemoryContextCallbackFunction" { fail wrong(n.span, NOT_YET, "@pg.callback is only for (type: \"MemoryContextCallbackFunction\"). Any other callback is a layer for a service of `callbacks`, which has the name of the function that takes it and of its argument") }
             .Callback }
-        _ => { if [a.value.clone() for a in n.args] != [.Name("emit_log"), .Name("before")] { fail wrong(n.span, NOT_YET, "only @pg.hook(emit_log, before) is implemented so far") }
+        _ => { if [a.value.clone() for a in n.args] != [.Name("emit_log"), .Name("before")] { fail wrong(n.span, NOT_YET, "@pg.hook is only for (emit_log, before). Any other hook is a layer: `pub layer OnStart: pgapi.ExecutorStart_hook { .. }`, see docs/callbacks.md") }
             .LogHook }
     }
     for p in s.params {

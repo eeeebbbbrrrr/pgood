@@ -1,0 +1,8 @@
+namespace wrong
+
+@pg.fn @pg.operator(name: "<->") pub fn far(a: i32, b: i32, c: i32) -> i32 { a - b - c }
+@pg.fn @pg.operator(name: "near") pub fn near(a: i32, b: i32) -> i32 { a - b }
+@pg.fn @pg.operator(name: "+-") pub fn odd(a: i32, b: i32) -> i32 { a - b }
+
+// check src/wrong.blood:4:8: operator `near` can only use + - * / < > = ~ ! @ # % ^ & | ` ? [PG0301]
+// check src/wrong.blood:5:8: operator `+-` cannot end in + or - without one of ~!@#%^&|`? in it [PG0301]

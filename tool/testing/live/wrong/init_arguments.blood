@@ -1,0 +1,6 @@
+namespace wrong
+
+@pg.init pub fn start(n: i32) { }
+@pg.init pub fn again() { }
+
+// check src/wrong.blood:3:10: @pg.init takes nothing and returns nothing [PG0105]

@@ -1,0 +1,6 @@
+namespace wrong
+
+@pg.hook(ExecutorStart, before)
+pub fn on_start() { }
+
+// check src/wrong.blood:3:1: @pg.hook is only for (emit_log, before). Any other hook is a layer: `pub layer OnStart: pgapi.ExecutorStart_hook { .. }`, see docs/callbacks.md [PG0107]

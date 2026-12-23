@@ -5,5 +5,6 @@ test "where a script stopped, from what the log of each major says" {
     // 1 + 25 + 23 characters come before the bad statement.
     assert stopped_at("ERROR:  old\n9 ERROR:  syntax error at or near \"SELCT\" at character 51\n9 QUERY:  ..", "syntax error at or near \"SELCT\"", w) == 4
     assert stopped_at("9 ERROR:  bad\n9 CONTEXT:  SQL statement \"SELCT 1\"\n\textension script file \"geo--0.1.0.sql\", near line 4\n", "bad", w) == 4
+    assert stopped_at("9 ERROR:  bad\n9 CONTEXT:  extension script file \"geo--0.1.0.sql\", near line 1\n", "bad", w) == 3       // past the comment
     assert stopped_at("9 ERROR:  bad\n", "bad", w) == 0 && stopped_at("", "bad", w) == 0
 }

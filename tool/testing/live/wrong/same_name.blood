@@ -1,0 +1,7 @@
+namespace wrong
+
+@pg.fn(name: "a") pub fn one(n: i32) -> i32 { n }
+@pg.fn(name: "a") pub fn two(n: i32) -> i64 { 1 }
+@pg.fn(name: "a") pub fn three(n: i64) -> i64 { n }
+
+// check src/wrong.blood:4:19: two items make function a(int4) [PG0302]

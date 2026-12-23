@@ -65,7 +65,13 @@ priv fn Dev.have_database(d: Dev, database: str, fresh: bool) needs { std.sys.Ho
 pub fn stopped_at(log: str, message: str, w: Wanted) -> u64 {
     let from = log.rfind("ERROR:  $message") ?? return 0
     let end = log[from..log.len()].clone()
-    if number_after(end, "near line ") is .Some(n) { return n }
+    if number_after(end, "near line ") is .Some(n) {
+        // A statement begins where the one before it ended, so with the comments above it.
+        let lines = w.script.split("\n")
+        let at = n
+        while at > 0 && at < lines.len() && (lines[at - 1].trim().is_empty() || lines[at - 1].starts_with("--") || lines[at - 1].starts_with("\\echo")) { at += 1 }
+        return at
+    }
     let first = end.split("\n")[0].clone()
     let n = number_after(first, " at character ") ?? return 0
     // Postgres empties lines that start with \echo, and puts the library's name in, before it counts.

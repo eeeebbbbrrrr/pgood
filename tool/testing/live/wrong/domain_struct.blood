@@ -1,0 +1,5 @@
+namespace wrong
+
+@pg.domain(check: "VALUE > 0") pub struct Percent { v: i32 }
+
+// check src/wrong.blood:3:1: @pg.domain goes on a refined type, not on a struct [PG0103]

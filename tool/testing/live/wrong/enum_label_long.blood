@@ -1,0 +1,6 @@
+namespace wrong
+
+@pg.enum pub enum Size { @pg.label("a label that is much longer than the sixty-three bytes that Postgres allows") Big }
+@pg.fn pub fn a(s: Size) { }
+
+// check src/wrong.blood:3:10: label: `a label that is much longer than the sixty-three bytes that Postgres allows` has 75 bytes, and Postgres would cut it at 63 [PG0301]

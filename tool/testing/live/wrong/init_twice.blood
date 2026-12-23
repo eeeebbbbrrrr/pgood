@@ -1,0 +1,6 @@
+namespace wrong
+
+@pg.init pub fn start() { }
+@pg.init pub fn again() { }
+
+// check src/wrong.blood:4:1: an extension has one @pg.init function, and the first is at src/wrong.blood:3 [PG0302]

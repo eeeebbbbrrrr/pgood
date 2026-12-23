@@ -1,0 +1,10 @@
+namespace wrong
+
+fn take(move s: str) -> u64 { s.len() }
+@pg.fn pub fn a(s: str) -> i32 {
+    let own = s.clone()
+    let n = take(move own)
+    (n + own.len()).to_i32()
+}
+
+// check src/wrong.blood:7:10: use of moved value `own` (moved at expr 5) — `.clone()` `own` before moving it [use_after_move]

@@ -38,7 +38,7 @@ test "a context is no SQL argument, and handles live in it" {
 test "a type that SQL does not have is an error" {
     for t in ["u64", "pgood.Array<str>", "Option<Option<i32>>", "Vec<Vec<i32>>", "Map<i32, i32>"] {
         let r = try { let _ = glue(exported("namespace a\n@pg.fn pub fn f(a: $t) { }"), [], false)?; "" } catch { source.Problem { span, why } => "${span.line} $why", _ => "?" }
-        assert r == "2 no SQL type stands for `$t`"
+        assert r.starts_with("2 no SQL type stands for `$t`")
     }
 }
 test "tests are created apart from the functions" {

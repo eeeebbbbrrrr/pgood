@@ -1,0 +1,7 @@
+namespace wrong
+
+@pg.fn @pg.test pub fn a() { }
+@pg.fn(immutable) @pg.init pub fn b() { }
+
+// check src/wrong.blood:3:8: @pg.fn and @pg.test cannot be on one function [PG0106]
+// check src/wrong.blood:4:19: @pg.fn and @pg.init cannot be on one function [PG0106]

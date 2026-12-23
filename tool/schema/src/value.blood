@@ -148,8 +148,9 @@ pub fn Owns.given(o: Owns, typ: str) -> Option<Given> {
     let e = inside(t, "Vec<", ">") ?? inside(t, "[", "]") ?? ""
     let one = inside(e, "Option<", ">") ?? e
     if element(one, true) is .Some(sql) { return .Some(word("$sql[]", "pgood.array_out<$e, $one>(x)?", true)) }
+    let sql = o.sql(t)?            // first, because `writes` is only for types that have one
     let own = word("", o.writes(t, "x", "oid_"), true)
-    own.sql = o.sql(t)?
+    own.sql = sql
     own.typed = o.typed(t)
     .Some(own)
 }

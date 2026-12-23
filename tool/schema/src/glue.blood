@@ -76,7 +76,18 @@ priv fn Glue.add_callback(mut g: Glue, i: source.Export) {
     g.c.push("}\n")
 }
 
-priv fn no_such(t: source.TypeText) -> source.Problem { source.Problem { span: t.span.clone(), code: "PG0201", why: "no SQL type stands for `${t.text}`${if yours(t.text) { ". Give it one with @pg.composite, @pg.enum or @pg.type" } else { "" }}" } }
+priv fn no_such(t: source.TypeText) -> source.Problem {
+    let hint: str = match t.text {
+        "u16" | "u32" | "u64" | "usize" => ". SQL's integers are i16, i32 and i64"
+        "int" | "integer" | "int4" => ". Write `i32`"
+        "bigint" | "int8" => ". Write `i64`"
+        "String" | "string" | "text" | "varchar" => ". Write `str`"
+        "float" | "double" | "float8" => ". Write `f64`"
+        "boolean" => ". Write `bool`"
+        _ => if yours(t.text) { ". Give it one with @pg.composite, @pg.enum or @pg.type" } else { "" }
+    }
+    source.Problem { span: t.span.clone(), code: "PG0201", why: "no SQL type stands for `${t.text}`$hint" }
+}
 /// Whether it looks like a type of the author.
 priv fn yours(t: str) -> bool { let name = t[(t.rfind(".") catch { _ => { return !t.is_empty() && t.byte(0) >= 'A' && t.byte(0) <= 'Z' && !t.contains("<") } }) + 1..t.len()]
     !t.starts_with("pg") && !t.starts_with("std.") && !name.contains("<") }

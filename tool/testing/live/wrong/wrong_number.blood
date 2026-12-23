@@ -1,0 +1,7 @@
+namespace wrong
+
+@pg.fn pub fn half(n: i64) -> i32 { n / 2 }
+@pg.fn pub fn third(n: i32) -> f64 { n / 3.0 }
+
+// check src/wrong.blood:3:37: expected `i32`, found `i64` [type_mismatch]
+// check src/wrong.blood:4:42: expected `i32`, found `f64` [type_mismatch]

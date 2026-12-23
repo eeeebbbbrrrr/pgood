@@ -1,0 +1,7 @@
+namespace wrong
+
+@pg.fn @pg.operator(name: "<->") pub fn far(a: i32, b: i32, c: i32) -> i32 { a - b - c }
+@pg.fn @pg.operator(name: "far") pub fn near(a: i32, b: i32) -> i32 { a - b }
+@pg.operator(name: "+++") pub fn alone(a: i32, b: i32) -> i32 { a + b }
+
+// check src/wrong.blood:5:1: @pg.operator needs @pg.fn on the same function [PG0103]

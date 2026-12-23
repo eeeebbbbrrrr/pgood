@@ -84,6 +84,7 @@ priv fn fault_in(d: str, package: str, glue: str, w: Projected) -> (Fault, bool)
     let head = lines[0].clone()
     let at: (str, u64, u64) = ("", 0, 0)
     let more: Vec<str> = []
+    if !(lines.any { l => l.trim().starts_with("--> ") }) { at = named_place(head, package, w) ?? at }
     for l in lines[1..lines.len()] {
         let t = l.trim()
         if at.0.is_empty() && t.starts_with("--> ") { at = place(t[4..t.len()].clone()) ?? at }
@@ -102,6 +103,7 @@ priv fn fault_in(d: str, package: str, glue: str, w: Projected) -> (Fault, bool)
         head = head[colon + 2..head.len()].clone()
     }
     if !at.0.is_empty() { head = head[0..head.rfind(" at ${at.0}:${at.1}:${at.2}") ?? head.len()].clone() }
+    if head.contains(" ($package:") { head = head[0..head.rfind(" ($package:") ?? head.len()].clone() }
     if head.ends_with(")") { head = head[0..head.rfind(" (") ?? head.len()].clone() }
     if code == "service_wiring" && head.contains("declares no `ffi`") {
         // Blood explains its rule. The author needs to know what to write.
@@ -154,4 +156,22 @@ pub fn slice(text: str, words: Vec<str>) -> str {
     let out: Vec<str> = []
     for b in text.split("\n\n") { if (words.any { w => b.contains(w) }) { out.push(b.trim_end().clone()) } }
     std.text.join(out, "\n\n")
+}
+
+/// Blood gives no place for some mistakes in a layer, but says which: `.. (geo:geo.OnStart) at expression 2`. Then it is the
+/// line where that begins.
+priv fn named_place(head: str, package: str, w: Projected) -> Option<(str, u64, u64)> {
+    let from = head.rfind(" ($package:") ?? return .None
+    let path = head[from + package.len() + 3..head.len()].clone()
+    path = path[0..path.find(")") ?? return .None].clone()
+    let name = path[(path.rfind(".") ?? return .None) + 1..path.len()].clone()
+    for (file, text) in w.files {
+        let lines = text.split("\n")
+        for n in 0..lines.len() { for word in ["layer", "fn"] {
+            let l = " ${lines[n]}"
+            let end = (l.find(" $word $name") ?? continue) + word.len() + 2 + name.len()
+            if end < l.len() && ":<( ".contains(l[end..end + 1]) { return .Some(("$package/$file", n + 1, 1)) }
+        } }
+    }
+    .None
 }

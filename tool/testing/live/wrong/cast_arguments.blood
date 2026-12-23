@@ -1,0 +1,6 @@
+namespace wrong
+
+@pg.composite pub struct Pair { a: i32, b: i32 }
+@pg.fn @pg.cast(implicit) pub fn to_pair(a: i32, b: i32) -> Pair { Pair { a, b } }
+
+// check src/wrong.blood:4:27: a cast takes one argument, and `wrong.to_pair` takes 2 [PG0308]

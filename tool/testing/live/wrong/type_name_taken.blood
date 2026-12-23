@@ -1,0 +1,6 @@
+namespace wrong
+
+@pg.composite(name: "point") pub struct Point { x: f64, y: f64 }
+@pg.fn pub fn a(p: Point) -> f64 { p.x }
+
+// check src/wrong.blood:3:30: Postgres has a type `point` itself (in 18), and every use of the name would mean that one: choose another, or put it in a schema with @pg.schema [PG0313]

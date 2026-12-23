@@ -1,0 +1,8 @@
+namespace wrong
+
+pub struct P { x: i32 }
+@pg.fn pub fn P.double(p: P) -> i32 { p.x * 2 }
+@pg.fn pub fn first<T>(x: T) -> i32 { 1 }
+
+// check src/wrong.blood:4:8: a function that Postgres calls cannot be generic or a method [PG0105]
+// check src/wrong.blood:5:8: a function that Postgres calls cannot be generic or a method [PG0105]

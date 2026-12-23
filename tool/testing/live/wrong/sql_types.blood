@@ -1,5 +1,10 @@
 namespace wrong
 
-@pg.fn pub fn a(n: u64) { }
+@pg.fn pub fn a(n: int) -> String { "x" }
+@pg.fn pub fn b(x: Option<Option<i32>>) -> i32 { 1 }
+@pg.fn pub fn c(x: (i32, i32)) -> i32 { 1 }
 
-// check src/wrong.blood:3:20: no SQL type stands for `u64` [PG0201]
+// check src/wrong.blood:3:20: no SQL type stands for `int`. Write `i32` [PG0201]
+// check src/wrong.blood:3:28: no SQL type stands for `String`. Write `str` [PG0201]
+// check src/wrong.blood:4:20: no SQL type stands for `Option<Option<i32>>` [PG0201]
+// check src/wrong.blood:5:20: no SQL type stands for `(i32, i32)` [PG0201]

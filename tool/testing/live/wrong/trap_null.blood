@@ -1,0 +1,6 @@
+namespace wrong
+
+@pg.fn pub fn a(n: Option<i32>) -> i32 { n + 1 }
+@pg.fn pub fn b(s: str) -> str { s.upper() }
+
+// check src/wrong.blood:3:46: expected `std.Option<i32>`, found `u64` [type_mismatch]
