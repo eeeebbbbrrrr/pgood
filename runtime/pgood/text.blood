@@ -51,7 +51,7 @@ pub fn Name.datum(n: Name) -> pgsys.Datum { pgsys.Datum { v: n.d } }
 priv fn varlena(d: u64) -> std.ffi.MutPtr<pgsys.varlena> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(d) }
 /// Where the contents are, and how long they are. A copy is made only of what is compressed or stored elsewhere, in the
 /// current context.
-priv fn opened(d: u64) -> (u64, u64) needs { pgsys.Raw } fails { Error } {
+@inline priv fn opened(d: u64) -> (u64, u64) needs { pgsys.Raw } fails { Error } {
     let p = pgsys.pg_detoast_datum_packed(varlena(d))?
     // Untyped, because from 19 these are functions of a void pointer.
     (pgsys.VARDATA_ANY(std.ffi.MutPtr.from_raw(p.raw())).raw(), pgsys.VARSIZE_ANY_EXHDR(std.ffi.MutPtr.from_raw(p.raw())))
@@ -63,36 +63,45 @@ priv fn length_at(p: u64) -> u64 needs { std.Unsafe } {
     n
 }
 
-/// Text of the server as UTF-8: no copy if it is that already.
-pub fn text_in(cx: Context, p: u64, n: u64) -> view str from { cx } needs { pgsys.Raw } fails { Error } {
+/// Text of the server as UTF-8: no copy if it is that already. The usual case is inline: Blood returns a view in two halves
+/// and reads it as one, for which a processor waits longer than for all the rest.
+@inline pub fn text_in(cx: Context, p: u64, n: u64) -> view str from { cx } needs { pgsys.Raw } fails { Error } {
+    if is_utf8() { return lend_str<Context>(cx, p, n) }
     let (q, m) = readable(p, n)?
     lend_str<Context>(cx, q, m)
 }
+@inline priv fn is_utf8() -> bool needs { pgsys.Raw } { pgsys.GetDatabaseEncoding() == pgsys.PG_UTF8.to_i32() }
 priv fn readable(p: u64, n: u64) -> (u64, u64) needs { pgsys.Raw } fails { Error } {
-    if pgsys.GetDatabaseEncoding() == pgsys.PG_UTF8.to_i32() || is_ascii(p, n) { return (p, n) }
+    if is_ascii(p, n) { return (p, n) }
     // Checks the bytes of a SQL_ASCII database, and returns their own address.
     let q = pgsys.pg_server_to_any(std.ffi.MutPtr.from_raw(p), n.to_i32(), pgsys.PG_UTF8.to_i32())?.raw()
     (q, if q == p { n } else { length_at(q) })
 }
 priv fn is_ascii(p: u64, n: u64) -> bool needs { std.Unsafe, Core } { std.bytes.find_non_ascii(lend_slice<u64, u8>(p, p, n), 0, n) == n }
-pub fn bytes_in(cx: Context, p: u64, n: u64) -> [u8] from { cx } needs { std.Unsafe, Core } { lend_slice<Context, u8>(cx, p, n) }
+@inline pub fn bytes_in(cx: Context, p: u64, n: u64) -> [u8] from { cx } needs { std.Unsafe, Core } { lend_slice<Context, u8>(cx, p, n) }
 /// The address and length of `s` in the server's encoding, valid as long as `s` and the current context.
-priv fn to_server(s: str) -> (u64, u64) needs { pgsys.Raw } fails { Error } {
+@inline priv fn to_server(s: str) -> (u64, u64) needs { pgsys.Raw } fails { Error } {
     let (p, n) = (address_of<u8>(s), s.len())
-    if std.bytes.find_byte(s, 0, n, 0) != n { fail Error.new(pgsys.ERRCODE_CHARACTER_NOT_IN_REPERTOIRE, "a text of PostgreSQL cannot contain a zero byte") }
-    if pgsys.GetDatabaseEncoding() == pgsys.PG_UTF8.to_i32() { return (p, n) }
+    if std.bytes.find_byte(s, 0, n, 0) != n { no_zero_byte()? }
+    if is_utf8() { return (p, n) }
+    converted_at(p, n)?
+}
+priv fn converted_at(p: u64, n: u64) -> (u64, u64) needs { pgsys.Raw } fails { Error } {
+    if is_ascii(p, n) { return (p, n) }
     let q = pgsys.pg_any_to_server(std.ffi.MutPtr.from_raw(p), n.to_i32(), pgsys.PG_UTF8.to_i32())?.raw()
     (q, if q == p { n } else { length_at(q) })
 }
+@cold priv fn no_zero_byte() fails { Error } { fail Error.new(pgsys.ERRCODE_CHARACTER_NOT_IN_REPERTOIRE, "a text of PostgreSQL cannot contain a zero byte") }
+@cold priv fn too_long(n: u64) fails { Error } { fail Error.new(pgsys.ERRCODE_PROGRAM_LIMIT_EXCEEDED, "a value of $n bytes is too long") }
 
 // ---- results: each makes the value in the current context, with one copy
 
-pub fn text_out(s: str) -> u64 needs { pgsys.Raw } fails { Error } { let (p, n) = to_server(s)?
+@inline pub fn text_out(s: str) -> u64 needs { pgsys.Raw } fails { Error } { let (p, n) = to_server(s)?
     varlena_of(p, n)? }
 /// A `bytea` has the form of a `text`.
-pub fn bytes_out(b: [u8]) -> u64 needs { pgsys.Raw } fails { Error } { varlena_of(address_of<u8>(b), b.len())? }
-priv fn varlena_of(p: u64, n: u64) -> u64 needs { pgsys.Raw } fails { Error } {
-    if n > pgsys.MaxAllocSize - 4 { fail Error.new(pgsys.ERRCODE_PROGRAM_LIMIT_EXCEEDED, "a value of $n bytes is too long") }
+@inline pub fn bytes_out(b: [u8]) -> u64 needs { pgsys.Raw } fails { Error } { varlena_of(address_of<u8>(b), b.len())? }
+@inline priv fn varlena_of(p: u64, n: u64) -> u64 needs { pgsys.Raw } fails { Error } {
+    if n > pgsys.MaxAllocSize - 4 { too_long(n)? }
     pgsys.cstring_to_text_with_len(std.ffi.MutPtr.from_raw(p), n.to_i32())?.raw()
 }
 pub fn name_out(s: str) -> u64 needs { pgsys.Raw } fails { Error } {

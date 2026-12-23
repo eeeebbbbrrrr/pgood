@@ -666,18 +666,24 @@ A hook that only calls the rest of its chain adds about 7 ns on macOS (18.6 and 
 
 **The goal of costing no more than pgrx is met, except in one row.** A function that could call Postgres and does not pays 0.7 ns more. A second run put the pinned Blood and pgrx in the same order in every row. Between the runs, the pinned Blood's times per call moved by up to 0.6 ns (1.2 for 100 calls) and its times per row by up to 4. So the 0.7 ns, seen in both runs with quartiles that do not overlap, is small but real. Per row, the first two rows do not tell the pinned Blood from C.
 
-**Through `@pg.fn`, with the conversions of 03.** Same machine and method, Postgres 18.7, two runs that agree within 5 ns. The loop that times calls is another one than above and adds about 1.8 ns to each, so compare with C in this table only. pgrx was not run again.
+**Through `@pg.fn`, with the conversions of 03.** C, PGOOD and pgrx 0.20.1 on one server and one pinned core, x86-64 Linux, Postgres 18.7, a UTF-8 database, lower quartile of 15 sessions. The loop that times calls is another one than above and adds about 1.8 ns to each.
 
-| Function | ns per call: C | PGOOD | ns per row: C | PGOOD |
-|---|---|---|---|---|
-| Return an `int4` or `int8` | 3.5 | 5.1 | 146 | 146 |
-| `Option<i32>`, beside an argument that must not be NULL | 3.5 | 10.3 | 147 | 151 |
-| Sum `[f64]`, four elements | 9.9 | 13 to 15 | 157 | 159 to 163 |
-| Count a letter in a `str` | 10 | 27 to 28 | 152 | 177 to 180 |
-| The same through `Text` and `as_str()?` | 10 | 39 | 152 | 187 |
-| Return a `str` argument, which is one copy | 10 | 60 to 65 | 170 | 227 to 231 |
+| Function | ns per call: C | PGOOD | pgrx | ns per row: C | PGOOD | pgrx |
+|---|---|---|---|---|---|---|
+| Return an `int4` | 3.5 | 5.2 | 8.5 | 143 | 144 | 150 |
+| Return an `int8` | 3.5 | 5.2 | 8.4 | 142 | 144 | 148 |
+| `Option<i32>`, beside an argument that must not be NULL | 3.6 | **10.5** | **8.5** | 143 | 150 | 149 |
+| Count a letter in a `str` | 9.6 | 22.5 | 29.1 | 150 | 168 | 177 |
+| The same through `Text` and `as_str()?` | 9.6 | 32.4 | | 150 | 180 | |
+| Return a `str` argument, one copy | 10.5 | 35.4 | 38.4 | 167 | 188 | 185 |
+| Return a text that Blood owns | | 40.3 | 49.6 | | 206 | 200 |
+| Sum `[f64]`, four elements | 10.0 | 13.1 | 76.7 | 158 | 160 | 226 |
 
-Numbers and arrays cost what they should. **Text does not yet.** Counting a letter now costs 25 to 28 ns per row more than C, where pgrx cost 24 in the table above, so the lead is gone. Returning a `str` costs 50 ns more than C and has no pgrx number. Where the time goes has not been profiled. Known candidates are the calls that ask for the database encoding, the search for a zero byte, and in `as_str()?` a guarded detoast of a value that needs none.
+Per call, PGOOD costs less than pgrx in every row but one. Per row, returning a text is 3 to 6 ns above pgrx, while a run before it had the second of these the other way round; rows move by that much between runs.
+
+**The row that costs more is Blood's.** A body that can fail gets an export frame which saves and restores Blood's arena base, its watermark, the call depth and the jump target. A body that cannot fail has none. That is the 5 ns between the first row and the third, and the same finding as in the table before.
+
+**What profiling removed.** Blood returns a view through memory as two halves, and the caller reads it as one 16-byte value. The processor cannot forward that and waits: 17 percent of returning a text. So the short path of `text_in` and `text_out` is inline. In a `SQL_ASCII` database each text is scanned as well, because its bytes may be anything: returning one then costs 62 ns, and pgrx 38.
 
 Generating the bindings costs a build about 6 s for this umbrella of 22 headers: generator 2, bindgen 1, compiling the wrappers 2 to 3. For all headers, compiling takes 4 to 6 s. The result can be cached per server.
 
