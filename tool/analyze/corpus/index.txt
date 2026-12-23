@@ -112,3 +112,5 @@ fn	walk_move	Row *(Walk *)	extern	scans.h
 fn	walk_keep	Row *(Walk *)	extern	scans.h
 fn	walk_forget	void (Walk *)	extern	scans.h
 fn	walk_count	void (Walk *)	extern	scans.h
+typedef	tidy_hook_type	void (*)(int)
+var	tidy_hook	tidy_hook_type	callbacks.h

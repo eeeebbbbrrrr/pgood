@@ -4,7 +4,8 @@
 /// The contract of a callback is an operation of a Blood **service**, and the author writes a **layer** for it. So the
 /// compiler holds the author's function against the contract, at the author's line: a wrong type, a missing function, a
 /// service that is not there and an error that may not be raised are all refused. A layer need not say `fails` if it cannot
-/// fail. What is open is written above the operation as `OPEN`, and the operation then has the stricter type.
+/// fail. What is open is written above the operation as `OPEN`. About memory it then has the stricter type, about
+/// errors and transactions the one that C has.
 ///
 /// The services are in `pgapi`. What calls a layer is different for each extension: `Piece` holds the text for it, and
 /// implement.blood puts that together.
@@ -269,6 +270,7 @@ fn Module.callback(mut m: Module, s: Install, h: headers.Model, f: headers.Facts
     }
     for n in notes { about.push("    /// $n\n") }
     if !unseen.is_empty() { about.push("    /// OPEN: whether it is called ${std.text.join(unseen, " or ")}: the nearest callers do not.\n") }
+    if k.error == "must not" { about.push("    /// Postgres cannot take an error here: it is called ${if k.why == "" { "where an error would do more harm" } else { k.why }}.\n") }
     for q in k.open { about.push("    /// OPEN: $q.\n") }
     let lent = if o.gives_thing && hook { " from { cx }" } else if o.gives_thing { " from { ${std.text.join(o.lenders, ", ")} }" } else { "" }
     let line = "$about    fn $operation(${std.text.join(own, ", ")})${if answer == "" { "" } else { " -> $answer" }}$lent${if raises { " fails { pgood.Error }" } else { "" }};\n"

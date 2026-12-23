@@ -1,7 +1,7 @@
 namespace wrong
 
-pub layer Index: pgapi.IndexAmRoutine_calls {
-    fn ambuildempty(index: pgapi.Relation) fails { pgood.Error } { }
+pub layer Index: pgapi.IndexAmRoutine_amcanreturn_calls {
+    fn amcanreturn(index: pgapi.Relation, attno: i32) -> bool { true }
 }
 
-// check src/wrong.blood:3:1: Postgres calls more of IndexAmRoutine than this extension has: amvalidate (pgapi.IndexAmRoutine_calls_anytime) [PG0108]
+// check src/wrong.blood:3:1: Postgres calls more of IndexAmRoutine than this extension has: ambeginscan (pgapi.IndexAmRoutine_calls), ambuild (pgapi.IndexAmRoutine_calls), ambuildempty (pgapi.IndexAmRoutine_calls), ambulkdelete (pgapi.IndexAmRoutine_calls), amcostestimate (pgapi.IndexAmRoutine_calls), amendscan (pgapi.IndexAmRoutine_calls), aminsert (pgapi.IndexAmRoutine_calls), amoptions (pgapi.IndexAmRoutine_calls), amrescan (pgapi.IndexAmRoutine_calls), amvacuumcleanup (pgapi.IndexAmRoutine_calls), amvalidate (pgapi.IndexAmRoutine_calls) [PG0108]

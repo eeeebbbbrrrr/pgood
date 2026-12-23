@@ -1,1 +1,1 @@
-src/backend/elog.o src/backend/throws.o src/backend/other.o src/backend/lookup.o src/backend/handles.o src/backend/resowner.o src/backend/pointers.o src/backend/scans.o src/backend/habits.o src/backend/structs.o src/backend/callbacks.o src/backend/pairs.o
+src/backend/elog.o src/backend/throws.o src/backend/other.o src/backend/lookup.o src/backend/handles.o src/backend/resowner.o src/backend/pointers.o src/backend/scans.o src/backend/tidy.o src/backend/habits.o src/backend/structs.o src/backend/callbacks.o src/backend/pairs.o

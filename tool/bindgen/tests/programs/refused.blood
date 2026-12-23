@@ -199,6 +199,6 @@ pub layer Unknown: pgapi.IndexAmRoutine_amgettuple_calls {
     fn amgetnothing(scan: pgapi.IndexScanDesc) {}
 }
 // a table without a member that Postgres calls unasked: layer_service_mismatch
-pub layer Missing: pgapi.IndexAmRoutine_calls_anytime {}
+pub layer Missing: pgapi.MemoryContextCallback_calls_anytime {}
 // an error where none may be raised: type_mismatch
-pub layer Raises: pgapi.IndexAmRoutine_calls_anytime { fn amvalidate(opclass: pgsys.Oid) -> bool fails { pgood.Error } { fail pgood.Error.new(1, "no") } }
+pub layer Raises: pgapi.MemoryContextCallback_calls_anytime { fn func(arg: Option<view pgapi.Pointer>) fails { pgood.Error } { fail pgood.Error.new(1, "no") } }

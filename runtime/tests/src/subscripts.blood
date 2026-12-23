@@ -18,7 +18,7 @@ pub fn six_subscript(cx: pgood.Context, _unused: std.ffi.MutPtr<()>) -> std.ffi.
     r.write(pgapi.SubscriptRoutines_table.fill(pgsys.SubscriptRoutines { fetch_strict: true, ..r.read() }))
     r
 }
-pub layer SixSubscript: pgapi.SubscriptRoutines_calls_anytime needs { pgapi.SubscriptExecSteps_table, pgsys.Raw } {
+pub layer SixSubscript: pgapi.SubscriptRoutines_calls needs { pgapi.SubscriptExecSteps_table, pgsys.Raw } {
     /// The subscript becomes an int4, and so does the result.
     fn transform(sbsref: pgapi.SubscriptingRef, indirection: pgapi.List, pstate: pgapi.ParseState, isSlice: bool, isAssignment: bool) {
         let (s, p) = (sbsref.raw(), pstate.raw())
@@ -44,8 +44,6 @@ pub layer SixCheck: pgapi.SubscriptExecSteps_calls needs { pgsys.Raw } {
         if i < 1 || i > 4 { fail pgood.Error.new(pgsys.ERRCODE_ARRAY_SUBSCRIPT_ERROR, "a six has no element $i") }
         true
     }
-}
-pub layer SixFetch: pgapi.SubscriptExecSteps_calls_anytime needs { pgsys.Raw } {
     fn sbs_fetch(state: Option<view pgapi.ExprState>, op: Option<view pgapi.ExprEvalStep>, econtext: Option<view pgapi.ExprContext>) {
         let .Some(op) = op else { return }
         let step = op.raw().read()

@@ -119,7 +119,8 @@ pub struct CallbackClaim {
     @std.Json(omit_empty: true) pub ended_by: str = ""
     @std.Json(omit_empty: true) pub null: str = ""
     @std.Json(omit_empty: true) pub null_grade: str = ""
-    /// "transaction", or "none" if some call may come without one. It is "strict" if that is open.
+    /// "transaction", or "none" if some call may come without one. It is "strict" if that is open: then it is
+    /// "transaction" if no way without one was found that a program can go.
     pub state: str
     @std.Json(omit_empty: true) pub state_grade: str = ""
     /// The memory context that is current, by the variable or the member that holds it, or "several".
@@ -129,9 +130,12 @@ pub struct CallbackClaim {
     pub critical: str
     pub interrupts_held: str
     pub lwlocks_held: str
-    /// Whether the callback may raise an error: "may" or "must not". It is "strict" if that is open.
+    /// Whether the callback may raise an error: "may" or "must not". "must not" has a reason. "may" is "strict"
+    /// if something may speak against it.
     pub error: str
     @std.Json(omit_empty: true) pub error_grade: str = ""
+    /// Why it must not: when Postgres calls it, and through which functions.
+    @std.Json(omit_empty: true) pub why: str = ""
     @std.Json(omit_empty: true) pub params: Vec<ArgumentClaim> = []
     @std.Json(omit_empty: true) pub open: Vec<str> = []
     /// The first few calls and implementations.

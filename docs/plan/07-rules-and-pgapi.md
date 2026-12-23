@@ -539,13 +539,15 @@ pub layer OnStart: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
 - A clone of `h` would go on twice. Nobody writes that by mistake, so nothing prevents it.
 - **The error is at the author's line**, and the compiler names a missing or an extra member. A service that Postgres does not provide at that point is refused too.
 - **An operation that cannot fail does not say `fails`.** One that may fail where the contract allows no error does not compile.
-- Each open question is a comment in the service, and the type is the strict one: `Option` for a pointer, no `fails`, only `Backend`.
+- Each open question is a comment in the service. About memory the type is then the strict one, such as `Option` for a pointer: a wrong guess there corrupts something. About errors and transactions it is the other way round. In Postgres nearly everything runs in a transaction and may raise an error, so an operation has `fails` and may need `pgapi.Transaction` unless something speaks against it. Being strict there would only take away what every C extension does.
+- **`must not` needs a reason**, and the comment gives it: a call in a critical section or in a signal handler, or one in something that `AbortTransaction`, `CleanupTransaction`, `AbortSubTransaction`, `CleanupSubTransaction`, `proc_exit`, `shmem_exit`, `errfinish` or `EmitErrorReport` calls, at most five calls away and with no pointer in between. Of a signal handler only its own calls count. These names, and those that set up a signal handler, are the only ones for it. A function that is only called until the call it was given to returns is where its author calls it, so other callers say nothing about it. 55 callbacks of 18.6 must not raise an error, `assign_hook` of a setting among them: `AtEOXact_GUC` calls it during an abort.
+- **`none` needs a way** from a place without a transaction that a program can go: through direct calls, a table in a global variable, or a pointer that only one function is behind. A test of `IsTransactionState()` counts like an assertion.
 - An error or a trap in the layer becomes a Postgres error. Where none is allowed it becomes a `WARNING`, and the result is zero.
 - A number that the callback has to write through a pointer is part of its result, so `amcostestimate` returns five numbers.
 - The layer must be `pub`. Two layers for one hook, or a missing layer of a table (5.5), are mistakes that `pgood` reports itself (PG0108).
 - The layer may need `pgsys.Raw`, `pgood.Mem`, `pgood.Log`, `pgapi.Backend`, `pgapi.Fields`, `pgapi.Chain` and, if the contract says that a transaction is open, `pgapi.Transaction`. It cannot get services of the author's own.
 - `x.get()` copies the struct behind any view of `pgapi`, through the service `Fields`. Pointers in the copy stay raw, since no contract says how long they last. `pgapi.put(cx, value)` puts a struct where C can keep it.
-- **`emit_log_hook` is offered, and must not be used yet.** The server calls it with an error in flight, where a call into Postgres loses messages or crashes (02, section 8.1). No contract says so, because the analyzer does not look for it.
+- **`emit_log_hook` is offered, and must not be used yet.** The server calls it with an error in flight, where a call into Postgres loses messages or crashes (02, section 8.1). Its contract allows no error and no transaction, but nothing stops a call through `pgapi.Backend`.
 
 The `@pg.hook` form with its modes is 05's, and would be written on top of this.
 
@@ -568,7 +570,7 @@ pub fn Places.IterateForeignScan(mut s: Places, node: pgood.Ref<pgsys.ForeignSca
 - Missing required members, a misspelled companion, and a wrong signature are errors at the author's line. A member that this major lacks is an error that names the range, unless gated.
 - 04 emits the C wrappers, the filled-in struct and the handler function. State is `Held` in 02's `Bound`.
 
-**What exists for tables is the form of 5.4.** `IndexAmRoutine` gives several services: `IndexAmRoutine_calls` has the members that Postgres calls unasked, `IndexAmRoutine_calls_anytime` those of them that may run without a transaction, and each optional member has its own, such as `IndexAmRoutine_amgettuple_calls`. A layer for one of them needs the others that are required. The author's handler then writes the plain members and has the functions filled in:
+**What exists for tables is the form of 5.4.** `IndexAmRoutine` gives several services: `IndexAmRoutine_calls` has the members that Postgres calls unasked, and each optional member has its own, such as `IndexAmRoutine_amgettuple_calls`. A table whose members may run without a transaction has them in a service such as `_DestReceiver_calls_anytime`. A layer for one of them needs the others that are required. The author's handler then writes the plain members and has the functions filled in:
 
 ```blood
 r.write(pgapi.IndexAmRoutine_table.fill(pgsys.IndexAmRoutine { type: pgsys.T_IndexAmRoutine, amstrategies: 1, ..r.read() }))

@@ -19,3 +19,6 @@ extern void tree_walk(const Forester *f, Tree *tree, Visit visit, void *state);
 extern int tree_girth(int kind, Tree *tree);
 extern void tree_put(Tree *tree, int *where);
 static inline void tree_mark(Tree *tree, int *where) { tree_put(tree, where); }
+/* Called while a transaction is aborted too, so it must not raise an error. */
+typedef void (*tidy_hook_type) (int committed);
+extern tidy_hook_type tidy_hook;

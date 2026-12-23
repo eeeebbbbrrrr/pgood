@@ -31,14 +31,15 @@ pub fn agree_callbacks(mut claims: Vec<rules.CallbackClaim>, others: Vec<Vec<rul
         if same.len() == 1 { continue }
         let k = mine.clone()
         let states: Vec<(str, str)> = [(c.state.clone(), c.state_grade.clone()) for c in same]
-        let inside = with_evidence(states, "transaction")
-        if with_evidence(states, "none") > 0 { k.state = "none"; k.state_grade = "shown"; settle_open(mut k, "whether a transaction is open", false) }
-        else if inside * 2 > same.len() { k.state = "transaction"; if mine.state != "transaction" { k.state_grade = "shown" }; settle_open(mut k, "whether a transaction is open", false) }
-        else { k.state = "none"; k.state_grade = "strict"; settle_open(mut k, "whether a transaction is open", true) }
+        // One version that calls it without a transaction is enough, and so is one reason that an error must not leave it.
+        k.state = if states.any({ x => x.0 == "none" }) { "none" } else { "transaction" }
+        k.state_grade = if with_evidence(states, k.state) * 2 > same.len() || k.state == "none" && with_evidence(states, "none") > 0 { if mine.state == k.state && mine.state_grade != "strict" { mine.state_grade.clone() } else { "shown" } } else { "strict" }
+        settle_open(mut k, "whether a transaction is open", k.state_grade == "strict")
         let errors: Vec<(str, str)> = [(c.error.clone(), c.error_grade.clone()) for c in same]
-        if with_evidence(errors, "must not") > 0 { k.error = "must not"; if mine.error_grade == "strict" || mine.error != "must not" { k.error_grade = "shown" }; settle_open(mut k, "whether it may raise an error", false) }
-        else if with_evidence(errors, "may") * 2 > same.len() { k.error = "may"; if mine.error != "may" { k.error_grade = "shown" }; settle_open(mut k, "whether it may raise an error", false) }
-        else { k.error = "must not"; k.error_grade = "strict"; settle_open(mut k, "whether it may raise an error", true) }
+        k.error = if errors.any({ x => x.0 == "must not" }) { "must not" } else { "may" }
+        k.error_grade = if k.error == "must not" || with_evidence(errors, "may") * 2 > same.len() { if mine.error == k.error && mine.error_grade != "strict" { mine.error_grade.clone() } else { "shown" } } else { "strict" }
+        if k.why == "" { for c in same { if k.why == "" { k.why = c.why.clone() } } }
+        settle_open(mut k, "whether it may raise an error", k.error_grade == "strict")
         if k.needed != "" {
             let needs: Vec<(str, str)> = [(c.needed.clone(), c.needed_grade.clone()) for c in same]
             for word in ["optional", "error", "required"] { if with_evidence(needs, word) > 0 && k.needed != word { k.needed = word.clone(); k.needed_grade = "shown" } }

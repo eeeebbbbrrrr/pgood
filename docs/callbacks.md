@@ -52,7 +52,7 @@ pgapi.IndexBuildResult.lent(cx, pgapi.put(cx, pgsys.IndexBuildResult { heap_tupl
 
 ## A table of functions
 
-A struct such as `IndexAmRoutine` has one service for the functions that Postgres always calls (`IndexAmRoutine_calls`), one for those that may run without a transaction (`IndexAmRoutine_calls_anytime`), and one for each optional function (`IndexAmRoutine_amgettuple_calls`). Here the operations have the names of the C members. `pgood` says which layer is missing. `pgapi.IndexAmRoutine_table.fill(r)` puts your functions into the struct. [The tests](../tool/bindgen/tests/src/callbacks.blood) have a small index access method.
+A struct such as `IndexAmRoutine` has one service for the functions that Postgres always calls (`IndexAmRoutine_calls`) and one for each optional function (`IndexAmRoutine_amgettuple_calls`). Where Postgres calls some of them without a transaction too, those have a service of their own, such as `_DestReceiver_calls_anytime`. Here the operations have the names of the C members. `pgood` says which layer is missing. `pgapi.IndexAmRoutine_table.fill(r)` puts your functions into the struct. [The tests](../tool/bindgen/tests/src/callbacks.blood) have a small index access method.
 
 ## A callback that you pass to a function
 
@@ -70,11 +70,11 @@ Then `callbacks.table_index_build_scan(heap, index, info, true, false, mut rows)
 
 They come from Postgres's own source: who calls the function, with what, and what they do with the answer. To see one, look for its service in `src/pgapi.blood` of the generated `pgsys`.
 
-- **No `fails`** means that Postgres cannot take an error there. Handle it yourself. If your code traps, that becomes a `WARNING`, and the result is zero.
-- **`needs`** can have `pgapi.Transaction` only where a transaction is open. Otherwise the compiler refuses it. `pgapi.Backend`, `pgapi.Fields`, `pgsys.Raw`, `pgood.Mem` and `pgood.Log` are always there, and `pgapi.Chain` in hooks. Services of your own are not.
+- **No `fails`** means that Postgres calls it where it cannot take an error: in a critical section, while a transaction is aborted, while the process ends or while an error is reported. The comment above the operation says which, and through which functions. Handle the error yourself. Everywhere else you may raise one, as in C. If your code traps, that becomes a `WARNING`, and the result is zero.
+- **`needs`** can have `pgapi.Transaction` unless Postgres also calls it without a transaction. Then the compiler refuses it. `pgapi.Backend`, `pgapi.Fields`, `pgsys.Raw`, `pgood.Mem` and `pgood.Log` are always there, and `pgapi.Chain` in hooks. Services of your own are not.
 - **A number that C wants through a pointer** is part of the result.
-- **`OPEN`** marks what the source does not say. The type is then the strict one.
+- **`OPEN`** marks what the source does not say. About memory the type is then the strict one. About errors and transactions it allows what C allows, so read the comment.
 
 A layer must be `pub`, and each hook can have one.
 
-**Do not use `emit_log_hook` yet.** Postgres calls it while it reports an error, when hardly anything may be called, and the signature does not say so.
+**Do not use `emit_log_hook` yet.** Postgres calls it while it reports an error, when hardly anything may be called, and the compiler does not stop you.

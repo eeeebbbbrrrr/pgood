@@ -129,6 +129,8 @@ pub layer ListIndex: pgapi.IndexAmRoutine_calls needs { pgapi.Transaction, pgapi
         std.ffi.MutPtr.from_raw<Place>(s.opaque.raw()).write(Place { page: 0, at: 0 })
     }
     fn amendscan(scan: pgapi.IndexScanDesc) {}
+    fn amvalidate(opclass: pgsys.Oid) -> bool { let bad = { try { fail_at("validate")?; false } catch { _ => true } }
+        !bad }
 }
 pub layer ListScan: pgapi.IndexAmRoutine_amgettuple_calls needs { pgsys.Raw } {
     fn amgettuple(scan: pgapi.IndexScanDesc, dir: i32) -> bool fails { pgood.Error } {
@@ -153,11 +155,6 @@ pub layer ListScan: pgapi.IndexAmRoutine_amgettuple_calls needs { pgsys.Raw } {
         }
         false
     }
-}
-/// Its contract does not allow an error, so this cannot say `fails`.
-pub layer ListAnytime: pgapi.IndexAmRoutine_calls_anytime needs { pgsys.Raw } {
-    fn amvalidate(opclass: pgsys.Oid) -> bool { let bad = { try { fail_at("validate")?; false } catch { _ => true } }
-        !bad }
 }
 /// The handler, as the number that a Datum is. `list_index` below gives it its type in SQL.
 @pg.fn
@@ -232,12 +229,24 @@ pub fn a_step_of_an_index_scan_fails() needs { pgsys.Raw } fails { pgood.Error }
     now("scan 1")?
     let _ = query("select count(*) from t where k = 7")?
 }
-/// C reports a trap where no error is allowed, and the answer is that of a function that did nothing.
+/// Postgres may call it while a transaction is aborted, so its contract allows no error and it cannot say `fails`.
+pub layer Emptied: pgapi.MemoryContextCallback_calls_anytime needs { pgsys.Raw } {
+    fn func(arg: Option<view pgapi.Pointer>) {
+        let .Some(at) = arg else { return }
+        std.ffi.MutPtr.from_raw<i32>(at.raw().raw()).write(1)
+        try { fail_at("empty")? } catch { _ => {} }
+    }
+}
+/// C reports a trap where no error is allowed, and goes on.
 @pg.test
-pub fn a_callback_that_may_not_raise_does_not() needs { pgsys.Raw } fails { pgood.Error } {
-    list_index()?
-    let valid = "select amvalidate(oid) from pg_opclass where opcname = 'int4_list'"
-    assert query(valid)? == "t"
-    now("validate 2")?
-    assert query(valid)? == "f"
+pub fn a_callback_that_may_not_raise_does_not() needs { pgapi.MemoryContextCallback_table, pgsys.Raw } fails { pgood.Error } {
+    let here = pgsys.Globals.CurrentMemoryContext().read()
+    let called = std.ffi.MutPtr.from_raw<i32>(pgsys.palloc0(4)?.raw())
+    now("empty 2")?
+    let its = pgsys.AllocSetContextCreateInternal(here, pgood.c_string("emptied")?, 0, 1024, 8192)?
+    let cb = std.ffi.MutPtr.from_raw<pgsys.MemoryContextCallback>(pgsys.MemoryContextAllocZero(its, std.mem.size_of<pgsys.MemoryContextCallback>())?.raw())
+    cb.write(pgapi.MemoryContextCallback_table.fill(pgsys.MemoryContextCallback { arg: std.ffi.MutPtr.from_raw(called.raw()), ..cb.read() }))
+    pgsys.MemoryContextRegisterResetCallback(its, cb)?
+    pgsys.MemoryContextDelete(its)?
+    assert called.read() == 1
 }
