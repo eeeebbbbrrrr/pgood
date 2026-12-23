@@ -3,7 +3,16 @@
 namespace pgood
 
 /// `d` must be a word of the SQL type that `T` stands for, and last as long as `cx`.
-pub fn value<T: Element>(cx: Context, d: u64) -> T from { cx } needs { std.Unsafe } { Element.from_word(cx, d) }
+pub fn value<T: Element + Shaped>(cx: Context, d: u64) -> T from { cx } needs { std.Unsafe } {
+    let (w, more) = if shape_of<T>().len == 16 { pair_at(d) } else { (d, 0u64) }
+    Element.from_word(cx, Word { w, more })
+}
+/// The 16 bytes at `p`. By bytes, because a uuid can begin at any address.
+priv fn pair_at(p: u64) -> (u64, u64) needs { std.Unsafe } { let b = std.ffi.Ptr.from_raw<u8>(p)
+    let (lo, hi): (u64, u64) = (0, 0)
+    for i in 0..8 { lo = lo | b.read_at(i).to_u64() << (8 * i)
+        hi = hi | b.read_at(i + 8).to_u64() << (8 * i) }
+    (lo, hi) }
 pub fn null_element() -> Error { Error.new(pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, "array must not contain nulls") }
 
 // ---- enums

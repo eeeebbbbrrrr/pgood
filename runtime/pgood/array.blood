@@ -14,8 +14,6 @@ pub trait Shaped { fn shape() -> Shape; }
 pub fn word(d: u64) -> Word needs { std.Unsafe } { Word { w: d } }
 /// A type that can be read from a word. What `from_word` makes lives as long as `cx`.
 pub trait Element { fn from_word(cx: Context, d: Word) -> Self from { cx }; }
-/// Reads a datum of type `T`, which must be valid for as long as `cx`. For a parameter or a column.
-pub fn value_of<T: Element + Shaped + Copy>(cx: Context, d: u64) -> T from { cx } needs { std.Unsafe, Mem } { Element.from_word(cx, opened_word(shape_of<T>(), d)) }
 priv fn opened_word(s: Shape, d: u64) -> Word needs { Mem } { if s.len == 16 { let (w, more) = Mem.pair(d)
         Word { w, more } } else { Word { w: d } } }
 /// What a value becomes on its way to Postgres. `Pair` is a value of 16 bytes, as two words in memory order.
@@ -71,7 +69,7 @@ impl<T: IntoCell> IntoCell for Option<T> { fn emit(x: Option<T>, k: Cell -> ()) 
 /// An array as Postgres passed it.
 @derive(Copy) pub struct Array<T> { priv v: Contents }
 /// The elements of an array, in the order in which they are stored: one word each, and which are NULL.
-@derive(Copy) pub struct Elements { priv words: [u64], priv nulls: [bool], priv at: view Context }
+@derive(Copy) pub struct Elements { pub words: [u64], pub nulls: [bool], priv at: view Context }
 /// How many elements it has, and in each dimension its length and where its subscripts begin.
 @derive(Copy) pub struct Extent { pub len: u64, pub dims: [i32], pub lower_bounds: [i32] }
 

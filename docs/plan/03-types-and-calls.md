@@ -136,7 +136,7 @@ There is no way to read a NULL as a zero datum in the safe API.
 
 | Direction | Blood makes |
 |---|---|
-| a parameter or column, not NULL | `pgood.value_of<T>(cx, d)` of the datum. C has to fetch nothing |
+| a parameter or column, not NULL | `pgood.value<T>(cx, d)` of the datum. C has to fetch nothing |
 | a result, column or parameter for Postgres | `pgood.word_of(x)?`, an `Option<u64>`: the datum, made in the current context, or `.None` for NULL |
 
 `uuid` (`std.Uuid`), `Date`, `Time`, `Timestamp`, `TimestampTz` and `Interval` cross this way. For the four that are one number, `[T]` works as for `[i64]`.

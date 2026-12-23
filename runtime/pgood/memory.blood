@@ -181,11 +181,7 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
         defer left(was)
         extent_of(v)?
     }
-    /// By bytes, because a uuid can begin at any address.
-    fn pair(d: u64) -> (u64, u64) { let s = Core.slot().raw()
-        copy_words(s, d, 16)
-        let p = std.ffi.Ptr.from_raw<u64>(s)
-        (p.read_at(0), p.read_at(1)) }
+    fn pair(d: u64) -> (u64, u64) { pair_at(d) }
     fn growing(cx: Context, room: u64) -> Growing fails { Error } { new_growing(cx, room)? }
     fn append(mut g: Growing, b: [u8]) fails { Error } { append_to(mut g, b)? }
     fn overwrite(mut g: Growing, from: u64, b: [u8]) { copy_words(g.p + HEADER + from, address_of<u8>(b), b.len()); g.len = g.len }
