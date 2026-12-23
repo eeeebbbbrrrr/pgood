@@ -1,0 +1,40 @@
+namespace live
+
+/// Runs `pgood test` with these arguments: its exit status and what it said. PGOOD names the program.
+fn pgood(args: Vec<str>) -> (str, str) needs { std.sys.Process, std.sys.Env } {
+    let argv: Vec<str> = [std.sys.Env.var("PGOOD") ?? "pgood", "test", "-C", "broken"]
+    for a in args { argv.push(a.clone()) }
+    let c = std.sys.argv_command(argv)
+    c.stdout = .Capture
+    c.stderr = .Capture
+    let r = std.sys.Process.run_status(c) catch { e => return ("cannot run ${argv[0]}", std.text.show(e)) }
+    (std.text.show(r.status), "${r.stdout}${r.stderr}")
+}
+/// The part of a report about one test.
+fn about(report: str, name: str) -> str {
+    for part in report.split("\n\n") { if part.contains("broken.$name ") { return part.clone() } }
+    ""
+}
+
+test "each way to go wrong is reported for the test that did" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv } {
+        let (status, out) = pgood(["--timeout", "1", "-j", "4"])
+        assert status == "code(1)"
+        assert out.contains("server   3 passed, 4 failed, 2 crashed, 2 timed out, 1 not run")
+        assert about(out, "fails_with_the_wrong_sqlstate").starts_with("FAILED") && about(out, "fails_with_the_wrong_sqlstate").contains("expected SQLSTATE 22P02, got 22012: division by zero")
+        assert about(out, "fails_for_want_of_an_error").contains("expected an error (zero), but it passed")
+        assert about(out, "fails_with_a_trap").contains("Blood trap: assertion_failed") && about(out, "fails_with_a_trap").contains("source  assert two == 3")
+        assert about(out, "fails_with_interrupts_held").contains("left behind: interrupts held 1 and 0 times")
+        for name in ["crashes", "crashes_too"] { assert about(out, name).starts_with("CRASHED") && about(out, name).contains("was terminated by signal") }
+        assert about(out, "hangs").starts_with("TIMED OUT") && about(out, "hangs").contains("canceled after 1 s")
+        assert about(out, "hangs_without_a_check").contains("ignored the cancel")
+        assert out.contains("the server did not start with") && out.contains("work_mem=nonsense")
+    }
+}
+test "tests that pass alone give 0, and what stops at the first failure says so" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv } {
+        assert pgood(["passes"]).0 == "code(0)"
+        let (status, out) = pgood(["fails", "-x", "-j", "1"])
+        assert status == "code(1)" && out.contains("server   0 passed") && out.contains(" not run")
+    }
+}

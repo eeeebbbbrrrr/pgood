@@ -1,0 +1,2 @@
+/// A project whose tests go wrong in every way that `pgood test` tells apart. ../src/live_tests.blood runs it.
+Package { name: "broken", src: "src", ffi: Ffi {}, deps: [Dep { name: "pgsys", allow_ffi: true }] }
