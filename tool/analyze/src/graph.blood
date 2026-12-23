@@ -29,6 +29,8 @@ pub struct Function {
     /// Relative to the source tree; "" until a definition is seen.
     pub file: str = ""
     pub line: u64 = 0
+    /// It was compiled from the header that defines it, not from a file that uses it.
+    pub general: bool = false
     /// Other files can call it: it has external linkage, or it is an inline function in a header.
     pub public: bool = true
     pub defined: bool = false
@@ -43,7 +45,35 @@ pub struct Function {
     pub handovers: Vec<Handover> = []
     pub asserts: Vec<str> = []
     pub raises: Vec<Raise> = []
+    /// It belongs to a caller of the server, not to the server.
+    pub outside: bool = false
+    /// Whether each parameter is a pointer, and what the body does with it.
+    pub pointers: Vec<bool> = []
+    pub returns_pointer: bool = false
+    pub uses: Vec<ParamUse> = []
+    pub sites: Vec<CallSite> = []
+    /// What the result is made of, and how it can be NULL or zero.
+    pub result: Vec<Rooted> = []
+    pub nulls: Vec<NullPoint> = []
+    /// Each pointer written to memory that is not a local variable: what it is, and where it goes.
+    pub puts: Vec<Put> = []
 }
+
+/// A call as seen from inside its function. `at` is the instruction, by which a `Root` refers to it.
+pub struct CallSite {
+    pub at: u64
+    pub to: u64
+    pub line: u64
+    /// Every path from the start of the function to a return makes this call.
+    pub always: bool
+    pub args: Vec<SiteArg>
+    pub fate: Fate
+}
+
+/// Argument `at`: what it is made of. `constant` is its text if it is a constant.
+pub struct SiteArg { pub at: u64, pub made_of: Vec<Rooted>, pub constant: str }
+
+pub struct Put { pub value: Vec<Rooted>, pub place: Vec<Rooted> }
 
 pub struct Graph { pub functions: Vec<Function>, priv ids: Map<str, u64> }
 
@@ -73,21 +103,27 @@ pub fn Graph.find(g: Graph, name: str) -> Option<u64> {
 }
 
 /// Adds everything one compiled file defines.
-pub fn Graph.add(mut g: Graph, m: Module) {
+/// A file `outside` the server gives evidence about the server's functions, but defines none of them.
+pub fn Graph.add(mut g: Graph, m: Module, outside: bool) {
     let lines = m.text.lines()
     let private: Map<str, u64> = Map.new()
     for line in lines {
-        if !line.starts_with("define internal ") { continue }
+        if !line.starts_with("define internal ") && !(outside && line.starts_with("define ")) { continue }
         let .Some((at, end)) = callee_at(line, 0) else { continue }
         let name = plain_name(line, at, end)
         let (file, _) = m.origin(line)
         let id = g.intern(name, file)
         private.insert(move name, id)
     }
+    let tests: Set<str> = Set.new()
     let start: u64 = 0
     for i in 0..lines.len() {
         if lines[i].starts_with("define ") { start = i }
-        if lines[i] == "}" { g.add_function(m, private, lines.view_of()[start..i]) }
+        if lines[i] == "}" && lines[start].contains(" i1 @") && validity_test(lines.view_of()[start..i]) is .Some(name) { tests.insert(name.clone()) }
+    }
+    for i in 0..lines.len() {
+        if lines[i].starts_with("define ") { start = i }
+        if lines[i] == "}" { g.add_function(m, private, lines.view_of()[start..i], tests, outside) }
     }
 }
 
@@ -96,17 +132,38 @@ priv fn Graph.resolve(mut g: Graph, private: Map<str, u64>, name: str) -> u64 {
     if private.lookup(name) is .Some(id) { id } else { g.intern(name, "") }
 }
 
-priv fn Graph.add_function(mut g: Graph, m: Module, private: Map<str, u64>, lines: [str]) {
+/// The name of a function that returns whether its first argument is something other than zero, such as `BufferIsValid`.
+priv fn validity_test(lines: [str]) -> Option<str> {
+    let define = lines[0]
+    let (at, end) = callee_at(define, 0)?
+    let params = split_args(define[end + 1..bracket_end(define, end) - 1])
+    if params.len() != 1 { return .None }
+    let returned = arg_value(split_args(lines[lines.len() - 1])[0])
+    for line in lines {
+        if line.starts_with("  $returned = icmp ne ") {
+            let args = split_args(line)
+            let against = arg_value(args[1])
+            if arg_value(args[0]) == arg_value(params[0]) && (against == "0" || against == "null") { return .Some(plain_name(define, at, end)) }
+        }
+    }
+    .None
+}
+
+priv fn Graph.add_function(mut g: Graph, m: Module, private: Map<str, u64>, lines: [str], tests: Set<str>, outside: bool) {
     let define = lines[0]
     let .Some((at, end)) = callee_at(define, 0) else { return }
     let name = plain_name(define, at, end)
     let id = g.resolve(private, name)
     let (file, line) = m.origin(define)
-    let body = Body.parse(lines)
-    let f = Function { name, line, defined: true, params: [p[1..p.len()].clone() for p in body.params] }
-    f.public = !private.contains(f.name) || file.starts_with("src/include/")
+    let flow = Flow.new(Body.parse(lines), tests, m.constants)
+    let body = flow.body
+    let f = Function { name, line, defined: true, outside, params: [p[1..p.len()].clone() for p in body.params] }
+    f.pointers = [p.starts_with("ptr") for p in split_args(define[end + 1..bracket_end(define, end) - 1])]
+    f.general = m.source.ends_with(".h")
+    f.public = !outside && (!private.contains(f.name) || file.starts_with("src/include/"))
     f.file = move file
     let returns_pointer = std.text.find_sub_in(define, 0, at, "ptr ") is .Some(_)
+    f.returns_pointer = returns_pointer
     for step in body.instructions {
         if parse_call(step.text) is .Some(call) {
             match call.callee {
@@ -134,14 +191,63 @@ priv fn Graph.add_function(mut g: Graph, m: Module, private: Map<str, u64>, line
             for call in from.calls { f.sources.push(Source { to: g.resolve(private, call.callee), tested: call.tested }) }
         }
     }
+    g.note_flow(m, private, flow, mut f)
     g.define(id, move f)
 }
 
+/// Error reporting: its arguments and results say nothing about contracts, and it is most of all calls.
+const REPORTS: str = "errstart errstart_cold errfinish errcode errmsg errmsg_internal errmsg_plural errdetail errdetail_internal errhint ExceptionalCondition gettext"
+
+/// Records what `flow` says about the function's result, its parameters and its calls.
+priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, flow: Flow, mut f: Function) {
+    let always = flow.unavoidable()
+    f.uses = flow.param_uses(always)
+    f.nulls = flow.null_points()
+    let reports = REPORTS.split_whitespace()
+    for at in 0..flow.body.instructions.len() {
+        let step = flow.body.instructions[at]
+        if parse_call(step.text) is .Some(call) {
+            let to = match call.callee {
+                .Assembly => continue,
+                .Indirect => INDIRECT,
+                .Named(callee) => if callee.starts_with("llvm.") || reports.contains(callee) { continue } else { g.resolve(private, callee) },
+            }
+            let args: Vec<SiteArg> = []
+            for i in 0..call.args.len() {
+                let value = arg_value(call.args[i])
+                if !value.starts_with("%") && value != "@CurrentResourceOwner" {
+                    if value != "" && !value.starts_with("@") { args.push(SiteArg { at: i, made_of: [], constant: value.clone() }) }
+                    continue
+                }
+                let made_of = flow.roots(value)
+                made_of.retain({ r => !(r.root is .Constant | .Static | .Local || r.root is .Global && r.reach != .Loaded) })
+                if !made_of.is_empty() { args.push(SiteArg { at: i, made_of: move made_of, constant: "" }) }
+            }
+            f.sites.push(CallSite { at, to, line: m.line_of(step.text), always: always[flow.block_of[at]], args: move args, fate: flow.fate(at) })
+        } else if step.text.starts_with("  store ptr %") || step.text.starts_with("  store i64 %") || step.text.starts_with("  store i32 %") {
+            let args = split_args(step.text)
+            let value = flow.roots(arg_value(args[0]))
+            value.retain({ r => r.root is .Param(_) | .Value(_) && r.reach is .Itself | .Inside })
+            if value.is_empty() { continue }
+            let place = flow.roots(arg_value(args[1]))
+            if place.all({ r => r.root is .Local }) { continue }
+            f.puts.push(Put { value: move value, place: move place })
+        } else if step.text.starts_with("  ret ") && !step.text.starts_with("  ret void") {
+            for r in flow.roots(arg_value(split_args(step.text)[0])) { if !f.result.contains(r) { f.result.push(r) } }
+        }
+    }
+}
+
 /// Stores a definition. An inline function is seen once in each file that uses it, and a template
-/// header can give one name different bodies, so the calls of all of them count.
+/// header can give one name different bodies, so the calls of all of them count. For the rest, the copy that
+/// was compiled from the header itself counts: clang shapes any other to what that file passes, and drops a
+/// test for NULL if the file never passes one.
 priv fn Graph.define(mut g: Graph, id: u64, move f: Function) {
     if g.functions[id].defined {
-        for call in f.calls {
+        let better = f.general && !g.functions[id].general
+        let calls = if better { g.functions[id].calls.clone() } else { f.calls.clone() }
+        if better { g.functions[id] = move f }
+        for call in calls {
             if !g.functions[id].calls.any({ known => known.to == call.to }) { g.functions[id].calls.push(call) }
         }
     } else { g.functions[id] = move f }

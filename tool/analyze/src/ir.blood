@@ -157,17 +157,22 @@ priv fn hex(c: u8) -> u8 {
 /// The text of one compiled file, with an index of its metadata lines and string constants.
 pub struct Module {
     pub text: str
+    /// The file that was compiled.
+    pub source: str
     /// The directory of the file that was compiled.
     priv dir: str
     /// Where the line that defines `!N` starts, indexed by N.
     priv metadata: Vec<u64>
     pub strings: Map<str, str>
+    /// Variables that never change. An address in one of them is good for ever.
+    pub constants: Set<str>
 }
 
 pub fn Module.parse(move text: str) -> Module {
     let metadata: Vec<u64> = []
     let strings: Map<str, str> = Map.new()
-    let dir = ""
+    let constants: Set<str> = Set.new()
+    let (source, dir) = ("", "")
     let at: u64 = 0
     while at < text.len() {
         let end = std.text.find_byte_in(text, at, text.len(), '\n')
@@ -177,13 +182,15 @@ pub fn Module.parse(move text: str) -> Module {
             while metadata.len() <= id { metadata.push(0) }
             metadata[id] = at
         } else if line.starts_with("source_filename = \"") {
-            dir = std.path.parent(line[19..quote_end(line, 18) - 1]) ?? ""
+            source = line[19..quote_end(line, 18) - 1].clone()
+            dir = std.path.parent(source) ?? ""
         } else if line.starts_with("@") {
+            if line.contains(" constant ") { constants.insert(line[0..name_end(line, 0)].clone()) }
             if c_string(line) is .Some(s) { strings.insert(line[0..name_end(line, 0)].clone(), s.clone()) }
         }
         at = end + 1
     }
-    Module { text, dir, metadata, strings }
+    Module { text, source, dir, metadata, strings, constants }
 }
 
 priv fn Module.node(m: Module, id: u64) -> view str {

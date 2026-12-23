@@ -1,0 +1,630 @@
+/// What a function's callers must know and its C prototype does not say, worked out from the source.
+///
+/// Two kinds of evidence are kept apart. **Proved** facts follow from the function's own code and that of
+/// what it calls. **Patterns** are what callers do: they count for something only with enough callers, and
+/// `Counts` says how many there were.
+namespace analyze
+
+/// What a function's result is made of, once every call is followed.
+@derive(std.Eq, Copy)
+pub enum Made { Param { at: u64, reach: Reach }, Fresh, Global, Static, Unknown }
+
+/// How a function gets rid of a parameter. `whole` means the object itself, not something it holds. It is
+/// `sure` if what it frees can only be the parameter, and not a copy that it made of some of them.
+@derive(std.Eq, Copy)
+pub struct Disposal { pub param: u64, pub whole: bool, pub how: Means, pub sure: bool }
+
+/// `Memory` alone is optional: the context would free it anyway. The others are not.
+@derive(std.Eq, Copy)
+pub enum Means { Memory, Context, Owner, System, Pointer }
+
+/// Where a parameter is kept after the call.
+@derive(std.Eq, Copy)
+pub struct Keep { pub param: u64, pub place: KeptIn }
+@derive(std.Eq, Copy)
+pub enum KeptIn { Param(u64), Result, Elsewhere }
+
+/// Whether a result can be NULL or zero. `Maybe` lists flags that rule it out, as in `NullPoint`.
+pub enum Null { Never, Unknown, Maybe { never_if: Vec<(u64, bool)> } }
+
+/// What callers do with results and arguments.
+pub struct Counts {
+    /// Calls whose result ends in a function that releases it, on every path that does not hand it on.
+    pub released: u64 = 0
+    /// The functions that end the result in those calls and in the partly released ones, with how often.
+    pub releases: Vec<(u64, u64)> = []
+    /// Calls whose result is released on some paths and only used on others. Often that is one condition
+    /// tested twice, so it counts neither way.
+    pub partly: u64 = 0
+    /// Calls whose result is never released nor handed on.
+    pub dropped: u64 = 0
+    /// Calls whose result is returned or stored.
+    pub handed_on: u64 = 0
+    /// Calls that test the result, and calls that read through it without a test.
+    pub tested: u64 = 0
+    pub untested: u64 = 0
+    pub calls: u64 = 0
+    /// For each parameter, how many calls pass a constant NULL or zero.
+    pub nulls: Vec<u64> = []
+}
+
+/// How often callers use a value again after passing it as one argument.
+@derive(Copy) pub struct Use { pub passed: u64, pub used_later: u64 }
+
+/// What must be true of the backend for a call to be legal.
+@derive(std.Eq, Copy)
+pub enum Need { Nothing, Sometimes, Always }
+
+pub struct Contracts {
+    pub made: Vec<Vec<Made>>
+    pub disposals: Vec<Vec<Disposal>>
+    pub keeps: Vec<Vec<Keep>>
+    /// Functions whose result is remembered by a resource owner.
+    pub acquires: Vec<bool>
+    pub nulls: Vec<Null>
+    pub counts: Vec<Counts>
+    pub transaction: Vec<Need>
+    pub snapshot: Vec<Need>
+    /// Functions whose new memory may be in another context than the caller's current one.
+    pub elsewhere: Vec<bool>
+    /// Functions that may run code behind a pointer, so what they need is not known.
+    pub open_ended: Vec<bool>
+    pub uses: Map<(u64, u64), Use>
+    /// Parameters that cannot be NULL: the function reads through them, or calls something that does, on every path.
+    pub needed: Vec<Vec<bool>>
+}
+
+/// Works everything out. It first replaces what is only the result of a small helper, such as
+/// `PointerGetDatum(x)`, by what the helper was given.
+pub fn Graph.contracts(mut g: Graph) -> Contracts {
+    let made = g.made()
+    for id in 0..g.functions.len() {
+        for i in 0..g.functions[id].sites.len() {
+            for a in 0..g.functions[id].sites[i].args.len() {
+                let all = g.functions[id].expand(g.functions[id].sites[i].args[a].made_of, made)
+                g.functions[id].sites[i].args[a].made_of = move all
+            }
+        }
+        for i in 0..g.functions[id].puts.len() {
+            let value = g.functions[id].expand(g.functions[id].puts[i].value, made)
+            let place = g.functions[id].expand(g.functions[id].puts[i].place, made)
+            g.functions[id].puts[i] = Put { value: move value, place: move place }
+        }
+        let result = g.functions[id].expand(g.functions[id].result, made)
+        g.functions[id].result = move result
+    }
+    let disposals = g.disposals()
+    g.cancel(mut disposals)
+    let c = Contracts { keeps: g.keeps(), acquires: g.acquires(disposals), nulls: g.null_results(), made: move made, disposals: move disposals, counts: [], transaction: g.need(["IsTransactionState()"], true), snapshot: g.need(["ActiveSnapshotSet()", "HaveRegisteredOrActiveSnapshot()"], false), open_ended: g.open_ended(), elsewhere: g.elsewhere(), uses: Map.new(), needed: g.needed() }
+    c.uses = g.argument_uses()
+    c.counts = g.count(c)
+    c
+}
+
+/// How a value relates to a root, if it has relation `outer` to something that has relation `inner` to the root.
+/// What is found by a key that was itself read through the root belongs to the root no more than that key does.
+priv fn through(outer: Reach, inner: Reach) -> Reach {
+    if outer == .Keyed && inner == .Loaded { .Loaded } else if outer == .Keyed || inner == .Keyed { .Keyed } else if outer == .Loaded || inner == .Loaded { .Loaded } else if outer == .Inside || inner == .Inside { .Inside } else { .Itself }
+}
+
+pub fn Function.site(f: Function, at: u64) -> Option<u64> {
+    let (low, high) = (0u64, f.sites.len())
+    while low < high {
+        let middle = (low + high) / 2
+        if f.sites[middle].at < at { low = middle + 1 } else { high = middle }
+    }
+    if low < f.sites.len() && f.sites[low].at == at { .Some(low) } else { .None }
+}
+
+/// `roots`, and what they are made of when they are results of calls.
+priv fn Function.expand(f: Function, roots: Vec<Rooted>, made: Vec<Vec<Made>>) -> Vec<Rooted> {
+    let out = roots.clone()
+    let next: u64 = 0
+    while next < out.len() {
+        let r = out[next]
+        next += 1
+        let .Value(at) = r.root else { continue }
+        let .Some(i) = f.site(at) else { continue }
+        for m in made[f.sites[i].to] {
+            let .Param { at: p, reach } = m else { continue }
+            let .Some(a) = f.sites[i].args.find_index({ x => x.at == p }) else { continue }
+            for inner in f.sites[i].args[a].made_of { add_origin(mut out, inner.root, through(through(r.reach, reach), inner.reach)) }
+        }
+    }
+    out
+}
+
+/// Follows roots through the calls they come from. `made` holds what is known of each callee so far.
+priv fn Function.resolve_roots(f: Function, roots: Vec<Rooted>, made: Vec<Vec<Made>>) -> Vec<Made> {
+    let out: Vec<Made> = []
+    let seen: Set<(u64, u64)> = Set.new()
+    let queue = roots.clone()
+    while (try queue.pop()).ok() is .Some(r) {
+        match r.root {
+            .Param(at) => add_made(mut out, .Param { at, reach: r.reach }),
+            .Static => add_made(mut out, .Static),
+            .Owner | .Global => add_made(mut out, .Global),
+            .Local => add_made(mut out, .Unknown),
+            .Null | .Constant => {},
+            .Value(at) => {
+                // A load that is not a call is described by the address it reads, which is listed too.
+                let .Some(i) = f.site(at) else { continue }
+                let mark: u64 = match r.reach { .Itself => 0, .Inside => 1, .Loaded => 2, .Keyed => 3 }
+                if !seen.insert((at, mark)) { continue }
+                for m in made[f.sites[i].to] {
+                    match m {
+                        .Param { at: p, reach } => {
+                            let .Some(a) = f.sites[i].args.find_index({ x => x.at == p }) else { add_made(mut out, .Unknown); continue }
+                            for inner in f.sites[i].args[a].made_of { queue.push(Rooted { root: inner.root, reach: through(through(r.reach, reach), inner.reach) }) }
+                        },
+                        .Fresh => add_made(mut out, if r.reach is .Itself | .Inside { .Fresh } else { .Unknown }),
+                        _ => add_made(mut out, m),
+                    }
+                }
+            },
+        }
+    }
+    out
+}
+
+priv fn add_made(mut out: Vec<Made>, m: Made) -> bool {
+    if out.contains(m) { false } else { out.push(m); true }
+}
+
+/// C library functions that return their first argument, or an address inside it.
+const RETURNS_ARGUMENT: str = "memcpy memmove memset strcpy strncpy strcat strncat fgets"
+const RETURNS_INSIDE: str = "strchr strrchr strstr strpbrk memchr memrchr stpcpy strchrnul"
+
+/// What each function's result is made of.
+priv fn Graph.made(g: Graph) -> Vec<Vec<Made>> {
+    let out: Vec<Vec<Made>> = [if f.defined || f.name == "" { [] } else { [Made.Unknown] } for f in g.functions]
+    out[INDIRECT] = [Made.Unknown]
+    let fixed: Set<u64> = Set.new()
+    for name in "$IN_CURRENT $IN_GIVEN".split_whitespace() { if g.ids.lookup(name) is .Some(id) { out[id] = [Made.Fresh]; fixed.insert(id) } }
+    for name in RETURNS_ARGUMENT.split_whitespace() { if g.ids.lookup(name) is .Some(id) && !g.functions[id].defined { out[id] = [Made.Param { at: 0, reach: .Itself }] } }
+    for name in RETURNS_INSIDE.split_whitespace() { if g.ids.lookup(name) is .Some(id) && !g.functions[id].defined { out[id] = [Made.Param { at: 0, reach: .Inside }] } }
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..out.len() {
+            if fixed.contains(id) || g.functions[id].result.is_empty() { continue }
+            for m in g.functions[id].resolve_roots(g.functions[id].result, out) { if add_made(mut out[id], m) { changed = true } }
+        }
+    }
+    out
+}
+
+/// What gets rid of its argument by definition: name, argument, means.
+const DISPOSERS: str = """
+pfree 0 memory
+repalloc 0 memory
+MemoryContextDelete 0 context
+free 0 system
+fclose 0 system
+pclose 0 system
+closedir 0 system
+close 0 system
+dlclose 0 system
+"""
+
+priv fn Graph.disposals(g: Graph) -> Vec<Vec<Disposal>> {
+    let out: Vec<Vec<Disposal>> = [[] for _ in g.functions]
+    let fixed: Set<u64> = Set.new()
+    for line in DISPOSERS.lines() {
+        let words = line.split_whitespace()
+        if words.len() < 3 { continue }
+        let .Some(id) = g.ids.lookup(words[0]) else { continue }
+        out[id].push(Disposal { param: 0, whole: true, how: match words[2] { "memory" => .Memory, "context" => .Context, _ => .System }, sure: true })
+        fixed.insert(id)
+    }
+    for id in 0..g.functions.len() {
+        if g.functions[id].name.starts_with("ResourceOwnerForget") { out[id] = [Disposal { param: 1, whole: true, how: .Owner, sure: true }]; fixed.insert(id) }
+    }
+    let context = g.ids.lookup("MemoryContextDelete")
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..out.len() {
+            if fixed.contains(id) { continue }
+            for s in g.functions[id].sites {
+                for a in s.args {
+                    for r in a.made_of {
+                        let .Param(param) = r.root else { continue }
+                        let only = a.made_of.all({ x => x.root == r.root || x.root == .Null || x.root is .Value(at) && f_reads(g.functions[id], at) })
+                        if s.to == INDIRECT {
+                            if r.reach == .Itself && param < g.functions[id].pointers.len() && g.functions[id].pointers[param] && add_disposal(mut out[id], Disposal { param, whole: true, how: .Pointer, sure: true }) { changed = true }
+                            continue
+                        }
+                        for d in out[s.to].clone() {
+                            if d.param != a.at || d.how == .Pointer && r.reach != .Itself { continue }
+                            // An object lives in the context it holds, and an entry found by a key stands for the key.
+                            if r.reach == .Keyed && d.how == .Memory { continue }
+                            let whole = if r.reach == .Keyed || context == .Some(s.to) { true } else if r.reach == .Loaded { false } else { d.whole }
+                            if add_disposal(mut out[id], Disposal { param, whole, how: d.how, sure: d.sure && only }) { changed = true }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Whether the instruction at `at` is a load, which says nothing beyond the address it reads.
+priv fn f_reads(f: Function, at: u64) -> bool { f.site(at) is .None }
+
+priv fn add_disposal(mut out: Vec<Disposal>, d: Disposal) -> bool { if out.contains(d) { false } else { out.push(d); true } }
+
+/// A function that makes an owner remember a parameter and forget it again ends nothing.
+priv fn Graph.cancel(g: Graph, mut disposals: Vec<Vec<Disposal>>) {
+    let remembers: Vec<Vec<u64>> = [if f.name.starts_with("ResourceOwnerRemember") { [1u64] } else { [] } for f in g.functions]
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..remembers.len() {
+            for s in g.functions[id].sites {
+                for k in remembers[s.to].clone() {
+                    for a in s.args {
+                        if a.at != k { continue }
+                        for r in a.made_of { if r.root is .Param(p) && !remembers[id].contains(p) { remembers[id].push(p); changed = true } }
+                    }
+                }
+            }
+        }
+    }
+    for id in 0..disposals.len() {
+        let left = [d for d in disposals[id] if d.how != .Owner || !remembers[id].contains(d.param)]
+        disposals[id] = move left
+    }
+}
+
+/// Functions whose result a resource owner remembers when they return, as ReadBuffer's pin.
+priv fn Graph.acquires(g: Graph, disposals: Vec<Vec<Disposal>>) -> Vec<bool> {
+    // Parameters that a function has remembered and not forgotten.
+    let param: Vec<Vec<u64>> = [if f.name.starts_with("ResourceOwnerRemember") { [1u64] } else { [] } for f in g.functions]
+    let result: Vec<bool> = [false for _ in g.functions]
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..param.len() {
+            let f = g.functions[id]
+            for s in f.sites {
+                if result[s.to] && !result[id] && f.result.any({ r => r.root == Root.Value(s.at) && (r.reach == .Itself || r.reach == .Inside && !g.forgets(f, s.at, disposals)) }) { result[id] = true; changed = true }
+                for k in param[s.to].clone() {
+                    let .Some(a) = s.args.find_index({ x => x.at == k }) else { continue }
+                    for r in s.args[a].made_of {
+                        if r.root is .Param(p) && r.reach is .Itself | .Inside && !param[id].contains(p) && !disposals[id].any({ d => d.param == p && d.how == .Owner }) { param[id].push(p); changed = true }
+                        if r.root is .Value(_) && r.reach is .Itself | .Inside && !result[id] && f.result.any({ x => x.root == r.root && x.reach is .Itself | .Inside }) { result[id] = true; changed = true }
+                    }
+                }
+            }
+        }
+    }
+    result
+}
+
+/// Whether `f` makes an owner forget the value from instruction `at` again.
+priv fn Graph.forgets(g: Graph, f: Function, at: u64, disposals: Vec<Vec<Disposal>>) -> bool {
+    f.sites.any({ s => s.args.any({ a => a.made_of.any({ r => r.root == Root.Value(at) && r.reach == .Itself }) && disposals[s.to].any({ d => d.param == a.at && d.how == .Owner }) }) })
+}
+
+/// Where each function keeps its parameters.
+priv fn Graph.keeps(g: Graph) -> Vec<Vec<Keep>> {
+    let held: Vec<Vec<u64>> = [f.held() for f in g.functions]
+    let out: Vec<Vec<Keep>> = [[] for _ in g.functions]
+    for id in 0..out.len() {
+        let f = g.functions[id]
+        for p in f.puts { for v in p.value { if v.root is .Param(param) { for place in f.places(p.place, held[id]) { add_keep(mut out[id], param, place) } } } }
+        // Code behind a pointer made the result, and nobody can say what it kept.
+        for s in f.sites {
+            if s.to != INDIRECT || !f.returns_pointer || !held[id].contains(s.at) { continue }
+            for a in s.args { for r in a.made_of { if r.root is .Param(param) && r.reach == .Itself && f.pointers[param] { add_keep(mut out[id], param, .Result) } } }
+        }
+    }
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..out.len() {
+            let f = g.functions[id]
+            for s in f.sites {
+                // The owner's list is not a use of the object.
+                if g.functions[s.to].name.starts_with("ResourceOwnerRemember") { continue }
+                for k in out[s.to].clone() {
+                    let .Some(a) = s.args.find_index({ x => x.at == k.param }) else { continue }
+                    let places: Vec<KeptIn> = match k.place {
+                        .Elsewhere => [KeptIn.Elsewhere],
+                        .Result => if held[id].contains(s.at) { [KeptIn.Result] } else { [] },
+                        .Param(q) => if s.args.find_index({ x => x.at == q }) is .Some(t) { f.places(s.args[t].made_of, held[id]) } else { [] },
+                    }
+                    for r in s.args[a].made_of {
+                        if !(r.root is .Param(_)) || !(r.reach is .Itself | .Inside) { continue }
+                        if r.root is .Param(param) { for place in places { if add_keep(mut out[id], param, place) { changed = true } } }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The values that are the function's result, or that it stores in the result.
+priv fn Function.held(f: Function) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for r in f.result { if r.root is .Value(at) && r.reach is .Itself | .Inside && !out.contains(at) { out.push(at) } }
+    let changed = true
+    while changed {
+        changed = false
+        for p in f.puts {
+            if !p.place.any({ r => r.root is .Value(at) && out.contains(at) }) { continue }
+            for r in p.value { if r.root is .Value(at) && r.reach is .Itself | .Inside && !out.contains(at) { out.push(at); changed = true } }
+        }
+    }
+    out
+}
+
+/// Names the memory that these roots point at. An object that stays inside the function does not count.
+priv fn Function.places(f: Function, roots: Vec<Rooted>, held: Vec<u64>) -> Vec<KeptIn> {
+    let out: Vec<KeptIn> = []
+    for r in roots {
+        match r.root {
+            .Param(q) => out.push(.Param(q)),
+            .Value(at) => if held.contains(at) { out.push(.Result) },
+            .Global | .Static | .Owner => out.push(.Elsewhere),
+            _ => {},
+        }
+    }
+    out
+}
+
+priv fn add_keep(mut out: Vec<Keep>, param: u64, place: KeptIn) -> bool {
+    let k = Keep { param, place }
+    if place == KeptIn.Param(param) || out.contains(k) { false } else { out.push(k); true }
+}
+
+/// Whether each result can be NULL or zero.
+priv fn Graph.null_results(g: Graph) -> Vec<Null> {
+    let out: Vec<Null> = [if f.defined { .Never } else { .Unknown } for f in g.functions]
+    let fixed: Set<u64> = Set.new()
+    for name in "$IN_CURRENT $IN_GIVEN".split_whitespace() {
+        if g.ids.lookup(name) is .Some(id) && !name.contains("extended") && !name.contains("Extended") { out[id] = .Never; fixed.insert(id) }
+    }
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..out.len() {
+            if fixed.contains(id) || !g.functions[id].defined { continue }
+            let next = g.null_result(g.functions[id], out)
+            if rank(next) > rank(out[id]) || rank(next) == 2 && conditions(next) < conditions(out[id]) { out[id] = move next; changed = true }
+        }
+    }
+    out
+}
+
+priv fn rank(n: Null) -> u64 { match n { .Never => 0, .Unknown => 1, .Maybe { .. } => 2 } }
+priv fn conditions(n: Null) -> u64 { if n is .Maybe { never_if } { never_if.len() } else { 0 } }
+
+priv fn Graph.null_result(g: Graph, f: Function, known: Vec<Null>) -> Null {
+    let unknown = false
+    // What rules out every way seen so far; None before the first.
+    let ruled_out: Option<Vec<(u64, bool)>> = .None
+    for point in f.nulls {
+        let never_if = point.never_if.clone()
+        match point.why {
+            .Constant => {},
+            .Memory => { unknown = true; continue },
+            .Param(_) => { unknown = true; continue },
+            .Call(at) => {
+                let .Some(i) = f.site(at) else { unknown = true; continue }
+                match known[f.sites[i].to] {
+                    .Never => continue,
+                    .Unknown => { unknown = true; continue },
+                    .Maybe { never_if: flags } => {
+                        // The flag may be a constant here, or a parameter of ours.
+                        let never = false
+                        for (p, v) in flags {
+                            let .Some(a) = f.sites[i].args.find_index({ x => x.at == p }) else { continue }
+                            let arg = f.sites[i].args[a]
+                            if arg.constant != "" { if (arg.constant != "false" && arg.constant != "0" && arg.constant != "null") == v { never = true } }
+                            else if arg.made_of.len() == 1 && arg.made_of[0].reach == .Itself && arg.made_of[0].root is .Param(q) && !never_if.contains((q, v)) { never_if.push((q, v)) }
+                        }
+                        if never { continue }
+                    },
+                }
+            },
+        }
+        ruled_out = if ruled_out is .Some(before) { .Some([x for x in before if never_if.contains(x)]) } else { .Some(move never_if) }
+    }
+    if ruled_out is .Some(never_if) { .Maybe { never_if: never_if.clone() } } else if unknown { .Unknown } else { .Never }
+}
+
+priv fn Graph.needed(g: Graph) -> Vec<Vec<bool>> {
+    let out: Vec<Vec<bool>> = [[u.needed for u in f.uses] for f in g.functions]
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..out.len() {
+            for s in g.functions[id].sites {
+                if !s.always { continue }
+                for a in s.args {
+                    if a.at >= out[s.to].len() || !out[s.to][a.at] || a.made_of.len() != 1 || a.made_of[0].reach != .Itself { continue }
+                    if a.made_of[0].root is .Param(p) && p < out[id].len() && !out[id][p] && !g.functions[id].uses[p].tested { out[id][p] = true; changed = true }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Functions through which nearly everything is reachable, for reasons that have nothing to do with what a
+/// caller asks for: a pending interrupt, and error reports.
+priv fn Function.is_detour(f: Function) -> bool { f.name == "ProcessInterrupts" || f.file.ends_with("/elog.c") || f.name == "(function pointer)" }
+
+priv fn Graph.elsewhere(g: Graph) -> Vec<bool> {
+    let given = IN_GIVEN.split_whitespace()
+    let out: Vec<bool> = [given.contains(f.name) || f.sites.any({ s => g.functions[s.to].name == "MemoryContextSwitchTo" }) for f in g.functions]
+    let held: Vec<Vec<u64>> = [f.held() for f in g.functions]
+    let current = IN_CURRENT.split_whitespace()
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..out.len() {
+            if out[id] || current.contains(g.functions[id].name) { continue }
+            for s in g.functions[id].sites { if out[s.to] && held[id].contains(s.at) { out[id] = true; changed = true; break } }
+        }
+    }
+    for id in 0..out.len() { if current.contains(g.functions[id].name) { out[id] = false } }
+    out
+}
+
+/// The memory allocator calls through pointers too, but only its own methods.
+priv fn Graph.open_ended(g: Graph) -> Vec<bool> {
+    let out: Vec<bool> = [false for _ in g.functions]
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..out.len() {
+            let f = g.functions[id]
+            if out[id] || f.is_detour() || f.file.contains("/utils/mmgr/") || f.name.starts_with("(") { continue }
+            for s in f.sites { if s.to == INDIRECT || out[s.to] { out[id] = true; changed = true; break } }
+        }
+    }
+    out
+}
+
+/// Who needs the state that one of `conditions` asserts. With `owner`, using `CurrentResourceOwner` counts too.
+priv fn Graph.need(g: Graph, conditions: Vec<str>, owner: bool) -> Vec<Need> {
+    let out: Vec<Need> = [.Nothing for _ in g.functions]
+    for id in 0..out.len() {
+        let f = g.functions[id]
+        let asserted = f.asserts.any({ a => conditions.any({ c => a.contains(c) && !a.contains("!$c") }) })
+        for s in f.sites {
+            let asserts = asserted && conditions.any({ c => c.starts_with(g.functions[s.to].name) && c.len() == g.functions[s.to].name.len() + 2 })
+            let uses_owner = owner && g.functions[s.to].name.starts_with("ResourceOwner") && s.args.any({ a => a.made_of.any({ r => r.root == .Owner }) })
+            if asserts || uses_owner { out[id] = if s.always || out[id] == .Always { .Always } else { .Sometimes } }
+        }
+    }
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..out.len() {
+            if out[id] == .Always || g.functions[id].is_detour() { continue }
+            for s in g.functions[id].sites {
+                if out[s.to] == .Nothing || g.functions[s.to].is_detour() { continue }
+                let next = if s.always && out[s.to] == .Always { Need.Always } else { Need.Sometimes }
+                if next != out[id] && out[id] != .Always { out[id] = next; changed = true }
+            }
+        }
+    }
+    out
+}
+
+/// For each argument position, how often the value is used again after the call.
+priv fn Graph.argument_uses(g: Graph) -> Map<(u64, u64), Use> {
+    let out: Map<(u64, u64), Use> = Map.new()
+    for f in g.functions {
+        for s in f.sites {
+            let passed: Vec<(u64, bool)> = []
+            for e in s.fate.earlier { if e is .Passed { at, .. } { passed.push((at, true)) } }
+            for e in s.fate.lasts { if e is .Passed { at, .. } && !passed.any({ p => p.0 == at }) { passed.push((at, false)) } }
+            for (at, later) in passed {
+                let .Some(i) = f.site(at) else { continue }
+                for a in f.sites[i].args {
+                    if !a.made_of.any({ r => r.root == Root.Value(s.at) && r.reach == .Itself }) { continue }
+                    let u = out.lookup((f.sites[i].to, a.at)) ?? Use { passed: 0, used_later: 0 }
+                    u.passed += 1
+                    if later { u.used_later += 1 }
+                    out.insert((f.sites[i].to, a.at), u)
+                }
+            }
+        }
+    }
+    out
+}
+
+/// How a call ends the life of its argument, if it does: what the source shows, checked against callers.
+pub fn Contracts.ends(c: Contracts, callee: u64, arg: u64) -> Option<Means> {
+    let u = c.uses.lookup((callee, arg)) ?? Use { passed: 0, used_later: 0 }
+    let best: Option<Means> = .None
+    for d in c.disposals[callee] {
+        if d.param != arg { continue }
+        // Freeing what an object holds ends the object only if something shows that the object goes too.
+        if !d.whole || !d.sure { continue }
+        if d.how == .Pointer && u.passed < 3 { continue }
+        // Two tests of one condition look like four paths, so some use after the end is noise.
+        let most = if d.how == .Pointer || !c.demands(callee, arg) { u.passed / 10 } else { u.passed / 4 }
+        if u.used_later > most { continue }
+        if best is .None || best is .Some(.Pointer) || best is .Some(.Memory) && d.how != .Pointer { best = .Some(d.how) }
+    }
+    best
+}
+
+/// Whether the call may free the argument or a copy of it, and callers do not show which.
+pub fn Contracts.may_end(c: Contracts, callee: u64, arg: u64) -> bool {
+    let u = c.uses.lookup((callee, arg)) ?? Use { passed: 0, used_later: 0 }
+    c.disposals[callee].any({ d => d.param == arg && d.whole && d.how != .Pointer }) && u.used_later * 10 <= u.passed
+}
+
+/// Whether ending the argument also gives up something that its memory context would not: a call that must not be left out.
+pub fn Contracts.demands(c: Contracts, callee: u64, arg: u64) -> bool { c.disposals[callee].any({ d => d.param == arg && d.how != .Memory }) }
+
+/// Adds up what callers do.
+priv fn Graph.count(g: Graph, c: Contracts) -> Vec<Counts> {
+    let out: Vec<Counts> = [Counts { nulls: [0u64 for _ in f.params] } for f in g.functions]
+    for f in g.functions {
+        for s in f.sites {
+            out[s.to].calls += 1
+            for a in s.args { if (a.constant == "null" || a.constant == "0") && a.at < out[s.to].nulls.len() { out[s.to].nulls[a.at] += 1 } }
+            if s.fate.tested { out[s.to].tested += 1 } else if s.fate.read { out[s.to].untested += 1 }
+            if s.fate.lost { continue }
+            let ends: Vec<u64> = []
+            let (handed_on, dropped) = (false, false)
+            for e in s.fate.lasts {
+                match e {
+                    .Returned | .Stored => handed_on = true,
+                    .Passed { at, arg } => {
+                        let .Some(i) = f.site(at) else { dropped = true; continue }
+                        if c.ends(f.sites[i].to, arg) is .Some(_) { if !ends.contains(f.sites[i].to) { ends.push(f.sites[i].to) } } else { dropped = true }
+                    },
+                    _ => dropped = true,
+                }
+            }
+            // Once it is stored somewhere, that is where it is released from.
+            if dropped && (s.fate.lasts.contains(.Stored) || s.fate.earlier.contains(.Stored)) { handed_on = true; dropped = false; ends.clear() }
+            for e in ends {
+                if out[s.to].releases.find_index({ r => r.0 == e }) is .Some(k) { out[s.to].releases[k].1 += 1 } else { out[s.to].releases.push((e, 1)) }
+            }
+            if dropped && !ends.is_empty() { out[s.to].partly += 1 }
+            else if dropped { out[s.to].dropped += 1 }
+            else if !ends.is_empty() { out[s.to].released += 1 }
+            else if handed_on { out[s.to].handed_on += 1 }
+        }
+    }
+    for n in mut out { n.releases.sort_by { a, b => b.1.cmp(a.1) } }
+    out
+}
+
+priv fn End.text(e: End, g: Graph, f: Function) -> str {
+    match e {
+        .Unused => "nothing", .Read => "read", .Returned => "returned", .Stored => "stored",
+        .Passed { at, arg } => if f.site(at) is .Some(i) { "${g.functions[f.sites[i].to].name}($arg)" } else { "an error report" },
+    }
+}
+
+/// Everything known about one function, for whoever has to judge a claim.
+pub fn Graph.evidence(g: Graph, c: Contracts, id: u64) -> str {
+    let f = g.functions[id]
+    let out = "${f.name}: ${c.counts[id].calls} calls\n"
+    for d in c.disposals[id] { out.push("  ends ${f.params[d.param]}${if d.whole { "" } else { " (something it holds)" }}: ${match d.how { .Memory => "memory", .Context => "context", .Owner => "owner", .System => "system", .Pointer => "function pointer" }}\n") }
+    for p in 0..f.params.len() { if c.uses.lookup((id, p)) is .Some(u) { out.push("  ${f.params[p]}: of ${u.passed} values passed, ${u.used_later} used later\n") } }
+    if c.acquires[id] { out.push("  a resource owner remembers the result\n") }
+    for m in c.made[id] { out.push("  result: ${match m { .Param { at, reach } => "${f.params[at]}, ${match reach { .Itself => "itself", .Inside => "inside it", .Loaded => "read through it", .Keyed => "found by it" }}", .Fresh => "new memory", .Global => "through a global", .Static => "static memory", .Unknown => "unknown" }}\n") }
+    for n in f.nulls { out.push("  NULL or zero: ${match n.why { .Constant => "a constant", .Memory => "read from memory", .Param(p) => f.params[p].clone(), .Call(at) => if f.site(at) is .Some(i) { g.functions[f.sites[i].to].name.clone() } else { "a call" } }}\n") }
+    for u in g.functions {
+        for s in u.sites {
+            if s.to != id { continue }
+            let ends = [e.text(g, u) for e in s.fate.lasts]
+            out.push("  ${u.file}:${s.line}: ${u.name}, last: ${std.text.join(ends, ", ")}\n")
+        }
+    }
+    out
+}

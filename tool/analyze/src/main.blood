@@ -5,6 +5,11 @@ namespace analyze
 priv struct Options {
     @cli.Command(positional: true, value_name: "TREE", help: "a Postgres source tree that has been built") tree: str,
     @cli.Command(short: "o", value_name: "FILE", default: "", help: "write facts here, one JSON object a line") output: str,
+    @cli.Command(value_name: "INDEX", default: "", help: "the declarations of the server headers, from bindgen's index.txt; needed for --claims") declarations: str,
+    @cli.Command(value_name: "FILE", default: "", help: "write what each declared function's Blood signature can say, one JSON object a line") claims: str,
+    @cli.Command(value_name: "HEADER", help: "write a Blood module for HEADER, such as access/table.h, to --blood (repeatable; needs --declarations)") header: Vec<str>,
+    @cli.Command(value_name: "FILE", default: "", help: "where the Blood module goes") blood: str,
+    @cli.Command(value_name: "FUNCTION", help: "print what is known about FUNCTION and what each caller does with its result (repeatable)") evidence: Vec<str>,
     @cli.Command(value_name: "FUNCTION", help: "print how FUNCTION can throw (repeatable)") why: Vec<str>,
     @cli.Command(help: "write static functions too") all: bool,
     @cli.Command(help: "write what each function calls too") calls: bool,
@@ -18,6 +23,8 @@ priv fn compile(mut t: Tree, clang: str, jobs: u64, scratch: str) -> Graph needs
     let files: Vec<str> = []
     for file in t.sources { files.push(file.clone()) }
     for file in t.headers { files.push(file.clone()) }
+    let server = files.len()
+    for file in t.callers { files.push(file.clone()) }
     let commands = [t.command(clang, files[i], "$scratch/$i.ll") for i in 0..files.len()]
     let g = Graph.new()
     let next: u64 = 0
@@ -28,8 +35,8 @@ priv fn compile(mut t: Tree, clang: str, jobs: u64, scratch: str) -> Graph needs
     let failed = std.sys.run_batch_each(commands, jobs, mut outputs, mut progress, { p, o =>
         done[p.last_index] = .Some(if o.status is .Code(0) { "" } else { first_error(o.stderr) })
         while next < files.len() && done[next] is .Some(complaint) {
-            let problem = if complaint == "" { add_file(mut g, "$scratch/$next.ll") } else { complaint.clone() }
-            if problem != "" { t.skipped.push(Skipped { skipped: files[next].clone(), because: "$DOES_NOT_COMPILE: $problem" }) }
+            let problem = if complaint == "" { add_file(mut g, "$scratch/$next.ll", next >= server) } else { complaint.clone() }
+            if problem != "" { t.skipped.push(Skipped { skipped: files[next].clone(), because: "${if next < server { DOES_NOT_COMPILE } else { UNREAD_CALLER }}: $problem" }) }
             next += 1
         }
         true
@@ -39,9 +46,9 @@ priv fn compile(mut t: Tree, clang: str, jobs: u64, scratch: str) -> Graph needs
 }
 
 /// Adds the IR at `path` to the graph and deletes it. The answer is what went wrong, or "".
-priv fn add_file(mut g: Graph, path: str) -> str needs { std.sys.Fs } {
+priv fn add_file(mut g: Graph, path: str, outside: bool) -> str needs { std.sys.Fs } {
     try {
-        g.add(Module.parse(std.sys.Fs.read_text(path)?))
+        g.add(Module.parse(std.sys.Fs.read_text(path)?), outside)
         std.sys.Fs.remove(path)?
         ""
     } catch {
@@ -76,12 +83,15 @@ priv fn summary(g: Graph, v: Verdicts, t: Tree, version: str) -> str {
     let functions: u64 = 0
     let counts: Map<str, u64> = Map.new()
     let unknown: Vec<str> = []
+    let called: Set<u64> = Set.new()
+    for f in g.functions { if !f.outside { for c in f.calls { called.insert(c.to) } } }
     for id in 0..g.functions.len() {
         let f = g.functions[id]
+        if f.outside || !called.contains(id) && !f.defined { continue }
         if f.defined && !f.file.starts_with("/") { functions += 1; add_one(mut counts, v.throws[id].text()) }
         if !f.defined && v.throws[id] == .Unknown { unknown.push(f.name.clone()) }
     }
-    let out = "Postgres $version: ${t.sources.len()} files, ${t.headers.len()} headers, $functions functions\n"
+    let out = "Postgres $version: ${t.sources.len()} files, ${t.headers.len()} headers, $functions functions; ${t.callers.len()} files that call it\n"
     out.push("  ${counts.lookup("error") ?? 0} can reach an error\n")
     out.push("  ${counts.lookup("unknown") ?? 0} call something unknown, so count as able to\n")
     out.push("  ${counts.lookup("indirect") ?? 0} call through a function pointer, so count as able to\n")
@@ -90,7 +100,7 @@ priv fn summary(g: Graph, v: Verdicts, t: Tree, version: str) -> str {
     let reasons: Map<str, u64> = Map.new()
     for s in t.skipped {
         if s.needs_attention() { out.push("${s.skipped}: ${s.because}\n") }
-        else { add_one(mut reasons, if s.because.starts_with("analyzed as") { "analyzed as part of another file" } else { s.because }) }
+        else { add_one(mut reasons, if s.because.starts_with("analyzed as") { "analyzed as part of another file" } else if s.because.starts_with(UNREAD_CALLER) { UNREAD_CALLER.clone() } else { s.because }) }
     }
     out.push("${t.skipped.len()} files not analyzed on their own:\n")
     reasons.for_each { reason, n => out.push("  $n $reason\n") }
@@ -119,6 +129,24 @@ priv fn run(o: Options) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Std
         std.sys.Fs.write(o.output, std.bytes.Bytes.into_vec(move out))?
     }
     std.sys.Stdio.write_out(summary(g, v, t, version))?
+    if o.claims != "" || o.blood != "" || !o.evidence.is_empty() {
+        let contracts = g.contracts()
+        for name in o.evidence { if g.find(name) is .Some(id) { std.sys.Stdio.write_out(g.evidence(contracts, id))? } }
+        if o.claims == "" && o.blood == "" { return true }
+        let claims = g.claims(contracts, v, read_declarations(std.sys.Fs.read_text(o.declarations)?))
+        if o.blood != "" {
+            let made = emit(claims, o.header)
+            let module = std.bytes.Bytes.new()
+            module.push_str(made.text)
+            std.sys.Fs.write(o.blood, std.bytes.Bytes.into_vec(move module))?
+            std.sys.Stdio.write_out("${made.functions} functions in ${o.blood}, ${made.left_out.len()} left out:\n")?
+            for line in made.left_out { std.sys.Stdio.write_out("  $line\n")? }
+        }
+        if o.claims == "" { return true }
+        let out = std.bytes.Bytes.new()
+        for c in claims { out.push_str(std.json.encode(c)); out.push_byte('\n') }
+        std.sys.Fs.write(o.claims, std.bytes.Bytes.into_vec(move out))?
+    }
     for name in o.why {
         let answer = if g.find(name) is .Some(id) { g.explain(v, id) } else { "$name: no such function\n" }
         std.sys.Stdio.write_out(answer)?

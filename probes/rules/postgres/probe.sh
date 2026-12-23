@@ -23,7 +23,7 @@ for tree in $PG_SOURCES; do
 done
 
 # A throw planted in list_member_ptr, in a copy of the last tree.
-mkdir copy; (cd "$tree" && tar cf - --exclude='*.o' --exclude='*.dylib' --exclude='*.so' src/Makefile.global src/include src/common src/port src/timezone src/backend) | (cd copy && tar xf -)
+mkdir copy; (cd "$tree" && tar cf - --exclude='*.o' --exclude='*.dylib' --exclude='*.so' --exclude='*.po' --exclude='src/test' config.status config src) | (cd copy && tar xf -)
 f=copy/src/backend/nodes/list.c; rm "$f"
 is "control: before planting" no "$(value all list_member_ptr throws)"
 awk '/^list_member_ptr\(/ { inside = 1 }

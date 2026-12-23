@@ -1,0 +1,278 @@
+/// Joins the contracts with the C declarations of the server's headers, and decides what each function's
+/// Blood signature can say. Every threshold is in this file.
+///
+/// The declarations come from bindgen's index: `fn NAME TYPE LINKAGE HEADER`, tab-separated, where TYPE is
+/// spelled as C does: `Relation (Oid, LOCKMODE)`.
+namespace analyze
+
+/// How sure a claim is. `Proved` follows from the source. `Shown` is what callers do, above a threshold.
+/// `Strict` has no evidence: it is the choice that can only refuse good code, never accept bad code.
+@derive(std.Eq, Copy)
+pub enum Grade { Proved, Shown, Strict }
+pub fn Grade.text(g: Grade) -> str { match g { .Proved => "proved", .Shown => "shown", .Strict => "strict" } }
+
+/// Fewer callers than this show nothing.
+const ENOUGH: u64 = 3
+
+@derive(std.Json)
+pub struct ParamClaim {
+    pub name: str
+    pub c_type: str
+    /// "never" or "maybe"; only for pointers.
+    @std.Json(omit_empty: true) pub null: str
+    @std.Json(omit_empty: true) pub null_grade: str
+    /// Where the pointer is kept: "result", a parameter, or "elsewhere".
+    @std.Json(omit_empty: true) pub kept: Vec<str>
+    /// The call ends the argument's life: "memory", "context", "owner", "system" or "pointer".
+    @std.Json(omit_empty: true) pub ends: str
+    @std.Json(omit_empty: true) pub written: str
+}
+
+@derive(std.Json)
+pub struct Claim {
+    pub function: str
+    pub header: str
+    pub c_type: str
+    pub inline: bool
+    /// "void", "value", "owned", "allocated", "same", "borrowed", "static", "builtin" or "open".
+    pub result: str
+    @std.Json(omit_empty: true) pub result_grade: str
+    /// For "owned": the functions that end it, most used first, and how many callers do.
+    @std.Json(omit_empty: true) pub release: Vec<str>
+    /// For "same" and "borrowed": the parameters it comes from.
+    @std.Json(omit_empty: true) pub from: Vec<str>
+    @std.Json(omit_empty: true) pub null: str
+    @std.Json(omit_empty: true) pub null_grade: str
+    /// Flags that rule out NULL: "missing_ok=false".
+    @std.Json(omit_empty: true) pub null_never_if: Vec<str>
+    pub state: str
+    pub state_grade: str
+    @std.Json(omit_empty: true) pub snapshot: str
+    pub throws: str
+    @std.Json(omit_empty: true) pub params: Vec<ParamClaim>
+    /// What a person still has to decide.
+    @std.Json(omit_empty: true) pub open: Vec<str>
+    /// Callers seen: calls, released, partly released, dropped, handed on, tested, read untested.
+    pub callers: Vec<u64>
+}
+
+pub struct Declaration { pub name: str, pub c_type: str, pub inline: bool, pub sql: bool, pub header: str }
+
+pub fn read_declarations(index: str) -> Vec<Declaration> {
+    let out: Vec<Declaration> = []
+    for line in index.lines() {
+        let cells = line.split("\t")
+        if cells.len() < 5 || cells[0] != "fn" && cells[0] != "sqlfn" { continue }
+        out.push(Declaration { name: cells[1].clone(), c_type: cells[2].clone(), inline: cells[3] == "inline", sql: cells[0] == "sqlfn", header: cells[4].clone() })
+    }
+    out
+}
+
+/// The result and the parameters in a C function type.
+pub fn split_type(c_type: str) -> (str, Vec<str>) {
+    let open: u64 = 0
+    while open < c_type.len() && c_type.byte(open) != '(' { open += 1 }
+    let params = split_args(c_type[open + 1..bracket_end(c_type, open) - 1])
+    if params.len() == 1 && params[0] == "void" { params = [] }
+    (c_type[0..open].trim(), move params)
+}
+
+/// Integers for which zero means "none", as their `Invalid..` macros say.
+const NONE_IS_ZERO: str = "Oid RegProcedure Buffer TransactionId MultiXactId XLogRecPtr SubTransactionId regproc"
+
+pub fn Graph.claims(g: Graph, c: Contracts, v: Verdicts, declarations: Vec<Declaration>) -> Vec<Claim> {
+    let owners = g.owned(c)
+    let allocates = g.allocates()
+    let handles = g.handles(c, owners, declarations)
+    let out: Vec<Claim> = []
+    for d in declarations {
+        let (result, types) = split_type(d.c_type)
+        let claim = Claim { function: d.name.clone(), header: d.header.clone(), c_type: d.c_type.clone(), inline: d.inline, result: "open", result_grade: "", release: [], from: [], null: "", null_grade: "", null_never_if: [], state: "", state_grade: "open", snapshot: "", throws: "", params: [], open: [], callers: [] }
+        if d.sql { claim.result = "builtin"; claim.state = "transaction"; claim.state_grade = "proved"; claim.throws = "error"; out.push(move claim); continue }
+        let inline_name = "${d.name} src/include/${d.header}"
+        let known = if g.ids.lookup(d.name) is .Some(id) && g.functions[id].defined { Option.Some(id) } else { g.ids.lookup(inline_name) }
+        if known is .None || !g.functions[known ?? 0].defined { claim.open.push("no source in this build"); out.push(move claim); continue }
+        let id = known ?? 0
+        let f = g.functions[id]
+        claim.throws = v.throws[id].text()
+        let n = c.counts[id]
+        claim.callers = [n.calls, n.released, n.partly, n.dropped, n.handed_on, n.tested, n.untested]
+        if d.c_type.contains("...") || d.c_type.contains("va_list") { claim.open.push("variadic") }
+        g.claim_result(c, id, result, types, handles, owners, allocates[id].0 == .Always, mut claim)
+        for p in 0..types.len() { if p < f.params.len() { g.claim_param(c, id, p, types[p], handles, mut claim) } }
+        let (need, grade) = match c.transaction[id] { .Always => ("transaction", Grade.Proved), .Sometimes => ("transaction", Grade.Shown), .Nothing => if types.any({ t => handles.live.contains(t) }) || c.open_ended[id] { ("transaction", Grade.Strict) } else { ("anytime", Grade.Shown) } }
+        claim.state = need.clone()
+        claim.state_grade = grade.text()
+        claim.snapshot = match c.snapshot[id] { .Always => "always", .Sometimes => "sometimes", .Nothing => "" }
+        out.push(move claim)
+    }
+    out
+}
+
+/// C types that stand for something owned.
+pub struct Handles {
+    /// Integers, such as `Buffer`: most functions that return one return a duty with it.
+    pub numbers: Set<str>
+    /// Types that only exist in a transaction, because every function that hands one out needs one.
+    pub live: Set<str>
+}
+
+priv fn Graph.handles(g: Graph, c: Contracts, owners: Vec<Option<Owned>>, declarations: Vec<Declaration>) -> Handles {
+    let out = Handles { numbers: Set.new(), live: Set.new() }
+    // For each result type: functions that own, that do not, and whether some owner needs no transaction.
+    let seen: Map<str, (u64, u64, bool)> = Map.new()
+    let pointers: Set<str> = Set.new()
+    for d in declarations {
+        let .Some(id) = g.ids.lookup(d.name) else { continue }
+        if !g.functions[id].defined { continue }
+        let (result, _) = split_type(d.c_type)
+        if g.functions[id].returns_pointer { pointers.insert(result.clone()) }
+        let (own, other, free) = seen.lookup(result) ?? (0u64, 0u64, false)
+        if owners[id] is .Some(_) { seen.insert(result, (own + 1, other, free || c.transaction[id] == .Nothing)) } else { seen.insert(result, (own, other + 1, free)) }
+    }
+    seen.for_each { t, n =>
+        if n.0 >= 1 && !n.2 { let _ = out.live.insert(t.clone()) }
+        if n.0 >= ENOUGH && n.0 >= n.1 && !pointers.contains(t) { let _ = out.numbers.insert(t.clone()) }
+    }
+    out
+}
+
+/// Which functions return something that the caller must give back, and to what.
+pub struct Owned { pub release: Vec<u64>, pub grade: Grade }
+
+priv fn Graph.owned(g: Graph, c: Contracts) -> Vec<Option<Owned>> {
+    let out: Vec<Option<Owned>> = [.None for _ in g.functions]
+    for id in 0..out.len() {
+        let n = c.counts[id]
+        let demanding = false
+        let release: Vec<u64> = []
+        for (to, _) in n.releases {
+            // Memory goes with its context, so giving it back is a choice.
+            let must = false
+            for p in 0..g.functions[to].params.len() { if c.ends(to, p) is .Some(_) && c.demands(to, p) { must = true } }
+            if must { demanding = true; release.push(to) }
+        }
+        if !demanding { continue }
+        let total = n.released
+        let nearly_all = total * 10 >= (total + n.dropped) * 9
+        if c.acquires[id] && (total + n.partly) * 2 >= total + n.partly + n.dropped { out[id] = .Some(Owned { release: move release, grade: .Proved }) }
+        else if nearly_all && total >= ENOUGH { out[id] = .Some(Owned { release: move release, grade: .Shown }) }
+    }
+    // A function that only passes on another's result passes on its duty too.
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..out.len() {
+            let f = g.functions[id]
+            if out[id] is .Some(_) || f.result.is_empty() { continue }
+            let from: Option<u64> = .None
+            let only = true
+            for r in f.result {
+                if r.root is .Null { continue }
+                if r.root is .Value(at) && r.reach == .Itself && f.site(at) is .Some(i) && out[f.sites[i].to] is .Some(_) { from = .Some(f.sites[i].to) } else { only = false }
+            }
+            if only && from is .Some(to) && out[to] is .Some(o) {
+                let copy = Owned { release: o.release.clone(), grade: o.grade }
+                out[id] = .Some(move copy)
+                changed = true
+            }
+        }
+    }
+    out
+}
+
+priv fn Graph.claim_result(g: Graph, c: Contracts, id: u64, c_type: str, types: Vec<str>, handles: Handles, owners: Vec<Option<Owned>>, fresh: bool, mut claim: Claim) {
+    let f = g.functions[id]
+    if c_type == "void" { claim.result = "void"; return }
+    if owners[id] is .Some(o) {
+        claim.result = "owned"
+        claim.result_grade = o.grade.text()
+        claim.release = [g.functions[r].name.clone() for r in o.release]
+    } else if c.acquires[id] {
+        claim.open.push("something remembers its result, and no caller shows how it is released")
+    } else if !f.returns_pointer {
+        claim.result = "value"
+        claim.result_grade = "proved"
+        if handles.numbers.contains(c_type) { claim.result = "open"; claim.open.push("whether the caller owns this $c_type") }
+        if c_type == "Datum" { claim.result = "open"; claim.open.push("returns a Datum") }
+    } else {
+        let made = c.made[id]
+        let from: Vec<u64> = []
+        let (all_same, all_params) = (true, true)
+        for m in made {
+            if m == .Fresh { continue }
+            // An entry of a global table, found by a handle: it is there as long as the handle is held.
+            if m == .Global && made.any({ x => x is .Param { at: k, reach: .Keyed } && k < types.len() && handles.numbers.contains(types[k]) }) { continue }
+            if m is .Param { at, reach: .Keyed } && at < types.len() && handles.numbers.contains(types[at]) { if !from.contains(at) { from.push(at) }; all_same = false; continue }
+            if m is .Param { at, reach } && reach != .Keyed { if !from.contains(at) { from.push(at) }; if reach != .Itself { all_same = false } }
+            else { all_params = false }
+        }
+        if made.is_empty() { claim.open.push("where its result comes from") }
+        else if made.all({ m => m == .Fresh }) || fresh {
+            claim.result = "allocated"
+            claim.result_grade = "proved"
+            if c.elsewhere[id] { claim.open.push("which context its new memory is in") }
+        }
+        else if all_params {
+            claim.result = if all_same { "same" } else { "borrowed" }
+            claim.result_grade = "proved"
+            claim.from = [f.params[p].clone() for p in from if p < f.params.len()]
+            // It may be new memory instead, so it cannot outlive that either.
+            if made.contains(.Fresh) {
+                claim.result = "borrowed"
+                claim.from.push("(the context)")
+                if c.elsewhere[id] { claim.open.push("which context its new memory is in") }
+            }
+        } else if made.all({ m => m is .Static }) { claim.result = "static"; claim.result_grade = "proved" }
+        else {
+            let parts: Vec<str> = [match m { .Param { at, .. } => if at < f.params.len() { f.params[at].clone() } else { "?" }, .Fresh => "new memory", .Global => "a global", .Static => "static memory", .Unknown => "unknown memory" } for m in made]
+            parts.sort()
+            parts.dedup()
+            claim.open.push("its result points at ${std.text.join(parts, " or ")}")
+        }
+    }
+    if !f.returns_pointer && !NONE_IS_ZERO.split_whitespace().contains(c_type) { return }
+    let n = c.counts[id]
+    let (null, grade) = match c.nulls[id] {
+        .Never => ("never", Grade.Proved),
+        .Maybe { never_if } => {
+            claim.null_never_if = ["${f.params[p]}=$value" for (p, value) in never_if if p < f.params.len()]
+            ("maybe", Grade.Proved)
+        },
+        .Unknown => if n.tested * 10 <= n.calls - n.tested && n.calls >= ENOUGH * 3 && !f.returns_pointer || n.tested * 10 <= n.untested && n.untested >= ENOUGH { ("never", Grade.Shown) } else if n.tested > 0 { ("maybe", Grade.Shown) } else { ("maybe", Grade.Strict) },
+    }
+    claim.null = null.clone()
+    claim.null_grade = grade.text()
+}
+
+priv fn Graph.claim_param(g: Graph, c: Contracts, id: u64, p: u64, c_type: str, handles: Handles, mut claim: Claim) {
+    let f = g.functions[id]
+    let out = ParamClaim { name: f.params[p].clone(), c_type: c_type.clone(), null: "", null_grade: "", kept: [], ends: "", written: "" }
+    if c.ends(id, p) is .Some(means) && means != .Pointer {
+        out.ends = match means { .Memory => "memory", .Context => "context", .Owner => "owner", .System => "system", .Pointer => "pointer" }
+    }
+    if out.ends == "" && c.may_end(id, p) { claim.open.push("whether it ends ${out.name}") }
+    if handles.numbers.contains(c_type) && out.ends == "" && c.keeps[id].any({ k => k.param == p }) { claim.open.push("whether it takes over ${out.name}") }
+    if f.pointers[p] {
+        let n = c.counts[id]
+        let (null, grade) = if c.needed[id][p] { ("never", Grade.Proved) }
+            else if n.nulls[p] > 0 { ("maybe", Grade.Proved) }
+            else if f.uses[p].tested { ("maybe", Grade.Shown) }
+            else if n.calls >= ENOUGH { ("never", Grade.Shown) }
+            else { ("never", Grade.Strict) }
+        out.null = null.clone()
+        out.null_grade = grade.text()
+        for k in c.keeps[id] {
+            if k.param != p { continue }
+            match k.place {
+                .Param(q) => if q < f.params.len() { out.kept.push(f.params[q].clone()) },
+                .Result => out.kept.push("result"),
+                .Elsewhere => out.kept.push("elsewhere"),
+            }
+        }
+        if out.kept.contains("elsewhere") && out.ends == "" { claim.open.push("how long ${out.name} is kept") }
+        if c_type.contains("(*)") { claim.open.push("the callback ${out.name}") }
+        out.written = if f.uses[p].written { if f.uses[p].read { "read and written" } else { "written" } } else { "" }
+    }
+    claim.params.push(move out)
+}

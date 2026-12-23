@@ -1,0 +1,560 @@
+/// Follows values through one function: where each comes from, and what becomes of the result of a call.
+///
+/// `body.blood` answers one question about one pointer. This looks at every path from a call to the end of
+/// its function, and at integers too, because a `Buffer` is one.
+namespace analyze
+
+/// Where a value starts. `Value` is the result of the instruction with that index: a call, or a load.
+@derive(std.Eq, Copy)
+pub enum Root { Param(u64), Value(u64), Owner, Global, Static, Local, Null, Constant }
+
+/// How a value relates to its root: it is the root, points inside it, was read through it, or was found
+/// in a table with the root as the key.
+@derive(std.Eq, Copy)
+pub enum Reach { Itself, Inside, Loaded, Keyed }
+
+@derive(std.Eq, Copy) pub struct Rooted { pub root: Root, pub reach: Reach }
+
+/// What happens to a value last on some path.
+@derive(std.Eq, Copy)
+pub enum End {
+    /// Nothing at all.
+    Unused
+    /// It is read or written through.
+    Read
+    Returned
+    /// It is written to memory that others can see, or to a local variable whose address is taken.
+    Stored
+    /// It is argument `arg` of the call at instruction `at`.
+    Passed { at: u64, arg: u64 }
+}
+
+/// The life of the result of one call.
+pub struct Fate {
+    /// The last thing that happens to it, for each path on which it is not NULL and which ends normally.
+    pub lasts: Vec<End> = []
+    /// Everything after which something else can still happen to it.
+    pub earlier: Vec<End> = []
+    /// Someone compares it with NULL or zero.
+    pub tested: bool = false
+    /// Someone reads through it.
+    pub read: bool = false
+    /// It is too complicated to follow, so `lasts` is not complete.
+    pub lost: bool = false
+}
+
+/// A function's control flow with numbered blocks, and who uses each value.
+pub struct Flow {
+    body: Body
+    constants: Set<str>
+    names: Map<str, u64>
+    /// The instructions of block b are first[b] up to first[b + 1].
+    first: Vec<u64>
+    next: Vec<Vec<u64>>
+    block_of: Vec<u64>
+    /// Whether a block ends in a return.
+    ends: Vec<bool>
+    users: Map<str, Vec<u64>>
+    /// Edges taken only when a value is zero or NULL, and only when it is not.
+    zero: Map<str, Vec<(u64, u64)>>
+    nonzero: Map<str, Vec<(u64, u64)>>
+}
+
+/// The operation of an instruction, without the name of its result.
+priv fn op_of(text: str) -> view str { text[operation(text)..text.len()] }
+
+/// The local names in an instruction, its own result left out.
+priv fn used_names(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let i = operation(text)
+    while i < text.len() {
+        let c = text.byte(i)
+        if c == '"' { i = quote_end(text, i); continue }
+        if c != '%' { i += 1; continue }
+        let end = name_end(text, i)
+        out.push(text[i..end].clone())
+        i = end
+    }
+    out
+}
+
+/// `tests` names the functions that say whether their argument is valid, that is, not zero.
+pub fn Flow.new(move body: Body, tests: Set<str>, constants: Set<str>) -> Flow {
+    let f = Flow { body: move body, constants: constants.clone(), names: Map.new(), first: [], next: [], block_of: [], ends: [], users: Map.new(), zero: Map.new(), nonzero: Map.new() }
+    let block = ""
+    for i in 0..f.body.instructions.len() {
+        if i == 0 || f.body.instructions[i].block != block {
+            block = f.body.instructions[i].block.clone()
+            f.names.insert(block.clone(), f.first.len())
+            f.first.push(i)
+        }
+        f.block_of.push(f.first.len() - 1)
+        let names = used_names(f.body.instructions[i].text)
+        for name in move names {
+            let users = f.users.lookup(name) ?? []
+            users.push(i)
+            f.users.insert(move name, move users)
+        }
+    }
+    f.first.push(f.body.instructions.len())
+    for b in 0..f.first.len() - 1 {
+        let name = f.body.instructions[f.first[b]].block.clone()
+        let next: Vec<u64> = []
+        if f.body.blocks.get_view(name) is .Some(at) {
+            for s in at.successors { if f.names.lookup(s) is .Some(id) && !next.contains(id) { next.push(id) } }
+        }
+        f.next.push(move next)
+        f.ends.push(op_of(f.body.instructions[f.first[b + 1] - 1].text).starts_with("ret "))
+    }
+    for i in 0..f.body.instructions.len() {
+        let text = f.body.instructions[i].text.clone()
+        if !text.starts_with("  br i1 %") { continue }
+        let targets = labels(text)
+        let .Some(yes) = f.names.lookup(targets[0]) else { continue }
+        let .Some(no) = f.names.lookup(targets[1]) else { continue }
+        if yes == no { continue }
+        let condition = text[8..name_end(text, 8)].clone()
+        f.learn(condition, true, (f.block_of[i], yes), tests, 0)
+        f.learn(condition, false, (f.block_of[i], no), tests, 0)
+    }
+    f
+}
+
+/// Notes which values are zero, and which are not, on an edge taken when `condition` is `truth`.
+priv fn Flow.learn(mut f: Flow, condition: str, truth: bool, edge: (u64, u64), tests: Set<str>, depth: u64) {
+    f.note(condition, !truth, edge)
+    if depth > 8 { return }
+    let .Some(at) = f.body.definitions.lookup(condition) else { return }
+    let op = op_of(f.body.instructions[at].text).to_owned()
+    let args = split_args(op)
+    if op.starts_with("icmp eq ") || op.starts_with("icmp ne ") {
+        let against = arg_value(args[1])
+        if against == "null" || against == "0" { f.note(arg_value(args[0]), op.starts_with("icmp eq ") == truth, edge) }
+    } else if op.starts_with("xor i1 ") && arg_value(args[1]) == "true" {
+        f.learn(arg_value(args[0]), !truth, edge, tests, depth + 1)
+    } else if op.starts_with("select ") && args.len() > 2 && arg_value(args[1]) == "true" && !truth || op.starts_with("select ") && args.len() > 2 && arg_value(args[2]) == "false" && truth {
+        // `a || b` that is false, or `a && b` that is true: both parts are known.
+        let other = if truth { arg_value(args[1]) } else { arg_value(args[2]) }
+        f.learn(arg_value(args[0]), truth, edge, tests, depth + 1)
+        f.learn(other, truth, edge, tests, depth + 1)
+    } else if parse_call(f.body.instructions[at].text) is .Some(call) && call.callee is .Named(name) && tests.contains(name) && call.args.len() > 0 {
+        f.note(arg_value(call.args[0]), !truth, edge)
+    }
+}
+
+priv fn Flow.note(mut f: Flow, value: str, is_zero: bool, edge: (u64, u64)) {
+    let known = (if is_zero { f.zero.lookup(value) } else { f.nonzero.lookup(value) }) ?? []
+    known.push(edge)
+    if is_zero { f.zero.insert(value.clone(), move known) } else { f.nonzero.insert(value.clone(), move known) }
+}
+
+/// The operand of a conversion such as `ptrtoint ptr %x to i64`.
+priv fn converted(op: str) -> str {
+    let end = std.text.find_sub_in(op, 0, op.len(), " to ") ?? op.len()
+    arg_value(op[0..end])
+}
+
+const CONVERSIONS: str = "ptrtoint inttoptr trunc zext sext bitcast freeze"
+const ARITHMETIC: str = "add sub or and mul shl lshr ashr xor udiv sdiv urem srem"
+
+/// Every root of `value`.
+pub fn Flow.roots(f: Flow, value: str) -> Vec<Rooted> {
+    let out: Vec<Rooted> = []
+    let seen: Set<str> = Set.new()
+    f.trace_roots(value, .Itself, mut seen, mut out)
+    out
+}
+
+priv fn add_origin(mut out: Vec<Rooted>, root: Root, reach: Reach) {
+    let o = Rooted { root, reach }
+    if !out.contains(o) { out.push(o) }
+}
+
+priv fn Flow.trace_roots(f: Flow, value: str, reach: Reach, mut seen: Set<str>, mut out: Vec<Rooted>) {
+    if value == "null" { add_origin(mut out, .Null, reach); return }
+    if value == "" || value.starts_with("@") {
+        add_origin(mut out, if reach == .Loaded { if value == "@CurrentResourceOwner" { .Owner } else { .Global } } else if value == "" || f.constants.contains(value) { .Static } else { .Global }, reach)
+        return
+    }
+    if !value.starts_with("%") { add_origin(mut out, if value == "0" { .Null } else { .Constant }, reach); return }
+    if f.body.params.find_index({ p => p == value }) is .Some(p) { add_origin(mut out, .Param(p), reach); return }
+    let .Some(at) = f.body.definitions.lookup(value) else { return }
+    let mark: u64 = match reach { .Itself => 0, .Inside => 1, .Loaded => 2, .Keyed => 3 }
+    if !seen.insert("$value $mark") { return }
+    let op = op_of(f.body.instructions[at].text).to_owned()
+    let word: view str = op[0..std.text.find_byte_in(op, 0, op.len(), ' ')]
+    if word == "phi" {
+        for (_, incoming) in phi_inputs(op) { f.trace_roots(incoming, reach, mut seen, mut out) }
+    } else if word == "select" {
+        let args = split_args(op)
+        f.trace_roots(arg_value(args[1]), reach, mut seen, mut out)
+        f.trace_roots(arg_value(args[2]), reach, mut seen, mut out)
+    } else if word == "getelementptr" {
+        let args = split_args(op)
+        let base = arg_value(args[1])
+        f.trace_roots(base, if reach == .Itself { .Inside } else { reach }, mut seen, mut out)
+        let table = f.roots_shallow(base)
+        if table { for i in 2..args.len() { if args[i].contains("%") { f.trace_roots(arg_value(args[i]), .Keyed, mut seen, mut out) } } }
+    } else if word == "load" {
+        add_origin(mut out, .Value(at), reach)
+        f.trace_roots(arg_value(split_args(op)[1]), .Loaded, mut seen, mut out)
+    } else if word == "alloca" { add_origin(mut out, .Local, reach) }
+    else if CONVERSIONS.split_whitespace().contains(word.to_owned()) { f.trace_roots(converted(op), reach, mut seen, mut out) }
+    else if ARITHMETIC.split_whitespace().contains(word.to_owned()) {
+        let args = split_args(op)
+        let (a, b) = (arg_value(args[0]), arg_value(args[1]))
+        if a.starts_with("%") { f.trace_roots(a, if b.starts_with("%") { .Keyed } else { reach }, mut seen, mut out) }
+        if b.starts_with("%") { f.trace_roots(b, .Keyed, mut seen, mut out) }
+    } else if word == "call" || word == "tail" || word == "musttail" || word == "notail" { add_origin(mut out, .Value(at), reach) }
+    else { add_origin(mut out, .Constant, reach) }
+}
+
+/// Whether an address is that of a table in static memory, or one that a global points at.
+priv fn Flow.roots_shallow(f: Flow, value: str) -> bool {
+    if value == "" || value.starts_with("@") { return true }
+    let .Some(at) = f.body.definitions.lookup(value) else { return false }
+    let op = op_of(f.body.instructions[at].text)
+    op.starts_with("load ptr, ptr @") || op.starts_with("getelementptr ") && f.roots_shallow(arg_value(split_args(op)[1]))
+}
+
+/// The names that the value of `name` goes by, and the names of addresses inside what it points at.
+priv fn Flow.aliases(f: Flow, name: str) -> (Set<str>, Set<str>) {
+    let (same, inside) = (Set.new<str>(), Set.new<str>())
+    let queue: Vec<(str, bool)> = [(name.clone(), true)]
+    while (try queue.pop()).ok() is .Some((value, whole)) {
+        if !(if whole { same.insert(value.clone()) } else { inside.insert(value.clone()) }) { continue }
+        for at in f.users.lookup(value) ?? [] {
+            let text = f.body.instructions[at].text
+            let .Some(result) = defined_value(text) else { continue }
+            let op = op_of(text)
+            if op.starts_with("phi ") || op.starts_with("ptrtoint ") || op.starts_with("inttoptr ") || op.starts_with("freeze ") || op.starts_with("zext ") || op.starts_with("trunc ") { queue.push((result, whole)) }
+            else if op.starts_with("select ") { if arg_value(split_args(op)[0]) != value { queue.push((result, whole)) } }
+            else if op.starts_with("getelementptr ") { if arg_value(split_args(op)[1]) == value { queue.push((result, false)) } }
+        }
+    }
+    (same, inside)
+}
+
+/// One value while its life is followed. A set of its names is a bit mask: a name in it holds the value at
+/// that point of the path. The others hold something else there, as a variable does in the next turn of a loop.
+priv struct Life {
+    names: Vec<str> = []
+    /// Whether a name stands for the value, and not for an address inside it.
+    whole: Vec<bool> = []
+    /// What each instruction that uses or defines a name does, by instruction, and those of each block in order.
+    touches: Vec<Touch> = []
+    in_block: Map<u64, Vec<u64>> = Map.new()
+    /// The edges that a name being zero opens, with the names.
+    null_edges: Map<(u64, u64), u64> = Map.new()
+    /// For each edge into a block with a phi of a name: the name's bit, and the names it may take the value from.
+    phis: Map<(u64, u64), Vec<(u64, u64)>> = Map.new()
+}
+
+/// `acts` says what happens if one of the names in a mask holds the value; the first that applies counts.
+priv struct Touch { at: u64, acts: Vec<(u64, End)>, defines: u64, from_names: u64 }
+
+priv fn Life.bit(n: Life, name: str) -> u64 { if n.names.find_index({ x => x == name }) is .Some(i) { 1u64 << i } else { 0 } }
+priv fn Life.whole_bit(n: Life, name: str) -> u64 { if n.names.find_index({ x => x == name }) is .Some(i) && n.whole[i] { 1u64 << i } else { 0 } }
+
+/// Describes the instruction at `at`.
+priv fn Flow.touch(f: Flow, at: u64, n: Life) -> Touch {
+    let text = f.body.instructions[at].text
+    let out = Touch { at, acts: [], defines: 0, from_names: 0 }
+    let op = op_of(text)
+    if parse_call(text) is .Some(call) {
+        if call.callee is .Named(name) && name.starts_with("llvm.") && !name.starts_with("llvm.mem") { return out }
+        for arg in 0..call.args.len() { out.acts.push((n.whole_bit(arg_value(call.args[arg])), .Passed { at, arg })) }
+        for a in call.args { out.acts.push((n.bit(arg_value(a)), .Read)) }
+    } else if op.starts_with("ret ") { out.acts.push((n.bit(arg_value(split_args(op)[0])), .Returned)) }
+    else if op.starts_with("store ") {
+        let args = split_args(op)
+        out.acts.push((n.bit(arg_value(args[0])), .Stored))
+        out.acts.push((n.bit(arg_value(args[1])), .Read))
+    } else if op.starts_with("load ") { out.acts.push((n.bit(arg_value(split_args(op)[1])), .Read)) }
+    else if !op.starts_with("phi ") && defined_value(text) is .Some(result) {
+        out.defines = n.bit(result)
+        for used in used_names(text) { out.from_names = out.from_names | n.bit(used) }
+    }
+    out.acts.retain({ a => a.0 != 0 })
+    out
+}
+
+priv fn Touch.event(t: Touch, live: u64) -> End {
+    for (mask, end) in t.acts { if mask & live != 0 { return end } }
+    .Unused
+}
+
+/// Blocks looked at before a value counts as too complicated to follow.
+const MOST_STEPS: u64 = 5000
+
+/// Follows the result of the call at `start` to the end of every path.
+pub fn Flow.fate(f: Flow, start: u64) -> Fate {
+    let out = Fate {}
+    let .Some(name) = defined_value(f.body.instructions[start].text) else { return out }
+    if !f.users.contains(name) { out.lasts.push(.Unused); return out }
+    let (same, inside) = f.aliases(name)
+    // A value with more names than a mask has bits is not followed.
+    if same.len() + inside.len() > 63 { out.lost = true; return out }
+    let n = Life {}
+    for value in same.items_view() { n.names.push(value.clone()); n.whole.push(true) }
+    for value in inside.items_view() { n.names.push(value.clone()); n.whole.push(false) }
+    let touched: Vec<u64> = [start]
+    for i in 0..n.names.len() {
+        if n.whole[i] {
+            for edge in f.zero.lookup(n.names[i]) ?? [] { n.null_edges.insert(edge, (n.null_edges.lookup(edge) ?? 0) | 1u64 << i); out.tested = true }
+        }
+        touched.append_move(f.users.lookup(n.names[i]) ?? [])
+    }
+    touched.sort()
+    touched.dedup()
+    for at in touched {
+        let block = f.block_of[at]
+        let text = f.body.instructions[at].text
+        if op_of(text).starts_with("phi ") {
+            let bit = n.bit(defined_value(text) ?? "")
+            let sources: Map<u64, u64> = Map.new()
+            for (from, incoming) in phi_inputs(op_of(text).to_owned()) {
+                let .Some(p) = f.names.lookup(from) else { continue }
+                sources.insert(p, (sources.lookup(p) ?? 0) | n.bit(incoming))
+            }
+            sources.for_each { p, mask =>
+                let known = n.phis.lookup((p, block)) ?? []
+                known.push((bit, mask))
+                n.phis.insert((p, block), move known)
+            }
+            continue
+        }
+        let here = n.in_block.lookup(block) ?? []
+        here.push(n.touches.len())
+        n.in_block.insert(block, move here)
+        n.touches.push(f.touch(at, n))
+    }
+    let first = n.touches.find_index({ t => t.at == start }) ?? 0
+    let queue: Vec<(u64, u64)> = [(first, n.bit(name))]
+    let seen: Set<(u64, u64)> = Set.new()
+    let steps: u64 = 0
+    while (try queue.pop()).ok() is .Some((from, live)) {
+        if !seen.insert((from, live)) { continue }
+        if steps > MOST_STEPS { out.lost = true; return out }
+        let here = if from == first { End.Unused } else { n.touches[from].event(live) }
+        if here == .Read { out.read = true }
+        let (reached, ends) = f.walk(from, first, n, live, mut steps)
+        if ends && !out.lasts.contains(here) { out.lasts.push(here) }
+        if !reached.is_empty() && from != first && !out.earlier.contains(here) { out.earlier.push(here) }
+        for next in reached { queue.push(next) }
+    }
+    out
+}
+
+/// The first events after touch `from` on each path, and whether some path has none before it ends.
+/// Coming back to `start` ends a path too: it makes a new value.
+priv fn Flow.walk(f: Flow, from: u64, start: u64, n: Life, live: u64, mut steps: u64) -> (Vec<(u64, u64)>, bool) {
+    let reached: Vec<(u64, u64)> = []
+    let ends = false
+    let seen: Set<(u64, u64)> = Set.new()
+    let queue: Vec<(u64, u64, u64)> = [(f.block_of[n.touches[from].at], from + 1, live)]
+    while (try queue.pop()).ok() is .Some((block, begin, held)) {
+        steps += 1
+        if steps > MOST_STEPS { break }
+        let now = held
+        let stopped = false
+        if n.in_block.get_view(block) is .Some(here) {
+            for i in 0..here.len() {
+                let t = here[i]
+                if t < begin { continue }
+                if t == start { ends = true; stopped = true; break }
+                if n.touches[t].event(now) != .Unused { if !reached.contains((t, now)) { reached.push((t, now)) }; stopped = true; break }
+                let bit = n.touches[t].defines
+                if bit != 0 { now = if now & n.touches[t].from_names != 0 { now | bit } else { now & ~bit } }
+            }
+        }
+        if stopped { continue }
+        if f.returns(block) { ends = true; continue }
+        for next in f.next[block] {
+            if (n.null_edges.lookup((block, next)) ?? 0) & now != 0 { continue }
+            let then = now
+            for (bit, mask) in n.phis.lookup((block, next)) ?? [] { then = if now & mask != 0 { then | bit } else { then & ~bit } }
+            if then == 0 { ends = true; continue }
+            if seen.insert((next, then)) { queue.push((next, 0, then)) }
+        }
+    }
+    (reached, ends)
+}
+
+/// For each block, whether every path from the start of the function to a return goes through it.
+pub fn Flow.unavoidable(f: Flow) -> Vec<bool> {
+    let count = f.next.len()
+    let out: Vec<bool> = [false for _ in f.next]
+    // Only blocks on one path can be unavoidable.
+    let path: Vec<u64> = []
+    let came: Vec<Option<u64>> = [.None for _ in f.next]
+    let queue: Vec<u64> = [0]
+    let seen: Set<u64> = Set.new()
+    if count == 0 { return out }
+    seen.insert(0)
+    while (try queue.pop()).ok() is .Some(b) {
+        if f.returns(b) {
+            let at: Option<u64> = .Some(b)
+            while at is .Some(x) { path.push(x); at = came[x] }
+            break
+        }
+        for n in f.next[b] { if seen.insert(n) { came[n] = .Some(b); queue.push(n) } }
+    }
+    for b in path { out[b] = !f.reaches_return_without(b) }
+    out
+}
+
+priv fn Flow.returns(f: Flow, block: u64) -> bool { f.ends[block] }
+
+priv fn Flow.reaches_return_without(f: Flow, avoid: u64) -> bool {
+    if avoid == 0 { return false }
+    let seen: Set<u64> = Set.new()
+    let queue: Vec<u64> = [0]
+    seen.insert(0)
+    while (try queue.pop()).ok() is .Some(b) {
+        if f.returns(b) { return true }
+        for n in f.next[b] { if n != avoid && seen.insert(n) { queue.push(n) } }
+    }
+    false
+}
+
+/// Why a result can be NULL or zero: it is that constant, it is the untested result of the call at this
+/// instruction, it is this parameter, or it was read from memory and nothing here says.
+@derive(std.Eq, Copy) pub enum NullFrom { Constant, Call(u64), Param(u64), Memory }
+
+/// A way for the function to return NULL or zero. `never_if` lists what rules it out: a parameter that is
+/// a flag, with this value.
+pub struct NullPoint { pub why: NullFrom, pub never_if: Vec<(u64, bool)> }
+
+/// Every way to return NULL or zero.
+pub fn Flow.null_points(f: Flow) -> Vec<NullPoint> {
+    let flags: Vec<u64> = []
+    for p in 0..f.body.params.len() {
+        let name = f.body.params[p]
+        if (f.zero.contains(name) || f.nonzero.contains(name)) { flags.push(p) }
+    }
+    let assumptions: Vec<(u64, bool, Set<u64>)> = []
+    for p in flags { for value in [false, true] { assumptions.push((p, value, f.reachable_if(p, value))) } }
+    let out: Vec<NullPoint> = []
+    for b in 0..f.next.len() {
+        if !f.returns(b) { continue }
+        let args = split_args(op_of(f.body.instructions[f.first[b + 1] - 1].text))
+        if args.is_empty() || args[0].starts_with("ret void") { continue }
+        let seen: Set<str> = Set.new()
+        f.trace_null(arg_value(args[0]), b, .None, assumptions, mut seen, mut out)
+    }
+    out
+}
+
+/// The blocks that control can reach if parameter `p` is zero, or is not.
+priv fn Flow.reachable_if(f: Flow, p: u64, value: bool) -> Set<u64> {
+    let name = f.body.params[p]
+    let closed = (if value { f.zero.lookup(name) } else { f.nonzero.lookup(name) }) ?? []
+    let seen: Set<u64> = Set.new()
+    let queue: Vec<u64> = [0]
+    seen.insert(0)
+    while (try queue.pop()).ok() is .Some(b) {
+        for n in f.next[b] { if !closed.contains((b, n)) && seen.insert(n) { queue.push(n) } }
+    }
+    seen
+}
+
+/// Adds the ways `value` can be NULL at the end of `block`, or on the edge from there to `to`.
+priv fn Flow.trace_null(f: Flow, value: str, block: u64, to: Option<u64>, assumptions: Vec<(u64, bool, Set<u64>)>, mut seen: Set<str>, mut out: Vec<NullPoint>) {
+    let safe = false
+    if value.starts_with("%") {
+        let edge = Edge { from: f.body.instructions[f.first[block]].block.clone(), to: if to is .Some(t) { f.body.instructions[f.first[t]].block.clone() } else { "" } }
+        let home = if f.body.definitions.lookup(value) is .Some(at) { f.body.instructions[at].block.clone() } else { f.body.instructions[0].block.clone() }
+        safe = !f.may_be_zero_at(value, home, edge)
+    }
+    if safe { return }
+    let at = f.body.definitions.lookup(value)
+    let why: Option<NullFrom> = if value == "null" || value == "0" { .Some(.Constant) }
+        else if f.body.params.find_index({ p => p == value }) is .Some(p) { .Some(.Param(p)) }
+        else if at is .Some(i) {
+            if parse_call(f.body.instructions[i].text) is .Some(_) { .Some(.Call(i)) }
+            else if op_of(f.body.instructions[i].text).starts_with("load ") { .Some(.Memory) }
+            else { .None }
+        } else { .None }
+    if why is .Some(reason) {
+        let never_if: Vec<(u64, bool)> = []
+        for (p, v, reach) in assumptions {
+            let closed = (if v { f.zero.lookup(f.body.params[p]) } else { f.nonzero.lookup(f.body.params[p]) }) ?? []
+            if !reach.contains(block) || to is .Some(t) && closed.contains((block, t)) { never_if.push((p, v)) }
+        }
+        out.push(NullPoint { why: reason, never_if })
+        return
+    }
+    let .Some(i) = at else { return }
+    let op = op_of(f.body.instructions[i].text).to_owned()
+    if !seen.insert("$value $block") { return }
+    if op.starts_with("phi ") {
+        for (from, incoming) in phi_inputs(op) {
+            if f.names.lookup(from) is .Some(source) { f.trace_null(incoming, source, .Some(f.block_of[i]), assumptions, mut seen, mut out) }
+        }
+    } else if op.starts_with("select ") {
+        let args = split_args(op)
+        f.trace_null(arg_value(args[1]), block, to, assumptions, mut seen, mut out)
+        f.trace_null(arg_value(args[2]), block, to, assumptions, mut seen, mut out)
+    } else if op.starts_with("zext ") || op.starts_with("trunc ") || op.starts_with("inttoptr ") || op.starts_with("ptrtoint ") {
+        f.trace_null(converted(op), block, to, assumptions, mut seen, mut out)
+    }
+}
+
+/// `Body.may_be_null_at`, with everything that is known about edges, and for integers too.
+priv fn Flow.may_be_zero_at(f: Flow, value: str, home: str, edge: Edge) -> bool {
+    let safe = f.nonzero.lookup(value) ?? []
+    let .Some(start) = f.names.lookup(home) else { return true }
+    let .Some(from) = f.names.lookup(edge.from) else { return true }
+    let to = f.names.lookup(edge.to)
+    let seen: Set<u64> = Set.new()
+    let queue: Vec<u64> = [start]
+    while (try queue.pop()).ok() is .Some(b) {
+        if !seen.insert(b) || f.body.used.contains("$value ${f.body.instructions[f.first[b]].block}") { continue }
+        if b == from && to is .None { return true }
+        for n in f.next[b] {
+            if safe.contains((b, n)) { continue }
+            if b == from && to == .Some(n) { return true }
+            queue.push(n)
+        }
+    }
+    false
+}
+
+/// What the function does with each of its parameters before anything else is known.
+@derive(Copy)
+pub struct ParamUse {
+    /// It is compared with NULL or zero.
+    pub tested: bool
+    /// It is read through on every path, so it cannot be NULL.
+    pub needed: bool
+    /// Memory that it points at is written, or read.
+    pub written: bool
+    pub read: bool
+}
+
+pub fn Flow.param_uses(f: Flow, unavoidable: Vec<bool>) -> Vec<ParamUse> {
+    let out: Vec<ParamUse> = []
+    for name in f.body.params {
+        let use = ParamUse { tested: f.zero.contains(name) || f.nonzero.contains(name), needed: false, written: false, read: false }
+        if use.tested && f.names.len() > 0 {
+            // A test that only an assertion or an error follows is a demand.
+            let open = f.reachable_if(out.len(), false)
+            use.needed = !open.items_view().any({ b => f.returns(b) })
+        }
+        let (same, inside) = f.aliases(name)
+        for set in [same.items_view(), inside.items_view()] {
+            for value in set {
+                for at in f.users.lookup(value) ?? [] {
+                    let text = f.body.instructions[at].text
+                    let .Some(address) = accessed(text) else { continue }
+                    if address != value { continue }
+                    if op_of(text).starts_with("store ") { use.written = true } else { use.read = true }
+                    if unavoidable[f.block_of[at]] && !use.tested { use.needed = true }
+                }
+            }
+        }
+        out.push(use)
+    }
+    out
+}

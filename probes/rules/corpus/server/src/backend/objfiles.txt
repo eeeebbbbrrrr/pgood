@@ -1,1 +1,1 @@
-src/backend/elog.o src/backend/throws.o src/backend/other.o src/backend/pointers.o
+src/backend/elog.o src/backend/throws.o src/backend/other.o src/backend/handles.o src/backend/resowner.o src/backend/pointers.o

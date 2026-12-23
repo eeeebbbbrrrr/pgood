@@ -33,7 +33,7 @@ define ptr @palloc(i64 %n) !dbg !6 {
 !4 = distinct !DISubprogram(name: "check", file: !0, line: 5)
 !5 = distinct !DISubprogram(name: "open", file: !0, line: 9)
 !6 = distinct !DISubprogram(name: "palloc", file: !0, line: 14)
-"""))
+"""), false)
     g.add(Module.parse("""
 source_filename = "src/backend/b.c"
 @.str = private constant [6 x i8] c"n > 0\\00", align 1
@@ -71,13 +71,13 @@ declare void @ExceptionalCondition(ptr, ptr, i32)
 !4 = distinct !DISubprogram(name: "link_into", file: !0, line: 4)
 !5 = distinct !DISubprogram(name: "link_local", file: !0, line: 5)
 !6 = distinct !DISubprogram(name: "link_global", file: !0, line: 6)
-"""))
+"""), false)
     g.add(Module.parse("""
 define void @ExceptionalCondition(ptr %a, ptr %b, i32 %c) {
   tail call void @abort()
   unreachable
 }
-"""))
+"""), false)
     g
 }
 
@@ -130,4 +130,41 @@ open: error
   src/backend/a.c:7: errfinish calls siglongjmp
 
 """
+}
+
+/// An inline function as clang shapes it for a file that never passes NULL, and as its header has it.
+test "the header's own copy of an inline function counts, not one shaped by a user" {
+    let g = Graph.new()
+    g.add(Module.parse("""
+source_filename = "src/backend/user.c"
+define internal i32 @value_of(ptr %n) !dbg !1 {
+  %v = load i32, ptr %n, align 4
+  ret i32 %v
+}
+!0 = !DIFile(filename: "src/include/value.h", directory: "/x")
+!1 = distinct !DISubprogram(name: "value_of", file: !0, line: 3)
+"""), false)
+    g.add(Module.parse("""
+source_filename = "src/include/value.h"
+define internal i32 @value_of(ptr %n) !dbg !1 {
+entry:
+  %none = icmp eq ptr %n, null
+  br i1 %none, label %out, label %some
+some:
+  %v = load i32, ptr %n, align 4
+  br label %out
+out:
+  %r = phi i32 [ 0, %entry ], [ %v, %some ]
+  ret i32 %r
+}
+!0 = !DIFile(filename: "src/include/value.h", directory: "/x")
+!1 = distinct !DISubprogram(name: "value_of", file: !0, line: 3)
+"""), false)
+    let seen = 0u64
+    for f in g.functions {
+        if !f.name.starts_with("value_of") { continue }
+        seen += 1
+        assert f.uses[0].tested && !f.uses[0].needed
+    }
+    assert seen == 1
 }

@@ -1,0 +1,4 @@
+fn	thing_open	Thing *(int)	extern	thing.h
+fn	thing_try_open	Thing *(int)	extern	thing.h
+fn	thing_close	void (Thing *)	extern	thing.h
+fn	thing_size	int *(Thing *)	extern	thing.h

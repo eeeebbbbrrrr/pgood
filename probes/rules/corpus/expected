@@ -20,3 +20,4 @@ indirect_hook indirect
 indirect_search indirect
 indirect_alloc indirect
 unknown_external unknown
+quiet_own_flag no

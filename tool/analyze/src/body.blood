@@ -76,6 +76,8 @@ pub fn Body.parse(lines: [str]) -> Body {
     let successors: Vec<str> = []
     for i in 1..lines.len() {
         let text = lines[i]
+        // A blank line ends each block, after its last instruction.
+        if text.len() == 0 { continue }
         if !text.starts_with(" ") && std.text.find_byte_in(text, 0, text.len(), ':') < text.len() {
             body.blocks.insert(move block, Block { successors: move successors })
             successors = []

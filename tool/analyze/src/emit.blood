@@ -1,0 +1,164 @@
+/// Writes a Blood module for some headers from claims alone: no name of a Postgres function is in this file.
+/// The module has signatures only, which is what `blood check` needs; bindgen owns the calls themselves.
+///
+/// A C type is often used for several duties: a `HeapTuple` can be pinned in a cache, a copy, or part of a
+/// page. So the claims of all headers decide what each C type becomes:
+///
+/// | Every function that returns the C type | The Blood types |
+/// |---|---|
+/// | returns something owned, ended by one group of functions | one linear type, `Relation` |
+/// | anything else | `HeapTuple`, a reference that can be copied; one linear type for each group, `HeapTuple_ReleaseSysCache`; and `HeapTuple_new` for new memory. Both lend a `HeapTuple` with `get` |
+namespace analyze
+
+const SCALARS: str = "int=i32 int32=i32 uint32=u32 Oid=u32 BlockNumber=u32 TransactionId=u32 RegProcedure=u32 bool=bool int16=i16 AttrNumber=i16 uint16=u16 OffsetNumber=u16 int64=i64 uint64=u64 Size=u64 Datum=u64 XLogRecPtr=u64 double=f64 LOCKMODE=i32"
+const KEYWORDS: str = "test requires region recur in from move mut view match fn let type trait impl for while loop if else fails needs priv pub struct enum linear service self true false return defer try catch and or not is as const use namespace where"
+
+/// The ways in which functions hand out one C type.
+priv struct Shape {
+    pub groups: Vec<Vec<str>>
+    /// Some function returns it without a duty, or as new memory.
+    pub plain: bool
+    pub new: bool
+    /// Something it was made from must outlive it, so every function that makes one names a lender.
+    pub leased: bool
+}
+
+pub struct Emitted {
+    pub text: str
+    /// Functions that were left out, and why.
+    pub left_out: Vec<str>
+    pub functions: u64
+}
+
+/// The name of a C type without `const`, `struct` and stars.
+priv fn base_type(c_type: str) -> str {
+    let words = [w.clone() for w in c_type.replace("*", " ").split_whitespace() if w != "const" && w != "struct"]
+    let name = std.text.join(words, "_").replace("(", "").replace(")", "").replace(",", "_").replace("[", "_").replace("]", "")
+    let depth = c_type.split("*").len()
+    if depth > 2 { "${name}_array" } else if name == "char" { "CString" } else if name == "void" { "Pointer" } else if depth == 2 && scalar(name) is .Some(_) { "${name}_pointer" } else { name }
+}
+
+priv fn argument_name(name: str) -> str {
+    let short = name.split(".")[0].clone()
+    if KEYWORDS.split_whitespace().contains(short) { "${short}_" } else { short }
+}
+
+priv fn scalar(c_type: str) -> Option<str> {
+    for pair in SCALARS.split_whitespace() { let sides = pair.split("="); if sides[0] == c_type { return .Some(sides[1].clone()) } }
+    .None
+}
+
+priv fn shapes(claims: Vec<Claim>) -> Map<str, Shape> {
+    let out: Map<str, Shape> = Map.new()
+    for c in claims {
+        if c.result == "void" || c.result == "builtin" || c.result == "value" || c.result == "open" { continue }
+        let (result, _) = split_type(c.c_type)
+        let name = base_type(result)
+        let s = out.remove(name) ?? Shape { groups: [], plain: false, new: false, leased: false }
+        if c.result == "owned" {
+            let joined: Vec<str> = c.release.clone()
+            let kept: Vec<Vec<str>> = []
+            for g in s.groups {
+                if g.any({ x => joined.contains(x) }) { for x in g { if !joined.contains(x) { joined.push(x.clone()) } } } else { kept.push(g.clone()) }
+            }
+            kept.push(move joined)
+            s.groups = move kept
+            if c.params.any({ p => p.kept.contains("result") }) { s.leased = true }
+        } else if c.result == "allocated" { s.new = true } else { s.plain = true }
+        out.insert(move name, move s)
+    }
+    out
+}
+
+priv fn Shape.single(s: Shape) -> bool { s.groups.len() == 1 && !s.plain && !s.new }
+
+/// The linear type for what `function` hands out or ends.
+priv fn Shape.owned_name(s: Shape, name: str, function: str) -> Option<str> {
+    if s.single() { return .Some(name.clone()) }
+    for g in s.groups { if g.contains(function) { return .Some("${name}_${g[0]}") } }
+    .None
+}
+
+/// The module for `headers`.
+pub fn emit(claims: Vec<Claim>, headers: Vec<str>) -> Emitted {
+    let shapes = shapes(claims)
+    let none = Shape { groups: [], plain: true, new: false, leased: false }
+    let out = Emitted { text: "", left_out: [], functions: 0 }
+    let used: Set<str> = Set.new()
+    let plain_values: Set<str> = Set.new()
+    let services: Vec<(str, str)> = [("Backend", ""), ("Transaction", "")]
+    for c in claims {
+        if !headers.contains(c.header) { continue }
+        let (result, types) = split_type(c.c_type)
+        let problems = c.open.clone()
+        for p in c.params { if p.kept.any({ k => k != "result" && k != "elsewhere" }) { problems.push("${p.name} is kept in ${std.text.join(p.kept, ", ")}") } }
+        if c.params.len() != types.len() { problems.push("its arguments do not line up with the C declaration") }
+        if !problems.is_empty() { out.left_out.push("${c.function}: ${std.text.join(problems, "; ")}"); continue }
+        let arguments: Vec<str> = []
+        let lenders: Vec<str> = []
+        for i in 0..types.len() {
+            let p = c.params[i]
+            let name = argument_name(p.name)
+            let base = base_type(types[i])
+            let s = shapes.lookup(base) ?? none
+            let type_name: str = scalar(types[i]) ?? base
+            let how = ""
+            if p.ends != "" {
+                how = "move "
+                type_name = s.owned_name(base, c.function) ?? if s.new { "${base}_new" } else { base.clone() }
+                used.insert(base.clone())
+            } else if p.null != "" || s.single() {
+                used.insert(base.clone())
+                if p.written.contains("written") { how = "mut " }
+            } else if scalar(types[i]) is .None { plain_values.insert(base.clone()) }
+            if p.null == "maybe" { type_name = "Option<$type_name>" }
+            if p.kept.contains("result") || c.from.contains(p.name) { lenders.push(name.clone()) }
+            arguments.push("$how$name: $type_name")
+        }
+        let base = base_type(result)
+        let s = shapes.lookup(base) ?? none
+        let answer: str = match c.result {
+            "void" => "",
+            "value" => { if scalar(result) is .None { plain_values.insert(base.clone()) }; scalar(result) ?? base },
+            "owned" => { used.insert(base.clone()); s.owned_name(base, c.release[0]) ?? base },
+            "allocated" => { used.insert(base.clone()); "${base}_new" },
+            _ => { used.insert(base.clone()); base },
+        }
+        // New memory lasts as long as the context it is in.
+        let in_context = c.result == "allocated" || c.from.contains("(the context)") || c.result == "static" || c.result == "owned" && s.leased && lenders.is_empty()
+        if in_context { arguments.push("cx: Context"); lenders.push("cx") }
+        if c.null == "maybe" && answer != "" { answer = "Option<$answer>" }
+        let line = "    fn ${c.function}(${std.text.join(arguments, ", ")})"
+        if answer != "" { line.push(" -> $answer") }
+        if !lenders.is_empty() && c.result != "value" && c.result != "void" { line.push(" from { ${std.text.join(lenders, ", ")} }") }
+        // What ends something runs as cleanup, where an error aborts: the one rule here that no claim states.
+        if c.throws != "no" && !c.params.any({ p => p.ends != "" }) { line.push(" fails { Error }") }
+        line.push(";\n")
+        let at: u64 = if c.state == "anytime" { 0 } else { 1 }
+        services[at].1.push(line)
+        out.functions += 1
+    }
+    let text = "// Made from claims; do not edit.\nnamespace pg\npub struct Error { pub code: i32 }\npub struct Anchor { priv id: u64 }\npub linear struct Context { priv p: u64, priv at: Anchor }\n"
+    let names: Vec<str> = [n.clone() for n in used.items_view()]
+    names.sort()
+    for name in names {
+        let s = shapes.lookup(name) ?? none
+        let lease = if s.leased { ", priv lease: view Anchor" } else { "" }
+        if s.single() { text.push("pub linear struct $name { priv p: u64, priv at: Anchor$lease }\n"); continue }
+        text.push("@derive(Copy) pub struct $name { priv p: u64, priv at: view Anchor }\n")
+        for g in s.groups {
+            text.push("pub linear struct ${name}_${g[0]} { priv p: u64, priv at: Anchor$lease }\n")
+            text.push("pub fn ${name}_${g[0]}.get(o: ${name}_${g[0]}) -> $name from { o } { $name { p: o.p, at: o.at } }\n")
+        }
+        if s.new {
+            text.push("pub struct ${name}_new { priv p: u64, priv at: Anchor, priv lease: view Anchor }\n")
+            text.push("pub fn ${name}_new.get(o: ${name}_new) -> $name from { o } { $name { p: o.p, at: o.at } }\n")
+        }
+    }
+    let values: Vec<str> = [n.clone() for n in plain_values.items_view()]
+    values.sort()
+    for name in values { if !used.contains(name) { text.push("@derive(Copy) pub struct $name { pub v: i64 }\n") } }
+    for (name, body) in services { if body != "" { text.push("pub service $name {\n$body}\n") } }
+    out.text = move text
+    out
+}

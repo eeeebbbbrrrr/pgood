@@ -12,7 +12,7 @@ A C prototype says `Relation table_open(Oid relationId, LOCKMODE lockmode)`. It 
 
 There are about 9,900 functions in the server headers of 18.6. Writing wrappers by hand for five majors is what R13 forbids. Deriving everything from the headers is not possible, because the facts are not there. Most of them are in the **source**: in the function, in its assertions, and in what every caller in core and contrib does with the result. So PGOOD infers them by program (section 4). What cannot be inferred is **data**, a rule written once for all majors. The code is generated from headers, inferred contracts and rules.
 
-**Being measured (RULES-P8).** Until now this document had agents draft the rules and used the analyzer to check them. The order is reversed: infer first, draft what is left. Sections 4 and 8 describe what exists today, and change with the result.
+**Infer first, draft what is left.** Until M0 this document had agents draft every rule and used the analyzer to check them. RULES-P8 measured the reverse on 18.6, for the 8,086 functions that are not SQL-callable: 84% get a signature with nothing left open, 56% without a guess that errs on the strict side, and 48 of 58 complete signatures in a random sample were right in every part. A module for `table.h`, `bufmgr.h`, `syscache.h` and `genam.h`, written from inferred facts alone, compiles and refuses 16 of 21 misuses. A complete signature is not a complete contract: page locks, lock modes and outputs that are valid only on some status are not inferred yet. Sections 4 and 8 are being rewritten around this.
 
 The surface is large but not uniform, which is what makes this tractable. Counted by regular expression over 18.6's headers, approximate:
 
@@ -547,7 +547,7 @@ Each draft of a function counts once, so 319 is 156 plus 163 wrapped rules, not 
 |---|---|---|---|
 | RULES-W1 | Rule format, loader, precedence, error messages | BINDINGS-W4 | the examples here load; each documented mistake has a test; each narrower type of 3.3 is generated |
 | RULES-W2 | Verdict accounting, evidence hashes, stale detection, `status` | RULES-W1, BINDINGS-W10 | every item of five majors is listed once; editing a cited function in a copy of the source reopens its rule |
-| RULES-W3 | Analyzer: call graph and "can throw", then the other facts. **Done on macOS**; on Linux x86-64, 18 and 19 pass, and 15 to 17 miss files that need their own compiler flags | none | F9 corrected and repeated for five majors with every skipped file explained; a planted throw is found |
+| RULES-W3 | Analyzer: call graph and "can throw", then the other facts. **Done** on macOS and on Linux x86-64, five majors each | none | F9 corrected and repeated for five majors with every skipped file explained; a planted throw is found |
 | RULES-W4 | Class rules, and `builtin` through `pg_proc.dat` | RULES-W1, RULES-W3, TYPES-W3 | P1 measured; ten built-in functions of different types agree with SQL |
 | RULES-W5 | Emit services, owned handles, `Ref` accessors | RULES-W1, BINDINGS-W6, RUNTIME-W5 | P4's function part; section 6 rows 1 to 3, 6 to 8 and 9 to 18 |
 | RULES-W6 | Emit hooks and chain | RULES-W5, CODEGEN-W5 | P4's hook part; every hook of five majors compiles; section 6 row 4 |

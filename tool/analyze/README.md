@@ -16,7 +16,7 @@ table_open: error
   src/backend/utils/error/elog.c:2013: pg_re_throw calls siglongjmp
 ```
 
-It has run with Apple clang 17 on macOS, not yet on Linux. It exits with 1 if a file of the server could not be compiled or a file was left out for a reason it does not know, and names the file.
+It has run with Apple clang 17 on macOS and clang 19 on Linux, on 15 to 19. It exits with 1 if a file of the server could not be compiled or a file was left out for a reason it does not know, and names the file.
 
 ## The output
 
@@ -33,14 +33,36 @@ One JSON object a line: a header, then each file that was not analyzed on its ow
 | Assertions are in the facts only if the build has them | use `--enable-cassert` |
 | `returns_null` looks at one function at a time | "NULL if this argument is NULL" is reported for callers that never pass NULL |
 
+## Claims: what a Blood signature can say
+
+```sh
+./analyze TREE --declarations index.txt --claims claims.jsonl                        # index.txt comes from bindgen
+./analyze TREE --declarations index.txt --header access/table.h --blood table.blood  # a Blood module for a header
+./analyze TREE --evidence table_open                                                 # what each caller does with the result
+```
+
+One JSON object for each function in the server headers: who owns the result, what it borrows from, what may be NULL, which arguments the call ends or keeps, and whether it needs a transaction. `Claim` in [`src/api.blood`](src/api.blood) documents every key. That file also holds every threshold.
+
+| Grade | Means |
+|---|---|
+| `proved` | It follows from the source. |
+| `shown` | Most callers do it. It can be wrong. |
+| `strict` | Nothing is known, so this is the choice that can only refuse good code. |
+
+`open` lists what a person still has to decide. **A claim with nothing open is still not the whole contract**: lock modes, page locks and outputs that are valid only on some statuses are not inferred, and nothing says so.
+
 ## How it works
 
 | File | Does |
 |---|---|
-| `tree.blood` | Picks the files. The build's own lists of objects say what is in the server. |
+| `tree.blood` | Picks the files. The build's own lists of objects say what is in the server, and `make -n` says how each file is compiled. |
 | `ir.blood` | Reads one line of LLVM IR: a call and its arguments, a string, a source position. |
 | `body.blood` | Follows a pointer back through one function, and the tests it passed on the way. |
 | `graph.blood` | Joins all files into one call graph and spreads each fact through it. |
+| `flow.blood` | Follows one function's values: where a result comes from, what happens to a call's result on each path. |
+| `contract.blood` | Spreads ownership, NULL, lifetime and state through the call graph, and counts what callers do. |
+| `api.blood` | Joins that with the C declarations and grades it. |
+| `emit.blood` | Writes a Blood module from the claims. |
 | `externals.blood` | What the C library and ICU can do. A function that is not listed counts as able to throw. |
 | `facts.blood`, `main.blood` | Output and the command line. |
 

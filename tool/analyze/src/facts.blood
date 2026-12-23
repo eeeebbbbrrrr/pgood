@@ -53,7 +53,7 @@ pub fn Graph.facts(g: Graph, v: Verdicts, detail: Detail) -> Vec<Fact> {
     let out: Vec<Fact> = []
     for id in 0..g.functions.len() {
         let f = g.functions[id]
-        if !f.defined || !detail.statics && !f.public || f.file.starts_with("/") { continue }
+        if f.outside || !f.defined || !detail.statics && !f.public || f.file.starts_with("/") { continue }
         let (when, current) = allocates[id]
         let callees: Vec<str> = if detail.calls { [g.functions[c.to].name.clone() for c in f.calls] } else { [] }
         callees.sort()
