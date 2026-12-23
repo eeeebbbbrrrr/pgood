@@ -16,7 +16,7 @@ must "$WORK/bindgen" "$PWD/pgsys" "$INC" "$PWD/pgsys/all.h" pgsys/exports pgsys/
 # A switch for controls, in the test copy only.
 broken='pub fn broken(rule: str) -> bool needs { std.Unsafe, Core } { c_text(Core.broken_rule().raw()) == rule }'
 sed -i.bak -e 's/^pub extern service Core {/&\
-    @c_symbol("probe_broken") fn broken_rule() -> std.ffi.MutPtr<u8>;/' -e 's/uncatchable(e) \&\& !uncatchable(now)/& \&\& !broken("cancel-replaces")/' -e "\$ a\\
+    @c_symbol("probe_broken") fn broken_rule() -> std.ffi.MutPtr<u8>;/' -e 's/is_cancel(e) \&\& !is_cancel(now)/& \&\& !broken("cancel-replaces")/' -e 's/if is_cancel(waiting())/if !broken("cancel-stays") \&\& is_cancel(waiting())/' -e "\$ a\\
 $broken" pgsys/src/error.blood; rm pgsys/src/error.blood.bak
 sed -i.bak 's/"pgsys_\*"/"pgsys_*", "probe_*"/' pgsys/package.blood; rm pgsys/package.blood.bak
 # MEMBERS: the probe's own packages, in the order of their dependencies. The last one holds the entry points.

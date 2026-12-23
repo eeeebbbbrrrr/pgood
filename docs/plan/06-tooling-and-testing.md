@@ -430,7 +430,7 @@ The test profile regenerates the glue package in place instead of using a second
 
 ### 6.3 C
 
-Inputs: `pgood.c` (02), generated wrappers (01), generated entry points (04), the author's own C if there is any. The allocator interposer of 02 section 6.6 is deferred. If it is added, its object goes first on the link line, and sanitizer and Valgrind builds leave it out.
+Inputs: `pgood.c` (02), generated wrappers (01), generated entry points (04), the author's own C if there is any.
 
 - Include path: `pg_config --includedir-server`, plus `--cppflags`. PGOOD does not reuse `--cflags`: a distribution builds with GCC-only flags or sanitizers that do not apply.
 - Wrappers are compiled one object per small group with `-ffunction-sections` and archived in `~/.pgood/cache/shims/<key>`, where the key is header identity, PGOOD release, compiler and profile. The linker takes only what is used.
@@ -574,7 +574,7 @@ A prototype of this runner in Blood started a detached postmaster, connected ove
 
 **Crashes.** When a backend dies, Postgres restarts all sessions. The runner marks the test whose session got the unexpected EOF as `CRASHED`, treats other running tests as not run, waits for recovery and reruns them one at a time. If two sessions broke together, each suspect is rerun alone to find the culprit. It attaches the log lines for that PID and, if a core or macOS crash report exists for it, a symbolized trace.
 
-**Timeouts.** At the limit, cancel through a second connection. After 5 s, terminate the backend. After 10 s more, kill the server, and report where the backend was stuck if a debugger is available. A backend that ignores a cancel usually lacks `check_interrupts`, and the message says so.
+**Timeouts.** At the limit, cancel through a second connection. After 5 s, terminate the backend. After 10 s more, kill the server, and report where the backend was stuck if a debugger is available. A backend that ignores a cancel usually lacks a `CHECK_FOR_INTERRUPTS`, and the message says so.
 
 **Invariants checked around each test**, through a support package that is part of the test library:
 
@@ -628,12 +628,12 @@ In the server: `verify.check` works from a static library, including a body that
 
 ```blood
 @pg.test
-pub fn text_round_trips() needs { pgood.Mem, pgood.Xact } fails { pgood.Error } {
+pub fn text_round_trips() needs { pgood.Mem } fails { pgood.Error } {
     pgood.testing.property(trials: 500) { mut t => round_trip(t.draw<Label>())? }?
 }
 ```
 
-(Illustrative; 02 and 03 fix the types.) Each trial runs in a subtransaction, because an error is raised in the end unless one is rolled back (00 section 3.4). On failure the report has the shrunk value and a replay token.
+(Illustrative; 02 and 03 fix the types.) Each trial runs in a subtransaction, so that what a failed trial left behind is undone before the runner recovers from its error (02 section 5). On failure the report has the shrunk value and a replay token.
 
 Required properties for PGOOD itself: every type in 03 round-trips in both directions, inline, short, compressed and external; binary and text I/O agree; Blood results equal the built-in SQL function for the same operation; the projection properties in 00 section 10.
 
@@ -671,14 +671,14 @@ With `PGOOD_FAULTS`, bindgen emits one more line in every guarded wrapper, insid
 
 A settable point has a mode: `error` raises SQLSTATE `PGF01` before the call; `error_after` raises it after the call has succeeded, so its result is lost; `palloc` fails the Nth allocation inside the call (02, RUNTIME-W15); `cancel` sets the interrupt flags; `trap` makes the next Blood entry trap. In `error_after`, whatever the real call acquired must be released by the abort.
 
-**The sweep** (`pgood test --faults`): run a test once and count the guarded calls it makes, K. Then run it K times more, failing call 1, 2, ... K. SQLite tests memory failure this way. Every run must end in one of two ways: the test raises `PGF01`, or it caught the error inside `pgood.subxact` and passed. All invariants of 8.4 must hold, and the same backend must then answer a query. Tests with more than 500 calls are sampled with a seed.
+**The sweep** (`pgood test --faults`): run a test once and count the guarded calls it makes, K. Then run it K times more, failing call 1, 2, ... K. SQLite tests memory failure this way. Every run must end in one of two ways: the test raises `PGF01`, or it recovered from the error by name and passed. All invariants of 8.4 must hold, and the same backend must then answer a query. Tests with more than 500 calls are sampled with a seed.
 
 This finds: a `catch` that swallows an error, an entry point that drops the error, a resource held across a call without `defer`, a context left switched, and rollback mistakes. Extension authors get it for their own code with no extra work.
 
 Two more negative tools:
 
 - **Nothrow audit.** In test builds each nothrow wrapper replaces `PG_exception_stack` with a handler that reports the function and aborts. A wrong entry in 01's list becomes a named failure.
-- **Controls.** The suite contains deliberately broken variants: no subtransaction rollback, an unguarded call, a waiting error that is dropped. Each must be caught. A checker that has never failed proves nothing.
+- **Controls.** The suite contains deliberately broken variants: a skipped release, an unguarded call, a waiting error that is dropped. Each must be caught. A checker that has never failed proves nothing.
 
 ## 11. Benchmarks
 

@@ -1,7 +1,7 @@
 # proves: A1, A3: an author's package with no unsafe code stands on layers, over generated bindings, in four packages
 # needs: blood pg
 # modes: dev release
-# What a caught error, a trap and a subtransaction leave behind, with controls, is in runtime/subxact and runtime/traps.
+# What a caught error, a trap and a subtransaction leave behind, with controls, is in runtime/subtransactions and runtime/traps.
 MEMBERS="ext glue"
 . "$PROBES/runtime/common/build.sh"
 is "borrowed text in, palloced text out; a child context is deleted once" "hello, Ann|100007|65002|1" "$(q "select greet('Ann'), length(greet(repeat('x', 100000))), child('AB'), defers()")"

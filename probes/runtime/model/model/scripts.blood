@@ -1,0 +1,41 @@
+/// The model as a test of the real code: a script for every step that it can take.
+namespace model
+
+/// One line for each step that a program can take in up to `depth` calls: what the program does, from the start until
+/// all calls have returned, a tab, and what the real code must say after each action.
+pub fn scripts(depth: u64) -> (Vec<str>, u64) {
+    let known: Map<State, u64> = Map.new()
+    let states: Vec<State> = [State {}]
+    let paths: Vec<Vec<Act>> = [[]]
+    let lines: Vec<str> = []
+    known.insert(State {}, 0)
+    let i: u64 = 0
+    while i < states.len() {
+        for a in ACTS { if step(states[i], a, depth, Broken.Nothing) is .Some(n) {
+            let path = paths[i].clone()
+            path.push(a)
+            lines.push(line(path, depth))
+            if !known.contains(n) { known.insert(n.clone(), states.len())
+                states.push(n)
+                paths.push(path) }
+        } }
+        i = i + 1
+    }
+    (lines, states.len())
+}
+priv fn line(path: Vec<Act>, depth: u64) -> str {
+    let script: str = ""
+    let want: str = ""
+    let s = State {}
+    let i: u64 = 0
+    while s.ended is .None {
+        let a = if i < path.len() { path[i] } else { Act.Return }
+        s = step(s, a, depth, Broken.Nothing) ?? State { ended: .Some(Kind.None) }
+        script.push(act_char(a))
+        want.push(seen(s))
+        i = i + 1
+    }
+    "$script\t$want"
+}
+fn main() needs { std.sys.Stdio } fails { std.sys.IoError } { let (lines, _) = scripts(2)
+    for l in lines { std.sys.Stdio.write_out("$l\n")? } }

@@ -1,0 +1,61 @@
+/// Does what a script of the model says, with the real wrappers, entry points and runtime.
+namespace rt
+
+pub extern service Tape {
+    @c_symbol("probe_script") fn script() -> std.ffi.MutPtr<u8>;
+    @c_symbol("probe_said") fn said() -> std.ffi.MutPtr<u8>;
+    @c_symbol("probe_rule") fn rule() -> std.ffi.MutPtr<u8>;
+}
+priv fn put(to: std.ffi.MutPtr<u8>, s: str) needs { std.Unsafe } { for i in 0..s.len() { to.write_at(i, s.byte(i)) }
+    to.write_at(s.len(), 0u8) }
+/// The next action. The place in the script is counter 1, because every call reads the same script.
+priv fn next() -> u8 needs { std.Unsafe, Pg, Tape } { let at = Counts.counts().add(1)
+    let c = Tape.script().read_at(at.read().to_u64())
+    at.write(at.read() + 1)
+    c }
+priv fn letter(state: i32, message: str) -> str {
+    if state == 33816706 { "P" } else if state == pgood.QUERY_CANCELED { "C" } else if state == 33685634 { "O" }
+    else if message.starts_with("Blood trapped, and again") { "W" } else if message.starts_with("Blood trap") { "T" } else { "?" }
+}
+/// What waits, and what the program holds.
+priv fn say(held: str) needs { std.Unsafe, Pg, Tape } {
+    let e = pgood.waiting()
+    let waits = if e.is_null() { "-" } else { letter(e.read().sqlerrcode, pgood.c_text(e.read().message.raw())) }
+    put(Tape.said(), "${pgood.c_text(Tape.said().raw())}$waits$held")
+}
+
+/// One frame. Without `?` on the script's calls, because the script says what to do with an error.
+priv fn frame(first: bool) needs { std.Unsafe, Pg, Tape } fails { pgood.Error } {
+    let held: Option<pgood.Error> = .None
+    if !first { say("-") }
+    loop {
+        put(pgood.Core.broken_rule(), pgood.c_text(Tape.rule().raw()))
+        let a = next()
+        if a == 'f' { try { let _ = pgsys.OidFunctionCall2Coll(pgsys.Oid { v: 154 }, pgsys.Oid { v: 0 }, pgsys.Datum { v: 1 }, pgsys.Datum { v: 0 })? } catch { e => { held = .Some(e) } } }     // int4div
+        else if a == 'c' { try { pgsys.probe_cancel()? } catch { e => { held = .Some(e) } } }
+        else if a == 'm' { held = .Some(pgood.Error.new(33685634, "the author's own")) }
+        else if a == '(' { try { pgsys.probe_call()? } catch { e => { held = .Some(e) } } }
+        else if a == 'R' { let e = held ?? pgood.Error.new(0, "")
+            held = .None
+            try { pgood.recover(move e)? } catch { e => { held = .Some(e) } } }
+        else if a == 'D' { let e = held ?? pgood.Error.new(0, "")
+            held = .None
+            pgood.discard(move e) }
+        else if a == '!' { if held is .Some(e) { fail e.clone() } }
+        else if a == 't' { let _ = [1i32][a.to_u64()] }
+        else if a == 'T' { put(pgood.Core.broken_rule(), "trap-again")
+            let _ = [1i32][a.to_u64()] }
+        else { return }
+        say(match held { .Some(e) => letter(e.state, e.message), .None => "-" })
+    }
+}
+@export("sql_play") pub fn play(a0: u64) { provide { std.Unsafe, Pg, Tape } {
+    try { let first = a0 != 0
+        if first { put(Tape.script(), text(a0)?)
+            put(Tape.said(), "")
+            Counts.counts().write_at(1, 0) }
+        frame(first)? } catch { e => hand_over(e) }
+} }
+@export("sql_said") pub fn said() -> u64 { provide { std.Unsafe, Pg, Tape } { try { ret_text(pgood.c_text(Tape.said().raw()))? } catch { e => { hand_over(e)
+    0u64 } } } }
+@export("sql_play_broken") pub fn play_broken(a0: u64) { provide { std.Unsafe, Pg, Tape } { try { put(Tape.rule(), text(a0)?) } catch { e => hand_over(e) } } }

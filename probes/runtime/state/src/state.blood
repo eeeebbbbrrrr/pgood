@@ -54,8 +54,9 @@ pub fn add(h: u64, x: i32) -> i64 {
         let h = state_in(c)?
         let before = add(h, 1)
         let entry = std.ffi.CFn.from_raw(Entries.add_to().raw())
-        let trapped = try { let _ = subxact() { pgsys.DirectFunctionCall2Coll(entry, pgsys.Oid { v: 0 }, pgsys.Datum { v: h }, pgsys.Datum { v: 9 })? }?
-            0i32 } catch { _ => 1i32 }
+        let trapped = try { let _ = attempt() { pgsys.DirectFunctionCall2Coll(entry, pgsys.Oid { v: 0 }, pgsys.Datum { v: h }, pgsys.Datum { v: 9 })? }?
+            0i32 } catch { e => { pgood.recover(e)?
+            1i32 } }
         let after = add(h, 1)
         pgsys.MemoryContextDelete(c)?
         out = ret_text("before=$before trapped=$trapped after=$after")?

@@ -1,2 +1,0 @@
-namespace pgood
-pub fn no_aborted_arm(n: i64) -> i64 needs { Xact, Proc } fails { Error } { try { subxact() { load(n)? }? } catch { Error { .. } => 0 } }

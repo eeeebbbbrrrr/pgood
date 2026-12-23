@@ -50,19 +50,31 @@ pub layer Mem.Live: Mem needs { std.Unsafe, rt.Pg } {
         old }
     fn leave(old: u64) { pgsys.Globals.CurrentMemoryContext().write(cx(old)) }
 }
-pub service Spi {
+pub service Errors {
+    fn recover(move e: pgood.Error) fails { pgood.Error };
+}
+pub layer Errors.Live: Errors needs { std.Unsafe, rt.Pg } {
+    fn recover(move e: pgood.Error) fails { pgood.Error } { pgood.recover(move e)? }
+}
+/// Stands for generated bindings.
+pub service Raw {
     fn exec(sql: str) -> i32 fails { pgood.Error };
-    fn begin() -> rt.Sub fails { pgood.Error, rt.Aborted };
-    fn commit(s: rt.Sub) fails { pgood.Error };
-    fn undo(s: rt.Sub);
+    fn begin() -> rt.Subtransaction fails { pgood.Error };
+    fn release(move s: rt.Subtransaction) fails { pgood.Error };
+    fn roll_back(move s: rt.Subtransaction) fails { pgood.Error };
+    fn here() -> (u64, u64);
+    fn back(at: (u64, u64));
 }
-pub layer Spi.Live: Spi needs { std.Unsafe, rt.Pg } {
+pub layer Raw.Live: Raw needs { std.Unsafe, rt.Pg } {
     fn exec(sql: str) -> i32 fails { pgood.Error } { rt.exec(sql)? }
-    fn begin() -> rt.Sub fails { pgood.Error, rt.Aborted } { rt.Sub.begin()? }
-    fn commit(s: rt.Sub) fails { pgood.Error } { s.commit()? }
-    fn undo(s: rt.Sub) { s.undo(false) }
+    fn begin() -> rt.Subtransaction fails { pgood.Error } { rt.BeginInternalSubTransaction()? }
+    fn release(move s: rt.Subtransaction) fails { pgood.Error } { rt.ReleaseCurrentSubTransaction(move s)? }
+    fn roll_back(move s: rt.Subtransaction) fails { pgood.Error } { rt.RollbackAndReleaseCurrentSubTransaction(move s)? }
+    fn here() -> (u64, u64) { (pgsys.Globals.CurrentMemoryContext().read().raw(), pgsys.Globals.CurrentResourceOwner().read().raw()) }
+    fn back(at: (u64, u64)) { pgsys.Globals.CurrentMemoryContext().write(cx(at.0))
+        pgsys.Globals.CurrentResourceOwner().write(std.ffi.MutPtr.from_raw(at.1)) }
 }
-pub bundle Backend = { Mem.Live, Spi.Live }
+pub bundle Backend = { Mem.Live, Errors.Live, Raw.Live }
 
 pub fn with_child<T>(body: Context -> T from { body } fails E) -> T needs { Mem } fails { pgood.Error, E } {
     let c = Mem.child()?
@@ -71,11 +83,16 @@ pub fn with_child<T>(body: Context -> T from { body } fails E) -> T needs { Mem 
     defer Mem.leave(old)
     body(c)?
 }
-/// `rt.subxact`, for a caller that has only the layers.
-pub fn subxact<T>(body: () -> T from { body } fails E) -> T needs { Spi } fails { pgood.Error, rt.Aborted, E } {
-    let s = Spi.begin()?
-    errdefer Spi.undo(s)
-    let r = body()?
-    Spi.commit(s)?
+/// `rt.attempt`, for a caller that has only the layers.
+pub fn attempt<T>(body: () -> T from { body } fails E) -> T needs { Raw } fails { pgood.Error, E } {
+    let at = Raw.here()
+    let s = Raw.begin()?
+    defer Raw.back(at)
+    Raw.back((at.0, Raw.here().1))
+    let r = {
+        errdefer { try { Raw.roll_back(move s)? } catch { _ => {} } }
+        body()?
+    }
+    Raw.release(move s)?
     r
 }

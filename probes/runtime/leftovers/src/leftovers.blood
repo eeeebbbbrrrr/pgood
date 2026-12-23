@@ -79,14 +79,16 @@ fn look() -> Backend needs { std.Unsafe, Pg } fails { pgood.Error } {
     try {
         let before = look()?
         if place == 1 {
-            try { subxact() { let h = take(what, table)?
+            try { attempt() { let h = take(what, table)?
                 defer give(h)
-                fail_in(how, h, table, sequence)? }? } catch { Aborted { error } => fail move error, e => { state = e.state } }
+                fail_in(how, h, table, sequence)? }? } catch { e => { state = e.state
+                pgood.recover(e)? } }
         } else {
             let h = take(what, table)?
             defer give(h)
             if place == 0 { fail_in(how, h, table, sequence)? }
-            else { try { subxact() { fail_in(how, h, table, sequence)? }? } catch { Aborted { error } => fail move error, e => { state = e.state } } }
+            else { try { attempt() { fail_in(how, h, table, sequence)? }? } catch { e => { state = e.state
+                pgood.recover(e)? } } }
         }
         let _ = exec("select 1")?
         out = ret_text("${sqlstate(state)?} ${if look()? == before { "good" } else { "bad" }}")?

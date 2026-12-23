@@ -53,20 +53,16 @@ pub fn Scan.next(mut s: Scan) -> Option<i64> needs { std.Unsafe, Pg } fails { pg
 }
 
 /// ---- a background worker
-/// A top-level transaction around a closure that stays in Blood. A failure aborts it and comes back as a value.
+/// A top-level transaction around a closure that stays in Blood. A failure aborts it, and still waits: the caller says `discard`.
 pub fn transaction<T>(body: () -> T from { body } fails E) -> T needs { std.Unsafe, Pg } fails { pgood.Error, E } {
     let cxt = pgsys.Globals.CurrentMemoryContext().read()
     errdefer {
         try { pgsys.AbortCurrentTransaction()? } catch { _ => {} }
         pgsys.Globals.CurrentMemoryContext().write(cxt)
-        let e = pgood.waiting()
-        if !e.is_null() { pgood.set_waiting(std.ffi.MutPtr.null())
-            pgood.release(e) }
     }
     pgsys.StartTransactionCommand()?
     pgsys.PushActiveSnapshot(pgsys.GetTransactionSnapshot()?)?
     let r = body()?
-    if !pgood.waiting().is_null() { fail pgood.read(pgood.waiting()) }      // swallowed inside the body
     pgsys.PopActiveSnapshot()?
     pgsys.CommitTransactionCommand()?
     pgsys.Globals.CurrentMemoryContext().write(cxt)
@@ -92,7 +88,8 @@ priv fn rounds() needs { std.Unsafe, Pg } fails { pgood.Error } {
     for i in 0..200 {
         let good = try { transaction() { note("round $i")?
             fail_as(match i % 4 { 1 => 1i32, 3 => 3i32, _ => 0i32 })? }?
-            true } catch { pgood.Error { .. } => false }
+            true } catch { e => { pgood.discard(e)
+                false } }
         if good { ok += 1 } else { failed += 1 }
     }
     transaction() { note("ok $ok failed $failed")? }?

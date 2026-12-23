@@ -1,0 +1,31 @@
+/// Every state that a program can bring about, for up to three nested calls.
+namespace model
+
+@derive(Copy) struct Crossing { depth: u64, broken: Broken = Broken.Nothing }
+impl verify.Model<State, Act> for Crossing {
+    fn init(m: Self, mut out: Vec<State>) { out.push(State {}) }
+    fn actions(m: Self, s: State, mut out: Vec<Act>) { for i in 0..ACTS.len() { if step(s, ACTS[i], m.depth, m.broken) is .Some(_) { out.push(ACTS[i]) } } }
+    fn step(m: Self, s: State, a: Act) -> Option<State> { step(s, a, m.depth, m.broken) }
+    fn check(m: Self, s: State, mut broken: Vec<verify.FailureId>) {
+        if s.lost_cancel || (s.top.cancel && s.top.waiting != Kind.Cancel) { broken.push(verify.FailureId.invariant("frame", .Custom("a cancel is raised in the end, unless it was discarded by name"))) }
+        if s.lost || (s.top.owed && s.top.waiting == Kind.None) { broken.push(verify.FailureId.invariant("frame", .Custom("an error is raised in the end, unless someone recovered"))) }
+        if s.invented { broken.push(verify.FailureId.invariant("frame", .Custom("nothing is raised when nothing is owed"))) }
+    }
+}
+fn walk(depth: u64, b: Broken) -> verify.Explored<State, Act, verify.Exact<Crossing, State>> { verify.spec<Crossing, State, Act>(Crossing { depth, broken: b }).try_explore(.{ name: "crossing" }) }
+
+test "no error is lost or invented, and a cancel always gets out" { walk(3, Broken.Nothing).verdict.assert_proved() }
+test "each broken rule is caught" {
+    verify.assert_all_break([
+        verify.breaks("recover clears a cancel", walk(2, Broken.CancelStays).verdict, .{})
+        verify.breaks("the first error always stays", walk(2, Broken.CancelReplaces).verdict, .{})
+        verify.breaks("the returned error wins over a cancel", walk(2, Broken.CancelWins).verdict, .{})
+        verify.breaks("a trap in the report of a trap goes unnoticed", walk(2, Broken.TwiceUnnoticed).verdict, .{})
+    ])
+}
+
+test "the scripts take every step that the walk takes" {
+    let found = walk(2, Broken.Nothing).space
+    let (lines, states) = scripts(2)
+    assert states == found.states_len() && lines.len() == found.generated_edges()
+}

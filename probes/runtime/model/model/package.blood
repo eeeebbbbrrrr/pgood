@@ -1,0 +1,8 @@
+/// The model of errors that cross between C and Blood. It has no part in the library.
+Package {
+    name: "model"
+    src: "."
+    entry: "model.main"
+    caps: [.Stdio]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

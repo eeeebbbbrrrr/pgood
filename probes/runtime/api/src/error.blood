@@ -5,6 +5,7 @@ namespace pgood
 @derive(Copy, Eq) pub struct SqlState { pub packed: i32 }
 pub const DIVISION_BY_ZERO: SqlState = SqlState { packed: 33816706 }
 pub const INVALID_TEXT: SqlState = SqlState { packed: 33685634 }
+pub const QUERY_CANCELED: SqlState = SqlState { packed: 67371461 }
 
 priv const DIGITS: str = "0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 pub fn SqlState.text(s: SqlState) -> str {
@@ -22,8 +23,6 @@ pub struct Report {
 }
 /// `raised`: Postgres has raised it once, so it has its CONTEXT already.
 pub struct Error { priv state: SqlState, priv raised: bool, priv report: Box<Report>, priv notes: Vec<str> }
-/// `subxact` cannot start: an error that nothing rolled back, or a cancel, is waiting to be raised.
-pub struct Aborted { pub error: Error }
 
 pub fn Error.new(state: SqlState, move message: str) -> Error { Error.of(state, Report { message: move message }) }
 pub fn Error.of(state: SqlState, move r: Report) -> Error { Error { state, raised: false, report: Box.new(move r), notes: Vec.new() } }

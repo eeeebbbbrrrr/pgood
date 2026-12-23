@@ -18,8 +18,8 @@ This document settles what the subsystem specs share: package boundaries, the er
 | D2 | The build runs in a generated workspace, one per Postgres major. Blood never compiles the author's tree directly. | 6 |
 | D3 | `@pg.*` annotations are PGOOD's, not Blood's. A position-preserving projection removes them, so diagnostics need only a path change. | 6 |
 | D4 | Every C-to-Blood entry has a generated C entry point. Every Blood-to-Postgres call that can throw goes through a generated C wrapper that returns the error. | 3 |
-| D5 | A caught Postgres error **waits**, and is raised when the function returns. Only a subtransaction removes it, so swallowing it does not work. | 3.4 |
-| D6 | A trap skips `defer`, so a Blood export that runs after it rolls back the subtransactions it left open. | 3.5 |
+| D5 | A caught Postgres error **waits**, and is raised when the function returns, unless the author recovers from it by name. Swallowing it by accident does not work. | 3.4 |
+| D6 | A trap skips `defer`. The `ERROR` that follows cleans up what Postgres's abort releases, and nothing repairs the rest. | 3.5 |
 | D7 | No Blood closure is ever passed to C. A trap inside one ends the backend. | 3.6 |
 | D8 | Memory contexts are `linear` values. Postgres data carries a view of its context, and Blood's checker rejects use after reset or delete. | 4 |
 | D9 | Postgres capabilities are Blood services, named one by one in a signature. There is no catch-all bundle. `std.Unsafe` stops at PGOOD's layers. | 5 |
@@ -174,7 +174,7 @@ What the author can read off a signature:
       |
     pgapi       generated per install: services, hooks, callback tables
       |
-    pgood       hand-written core: errors, contexts, datums, SPI
+    pgood       hand-written core: errors, contexts, SQL values
       |
     pgsys       generated per install: types, constants, guarded calls
 ```
@@ -184,7 +184,7 @@ Each package may use any package below it, not only the next one.
 | Package | Written by | `ffi` | May hold `std.Unsafe` | Contents |
 |---|---|---|---|---|
 | `pgsys` | bindgen (01) | yes | yes | `@repr(C)` types, constants, one `extern service` per header, guarded calls, `bundle Raw`, C wrappers, `pgood.h` and `pgood.c` |
-| `pgood` | hand (02, 03, 05) | yes | in layers | `Context`, varlena types, `Error`, conversions, SPI, transactions, settings, workers, shared memory |
+| `pgood` | hand (02, 03, 05) | yes | in layers | errors, SQL value conversion, memory contexts, and nothing else that names a part of Postgres. SPI, settings, workers and shared memory (05) join in the next version |
 | `pgapi` | bindgen from `rules/` (07) | yes | in layers | one service per header, owned handles, borrowed references, hooks, callback tables |
 | author's | author | optional | only with `ffi` | the extension |
 | `<ext>_glue` | generator (04) | yes | yes, at roots | one `@export` per entry, plus the C entry points beside it |
@@ -237,7 +237,7 @@ So neither jump may cross the other side's frames. Blood frames are always brack
 | C. Turn a Postgres error into a Blood trap, as pgrx turns one into a panic. | Rejected. A Rust panic runs destructors; a Blood trap does not. Every caught error would leak and skip `defer`. |
 | D. Run Blood on its own stack or thread and pass errors as messages. | Rejected. The backend is single-threaded, and stack-depth checks and `PG_exception_stack` assume one stack. |
 
-A guarded call costs about 6 ns on a laptop, where a plain one costs 1 (02 section 11). Reduce it by classifying functions, not by weakening the rule. A wrapper is **guarded** unless a rule with evidence says **nothrow**, and a **batched** wrapper does many operations inside one guard (02 section 2.1, 01 section 7.2).
+A guarded call costs about 6 ns on a laptop, where a plain one costs 1 (02 section 11). Reduce it by classifying functions, not by weakening the rule. A wrapper is **guarded** unless a rule with evidence says **nothrow**, and prefer the Postgres function that does the whole job in one call (02 section 11, 01 section 7.2).
 
 ### 3.3 One error, step by step
 
@@ -283,13 +283,14 @@ let n = try { pgood.Spi.get_i64(sql)? } catch { _ => 0 }
 - Later calls are not refused. They run on whatever the failure left, as after a bare `PG_CATCH` in C.
 - **Releases do nothing while an error waits, and nothing is repaired.** The abort releases (02 section 2.5).
 
-The supported way to recover rolls back first:
+An author who means to go on says so:
 
 ```blood
-let n = try { pgood.subxact() { pgood.Spi.get_i64(sql)? }? } catch { pgood.Error { .. } => 0, pgood.Aborted { error } => fail move error }
+let n = try { pgood.Spi.get_i64(sql)? } catch { e => { pgood.Errors.recover(move e)?
+    0 } }
 ```
 
-`subxact` is a Blood function that takes a closure and calls it from Blood, so D7 holds (A1). A query cancel is rolled back but keeps waiting. The next `subxact` then fails with a type of its own, `Aborted`, which the author must handle (02 section 5.2). Soft errors (`ErrorSaveContext`, 16 and later) do not wait, because Postgres promises a clean return (02 section 3.2).
+`recover` drops the waiting error, except a query cancel, which comes back as the failure (R17). Undoing what the failed call did is the author's part, usually with a subtransaction, which is a generated binding like any other (02 section 5). Soft errors (`ErrorSaveContext`, 16 and later) do not wait, because Postgres promises a clean return (02 section 3.2).
 
 ### 3.5 Entry points
 
@@ -305,15 +306,15 @@ Every call from Postgres into Blood has a generated entry point. 02 section 2.1 
 - A `finally` hook calls the rest of the chain through a wrapper, so that error waits like any other. The body gets no service that could disturb it.
 - `emit_log_hook` gets no Postgres service at all. A guarded call there would empty the error stack while the message is still on it; on 15.19 that crashed the backend (V2 in [90](90-review.md#5-probes-from-this-review)).
 
-**A trap skips every `defer`.** One inside `pgood.subxact` therefore leaves the subtransaction open, and PL/pgSQL's exception handler would roll back *ours* instead of its own. The Blood export that runs after a trap rolls it back first. Without that, the server crashed on the statement after a three-iteration PL/pgSQL loop (A3).
+**A trap skips every `defer`.** What an abort releases is released by the `ERROR` that follows. A subtransaction that the author had open stays open, as when C code raises an error there. 02 section 4.3 says what that does to the session.
 
 An error Blood raises itself (`pgood.Error.new`) waits like a caught one. `trait pgood.ToError` maps an author's own error types; glue calls it for every type in a `fails` row.
 
 ### 3.6 Rules every spec must follow
 
 - **Never pass a closure to an `extern service`.** Blood allows it, but its callback trampoline clears the trap boundary first (`push_cb_jmp_save` in `compiler/llvm/ffi/trampoline.blood`), so a trap inside exits the process with status 101 (A5, RAN). A backend that exits that way makes the postmaster restart every session. Callbacks are exports with generated entry points.
-- **Stack overflow is not a trap.** Deep recursion in a release build died with a segmentation fault (A6, RAN). Recursive author code calls `pgood.check_stack()?`, and generated recursive code does the same. Entry points do not check: recursion through SQL passes through Postgres's own checks (02 section 7.3).
-- **Long loops call `pgood.check_interrupts()?`.** An interrupt is an ordinary guarded error.
+- **Stack overflow is not a trap.** Deep recursion in a release build died with a segmentation fault (A6, RAN). Recursive author code calls the generated `check_stack_depth()?`, and generated recursive code does the same. Entry points do not check: recursion through SQL passes through Postgres's own checks (02 section 7.2).
+- **Long loops call `CHECK_FOR_INTERRUPTS()?`**, a generated binding. An interrupt is an ordinary guarded error.
 - **Traps are bugs, not errors.** They leak (P1: about 32 bytes for a three-element vector) and skip `defer`. No PGOOD API may trap on bad user input or a full disk.
 - **No Blood threads.** The template's `caps: []` prevents them. `std.tasks` must never run in the postmaster.
 
@@ -375,7 +376,7 @@ Contract:
 3. **Every borrowed Postgres type has an anchor**: varlena types, arrays, tuples, tuple descriptors, SPI results. The lender is whatever frees it: a context, an SPI connection, a slot, a relation. **An API that invalidates what it lent must write a field of the lender, or pass it `mut` or `move` to a service operation.** `mut` in the signature is not enough: Blood reads the callee's body, across packages, and if the body never writes the parameter, earlier views stay usable after the call. A service operation always counts as a write (A7, RAN: the weak form compiles and reads freed memory).
 4. **Children borrow their parent.** `cx.child("name")?` returns a linear `Context`. Release it with `defer`.
 5. **Switching is scoped.** `cx.enter { ... }` sets `CurrentMemoryContext` for raw calls that allocate there, and restores it with `defer`. After a trap, Postgres's abort resets it.
-6. **Contexts we do not own** (`TopMemoryContext`, `CacheMemoryContext`, `fn_extra`) are lent as `view Context`, so nobody can delete them. Blood state stored across calls is a `Held<T>` (02 section 6.4), and a Postgres value is kept beside it (02 section 6.7).
+6. **Contexts we do not own** (`TopMemoryContext`, `CacheMemoryContext`, `fn_extra`) are lent as `view Context`, so nobody can delete them. Blood state stored across calls is a `Held<T>` (02 section 6.4), and a Postgres value is kept beside it (02 section 6.6).
 
 **How far the checker can be trusted (A15).** About 170 programs tried to outlive a context. It refused them through locals, tuples, structs, `Option`, `Result`, enum payloads, recursive generic enums, `Vec`, `Map` (keys, values, clones, nested), `OrderedMap`, `BTreeMap`, `Box`, loops, `defer` order, callees that delete first, and closures. Two families got through, both only when the freed context has a parent, as every child context does. (An owner that borrows nothing is caught by a later check.) The five programs kept in the probe build and read freed memory when run:
 
@@ -453,13 +454,10 @@ What remains is granularity.
 ```blood
 // pgood: hand-written, the same in every major
 pub service Mem   { .. }   // contexts, palloc, detoast, datum reads
-pub service Spi   { .. }   // queries
-pub service Xact  { .. }   // subtransactions, snapshots
-pub service Log   { .. }   // ereport below ERROR
-pub service Proc  { .. }   // interrupts, stack depth, identity
+pub service Errors { .. }  // recover, discard
+pub service Log   { .. }   // messages below ERROR
 pub service Peek  { .. }   // typed loads behind generated field accessors; for generated code
-pub service Storage { .. } // slot writing, page locks and views, row writes (05)
-pub service Ipc   { .. }   // declared locks, atomics, conditions (05)
+                           // the next version adds Spi, Storage and Ipc (05)
 
 // pgapi: generated from the headers and the rules (07)
 pub service access_table { .. }       // access/table.h
@@ -653,7 +651,7 @@ None is required for the plan.
 | Spec | Must use | Decides |
 |---|---|---|
 | 01 bindgen | `pgsys` names, `bundle Raw`, guarded by default, wrappers that return NULL or the caught error, one output per install | reading headers, layouts, bitfields, wrapper classes, the cache |
-| 02 errors and memory | no logic in C, errors that wait until Blood returns, `Context`, anchors, `subxact` | the fields of `Error`, soft errors, no-throw callbacks, long-lived contexts |
+| 02 errors and memory | no logic in C, errors that wait until Blood returns, `Context`, anchors | the fields of `Error`, soft errors, no-throw callbacks, long-lived contexts |
 | 03 types | anchors, the single view-minting file, `from { cx }` results, the UTF-8 rule | copy costs per type, detoast, builders, expanded objects |
 | 04 functions and schema | `@pg.*` syntax, item model with types as written, glue as the only export site | attribute list, `SqlType`, SQL ordering, upgrade SQL |
 | 05 server APIs | the standard wrapper for every entry, no closures to C, lenders for SPI and slots | SPI, SRFs, GUCs, triggers, hooks, workers |
@@ -662,7 +660,7 @@ None is required for the plan.
 
 ## 10. Test strategy for the architecture
 
-- **Boundary suite** on every major and OS: error, trap, nested error, nested trap, trap in a subtransaction, swallowed error, two libraries. Checks SQLSTATE, open subtransactions, `CurrentMemoryContext`, and that the same backend still answers.
+- **Boundary suite** on every major and OS: error, trap, nested error, nested trap, swallowed error, two libraries. Checks SQLSTATE, `CurrentMemoryContext`, and that the same backend still answers.
 - **Assert-enabled Postgres** in CI, so leaked pins, locks and wrong resource owners fail loudly.
 - **Leak runs**: 300,000 caught errors must not grow backend memory. Trap growth is recorded, not asserted to be zero.
 - **Rejection suite**: programs that must not compile, with the expected code (section 8, rule 5).
@@ -675,9 +673,9 @@ Done, on macOS arm64, in dev and release where the mode can matter, on all five 
 
 | ID | Question | Result | Probe |
 |---|---|---|---|
-| A1 | Do the four packages, layers over `std.Unsafe`, borrowed text arguments (inline and compressed), palloc results, child contexts, `subxact` and nested SPI work in a server? | RAN: yes. 20,000 caught errors left no stray contexts. | `workspace`, `boundary` |
+| A1 | Do the four packages, layers over `std.Unsafe`, borrowed text arguments (inline and compressed), palloc results, child contexts, subtransactions and nested SPI work in a server? | RAN: yes. 20,000 caught errors left no stray contexts. | `workspace`, `boundary` |
 | A2 | Who may hold `std.Unsafe`? | RAN (checked): `pgood`, if one unbroken chain of `allow_ffi` edges reaches it from the root. An author package without `ffi` is refused `pgsys.Raw` and accepted for a service without `std.Unsafe`. | `arch/authority` |
-| A3 | Does an error that waits, with subtransaction rollback, work? | RAN: yes. An error that Blood swallows is still raised. Without the rollback, a few traps break the session; an assert-enabled server aborts. | `workspace`, `runtime/subxact`, `runtime/traps` |
+| A3 | Does an error that waits work? | RAN: yes. An error that Blood swallows is still raised. AR-12 checks it in every state. | `workspace`, `runtime/traps`, `runtime/model` |
 | A4 | Can two libraries share a backend? | RAN on macOS and Linux x86-64: yes, with errors and traps nested three deep, both ways, 4,000 times. On Linux without an export list the second library calls into the first. | `runtime/two-libraries` |
 | A5 | What does a trap in a callback do? | RAN: a closure passed to C exits the process with 101. A named `@c_fn` is contained. | `arch/callback-traps` |
 | A5b | Can a borrowed slice be made from an address? | RAN: yes, through `Ptr<Lent>`. | `arch/borrowed-slice` |
@@ -706,7 +704,7 @@ Open:
 |---|---|
 | A Blood release breaks the boundary | Pinned version, conformance suite, slow adoption |
 | The ownership checker has holes, so anchors overpromise. Two are known and read freed memory (4.3) | Lint for the known ones; rejection suite; describe anchors as "catches", not "guarantees"; U12 |
-| Trap leaks accumulate in pooled backends | No traps on user input; count traps per backend and report them |
+| Trap leaks accumulate in pooled backends | No traps on user input; every trap is an ERROR in the server log; documentation |
 | A wrongly listed nothrow function throws | Small reviewed list; assert builds check `PG_exception_stack`; when unsure, guard |
 | Generated workspaces are large | Bindings are cached per install and linked in. Blood's own store is not shared: 127 MB for one major with all of `pgapi` (F8). 06 measures it and `pgood clean` removes it |
 | x86-64 builds use AVX2 by default and fail on older machines | The release and package profiles set a baseline CPU explicitly (06 section 12) |
@@ -722,6 +720,6 @@ Open:
 | AR-11 | The lint of 4.3 in `pgood check` | TOOLING-5 | the five hole programs in `probes/arch/lifetimes` are refused, and their fixed forms accepted |
 | AR-9 | Rejection suite | RUNTIME-W5 | every row of the 4.3 table, and every rejection in 07 section 6, is a test |
 | AR-10 | File the wanted changes of section 8 in the maintainer's fork of Blood, never with the Blood project, each with a reproduction | AR-1 | issues in the fork linked from section 8 |
-| AR-12 | Models with Blood's `verify` package for what PGOOD itself introduces: crossing between C and Blood with nested calls, errors and traps; server instances, ports and shared builds in the tool | RUNTIME-W2 | every reachable state is explored; each model has a broken variant that is caught; the real code is checked against the model where that is possible |
+| AR-12 | Models with Blood's `verify` package for what PGOOD itself introduces: crossing between C and Blood with nested calls, errors and traps; server instances, ports and shared builds in the tool | RUNTIME-W2 | every reachable state is explored; each model has a broken variant that is caught; the real code is checked against the model where that is possible. **Crossing: done** (02 section 2.4, `probes/runtime/model`). The tool's models are open |
 
 Four items moved to the spec that owns the work, so that each has one owner: AR-4 is RUNTIME-W2, AR-5 is TOOLING-5, AR-6 is RUNTIME-W4 to W6, AR-7 is TOOLING-6 and AR-8 is TOOLING-7.

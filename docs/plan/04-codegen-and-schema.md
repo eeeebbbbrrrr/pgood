@@ -104,7 +104,7 @@ An annotated item must be `pub`: glue lives in another package, and Blood hides 
 |---|---|---|
 | `name: "..."` | the Blood function's name | Over 63 bytes is an error; Postgres would truncate silently. |
 | `schema: "..."` | from `@pg.schema`, else the extension's schema | |
-| `immutable`, `stable`, `volatile` | `volatile` | `immutable` with `needs { pgood.Spi }` warns. The choice also sets SPI's mode (02, section 5.4). |
+| `immutable`, `stable`, `volatile` | `volatile` | `immutable` with `needs { pgood.Spi }` warns. It does not set SPI's mode (05, section 3). |
 | `strict` | inferred | See below. |
 | `parallel_safe`, `parallel_restricted`, `parallel_unsafe` | `parallel_unsafe` | Written out in SQL. |
 | `leakproof`, `window`, `cost: N`, `rows: N` | off | `rows` only with a set result. |

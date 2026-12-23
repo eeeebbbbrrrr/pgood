@@ -9,10 +9,10 @@ namespace rt
     out
 } }
 
-/// Drops the error without a subtransaction, tries again in one, and returns as if nothing had happened.
+/// Drops the error, does something else in a subtransaction, and returns as if nothing had happened.
 @export("sql_swallow") pub fn swallow(a0: u64) { provide { std.Unsafe, Pg } {
     let _ = try { exec(text(a0)?)? } catch { _ => 0 }
-    let _ = try { subxact() { exec("insert into t values (99) returning 1")? }? } catch { _ => -1 }
+    let _ = try { attempt() { exec("insert into t values (99) returning 1")? }? } catch { _ => -1 }
 } }
 
 /// Recovers from `n` failures inside one call, and counts the ErrorDatas that are still there.
@@ -22,7 +22,8 @@ namespace rt
     let ok: i64 = 0
     try {
         let sql = text(a0)?
-        for _ in 0..n { try { let _ = subxact() { exec(sql)? }? } catch { _ => { ok = ok + 1 } } }
+        for _ in 0..n { try { let _ = attempt() { exec(sql)? }? } catch { e => { ok = ok + 1
+            pgood.recover(e)? } } }
         out = word(ok + 1000000 * ours(pgsys.Globals.TopMemoryContext().read()))
     } catch { e => hand_over(e) }
     out
@@ -30,9 +31,9 @@ namespace rt
 
 /// Keeps the first of `n` errors and returns that one.
 @export("sql_first") pub fn first(a0: i32) { provide { std.Unsafe, Pg } {
-    try { let _ = subxact() { exec("insert into u values (1)")? }? } catch { Aborted { error } => hand_over(error), pgood.Error { .. } => {} }
-    try { let _ = subxact() { exec("insert into u values (1)")? }? } catch { Aborted { error } => hand_over(error), e => {
-        for _ in 1..a0 { try { let _ = subxact() { exec("select 1/0")? }? } catch { _ => {} } }
+    try { let _ = attempt() { exec("insert into u values (1)")? }? } catch { e => return hand_over(e) }
+    try { let _ = attempt() { exec("insert into u values (1)")? }? } catch { e => {
+        for _ in 1..a0 { try { let _ = attempt() { exec("select 1/0")? }? } catch { e => pgood.discard(e) } }
         hand_over(e)
     } }
 } }

@@ -14,7 +14,10 @@ namespace rt
 @export("sql_recover") pub fn recover(a0: u64) -> u64 { provide { std.Unsafe, Pg } {
     let out: u64 = 0
     try { let sql = text(a0)?
-        let state = try { subxact() { exec(sql)? }? } catch { Aborted { .. } => 0, e => e.state }
+        let state = try { let _ = attempt() { exec(sql)? }?
+            0i32 } catch { e => { let s = e.state
+            pgood.recover(e)?
+            s } }
         out = ret_text(sqlstate(state))?
     } catch { e => hand_over(e) }
     out
@@ -44,5 +47,5 @@ namespace rt
 @export("sql_trap_named") pub fn trap_named(a0: i32) { provide { std.Unsafe, Pg } {
     let v: Vec<i32> = [1, 2, 3]
     let i = a0.to_u64()
-    try { let _ = subxact() { v[i] }? } catch { Aborted { error } => hand_over(error), e => hand_over(e) }
+    try { let _ = attempt() { v[i] }? } catch { e => hand_over(e) }
 } }

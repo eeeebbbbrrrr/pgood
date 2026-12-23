@@ -20,11 +20,11 @@ canceled through_sql "a cancel in a nested call, under PL/pgSQL"
 canceled held        "after an error with interrupts held"
 note "ms from statement_timeout to the error:$LATE"
 try careless; is "a loop that drops everything with '_' runs to its own end, and then the cancel is raised" "canceled $CLEAN" "$R $STATE"
-try any; is "subxact_any recovers from a cancel, even one an inner subxact saw" "finished $CLEAN" "$R $STATE"
+try any; is "discard recovers from a cancel" "finished $CLEAN" "$R $STATE"
 
 # Each rule in turn is needed.
 swallowed() { try "$1" "$2"; is "control: $3" "$4" "$R"; }
-swallowed rows        cancel-stays     "if subxact clears a cancel, the loop runs to its own limit" finished
+swallowed rows        cancel-stays     "if recover clears a cancel, the loop runs to its own limit" finished
 swallowed after_error cancel-replaces  "if the first error always stays, PL/pgSQL catches it" "caught by others"
 swallowed translated  cancel-wins      "if the returned error wins, PL/pgSQL catches it" "caught by others"
 swallowed trapped     cancel-wins      "if the trap wins, PL/pgSQL catches it" "caught by others"

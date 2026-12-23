@@ -4,12 +4,11 @@
 #include "miscadmin.h"
 #include "utils/memutils.h"
 
-/* One call from Postgres into Blood. Blood reads and writes the two fields; C only raises `error`. */
+/* One call from Postgres into Blood. Blood decides what waits in `error`; C only raises it. */
 typedef struct PgoodCall
 {
 	struct PgoodCall *outer;
 	ErrorData  *error;			/* raised when Blood returns */
-	int32		level;			/* the outermost open subxact, or 0 */
 } PgoodCall;
 
 extern PgoodCall *pgood_call;

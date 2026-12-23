@@ -1,5 +1,5 @@
 namespace pgood
-pub fn guard(n: i64) -> str needs { Proc } fails { Error } {
-    try { let _ = load(n)?
+pub fn guard(n: i64) -> str needs { Raw } fails { Error } {
+    try { Raw.work(n)?
         "ok" } catch { e if e.state() == DIVISION_BY_ZERO => "zero", e => fail move e }
 }

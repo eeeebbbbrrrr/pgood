@@ -81,8 +81,8 @@ They first ran as a hand-written C extension, now removed. The last column says 
 | F1 | Does the original error survive a `finally` body that fails? | Yes. The first error waits, and a later one does not replace it (02 section 2.4). | `runtime/hooks` |
 | F2 | Can a log hook run without touching the message in flight? | Yes, with a fixed buffer and no guarded call. | `runtime/hooks` |
 | F3 | Can a loop of recovered errors be canceled? | Yes (02 section 5.2). Control: the cancel was swallowed. | `runtime/cancel` |
-| F4 | Is a session usable after commit, subtransaction and trap in a procedure? | Yes. | `runtime/subxact` |
-| F5 | Does a generation detect a dead kept value? | Dropped: it was a run-time check. Types refuse the wrong uses instead (02 section 6.7). | `runtime/api`, checked only |
+| F4 | Is a session usable after commit and a trap in a procedure? | Yes. | `runtime/subtransactions` |
+| F5 | Does a generation detect a dead kept value? | Dropped: it was a run-time check. Types refuse the wrong uses instead (02 section 6.6). | `runtime/api`, checked only |
 | F6 | Does `InterruptHoldoffCount` see page locks and LWLocks? | It did, on every major. The design no longer asks. | removed |
 | F10 | Does a nesting counter survive errors? | Yes, with `defer`. A plain counter was 3 too high after three nested failures. | `runtime/hooks` |
 
@@ -139,6 +139,7 @@ Each spec has the details. "Kept" means that the program is in `probes/`; the ot
 | Binding generator in Blood, with 7,000 or so C wrappers: layouts match C, a test extension runs, what depends on a library that is not installed is left out, with no list of libraries (01) | works | 15 to 19, macOS and Linux x86-64 | [`probes/bindings`](../../probes/bindings/) |
 | Misusing Postgres functions: four misuses in C that do damage, each beside the correct use, and type checks that refuse such code or show that no type can (07, RULES-P7) | works | 15 to 19, macOS and Linux x86-64 | [`probes/rules/misuse`](../../probes/rules/misuse/) |
 | Errors, `fork` after preload, errors while saving an error, nested subtransactions, cancel, traps, stack limit, `malloc` failure (02, section 13) | works; found seven mistakes in 02, now fixed (its table C7 to C13) | 15 to 19, macOS and Linux x86-64 | [`probes/runtime`](../../probes/runtime/) |
+| A model of how errors, cancels and traps cross, tried in every state with Blood's `verify`, and the real code compared with it step by step (00: AR-12; 02, section 2.4) | works; four broken rules are caught | 15 to 19, macOS and Linux x86-64 | [`probes/runtime/model`](../../probes/runtime/model/) |
 | Text, arrays, `Pod` views, NULLs, both kinds of set-returning function, parked aggregate states, flat types, UTF-8 checks (03: P1 to P6, P13, P14, P17; 08: STORE-P1) | works; element-by-element writes are slower than planned | 15 to 19, macOS and Linux x86-64 | [`probes/types`](../../probes/types/) |
 | One source projected for each major, generated SQL in order, tombstones for removed symbols, `@derive` limits, slot layout (04) | works | 15 to 19, macOS and Linux x86-64 | [`probes/codegen`](../../probes/codegen/) |
 | Chained hook, FDW with state, LWLock guard, worker, SPI's `read_only` rule, settings; 23 wrong programs refused (05) | works | 15 to 19, macOS and Linux x86-64 | [`probes/api`](../../probes/api/) |
@@ -152,7 +153,7 @@ Behavior of Blood 0.0.19 that the design has to respect:
 - **The ownership checker has two holes that compile and read freed memory** (00, section 4.3): a generic function that returns its type parameter from two sources, one of them a callback (`Vec.fold`, `Map.update_or_insert`), and `Vec.append_copy`. A lint refuses them until Blood does. ([issue](https://github.com/eeeebbbbrrrr/blood/issues/3))
 - **`mut` on a parameter does not end borrows** unless the body writes the parameter or passes it to a service operation.
 - **On Linux, two Blood libraries loaded without an export list share names**: the second calls into the first, and with an older boundary that crashed the backend. Every PGOOD library links with one.
-- **Deep recursion is a segmentation fault**, not a trap. Recursive code calls `check_stack()`. ([issue](https://github.com/eeeebbbbrrrr/blood/issues/2))
+- **Deep recursion is a segmentation fault**, not a trap. Recursive code calls `check_stack_depth()`. ([issue](https://github.com/eeeebbbbrrrr/blood/issues/2))
 - **A null address turned into a typed pointer traps.** Addresses cross as `u64`.
 - **Blood drops a local after its last use**, not at the end of its scope, so an address can outlive its owner within one function.
 - **A trap inside a `std.hot` box leaves the box taken** until an empty value is put back.

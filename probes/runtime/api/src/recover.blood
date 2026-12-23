@@ -1,0 +1,55 @@
+/// 02 section 3: a service over wrappers, and recovering from an error by name.
+namespace pgood
+
+/// A wrapper returns 0 or the address of an ErrorData.
+pub extern service Shim {
+    fn state(e: u64) -> i32 = "pgood_error_state";
+    fn recover() -> u64 = "pgood_recover";
+    fn discard() = "pgood_discard";
+    fn work(n: i64) -> u64 = "pgood_work";
+}
+/// Stands for a generated binding.
+pub service Raw { fn work(n: i64) fails { Error }; }
+pub service Errors { fn recover(move e: Error) fails { Error }; fn discard(move e: Error); }
+@derive(Copy, Eq) pub enum Level { Debug, Info, Notice, Warning, Log }
+pub service Log { fn emit(level: Level, r: Report) fails { Error }; }
+pub bundle CallbackSafe = { Log }
+
+priv fn ok(e: u64) needs { Shim } fails { Error } {
+    if e != 0 { fail Error { state: SqlState { packed: Shim.state(e) }, raised: true, report: Box.new(Report { message: "" }), notes: Vec.new() } }
+}
+pub layer Raw.Live: Raw needs { Shim } { fn work(n: i64) fails { Error } { ok(Shim.work(n))? } }
+pub layer Errors.Live: Errors needs { Shim } {
+    fn recover(move e: Error) fails { Error } { let _ = move e
+        ok(Shim.recover())? }
+    fn discard(move e: Error) { let _ = move e
+        Shim.discard() }
+}
+pub layer Raw.Fake: Raw {
+    fn work(n: i64) fails { Error } { if n == 0 { fail Error.new(DIVISION_BY_ZERO, "zero") }
+        if n < 0 { fail Error.new(QUERY_CANCELED, "canceled") } }
+}
+/// Without a server nothing waits, so only the error itself can say that it is a cancel.
+pub layer Errors.Fake: Errors {
+    fn recover(move e: Error) fails { Error } { if e.state() == QUERY_CANCELED { fail move e } }
+    fn discard(move e: Error) { let _ = move e }
+}
+
+/// Counts the rows that fail. `?` after `recover` is what ends the loop on a cancel.
+pub fn bad_rows(rows: [i64]) -> i64 needs { Raw, Errors } fails { Error } {
+    let bad: i64 = 0
+    for i in 0..rows.len() { try { Raw.work(rows[i])? } catch { e => { Errors.recover(move e)?
+        bad = bad + 1 } } }
+    bad
+}
+/// The test is inside the arm: see reject/guard.blood.
+pub fn status(n: i64) -> str needs { Raw, Errors } fails { Error } {
+    try { Raw.work(n)?
+        "ok" } catch { e => if e.state() == DIVISION_BY_ZERO { Errors.recover(move e)?
+        "zero" } else { fail move e } }
+}
+test "recovering from bad rows, without a server" { provide { Raw.Fake, Errors.Fake } { assert bad_rows([1, 0, 2, 0])? == 2 && status(1)? == "ok" && status(0)? == "zero" } }
+test "a cancel ends the loop" { provide { Raw.Fake, Errors.Fake } {
+    let seen: i64 = try { bad_rows([1, 0, -1, 0])? } catch { e => if e.state() == QUERY_CANCELED { -1 } else { -2 } }
+    assert seen == -1
+} }

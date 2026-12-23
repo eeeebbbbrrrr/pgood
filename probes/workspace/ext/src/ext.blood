@@ -12,15 +12,16 @@ pub fn child_sum(name: pg.Text) -> i32 needs { pg.Backend } fails { pgood.Error 
 }
 pub fn guarded(sql: pg.Text) -> i32 needs { pg.Backend } fails { pgood.Error } {
     let s = std.text.from_utf8_slice(pg.Mem.text_bytes(sql)?) ?? ""
-    try { pg.subxact() { pg.Spi.exec(s)? }? } catch { rt.Aborted { error } => fail move error, pgood.Error { .. } => 777 }
+    try { pg.attempt() { pg.Raw.exec(s)? }? } catch { e => { pg.Errors.recover(e)?
+        777 } }
 }
 pub fn run(sql: pg.Text) -> i32 needs { pg.Backend } fails { pgood.Error } {
     let s = std.text.from_utf8_slice(pg.Mem.text_bytes(sql)?) ?? ""
-    pg.Spi.exec(s)?
+    pg.Raw.exec(s)?
 }
 pub fn trap(i: u64) -> i32 needs { pg.Backend } fails { pgood.Error } { let v: Vec<i32> = [1, 2, 3]
-    try { pg.subxact() { v[i] }? } catch { rt.Aborted { error } => fail move error, e => fail move e } }
+    v[i] }
 pub fn swallow(sql: pg.Text) -> i32 needs { pg.Backend } fails { pgood.Error } {
     let s = std.text.from_utf8_slice(pg.Mem.text_bytes(sql)?) ?? ""
-    try { pg.Spi.exec(s)? } catch { pgood.Error { .. } => 5 }
+    try { pg.Raw.exec(s)? } catch { pgood.Error { .. } => 5 }
 }

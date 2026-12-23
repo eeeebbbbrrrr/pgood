@@ -26,8 +26,8 @@ pub fn insert_then_count(how: i32) -> i64 needs { spi.Raw } fails { pgood.Error 
     let sql = "select count(*) from t"
     if how == 0 { return c.query(sql, [])?.row(0).int(1)? ?? -1 }
     if how == 1 { return c.query_as_of_start(sql, [])?.row(0).int(1)? ?? -1 }
-    if how == 2 { return try { rt.subxact() { c.query(sql, [])?.row(0).int(1)? ?? -1 }? } catch { rt.Aborted { error } => fail move error, e => fail move e } }
-    try { rt.subxact() { c.query_whole(sql, [])?.row(0).int(1)? ?? -1 }? } catch { rt.Aborted { error } => fail move error, e => fail move e }
+    if how == 2 { return rt.attempt() { c.query(sql, [])?.row(0).int(1)? ?? -1 }? }
+    rt.attempt() { c.query_whole(sql, [])?.row(0).int(1)? ?? -1 }?
 }
 
 pub fn only_query(sql: str) -> i64 needs { spi.Raw } fails { pgood.Error } {

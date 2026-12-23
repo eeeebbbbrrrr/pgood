@@ -2,7 +2,7 @@
 namespace pgood
 
 /// `PgoodCall` in pgood.h: one call from Postgres into Blood.
-@derive(Copy) @repr(C) pub struct Call { pub outer: u64, pub error: std.ffi.MutPtr<pgsys.ErrorData>, pub level: i32 }
+@derive(Copy) @repr(C) pub struct Call { pub outer: u64, pub error: std.ffi.MutPtr<pgsys.ErrorData> }
 
 pub extern service Core {
     @c_symbol("pgood_call") fn current() -> std.ffi.MutPtr<std.ffi.MutPtr<Call>>;
@@ -11,7 +11,6 @@ pub extern service Core {
 }
 
 pub const QUERY_CANCELED: i32 = 67371461
-pub const ASSERT_FAILURE: i32 = 67108896
 
 /// A copy, in Blood memory, of an ErrorData. `raised` means that Postgres has raised it already.
 pub struct Error {
@@ -57,16 +56,27 @@ pub fn release(e: std.ffi.MutPtr<pgsys.ErrorData>) needs { std.Unsafe, Core } {
     let c = e.read().assoc_context.raw()
     if c != 0 { let _ = Core.context_delete(c) }
 }
-/// PL/pgSQL's `WHEN OTHERS` leaves the same two alone.
-pub fn uncatchable(e: std.ffi.MutPtr<pgsys.ErrorData>) -> bool needs { std.Unsafe } { if e.is_null() { return false }
-    let s = e.read().sqlerrcode
-    s == QUERY_CANCELED || s == ASSERT_FAILURE }
+/// A query cancel or a statement timeout: Postgres raises it once, and then forgets it.
+pub fn is_cancel(e: std.ffi.MutPtr<pgsys.ErrorData>) -> bool needs { std.Unsafe } { !e.is_null() && e.read().sqlerrcode == QUERY_CANCELED }
+
+/// Drops the waiting error, whatever it is: for the top of a worker's loop, once its transaction has been aborted.
+pub fn discard(move e: Error) needs { std.Unsafe, Core } { let _ = move e
+    let now = waiting()
+    if !now.is_null() { set_waiting(std.ffi.MutPtr.null())
+        release(now) }
+}
+/// Says that the caller has dealt with `e`, so nothing is raised when Blood returns. A cancel stays, and comes back as
+/// the failure, so that `?` ends a loop that recovers from bad rows.
+pub fn recover(move e: Error) needs { std.Unsafe, Core } fails { Error } {
+    if is_cancel(waiting()) { fail read(waiting()) }
+    discard(move e)
+}
 
 /// The first error waits; a cancel takes its place.
 pub fn keep(e: std.ffi.MutPtr<pgsys.ErrorData>) needs { std.Unsafe, Core } {
     let now = waiting()
     if now.is_null() { set_waiting(e) }
-    else if uncatchable(e) && !uncatchable(now) { release(now)
+    else if is_cancel(e) && !is_cancel(now) { release(now)
         set_waiting(e) }
     else { release(e) }
 }

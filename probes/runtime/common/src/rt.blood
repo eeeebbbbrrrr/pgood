@@ -1,19 +1,14 @@
-/// What the probes in this area share: 02 sections 3 and 5, over generated bindings.
+/// What the probes in this area share: 02 section 3, over generated bindings.
 namespace rt
 
 pub bundle Pg = { pgsys.Headers, pgsys.Globals, pgood.Core, Counts }
 pub const OUT_OF_MEMORY: i32 = 8389
 pub const INTERNAL_ERROR: i32 = 2600
-pub const NO_TRANSACTION: i32 = 16908610
 priv const ERROR: i32 = 21
 priv const WARNING: i32 = 19
 priv const LOG: i32 = 15
 
-/// `subxact` cannot start, because an error that nothing rolled back is waiting to be raised. A separate type, so that
-/// a `catch` written for bad rows does not compile until it says what happens to a cancel.
-pub struct Aborted { pub error: pgood.Error }
-
-/// True after a caught error until `subxact` has rolled it back. A release that an abort would do anyway asks this first.
+/// True after a caught error, until `pgood.recover`. A release asks this first: the abort does it anyway.
 pub fn failed() -> bool needs { std.Unsafe, Pg } { !pgood.waiting().is_null() && !pgood.broken("skip-releases") }
 
 /// A C string in `c`. NULL for an empty one.
@@ -52,7 +47,7 @@ pub fn log(message: str) needs { std.Unsafe, Pg } fails { pgood.Error } {
 pub fn hand_over(e: pgood.Error) needs { std.Unsafe, Pg } {
     let now = pgood.waiting()
     if !now.is_null() && e.raised { return }
-    if pgood.uncatchable(now) && !pgood.broken("cancel-wins") { return }
+    if pgood.is_cancel(now) && !pgood.broken("cancel-wins") { return }
     if !now.is_null() { pgood.set_waiting(std.ffi.MutPtr.null())
         pgood.release(now) }
     try {
@@ -60,68 +55,6 @@ pub fn hand_over(e: pgood.Error) needs { std.Unsafe, Pg } {
         if e.raised { pgood.set_waiting(d) } else { defer pgood.release(d)
             pgsys.ThrowErrorData(d)? }          // caught at once; adds CONTEXT, like any ereport
     } catch { _ => {} }                         // that error, or the lack of memory for it, is waiting now
-}
-
-/// Undoes every level from `at` on, because failed C code may have left some open above ours.
-priv fn roll_back(at: i32) -> bool needs { std.Unsafe, Pg } {
-    while pgsys.GetCurrentTransactionNestLevel() >= at {
-        try { pgsys.RollbackAndReleaseCurrentSubTransaction()? } catch { _ => return false }
-        if pgood.broken("rollback-to-level") { break }
-    }
-    true
-}
-priv fn level() -> i32 needs { std.Unsafe, Pg } { pgood.Core.current().read().read().level }
-priv fn set_level(l: i32) needs { std.Unsafe, Pg } { let c = pgood.Core.current().read()
-    c.write(pgood.Call { level: l, ..c.read() }) }
-
-/// An open subtransaction. Public so that a layer can stand between `subxact` and its caller (see `workspace`).
-pub struct Sub { priv at: i32, priv cxt: std.ffi.MutPtr<pgsys.MemoryContextData>, priv owner: std.ffi.MutPtr<pgsys.ResourceOwnerData>, priv outermost: bool }
-priv fn Sub.end(s: Sub) needs { std.Unsafe, Pg } {
-    pgsys.Globals.CurrentMemoryContext().write(s.cxt)
-    pgsys.Globals.CurrentResourceOwner().write(s.owner)
-    if s.outermost { set_level(0) }
-}
-pub fn Sub.undo(s: Sub, any: bool) needs { std.Unsafe, Pg } {
-    let done = roll_back(s.at)
-    s.end()
-    let e = pgood.waiting()
-    if done && !e.is_null() && (any || !pgood.uncatchable(e) || pgood.broken("cancel-stays")) { pgood.set_waiting(std.ffi.MutPtr.null())
-        pgood.release(e) }
-}
-pub fn Sub.begin() -> Sub needs { std.Unsafe, Pg } fails { pgood.Error, Aborted } {
-    if !pgood.waiting().is_null() {
-        try { pgsys.CHECK_FOR_INTERRUPTS()? } catch { _ => {} }     // a loop that ignores this failure can still be terminated
-        fail Aborted { error: pgood.read(pgood.waiting()) }
-    }
-    let cxt = pgsys.Globals.CurrentMemoryContext().read()
-    let owner = pgsys.Globals.CurrentResourceOwner().read()
-    pgsys.BeginInternalSubTransaction(std.ffi.MutPtr.null())?
-    pgsys.Globals.CurrentMemoryContext().write(cxt)
-    let s = Sub { at: pgsys.GetCurrentTransactionNestLevel(), cxt, owner, outermost: level() == 0 }
-    if s.outermost { set_level(s.at) }
-    s
-}
-pub fn Sub.commit(s: Sub) needs { std.Unsafe, Pg } fails { pgood.Error } {
-    let e = pgood.waiting()
-    if !e.is_null() { fail pgood.read(e) }      // swallowed inside the body
-    pgsys.ReleaseCurrentSubTransaction()?
-    s.end()
-}
-/// The only way to recover from a Postgres error. A cancel is rolled back too, but stays, and is raised in the end.
-pub fn subxact<T>(body: () -> T from { body } fails E) -> T needs { std.Unsafe, Pg } fails { pgood.Error, Aborted, E } {
-    let s = Sub.begin()?
-    errdefer s.undo(false)
-    let r = body()?
-    s.commit()?
-    r
-}
-/// The form that recovers from a cancel as well.
-pub fn subxact_any<T>(body: () -> T from { body } fails E) -> T needs { std.Unsafe, Pg } fails { pgood.Error, Aborted, E } {
-    let s = Sub.begin()?
-    errdefer s.undo(true)
-    let r = body()?
-    s.commit()?
-    r
 }
 
 /// Blood names closures and generic functions by a 64-digit hash. A user has no use for it.
@@ -140,8 +73,6 @@ priv fn utf8(b: [u8]) -> str { (std.text.from_utf8_slice(b) ?? "").clone() }
 
 /// After a trap: the frames that would have cleaned up are gone.
 pub fn trapped(code: i32, msg: [u8]) needs { std.Unsafe, Pg } {
-    let l = level()
-    if l > 0 && !pgood.broken("rollback-after-trap") { let _ = roll_back(l) }
     if pgood.broken("trap-again") { let _ = msg[msg.len()] }
     let state = if code == 7 || code == 11 || code == 13 { OUT_OF_MEMORY } else { INTERNAL_ERROR }
     let said = if pgood.broken("strip-hashes") { utf8(msg) } else { strip_hashes(msg) }
@@ -161,7 +92,6 @@ pub fn resume() needs { std.Unsafe, Pg } { if !failed() { pgsys.RESUME_INTERRUPT
 pub fn check() needs { std.Unsafe, Pg } fails { pgood.Error } { if pgsys.INTERRUPTS_PENDING_CONDITION() { pgsys.CHECK_FOR_INTERRUPTS()? } }
 /// One statement; the first column of the first row as an int. An error leaves the SPI stack to the abort, so there is nothing to defer.
 pub fn exec(sql: str) -> i32 needs { std.Unsafe, Pg } fails { pgood.Error } {
-    if !pgsys.IsTransactionState() { fail pgood.Error.new(NO_TRANSACTION, "no transaction is in progress") }
     let v: i32 = 0
     let _ = pgsys.SPI_connect()?
     let rc = pgsys.SPI_execute(c_string(sql)?, false, 0)?

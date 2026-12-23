@@ -94,7 +94,7 @@ We do not write a C preprocessor or parser. `clang` reads the headers and `bindg
 ## Not proven yet
 
 - Anything beyond the error boundary on Linux arm64. The finished suites pass on Linux x86-64.
-- Inference of page locks, lock modes and outputs that are valid only on some status (07, RULES-P8).
+- Inference of every page lock a function needs (07, RULES-P8), and of callback contracts (API-23).
 
 - Build time with all structs, accessors and wrappers. `pgapi` alone, with 18.6's real signatures, checks in under 3 seconds and is cached when only the extension changes ([PROBES.md](PROBES.md), F8).
 - That the stricter drafting workflow brings errors under 2%. The first trial reached 3.1% (07, RULES-P3).

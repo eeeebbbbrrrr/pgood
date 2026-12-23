@@ -19,7 +19,7 @@ R13 rules out hand-written Blood that tracks Postgres's internal APIs major by m
 | 7 Shared memory, locks | raw lock, latch and DSM calls | `Locked`, atomics, `SpinCell`, `Ring`, `SharedMap`, `Condition` | |
 | 8 Relations, scans | open, close, scan, slot access, descriptors, statistics | `SlotWriter`, page locks and page views, writes with index maintenance | the `Storage.open` and `Storage.scan` family |
 | 9 WAL | generic WAL handles, record reading | record insertion with its critical section | |
-| 10 Transactions, triggers, caches | syscache getters, snapshots, XIDs | `subxact`, `transaction`, callbacks, `Session`, `Trigger` | |
+| 10 Transactions, triggers, caches | syscache getters, snapshots, XIDs, subtransactions | `transaction`, callbacks, `Session`, `Trigger` | |
 | 11 FDW, custom scan, index and table AM | wrappers and companions for **every** callback table, table access methods included | plan-data packing, `build` driver | friendlier companion names (`begin`, `next`, `estimate`); they become example code |
 | 12 Decoding | as 11 | `PluginOut` | |
 | 13 Trees | node views, the `Expr` enum, constructors | `walk` and rewrite | |
@@ -61,7 +61,7 @@ One test extension covered an `ExecutorStart` hook, a foreign data wrapper, an L
 
 ### 2.1 Services
 
-The core services `Mem`, `Spi`, `Xact`, `Log` and `Proc` come from 00 and 02. Postgres's own functions are in the generated `pgapi` services, one per header. This document adds two hand-written ones:
+The core services `Mem`, `Errors` and `Log` come from 00 and 02. `Spi` is section 3. Postgres's own functions are in the generated `pgapi` services, one per header. This document adds two hand-written ones:
 
 | Service | Covers |
 |---|---|
@@ -81,7 +81,7 @@ Two more exist only at some roots:
 
 `pgapi` services come in three groups by the state their functions need: `anytime`, `session` (attached to a database) and `transaction` (07, section 3.5). The generated table in 07 section 5.7 is what glue uses; this is its summary.
 
-| Entry | Mem, Log | `pgapi` session | Spi, Storage, Xact, `pgapi` transaction | Ipc | Extra |
+| Entry | Mem, Log | `pgapi` session | Spi, Storage, `pgapi` transaction | Ipc | Extra |
 |---|---|---|---|---|---|
 | SQL function, trigger, FDW, AM, custom scan | yes | yes | yes | yes | |
 | Executor, planner, utility hooks | yes | yes | yes | yes | |
@@ -134,7 +134,7 @@ Lifecycle, as run in API-P2 with a `std.hot` box in the place `Held` now has:
 
 A trap leaks what the taken value owned.
 
-**What state may hold.** Owned Blood data, `Copy` data, and raw pointers. A Postgres value is kept beside the state, through a `Keep` (02, section 6.7). State may not hold `Text`, `Relation` or anything else with an anchor.
+**What state may hold.** Owned Blood data, `Copy` data, and raw pointers. A Postgres value is kept beside the state, through a `Keep` (02, section 6.6). State may not hold `Text`, `Relation` or anything else with an anchor.
 
 ### 2.5 Companion functions
 
@@ -166,7 +166,7 @@ Rules for the generator (04):
 
 Release operations cannot fail in Blood's type system, so they can be used in `defer`. What they do after a caught error is 02's.
 
-**LWLocks and `subxact` do not mix.** Subtransaction abort calls `LWLockReleaseAll` (VERIFIED, `AbortSubTransaction` in `xact.c`), which releases locks taken *before* the subtransaction too. A guard held outside then protects nothing. SPI has the same effect when a query runs a PL/pgSQL exception block. No type can refuse this, because a closure may use every service of the function around it. So the documentation of both guards says it: **take what you need, release, then call.** `Locked.update` holds the lock for one closure and is the form shown first.
+**LWLocks and subtransactions do not mix.** Subtransaction abort calls `LWLockReleaseAll` (VERIFIED, `AbortSubTransaction` in `xact.c`), which releases locks taken *before* the subtransaction too. A guard held outside then protects nothing. SPI has the same effect when a query runs a PL/pgSQL exception block. No type can refuse this, because a closure may use every service of the function around it. So the documentation of both guards says it: **take what you need, release, then call.** `Locked.update` holds the lock for one closure and is the form shown first.
 
 ### 2.7 Callbacks that must not throw
 
@@ -262,10 +262,10 @@ pub fn names(cx: pgood.Context, min_id: i64) -> Vec<pgood.Text> from { cx } need
 
 Decisions:
 
-- **SPI's `read_only` flag is chosen as pgrx chooses it** (02, section 5.4): read-only until the transaction writes. `run` always passes false. Otherwise SPI's own rules apply, unchanged. `query_as_of_start` asks for the read-only form by name. The generator warns when a function declared `stable` or `immutable` calls `run` in its own body. RAN on five majors (`probes/api/spi`): a function that inserts a row and counts with `query` gets 1; the same count with `query_as_of_start` gets 0. Three consequences:
+- **SPI's `read_only` flag is chosen as pgrx chooses it**: read-only until the transaction writes. `run` always passes false. Otherwise SPI's own rules apply, unchanged. `query_as_of_start` asks for the read-only form by name. The generator warns when a function declared `stable` or `immutable` calls `run` in its own body. RAN on five majors (`probes/api/spi`): a function that inserts a row and counts with `query` gets 1; the same count with `query_as_of_start` gets 0. Three consequences:
   - **`query` can refuse a write.** `query("insert ..")` fails with `0A000` while the transaction has not written, and works once it has. Authors must use `run` for anything that writes.
   - **`run` always assigns an XID**, even for a statement that writes nothing, because that is how pgrx marks the transaction. pgrx's `get_one` family goes the same way (`Spi::get_one` in `pgrx/src/spi.rs`, read, not run). `query_one` here uses `query`, so a plain read needs no XID, which a standby could not assign.
-  - **The test is `GetTopTransactionIdIfAny`.** pgrx asks `GetCurrentTransactionIdIfAny`, which looks only at the current subtransaction, so a function that inserts a row and then counts inside a `subxact` gets 0 (RAN, five majors). The top transaction's XID gives 1, which is what pgrx's own comment on `is_xact_still_immutable` describes.
+  - **The test is `GetTopTransactionIdIfAny`.** pgrx asks `GetCurrentTransactionIdIfAny`, which looks only at the current subtransaction, so a function that inserts a row and then counts inside a subtransaction gets 0 (RAN, five majors). The top transaction's XID gives 1, which is what pgrx's own comment on `is_xact_still_immutable` describes.
 - **`fetch` frees the previous batch.** That is safe because the type system proves nobody holds it. pgrx keeps every batch until the connection closes.
 - **Arguments carry their type.** `pgood.arg(x)` yields OID, datum and null flag. `pgood.null_of<T>()` gives a typed null.
 - **Copy cost.** A by-value column is a load. `Row.text` borrows from the SPI tuple table with no copy unless the value is toasted or compressed (03). Returning it needs one copy, because SPI frees its memory at `finish`.
@@ -492,7 +492,7 @@ API-P3 checked this with the scan as the lender. The slot as lender, lock modes 
 
 - **The slot lends the row, not the scan.** The slot has its own pin, so a row that was found stays readable after the scan has ended. When there is no row the result is `None`, and nothing leads to the mixture of two rows that Postgres leaves in the slot.
 - **An index scan's row is `.Exact(row)` or `.Recheck(row)`.** In the second case the author must test the condition again.
-- **Do not advance a scan inside a `subxact` that began after it.** This compiles. Postgres raises an ERROR if the scan has to move to another page.
+- **Do not advance a scan inside a subtransaction that began after it.** This compiles. Postgres raises an ERROR if the scan has to move to another page.
 - **A bitmap scan takes only an `MvccSnapshot`**, which only operations that yield one return (section 10). It is a type of its own, so no rows can be fetched from it. With another kind of snapshot, a row found by the index may have been replaced by a different one before it is fetched.
 - **`IndexInfo` is a linear handle** that borrows its open index. Inserting needs an index opened with `RowExclusive` or stronger. A step that evaluates index expressions makes it borrow the `EState` as well. `BuildIndexInfo(cx, index)?` makes it, `index_insert(mut info, ..)?` takes the index from it, and `index_insert_cleanup(move info)` ends it. On 15 and 16, where C has no cleanup, that does nothing. Most authors want `Storage.insert`, which maintains all indexes.
 - **New flag arguments do not appear.** 19 added `flags` to slot and scan functions; the wrapper passes the value that means "as before".
@@ -561,9 +561,9 @@ pub fn GeoRmgr.identify(info: u8) -> Option<str> { .. }
 
 ## 10. Transactions, triggers, snapshots and caches
 
-- **`pgood.subxact`**, from 00. **`pgood.transaction`**, section 6.
-- **Snapshots**: `Xact.active_snapshot()? -> MvccSnapshot`, `Xact.push_latest()? -> SnapshotGuard` (linear). `Xact.register(s)?` returns a linear handle that may be held across `CommandCounterIncrement`. `active_snapshot` and `push_latest` give an `MvccSnapshot`, which every scan accepts: core never makes another kind active outside logical decoding, where these operations do not exist. `Xact.self_snapshot()` and other special kinds give a plain `Snapshot`, which a bitmap scan refuses. After a caught error and before its abort, the active snapshot can be the failed code's.
-- **XIDs**: `Xact.current_xid()?`, `current_xid_if_any()`, and `FullXid` as `u64`. pgrx's `xid_to_64bit` computes the epoch itself; use `FullTransactionId` functions.
+- **Subtransactions** are generated bindings (02, section 5.3). **`pgood.transaction`**, section 6.
+- **Snapshots**: `active_snapshot()? -> MvccSnapshot`, `push_latest()? -> SnapshotGuard` (linear). `register(s)?` returns a linear handle that may be held across `CommandCounterIncrement`. `active_snapshot` and `push_latest` give an `MvccSnapshot`, which every scan accepts: core never makes another kind active outside logical decoding, where these operations do not exist. `Xact.self_snapshot()` and other special kinds give a plain `Snapshot`, which a bitmap scan refuses. After a caught error and before its abort, the active snapshot can be the failed code's.
+- **XIDs**: `current_xid()?`, `current_xid_if_any()`, and `FullXid` as `u64`. pgrx's `xid_to_64bit` computes the epoch itself; use `FullTransactionId` functions.
 
 **Transaction callbacks.** pgrx registers one-shot closures at run time. Blood cannot store a closure, so callbacks are declared, and the data they need lives in per-transaction state:
 
@@ -600,7 +600,7 @@ Cache.regions().update(rebuild) { mut r => .. }?
 @pg.trigger(name: "places_touch")
 pub fn touch(cx: pgood.Context, t: pgood.Trigger) -> pgood.TriggerResult from { cx, t } needs { pgood.Mem } fails { pgood.Error } {
     let .Some(row) = t.new_row() else { return .Keep }
-    .Replace(row.with(cx, "changed_at", pgood.now())?)
+    .Replace(row.with(cx, "changed_at", pgapi.GetCurrentTransactionStartTimestamp())?)
 }
 ```
 
@@ -725,7 +725,7 @@ Decoding uses a historic snapshot in which only catalogs can be read. The entry 
 
 **Logging.** `Log.debug` to `Log.warning`, plus `Log.at(level, ..).detail(..).hint(..).emit()`. `ERROR` is a `fails` value. For `FATAL`, 02 offers only the raw call. The addition here is `Error.fatal()`, a level the entry point raises after Blood returns, so defers run. A library log level below `log_min_messages` and `client_min_messages` is tested in a nothrow wrapper before the message is built: `Log.enabled(.Debug1)`.
 
-**Interrupts and stack.** `pgood.check_interrupts()?`, `pgood.check_stack()?` (00).
+**Interrupts and stack.** Generated: `CHECK_FOR_INTERRUPTS()?`, `check_stack_depth()?` (02, section 7).
 
 **LISTEN and NOTIFY.** `pgood.notify(channel, payload)?`, `listen`, `unlisten`. The coalescing pattern from pgrx's `notify` example is `@pg.on_xact(pre_commit)` with transaction-local state.
 
@@ -779,7 +779,7 @@ Priority orders the hand-written work; it does not limit coverage, which R14 fix
 | `namespace`, `wrappers` (`regtypein`) | Generated lookups | 07 | P1 |
 | `nodes` | Section 13 | 05, 07 | P1 |
 | `pg_catalog` (`pg_proc` only) | All syscache-backed catalogs, generated | 07, 01 | P1 |
-| `interrupts`, `misc` | `check_interrupts`; hashing through `std.hash` | 05 | P0 |
+| `interrupts`, `misc` | the generated `CHECK_FOR_INTERRUPTS`; hashing through `std.hash` | 05 | P0 |
 | `trigger_support` | `pgood.Trigger`, section 10; event triggers added | 05 | P0 |
 | `aggregate` | | 03, 04 | P0 |
 | `iter` (SRFs) | `Rows<T>` sink | 03 | P0 |
@@ -803,7 +803,7 @@ Each becomes a PGOOD example in CI unless noted.
 | `benching` | 06 | P1 |
 | `bgworker` | Section 6 | P1 |
 | `custom_libname`, `versioned_so`, `versioned_custom_libname_so`, `packaging`, `migration_fragments` | 06 and 04 | P1 |
-| `errors`, `pgtrybuilder` | 02; recovery only inside `subxact` | P0 |
+| `errors`, `pgtrybuilder` | 02; `recover` by name | P0 |
 | `hooks` | Section 5; no per-major copies of the hook | P0 |
 | `memory_contexts` | 02; worker part uses `transaction`'s `cx` | P1 |
 | `nostd` | Not applicable. | |
@@ -847,8 +847,8 @@ pgrx reaches these only through raw bindings. A search of `pgrx/src` and the exa
 | ID | From | Need |
 |---|---|---|
 | N1 | 02 | Releases that do nothing after an error. **There** (2.5). |
-| N2 | 02 | A top-level counterpart of the rollback in `subxact`: `AbortCurrentTransaction`, restore the context, drop the waiting error. **Ran** in `probes/api/callbacks`. |
-| N3 | 02 | `Keep` (02, 6.7); `Error.log()`; an error level for `FATAL`; `CallbackSafe` extended with atomics and `set_latch`. |
+| N2 | 02 | For a worker's loop: the generated `AbortCurrentTransaction`, restore the context, `Errors.discard`. **Ran** in `probes/api/callbacks`. |
+| N3 | 02 | `Keep` (02, 6.6); `Error.log()`; an error level for `FATAL`; `CallbackSafe` extended with atomics and `set_latch`. |
 | N4 | 03 | A cell reader that detoasts in a service operation and hands a **pure** conversion trait the borrowed bytes. A trait method cannot detoast. `SlotWriter`, `Rows` and row deforming use the same trait. |
 | N5 | 04, 07 | Companion lookup, author services backed by C statics, hook wrappers, `_PG_init` ordering, vtable emission from 01's struct table, and error mapping for `service_wiring` in glue. |
 | N6 | 01 | Per major: hook and callback typedefs, vtable structs with member order, syscache identifiers and catalog columns, node tags, nothrow classification of `SetLatch` and `pg_atomic_*`. |
@@ -862,7 +862,7 @@ The list stays for its evidence. Items 2 and 3 were about frames that C kept; 02
 2. **Section 3.4.** `aborted` holds "the current transaction nest level", with 0 meaning not aborted. Outside a transaction the level is 0, so an error in a worker loop, `ClientAuthentication` or `_PG_init` would not mark the frame. Now an error waits whatever the level is.
 3. **Section 3.3, step 2.** The catch path must also restore the interrupt holdoff counts. Without it, releasing an LWLock in `defer` aborts an assert-enabled server (RAN). Now that release does nothing.
 4. **Section 6.4, step 4.** `pgood.FromDatum` as a trait cannot detoast or allocate, because trait methods cannot declare `needs` (RAN). See N4.
-5. **Section 4.3.** Anchored values cannot be stored in callback state (RAN, checked). 02 section 6.7 keeps one beside the state.
+5. **Section 4.3.** Anchored values cannot be stored in callback state (RAN, checked). 02 section 6.6 keeps one beside the state.
 6. **Section 9** assigns SRFs to 05. This document leaves them to 03, following its own brief. Triggers are in section 10.
 
 For 00's upstream list: **U6**, a public `MutPtr.view_mut(len)`; **U7**, address-based atomics under `std.Unsafe`. U8 is withdrawn, since `Held` replaced the box.

@@ -12,8 +12,8 @@ is "defer ran, both times" 2 "$(nth 5)"
 is "nothing left behind" "$CLEAN" "$(nth 6)"
 
 OUT=$(q "select swallow('select 1/0')" 'select count(*) from t' 'select frame_state()')
-is "an error dropped without a subtransaction is raised anyway" "ERROR:  22012: division by zero" "$(nth 1)"
-is "and a later subtransaction does not hide it" "0 $CLEAN" "$(echo $(nth 4,5))"
+is "an error dropped without recovering from it is raised anyway" "ERROR:  22012: division by zero" "$(nth 1)"
+is "and what happens later does not hide it" "0 $CLEAN" "$(echo $(nth 4,5))"
 
 # Blood calls SQL, which calls Blood, which fails.
 OUT=$(q "select run('select run(''select run(''''select 1/0'''')'')')" 'select defers()' 'select frame_state()')

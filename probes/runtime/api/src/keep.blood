@@ -1,4 +1,4 @@
-/// 02 section 6.7: a Postgres value kept from one call to the next. The storage is a block that glue parks beside the
+/// 02 section 6.6: a Postgres value kept from one call to the next. The storage is a block that glue parks beside the
 /// author's state, with a child context of its own. The author gets a handle for the length of a call.
 namespace pgood
 
