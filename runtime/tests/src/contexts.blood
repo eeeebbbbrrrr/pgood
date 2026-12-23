@@ -80,3 +80,14 @@ pub fn a_view_does_not_depend_on_the_context_that_was_current() needs { pgsys.Ra
 pub fn an_error_leaves_scratch_and_enter_tidy(cx: pgood.Context) needs { pgood.Mem } fails { pgood.Error } {
     cx.scratch() { c => c.enter() { fail pgood.Error.new(pgood.INTERNAL_ERROR, "out of it") }? }?
 }
+@pg.test
+pub fn c_strings_are_made_in_a_context(cx: pgood.Context) needs { pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+    assert pgood.c_text(cx.c_string("héllo")?.raw().raw()) == "héllo" && pgood.c_text(cx.c_string("")?.raw().raw()) == ""
+    assert room_for(cx, "x".repeat(100000))? > 90000
+}
+priv fn room_for(cx: pgood.Context, s: str) -> u64 needs { pgood.Mem } fails { pgood.Error } {
+    let own = cx.child()?
+    defer own.delete()
+    let _ = own.cx().c_string(s)?
+    own.cx().used()
+}

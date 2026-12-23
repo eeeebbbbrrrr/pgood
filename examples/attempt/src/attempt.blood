@@ -4,20 +4,20 @@ namespace attempt
 
 /// Runs a statement. NULL if it worked, else what went wrong.
 @pg.fn
-pub fn attempt(cx: pgood.Context, statement: view str) -> Option<str> needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+pub fn attempt(cx: pgood.Context, statement: view str) -> Option<str> needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
     match failure(cx, statement)? { .Some(e) => .Some(e.message), .None => .None }
 }
 
 /// Runs statements one after the other, and tells how each went.
 @pg.fn(returns_table: "statement, sqlstate, message")
-pub fn attempt_all(cx: pgood.Context, statements: [str], row: (view str, str, str) -> () fails E) needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw } fails { pgood.Error, E } {
+pub fn attempt_all(cx: pgood.Context, statements: [str], row: (view str, str, str) -> () fails E) needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error, E } {
     for s in statements {
         match failure(cx, s)? { .Some(e) => row(s, e.sqlstate(), e.message)?, .None => row(s, "00000", "ok")? }
     }
 }
 
 /// The error that a statement ends with.
-fn failure(cx: pgood.Context, statement: view str) -> Option<pgood.Error> needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+fn failure(cx: pgood.Context, statement: view str) -> Option<pgood.Error> needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
     let owner = pgsys.Globals.CurrentResourceOwner().read()
     let part = pgapi.Transaction.BeginInternalSubTransaction(.None)?
     let failed: Option<pgood.Error> = try { run(cx, statement)?; .None } catch { e => .Some(e) }
@@ -29,10 +29,10 @@ fn failure(cx: pgood.Context, statement: view str) -> Option<pgood.Error> needs 
     if failed is .Some(e) { pgood.recover(e.clone())? }
     failed
 }
-fn run(cx: pgood.Context, statement: view str) needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+fn run(cx: pgood.Context, statement: view str) needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
     let (_, spi) = pgapi.Backend.SPI_connect()?
     defer pgapi.Backend.SPI_finish(move spi)?
-    let code = pgapi.Transaction.SPI_execute(pgapi.CString.lent(cx, pgood.c_string(statement)?), false, 0)?
+    let code = pgapi.Transaction.SPI_execute(cx.c_string(statement)?, false, 0)?
     if code < 0 { fail pgood.Error.new(pgsys.ERRCODE_FEATURE_NOT_SUPPORTED, "this cannot run inside a function: $statement") }
 }
 

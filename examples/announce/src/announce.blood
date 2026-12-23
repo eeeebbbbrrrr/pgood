@@ -75,12 +75,12 @@ pub layer GivenUp: callbacks.RegisterSubXactCallback_callback_abort_sub needs { 
     fn call(mine: u32, parent: u32, first: Option<view pgapi.Pointer>) { let _ = given(first).ended(mine) }
 }
 /// Postgres still takes an error here, and a notification.
-pub layer Send: callbacks.RegisterXactCallback_callback_pre_commit needs { pgapi.Transaction, pgsys.Raw } {
+pub layer Send: callbacks.RegisterXactCallback_callback_pre_commit needs { pgapi.Transaction, pgood.Mem, pgsys.Raw } {
     fn call(first: Option<view pgapi.Pointer>) fails { pgood.Error } {
         let all = given(first)
         let here = pgood.here()
         for (channel, message) in messages(all)? {
-            pgapi.Transaction.Async_Notify(.Some(pgapi.CString.lent(here, pgood.c_string(channel)?)), .Some(pgapi.CString.lent(here, pgood.c_string(message)?)))?
+            pgapi.Transaction.Async_Notify(.Some(here.cx().c_string(channel)?), .Some(here.cx().c_string(message)?))?
         }
         all.first.write(std.ffi.MutPtr.null())
     }

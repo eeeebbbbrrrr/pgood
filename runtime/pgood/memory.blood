@@ -23,6 +23,7 @@ pub service Mem {
     fn text(cx: Context, s: str) -> Text from { cx } fails { Error };
     fn bytes(cx: Context, b: [u8]) -> Bytea from { cx } fails { Error };
     fn name(cx: Context, s: str) -> Name from { cx } fails { Error };
+    fn c_string(cx: Context, s: str) -> view pgapi.CString from { cx } fails { Error };
     fn str_of(move v: Contents) -> view str from { v } fails { Error };
     fn bytes_of(move v: Contents) -> [u8] from { v } fails { Error };
     fn size_of(move v: Contents) -> u64 fails { Error };
@@ -79,6 +80,9 @@ pub fn Context.used(cx: Context) -> u64 needs { Mem } { Mem.used(cx) }
 pub fn Context.text(cx: Context, s: str) -> Text from { cx } needs { Mem } fails { Error } { Mem.text(cx, s)? }
 /// A `bytea` in this context: one copy.
 pub fn Context.bytes(cx: Context, b: [u8]) -> Bytea from { cx } needs { Mem } fails { Error } { Mem.bytes(cx, b)? }
+/// A C string in this context, in the server's encoding, for a function of `pgapi`: `pgapi.Transaction.SPI_execute(cx.c_string(sql)?, true, 0)?`.
+/// A zero byte would end it, so that becomes `\0`.
+pub fn Context.c_string(cx: Context, s: str) -> view pgapi.CString from { cx } needs { Mem } fails { Error } { Mem.c_string(cx, s)? }
 /// A `name` in this context. More than 63 bytes are an error.
 pub fn Context.name(cx: Context, s: str) -> Name from { cx } needs { Mem } fails { Error } { Mem.name(cx, s)? }
 pub fn Context.raw(cx: Context) -> std.ffi.MutPtr<pgsys.MemoryContextData> needs { std.Unsafe, Core } { std.ffi.MutPtr.from_raw(address_of_one<Context>(cx)) }
@@ -161,6 +165,7 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
         defer left(was)
         Name { d: name_out(s)?, at: cx }
     }
+    fn c_string(cx: Context, s: str) -> view pgapi.CString fails { Error } { pgapi.CString.lent(cx, if s.is_empty() { std.ffi.MutPtr.from_raw(c"".as_ptr()) } else { c_string_in(cx.raw(), s)? }) }
     // A copy that the reading operations must make lives as long as what they lend from, whatever context is current.
     fn str_of(move v: Contents) -> view str fails { Error } {
         let was = entered(v.at)

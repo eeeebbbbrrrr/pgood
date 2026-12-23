@@ -31,8 +31,7 @@ fn count(cx: pgood.Context, from: str, args: Vec<view str>) -> i64 needs { pgapi
 fn ask(cx: pgood.Context, sql: str, args: Vec<view str>) -> Vec<Vec<str>> needs { pgapi.Transaction, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
     let types = cx.place_all([pgsys.Oid { v: pgsys.TEXTOID.to_u32() } for _ in args])?
     let values = cx.place_all([cx.text(a)?.datum() for a in args])?
-    let none_is_null = pgood.c_string(" ".repeat(args.len()))?
-    let _ = pgapi.Transaction.SPI_execute_with_args(pgapi.CString.lent(cx, pgood.c_string(sql)?), args.len().to_i32(), pgapi.Oid_pointer.lent(cx, types), pgapi.Datum_pointer.lent(cx, values), pgapi.CString.lent(cx, none_is_null), true, 0)?
+    let _ = pgapi.Transaction.SPI_execute_with_args(cx.c_string(sql)?, args.len().to_i32(), pgapi.Oid_pointer.lent(cx, types), pgapi.Datum_pointer.lent(cx, values), cx.c_string(" ".repeat(args.len()))?, true, 0)?
     let found = pgsys.Globals.SPI_tuptable().read().read()
     let columns = found.tupdesc.read().natts
     [[pgood.c_text(pgsys.SPI_getvalue(found.vals.read_at(n), found.tupdesc, c)?.raw()) for c in 1..=columns] for n in 0..pgsys.Globals.SPI_processed().read()]
