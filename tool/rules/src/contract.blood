@@ -10,9 +10,9 @@ pub struct ParamClaim {
     /// "never" or "maybe"; only for pointers.
     @std.Json(omit_empty: true) pub null: str = ""
     @std.Json(omit_empty: true) pub null_grade: str = ""
-    /// Where the pointer is kept: "result", a parameter, or "elsewhere".
+    /// Where the pointer is kept: "result", a parameter, or "elsewhere". A person says "session" or "(the context)" instead.
     @std.Json(omit_empty: true) pub kept: Vec<str> = []
-    /// The call ends the argument's life: "memory", "context", "owner", "system" or "pointer".
+    /// The call ends the argument's life: "memory", "context", "owner", "system" or "pointer"; "yes" if a person says so.
     @std.Json(omit_empty: true) pub ends: str = ""
     @std.Json(omit_empty: true) pub written: str = ""
     /// What the caller must have done: "LockBuffer 2 BUFFER_LOCK_EXCLUSIVE" or "LOCKMODE 3 RowExclusiveLock".
@@ -62,6 +62,9 @@ pub struct Claim {
     @std.Json(omit_empty: true) pub if_it_fails: str = ""
     /// What is not known but does not keep the function from being used.
     @std.Json(omit_empty: true) pub notes: Vec<str> = []
+    /// From an answer in rules/reviewed.jsonl, never in this file: what an author must know, and why it is not in `pgapi`.
+    @std.Json(omit_empty: true) pub documents: Vec<str> = []
+    @std.Json(omit_empty: true) pub raw: str = ""
     /// What a person still has to decide.
     @std.Json(omit_empty: true) pub open: Vec<str> = []
     /// Callers seen: calls, released, partly released, dropped, handed on, tested, read untested. Not in a file.

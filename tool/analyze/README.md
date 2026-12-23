@@ -15,6 +15,7 @@ Each `TREE` is a source tree in which `./configure --enable-cassert` and `make` 
 | `-o FILE` | Writes what is known about all trees |
 | `--evidence FUNCTION` | Prints what is known and what each caller does with the result |
 | `--why FUNCTION` | Prints how it can throw |
+| `--reviewed FILE` | Compares the answers in `rules/reviewed.jsonl` with what is known. Without a TREE it takes what is known from `-o FILE` |
 | `--check` | Holds each claim against every call in core and contrib: kind, grade, function, calls, broken calls and where, separated by tabs |
 | `--clang PATH`, `-j N` | The clang to use, and how many compilations at once |
 

@@ -1,0 +1,59 @@
+namespace rules
+
+priv const KNOWN: str = """
+{"format":1,"read":["17.1","18.1"],"modes":[]}
+{"majors":[17,18],"function":"make","header":"h","c_type":"Thing *(char *, Ctx)","result":"open","state":"anytime","state_grade":"shown","throws":"error","params":[{"name":"s","kept":["elsewhere","result"]},{"name":"c"}],"open":["which context its new memory is in","how long s is kept"]}
+{"majors":[17],"function":"look","header":"h","c_type":"Thing *(Thing *)","result":"borrowed","result_grade":"proved","from":["t"],"state":"anytime","state_grade":"shown","throws":"no","params":[{"name":"t"}]}
+{"majors":[17],"function":"drop","header":"h","c_type":"void (Thing *)","result":"void","state":"anytime","state_grade":"shown","throws":"no","params":[{"name":"t"}],"open":["whether it ends t"]}
+"""
+/// What `answers` make of the contracts, and what there is to say about it.
+priv fn joined(answers: str) -> (Vec<Claim>, Joined) fails { BadContracts } {
+    let (all, j) = read_joined(KNOWN, answers)?
+    ([c.clone() for c in all[0].claims], move j)
+}
+
+test "an answer fills what is open, for its majors and its signature" {
+    let line = "{\"function\":\"make\",\"majors\":[17],\"c_type\":\"Thing *(char *, Ctx)\",\"set\":{\"result\":\"borrowed\",\"from\":[\"c\"],\"kept\":{\"s\":[\"session\"]}},\"documents\":[\"Mind the gap.\"]}"
+    let (all, j) = read_joined(KNOWN, line)?
+    let c = all[0].claims[0]
+    assert c.result == "borrowed" && c.result_grade == "reviewed" && c.from == ["c"]
+    assert c.open.is_empty() && c.documents == ["Mind the gap."]
+    assert c.params[0].kept == ["result", "session"]
+    assert all[1].claims[0].open.len() == 2
+    assert j.wrong.is_empty() && j.open.is_empty()
+    let (_, other) = joined(line.replace("Ctx)", "int)"))?
+    assert other.wrong == ["make 17: no contract is for `Thing *(char *, int)`"]
+}
+test "what is inferred beats what is reviewed" {
+    let look = "{\"function\":\"look\",\"majors\":[17],\"c_type\":\"Thing *(Thing *)\",\"set\":{\"result\":\"static\"}}"
+    let (all, j) = joined(look)?
+    assert all[1].result == "borrowed" && j.wrong == ["look 17: its result is static, inferred: borrowed t"]
+    let (disputed, k) = joined(look.replace("}}", "},\"disputes\":\"see there\"}"))?
+    assert disputed[1].result == "static" && k.wrong.is_empty()
+    let (_, same) = joined(look.replace("\"static\"", "\"borrowed\",\"from\":[\"t\"]"))?
+    assert same.agreed.len() == 1 && same.wrong.is_empty()
+}
+test "a question without an answer stays open, and raw says why" {
+    let drop = "{\"function\":\"drop\",\"majors\":[17],\"c_type\":\"void (Thing *)\",\"set\":{\"ends\":{\"t\":\"sometimes\"}}}"
+    let (all, _) = joined(drop)?
+    assert all[2].params[0].ends == "yes" && all[2].open.is_empty()
+    let (_, j) = joined(drop.replace("\"ends\":{\"t\":\"sometimes\"}", ""))?
+    assert j.open == ["drop 17: whether it ends t"]
+    let (kept_out, _) = joined(drop.replace("\"ends\":{\"t\":\"sometimes\"}", "\"raw\":\"it depends\""))?
+    assert kept_out[2].raw == "it depends"
+}
+test "an answer that makes no sense is refused" {
+    for set in ["\"result\":\"new\"", "\"result\":\"owned\"", "\"result\":\"borrowed\"", "\"raw\":\"x\",\"result\":\"static\""] {
+        let line = try { let _ = joined("\n{\"function\":\"look\",\"majors\":[17],\"c_type\":\"\",\"set\":{$set}}")?; 0 } catch { BadContracts { line, .. } => line }
+        assert line == 2
+    }
+}
+
+/// The two files that ship. One that contradicts the other must not get that far.
+test "the reviewed answers fit the contracts" {
+    provide { std.sys.Host } {
+        let (_, j) = read_joined(std.sys.Fs.read_text("../rules/contracts.jsonl")?, std.sys.Fs.read_text("../rules/reviewed.jsonl")?)?
+        for l in j.wrong { std.sys.Stdio.eprintln(l) }
+        assert j.wrong.is_empty()
+    }
+}

@@ -5,7 +5,7 @@ namespace bindgen
 
 /// Writes the package. OUT must have `rules`, and `unresolved.txt` from `run_resolve`. The result is what was left out
 /// and why, for the user.
-pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, constants: Vec<str>, flags: Vec<str>, contracts: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, headers.Schema, std.Malformed, std.Overflow, headers.Stuck } {
+pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, constants: Vec<str>, flags: Vec<str>, contracts: str, reviewed: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, headers.Schema, std.Malformed, std.Overflow, headers.Stuck } {
     let ast = "$out/ast.json"
     clang(flags, ["-fsyntax-only", "-Xclang", "-ast-dump=json", umbrella.clone()], .File { path: ast.clone() })?
     let tops = read_file(ast)?
@@ -21,7 +21,10 @@ pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, co
 
     let need = Needed.new()
     for r in m.records.values_view() { if r.defined && !r.header.is_empty() { need.add(r.name) } }
-    let known = if contracts == "" { [] } else { rules.read_contracts(contracts) catch { rules.BadContracts { line, why } => fail headers.Stuck { why: "rules/contracts.jsonl:$line: $why" } } }
+    let known: Vec<rules.Contracts> = if contracts == "" { [] } else { rules.read_contracts(contracts) catch { rules.BadContracts { line, why } => fail headers.Stuck { why: "rules/contracts.jsonl:$line: $why" } } }
+    let answers = rules.read_answers(reviewed) catch { rules.BadContracts { line, why } => fail headers.Stuck { why: "rules/reviewed.jsonl:$line: $why" } }
+    let joined = rules.join_answers(mut known, answers)
+    if !joined.wrong.is_empty() { fail headers.Stuck { why: "rules/reviewed.jsonl: ${std.text.join(joined.wrong, "\n")}" } }
     let major = major_in(f)
     let misfits: Vec<str> = []
     let callbacks: Vec<rules.CallbackClaim> = []

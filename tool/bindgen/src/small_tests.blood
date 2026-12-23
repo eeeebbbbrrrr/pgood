@@ -2,7 +2,7 @@
 namespace bindgen
 
 /// Headers besides `postgres.h`, the C file that is the server, and what else a request can say.
-pub struct Small { pub headers: Vec<(str, str)>, pub server: str = "", pub rules: str = "", pub flags: Vec<str> = [], pub contracts: str = "" }
+pub struct Small { pub headers: Vec<(str, str)>, pub server: str = "", pub rules: str = "", pub flags: Vec<str> = [], pub contracts: str = "", pub reviewed: str = "" }
 
 priv const POSTGRES_H: str = """
 #pragma once
@@ -37,7 +37,7 @@ pub fn bind_small(dir: str, s: Small) -> Vec<str> needs { std.sys.Fs, std.sys.Pr
     bind(request(dir, s))?
 }
 pub fn request(dir: str, s: Small) -> Request {
-    Request { out: "$dir/out", include_dir: "$dir/inc", postgres: "$dir/postgres", cppflags: s.flags.clone(), fixed: ["$dir/fixed", "bindgen/base"], rules: s.rules.clone(), contracts: s.contracts.clone() }
+    Request { out: "$dir/out", include_dir: "$dir/inc", postgres: "$dir/postgres", cppflags: s.flags.clone(), fixed: ["$dir/fixed", "bindgen/base"], rules: s.rules.clone(), contracts: s.contracts.clone(), reviewed: s.reviewed.clone() }
 }
 
 pub fn cc(args: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {

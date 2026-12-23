@@ -65,6 +65,7 @@ fn Module.leave(mut m: Module, name: str, why: str) { m.left_out.push("$name: $w
 priv fn Module.function(mut m: Module, s: Install, c: rules.Claim) {
     let none = Shape {}
     let .Some(below) = s.bound.get_view(c.function) else { m.leave(c.function, "pgsys does not have it"); return }
+    if c.raw != "" { m.leave(c.function, c.raw); return }
     let (result, types) = rules.split_type(c.c_type)
     if types.len() != below.params.len() || types.len() != c.params.len() { m.leave(c.function, "its parameters are not those of the headers"); return }
     // What is open about an argument that may be missing is no question as long as nobody gives it.
@@ -75,7 +76,7 @@ priv fn Module.function(mut m: Module, s: Install, c: rules.Claim) {
     let object = if c.params.find_index({ a => a.filled == "object" }) is .Some(i) { c.params[i].name.clone() } else { "result" }
     for a in c.params {
         if missing.contains(a.name) { continue }
-        if a.kept.any({ k => k != "result" && k != "elsewhere" && k != object }) { problems.push("${a.name} is kept in ${std.text.join(a.kept, ", ")}") }
+        if a.kept.any({ k => k != "result" && k != "elsewhere" && k != "session" && k != object }) { problems.push("${a.name} is kept in ${std.text.join(a.kept, ", ")}") }
         if a.ends != "" && a.needs != "" { problems.push("it ends two things, ${a.name} and what ${a.needs.split_whitespace()[0]} did to it") }
     }
     let base = s.names.kind(result)
@@ -125,6 +126,11 @@ priv fn Module.function(mut m: Module, s: Install, c: rules.Claim) {
                 else if a.written.contains("written") && k.single() { how = "mut " }
             }
             if a.null == "maybe" { t = if how == "" && !k.single() { "Option<view $t>" } else { "Option<$t>" } }
+            if a.kept.contains("session") && how != "move " {
+                let inner = if t.starts_with("Option<") { t[7..t.len() - 1].clone().replace("view ", "") } else { "" }
+                if inner != "" { t = "Option<Lasting<$inner>>" } else { t = "Lasting<$t>" }
+                how = ""
+            }
             if a.kept.contains("result") || a.kept.contains(object) && is_true_or_false(c) || c.from.contains(a.name) || a.filled == "object" && is_true_or_false(c) { o.lenders.push(name.clone()) }
         }
         if types[i] == "LOCKMODE" { bounds.push(name.clone()) }
@@ -180,6 +186,7 @@ priv fn Module.function(mut m: Module, s: Install, c: rules.Claim) {
     for x in missing { o.about.push("    /// OPEN: whether it ends or keeps $x, so it gets NULL there.\n") }
     for n in c.notes { o.about.push("    /// OPEN: $n.\n") }
     if o.about == "" { m.full += 1 } else { m.partial += 1 }
+    for d in c.documents { o.about.push("    /// $d\n") }
     if c.after_error != "" { o.about.push(if c.after_error == "runs" { "    /// It runs while an error waits.\n" } else { "    /// While an error waits it does nothing: the abort does it.\n" }) }
     if c.if_it_fails == "back" {
         let again = o.clone()

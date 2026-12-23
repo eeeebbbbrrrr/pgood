@@ -136,6 +136,13 @@ priv fn as_c(x: str, c: str, to: str) -> str {
 }
 /// An argument for C.
 priv fn lowered(kinds: Map<str, Held>, a: Argument, to: str, mut before: str) -> str {
+    // `Lasting<X>` has a view of X.
+    if a.typ.starts_with("Lasting<") { return lowered(kinds, Argument { name: "${a.name}.v", how: "", typ: a.typ[8..a.typ.len() - 1].clone() }, to, mut before) }
+    if a.typ.starts_with("Option<Lasting<") {
+        let (x, c) = behind(kinds, a.typ[15..a.typ.len() - 2].clone(), "x_.v")
+        let e = as_c(x, c, to)
+        return if e == "" { "" } else { "(match ${a.name} { .Some(x_) => { $e }, .None => ${zero_of(to)} })" }
+    }
     if a.typ.starts_with("Option<") {
         let t = a.typ[7..a.typ.len() - 1].clone()
         if t.starts_with("view ") { t = t[5..t.len()].clone() }
@@ -284,6 +291,11 @@ pub fn put<T: std.Copy>(cx: MemoryContext, move value: T) -> std.ffi.MutPtr<T> n
     p.write(move value)
     p
 }
+/// Something that lasts as long as the backend, for a function that keeps it. A copy in `TopMemoryContext` does, and what
+/// the library itself has.
+@derive(Copy) pub struct Lasting<T> { priv v: view T }
+/// The word of whoever calls it that `x` lasts that long.
+pub fn lasting<T: ?Discard>(x: T) -> Lasting<T> from {} needs { pgsys.Raw } { Lasting { v: standing<T>(address_of<T>(x)) } }
 /// The author's state as C hands it on. `aim` makes `w[0][0]` what is at `p`, until it is called with 0.
 pub fn pointer_to<S>(x: S) -> view Pointer from { x } needs { pgsys.Raw } { at_address<S, Pointer>(x, address_of<S>(x)) }
 pub fn aim<S>(mut w: Vec<Vec<S>>, p: u64, n: u64) needs { pgsys.Raw } {

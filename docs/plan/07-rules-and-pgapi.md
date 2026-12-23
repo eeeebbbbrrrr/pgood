@@ -40,6 +40,7 @@ rules/
   hooks.toml                one entry per hook variable
   entries.toml              what is legal at each kind of entry (5.7)
   contracts.jsonl           analyzer output for all majors (2.3): generated, committed, never edited
+  reviewed.jsonl            answers to what the analyzer leaves open (2.4): written by people and agents
   api/<major>.txt           the index of each major's API (01, section 9): generated, committed
 ```
 
@@ -113,6 +114,22 @@ A class rule cites evidence for its pattern, and names three or more members tha
 - Every key and its values are documented where they are defined, at `Claim`, `ParamClaim`, `CallbackClaim` and `ArgumentClaim` in [`tool/rules/src/contract.blood`](../../tool/rules/src/contract.blood). An empty value is left out.
 - `open` lists what is not known. Such a function is left out of `pgapi`. `notes` lists what is not known but does no harm.
 - Reading five majors and holding every claim against every call (`--check`) took 185 s and 2.9 GB, and without the check 225 s on a busy machine (RAN, macOS arm64). It is 5 MB.
+
+### 2.4 The file of answers
+
+`rules/reviewed.jsonl` holds what people and agents answered to the questions in `open`. It is a file of its own, so a new analysis never loses an answer. Nothing joins the two on disk: `bindgen` reads both and joins them ([`reviewed.blood`](../../tool/rules/src/reviewed.blood)).
+
+```json
+{"function":"make_thing","majors":[17,18],"c_type":"Thing *(char *, MemoryContext)",
+ "set":{"result":"borrowed","from":["cxt"],"kept":{"name":["session"]}},
+ "documents":["One short sentence that no type says."],"evidence":[{"file":"src/backend/..","symbol":"make_thing"}]}
+```
+
+- **What is inferred beats what is reviewed.** An answer fills only what is open, for its majors, and only while `c_type` is the signature that was read.
+- An answer against a proved claim is a mistake: a test of `tool/rules` fails, and no bindings are made. A line with `disputes` overrules the claim and says why. It is meant to be short-lived, until the analyzer is right.
+- `raw` keeps the function out of `pgapi`, and `typed.txt` has the reason. `documents` become the comment above the function.
+- `"kept":["session"]` makes the parameter a `pgapi.Lasting<T>`, which only `pgapi.lasting(x)` gives, with `pgsys.Raw`: the word of the caller that `x` lasts as long as the backend.
+- `analyze.out -o rules/contracts.jsonl --reviewed rules/reviewed.jsonl` says which answers inference has settled since, in the same way or in another, and which questions are still open. An answer that is settled can go.
 
 ## 3. Vocabulary
 

@@ -5,6 +5,7 @@ namespace analyze
 priv struct Options {
     @cli.Command(positional: true, value_name: "TREE", help: "built Postgres source trees, each with an installed server in it (TREE/*/bin/pg_config)") trees: Vec<str>,
     @cli.Command(short: "o", value_name: "FILE", default: "", help: "write what is known about all of them here") output: str,
+    @cli.Command(value_name: "FILE", default: "", help: "compare these answers of people with what is known; without a TREE, with what -o FILE says already") reviewed: str,
     @cli.Command(value_name: "FUNCTION", help: "print what is known about FUNCTION and what each caller does with its result (repeatable)") evidence: Vec<str>,
     @cli.Command(value_name: "FUNCTION", help: "print how FUNCTION can throw (repeatable)") why: Vec<str>,
     @cli.Command(help: "hold each claim against every call in core and contrib, and print kind, grade, function, calls, broken and where") check: bool,
@@ -46,8 +47,23 @@ priv fn run(o: Options) -> bool needs { std.sys.Host, std.os.Libc } fails { std.
         std.sys.Stdio.write_out("${all[i].version}: ${changed[i].0} functions and ${changed[i].1} callbacks settled by other versions; ${how_many(all[i])}\n")?
         if o.check { std.sys.Stdio.write_out(breaches(kept[i].0, kept[i].1, all[i]))? }
     }
-    if o.output != "" { std.sys.write_text(o.output, rules.write_contracts(all))? }
+    if o.trees.is_empty() && o.output != "" { let text = std.sys.Fs.read_text(o.output)?
+        all = rules.read_contracts(text) catch { rules.BadContracts { line, why } => fail base.Stop { code: 2, why: "${o.output}:$line: $why" } } }
+    else if o.output != "" { std.sys.write_text(o.output, rules.write_contracts(all))? }
+    if o.reviewed != "" { whole = compare(mut all, o.reviewed)? && whole }
     whole
+}
+
+/// Says how the answers in `file` go with what is known. False if one is wrong.
+priv fn compare(mut all: Vec<rules.Contracts>, file: str) -> bool needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed, base.Stop } {
+    let text = std.sys.Fs.read_text(file)?
+    let answers = rules.read_answers(text) catch { rules.BadContracts { line, why } => fail base.Stop { code: 2, why: "$file:$line: $why" } }
+    let j = rules.join_answers(mut all, answers)
+    for (kind, lines) in [("wrong", j.wrong.clone()), ("settled, the same", j.agreed.clone()), ("settled, but not the same", j.differs.clone()), ("not asked", j.unasked.clone()), ("still open", j.open.clone())] {
+        for l in lines { std.sys.Stdio.write_out("$kind: $l\n")? }
+    }
+    std.sys.Stdio.write_out("${answers.len()} answers: ${j.wrong.len()} wrong, ${j.agreed.len()} settled the same, ${j.differs.len()} settled otherwise, ${j.unasked.len()} not asked, ${j.open.len()} still open\n")?
+    j.wrong.is_empty()
 }
 
 pub fn main() -> u8 needs { std.sys.Host, std.os.Libc } {
