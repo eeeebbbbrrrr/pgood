@@ -147,7 +147,7 @@ Subscripting is the awkward one. `SubscriptRoutines` has two function pointers, 
 | STORE-W1 | Format, parser, search and merge as pure Blood | STORE-P1 | pure tests pass; malformed input never traps |
 | STORE-W2 | Type, I/O, functions, operators, casts | STORE-W1, TYPES-W13, CODEGEN-W7 | agrees with hstore on generated input, five majors |
 | STORE-W3 | btree and hash classes, `bloodstore_agg` | STORE-W2, CODEGEN-W8 | `amcheck` is clean; parallel and serial aggregates agree |
-| STORE-W4 | GIN and GiST classes | STORE-W2, TYPES-W17 | index and sequential scans agree; no recheck for short pairs |
+| STORE-W4 | GIN and GiST classes, on generated bindings | STORE-W2, API-21 | index and sequential scans agree; no recheck for short pairs |
 | STORE-W5 | Sliced lookups | STORE-W2, TYPES-W4 | STORE-P2's gain holds |
 | STORE-W6 | Subscripting | STORE-W2, RULES-W7 | hstore's subscript tests pass |
 | STORE-W7 | Benchmarks and README | STORE-W3 to STORE-W6 | results for every case in section 7 |

@@ -934,7 +934,8 @@ The generated parts are RULES items in 07. IDs that covered them keep their numb
 | API-19 | Custom resource managers | API-8, API-P8 | recovery and standby suites |
 | API-20 | Table AM example | API-3 | a trivial in-memory table AM runs on every major |
 | API-21 | `@pg.callback` and `Cb` services | API-3 | any typedef in 01's table can be implemented and passed to a raw call |
-| API-22 | Port the pgrx examples in section 14 | API-4, API-7, API-9, API-12, API-16, API-17, TYPES-W11, RULES-W10 | each passes on every major |
+| API-22 | Port the pgrx examples in section 14 that need no safe API of the next version | API-6, TYPES-W11, RULES-W10 | each passes on every major |
+| API-23 | Infer callback contracts: for every hook, callback table member and function pointer that Postgres calls, what it guarantees (NULL, how long an argument lives, transaction, memory context) and what it expects back (ownership of the result, whether an error may be raised, whether the previous hook must run) | RULES-W13 | graded and measured like RULES-P8, on five majors; Postgres's own callbacks satisfy every inferred contract; a callback that breaks one does not compile |
 
 ## 20. Risks
 

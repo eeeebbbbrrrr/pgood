@@ -137,9 +137,7 @@ On the way out, a `fails` value or a trap returns through glue to the C entry po
 
 ## 4. Milestones
 
-> **Being revised.** The first version is now the boundary in both directions: all of Postgres's functions, and callbacks from Postgres, through generated bindings. Handwritten safe APIs (SPI, settings, workers and the rest of 05) move to the next version, so M4 and M5 will shrink and callbacks will move forward.
-
-Eight milestones and what follows. Each ends with something that can be demonstrated, and the riskiest assumptions come first. There are no dates. Work inside a milestone can run in parallel where the item tables in the specs allow it.
+M0 to M7 make the first version: Blood code calls any Postgres function, and Postgres calls Blood through hooks and callbacks, with the compiler checking both ways. Safe APIs designed by hand around SPI, settings, workers and the like are the next version (M8). Each ends with something that can be demonstrated, and the riskiest assumptions come first. There are no dates. Work inside a milestone can run in parallel where the item tables in the specs allow it.
 
 ### M0. Evidence
 
@@ -155,49 +153,49 @@ Turn scratch programs into a conformance suite and settle Linux. Nothing that de
 
 The error boundary and the server tooling, tested without any of the later layers, and the inference that everything after M1 is generated from.
 
-**Items:** RUNTIME-W2, 3, 8, 14; BINDINGS-W2, 3; TOOLING-3, 4, 5, 7; RULES-W13; AR-11.
+**Items:** RUNTIME-W2, 3, 6, 8, 14; BINDINGS-W2, 3; TOOLING-3, 4, 5, 7; RULES-W13; AR-11, 12.
 
 **Exit:** P1 to P6 and F1 to F4 pass with the real runtime on assert builds of five majors and three platforms. `pgood pg install`, start and stop work, and two worktrees run at once without sharing anything. The projector keeps every position on its corpus.
 
 **Parallel:** four tracks: the error boundary; header reading; inference; tool foundations.
 
-### M2. Bindings, rules and a first generated API
+### M2. Bindings in both directions
 
-**Items:** BINDINGS-W4, 5, 6, 7, 8, 9, 10, 12, 13; RUNTIME-W4, 5, 6, 9; TYPES-W2; RULES-W1, 2, 5, 8, 9; AR-9.
+Every function an extension may call, and every place where Postgres may call the extension, with what inference learned about each.
 
-**Exit:** `pgsys` for five majors on three platforms, with layout tests. `pgapi.access_table` and `lsyscache` generated from rules and called in a real server (RULES-P4). Every item of every major is listed, most as unreviewed, and the count is visible in CI. The rejection suite runs.
+**Items:** BINDINGS-W4, 5, 6, 7, 8, 9, 10, 12, 13; RUNTIME-W4, 5, 9; TYPES-W2; RULES-W1, 2, 5, 8, 9; API-23; AR-9.
+
+**Exit:** `pgsys` for five majors on three platforms, with layout tests. `pgapi.access_table` and `lsyscache` generated from rules and called in a real server (RULES-P4). Hooks and callback tables have inferred contracts, and Postgres's own callbacks satisfy them. Every item of every major is listed, most as unreviewed, and the count is visible in CI. The rejection suite runs.
 
 **Parallel:** once BINDINGS-W4 has a model, work on what inference left open starts and **continues alongside everything until M6**.
 
 ### M3. The first extension built by the tool
 
-`pgood new`, `build`, `run` and `test`, for functions over basic types. From here PGOOD tests itself with its own test runner.
+`pgood new`, `build`, `run` and `test`, for functions over basic types and for hooks and callbacks. From here PGOOD tests itself with its own test runner.
 
-**Items:** TOOLING-6, 8, 9, 10, 11; CODEGEN-W2, 3, 4, 5, 6, 16; TYPES-W3, 4; RUNTIME-W7, 10; BINDINGS-W11; RULES-W4.
+**Items:** TOOLING-6, 8, 9, 10, 11; CODEGEN-W2, 3, 4, 5, 6, 16; TYPES-W3, 4; RUNTIME-W7, 10; BINDINGS-W11; RULES-W4, 6, 7; API-2, 3, 6, 21.
 
-**Exit:** on a clean machine, five commands go from nothing to a query against a new extension, on each platform. Generated glue behaves like M1's hand-written glue. Forty wrong programs report errors in the author's file at the right place.
+**Exit:** on a clean machine, five commands go from nothing to a query against a new extension, on each platform. The extension calls Postgres through generated bindings, and Postgres calls it through a hook and through a table of callbacks. Forty wrong programs, callbacks among them, report errors in the author's file at the right place.
 
-**Parallel:** 04's generator, 03's types and 06's project model, joined at CODEGEN-W5 and TOOLING-9.
+**Parallel:** 04's generator, 03's types and 06's project model, joined at CODEGEN-W5 and TOOLING-9; callbacks after CODEGEN-W5.
 
-### M4. A usable core
+### M4. SQL types
 
-What five example extensions need: functions and a custom type with operators; SPI with a set-returning function; an aggregate; a trigger; a hook with settings.
+What SQL can hand to a function and take back: arrays, rows, sets, custom types with operators, aggregates.
 
-**Items:** TYPES-W5, 6, 7, 12, 13, 14, 15; CODEGEN-W7, 8, 9, 17; API-2, 3, 4, 5, 6, 7, 10; RULES-W6, 7; TOOLING-12.
+**Items:** TYPES-W5, 6, 7, 12, 13, 14, 15; CODEGEN-W7, 8, 9, 17; TOOLING-12.
 
-**Exit:** the five examples pass on every major and platform, from one source tree each, under the failure matrix and the fault sweep. An index and an aggregate built on the custom type agree with built-in equivalents. Other people could try PGOOD now, as a preview and not as a release.
+**Exit:** example extensions with a custom type and its operators, a set-returning function, an aggregate and a hook pass on every major and platform, from one source tree each, under the failure matrix and the fault sweep. An index and an aggregate built on the custom type agree with built-in equivalents. Other people could try PGOOD now, as a preview and not as a release.
 
-**Parallel:** types and aggregates; SPI, settings, hooks and triggers; the fault sweep.
+**Parallel:** types and aggregates; the fault sweep.
 
-### M5. Breadth
+### M5. bloodstore and the remaining types
 
-Everything pgrx covers, and the server features it reaches only through raw bindings.
+**Items:** STORE-W1 to STORE-W7; TYPES-W8, 9, 10, 11, 16, 18; RUNTIME-W11, 12, 13, 15; TOOLING-14, 15, 16, 17.
 
-**Items:** STORE-W1 to STORE-W7; TYPES-W8, 9, 10, 11, 16, 17, 18; API-8, 9, 11, 12, 13, 14, 15, 16, 17, 21; RUNTIME-W11, 12, 13, 15; TOOLING-14, 15, 16, 17.
+**Exit:** `bloodstore`, the hstore equivalent of [08](08-bloodstore.md), agrees with contrib `hstore` on every shared operation and beats it in the two measured cases. Its index support uses generated bindings only. `pgood lsp` and `bench` work.
 
-**Exit:** `bloodstore`, the hstore equivalent of [08](08-bloodstore.md), agrees with contrib `hstore` on every shared operation and beats it in the two measured cases. Every P1 row of [05, section 14](05-postgres-api.md#14-parity-with-pgrx) has a test. Example FDW, custom scan, index access method, output plugin and parallel scan pass their suites. A page-writing example survives crash recovery. `pgood lsp` and `bench` work.
-
-**Parallel:** wide. Types, shared memory, storage, planner trees and tooling are mostly independent.
+**Parallel:** wide. Types and tooling are mostly independent.
 
 ### M6. Complete coverage
 
@@ -213,22 +211,22 @@ Upgrades, packaging and proof on machines that are not ours.
 
 **Exit:** the pgrx examples listed in 05 pass on every major. A tar package built in Debian, Ubuntu and RHEL-family containers installs, loads, upgrades and is removed. `ALTER EXTENSION UPDATE` from each earlier version equals a fresh install. A clean machine follows the tutorial with only the documented prerequisites.
 
-This is pgrx-class parity: [05, section 14](05-postgres-api.md#14-parity-with-pgrx) and [06, section 2.1](06-tooling-and-testing.md#21-coming-from-cargo-pgrx) are the checklists.
+The checklists are [06, section 2.1](06-tooling-and-testing.md#21-coming-from-cargo-pgrx) and the parts of [05, section 14](05-postgres-api.md#14-parity-with-pgrx) that need no safe API.
 
-### M8. Later
+### M8. Next version: safe APIs
 
-Postponed on purpose, because each is large or can be added without breaking anyone.
+Designed by hand on top of a boundary that works. Until then, extensions reach all of this through generated bindings.
 
-**Items:** TOOLING-8b, 16b, 18b, 23; CODEGEN-W13; API-18, 19, 20.
+**Items:** API-4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20; TYPES-W17; TOOLING-8b, 16b, 18b, 23; CODEGEN-W13.
 
-That is: a launcher that picks the pinned release, editor extensions, `.deb`, `.rpm` and PGXN output, `[[library]]`, drafted upgrade scripts, DSA and parallel jobs, custom resource managers, and a table access method example. Also without an item yet: allocator interposition, author-defined expanded objects, gates by feature, and cross-packaging.
+That is: SPI, settings, triggers, workers, shared memory, WAL and row writes, caches, planner trees, foreign data wrappers, custom scans, access methods, decoding and parallel scans. Also postponed: a launcher that picks the pinned release, editor extensions, `.deb`, `.rpm` and PGXN output, `[[library]]`, and drafted upgrade scripts.
 
 ### Critical path
 
 ```text
 AR-1 → RUNTIME-W1 → W2 → W3 → BINDINGS-W6 → RUNTIME-W5 → TYPES-W2 → W3 → CODEGEN-W5 → TOOLING-9 → TOOLING-11
                      (BINDINGS-W4 must also be done by W6; CODEGEN-W4 by TYPES-W3)
-      → API-2 → API-10 → TYPES-W12 → CODEGEN-W9     (M4)
+      → RULES-W13 → API-23 → RULES-W6, W7 → API-3 → API-6, API-21     (callbacks, M1 to M3)
       → ... → RULES-W10 (M6) → TOOLING-21 → TOOLING-22 (M7)
 ```
 
@@ -286,20 +284,20 @@ Deduplicated from the specs, in the order they should run. "Decides" names the d
 |---|---|---|---|
 | R1 bindgen | 01 | BINDINGS-W2 to W13 | M1, M2 |
 | R2 schema generation | 04 | CODEGEN-W2 to W6, W15 | M3, M7 |
-| R3 errors both ways | 00 §3, 02, 06 §10 | RUNTIME-W2 to W4, W6, W9, W15; TOOLING-12 | M1, M2, M4 |
-| R4 direct access | 00 §5.2, 01, 05 §13 | BINDINGS-W5, W6, W12; API-21 | M2, M5 |
+| R3 errors both ways | 00 §3, 02, 06 §10 | RUNTIME-W2 to W4, W9, W15; TOOLING-12; AR-12 | M1, M2, M4, M5 |
+| R4 direct access | 00 §5.2, 01, 05 §13 | BINDINGS-W5, W6, W12; API-21 | M2, M3 |
 | R5 memory contexts | 00 §4, 02 §6 | RUNTIME-W5, W7 | M2, M3 |
 | R6 zero-copy types | 03 | TYPES-W2 to W7, W10, W13 | M2 to M5 |
 | R7 development environment | 06 | TOOLING-3 to TOOLING-22 | M1 to M7 |
 | R8 multiple versions | 00 §6, 01 §9, 06 §5, 07 §2 | TOOLING-3 to TOOLING-6; BINDINGS-W10, W11, W13 | M1 to M3; every exit criterion names five majors |
 | R9 command in Blood | 06 §4 | TOOLING-5, TOOLING-6, TOOLING-8, TOOLING-9 | M1, M3 |
 | R10 no Rust | 00 §2.3, 06 §21 | a CI check of the repository's languages, in TOOLING-21 | all |
-| R11 extension points | 05 §5, §11; 07 §5.4, §5.5 | RULES-W6 to W8; API-3, API-6, API-13 to API-16, API-20 | M2, M4, M5 |
-| R12 schema descriptions | 04 §2 | CODEGEN-W2, W6 to W9; TYPES-W17 | M3 to M5 |
-| R13 generated, not maintained | 07; 05 §0 | RULES-W1, W5 to W7; BINDINGS-W6, W9 | M2, M4 |
+| R11 extension points | 05 §5, §11; 07 §5.4, §5.5 | API-23; RULES-W6 to W8; API-3, API-6, API-21. Safe APIs: API-13 to API-16, API-20 | M2, M3; M8 |
+| R12 schema descriptions | 04 §2 | CODEGEN-W2, W6 to W9 | M3, M4 |
+| R13 generated, not maintained | 07; 05 §0 | RULES-W1, W5 to W7, W13; BINDINGS-W6, W9; API-23 | M1 to M3 |
 | R14 complete coverage | 07 §2, §7, §8 | RULES-W2, W4, W9 to W11 | starts in M2, done in M6 |
 | R15 generated on demand | 01 §9, 06 §6.1, §12.2 | BINDINGS-W11; TOOLING-18 | M3, M7 |
-| R17 interrupts | 00 §3.6, 02 §5.1 | RUNTIME-W6, W9 | M2 |
+| R17 interrupts | 00 §3.6, 02 §5.1 | RUNTIME-W8, W9 | M1, M2 |
 | R18 Linux and macOS | 06, PROBES P7 | AR-2, TOOLING-1 | M0, then every milestone |
 | R19 proving ground | 08 | STORE-W1 to STORE-W7 | M5 |
 | R16 parallel work | 06 §3.1, §5.4, §5.5, §8.4 | TOOLING-4, TOOLING-6, TOOLING-11 | M1, M3 |

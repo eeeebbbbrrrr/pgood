@@ -826,11 +826,11 @@ Open:
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
 | RUNTIME-W1 | Clean up P1 to P11 and move them to `probes/runtime/` with negative controls | AR-1 | **done**: `probes/run runtime` |
-| RUNTIME-W2 | `pgood.h`, `pgood.c`: wrap, enter, catch, raise. In the generator's prototype already | W1, BINDINGS-W5 | P1 to P6 pass on assert builds of five majors (replaces AR-4) |
+| RUNTIME-W2 | `pgood.h`, `pgood.c`: wrap, enter, catch, raise. In the generator's prototype already | W1 | P1 to P6 pass on assert builds of five majors (replaces AR-4) |
 | RUNTIME-W3 | `pgood_trapped` in Blood: message parser and SQLSTATE map | W2 | every trap kind has a test with the expected text |
 | RUNTIME-W4 | `Error`, `Report`, `SqlState`, `hand_over`, encoding rules | W2, BINDINGS-W5 | every field round-trips in UTF-8, LATIN1 and SQL_ASCII databases |
 | RUNTIME-W5 | The `pgood` skeleton: `Mem`, context kinds, `with_child`, `keep_in`, anchors (replaces AR-6) | W2, BINDINGS-W6 | the architecture 4.3 rejection table is a test; leaked contexts are counted after every test |
-| RUNTIME-W6 | `Xact`, `subxact`, `subxact_any`, `Aborted` | W5 | P3, P4 and the `cancel` probe through the real API |
+| RUNTIME-W6 | Take subtransactions out of the runtime: `level`, the rollback after a trap, and the `subxact` API. They become generated bindings whose types demand a commit or a rollback | W1 | no file of the runtime names them; the generated functions refuse a program that leaves one open; the interrupt probes still pass |
 | RUNTIME-W7 | `Held`, `CallSite`, `Session`, `Bound`, `Keep` | W5, CODEGEN-W5 | P13; P22; 100,000 queries show no growth; no value is dropped twice or reused under a second type |
 | RUNTIME-W8 | `Proc`, `hold_interrupts`, stack lints | W2 | cancel arrives within 100 ms in a loop that follows the rule |
 | RUNTIME-W9 | No-throw entry point, `CallbackSafe` | W2 | P15 and P20 through the real API; a callback that needs `Spi` fails to compile |

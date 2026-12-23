@@ -960,11 +960,11 @@ Open:
 | TYPES-W9 | `Numeric`, `Decimal` | TYPES-W4 | agrees with `numeric` arithmetic on generated values |
 | TYPES-W10 | `Json`, `Jsonb` reader and writer | TYPES-W4 | P9 closed |
 | TYPES-W11 | Ranges, multiranges, network, geometric, bit types | TYPES-W3, TYPES-W4 | round trips |
-| TYPES-W12 | Enums, domains, `Any` | TYPES-W3, API-10 | P19 closed; `ADD VALUE` in another session is seen; wrong result types are refused |
+| TYPES-W12 | Enums, domains, `Any` | TYPES-W3 | P19 closed; `ADD VALUE` in another session is seen; wrong result types are refused |
 | TYPES-W13 | Custom types: fixed, flat, packed, I/O, `StableHash` | TYPES-W5, CODEGEN-W5 | P10 closed; dump and restore, and binary `COPY`, round-trip |
 | TYPES-W14 | `Rows`, `@pg.series` | TYPES-W4, RUNTIME-W7, CODEGEN-W5 | early `LIMIT` drops the state; a million rows spill without memory growth |
 | TYPES-W15 | Aggregates: flat and parked state, combine, moving, ordered-set | TYPES-W3, RUNTIME-W7, RUNTIME-W9, CODEGEN-W5 | P12 closed; 1,000,000 groups with parked state |
-| TYPES-W16 | `site.function` | TYPES-W3, API-10 | NULL and strictness match the executor |
+| TYPES-W16 | `site.function` | TYPES-W3 | NULL and strictness match the executor |
 | TYPES-W17 | GiST, GIN, SP-GiST, BRIN and sort-support wrappers | TYPES-W13, CODEGEN-W6 | one example index of each kind passes `amcheck` where it applies |
 | TYPES-W18 | Benchmarks for section 12 on a quiet machine, with C equivalents | TYPES-W4, TYPES-W14, TYPES-W15 | recorded per release |
 

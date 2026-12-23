@@ -722,5 +722,6 @@ Open:
 | AR-11 | The lint of 4.3 in `pgood check` | TOOLING-5 | the five hole programs in `probes/arch/lifetimes` are refused, and their fixed forms accepted |
 | AR-9 | Rejection suite | RUNTIME-W5 | every row of the 4.3 table, and every rejection in 07 section 6, is a test |
 | AR-10 | File the wanted changes of section 8 in the maintainer's fork of Blood, never with the Blood project, each with a reproduction | AR-1 | issues in the fork linked from section 8 |
+| AR-12 | Models with Blood's `verify` package for what PGOOD itself introduces: crossing between C and Blood with nested calls, errors and traps; server instances, ports and shared builds in the tool | RUNTIME-W2 | every reachable state is explored; each model has a broken variant that is caught; the real code is checked against the model where that is possible |
 
 Four items moved to the spec that owns the work, so that each has one owner: AR-4 is RUNTIME-W2, AR-5 is TOOLING-5, AR-6 is RUNTIME-W4 to W6, AR-7 is TOOLING-6 and AR-8 is TOOLING-7.

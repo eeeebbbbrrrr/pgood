@@ -901,7 +901,7 @@ Open:
 | CODEGEN-W6 | Graph, order, renderer for functions, types, custom SQL, schemas | W4 | graph properties hold; golden SQL installs |
 | CODEGEN-W7 | Operators, casts, ordering, hashing | W5, W6, TYPES-W13 | `amvalidate` clean |
 | CODEGEN-W8 | The `@pg.aggregate` annotation and SQL, all options. TYPES-W15 owns state and glue helpers | W6, TYPES-W15 | P11 closed; parallel and moving results equal serial ones |
-| CODEGEN-W9 | Enums, composites, domains, triggers | W6, TYPES-W7, TYPES-W12, API-7 | round trips on every major |
+| CODEGEN-W9 | Enums, composites, domains, and the SQL of triggers | W6, TYPES-W7, TYPES-W12 | round trips on every major |
 | CODEGEN-W10 | Control file, versioned libraries | W6, TOOLING-6 | P7 with generated files; each refused combination has a test |
 | CODEGEN-W11 | Tombstones and surface comparison | W5, W12 | P9 with generated files |
 | CODEGEN-W12 | Snapshots and `pgood release` | W6 | an old install script is rebuilt byte for byte |
