@@ -94,6 +94,8 @@ Two more exist only at some roots:
 | Worker main | yes | in `transaction` | in `transaction` | yes | `TopXact` |
 | WAL redo | yes | no | no | no | `Redo` |
 
+**Releases are not offered in callbacks.** Commit, abort, invalidation, reset and exit callbacks cannot release a pin, a page lock, a relation or anything else that a resource owner holds. Postgres releases those itself, some before the callback and some after it. In an abort callback, releasing a query's pin raises an ERROR, and on 19 unlocking a page corrupts the interrupt counter (RAN). Releases belong in `defer`.
+
 `Spi` and the transaction services are provided to a worker's root, since the closure passed to `transaction` runs in that frame. Using them outside a transaction is therefore a runtime error from the shim ("no transaction in progress"), not a compile error. The author's own services (2.3) are provided everywhere. A package holding `pgsys.Raw` bypasses the whole table.
 
 ### 2.3 C statics as author services
@@ -164,8 +166,8 @@ Rules for the generator (04):
 
 | Release | Class | In an aborted frame |
 |---|---|---|
-| Relation, snapshot, syscache tuple, buffer lock and pin | cleanup | Released |
-| SPI connection, cursor, scan | guarded | Skipped. The failed call may have left the executor half-way; transaction abort cleans up. |
+| Relation, snapshot, syscache tuple, buffer lock and pin | cleanup | Released. An unpin first releases a content lock that failed code left (02, section 2.6) |
+| SPI connection, cursor, scan, `IndexInfo` | guarded | Skipped. The failed call may have left the executor half-way; transaction abort cleans up. |
 | LWLock, page lock | cleanup | Released, if still held. Needs the restored holdoff count. |
 | Memory context | cleanup | Deleted |
 | Blood values | none | Freed by scope |
@@ -461,7 +463,8 @@ pgrx keeps `heapless` vectors, deques and maps under one lock. `LockedArray`, `p
 pub linear struct Rel { .. }
 pub struct TupleDesc { .., priv rel: view Rel }
 pub linear struct TableScan { .., priv rel: view Rel }
-pub struct SlotRow { .., priv scan: view TableScan }
+pub linear struct Slot { .., priv rel: view Rel }
+pub struct SlotRow { .., priv slot: view Slot }
 
 Storage.open(oid, .AccessShare)? -> Rel              Storage.try_open(oid, mode)? -> Option<Rel>
 Storage.open_name("public.places", mode)? -> Rel     // RangeVarGetRelidExtended: safe against renames
@@ -470,8 +473,18 @@ Storage.close_unlock(move r, mode)
 r.oid()  r.name()  r.namespace()  r.kind()  r.desc() -> TupleDesc from { r }  r.indexes()? -> Vec<Oid>
 Storage.scan(r, snapshot, keys)? -> TableScan from { r }
 Storage.index_scan(r, index, snapshot, keys)? -> TableScan from { r }
-Storage.next(mut s)? -> Option<SlotRow> from { s }
+Storage.slot(r)? -> Slot from { r }                                   // table_slot_create
+Storage.next(mut s, mut slot)? -> Option<SlotRow> from { slot }
+Storage.bitmap_scan(index, snapshot: MvccSnapshot, keys)? -> BitmapScan from { index, snapshot }
+Storage.fill(mut b: BitmapScan, mut bitmap)? -> i64                   // index_getbitmap
 ```
+
+API-P3 checked this with the scan as the lender. The slot as lender, the bitmap scan and `IndexInfo` were checked as signatures in [`probes/rules/misuse`](../../probes/rules/misuse/), which also shows the damage in C that each prevents.
+
+- **The slot lends the row, not the scan.** The slot has its own pin, so a row that was found stays readable after the scan has ended. When there is no row, the wrapper clears the slot and returns `None`: Postgres leaves a mixture of two rows in it.
+- **A bitmap scan takes only an `MvccSnapshot`** (section 10) and is a type of its own, so no rows can be fetched from it. With another kind of snapshot, a row found by the index may have been replaced by a different one before it is fetched.
+- **`IndexInfo` is a linear handle** that borrows its open index. `BuildIndexInfo(cx, index)?` makes it, `index_insert(mut info, ..)?` takes the index from it, and `index_insert_cleanup(move info)` ends it. On 15 and 16, where C has no cleanup, that does nothing. Most authors want `Storage.insert`, which maintains all indexes.
+- **New flag arguments do not appear.** 19 added `flags` to slot and scan functions; the wrapper passes the value that means "as before".
 
 The checker rejects reading a row after the next `next`, collecting rows in a `Vec`, closing a relation before its scan, and using a descriptor after close (API-P3). In C and in pgrx each of those is a silent use of freed or overwritten memory.
 
@@ -485,17 +498,23 @@ The checker rejects reading a row after the next `next`, collecting rows in a `V
 ### Buffers and pages
 
 ```blood
-Storage.read_buffer(r, fork, blockno, strategy)? -> Buffer from { r }     // linear pin
+Storage.read_buffer(r, fork, blockno, strategy)? -> Buffer from { r }     // linear pin, never locked
 Storage.extend(r, fork)? -> Buffer from { r }
 b.share()? -> SharedPage from { b }        b.exclusive()? -> LockedPage from { b }      // linear content locks
 p.bytes() -> [u8] from { p }               p.item(offset)? -> [u8] from { p }           // zero copy
-p.special() -> [u8] from { p }             p.free_space() -> u64
+p.special() -> [u8] from { p }             p.free_space() -> u64          p.lsn() -> u64
+p.unlock()                                 b.release()                    // two steps, both for `defer`
 Storage.read_stream(r, fork, blocks)? -> ReadStream from { r }                          // 17 and later
 ```
 
 - Page reads borrow shared buffers with no copy, and the borrow cannot outlive the content lock.
-- **`LockedPage` has no write methods.** Changes go through WAL (section 9), so an unlogged change is not expressible without `pgsys.Raw`.
-- Dropping a pin with a lock held does not compile, since the page borrows the buffer.
+- **`LockedPage` has no write methods.** Changes go through WAL (section 9), so an unlogged change is not expressible without `pgsys.Raw`. For the same reason there is no "mark dirty": `MarkBufferDirty` and `MarkBufferDirtyHint` are raw, and `Storage` calls them from C.
+- **`read_buffer` has no mode.** It reads an existing block and returns a pin. C's other modes return a locked, zeroed page or add a block: one call under `AccessShareLock` emptied a page of a table (RAN). `P_NEW` is an ERROR; new pages come from `extend`.
+- **`lsn()` belongs to the page guards.** With a pin alone, a reader can see half of an old value and half of a new one. An author may keep the LSN, unlock, lock again and compare, as B-tree and GiST do.
+- **No exclusive lock on a system catalog's pages.** `exclusive()` raises `0A000`. While such a lock is held, any catalog lookup can wait for this backend itself (07, section 3.5). The check compares the relation's OID and is not built yet.
+- **`FlushRelationBuffers` needs `AccessExclusiveLock`**, and the wrapper raises an ERROR without it. It takes the relation `mut`, so no buffer of it can be pinned.
+- Dropping a pin with a lock held does not compile, since the page borrows the buffer. For the same reason `UnlockReleaseBuffer` is not offered: one call cannot take both (`live_view`).
+- **Two open cases**: scanning a table while holding an exclusive lock on one of its pages, and two pins of one page (07, section 8.2).
 - `ReadStream` takes a **list** of blocks per batch, not a callback: the C callback pops from an array the Blood side refills. No Blood frame is entered from the I/O path. On 15 and 16 the same API uses `PrefetchBuffer` and `ReadBuffer`.
 - `Smgr` and `bulk_write` are raw only.
 
@@ -533,7 +552,7 @@ pub fn GeoRmgr.identify(info: u8) -> Option<str> { .. }
 ## 10. Transactions, triggers, snapshots and caches
 
 - **`pgood.subxact`**, from 00. **`pgood.transaction`**, section 6.
-- **Snapshots**: `Xact.active_snapshot()? -> Snapshot`, `Xact.push_latest()? -> SnapshotGuard` (linear). `Xact.register(s)?` returns a linear handle that may be held across `CommandCounterIncrement`.
+- **Snapshots**: `Xact.active_snapshot()? -> Snapshot`, `Xact.push_latest()? -> SnapshotGuard` (linear). `Xact.register(s)?` returns a linear handle that may be held across `CommandCounterIncrement`. `s.mvcc()? -> MvccSnapshot from { s }` checks the kind and raises an ERROR for any other, historic snapshots included. The executor's snapshot passes. Reading the active snapshot is guarded, because after a caught error it can be the failed code's (02, section 2.6).
 - **XIDs**: `Xact.current_xid()?`, `current_xid_if_any()`, and `FullXid` as `u64`. pgrx's `xid_to_64bit` computes the epoch itself; use `FullTransactionId` functions.
 
 **Transaction callbacks.** pgrx registers one-shot closures at run time. Blood cannot store a closure, so callbacks are declared, and the data they need lives in per-transaction state:
@@ -650,10 +669,14 @@ One annotation covers the three custom-scan tables: Glue registers `CustomScanMe
 - **Handler lifetime differs.** Before 19 Postgres `pfree`s the returned routine; in 19 it keeps the pointer (`InitIndexAmRoutine` in `relcache.c`). Glue returns a palloc'd copy on 15 to 18 and a static struct on 19.
 - New in 18: `amcanhash`, `amconsistentequality`, `amconsistentordering`, `amgettreeheight`, strategy translation.
 - Every page change goes through section 9.
+- `insert` receives a borrowed `IndexInfo` and cannot pass it to another index.
+- **A pin kept between calls** is stored apart from the parked state. `endscan` releases it. After an error Postgres has released it already, so the reset callback only forgets it.
 
 ### 11.5 Table access methods
 
 `@pg.callbacks(TableAmRoutine, name: "..")` works like the other tables: companions named after the members, guarded wrappers, parked state, the handler function, and the same rules for ownership and lenders. Signatures changed in every major (17 of them in 19), so authors use `@pg.only`. Members whose contract involves critical sections or buffer locks held across callbacks have rules that say so, and lend raw pointers where nothing safer is true.
+
+A member that fills a slot and finds no row returns `None`; glue then clears the slot before it returns false. Core's callers do not read it, but Postgres's own heap leaves data there. `relation_copy_data` may flush its relation, because its callers hold `AccessExclusiveLock`.
 
 ## 12. Parallelism and logical decoding
 
@@ -846,7 +869,7 @@ Done, Blood 0.0.19, macOS arm64:
 |---|---|---|
 | API-P1 | Can a Blood value with owned fields live behind a C handle, survive failures and traps, and be freed? | RAN, dev and release: yes, with the put-then-drop step. 300,000 clean and 200,000 trapping cycles. 65,535 slots. Control: without that step no trapped state can be dropped and the table fills. `state` |
 | API-P2 | Do a chained hook, an FDW with boxed state, an LWLock guard and a worker behave under error, author failure and trap? | RAN on 15.19 to 19rc1, dev and release: yes, identical output. `auto_explain` was loaded on either side of the hook and saw exactly the queries that ran. Negative controls, on all majors: no holdoff restore, backend aborts; no top-level abort, worker `FATAL`; state freed in `EndForeignScan`, one state left after an error. `callbacks`, `spi` |
-| API-P3 | Does the checker enforce the lifetimes in sections 3, 5, 7 and 8? | RAN (checked): all 16 wrong programs over stub services and 5 over a working SPI package rejected with the expected code; the correct ones accepted. One limit found: `mut` alone does not end borrows (section 1). `lifetimes`, `spi` |
+| API-P3 | Does the checker enforce the lifetimes in sections 3, 5, 7 and 8? | RAN (checked): all 16 wrong programs over stub services and 5 over a working SPI package rejected with the expected code; the correct ones accepted. One limit found: `mut` alone does not end borrows (section 1). `lifetimes`, `spi`. RULES-P7 (07, section 9) adds slots as lenders, bitmap scans, `IndexInfo` and buffers |
 | API-P4 | Can a trait method use services? | RAN: no, `old_syntax`, "traits are strictly pure". `lifetimes` |
 | API-P5 | Can a mutable slice be minted from an address? | RAN: no, `cannot_mutate_immutable_borrow`. `MutPtr` read and write work, and `mut` export parameters work. `lifetimes`, `state` |
 

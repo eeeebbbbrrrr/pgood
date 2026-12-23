@@ -1,0 +1,38 @@
+namespace t
+pub struct Error { pub code: i32 }
+pub struct Anchor { priv id: u64 }
+pub linear struct Relation { priv p: u64, priv at: Anchor }
+pub linear struct Context { priv p: u64, priv at: Anchor }
+pub linear struct TableSlot { priv p: u64, priv at: Anchor }
+@derive(Copy) pub struct Row { priv p: u64, priv at: view Anchor }
+@derive(Copy) pub struct Tid { pub v: u64 }
+@derive(Copy) pub struct Snapshot { priv p: u64, priv at: view Anchor }
+@derive(Copy) pub struct MvccSnapshot { priv p: u64, priv at: view Anchor }
+pub linear struct IndexScan { priv p: u64, priv at: view Anchor }
+pub linear struct BitmapScan { priv p: u64, priv at: view Anchor }
+pub linear struct Bitmap { priv p: u64 }
+pub linear struct IndexInfo { priv p: u64, priv index: u64, priv at: view Anchor }
+pub linear struct Buffer { priv b: u64, priv lease: Anchor, priv at: view Anchor }
+pub linear struct LockedPage { priv b: u64, priv at: view Anchor }
+pub enum Direction { Forward, Backward }
+pub service G {
+    fn index_beginscan(heap: Relation, index: Relation) -> IndexScan from { heap, index } fails { Error };
+    fn index_getnext_slot(mut scan: IndexScan, d: Direction, mut slot: TableSlot) -> Option<Row> from { slot } fails { Error };
+    fn index_endscan(move scan: IndexScan);
+    fn mvcc(s: Snapshot) -> MvccSnapshot from { s } fails { Error };
+    fn index_beginscan_bitmap(index: Relation, snapshot: MvccSnapshot) -> BitmapScan from { index, snapshot } fails { Error };
+    fn index_getbitmap(mut scan: BitmapScan, mut bitmap: Bitmap) -> i64 fails { Error };
+    fn index_endscan_bitmap(move scan: BitmapScan);
+    fn BuildIndexInfo(cx: Context, index: Relation) -> IndexInfo from { cx, index } fails { Error };
+    fn index_insert(mut info: IndexInfo, heap: Relation, tid: Tid) -> bool fails { Error };
+    fn index_insert_cleanup(move info: IndexInfo);
+    fn index_close(move r: Relation);
+    fn ReadBufferExtended(rel: Relation, block: u32) -> Buffer from { rel } fails { Error };
+    fn ReleaseBuffer(move b: Buffer);
+    fn exclusive(b: Buffer) -> LockedPage from { b } fails { Error };
+    fn unlock(move p: LockedPage);
+    fn unlock_release(move p: LockedPage, move b: Buffer);
+    fn lsn(p: LockedPage) -> u64;
+    fn FlushRelationBuffers(mut rel: Relation) fails { Error };
+    fn id(r: Row) -> i32;
+}
