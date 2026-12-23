@@ -1,4 +1,4 @@
-/// Enums, composites and domains: SQL types that are Blood types.
+/// Types of your own, with operators, casts and indexes.
 Package {
     name: "version"
     src: "src"

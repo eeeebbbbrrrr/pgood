@@ -1,0 +1,15 @@
+# Examples
+
+Each is a complete extension with its tests. Its README says what it does, what it shows, and how to run and test it. Start at the top.
+
+| Example | Shows |
+|---|---|
+| [`shop`](shop) | an enum, a composite type and a domain |
+| [`words`](words) | functions that return sets |
+| [`numbers`](numbers) | sets that make a row only when Postgres asks |
+| [`stats`](stats) | aggregates, also in parallel and over windows |
+| [`version`](version) | types of your own, with operators, casts and indexes |
+| [`careful`](careful) | a hook |
+| [`bloodstore`](bloodstore) | all of it together: a map type like `hstore` |
+
+To begin one of your own: `pgood new my_extension`.

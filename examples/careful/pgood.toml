@@ -5,3 +5,7 @@ comment = "Refuses UPDATE and DELETE without WHERE"
 [postgres]
 versions = [15, 16, 17, 18, 19]
 default = 18
+
+[run]
+# The extension has no functions, so nothing else would load its library.
+conf = { session_preload_libraries = "careful" }

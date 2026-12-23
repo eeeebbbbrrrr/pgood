@@ -2,6 +2,8 @@
 
 Postgres calls your extension at many places: before it plans a query, for each row of an index build, when an index of your own is searched. In PGOOD all of them work the same way: **`pgapi` has a service for the callback, and you write a layer for it.** `pgood` finds the layer in your source, writes the C function that Postgres calls, and installs it when the library loads. There is nothing to register.
 
+**The library has to be loaded.** Calling one of its functions does that, for the session. If hooks have to work in every session, name the library in `session_preload_libraries` or `shared_preload_libraries`: under `[run]` in `pgood.toml` for the development server ([`careful`](../examples/careful/pgood.toml)), and in `postgresql.conf` elsewhere.
+
 [`examples/careful`](../examples/careful) is a complete extension with one hook and its tests. Copy it to start.
 
 ## A hook

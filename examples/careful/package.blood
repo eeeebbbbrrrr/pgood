@@ -1,1 +1,7 @@
-Package { name: "careful", src: "src", ffi: Ffi {}, deps: [Dep { name: "pgsys", allow_ffi: true }] }
+/// A hook that looks at statements before they are planned.
+Package {
+    name: "careful"
+    src: "src"
+    ffi: Ffi {}
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}

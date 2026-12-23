@@ -70,6 +70,10 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
 - Say what is unsound or unsupported. Do not imply more safety than the design gives.
 - pgrx is prior art, not a template. Never copy a pgrx bug, even for compatibility. Where its approach only makes sense in Rust, design for Blood instead. PGOOD uses the PostgreSQL License; anything copied from pgrx or Blood keeps its MIT notice.
 
+## Examples
+
+Every example has a `README.md`, and is in the table of [`examples/README.md`](examples/README.md). All have the same sections in the same words: what it does, with SQL and its real output; **What it shows** (about PGOOD, about Blood); **Before you start**; **Run it**; **Test it**. Copy one that exists, and run each command that you write down.
+
 ## Commits
 
 Small and focused, with an imperative subject that says what changed. Commit documents when they are coherent, not half-written.

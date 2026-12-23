@@ -3,9 +3,13 @@
 PostgreSQL extensions written in [Blood](https://blood-lang.org). 🩸
 
 > [!NOTE]
-> **This is early.** `pgood new`, `run`, `test` and `install` work for functions, operators, casts, enums, composites, SQL of your own, and [hooks and callbacks](docs/callbacks.md). Aggregates, triggers and workers do not yet. [Try it](tool/cli/README.md) by building the tool from this repository.
+> **This is early.** `pgood new`, `run`, `test` and `install` work for functions, sets, aggregates, operators, casts, types of your own, SQL of your own, and [hooks and callbacks](docs/callbacks.md). Triggers and workers do not yet. [Try it](tool/cli/README.md) by building the tool from this repository.
 
 PGOOD aims to be for Blood what [pgrx](https://github.com/pgcentralfoundation/pgrx) is for Rust: a framework and a complete development environment for writing full-featured Postgres extensions.
+
+## Examples
+
+[`examples`](examples/) has complete extensions, from an enum to a map type like `hstore`. Each README says what the example shows and how to run it.
 
 ## The idea
 
