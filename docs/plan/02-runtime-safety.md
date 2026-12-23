@@ -679,7 +679,7 @@ A hook that only calls the rest of its chain adds about 7 ns on macOS (18.6 and 
 | Return a text that Blood owns | | 40.3 | 49.6 | | 206 | 200 |
 | Sum `[f64]`, four elements | 10.0 | 13.1 | 76.7 | 158 | 160 | 226 |
 
-Per call, PGOOD costs less than pgrx in every row but one. Per row, returning a text is 3 to 6 ns above pgrx, while a run before it had the second of these the other way round; rows move by that much between runs.
+Per call, PGOOD costs less than pgrx in every row but one. Per row, returning a text costs about the same: a second run gave 191 and 189 ns for the argument, and 196 and 203 for the owned text. The other rows repeated within 3 percent, `Option<i32>` within 5.
 
 **The row that costs more is Blood's.** A body that can fail gets an export frame which saves and restores Blood's arena base, its watermark, the call depth and the jump target. A body that cannot fail has none. That is the 5 ns between the first row and the third, and the same finding as in the table before.
 
