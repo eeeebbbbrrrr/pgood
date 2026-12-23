@@ -7,7 +7,7 @@ if [ -f "$spec" ]; then
   awk '/^### 1.2 Source/ {s = 1} s && /^```blood/ {p = 1; next} p && /^```/ {exit} p' "$spec" > spec.blood
   same "the example here is the one in the document" spec.blood example.blood
 else note "the document is not here, so the example was not compared with it"; fi
-out=geo/src/geo.blood
+mkdir -p geo/src; out=geo/src/geo.blood
 cp example.blood $out; rejects "control: Blood refuses the unprojected file" "@pg." blood check .
 
 for v in 16 17; do

@@ -27,11 +27,11 @@ select pg_backend_pid() as pid \gset
 \setenv PID :pid
 call again('select recover(''select 1/0'')', 5000);
 call again('select trap(9)', 1000);
-\! ps -o rss= -p $PID
+\! "$PROBES/memory" $PID
 call again('select recover(''select 1/0'')', 50000);
-\! ps -o rss= -p $PID
+\! "$PROBES/memory" $PID
 call again('select trap(9)', 50000);
-\! ps -o rss= -p $PID
+\! "$PROBES/memory" $PID
 Q
 sql -q -f leak.sql > leak.out; set -- $(cat leak.out)
 [ $# = 3 ] || { bad "three memory readings" "$(cat leak.out)"; exit; }

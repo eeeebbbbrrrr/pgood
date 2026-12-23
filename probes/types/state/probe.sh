@@ -57,9 +57,9 @@ create function pg_temp.churn() returns void language plpgsql as \$\$ begin for 
 select 'x' from pg_temp.churn();
 select pg_backend_pid() pid \\gset
 \\setenv BPID :pid
-\\echo \`awk '/VmRSS/ {print \$2}' /proc/\$BPID/status 2>/dev/null || ps -o rss= -p \$BPID\`
+\\echo \`"$PROBES/memory" \$BPID\`
 select 'x' from pg_temp.churn();
-\\echo \`awk '/VmRSS/ {print \$2}' /proc/\$BPID/status 2>/dev/null || ps -o rss= -p \$BPID\`
+\\echo \`"$PROBES/memory" \$BPID\`
 S
   sql -q -v so="$PWD/rt.so" -f g.sql | awk '/^ *[0-9]+ *$/ {v[++k] = $1} END {printf "%d\n", (v[2] - v[1]) / 1024}'; }
 g=$(growth ""); is "200,000 states leave no memory behind" yes "$([ "$g" -lt 8 ] && echo yes || echo "$g MB")"

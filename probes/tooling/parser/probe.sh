@@ -2,7 +2,7 @@
 # needs: blood
 . "$PROBES/tooling/common/blood-src.sh"
 # A workspace member must be a real directory. The copy shares blocks with the original where the filesystem can.
-copy() { if [ "$OS" = darwin ]; then cp -Rc "$1" "$2"; else cp -R --reflink=auto "$1" "$2"; fi; }
+copy() { if [ "$OS" = darwin ]; then cp -Rc "$1" "$2" 2>/dev/null || { rm -rf "$2"; cp -R "$1" "$2"; }; else cp -R --reflink=auto "$1" "$2"; fi; }
 must copy "$BLOOD_SRC/compiler" compiler; mkdir pkg; for p in verify diff binfmt core; do must copy "$BLOOD_SRC/pkg/$p" "pkg/$p"; done
 must blood build reader.main --release -o reader.out
 note "reader: $(($(wc -c < reader.out) / 1024)) kB; its Blood store: $(du -sm .blood | cut -f1) MB"
