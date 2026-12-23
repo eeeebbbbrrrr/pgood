@@ -1,0 +1,53 @@
+/// Databases that are not UTF-8 (02 section 3.3, 03 section 5.3). A backend can be told that it is in one.
+namespace runtime_tests
+
+/// Runs `body` as in a database of this encoding.
+priv fn within_encoding<T>(encoding: u32, body: () -> T from { body } fails E) -> T needs { pgsys.Raw } fails { pgood.Error, E } {
+    // Else Postgres uses the conversion that it chose when the session began: none.
+    let _ = query("set local client_encoding = 'latin2'")?
+    pgsys.SetDatabaseEncoding(encoding.to_i32())?
+    defer { try { pgsys.SetDatabaseEncoding(pgsys.PG_UTF8.to_i32())? } catch { _ => {} } }
+    body()?
+}
+/// What Postgres has, byte for byte, and what Blood reads.
+priv fn round_trip(cx: pgood.Context, s: str) -> (Vec<u8>, str) needs { pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+    let t = cx.text(s)?
+    (pgood.Bytea.from_datum(cx, t.datum()).as_bytes()?.to_vec(), t.as_str()?.to_owned())
+}
+
+@pg.test
+pub fn text_is_converted_both_ways(cx: pgood.Context) needs { pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+    let (stored, back) = within_encoding(pgsys.PG_LATIN1) { round_trip(cx, "é!")? }?
+    assert stored == [233u8, 33u8] && back == "é!"
+    let (stored, back) = within_encoding(pgsys.PG_LATIN1) { round_trip(cx, "plain")? }?
+    assert stored.len() == 5 && back == "plain"
+    let (stored, back) = within_encoding(pgsys.PG_SQL_ASCII) { round_trip(cx, "é")? }?
+    assert stored == [195u8, 169u8] && back == "é"
+}
+@pg.test(sqlstate: "22P05", error: "has no equivalent in encoding")
+pub fn a_character_that_the_server_does_not_have(cx: pgood.Context) needs { pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+    let _ = within_encoding(pgsys.PG_LATIN1) { round_trip(cx, "漢")? }?
+}
+@pg.test(sqlstate: "22021", error: "invalid byte sequence")
+pub fn bytes_that_are_not_text(cx: pgood.Context) needs { pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+    let b = cx.bytes([255u8, 254u8])?
+    let _ = within_encoding(pgsys.PG_SQL_ASCII) { pgood.Text.from_datum(cx, b.datum()).as_str()?.len() }?
+}
+/// The message as Postgres would send it: its bytes.
+priv fn message_in(encoding: u32, m: str) -> Vec<u8> needs { pgsys.Raw } fails { pgood.Error } {
+    within_encoding(encoding) {
+        pgood.hand_over(pgood.Error.new(pgood.INTERNAL_ERROR, m))
+        let p = pgsys.ErrorData.message(pgood.waiting()).read()
+        let b: Vec<u8> = []
+        let i: u64 = 0
+        while p.read_at(i) != 0 { b.push(p.read_at(i)); i += 1 }
+        pgood.discard(pgood.Error.new(0, ""))
+        b
+    }?
+}
+@pg.test
+pub fn an_error_message_is_never_lost_to_an_encoding() needs { pgsys.Raw } fails { pgood.Error } {
+    assert message_in(pgsys.PG_LATIN1, "é!")? == [233u8, 33u8]
+    assert message_in(pgsys.PG_LATIN1, "漢!")? == ['?', '?', '?', '!']
+    assert message_in(pgsys.PG_SQL_ASCII, "é")? == [195u8, 169u8]
+}

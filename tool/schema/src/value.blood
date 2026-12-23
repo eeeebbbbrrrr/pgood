@@ -77,6 +77,8 @@ pub fn taken(typ: str, n: u64, strict: bool) -> Option<Taken> {
         let gives: Vec<str> = ["(uint64) ARR_DATA_PTR(v$n)", "ArrayGetNItems(ARR_NDIM(v$n), ARR_DIMS(v$n))", "array_contains_nulls(v$n)"]
         k.gives = if strict { move gives } else { ["v$n ? $g : 0" for g in gives] }
     } else { return .None }
+    // An `Option<str>` owns its text, so that is a copy. `Option<view str>` is not.
+    if own is .Some(o) && o == "str" { k.value.push(".to_owned()") }
     if own.is_some() { k.value = "(if ${k.null} { .None } else { .Some(${k.value}) })" }
     .Some(k)
 }

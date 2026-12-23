@@ -91,14 +91,14 @@ pub fn array_out<T: IntoCell, E: Shaped>(v: [T]) -> u64 needs { pgsys.Raw } fail
     let words: Vec<u64> = Vec.with_capacity(v.len())
     let nulls: Vec<bool> = Vec.with_capacity(v.len())
     for x in v {
-        let problem: Option<Error> = .None
+        let problem: i32 = 0
         IntoCell.emit(x) { c => match c {
             .Null => { words.push(0); nulls.push(true) }
             .Word { w } => { words.push(w); nulls.push(false) }
-            .Text { s } => { try { words.push(text_out(s)?); nulls.push(false) } catch { e => problem = .Some(move e) } }
-            .Bytes { b } => { try { words.push(bytes_out(b)?); nulls.push(false) } catch { e => problem = .Some(move e) } }
+            .Text { s } => { try { words.push(text_out(s)?); nulls.push(false) } catch { e => problem = e.state } }
+            .Bytes { b } => { try { words.push(bytes_out(b)?); nulls.push(false) } catch { e => problem = e.state } }
         } }
-        if problem is .Some(e) { fail move e }
+        if problem != 0 { fail if waiting().is_null() { Error.new(problem, "an element of the array is too long, or contains a zero byte") } else { read(waiting()) } }
     }
     construct(words, nulls, s)?
 }

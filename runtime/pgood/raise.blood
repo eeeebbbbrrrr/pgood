@@ -12,7 +12,7 @@ priv fn c_string_in(c: std.ffi.MutPtr<pgsys.MemoryContextData>, s: str) -> std.f
     let b: [u8] = s
     if std.bytes.find_byte(b, 0, b.len(), 0) < b.len() { return c_string_in(c, s.replace("\0", "\\0"))? }
     if std.bytes.find_non_ascii(b, 0, b.len()) < b.len() && pgsys.GetDatabaseEncoding() != pgsys.PG_UTF8.to_i32() { return converted(c, s)? }
-    copied(c, address_of<u8>(b), b.len())?
+    copied_all(c, b)?
 }
 /// An error about an error is worse than a lossy message: if it cannot be converted, `?` stands for what is not ASCII.
 priv fn converted(c: std.ffi.MutPtr<pgsys.MemoryContextData>, s: str) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error } {
@@ -23,9 +23,11 @@ priv fn converted(c: std.ffi.MutPtr<pgsys.MemoryContextData>, s: str) -> std.ffi
     } catch { e => {
         if before.is_null() { discard(move e) }
         let plain: Vec<u8> = [if x < 128 { x } else { '?' } for x in std.bytes.of_str(s)]
-        copied(c, address_of<u8>(plain), plain.len())?
+        copied_all(c, plain)?
     } }
 }
+/// The bytes are a parameter, so they live until they have been read.
+priv fn copied_all(c: std.ffi.MutPtr<pgsys.MemoryContextData>, b: [u8]) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error } { copied(c, address_of<u8>(b), b.len())? }
 priv fn copied(c: std.ffi.MutPtr<pgsys.MemoryContextData>, from: u64, n: u64) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error } {
     let p = std.ffi.MutPtr.from_raw<u8>(pgsys.MemoryContextAlloc(c, n + 1)?.raw())
     let at = std.ffi.Ptr.from_raw<u8>(from)
