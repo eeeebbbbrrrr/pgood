@@ -1,0 +1,19 @@
+/// Pointers to the fields of an author's own struct.
+namespace runtime_tests
+
+@derive(Copy) @repr(C) pub struct Inner { pub a: i8, pub b: i32 }
+@derive(Copy) @repr(C) pub struct Mixed { pub flag: bool, pub small: i16, pub name: [u8; 5], pub inner: Inner, pub big: f64, pub last: i8 }
+
+/// What is written through the pointers is what the whole struct has, so the offsets are those of the compiler.
+@pg.test pub fn pointers_to_fields(cx: pgood.Context) needs { pgsys.Raw } fails { pgood.Error } {
+    let p: std.ffi.MutPtr<Mixed> = cx.zeroed()?
+    Mixed.flag(p).write(true)
+    Mixed.small(p).write(-2i16)
+    Mixed.name(p).write([1u8, 2, 3, 4, 5])
+    Inner.b(Mixed.inner(p)).write(70000)
+    Mixed.big(p).write(0.5)
+    Mixed.last(p).write(7i8)
+    let m = p.read()
+    assert m.flag && m.small == -2i16 && m.name[0] == 1u8 && m.name[4] == 5u8
+    assert m.inner.a == 0i8 && m.inner.b == 70000 && m.big == 0.5 && m.last == 7i8
+}

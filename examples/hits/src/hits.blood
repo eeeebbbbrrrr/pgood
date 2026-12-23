@@ -84,7 +84,7 @@ fn made(p: Place, key: std.ffi.MutPtr<()>) -> i64 needs { pgapi.Backend, pgsys.R
     }
     pgsys.pg_atomic_add_fetch_u64(count_of(c), 1)?.to_i64()
 }
-fn count_of(c: std.ffi.MutPtr<()>) -> std.ffi.MutPtr<pgsys.pg_atomic_uint64> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(c.raw() + NAME) }
+fn count_of(c: std.ffi.MutPtr<()>) -> std.ffi.MutPtr<pgsys.pg_atomic_uint64> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(Counter.count(std.ffi.MutPtr.from_raw<Counter>(c.raw())).raw()) }
 
 /// Every counter.
 @pg.fn(returns_table: "name, hits")

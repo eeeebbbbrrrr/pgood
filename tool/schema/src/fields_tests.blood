@@ -1,0 +1,13 @@
+namespace schema
+
+priv fn places_of(text: str) -> str { try { let f = source.read("a.blood", text)?; owns(f.items).field_places(f.items) } catch { _ => "mistake" } }
+test "a repr(C) struct has a function for each field, and others have none" {
+    let t = places_of("namespace a\n@repr(C) pub struct C { pub name: [u8; 64], pub count: u64 }\npub struct D { pub x: i32 }\n")
+    assert t.contains("pub fn C.name(p: std.ffi.MutPtr<C>) -> std.ffi.MutPtr<[u8;64]>")
+    assert t.contains("place_(place_(0u64, std.mem.align_of<[u8;64]>()) + std.mem.size_of<[u8;64]>(), std.mem.align_of<u64>())")
+    assert !t.contains("D.x")
+}
+test "a function of the author's keeps its name" {
+    let t = places_of("namespace a\n@repr(C) pub struct C { pub n: u64, pub m: u64 }\npub fn C.n(c: C) -> u64 { c.n }\n")
+    assert !t.contains("fn C.n(") && t.contains("fn C.m(")
+}

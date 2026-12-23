@@ -1,0 +1,23 @@
+/// Pointers to the fields of an author's own `@repr(C)` struct, as the structs of `pgsys` have them: `Counter.count(p)` is the
+/// address of `count` in the `Counter` at `p`. For what lies in memory that Postgres gives out, such as an entry of a hash table.
+namespace schema
+
+/// The offset is a sum of sizes that the compiler knows, so nothing is computed when it runs. A function that the author wrote
+/// under the name of a field stays, and the field has none.
+pub fn Owns.field_places(o: Owns, items: Vec<source.Item>) -> str {
+    let out = ""
+    for i in items {
+        if !(i.attributes.any { a => a == "repr(C)" }) { continue }
+        if i.kind is .Struct { generic: true, .. } { continue }
+        let name = i.name()
+        let sum = "0u64"
+        for f in o.structs.lookup(i.path) ?? [] {
+            let at = "place_($sum, std.mem.align_of<${f.typ}>())"
+            if !o.functions.contains_str("${i.path}.${f.name}") {
+                out.push("pub fn $name.${f.name}(p: std.ffi.MutPtr<$name>) -> std.ffi.MutPtr<${f.typ}> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(p.byte_add($at).raw()) }\n")
+            }
+            sum = "$at + std.mem.size_of<${f.typ}>()"
+        }
+    }
+    if out.is_empty() { out } else { "@inline(always) priv fn place_(end: u64, align: u64) -> u64 { (end + align - 1) / align * align }\n$out" }
+}

@@ -50,6 +50,18 @@ pub extern service Handlers {
 
 A function that `needs { Handlers }` gets the address with `Handlers.reload().raw()`. Never call it. The name must also be in `package.blood`, and `pgood check` says so: `ffi: Ffi { symbols: ["SignalHandlerForConfigReload"] }`.
 
+## The fields of a struct in memory of Postgres
+
+An entry of a shared hash table is at an address, and other sessions may change it. Then you want a pointer to one field, not a copy of the struct. In a package with `ffi: Ffi {}`, each field of a `pub` struct with `@repr(C)` has a function for that, as in the structs of `pgsys`:
+
+```blood
+@derive(Copy) @repr(C) pub struct Counter { pub name: [u8; 64], pub count: u64 }
+
+pgsys.pg_atomic_add_fetch_u64(std.ffi.MutPtr.from_raw(Counter.count(c).raw()), 1)?      // c: std.ffi.MutPtr<Counter>
+```
+
+[`hits`](../examples/hits) counts in this way.
+
 ## Values that stay
 
 A Blood value ends with the call. To keep one, take a parameter of one of these types. It is no argument in SQL, and the type that it keeps must be `pub`:
