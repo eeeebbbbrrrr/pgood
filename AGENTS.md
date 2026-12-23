@@ -39,6 +39,11 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
 
 - **The main work is teaching Blood's compiler Postgres's rules.** The generator infers how each Postgres function must be used from its source and callers, and states it with services, linear types, borrows, `Option` and `fails`. Write a rule by hand only for what cannot be inferred.
 - **Catch misuse at compile time. Add no runtime checks for it**, in C or in Blood. What the types cannot catch gets one sentence of documentation; it is the programmer's decision.
+- **Use Blood's verification** (RAN on 0.0.19):
+  - A refined type, `type Attr = u32 where self >= 1 && self <= 1600`, is proved at compile time for unsigned ranges: a plain `u32` is refused until the code has tested it. Prefer this for ranges.
+  - `requires` and `ensures` are not proof. The compiler refuses only a literal that breaks them; anything else compiles and traps when it runs. Do not use them to catch misuse by an extension author.
+  - Protocols and state machines (nested subtransactions, locks, ports, installs) get a model in their tests with Blood's `verify` package, which tries every reachable state, and a broken variant that it must catch.
+  - Parsers, codecs and conversions get `verify.property` or `verify.compare` tests. Those sample; they do not prove.
 - **No logic in C.** Only generated wrappers, generated entry points, and one small helper that catches a Postgres error. If a fix seems to need special-case C, the design is wrong.
 - **Cleanup after an error belongs to Postgres.** Do not repair Postgres's state.
 - Bind only what Postgres's headers declare or refer to. No lists of external libraries.
