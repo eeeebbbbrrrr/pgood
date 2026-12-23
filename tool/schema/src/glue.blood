@@ -4,7 +4,7 @@ namespace schema
 
 /// `services`: what the author's functions may need, besides those that `provided` adds.
 /// `added`: Blood for the author's own namespace. `datums`: more of it, for a package that may call Postgres itself.
-pub struct Glue { pub added: str = "", pub datums: str = "", pub services: str, own: Owns, kinds: Vec<str> = [], pub typed: str = "", pub layers: Vec<str> = [], pub blood: str, pub c: str, pub tests: str, pub exports: Vec<str> }
+pub struct Glue { pub added: Beside = Beside {}, pub datums: Beside = Beside {}, pub services: str, own: Owns, kinds: Vec<str> = [], pub typed: str = "", pub layers: Vec<str> = [], pub blood: str, pub c: str, pub tests: str, pub exports: Vec<str> }
 pub struct Twice { pub name: str, pub first: str, pub second: str }
 /// What the layers of the author add for callbacks, as bindgen.implement writes it. `entries`: a function up to its body, what is
 /// provided around the body in this order, and the body.
@@ -49,8 +49,10 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
         match i.role { .Init | .Addresses => {}, .Callback | .LogHook => g.add_callback(i), .Function | .Test => g.add(i)?, .Trigger | .EventTrigger => g.add_trigger(i)?, .Named => g.add_named(i, index)? }
     }
     g.blood.push(g.own.functions())
-    g.added = "${g.own.endings()}${g.own.builders()}"
-    g.datums = "${g.own.from_datums()}${g.own.field_places(all)}"
+    g.own.endings(mut g.added)
+    g.own.builders(mut g.added)
+    g.own.from_datums(mut g.datums)
+    g.own.field_places(all, mut g.datums)
     for i in all { if i.note("type").is_some() { g.add_type(i) }; if i.note("aggregate") is .Some(n) { g.add_aggregate(i, n)? }; if i.note("series").is_some() { g.add_series(i)? } }
     g.add_kinds()
     if testing { g.add_testing() }

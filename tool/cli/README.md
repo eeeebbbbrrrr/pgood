@@ -18,6 +18,7 @@ cd ../runtime/tests                                # the first project that uses
 cd ../../tool/testing/live                         # the runner itself, on a project that goes wrong
 PGOOD=$PWD/../../../.dev/bin/pgood blood test src/live_tests.blood --timeout 120
 PGOOD=$PWD/../../../.dev/bin/pgood blood test src/new_tests.blood --timeout 300     # from `new` to a query, and wrong programs
+PGOOD=$PWD/../../../.dev/bin/pgood blood test src/docs_tests.blood --timeout 300    # the code in docs/, after a change to it
 ```
 
 [`tool/linux/run`](../linux/run) runs all of PGOOD's tests on Linux, in a container with Postgres 15 to 19. It needs only Docker. `PGOOD_LIVE=1 tool/linux/run` also builds a Postgres and runs development servers; without Docker: `PGOOD_LIVE=/an/empty/directory blood test --tag live`.

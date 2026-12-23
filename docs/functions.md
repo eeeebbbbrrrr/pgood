@@ -190,6 +190,7 @@ select highest('pass 1 5 3'), back('pass 1 5 3');
 - **Return a `NewWalk`**, or a `Walk` that you were given. One that is unchanged is not copied.
 - **To make a large value, or many**, write it where Postgres will read it. pgood makes a `WalkBuilder` with a method for each field:
 
+  <!-- more -->
   ```blood
   @pg.fn(immutable, parallel_safe)
   pub fn raised(cx: pgood.Context, w: Walk, by: f64) -> pgood.Made<Walk> from { cx } needs { pgood.Mem } fails { pgood.Error } {
@@ -206,6 +207,12 @@ select highest('pass 1 5 3'), back('pass 1 5 3');
 - **To read a part of a large value**, take a `pgood.Stored<Walk>`. All fields but the last are in `w.head`, and `w.text(cx, 0, 10)?` fetches a part of the last. So put what is searched first, and what is large last. [`lookup.blood`](../examples/bloodstore/src/lookup.blood) finds one key in a map that way.
 - **A modifier**, as in `walk(3)`, is one more `impl` on the struct that is made. `modifier` makes a number of what is in the parentheses, and Postgres stores that with the column. `fit` gets every value that goes in there.
 
+<!-- with:
+@pg.test pub fn walks() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.rows("select highest('pass 1 5 3'), back('pass 1 5 3'), raised('pass 1 5 3', 2)")? == [["5", "pass 3.0 5.0 1.0", "pass! 3.0 7.0 5.0"]]
+}
+-->
+<!-- more -->
 ```blood
 /// `walk(3)`: a walk of 3 steps.
 impl pgood.Modified for NewWalk {

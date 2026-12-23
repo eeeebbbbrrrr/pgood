@@ -955,7 +955,7 @@ The tool is always built with plain `blood build`, never with `pgood`.
 | TOOLING-18 | `package`: tar, symbols, licenses, any CPU **Done** (12.2) | TOOLING-7, BINDINGS-W11 | a tar built in each container installs, loads and is removed; no local path in any shipped file; two builds are identical |
 | TOOLING-18b | `deb`, `rpm`, PGXN, after 1.0 | TOOLING-18 | packages install, upgrade and remove with the system's own tools |
 | TOOLING-19 | `doctor`, `clean` **Done** (2.2 says what was left out) | TOOLING-8 | each `doctor` check has been seen to find what it looks for |
-| TOOLING-20 | Templates, examples, documentation tests **First template, the example `careful` and a page about callbacks done** | TOOLING-11 | all build and pass on all majors; every documentation block compiles |
+| TOOLING-20 | Templates, examples, documentation tests **Done**: `tool/testing/live/src/docs_tests.blood` compiles each block of the pages and runs the tests in them, `tool/tutorial/run` does the tutorial. The sketches in `docs/plan` stay out | TOOLING-11 | all build and pass on all majors; every documentation block compiles |
 | TOOLING-21 | The runs of section 14, each one command | TOOLING-11, TOOLING-12, RULES-W10 | all pass; the clean machine passes offline after `init` |
 | TOOLING-22 | Archives and installer **Ready** (12.4), made by hand on each host; no release yet | TOOLING-18 | a release installs on three hosts with only documented prerequisites |
 | TOOLING-23 | `[[library]]`, after 1.0 | TOOLING-22 | two libraries that need different versions of a third are refused with both names; a library's entities and tests work in two extensions |

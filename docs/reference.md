@@ -2,7 +2,7 @@
 
 <!-- Made from the sources of pgood by `pgood show pgood`. Do not edit. -->
 
-All that `pgood` itself offers. A `?` behind a signature says that the call can fail, so that it needs a `?` in your code too. `pgood show NAME` prints everything about one of these, with what the calling function `needs`, and knows Postgres's own functions as well. How things are used together is in the [other pages](README.md).
+All that `pgood` itself offers. A `?` behind a signature says that the call can fail, so that it needs a `?` in your code too. `pgood show NAME` prints everything about one of these, with what the calling function `needs`, and knows Postgres's own functions as well. How things are used together is in the [other pages](README.md), and in the [recipes](recipes.md).
 
 ## Memory, and values made in it
 
@@ -321,6 +321,7 @@ out.finish()
 **`pgood.Any`** A value whose type the caller of the function decided. It can be NULL.
 
 - `oid: pgsys.Oid`
+- `Any.from_datum(cx: Context, oid: pgsys.Oid, d: Option<pgsys.Datum>) -> Any`: A value from anywhere, such as a column of a query: `.None` is NULL. `d` must be of the type `oid`, and last as long as `cx`.
 - `Any.is_null(a: Any) -> bool`: Whether it is NULL.
 - `Any.datum(a: Any) -> Option<pgsys.Datum>`: The Datum itself, or `.None` for NULL.
 - `Any.get<T: Element + Shaped + Copy>(move a: Any) -> Option<T>` ?: The value as a `T`, or `.None` for NULL: `a.get<i32>()?`, `a.get<pgood.Text>()?`. If it is of another type, that is an error.

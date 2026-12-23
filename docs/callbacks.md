@@ -49,6 +49,10 @@ pub layer OnStart: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
 }
 ```
 
+<!-- with:
+fn look_around() fails { pgood.Error } { }
+-->
+
 **Majors.** A parameter that only some majors have does not matter until you name it, so one layer usually does for all. If a hook itself exists only in some, put `@pg.only(min: 18)` above the layer.
 
 ## Reading what you are given
@@ -59,6 +63,11 @@ A function that wants a C string gets one from a context: `pgapi.Transaction.SPI
 
 To return a struct, put it where Postgres can keep it:
 
+<!-- in:
+fn built(cx: pgapi.MemoryContext, n: f64, m: f64) -> view pgapi.IndexBuildResult from { cx } needs { pgsys.Raw } fails { pgood.Error } {
+HERE
+}
+-->
 ```blood
 pgapi.IndexBuildResult.lent(cx, pgapi.put(cx, pgsys.IndexBuildResult { heap_tuples: n, index_tuples: m })?)
 ```
@@ -82,14 +91,22 @@ pub fn work(arg: pgsys.Datum) needs { pgapi.Backend, pgsys.Raw } fails { pgood.E
 - **An error** that leaves the function is raised as Postgres expects it. It ends a worker, and Postgres starts that again after `bgw_restart_time`.
 - **A worker starts without a transaction**, although `needs { pgapi.Transaction }` compiles there: `StartTransactionCommand` is in that service. Call it before anything else of the service.
 
-A module gives Postgres a table of functions. Write the layers, and return the whole table:
+A module gives Postgres a table of functions. Write a layer for each function that it has, and return the whole table:
 
 ```blood
+/// The parameters are those of 16 and later.
+pub layer Archive: pgapi.ArchiveModuleCallbacks_archive_file_cb_calls {
+    fn archive_file_cb(state: Option<view pgapi.ArchiveModuleState>, file: pgapi.CString, path: pgapi.CString) -> bool { copied(file, path) }
+}
 @pg.export(name: "_PG_archive_module_init", type: "ArchiveModuleInit")
 pub fn module(cx: pgood.Context) -> pgsys.ArchiveModuleCallbacks needs { pgapi.ArchiveModuleCallbacks_table, pgsys.Raw } fails { pgood.Error } {
     pgapi.ArchiveModuleCallbacks_table.fill(cx.zeroed<pgsys.ArchiveModuleCallbacks>()?.read())
 }
 ```
+
+<!-- with:
+fn copied(file: pgapi.CString, path: pgapi.CString) -> bool { false }
+-->
 
 Postgres 15 passes the table in, and later versions want its address. This is right for both: `pgood` writes the table where the caller wants it, or keeps it for as long as the process runs. `_PG_output_plugin_init` with the type `LogicalOutputPluginInit` works the same way. For the function that runs when the library loads, use `@pg.init`.
 
@@ -97,6 +114,7 @@ Postgres 15 passes the table in, and later versions want its address. This is ri
 
 Some functions of Postgres take a callback and a pointer for you. Name the type of your state in the layer:
 
+<!-- sketch -->
 ```blood
 pub layer EachRow: callbacks.table_index_build_scan_callback {
     fn call(index: pgapi.Relation, .., mut state: Rows) fails { pgood.Error } { .. }

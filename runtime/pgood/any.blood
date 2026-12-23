@@ -6,6 +6,8 @@ namespace pgood
 /// A value whose type the caller of the function decided. It can be NULL.
 @derive(Copy) pub struct Any { pub oid: pgsys.Oid, priv d: u64, priv null: bool, priv at: view Context }
 
+/// A value from anywhere, such as a column of a query: `.None` is NULL. `d` must be of the type `oid`, and last as long as `cx`.
+pub fn Any.from_datum(cx: Context, oid: pgsys.Oid, d: Option<pgsys.Datum>) -> Any from { cx } needs { std.Unsafe } { Any { oid, d: match d { .Some(x) => x.v, .None => 0 }, null: d is .None, at: cx } }
 /// Whether it is NULL.
 pub fn Any.is_null(a: Any) -> bool { a.null }
 /// The Datum itself, or `.None` for NULL.

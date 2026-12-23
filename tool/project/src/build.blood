@@ -154,8 +154,8 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
     for s in past.steps { if s.to != p.settings.control.version { scripts.push((s.to.clone(), s.text.clone())) } }
     let now = glue.exports.clone()
     glue.add_gone(schema.gone(scripts, glue.exports), p.settings.control.name)
-    let types = if base.read("${p.root}/package.blood")?.contains("ffi: Ffi") { "${glue.added}${glue.datums}" } else { glue.added.clone() }
-    if types != "" { sources.push(("src/pgood_types.blood", "namespace ${p.name}\n$types")) }
+    let types: Vec<schema.Beside> = if base.read("${p.root}/package.blood")?.contains("ffi: Ffi") { [glue.added.clone(), glue.datums.clone()] } else { [glue.added.clone()] }
+    for f in schema.files_beside(types) { sources.push(f.clone()) }
     let c = p.settings.control.clone()
     let builtins: Vec<schema.Builtin> = []
     schema.add_builtins(mut builtins, i.major, base.read("${i.share}/postgres.bki")?)

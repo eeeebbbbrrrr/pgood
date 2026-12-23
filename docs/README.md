@@ -10,6 +10,7 @@
 | [Hooks and callbacks](callbacks.md) | have Postgres call your code: planner, executor, index access methods, transactions |
 | [Working with the server](server.md) | write SQL of your own, run code at start, keep values between calls, go on after an error |
 | [Tests](testing.md) | test it, also with commits, workers and more than one session |
+| [Recipes](recipes.md) | copy a setting, a query with typed results, an aggregate, an error with a hint, a cached lookup |
 | [Reference](reference.md) | see all that `pgood` itself offers, and all annotations, a line for each |
 | [Releases and upgrades](upgrades.md) | give those who have an old version a way to the new one |
 | [Examples](../examples/README.md) | copy something that works. One for each kind of thing, and a large one |

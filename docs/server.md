@@ -17,6 +17,10 @@ Whatever has no annotation is SQL that you write, at the top level of a source:
     """)
 ```
 
+<!-- with:
+@pg.fn pub fn check_rules() { }
+-->
+
 - **`requires`** says what must be there before: functions and types of yours by their names in Blood, other blocks by their `name`. `pgood` puts the script in order.
 - **`creates`** says what the block makes, so that what uses it comes later: `[table: "rules"]`, `[function: check_rules]`, or `[type: Point, name: "point3"]`, with the names in Blood for the last two.
 - `position: "first"` or `"last"` puts one block before or after everything else.
@@ -89,7 +93,15 @@ An entry of a shared hash table is at an address, and other sessions may change 
 
 ```blood
 @derive(Copy) @repr(C) pub struct Counter { pub name: [u8; 64], pub count: u64 }
+```
 
+<!-- in:
+fn count_up(c: std.ffi.MutPtr<Counter>) -> u64 needs { pgsys.Raw } fails { pgood.Error } {
+HERE
+}
+-->
+<!-- more -->
+```blood
 pgsys.pg_atomic_add_fetch_u64(std.ffi.MutPtr.from_raw(Counter.count(c).raw()), 1)?      // c: std.ffi.MutPtr<Counter>
 ```
 
@@ -114,6 +126,10 @@ pub struct Model { words: Vec<str> }
 }
 ```
 
+<!-- with:
+fn load() -> Model fails { pgood.Error } { Model { words: ["a"] } }
+-->
+
 | | Lasts | Shared by |
 |---|---|---|
 | `pgood.Cache<T>` | as long as the query runs | the calls from one place in the query |
@@ -129,6 +145,12 @@ pub struct Model { words: Vec<str> }
 
 `catch` gives you the error, but Postgres still counts it as raised: when your function returns, the statement ends with it. That is on purpose, because an error of Postgres can leave a transaction half done. To go on, do two things: undo what the failed call did, with a subtransaction, and say that you have dealt with the error:
 
+<!-- in:
+fn risky() fails { pgood.Error } { }
+@pg.fn pub fn careful(cx: pgood.Context) needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error } {
+HERE
+}
+-->
 ```blood
 let owner = pgsys.Globals.CurrentResourceOwner().read()
 let part = pgapi.Transaction.BeginInternalSubTransaction(.None)?

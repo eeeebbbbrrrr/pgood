@@ -1,0 +1,65 @@
+/// Every block of Blood in the pages compiles, and the tests in it pass. Each block is a file that is
+/// named for its page and line. Comments that a reader does not see complete a block:
+///
+///     <!-- with:      what follows belongs to the block before, such as a test of it
+///     <!-- in:        the block before which this stands is part of this code, at the line HERE
+///     <!-- more -->   the block goes on where the one before ended
+///     <!-- sketch --> the block is no code that could compile
+///
+/// `..` in a body is left out. docs/tutorial.md is not here: tool/tutorial/run does what it says.
+namespace live
+
+struct Page { files: Vec<(str, str)> }
+
+fn Page.read(mut p: Page, name: str, text: str) {
+    let lines = [l.clone() for l in text.split("\n")]
+    let frame = ""
+    let (more, sketch) = (false, false)
+    let i: u64 = 0
+    while i < lines.len() {
+        let l = lines[i].trim().clone()
+        // A block in a list is indented.
+        let deep = lines[i].len() - lines[i].trim_start().len()
+        i += 1
+        if l == "<!-- more -->" { more = true; continue }
+        if l == "<!-- sketch -->" { sketch = true; continue }
+        let hidden = l == "<!-- with:" || l == "<!-- in:"
+        if !hidden && l != "```blood" { continue }
+        let line = i
+        let block = ""
+        while i < lines.len() && lines[i].trim() != (if hidden { "-->" } else { "```" }) {
+            if lines[i].trim() != ".." { block.push("${(if lines[i].len() >= deep { lines[i][deep..].clone() } else { "" }).replace("{ .. }", "{ }")}\n") }
+            i += 1
+        }
+        i += 1
+        if l == "<!-- in:" { frame = move block; continue }
+        if sketch { sketch = false; continue }
+        if !frame.is_empty() { block = frame.replace("HERE\n", block); frame = "" }
+        if hidden || more {
+            let (file, before) = p.files.pop() ?? ("", "")
+            p.files.push((move file, "$before\n$block"))
+            more = false
+            continue
+        }
+        let own = "${name}_$line"
+        p.files.push((own.clone(), if block.contains("namespace ") { move block } else { "namespace $own\n$block" }))
+    }
+}
+
+fn works(project: str, names: [str]) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    fresh(project)
+    defer { let _ = did(["stop", "-C", ".try/$project"]) }
+    let p = Page { files: [] }
+    for name in names { p.read(std.text.lower(name), std.sys.Fs.read_text(if name == "README" { "../../../README.md" } else { "../../../docs/$name.md" })?) }
+    assert !p.files.is_empty()
+    write(".try/$project/src/$project.blood", "namespace $project\n")
+    for (file, text) in p.files { write(".try/$project/src/$file.blood", text) }
+    write(".try/$project/package.blood", "Package {\n    name: \"$project\"\n    src: \"src\"\n    ffi: Ffi { symbols: [\"SignalHandlerForConfigReload\"] }\n    deps: [Dep { name: \"pgsys\", allow_ffi: true }]\n}\n")
+    for what in ["check", "test"] {
+        let said = did([what.clone(), "18", "-C", ".try/$project"])
+        if said.starts_with("code(") { std.test.expect(said, "") }
+    }
+}
+// Two, because an extension has one @pg.init.
+test "the code in the pages compiles, and does what they say" { provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } { works("pages", ["README", "callbacks", "functions", "server", "testing"])? } }
+test "and so does each recipe" { provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } { works("recipes", ["recipes"])? } }

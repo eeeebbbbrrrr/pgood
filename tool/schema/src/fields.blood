@@ -4,8 +4,7 @@ namespace schema
 
 /// The offset is a sum of sizes that the compiler knows, so nothing is computed when it runs. A function that the author wrote
 /// under the name of a field stays, and the field has none.
-pub fn Owns.field_places(o: Owns, items: Vec<source.Item>) -> str {
-    let out = ""
+pub fn Owns.field_places(o: Owns, items: Vec<source.Item>, mut out: Beside) {
     for i in items {
         if !(i.attributes.any { a => a == "repr(C)" }) { continue }
         if i.kind is .Struct { generic: true, .. } { continue }
@@ -14,10 +13,11 @@ pub fn Owns.field_places(o: Owns, items: Vec<source.Item>) -> str {
         for f in o.structs.lookup(i.path) ?? [] {
             let at = "place_($sum, std.mem.align_of<${f.typ}>())"
             if !o.functions.contains_str("${i.path}.${f.name}") {
-                out.push("pub fn $name.${f.name}(p: std.ffi.MutPtr<$name>) -> std.ffi.MutPtr<${f.typ}> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(p.byte_add($at).raw()) }\n")
+                if !out.has(i.path, "fn place_(") { out.push(i.path, "@inline(always) priv fn place_(end: u64, align: u64) -> u64 { (end + align - 1) / align * align }\n") }
+                out.push(i.path, "pub fn $name.${f.name}(p: std.ffi.MutPtr<$name>) -> std.ffi.MutPtr<${f.typ}> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(p.byte_add($at).raw()) }\n")
             }
             sum = "$at + std.mem.size_of<${f.typ}>()"
         }
     }
-    if out.is_empty() { out } else { "@inline(always) priv fn place_(end: u64, align: u64) -> u64 { (end + align - 1) / align * align }\n$out" }
 }
+priv fn Beside.has(b: Beside, path: str, what: str) -> bool { (b.all.get_cloned(path[0..path.rfind(".") ?? 0]) ?? "").contains(what) }

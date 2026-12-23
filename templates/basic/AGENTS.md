@@ -29,11 +29,13 @@ makes for each major.
 - `@pg.fn` makes a function callable from SQL. Its `///` comment becomes `COMMENT ON FUNCTION`. Options include
   `immutable`, `stable`, `parallel_safe`, `name: "sql_name"` and `requires: [other_function]`.
 - An error for the user: put `fails { pgood.Error }` in the signature, then
-  `fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "what is wrong")`. Do not use `assert` or a trap for that.
+  `fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "what is wrong")`, or with more to say `fail pgood.Error { state: .., message: .., hint: ".." }`. Do not use `assert` or a trap for that.
 - SQL of your own: `@pg.sql(name: "tables", """ CREATE TABLE .. """)` or `@pg.sql_file("sql/tables.sql")` at the top level.
 - Code for some majors only: `@pg.only(min: 17)` in front of a function, a statement or a field.
 - A value that stays for the session: a parameter `mut m: pgood.Session<T>` (or `pgood.Cache<T>`, for the query) and `m.get() { .. }`.
 - Code at the start of the library: `@pg.init`. Going on after a caught error takes `pgood.recover(e)?` and a subtransaction.
+- A setting, a query through SPI, an aggregate, an error with DETAIL and HINT, a cached lookup: copy from
+  https://github.com/eeeebbbbrrrr/pgood/blob/main/docs/recipes.md. All of it is tested.
 - Before you call something of Postgres, ask `pgood show NAME`. Do not search `.pgood/`: it has 100,000 lines.
 - `pgapi` has Postgres's functions with their rules in the types: what must be closed, what can be NULL, what needs a
   transaction. Prefer it. `pgsys` has all of the C API, with C's pointers and no rules. To call either, add

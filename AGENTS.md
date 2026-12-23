@@ -38,6 +38,7 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
 - What needs a real server is tested with `pgood test`: the runtime in `runtime/tests`, the bindings of each major in `tool/bindgen/tests`. PGOOD is its own first user.
 - **Nothing runs on GitHub.** No workflows, no Actions, not for releases either. Tests run on our own machines; Linux with `tool/linux/run`.
 - `tool/testing/live` runs a built `pgood` on a project that goes wrong. Run it after a change to the runner.
+- **Every block of Blood in `docs/` compiles**, also in `README.md`. After a change, run `src/docs_tests.blood` there: its first comment says how to complete a block with code that readers do not see. `docs/reference.md` is made by `pgood show pgood`.
 - Setup is shared. No test compiles the generator, generates bindings or starts a server for itself unless that is what it tests.
 
 ## Probes
