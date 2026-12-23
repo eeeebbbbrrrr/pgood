@@ -166,8 +166,8 @@ priv fn expand_command(words: Vec<str>, parts: Parts, o: InProject) -> u8 needs 
         let m = project.plan(j.p, j.w, i, false, j.paths)?
         let out: Vec<(str, str)> = []
         if parts.source { for (name, text) in m.sources { if name != "package.blood" { out.push((name.clone(), text.clone())) } } }
-        if parts.glue { out.push(("glue.blood", m.glue.blood.clone())) }
-        if parts.c_code { out.push(("entries.c", m.glue.c.clone())) }
+        if parts.glue { out.push(("glue.blood", m.readable_glue())) }
+        if parts.c_code { out.push(("entries.c", m.readable_c())) }
         if parts.sql { out.push((j.p.settings.control.script_file(), m.script.clone())) }
         let found = false
         for (name, whole) in out {

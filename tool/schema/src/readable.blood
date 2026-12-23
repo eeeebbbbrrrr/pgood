@@ -1,0 +1,161 @@
+/// The glue as `pgood expand` shows it. What Blood compiles has one line for each function, because a mistake is traced back
+/// by its line. Here the same words have one line for each statement, and above each function is where it comes from.
+namespace schema
+
+/// How long a line may get before a block that could stay in it is opened.
+priv const WIDTH: u64 = 90
+priv const LEGEND: str = """
+// How to read this. Postgres calls a function in C (`pgood expand --c`), and that calls one of these.
+// a0, a1:     the arguments, as Postgres passes them. a0_1 comes with a0, such as the length of a text.
+// s_, agg_:   the state of an aggregate, and the context in which it lives.
+// cx_:        the memory context of the call. What is made there lasts until Postgres has used the result.
+// provide:    what the functions of the extension may use.
+// hand_over:  gives an error to C, which raises it when Blood has returned.
+"""
+
+/// Where what starts with a name in the glue comes from.
+pub struct Origin { pub symbol: str, pub place: str }
+/// `types`: the items that types, sets and aggregates are made from.
+pub fn origins(items: Vec<source.Export>, types: Vec<source.Item>) -> Vec<Origin> {
+    let out: Vec<Origin> = []
+    for i in items { out.push(Origin { symbol: i.symbol(), place: "${i.file}:${i.line}  ${words_of(i)}" }) }
+    for i in types { let at = at_span(i.span)
+        for (note, symbol) in [("type", type_symbol(i.path)), ("series", series_symbol(i.path)), ("aggregate", aggregate_symbol(i.path))] { if i.note(note).is_some() { out.push(Origin { symbol: symbol.clone(), place: "${at.file}:${at.line}  @pg.$note ${i.path}" }) } } }
+    out
+}
+priv fn words_of(i: source.Export) -> str {
+    let result = if i.result is .Some(t) { " -> ${t.text}" } else { "" }
+    "${i.full_name()}(${std.text.join(["${p.name}: ${p.ty.text}" for p in i.params], ", ")})$result"
+}
+/// The place of the longest symbol that `name` is or begins with.
+priv fn origin(all: Vec<Origin>, name: str) -> str {
+    let (best, place) = (0u64, "")
+    for o in all { if (name == o.symbol || name.starts_with("${o.symbol}_")) && o.symbol.len() > best { best = o.symbol.len(); place = o.place.clone() } }
+    place
+}
+
+pub fn readable(blood: str, all: Vec<Origin>) -> str {
+    let out: Vec<str> = []
+    for item in split(blood, "\n") {
+        let rest = item.clone()
+        let lines: Vec<str> = []
+        if rest.starts_with("@export(\"") {
+            let end = closing(rest, 7) + 1
+            let from = origin(all, rest[9..end - 2])
+            if !from.is_empty() { lines.push("// $from") }
+            lines.push(rest[0..end].clone())
+            rest = rest[end..].trim().clone()
+        }
+        write(rest, 0, mut lines)
+        out.push(std.text.join(lines, "\n"))
+        // What is said at the top belongs to the first line of code.
+        if rest.starts_with("namespace ") { out.push(LEGEND.trim().clone()) }
+    }
+    std.text.join(out, "\n\n").replace("calls these.\n\nnamespace", "calls these.\nnamespace")
+}
+/// The same line above each function of the C.
+pub fn readable_c(c: str, all: Vec<Origin>) -> str {
+    let out: Vec<str> = []
+    for block in c.split("\n\n") {
+        let at = block.find("PG_FUNCTION_INFO_V1(entry_") ?? { out.push(block.clone()); continue }
+        let name = block[at + 26..].clone()
+        let from = origin(all, name[0..name.find(")") ?? 0])
+        out.push(if from.is_empty() { block.clone() } else { "/* $from */\n$block" })
+    }
+    std.text.join(out, "\n\n")
+}
+
+/// Writes one statement, with a line for each statement in the blocks that it opens.
+priv fn write(s: str, depth: u64, mut out: Vec<str>) {
+    let line = ""
+    let at: u64 = 0
+    while at < s.len() {
+        if s.byte(at) != '{' { let next = token_end(s, at)
+            line.push(s[at..next])
+            at = next
+            continue }
+        let end = closing(s, at)
+        let inner = s[at + 1..end].trim().clone()
+        if !opens(line, inner) { line.push(s[at..end + 1]); at = end + 1; continue }
+        let head = closure_head(inner)
+        let body = inner[head.len()..].trim().clone()
+        // `e => { a; b }` stays that: its braces are opened and closed on the same lines.
+        let close = "}"
+        if !head.is_empty() && body.starts_with("{") && closing(body, 0) == body.len() - 1 { body = body[1..body.len() - 1].trim().clone(); head.push(" {"); close = "} }" }
+        out.push("${indent(depth)}${line.trim()} {${if head.is_empty() { "" } else { " $head" }}".clone())
+        let arms = split(body, ";").len() == 1 && split(body, ",").len() > 1
+        for part in split(body, if arms { "," } else { ";" }) { write(part, depth + 1, mut out) }
+        line = close.clone()
+        at = end + 1
+    }
+    if !line.trim().is_empty() { out.push("${indent(depth)}${line.trim()}") }
+}
+priv fn indent(depth: u64) -> str { std.text.repeat("    ", depth) }
+/// `e =>` or `(a, b) =>` in front of the body of a closure.
+priv fn closure_head(inner: str) -> str {
+    let at = inner.find(" => ") ?? return ""
+    let names = inner[0..at]
+    for b in std.bytes.of_str(names) { if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' || b == ',' || b == ' ' || b == '(' || b == ')') { return "" } }
+    // A match has more than one arm.
+    if split(inner, ",").len() > 1 && split(inner, ";").len() == 1 { "" } else { inner[0..at + 3].clone() }
+}
+/// Whether the block after `before` gets lines of its own.
+priv fn opens(before: str, inner: str) -> bool {
+    let word = before.trim()
+    for w in ["provide", "needs", "fails", "from"] { if word.ends_with(w) { return false } }
+    if split(inner, ";").len() > 1 || inner.contains("provide {") { return true }
+    let at: u64 = 0
+    while at < inner.len() {
+        if inner.byte(at) == '{' { let end = closing(inner, at)
+            if opens(inner[0..at], inner[at + 1..end].trim()) { return true }
+            at = end + 1 } else { at = token_end(inner, at) }
+    }
+    // The fields of a struct stay together.
+    let last = word[(word.rfind(" ") catch { _ => 0u64 })..].trim()
+    let fields = !last.is_empty() && (last.byte(last.len() - 1) >= 'a' && last.byte(last.len() - 1) <= 'z') && last.contains(".")
+    !fields && before.len() + inner.len() > WIDTH
+}
+
+/// The parts of `s` between separators that are in no bracket and no string. A line that ends ends a statement too.
+priv fn split(s: str, by: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let (from, at): (u64, u64) = (0, 0)
+    while at < s.len() {
+        let b = s.byte(at)
+        if b == by.byte(0) || (b == '\n' && by == ";") { let part = s[from..at].trim()
+            if !part.is_empty() { out.push(part.clone()) }
+            at += 1
+            from = at
+            continue }
+        at = if b == '{' || b == '(' || b == '[' { closing(s, at) + 1 } else { token_end(s, at) }
+    }
+    let part = s[std.num.min(from, s.len())..].trim()
+    if !part.is_empty() { out.push(part.clone()) }
+    out
+}
+/// Where the bracket at `at` is closed, or the end.
+priv fn closing(s: str, at: u64) -> u64 {
+    let i = at + 1
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == '}' || b == ')' || b == ']' { return i }
+        i = if b == '{' || b == '(' || b == '[' { closing(s, i) + 1 } else { token_end(s, i) }
+    }
+    s.len() - 1
+}
+/// What follows the byte at `at`, or the string, character or comment that starts there.
+priv fn token_end(s: str, at: u64) -> u64 {
+    let b = s.byte(at)
+    if b == '/' && s[at..].starts_with("//") { return at + (s[at..].find("\n") ?? s.len() - at) }
+    if b == '\'' { let i = at + 1
+        while i < s.len() && s.byte(i) != '\'' { i += if s.byte(i) == '\\' { 2 } else { 1 } }
+        return std.num.min(i + 1, s.len()) }
+    if b != '"' { let i = at + 1
+        while i < s.len() && !s.is_char_boundary(i) { i += 1 }
+        return i }
+    let i = at + 1
+    while i < s.len() && s.byte(i) != '"' {
+        i = if s.byte(i) == '\\' { i + 2 } else if s.byte(i) == '$' && s[i + 1..].starts_with("{") { closing(s, i + 1) + 1 } else { i + 1 }
+    }
+    std.num.min(i + 1, s.len())
+}

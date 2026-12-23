@@ -1,0 +1,43 @@
+namespace schema
+
+test "the glue for people has a line for each statement, and says where it comes from" {
+    let all = [Origin { symbol: "pgood_fn_add", place: "src/a.blood:3  a.add(x: i32)" }, Origin { symbol: "pgood_fn_add_more", place: "src/a.blood:9  a.add_more()" }].to_vec()
+    let blood = """
+        /// The exports: C calls these.
+        namespace glue
+
+        @export("pgood_fn_add_more") pub fn pgood_fn_add_more(a0: u64) -> u64 { provide { A, B } { let cx_ = here(); try { let s = "{; $${f({ x => x })}"; give(P { x: 1, y: 2 }, s)? } catch { e => { hand_over(e); 0u64 } } } }
+        fn m_in(s: str) -> i32 fails { E } { match s { "first of all" => 1, "second of all" => 2, _ => fail E.new("nothing in the enum is called so", 5) } }
+        """
+    assert readable(blood, all).replace("${LEGEND.trim()}\n\n", "").trim_end() == """
+        /// The exports: C calls these.
+        namespace glue
+
+        // src/a.blood:9  a.add_more()
+        @export("pgood_fn_add_more")
+        pub fn pgood_fn_add_more(a0: u64) -> u64 {
+            provide { A, B } {
+                let cx_ = here()
+                try {
+                    let s = "{; $${f({ x => x })}"
+                    give(P { x: 1, y: 2 }, s)?
+                } catch { e => {
+                    hand_over(e)
+                    0u64
+                } }
+            }
+        }
+
+        fn m_in(s: str) -> i32 fails { E } {
+            match s {
+                "first of all" => 1
+                "second of all" => 2
+                _ => fail E.new("nothing in the enum is called so", 5)
+            }
+        }
+        """.trim_end()
+}
+test "the C says where it comes from too" {
+    let all = [Origin { symbol: "pgood_fn_add", place: "src/a.blood:3  a.add(x: i32)" }].to_vec()
+    assert readable_c("one\n\nextern x;\nPG_FUNCTION_INFO_V1(entry_pgood_fn_add);\nDatum", all) == "one\n\n/* src/a.blood:3  a.add(x: i32) */\nextern x;\nPG_FUNCTION_INFO_V1(entry_pgood_fn_add);\nDatum"
+}

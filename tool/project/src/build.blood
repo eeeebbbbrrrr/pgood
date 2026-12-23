@@ -94,6 +94,8 @@ priv fn callbacks(w: Projected, i: postgres.Install, paths: base.Paths, sources:
 
 /// Everything that is written for one major before any compiler runs. `testing` adds the @pg.test functions.
 pub struct Plan { pub major: u32, pub testing: bool, pub sources: Vec<(str, str)>, pub glue: schema.Glue, pub symbols: Vec<str>, pub script: str, pub control: str, pub compared: Vec<(str, source.Lines)>
+    /// Where what is in the glue comes from, for `pgood expand`.
+    pub origins: Vec<schema.Origin>
     /// It has hooks, so its library must be loaded where they are to work.
     pub hooks: bool
     pub past: History }
@@ -133,7 +135,7 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
     schema.add_builtins(mut builtins, i.major, base.read("${i.share}/postgres.bki")?)
     let ext = schema.Extension { name: c.name.clone(), major: i.major, relocatable: c.relocatable, extensions: c.extensions.clone(), library: c.library() }
     let script = schema.script(ext, entities, builtins) catch { schema.Problems { all } => fail faults_of(all, w) }
-    Plan { major: i.major, testing, past, sources, glue, symbols: j.symbols.clone(), script, control: c.text(i.major), compared, hooks: !j.init.is_empty() || here.any({ e => e.role == .LogHook }) }
+    Plan { major: i.major, testing, past, sources, glue, origins: schema.origins(here, items), symbols: j.symbols.clone(), script, control: c.text(i.major), compared, hooks: !j.init.is_empty() || here.any({ e => e.role == .LogHook }) }
 }
 
 priv fn faults_of(all: Vec<schema.Problem>, w: Projected) -> Faults { Faults { all: [Fault { more: f.more.clone(), ..fault(f.at.file, f.at.line.to_u64(), f.at.col.to_u64(), f.code, f.why, w.text(f.at.file)) } for f in all] } }
@@ -150,6 +152,10 @@ pub fn lock_for(p: Project, major: u32, testing: bool) -> str needs { std.sys.Fs
     base.put("${p.root}/.pgood/.gitignore", "*\n")?
     "${home(p, major)}/${if testing { "test" } else { "build" }}.lock"
 }
+
+/// For people. What is compiled has the same words.
+pub fn Plan.readable_glue(m: Plan) -> str { schema.readable(m.glue.blood, m.origins) }
+pub fn Plan.readable_c(m: Plan) -> str { schema.readable_c(m.glue.c, m.origins) }
 
 /// The Blood workspace of one major: Postgres's bindings with the runtime, the author's package, and the glue.
 pub fn assemble(p: Project, m: Plan, paths: base.Paths, b: Bindings) -> str needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {

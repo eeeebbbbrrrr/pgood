@@ -21,7 +21,7 @@ select with_tax(10, 0.1), with_tax(10, null);
 namespace geo
 ```
 
-`pgood expand` prints the SQL and the glue that come of it.
+`pgood expand` prints the SQL that comes of it. `pgood expand --glue add_change` shows the Blood that Postgres's call goes through before it reaches your function `add_change`, one statement per line and with the place in your source above it. `--c` shows the C in front of that.
 
 ## Which type to write
 
