@@ -91,25 +91,40 @@ pgood test --release  # with the build that `pgood install` makes
 
 ## Benchmarks
 
-Against `hstore`, with the same maps in both. Medians of nine runs, or five for the indexes, on PostgreSQL 18.7 and an Apple M4 Pro that had other work to do, one process, release build.
+Against `hstore`, with the same maps in both. Medians of nine runs, or of five to build an index. One machine and one run for both sides: an AMD Threadripper 3970X with other work to do, Debian, PostgreSQL 18, one process, release build.
 
 | | `hstore` | `bloodstore` |
 |---|---|---|
-| `->` in 200 maps of 970 kB, stored uncompressed | 226 ms | 29 ms |
-| `?` in the same maps | 209 ms | 20 ms |
-| `->` in 1,000,000 maps of five pairs | 117 ms | 148 ms |
-| `@>` in the same maps | 107 ms | 136 ms |
-| `\|\|` with one pair | 199 ms | 358 ms |
-| as text | 359 ms | 502 ms |
-| `@>` with two pairs, through GIN, in 300,000 maps | 33 ms | 11 ms |
-| `?` through GIN, in the same maps | 25 ms | 26 ms |
-| build the GIN index | 3.1 s | 3.2 s |
-| its size | 39 MB | 44 MB |
-| `@>` with one rare pair, through GiST, in the same maps | 5 ms | 15 ms |
-| build the GiST index | 6.8 s | 1.2 s |
-| its size | 14 MB | 21 MB |
+| **200 maps of 1,000 pairs, 970 kB each, outside their rows** | | |
+| `->`, stored uncompressed | 45 ms | 4.6 ms |
+| `?` | 45 ms | 3.4 ms |
+| `->`, compressed with `lz4` | 20 ms | 16 ms |
+| **1,000,000 maps of five pairs** | | |
+| `->` | 113 ms | 129 ms |
+| `?` | 107 ms | 106 ms |
+| `@>` | 126 ms | 128 ms |
+| `=` | 109 ms | 59 ms |
+| `\|\|` with one pair | 173 ms | 328 ms |
+| `-` of one key | 132 ms | 241 ms |
+| as text | 292 ms | 412 ms |
+| **300,000 maps of four or five pairs, GIN** | | |
+| `@>` with two pairs, 33,334 found | 34 ms | 12 ms |
+| `@>` with one rare pair, 10 found | 0.19 ms | 0.07 ms |
+| `?`, 30,000 found | 5.9 ms | 6.1 ms |
+| build the index | 2.2 s | 1.9 s |
+| its size | 21 MB | 27 MB |
+| **the same maps, GiST** | | |
+| `@>` with two pairs | 39 ms | 66 ms |
+| `@>` with one rare pair | 72 ms | 15 ms |
+| `?` | 19 ms | 32 ms |
+| build the index | 11.7 s | 1.2 s |
+| its size | 15 MB | 21 MB |
 
-So it is faster where a map is large and one key is wanted, and slower where maps are small. In the GIN search, two keys share their values: `hstore` stores keys and values apart, finds twice as many maps as fit, and reads them all. `bloodstore` stores pairs. Postgres decompresses a value from its start, so the gain is smaller for a compressed one. To store a column uncompressed, use `alter table t alter m set storage external`.
+- **Large maps.** `bloodstore` fetches the lengths, the keys and one value, and `hstore` all of the map. With `lz4` Postgres decompresses everything for any part, so little is gained.
+- **Small maps.** Reading 1,000,000 rows without looking into them takes 48 ms of each number. The search is as fast as `hstore`'s. `->` also has to make a text: the first memory that is taken for a row costs Postgres about 20 ns, and `hstore`, which copies every map before it reads it, has paid that already.
+- **Results.** `||`, `-` and the text of a small map take longer, because their code is general: it copies runs of pairs from any number of maps, and checks every place that it writes to. With 60 pairs both take the same time, within a tenth.
+- **GIN.** In the search for two pairs, two keys share their values. `hstore` stores keys and values apart, finds twice as many maps as fit, and reads them all. `bloodstore` stores pairs.
+- **GiST.** `bloodstore` finds fewer maps in vain, and takes longer to look at an entry of the index. For the rare pair, `hstore`'s index excluded no map at all. With another word it can be better.
 
 To see the first row yourself, run `pgood run --release`, and then:
 
