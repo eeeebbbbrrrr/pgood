@@ -65,6 +65,32 @@ pgapi.IndexBuildResult.lent(cx, pgapi.put(cx, pgsys.IndexBuildResult { heap_tupl
 
 A struct such as `IndexAmRoutine` has one service for the functions that Postgres always calls (`IndexAmRoutine_calls`) and one for each optional function (`IndexAmRoutine_amgettuple_calls`). Where Postgres calls some of them without a transaction too, those have a service of their own, such as `_DestReceiver_calls_anytime`. Here the operations have the names of the C members. `pgood` says which layer is missing. `pgapi.IndexAmRoutine_table.fill(r)` puts your functions into the struct. [The tests](../tool/bindgen/tests/src/callbacks.blood) have a small index access method.
 
+## A function that Postgres finds by its name
+
+Some functions are looked up in your library by name: the main function of a background worker, and the function with which a library says that it is an output plugin or an archive module. `@pg.export` puts one there. It makes no SQL.
+
+```blood
+/// `bgw_library_name` is this library, and `bgw_function_name` is "expire_main".
+@pg.export(name: "expire_main", type: "bgworker_main_type")
+pub fn work(arg: pgsys.Datum) needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } { .. }
+```
+
+- **`name:`** is the name in the library. Without it, that is the name of your function.
+- **`type:`** is the function type in Postgres's headers. `pgood check` compares your parameters and result with it, and says what to write if they differ. A pointer to a struct is a `std.ffi.MutPtr<pgsys.X>`, or a `pgapi.X` where `pgapi` has that type. A `pgood.Context` may be one more parameter, for what you make.
+- **An error** that leaves the function is raised as Postgres expects it. It ends a worker, and Postgres starts that again after `bgw_restart_time`.
+- **A worker starts without a transaction**, although `needs { pgapi.Transaction }` compiles there: `StartTransactionCommand` is in that service. Call it before anything else of the service.
+
+A module gives Postgres a table of functions. Write the layers, and return the whole table:
+
+```blood
+@pg.export(name: "_PG_archive_module_init", type: "ArchiveModuleInit")
+pub fn module(cx: pgood.Context) -> pgsys.ArchiveModuleCallbacks needs { pgapi.ArchiveModuleCallbacks_table, pgsys.Raw } fails { pgood.Error } {
+    pgapi.ArchiveModuleCallbacks_table.fill(cx.zeroed<pgsys.ArchiveModuleCallbacks>()?.read())
+}
+```
+
+Postgres 15 passes the table in, and later versions want its address. This is right for both: `pgood` writes the table where the caller wants it, or keeps it for as long as the process runs. `_PG_output_plugin_init` with the type `LogicalOutputPluginInit` works the same way. For the function that runs when the library loads, use `@pg.init`.
+
 ## A callback that you pass to a function
 
 Some functions of Postgres take a callback and a pointer for you. Name the type of your state in the layer:

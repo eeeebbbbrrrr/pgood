@@ -112,8 +112,9 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
     let here = w.items.filter { e => e.gate.has(i.major.to_u64()) && (testing || e.role != .Test) }
     let items: Vec<source.Item> = []
     for (_, s) in w.sources { for x in s.items { if x.gate.has(i.major.to_u64()) { items.push(x.clone()) } } }
+    let index = if here.any({ e => e.role == .Named }) { base.read("${bindings(paths, i)?.dir}/index.txt")? } else { "" }
     let entities = schema.entities(items, here, w.sql, i.major) catch { schema.Problems { all } => fail faults_of(all, w) }
-    let glue = schema.glue(here, items, testing, more) catch { schema.Twice { name, first, second } => {
+    let glue = schema.glue(here, items, testing, more, index) catch { schema.Twice { name, first, second } => {
         let at = second.split(":")
         let file = at[0].clone()
         let line = std.num.parse_u64(at[at.len() - 1]) ?? 1

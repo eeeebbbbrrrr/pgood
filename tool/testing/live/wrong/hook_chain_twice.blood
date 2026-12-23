@@ -7,4 +7,4 @@ pub layer OnStart: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
     }
 }
 
-// check src/wrong.blood:6:9: use of moved value `h` (moved at expr 3) — `.clone()` `h` before moving it [use_after_move]
+// check src/wrong.blood:6:9: use of moved value `h` — `.clone()` `h` before moving it [use_after_move]

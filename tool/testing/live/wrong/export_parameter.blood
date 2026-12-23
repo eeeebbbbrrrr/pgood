@@ -1,0 +1,5 @@
+namespace wrong
+
+@pg.export(type: "bgworker_main_type") pub fn work(arg: i64) { }
+
+// check src/wrong.blood:3:57: in C this parameter of `bgworker_main_type` is `Datum`: write `pgsys.Datum` [PG0105]

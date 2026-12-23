@@ -16,8 +16,9 @@ pub fn Glue.provided(g: Glue, body: str) -> str {
     "{ provide { ${g.services} } { provide { pgood.Mem.Live, pgood.Log.Live, pgood.testing.Server.Live${g.typed} } $inside } }"
 }
 
+/// `index`: what bindgen writes about the headers, for @pg.export.
 /// `all`: the items that make types. `testing`: also what `pgood test` asks for: faults, and what a test left behind.
-pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, more: Added = Added {}) -> Glue fails { Twice, source.Problem } {
+pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, more: Added = Added {}, index: str = "") -> Glue fails { Twice, source.Problem } {
     let seen: Map<str, str> = Map.new()
     let g = Glue { own: owns(all), services: "std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core", blood: "", c: "", tests: "", exports: ["Pg_magic_func"] }
     if testing { g.typed.push(", pgood.testing.Asserts.Live") }
@@ -40,7 +41,11 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
         let symbol = i.symbol()
         if seen.lookup(symbol) is .Some(first) { fail Twice { name: i.name.clone(), first, second: "${i.file}:${i.line}" } }
         seen.insert(symbol, "${i.file}:${i.line}")
-        match i.role { .Init | .Addresses => {}, .Callback | .LogHook => g.add_callback(i), .Function | .Test => g.add(i)?, .Trigger | .EventTrigger => g.add_trigger(i)? }
+        if i.role == .Named {
+            if seen.lookup(i.c_name) is .Some(first) { fail Twice { name: i.c_name.clone(), first, second: "${i.file}:${i.line}" } }
+            seen.insert(i.c_name.clone(), "${i.file}:${i.line}")
+        }
+        match i.role { .Init | .Addresses => {}, .Callback | .LogHook => g.add_callback(i), .Function | .Test => g.add(i)?, .Trigger | .EventTrigger => g.add_trigger(i)?, .Named => g.add_named(i, index)? }
     }
     g.blood.push(g.own.functions())
     g.added = g.own.endings()

@@ -93,6 +93,7 @@ string     = Blood string, raw string or """ block, WITHOUT interpolation: "$" i
 | `@pg.label`, `@pg.other` | an enum variant | its SQL label; the variant that receives labels the code does not know |
 | `@pg.state`, `@pg.session` | struct, or a function making one | no SQL; state that outlives a call (02, section 6.4) |
 | `@pg.callbacks` | a state struct | a Postgres callback table: FDW, index or table access method, custom scan, output plugin (07, section 5.5) |
+| `@pg.export(name:, type:)` | function | no SQL; a C function that Postgres finds in the library by `name`: a worker's main function, `_PG_output_plugin_init`, `_PG_archive_module_init`. `type` is a function type of the headers, with which the signature is compared (docs/callbacks.md) |
 | `@pg.init`, `@pg.settings`, `@pg.guc`, `@pg.hook`, `@pg.worker` | see 05 | no SQL; the tool generates the C entry |
 
 An annotated item must be `pub`: glue lives in another package, and Blood hides `priv` items from it even inside the same namespace (C3, RAN). The tool reports this itself, before Blood does.

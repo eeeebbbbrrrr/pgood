@@ -1,0 +1,7 @@
+namespace wrong
+
+@pg.export(name: "my-worker", type: "bgworker_main_type") pub fn named(arg: pgsys.Datum) { }
+@pg.export(name: "_PG_init") pub fn start() { }
+
+// check src/wrong.blood:3:1: `my-worker` cannot be the name of a function in C [PG0105]
+// check src/wrong.blood:4:1: `_PG_init` is written by pgood. Put @pg.init on the function that it calls [PG0105]

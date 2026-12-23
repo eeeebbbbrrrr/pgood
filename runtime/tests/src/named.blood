@@ -1,0 +1,51 @@
+/// Functions that Postgres looks for in the library by their name: @pg.export.
+namespace runtime_tests
+
+// ---- logical decoding: a plugin that says nothing about the changes
+
+@pg.export(name: "_PG_output_plugin_init", type: "LogicalOutputPluginInit")
+pub fn plugin(cb: std.ffi.MutPtr<pgsys.OutputPluginCallbacks>) needs { pgapi.OutputPluginCallbacks_table, pgsys.Raw } {
+    cb.write(pgapi.OutputPluginCallbacks_table.fill(cb.read()))
+}
+pub layer Filters: pgapi.OutputPluginCallbacks_calls {
+    fn filter_by_origin_cb(ctx: pgapi.LogicalDecodingContext, origin_id: u16) -> bool { false }
+    fn filter_prepare_cb(ctx: pgapi.LogicalDecodingContext, xid: pgsys.TransactionId, gid: pgapi.CString) -> bool { false }
+}
+pub layer Ends: pgapi.OutputPluginCallbacks_calls_anytime {
+    fn shutdown_cb(ctx: pgapi.LogicalDecodingContext) { }
+    fn startup_cb(ctx: pgapi.LogicalDecodingContext, opt: pgapi.OutputPluginOptions, is_init: bool) { }
+}
+pub layer Begin: pgapi.OutputPluginCallbacks_begin_cb_calls { fn begin_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN) { } }
+pub layer Change: pgapi.OutputPluginCallbacks_change_cb_calls { fn change_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN, relation: pgapi.Relation, change: pgapi.ReorderBufferChange) { } }
+pub layer Commit: pgapi.OutputPluginCallbacks_commit_cb_calls { fn commit_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN, commit_lsn: pgsys.XLogRecPtr) { } }
+
+@pg.test(conf: "wal_level=logical, output_plugin_libraries=runtime_tests") pub fn decodes_with_a_plugin() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("SELECT pg_create_logical_replication_slot('named', 'runtime_tests', true)")?
+    let n = pgood.testing.Server.value("SELECT count(*) FROM pg_logical_slot_get_binary_changes('named', NULL, NULL)")?
+    assert n == "0"
+}
+
+// ---- an archive module, whose table stays when the function has returned. The same source is right for 15, where Postgres
+// passes the table in, and for later versions, which want its address
+
+@pg.export(name: "_PG_archive_module_init", type: "ArchiveModuleInit")
+pub fn archiver(cx: pgood.Context) -> pgsys.ArchiveModuleCallbacks needs { pgapi.ArchiveModuleCallbacks_table, pgsys.Raw } fails { pgood.Error } {
+    pgapi.ArchiveModuleCallbacks_table.fill(cx.zeroed<pgsys.ArchiveModuleCallbacks>()?.read())
+}
+@pg.only(max: 15)
+pub layer Archive: pgapi.ArchiveModuleCallbacks_archive_file_cb_calls { fn archive_file_cb(file: pgapi.CString, path: pgapi.CString) -> bool { true } }
+@pg.only(min: 16)
+pub layer Archive: pgapi.ArchiveModuleCallbacks_archive_file_cb_calls { fn archive_file_cb(state: Option<view pgapi.ArchiveModuleState>, file: pgapi.CString, path: pgapi.CString) -> bool { true } }
+
+@pg.test(conf: "archive_mode=on, archive_library=runtime_tests, stats_fetch_consistency=none") pub fn archives_with_a_module() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("CREATE TABLE some_wal (n int); SELECT pg_switch_wal()")?
+    for _ in 0..100 {
+        let n = pgood.testing.Server.value("SELECT archived_count + failed_count FROM pg_stat_archiver")?
+        if n != "0" { break }
+        pgood.testing.Server.run("SELECT pg_sleep(0.1)")?
+    }
+    let failed = pgood.testing.Server.value("SELECT failed_count FROM pg_stat_archiver")?
+    let done = pgood.testing.Server.value("SELECT archived_count FROM pg_stat_archiver")?
+    assert failed == "0"
+    assert done != "0"
+}

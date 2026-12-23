@@ -17,6 +17,8 @@ namespace source
     /// @pg.trigger and @pg.event_trigger
     Trigger
     EventTrigger
+    /// @pg.export: Postgres looks for it in the library by its name.
+    Named
     /// @pg.callback_addresses, on a `pub extern service` with the C entry points of callbacks: glue provides it.
     Addresses
 }
@@ -31,6 +33,8 @@ namespace source
     pub result: Option<TypeText>
     pub fallible: bool
     pub expects: Expect                // for @pg.test
+    /// For @pg.export: the name in C, and the function type of the headers.
+    pub c_name: str = "", pub c_type: str = ""
     pub gate: Gate = Gate {}
 }
 /// What a test must end with: with no strings, it must pass. `leaks`: why it may leave something behind. `conf`: the
@@ -40,7 +44,7 @@ pub fn Export.full_name(e: Export) -> str { "${e.namespace_}.${e.name}" }
 /// The name in both languages. Postgres has functions with short names of its own. There is one `_PG_init`, and one body
 /// for each hook.
 pub fn Export.symbol(e: Export) -> str {
-    match e.role { .Function => "pgood_fn_${e.name}", .Test => "pgood_test_${e.name}", .Init => "pgood_init", .Callback => "pgood_callback_${e.name}", .LogHook => "pgood_hook_emit_log", .Trigger | .EventTrigger => "pgood_trigger_${e.name}", .Addresses => e.full_name() }
+    match e.role { .Function => "pgood_fn_${e.name}", .Test => "pgood_test_${e.name}", .Init => "pgood_init", .Callback => "pgood_callback_${e.name}", .LogHook => "pgood_hook_emit_log", .Named => "pgood_export_${e.name}", .Trigger | .EventTrigger => "pgood_trigger_${e.name}", .Addresses => e.full_name() }
 }
 
 /// The annotations that work, each with the arguments that do.
@@ -67,6 +71,7 @@ priv const WORKS: str = """
     sql_file _ name requires creates position
     test sqlstate error leaks conf
     init
+    export name type
     callback type
     callback_addresses
     hook _
@@ -109,6 +114,13 @@ pub fn exports(f: source.File) -> Vec<Export> fails { Problems } {
     if !bad.is_empty() { fail Problems { all: bad } }
     out
 }
+/// Why the library cannot have a C function of this name.
+priv fn not_for_c(name: str) -> Option<str> {
+    if name == "_PG_init" { return .Some("`_PG_init` is written by pgood. Put @pg.init on the function that it calls") }
+    if name.starts_with("pgood_") || name.starts_with("entry_") || name == "Pg_magic_func" { return .Some("`$name` can be a name of what pgood writes: choose another with `name:`") }
+    for n in 0..name.len() { let b = name.byte(n); if !(b == '_' || std.text.is_ascii_alnum(b)) || n == 0 && b <= '9' { return .Some("`$name` cannot be the name of a function in C") } }
+    .None
+}
 priv fn wrong(span: Span, code: str, why: str) -> Problem { Problem { span: span.clone(), code: code.clone(), why: why.clone() } }
 priv fn export_of(i: source.Item) -> Export fails { Problem } {
     let roles = i.notes.filter { n => n.name != "operator" && n.name != "cast" }
@@ -126,6 +138,11 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
         "fn" => .Function
         "test" => .Test
         "init" => .Init
+        "export" => {
+            e.c_name = if n.text("name").is_empty() { own.clone() } else { n.text("name") }
+            e.c_type = n.text("type")
+            if not_for_c(e.c_name) is .Some(why) { fail wrong(n.span, UNFIT, why) }
+            .Named }
         "trigger" => .Trigger
         "event_trigger" => .EventTrigger
         "callback" => { if n.text("type") != "MemoryContextCallbackFunction" { fail wrong(n.span, NOT_YET, "@pg.callback is only for (type: \"MemoryContextCallbackFunction\"). Any other callback is a layer for a service of `callbacks`, which has the name of the function that takes it and of its argument") }
@@ -141,7 +158,7 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
     if e.role == .Function { agree(n, s)? }
     e.fallible = !s.fails.is_empty()
     match e.role {
-        .Function => {}
+        .Function | .Named => {}
         .Callback | .LogHook => if e.params.len() != 1 || e.params[0].ty.text != "u64" || e.result.is_some() { fail wrong(i.span, UNFIT, "this callback takes one `u64` and returns nothing") }
         .Trigger | .EventTrigger => {
             let data = if e.role == .Trigger { "pgapi.TriggerData" } else { "pgsys.EventTriggerData" }

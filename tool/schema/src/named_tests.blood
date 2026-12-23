@@ -1,0 +1,31 @@
+namespace schema
+
+priv const HEADERS: str = "fn\t_PG_archive_module_init\tconst ArchiveModuleCallbacks *(void)\textern\tarchive/archive_module.h\ntypedef\tArchiveModuleInit\tconst ArchiveModuleCallbacks *(*)(void)\ntypedef\tOldInit\tvoid (*)(ArchiveModuleCallbacks *)\ntypedef\tbgworker_main_type\tvoid (*)(Datum)\ntypedef\tasks\tbool (*)(int, void *, struct X *)\n"
+priv fn nothing() -> Glue { Glue { own: owns([]), services: "", blood: "", c: "", tests: "", exports: [] } }
+priv fn named(text: str) -> Glue { try { glue(source.exports(source.read("a.blood", "namespace a\n$text")?)?, [], false, Added {}, HEADERS)? } catch { _ => nothing() } }
+
+test "a declaration in C is taken apart" {
+    assert declared("void (struct X *, int)", "x.h") == .Some(Declared { result: "void", takes: ["struct X *", "int"], header: "x.h" })
+    assert declared("const X *(*)(void)", "") == .Some(Declared { result: "const X *", takes: [], header: "" })
+    assert declared("void (void (*)(int))", "") is .None
+}
+test "a worker has the name that its author gave it" {
+    let g = named("@pg.export(type: \"bgworker_main_type\") pub fn work(arg: pgsys.Datum) fails { E } { }")
+    assert g.exports.contains("work")
+    assert g.c.contains("extern void work(Datum a0);\nextern void pgood_export_work(uint64);\nvoid work(Datum a0)\n{\n\tPGOOD_ENTER(pgood_export_work(a0), pgood_raise);\n}\n")
+    assert g.blood.contains("try { a.work(pgsys.Datum { v: a0 })? } catch { e => { pgood.hand_over(e); () } }")
+    assert !g.c.contains("PG_FUNCTION_INFO_V1(work)")
+}
+test "a table that is returned stays, or goes where the caller wants it" {
+    let table = "pub fn f() -> pgsys.ArchiveModuleCallbacks { }"
+    let g = named("@pg.export(name: \"_PG_archive_module_init\", type: \"ArchiveModuleInit\") $table")
+    assert g.c.contains("#include \"archive/archive_module.h\"\n")
+    assert g.c.contains("const ArchiveModuleCallbacks *_PG_archive_module_init(void)\n{\n\tstatic ArchiveModuleCallbacks kept;\n\n\tPGOOD_ENTER(pgood_export_f((uint64) &kept), pgood_raise);\n\treturn &kept;\n}\n")
+    let old = named("@pg.export(name: \"older\", type: \"OldInit\") $table")
+    assert old.c.contains("void older(void *a0)\n{\n\tPGOOD_ENTER(pgood_export_f((uint64) a0), pgood_raise);\n}\n")
+}
+test "numbers and pointers cross, and the result comes back" {
+    let g = named("@pg.export(type: \"asks\") pub fn f(n: i32, p: std.ffi.MutPtr<()>, x: pgapi.X, cx: pgood.Context) -> bool { }")
+    assert g.c.contains("bool f(int a0, void *a1, void *a2)\n{\n\tbool ret = 0;\n\n\tPGOOD_ENTER(ret = pgood_export_f(a0, (uint64) a1, (uint64) a2), pgood_raise);\n\treturn ret;\n}\n")
+    assert g.blood.contains("a.f(a0, std.ffi.MutPtr.from_raw(a1), pgapi.X.lent(cx_, std.ffi.MutPtr.from_raw(a2)), cx_)")
+}

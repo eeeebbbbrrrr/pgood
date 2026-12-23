@@ -1,0 +1,132 @@
+/// Functions that Postgres finds in the library by their name: @pg.export. What they take and return is in Postgres's
+/// headers, so it is compared here, before any compiler runs.
+namespace schema
+
+/// A C function of the headers: its result, its parameters, and the header if it is declared there by name.
+@derive(Eq, Show) pub struct Declared { pub result: str, pub takes: Vec<str>, pub header: str }
+
+/// `text` is C without a name: `void (*)(Datum)` or `const X *(void)`. None if a parameter is a function.
+pub fn declared(text: str, header: str) -> Option<Declared> {
+    let from = text.find("(") ?? return .None
+    let to = from + (if text[from..text.len()].starts_with("(*)(") { 4u64 } else { 1u64 })
+    if !text.ends_with(")") { return .None }
+    let inner = text[to..text.len() - 1].clone()
+    if inner.contains("(") || inner.contains("...") { return .None }
+    let takes: Vec<str> = if inner == "void" { [] } else { [p.trim().clone() for p in inner.split(",")] }
+    .Some(Declared { result: text[0..from].trim().clone(), takes, header: header.clone() })
+}
+/// The function `name`, or the function type `typ` if there is one. `index` is what bindgen writes about the headers.
+priv fn look(index: str, kind: str, name: str) -> Option<Declared> {
+    for line in index.lines() {
+        if !line.starts_with(kind) { continue }
+        let c = line.split("\t")
+        if c[0] == kind && c[1] == name { return declared(c[2], if c.len() > 4 { c[4] } else { "" }) }
+    }
+    .None
+}
+
+/// How a number of C crosses: the type for authors, the one between C and Blood, and what is read from it.
+priv fn c_number(c: str) -> Option<(str, str, bool)> {
+    match c {
+        "Datum" => .Some(("pgsys.Datum", "u64", true)), "Oid" => .Some(("pgsys.Oid", "u32", true))
+        "int" | "int32" => .Some(("i32", "i32", false)), "unsigned int" | "uint32" => .Some(("u32", "u32", false))
+        "int16" => .Some(("i16", "i16", false)), "uint16" => .Some(("u16", "u16", false))
+        "int64" => .Some(("i64", "i64", false)), "uint64" | "Size" | "size_t" => .Some(("u64", "u64", false))
+        "bool" | "_Bool" => .Some(("bool", "bool", false)), "double" | "float8" => .Some(("f64", "f64", false))
+        _ => .None
+    }
+}
+/// `struct X *` and `const X *` are X.
+priv fn pointee(c: str) -> Option<str> {
+    if !c.ends_with("*") { return .None }
+    let t = c[0..c.len() - 1].trim().clone()
+    for word in ["const ", "struct "] { if t.starts_with(word) { t = t[word.len()..t.len()].clone() } }
+    if t.contains("*") || t.contains(" ") { .None } else { .Some(t) }
+}
+
+pub fn Glue.add_named(mut g: Glue, i: source.Export, index: str) fails { source.Problem } {
+    let here = source.Span { file: i.file.clone(), line: i.line, col: 1, len: 0 }
+    let known = look(index, "fn", i.c_name)
+    let typed: Option<Declared> = if i.c_type.is_empty() { .None } else { look(index, "typedef", i.c_type) }
+    if !i.c_type.is_empty() && typed.is_none() {
+        let types: Vec<str> = []
+        for line in index.lines() { if line.starts_with("typedef\t") { types.push(line.split("\t")[1].clone()) } }
+        fail unfit(here, "Postgres's headers have no function type `${i.c_type}` that pgood can use here${source.nearest(i.c_type, types)}")
+    }
+    // Older headers have the type of a function that newer ones declare by name too. With `type:`, one source is right for both.
+    let d = known ?? typed.clone() ?? fail unfit(here, "Postgres's headers do not declare `${i.c_name}`. Say of which function type it is, such as @pg.export(type: \"bgworker_main_type\")")
+    if typed is .Some(t) { if t.result != d.result || t.takes != d.takes { fail unfit(here, "Postgres's headers declare `${i.c_name}` already, and it is no `${i.c_type}`: choose another name, with `name:`") } }
+    let what = if i.c_type.is_empty() { i.c_name.clone() } else { i.c_type.clone() }
+    let own = i.params.filter { p => p.ty.text != "pgood.Context" }
+    let given = (i.result.clone() ?? source.TypeText { text: "()", span: here.clone() })
+    // A module's table, returned by value: into the caller's struct, or into one that stays.
+    let one = d.takes.len() == 1 && d.result == "void"
+    let table: Option<str> = pointee(if one { d.takes[0] } else { d.result })
+    if own.len() > 0 || (table.is_some() && given.text != "pgsys.${table ?? ""}") { table = .None }
+    if table.is_none() && own.len() != d.takes.len() { fail unfit(here, "`$what` takes ${counted(d.takes.len())} in C: `${d.result} (${std.text.join(d.takes, ", ")})`, but this has ${counted(own.len())}${table_hint(d)}") }
+
+    let (types, passed, params, c_params): (Vec<str>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [])
+    let args: Vec<str> = []
+    let n: u64 = 0
+    for p in i.params {
+        if p.ty.text == "pgood.Context" { args.push("cx_"); continue }
+        let c = d.takes[n].clone()
+        let says = "in C this parameter of `$what` is `$c`: write"
+        if c_number(c) is .Some((typ, abi, wrapped)) {
+            if p.ty.text != typ { fail unfit(p.ty.span, "$says `$typ`") }
+            params.push("a$n: $abi"); passed.push("a$n"); c_params.push("$c a$n")
+            args.push(if wrapped { "$typ { v: a$n }" } else { "a$n" })
+        } else {
+            let of = if c == "void *" { "" } else { pointee(c) ?? fail unfit(p.ty.span, "a parameter that is `$c` in C is not implemented yet") }
+            let raw = if of.is_empty() || of == "void" { "std.ffi.MutPtr<()>" } else { "std.ffi.MutPtr<pgsys.$of>" }
+            let near = if of == "char" { "pgapi.CString" } else if raw.ends_with("<()>") { "" } else { "pgapi.$of" }     // pgapi has those that a function of Postgres takes
+            if p.ty.text != raw && (p.ty.text != near || near.is_empty()) { fail unfit(p.ty.span, "$says `$raw`${table_hint(d)}") }
+            // The function type is not declared here, so neither are its structs.
+            params.push("a$n: u64"); passed.push("(uint64) a$n"); c_params.push("${if d.header.is_empty() { "void *" } else { c }}a$n")
+            args.push(if p.ty.text == near { "$near.lent(cx_, std.ffi.MutPtr.from_raw(a$n))" } else { "std.ffi.MutPtr.from_raw(a$n)" })
+        }
+        n += 1
+    }
+    let (abi, made, zero, c_abi) = ("()", "@CALL@", "()", "void")
+    if table is .Some(t) {
+        if d.header.is_empty() && d.result != "void" { fail unfit(given.span, "a table that stays can only be made for a function that the headers declare by name") }
+        params.push("out_: u64")
+        made = "std.ffi.MutPtr.from_raw<pgsys.$t>(out_).write(@CALL@)"
+        if d.takes.len() == 1 { passed.push("(uint64) a0"); c_params.push("${if d.header.is_empty() { "void *" } else { d.takes[0] }}a0") } else { passed.push("(uint64) &kept") }
+    } else if d.result == "void" {
+        if i.result.is_some() { fail unfit(given.span, "`$what` returns nothing in C") }
+    } else if c_number(d.result) is .Some((typ, over, wrapped)) {
+        if given.text != typ { fail unfit(given.span, "`$what` returns `${d.result}` in C: write `$typ`") }
+        abi = over.clone(); c_abi = d.result.clone()
+        zero = if over == "bool" { "false" } else { "0$over" }
+        if wrapped { made = "@CALL@.v" }
+    } else {
+        let of = pointee(d.result) ?? fail unfit(given.span, "a result that is `${d.result}` in C is not implemented yet")
+        if given.text != "std.ffi.MutPtr<pgsys.$of>" { fail unfit(given.span, "`$what` returns `${d.result}` in C: return a `pgsys.$of`, and pgood keeps it for as long as the process runs") }
+        abi = "u64"; zero = "0u64"; made = "@CALL@.raw()"; c_abi = "uint64"
+    }
+    for p in params { let colon = p.find(":") ?? 0; types.push(c_name(p[colon + 2..p.len()])) }
+    let symbol = i.symbol()
+    let body = made.replace("@CALL@", "${i.full_name()}(${std.text.join(args, ", ")})${if i.fallible { "?" } else { "" }}")
+    if i.fallible { body = "try { $body } catch { e => { pgood.hand_over(e); $zero } }" }
+    if args.any({ a => a.contains("cx_") }) { body = "let h_ = pgood.here(); let cx_ = h_.cx(); $body" }
+    g.blood.push("@export(\"$symbol\") pub fn $symbol(${std.text.join(params, ", ")})${if abi == "()" { "" } else { " -> $abi" }} ${g.provided(body)}\n")
+
+    let head = "${d.result}${if d.result.ends_with("*") { "" } else { " " }}${i.c_name}(${if c_params.is_empty() { "void" } else { std.text.join(c_params, ", ") }})"
+    // A function type alone does not bring its result into this file either.
+    if d.header.is_empty() && d.result.ends_with("*") { head = "void *${head[(head.find(i.c_name) ?? 0)..head.len()]}" }
+    let returns = d.result != "void"
+    let (keeps, ends) = if table.is_some() && returns { ("\tstatic ${pointee(d.result) ?? ""} kept;\n\n", "\treturn &kept;\n") } else if returns { ("\t${if c_abi == "uint64" && abi == "u64" && c_number(d.result).is_none() { "uint64" } else { d.result }} ret = 0;\n\n", "\treturn ${if c_number(d.result).is_none() { "(void *) " } else { "" }}ret;\n") } else { ("", "") }
+    let call = "$symbol(${std.text.join(passed, ", ")})"
+    if returns && table.is_none() { call = "ret = $call" }
+    g.c.push("\n${if d.header.is_empty() { "extern $head;\n" } else { "#include \"${d.header}\"\n" }}extern $c_abi $symbol(${if types.is_empty() { "void" } else { std.text.join(types, ", ") }});\n$head\n{\n$keeps\tPGOOD_ENTER($call, pgood_raise);\n$ends}\n")
+    g.exports.push(i.c_name.clone())
+}
+priv fn counted(n: u64) -> str { match n { 0 => "no parameters", 1 => "one parameter", _ => "$n parameters" } }
+priv fn table_hint(d: Declared) -> str {
+    let of = pointee(if d.takes.len() == 1 && d.result == "void" { d.takes[0] } else { d.result }) ?? return ""
+    if d.takes.len() > 1 || of == "void" || of == "char" { "" } else { ". Or take nothing and return the whole struct, `pgsys.$of`" }
+}
+priv fn c_name(abi: str) -> str {
+    match abi { "bool" => "bool", "f64" => "float8", _ => if abi.starts_with("u") { "uint${abi[1..abi.len()]}" } else { "int${abi[1..abi.len()]}" } }
+}

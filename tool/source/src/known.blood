@@ -35,6 +35,7 @@ priv const KNOWN: str = """
     schema namespace _=text external=bool
     defaults namespace immutable stable volatile parallel_safe parallel_restricted parallel_unsafe
     init function
+    export function name=text type=text
     settings service prefix=text
     guc operation name=text default=any min=number max=number context=name/text unit=name/text flags=list check=name doc=text long_doc=text
     guc_enum enum

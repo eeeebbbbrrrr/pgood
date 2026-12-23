@@ -1,0 +1,5 @@
+namespace wrong
+
+@pg.export(name: "_PG_output_plugin_init") pub fn plugin(table: u64) { }
+
+// check src/wrong.blood:3:65: in C this parameter of `_PG_output_plugin_init` is `struct OutputPluginCallbacks *`: write `std.ffi.MutPtr<pgsys.OutputPluginCallbacks>`. Or take nothing and return the whole struct, `pgsys.OutputPluginCallbacks` [PG0105]
