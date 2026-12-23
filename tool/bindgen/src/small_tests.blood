@@ -11,7 +11,7 @@ priv const POSTGRES_H: str = """
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-typedef uint8_t uint8; typedef int16_t int16; typedef uint32_t uint32; typedef int32_t int32; typedef uint64_t uint64; typedef int64_t int64;
+typedef uint8_t uint8; typedef int8_t int8; typedef uint16_t uint16; typedef int16_t int16; typedef uint32_t uint32; typedef int32_t int32; typedef uint64_t uint64; typedef int64_t int64;
 typedef uint32 Oid;
 typedef uint64 Datum;
 typedef struct ErrorData ErrorData;
@@ -46,23 +46,20 @@ pub fn cc(args: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError, std
     let _ = std.sys.Process.run(c)?
 }
 
-/// C accepts every wrapper.
-pub fn compile_wrappers(dir: str, s: Small) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+/// What C says about the wrappers and the layouts: nothing, if they are right.
+pub fn compile_wrappers(dir: str, s: Small) -> str needs { std.sys.Process } fails { std.sys.IoError } {
     let args = request(dir, s).flags()
-    for a in ["-fsyntax-only", "$dir/out/shims.c"] { args.push(a.clone()) }
-    cc(args)?
+    for a in ["-O2", "-c", "-o", "$dir/wrappers.o", "$dir/out/shims.c"] { args.push(a.clone()) }
+    try { cc(args)?; "" } catch { std.sys.Nonzero { output } => std.text.join(output.stderr.lines().filter { l => l.contains("error: ") }.map { l => l[l.find("error: ") ?? 0..l.len()].clone() }, "\n"), _ => ? }
 }
-/// Blood accepts the whole package, and its layout tests find what C found. Says what is wrong, or nothing.
-pub fn check_package(dir: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
-    for what in ["check", "test"] {          // `test` looks only at what tests reach
-        let c = std.sys.argv_command(["blood", what.clone()])
-        c.stdout = .Capture
-        c.stderr = .Capture
-        c.cwd = "$dir/out"
-        let r = std.sys.Process.run_status(c)?
-        if !(r.status is .Code(0)) || r.stdout.contains("picked=0") { return "${r.stdout}${r.stderr}" }
-    }
-    ""
+/// What `blood WHAT` says about the package if it fails.
+pub fn blood(what: str, dir: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.argv_command(["blood", what.clone()])
+    c.stdout = .Capture
+    c.stderr = .Capture
+    c.cwd = "$dir/out"
+    let r = std.sys.Process.run_status(c)?
+    if r.status is .Code(0) { "" } else { "${r.stdout}${r.stderr}" }
 }
 /// The lines of `wanted` that `text` does not have.
 pub fn missing(text: str, wanted: str) -> Vec<str> {
@@ -73,7 +70,7 @@ pub fn missing(text: str, wanted: str) -> Vec<str> {
 /// The names of the types, constants, functions and fields in the package.
 pub fn names_in(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let out: Vec<str> = []
-    for f in ["types", "fields", "calls", "constants"] {
+    for f in ["types", "calls", "constants"] {
         for l in std.sys.Fs.read_text("$dir/out/src/$f.blood")?.lines() {
             for word in ["pub struct ", "pub const ", "pub fn "] {
                 let at = l.find(word) ?? continue

@@ -68,9 +68,8 @@ pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, co
     let symbols: Vec<str> = ["\"pgsys_*\"", "\"pgood_call\"", "\"pgood_slot\"", "\"pgood_fault\""]
     for s in calls.symbols { symbols.push("\"$s\"") }
     std.sys.write_text("$out/package.blood", "Package { name: \"pgsys\", src: \"src\", ffi: Ffi { symbols: [${std.text.join(symbols, ", ")}] } }\n")?
-    std.sys.write_text("$out/src/types.blood", types.types)?
-    std.sys.write_text("$out/src/fields.blood", types.fields)?
-    std.sys.write_text("$out/src/layout_tests.blood", types.tests)?
+    // In one file: Blood does not find the functions of a type with a small first letter from another package otherwise.
+    std.sys.write_text("$out/src/types.blood", "${types.types}${types.fields}")?
     let services = calls.services.clone()
     if contracts != "" && write_typed(out, m, f, calls.bound, contracts, major_in(f))? { services = services.replace("bundle Headers = { ", "bundle Headers = { pgapi.Direct, ") }
     std.sys.write_text("$out/src/services.blood", services)?
@@ -78,8 +77,9 @@ pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, co
     std.sys.write_text("$out/src/globals.blood", calls.globals)?
     std.sys.write_text("$out/src/nodes.blood", nodes)?
     std.sys.write_text("$out/src/constants.blood", consts)?
-    std.sys.write_text("$out/shims.c", calls.shims)?
-    std.sys.write_text("$out/report.txt", "${lost.report(calls.left_out, types.left_out)}${std.text.join(calls.skipped, "\n")}\n${std.text.join(types.unmapped, "\n")}\n${std.text.join(types.notes, "\n")}\n")?
+    std.sys.write_text("$out/layout.h", emit_layout(m, f, types.laid))?
+    std.sys.write_text("$out/shims.c", "${calls.shims}#include \"layout.h\"\n")?
+    std.sys.write_text("$out/report.txt", "${lost.report(calls.left_out, types.left_out)}${std.text.join(calls.skipped, "\n")}\n${std.text.join(types.unmapped, "\n")}\n")?
     std.sys.write_text("$out/index.txt", index(m, f))?
     lost.warnings(calls.left_out, types.left_out)
 }

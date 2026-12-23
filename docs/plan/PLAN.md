@@ -165,7 +165,7 @@ Every function an extension may call, and every place where Postgres may call th
 
 **Items:** BINDINGS-W4, 5, 6, 7, 8, 9, 10, 12, 13; RUNTIME-W4, 5, 9; TYPES-W2; RULES-W1, 2, 5, 8, 9; API-23; AR-9.
 
-**Exit:** `pgsys` for five majors on three platforms, with layout tests. `pgapi.access_table` and `lsyscache` generated from rules and called in a real server (RULES-P4). Hooks and callback tables have inferred contracts, and Postgres's own callbacks satisfy them. Every item of every major is listed, most as unreviewed, and the count is visible in CI. The rejection suite runs.
+**Exit:** `pgsys` for five majors on three platforms, with every layout proven when they are made. `pgapi.access_table` and `lsyscache` generated from rules and called in a real server (RULES-P4). Hooks and callback tables have inferred contracts, and Postgres's own callbacks satisfy them. Every item of every major is listed, most as unreviewed, and the count is visible in CI. The rejection suite runs.
 
 **Parallel:** once BINDINGS-W4 has a model, work on what inference left open starts and **continues alongside everything until M6**.
 
@@ -268,7 +268,7 @@ Deduplicated from the specs, in the order they should run. "Decides" names the d
 | | RULES-P8 | How much of a function's contract can be inferred from source and callers, and how often is it right? | **Answered on five majors**: 83 to 85% have nothing open. In a blind sample 68 of 74 claims were right, and the 6 wrong ones refuse good code; 7 of 14 silences hid a requirement. Postgres's own code breaks 1% of the claims. Agents get what is open | done; repeated per major |
 | 5 | RULES-P5 | How much do derived facts change between versions? (P2, whether they are right, is answered in 07.) | what to hash | M2 |
 | 6 | A15, A16, A13 | **Answered.** Anchors hold through every holder, but not through some generic functions; settings can be faked in tests; an external package cannot depend on `pgood` | the lint of 00 section 4.3 (AR-11); `[[library]]` | done |
-| 7 | BINDINGS-P2, P3, P4, P7, P8, P9 | Does the clang route hold for every version, type, layout and compiler flag? | per-version readers; field access only through pointers | M1 to M2 |
+| 7 | BINDINGS-P2, P3, P7, P8, P9 | Does the clang route hold for every version, type, layout and compiler flag? | per-version readers; field access only through pointers | M1 to M2 |
 | 8 | RUNTIME-P17, P18 | Does a failed load recover? (P16, a call after `COMMIT`, is answered: it is right.) | refuse reload | M1 to M3 |
 | 9 | RUNTIME-P15, P20 | **Answered.** Blood can run during an abort, and inside the log hook | | done |
 | 10 | RULES-P4, BINDINGS-P5, P6 | Does the generated API work in a real server? Can one service hold 3,000 functions? | the shape of `pgapi`; a table for built-ins | M2 |

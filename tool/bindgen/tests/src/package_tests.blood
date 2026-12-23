@@ -1,16 +1,15 @@
 /// The whole package, not only what the tests here use. `pgood test` runs these in the workspace it makes, beside `pgsys`.
 namespace bindgen_tests
 
-/// What `blood WHAT pgsys` says if it fails.
-fn blood(what: str) -> str needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
-    let c = std.sys.argv_command([std.sys.Env.var("PGOOD_BLOOD") ?? "blood", what.clone(), "pgsys"])
-    c.stdout = .Capture
-    c.stderr = .Capture
-    let r = std.sys.Process.run_status(c)?
-    if !(r.status is .Code(0)) || r.stdout.contains("picked=0") { "${r.stdout}${r.stderr}" } else { "" }
+test "Blood accepts every type and wrapper" {
+    provide { std.sys.Host } {
+        let c = std.sys.argv_command([std.sys.Env.var("PGOOD_BLOOD") ?? "blood", "check", "pgsys"])
+        c.stdout = .Capture
+        c.stderr = .Capture
+        let r = std.sys.Process.run_status(c)?
+        if !(r.status is .Code(0)) { assert "${r.stdout}${r.stderr}" == "" }
+    }
 }
-test "Blood accepts every type and wrapper" { provide { std.sys.Host } { assert blood("check")? == "" } }
-test "every record has the size and alignment that C gives it" { provide { std.sys.Host } { assert blood("test")? == "" } }
 test "no header is dropped, and every record has a form in Blood" {
     provide { std.sys.Host } {
         let bad = std.sys.Fs.read_text("pgsys/report.txt")?.lines().filter { l => l.contains(": header dropped: ") || l.contains(" has type ") || l.contains(": packed, ") }

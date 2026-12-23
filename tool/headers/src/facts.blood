@@ -14,16 +14,22 @@ pub struct Facts {
 }
 pub struct Constant { pub name: str, pub typ: str, pub value: str }
 
-/// `constants` are macros known to be integer constant expressions.
-pub fn facts_program(m: Model, umbrella: str, constants: Vec<str>) -> str {
-    let s = "#include \"$umbrella\"\n#undef printf\n"
-    // Macros hide some names of system records: `#define regex_t pg_regex_t` in Postgres, and
-    // `#define si_pid _sifields._kill.si_pid` in glibc.
+/// Macros hide some names of system records: `#define regex_t pg_regex_t` in Postgres, and
+/// `#define si_pid _sifields._kill.si_pid` in glibc. C that names those records starts with this.
+pub fn hidden_names(m: Model) -> str {
+    let s = ""
     for r in m.records.values_view() {
         if !r.header.is_empty() || !r.defined { continue }
         if r.c == r.name { s.push("#undef ${r.name}\n") }
         for x in r.members { if !x.unnamed { s.push("#undef ${x.name}\n") } }
     }
+    s
+}
+
+/// `constants` are macros known to be integer constant expressions.
+pub fn facts_program(m: Model, umbrella: str, constants: Vec<str>) -> str {
+    let s = "#include \"$umbrella\"\n#undef printf\n"
+    s.push(hidden_names(m))
     s.push("""
 #define S(n, ...) {"S " n, sizeof(__VA_ARGS__), _Alignof(__VA_ARGS__)},
 #define F(n, f, ...) {"F " n, __builtin_offsetof(__VA_ARGS__, f), 0},

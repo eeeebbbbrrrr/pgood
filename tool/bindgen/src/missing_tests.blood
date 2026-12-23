@@ -136,10 +136,10 @@ test "what needs a library that is not installed is left out, and nothing else" 
         let report = std.sys.Fs.read_text("$absent/out/report.txt")?
         for l in ["ZzPointer.widget: left out, needs wdg_widget of ", "ZzValue: left out", "ZzPacked: left out", "ZZ_CHOSEN: left out", "zz_red: left out", "zz_widget: left out, needs wdg_widget of "] { assert report.contains(l) }
 
-        compile_wrappers(absent, without)?
-        compile_wrappers(present, with)?
-        assert check_package(absent)? == ""
-        assert check_package(present)? == ""
+        assert compile_wrappers(absent, without)? == ""
+        assert compile_wrappers(present, with)? == ""
+        assert blood("check", absent)? == ""
+        assert blood("check", present)? == ""
     }
 }
 

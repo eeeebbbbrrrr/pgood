@@ -1,0 +1,83 @@
+/// The proof that C and Blood agree about every record, made when the wrappers compile (01, section 6.1).
+///
+/// Blood lays out a `@repr(C)` struct as C lays out the same declaration. So `layout.h` has each struct as `types.blood`
+/// declares it, spelled in C, and compares it and the server's own with the numbers that the rest of the package uses.
+namespace bindgen
+
+/// A struct of types.blood. `align` is 0 if it has no `@align`.
+pub struct Laid { pub name: str, pub slots: Vec<Slot>, pub align: u64, pub is_union: bool }
+
+pub fn emit_layout(m: headers.Model, f: headers.Facts, laid: Vec<Laid>) -> str {
+    let s = """
+/* C's own record, and Blood's: size and alignment, and where each field is. */
+#define C_IS(name, size, align, ...) _Static_assert(sizeof(__VA_ARGS__) == size && _Alignof(__VA_ARGS__) == align, name ": C has another size or alignment");
+#define BLOOD_IS(name, size, align, ...) _Static_assert(sizeof(__VA_ARGS__) == size && _Alignof(__VA_ARGS__) == align, name ": Blood has another size or alignment");
+#define C_AT(name, field, at, ...) _Static_assert(__builtin_offsetof(__VA_ARGS__, field) == at, name ": C has this field elsewhere");
+#define BLOOD_AT(name, field, at, ...) _Static_assert(__builtin_offsetof(__VA_ARGS__, field) == at, name ": Blood has this field elsewhere");
+/* C has no offset for a bitfield. So set all of its bits, and the optimizer must find that they are the expected ones. */
+#define C_BITS(name, i, field, first, bytes, mask, ...) { extern void wrong_##i(void) __attribute__((error(name ": C has this bitfield elsewhere"))); \\
+  __VA_ARGS__ x; uint64 w = 0; memset(&x, 0, sizeof x); x.field = -1; memcpy(&w, (char *) &x + first, bytes); if (w != mask##ull) wrong_##i(); }
+
+"""
+    s.push(headers.hidden_names(m))
+    let by: Map<str, u64> = Map.new()
+    for i in 0..laid.len() { by.insert(laid[i].name.clone(), i) }
+    let done: Set<str> = Set.new()
+    for r in laid { declare(laid, by, r.name, mut done, mut s) }
+    let bits: Vec<str> = []
+    for r in laid {
+        let .Some(l) = f.layouts.lookup(r.name) else { continue }          // C cannot name it: checked as part of its owner
+        let .Some(c) = m.records.get_view(r.name) else { continue }
+        s.push("C_IS(\"${r.name}\", ${l.size}, ${l.align}, ${c.c})\nBLOOD_IS(\"${r.name}\", ${l.size}, ${l.align}, struct blood_${r.name})\n")
+        for x in m.reachable(c) {
+            let field = "${r.name}.${x.name}"
+            if x.bitfield { if f.bits.lookup(field) is .Some(b) { bits.push("C_BITS(\"$field\", ${bits.len()}, ${x.name}, ${b.first}, ${b.bytes}, ${b.mask}, ${c.c})\n") } }
+            else if f.offsets.lookup(field) is .Some(at) { s.push("C_AT(\"$field\", ${x.name}, $at, ${c.c})\n") }
+        }
+        blood_offsets(m, f, laid, by, r.name, r.name, "", mut s)
+    }
+    s.push("void pgsys_bitfields(void) {\n${std.text.join(bits, "")}}\n")
+    s
+}
+
+/// The declaration of one struct, after those it contains.
+priv fn declare(laid: Vec<Laid>, by: Map<str, u64>, name: str, mut done: Set<str>, mut s: str) {
+    let .Some(i) = by.lookup(name) else { return }
+    if !done.insert(name.clone()) { return }
+    let r = laid[i].clone()
+    let fields = ""
+    for x in r.slots {
+        let (typ, dims) = in_c(x.typ)
+        if typ.starts_with("struct blood_") { declare(laid, by, typ[13..typ.len()].clone(), mut done, mut s) }
+        fields.push(" $typ f_${x.name}$dims;")
+    }
+    let align = if r.align > 0 { " __attribute__((aligned(${r.align})))" } else { "" }
+    // A union is inside a struct, so that every type is spelled the same way.
+    s.push(if r.is_union { "struct blood_${r.name} { union {$fields }; }$align;\n" } else { "struct blood_${r.name} {$fields }$align;\n" })
+}
+
+/// The C spelling of a type in types.blood: what comes before the name of a field, and after it.
+priv fn in_c(typ: str) -> (str, str) {
+    if typ.starts_with("[") {
+        let mid = typ.rfind("; ") ?? 0
+        let (t, dims) = in_c(typ[1..mid].clone())
+        return (t, "[${typ[mid + 2..typ.len() - 1]}]$dims")
+    }
+    if typ.starts_with("std.ffi.") { return ("void *", "") }
+    if headers.is_newtype(typ) || typ == "bool" || typ == "f32" || typ == "f64" || is_integer(typ) { return (c_wire(typ), "") }
+    ("struct blood_${if typ.starts_with("r#") { typ[2..typ.len()].clone() } else { typ.clone() }}", "")
+}
+priv fn is_integer(t: str) -> bool { t == "u8" || t == "i8" || t == "u16" || t == "i16" || t == "u32" || t == "i32" || t == "u64" || t == "i64" }
+
+/// Where Blood has the slots of `name`, which is `path` inside `owner`: C names a member of a record without a name as one
+/// of its owner's.
+priv fn blood_offsets(m: headers.Model, f: headers.Facts, laid: Vec<Laid>, by: Map<str, u64>, owner: str, name: str, path: str, mut s: str) {
+    let .Some(i) = by.lookup(name) else { return }
+    let r = laid[i].clone()
+    for x in r.slots {
+        let field = "$owner.${x.member}"
+        if x.bits_at is .Some(at) { s.push("BLOOD_AT(\"$name.${x.name}\", ${path}f_${x.name}, $at, struct blood_$owner)\n") }
+        else if f.offsets.lookup(field) is .Some(at) { s.push("BLOOD_AT(\"$field\", ${path}f_${x.name}, $at, struct blood_$owner)\n") }
+        else if x.unnamed { let (t, _) = in_c(x.typ); blood_offsets(m, f, laid, by, owner, t[13..t.len()].clone(), "${path}f_${x.name}.", mut s) }
+    }
+}

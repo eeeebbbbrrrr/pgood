@@ -4,19 +4,17 @@ namespace bindgen
 pub struct Types {
     pub types: str
     pub fields: str
-    pub tests: str
-    pub checked: u64           // records compared with C
+    pub laid: Vec<Laid>        // every struct in `types`
     pub left_out: Vec<(str, str)>      // field, and the type it lacks
     pub unmapped: Vec<str>     // `headers.Record: reason`; emitted as bytes of the right size
-    pub notes: Vec<str>        // `headers.Record: why it is not checked`
 }
 
 /// One slot of a Blood struct: a member, or the bytes a run of bitfields occupies.
-priv struct Slot { name: str, typ: str, hidden: bool }
+pub struct Slot { pub name: str, pub typ: str, pub hidden: bool, pub member: str = "", pub unnamed: bool = false, pub bits_at: Option<u64> = .None }
 
 /// Emits every record in `need`, which grows as members mention others.
 pub fn emit_types(m: headers.Model, f: headers.Facts, mut need: Needed) -> Types {
-    let o = Types { types: "namespace pgsys\n", fields: "namespace pgsys\n", tests: "namespace pgsys\n", checked: 0, left_out: [], unmapped: [], notes: [] }
+    let o = Types { types: "namespace pgsys\n", fields: "", laid: [], left_out: [], unmapped: [] }
     let i: u64 = 0
     while i < need.names.len() {
         let name = need.names[i].clone()
@@ -33,20 +31,15 @@ pub fn emit_types(m: headers.Model, f: headers.Facts, mut need: Needed) -> Types
             o.unmapped.push("$name: $bad")
             let size = if layout is .Some(l) { l.size } else { 1 }
             o.types.push("@derive(Copy) ${align}@repr(C) pub struct $q { priv opaque_: [u8; $size] }\n")
+            o.laid.push(Laid { name, slots: [Slot { name: "opaque_", typ: "[u8; $size]", hidden: true }], align: if layout is .Some(l) { l.align } else { 0 }, is_union: false })
             continue
         }
         let parts: Vec<str> = []
         for s in slots { parts.push("${if s.hidden { "priv" } else { "pub" }} ${ident(s.name)}: ${s.typ}") }
         o.types.push("@derive(Copy) ${align}@repr(C${if r.is_union { ", union" } else { "" }}) pub struct $q { ${std.text.join(parts, ", ")} }\n")
         emit_fields(m, f, r, mut need, mut o)
-        if layout is .Some(l) {
-            // Few statements per test: a very long function overflows the compiler's stack.
-            if o.checked % 40 == 0 { o.tests.push("${if o.checked > 0 { "    assert bad == 0\n}\n" } else { "" }}test \"layout ${o.checked / 40}\" {\n    let bad: u64 = 0\n") }
-            o.tests.push("    if std.mem.size_of<$q>() != ${l.size} || std.mem.align_of<$q>() != ${l.align} { bad += 1; dbg(\"$name\") }\n")
-            o.checked += 1
-        } else { o.notes.push("$name: not compared with C, which has no name for it") }
+        o.laid.push(Laid { name, slots, align: if layout is .Some(l) { l.align } else { 0 }, is_union: r.is_union })
     }
-    if o.checked > 0 { o.tests.push("    assert bad == 0\n}\n") }
     o
 }
 
@@ -58,7 +51,7 @@ priv fn record_slots(m: headers.Model, f: headers.Facts, r: headers.Record, mut 
         let x = r.members.get_view(i) ?? break
         if x.bitfield {
             let (first, end) = bit_run(f, r, i)
-            slots.push(Slot { name: "bits_$runs", typ: "[u8; ${end - first}]", hidden: false })
+            slots.push(Slot { name: "bits_$runs", typ: "[u8; ${end - first}]", hidden: false, bits_at: .Some(first) })
             runs += 1
             while i < r.members.len() && r.members[i].bitfield { i += 1 }
             continue
@@ -68,7 +61,7 @@ priv fn record_slots(m: headers.Model, f: headers.Facts, r: headers.Record, mut 
         if t is .Array { flexible: true, .. } { continue }          // its address comes from a field function
         match blood_type(m, f, t, mut need) {
             // A pointer to a type that is not declared here: its place is kept, but it cannot be used.
-            .Some(b) => { let hidden = !m.lacks(t).is_empty(); slots.push(Slot { name: if hidden { "left_out_${slots.len()}" } else { x.name.clone() }, typ: b, hidden }) }
+            .Some(b) => { let hidden = !m.lacks(t).is_empty(); slots.push(Slot { name: if hidden { "left_out_${slots.len()}" } else { x.name.clone() }, typ: b, hidden, member: x.name.clone(), unnamed: x.unnamed }) }
             .None => bad = "${x.name} has type ${x.typ}"
         }
     }

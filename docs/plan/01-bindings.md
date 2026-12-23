@@ -396,9 +396,17 @@ Four rules came from failures, not from documentation:
 3. **Zero-length arrays are kept out of records.** A union with one inside can be read but not built. Reading a struct by value loses the array's address anyway, so a pointer function is the right interface.
 4. **`@align(N)` is needed** where C's alignment exceeds that of the remaining fields: a dropped flexible array of 8-byte elements, `PGAlignedXLogBlock`, `PGPROC` in 19. N comes from C.
 
-With these rules **every one of the 1,497, 1,535, 1,568, 1,629 and 1,663 records tested has the C size and alignment**, across the five majors (RAN, [`layout`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/layout)). In 19, C has no name for six more, which are unnamed members; the four records that hold them match. `tool/bindgen/tests` checks this for each server.
 
 Blood has no packed records, so one is bound as bytes of the right size, and the report says so. Postgres has none that needs it.
+
+**The proof.** The generator writes `layout.h`, which `shims.c` includes, so bindings with a wrong layout do not compile. The error names the record and the field: `Mixed.after: Blood has this field elsewhere`. It uses the numbers that the rest of the package uses, and checks two things against them:
+
+- **C's own record**, with `_Static_assert` on size, alignment and the offset of each field, flexible arrays included. A bitfield has no offset in C. So a function sets all of its bits and calls an undefined function marked `error` if others changed. The optimizer removes the call, or the compile fails.
+- **The struct declared in Blood**, spelled in C with the same fields in the same order. This finds a wrong type, a missing field or wrong padding.
+
+For 19 that is 1,663 records and 21,000 offsets. The time it adds to the 3 to 5 seconds that `shims.c` takes is within the noise.
+
+**What is left.** Blood has `size_of` and `align_of` but nothing for an offset, and it evaluates a constant only when a program that uses it is built. So Blood itself asserts nothing. That it lays out `@repr(C)` as C does is trusted. It was compared once, in a server on macOS arm64: 8,545 to 9,546 fields per major, each read from Blood's copy of the record and at C's offset. All agree (RAN).
 
 Bitfield storage is the byte span of the masks C reports. Computing it from declared types got `PgAioTargetData` wrong: it packs an 8-bit enum and two `bool` bits into one word.
 
@@ -641,11 +649,9 @@ Symbols from added headers must come from `postgres` or a library the author lin
 
 | Check | When | Catches |
 |---|---|---|
-| `_Static_assert` on size, alignment and every offset, in each wrapper file | every wrapper compile | stale cache, wrong flags |
+| `layout.h`: size, alignment, every offset and every bitfield, of C's record and of the struct declared in Blood (6.1) | whenever the wrappers compile | errors in the generator, stale bindings, wrong flags. RAN, all majors |
 | **Type witnesses**: for each function, `_Static_assert(__builtin_types_compatible_p(__typeof__(&table_open), Relation (*)(Oid, LOCKMODE)))`, with the right side printed from **our** type tree | every generation | errors in the type parser, changes in clang's JSON |
 | The same for every field | every generation | same |
-| `size_of` and `align_of` in Blood against C | `tool/bindgen/tests`, all majors | Blood layout changes. RAN, all pass. C has no name for 6 unnamed records in 19, and 14 inside glibc's `rusage` on Linux, so those are not compared; `report.txt` names them. |
-| C fills a record with a pattern and Blood reads each field, both ways | PGOOD CI | field order or offset errors. Not yet run. |
 | Full `blood check` of `pgsys` | `tool/bindgen/tests`, all majors | anything unreached by examples. RAN. |
 | Live test: fields, a null, an error, globals, records by value, bitfields, nodes | `tool/bindgen/tests`, every major, dev and release | wire errors. RAN. |
 | Nothrow audit (7.2) | CI, every major | bad policy entries |
@@ -706,10 +712,9 @@ Open:
 
 | ID | Question | Smallest program | Expected | If not |
 |---|---|---|---|---|
-| BINDINGS-P1 | Does all of this hold on Linux arm64? (x86-64: yes, RAN) | The generator, layout tests and live test with distribution packages | same results | per-platform fixes in passes 1 and 7; `nm`; one wrapper object per function |
+| BINDINGS-P1 | Does all of this hold on Linux arm64? (x86-64: yes, RAN) | The generator and live test with distribution packages | same results | per-platform fixes in passes 1 and 7; `nm`; one wrapper object per function |
 | BINDINGS-P2 | Is the JSON usable from clang 16 to the newest release? | Pass 3 and the witnesses under each version | witnesses pass | per-version readers, or the parser over `clang -E` |
 | BINDINGS-P3 | Do type witnesses hold for all functions and fields? | Generate them for five majors | no failures | list exceptions; each is a parser bug or a documented C quirk |
-| BINDINGS-P4 | Do field offsets agree between Blood and C? | Fill in C, read in Blood, and the reverse | all agree | reads go through field pointers, never whole structs |
 | BINDINGS-P5 | Can one service hold about 3,000 `@c_symbol` functions? | `Builtins` for 18.6; call `int4pl` | builds; unreached names not linked | C table from name to address |
 | BINDINGS-P6 | Do guarded function-pointer callers work? | Call a saved `planner_hook` and one that throws | value or `fails` | hand-written callers for hooks only |
 | BINDINGS-P7 | Does the generator handle flags from GCC-built servers? | `pg_config` from Debian's own, Ubuntu's and RPM packages (PGDG on Debian: yes, RAN) | parses with filtered flags | per-flag denylist |
@@ -723,7 +728,7 @@ Open:
 | BINDINGS-W2 | `install`, `headers`, `clang`, `ast`, `ctype` | none | all declarations of five majors parsed; P2, P3, P9 closed |
 | BINDINGS-W3 | `macros`, `facts` | W2 | classification counts match section 1 or the difference is explained |
 | BINDINGS-W4 | `model`, export check, `model.json` | W2, W3 | holds every item section 11 lists, for five majors |
-| BINDINGS-W5 | Emit types, constants, fields, globals | W4 | layout tests pass on five majors; P4 closed |
+| BINDINGS-W5 | Emit types, constants, fields, globals | W4 | `layout.h` compiles on five majors. Done |
 | BINDINGS-W6 | Emit services, Blood functions, C wrappers | W4, RUNTIME-W3 | live test passes on five majors; no unguarded function outside the policy |
 | BINDINGS-W7 | Nodes and casting | W5 | every tag with a struct casts; shared tags compare |
 | BINDINGS-W8 | Nothrow audit of the compiled server and wrappers | W6, RULES-W3 | CI rejects a deliberately wrong nothrow rule |

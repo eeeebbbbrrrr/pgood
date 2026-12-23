@@ -65,3 +65,11 @@ pub fn bitfields() needs { pgsys.Raw } fails { pgood.Error } {
     pgsys.PageTruncateLinePointerArray(std.ffi.MutPtr.from_raw(page))?
     assert header.read().pd_lower == end - 4
 }
+
+@pg.test
+pub fn a_record_with_a_small_first_letter() needs { pgsys.Raw } fails { pgood.Error } {
+    let list = pgsys.palloc(16)?
+    let head: std.ffi.MutPtr<pgsys.dlist_node> = std.ffi.MutPtr.from_raw(list.raw())
+    pgsys.dlist_node.next(head).write(head)
+    assert head.read().next.raw() == head.raw()
+}
