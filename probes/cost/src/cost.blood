@@ -1,0 +1,34 @@
+/// The timed functions. cost.c has the same ones in C.
+namespace rt
+
+@export("sql_b_id") pub fn id(a0: i32, a1: i32) -> i32 { a0 }
+@export("sql_b_add") pub fn add(a0: i32, a1: i32) -> i32 { a0 + a1 }
+/// How many bytes are an `a`, read in place.
+@export("sql_b_text") pub fn letters(a0: u64, a1: i32) -> i32 { provide { std.Unsafe, Pg } {
+    let n: i32 = 0
+    try { let t = pgsys.pg_detoast_datum_packed(std.ffi.MutPtr.from_raw(a0))?.raw()
+        let p = std.ffi.MutPtr.from_raw<u8>(pgsys.VARDATA_ANY(std.ffi.MutPtr.from_raw(t)).raw())
+        for i in 0..pgsys.VARSIZE_ANY_EXHDR(std.ffi.MutPtr.from_raw(t)) { if p.read_at(i) == 97u8 { n = n + 1 } }
+    } catch { e => hand_over(e) }
+    n
+} }
+@export("sql_b_typlen") pub fn typlen(a0: u32, a1: i32) -> i32 { provide { std.Unsafe, Pg } {
+    let n: i32 = 0
+    try { n = pgsys.get_typlen(pgsys.Oid { v: a0 })?.to_i32() } catch { e => hand_over(e) }
+    n
+} }
+/// `a0` guarded calls inside one entry.
+@export("sql_b_calls") pub fn calls(a0: i32, a1: i32) -> i32 { provide { std.Unsafe, Pg } {
+    let s: i32 = 0
+    try { for _ in 0..a0 { s = pgsys.one(s)? } } catch { e => hand_over(e) }
+    s
+} }
+/// What an ordinary body has: a value that it owns, a `defer`, and a call that can fail.
+@export("sql_b_owned") pub fn owned(a0: i32, a1: i32) -> i32 { provide { std.Unsafe, Pg } {
+    let v: Vec<i32> = [a0, a1, 0]
+    try { pgsys.HOLD_INTERRUPTS()
+        defer resume()
+        v[2] = pgsys.one(a0)?
+    } catch { e => hand_over(e) }
+    v[2]
+} }

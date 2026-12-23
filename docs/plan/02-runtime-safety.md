@@ -736,6 +736,18 @@ P9 ([`cost`](../../probes/runtime/cost/)), release build, best of five runs of 2
 
 **The third row is what real functions pay.** Blood leaves out its export scope only for a body that provably calls nothing outside Blood (VERIFIED, `export_is_pure_leaf`). For the rest, `__blood_export_enter` looks up eleven thread-local variables one by one. That is about 9 ns, and only a change in Blood can remove it.
 
+**With a change in Blood.** Three proposed changes to Blood (pull requests 4 to 6 on the maintainer's fork, not in a release) keep types that own nothing out of that scope, call C without a stub on Linux, and add `blood build --host-trap`. With that flag an entry links a small record in place of a jump buffer, and a trap calls the C function `blood_host_trap`, which takes the place of `pgood_trap`. [`cost`](../../probes/cost/) measures it whenever the compiler has the flag. x86-64 Linux, Postgres 18, one shared machine, through fmgr:
+
+| ns per call | C | Blood 0.0.19 | with `--host-trap` | pgrx 0.20.1 |
+|---|---|---|---|---|
+| Return an argument | 1.7 | 7.9 | 3.1 | 6.8 |
+| Own a value, `defer`, one guarded call | 11.2 | 48.2 | 24.6 | 34.6 |
+| `get_typlen`, guarded | 25.4 | 58.3 | 35.7 | 37.1 |
+| Count a letter in a text | 16.7 | 49.0 | 29.4 | 26.3 |
+| Could call Postgres, does not | 2.2 | 22.2 | 11.7 | 6.7 |
+
+The last two rows miss the goal of costing no more than pgrx. Most of the gap is the scope that Blood still enters when a body can hold a value that owns something, and `Error` owns strings. PGOOD builds with released Blood until the changes are merged.
+
 Generating the bindings costs a build about 6 s for this umbrella of 22 headers: generator 2, bindgen 1, compiling the wrappers 2 to 3. For all headers, compiling takes 4 to 6 s. The result can be cached per server.
 
 A guard costs about six times a plain call. So:

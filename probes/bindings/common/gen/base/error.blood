@@ -72,7 +72,7 @@ pub fn keep(e: std.ffi.MutPtr<pgsys.ErrorData>) needs { std.Unsafe, Core } {
 }
 /// Turns the result of a wrapper into a failure.
 pub fn ok(e: u64) needs { std.Unsafe, Core } fails { Error } { if e != 0 { caught(e)? } }
-priv fn caught(e: u64) needs { std.Unsafe, Core } fails { Error } {
+@cold priv fn caught(e: u64) needs { std.Unsafe, Core } fails { Error } {
     let p = std.ffi.MutPtr.from_raw<pgsys.ErrorData>(e)
     let error = read(p)
     keep(p)
