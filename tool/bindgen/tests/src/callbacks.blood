@@ -25,33 +25,21 @@ fn seen(what: str) needs { pgsys.Raw } fails { pgood.Error } {
 
 // ---- hooks
 
-pub layer OnStart: pgapi.ExecutorStart_hook_calls needs { pgapi.Chain, pgsys.Raw } {
-    fn ExecutorStart_hook(q: pgapi.QueryDesc, flags: i32, move before: pgapi.ExecutorStart_hook_before) fails { pgood.Error } {
-        if true { errdefer pgapi.Chain.ExecutorStart_hook_skip(move before)
-            fail_at("start before")?
-            seen("start")? }
-        pgapi.Chain.ExecutorStart_hook_next(move before, q, flags)?
+pub layer OnStart: pgapi.ExecutorStart_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { pgood.Error } {
+        fail_at("start before")?
+        seen("start")?
+        let done = h.next()?
         fail_at("start after")?
+        done
     }
 }
-@pg.only(max: 18)
-pub layer OnPlan: pgapi.planner_hook_calls needs { pgapi.Chain, pgsys.Raw } {
-    fn planner_hook(q: pgapi.Query, text: Option<view pgapi.CString>, options: i32, bound: Option<view pgapi.ParamListInfo>, cx: pgapi.MemoryContext, move before: pgapi.planner_hook_before) -> view pgapi.PlannedStmt fails { pgood.Error } {
-        if true { errdefer pgapi.Chain.planner_hook_skip(move before)
-            fail_at("plan before")?
-            seen("plan")? }
-        let plan = pgapi.Chain.planner_hook_next(move before, q, text, options, bound, cx)?
-        fail_at("plan after")?
-        plan
-    }
-}
-@pg.only(min: 19)
-pub layer OnPlan: pgapi.planner_hook_calls needs { pgapi.Chain, pgsys.Raw } {
-    fn planner_hook(q: pgapi.Query, text: Option<view pgapi.CString>, options: i32, bound: Option<view pgapi.ParamListInfo>, es: Option<view pgapi.ExplainState>, cx: pgapi.MemoryContext, move before: pgapi.planner_hook_before) -> view pgapi.PlannedStmt fails { pgood.Error } {
-        if true { errdefer pgapi.Chain.planner_hook_skip(move before)
-            fail_at("plan before")?
-            seen("plan")? }
-        let plan = pgapi.Chain.planner_hook_next(move before, q, text, options, bound, es, cx)?
+/// One parameter more in 19 makes no difference here.
+pub layer OnPlan: pgapi.planner_hook needs { pgapi.Chain, pgsys.Raw } {
+    fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { pgood.Error } {
+        fail_at("plan before")?
+        seen("plan")?
+        let plan = h.next(cx)?
         fail_at("plan after")?
         plan
     }
@@ -62,7 +50,7 @@ pub layer OnPlan: pgapi.planner_hook_calls needs { pgapi.Chain, pgsys.Raw } {
 @derive(Copy) @repr(C) pub struct Entry { pub key: u64, pub block: u32, pub offset: u32 }
 pub struct Rows { pub list: Vec<Entry> }
 pub layer OnRow: callbacks.table_index_build_scan_callback needs { pgsys.Raw } {
-    fn table_index_build_scan_callback(index: pgapi.Relation, tid: pgapi.ItemPointer, values: pgapi.Datum_pointer, isnull: pgapi.bool_pointer, alive: bool, mut state: Rows) fails { pgood.Error } {
+    fn call(index: pgapi.Relation, tid: pgapi.ItemPointer, values: pgapi.Datum_pointer, isnull: pgapi.bool_pointer, alive: bool, mut state: Rows) fails { pgood.Error } {
         if state.list.len() == 2 { fail_at("row")? }
         if !pgapi.raw_bool_pointer(isnull).read() { state.list.push(entry(tid, values)) }
     }
@@ -114,14 +102,12 @@ fn matches(s: pgsys.IndexScanDescData, key: u64) -> bool needs { pgsys.Raw } fai
     true
 }
 
-pub layer ListIndex: pgapi.IndexAmRoutine_calls needs { pgapi.Transaction, callbacks.table_index_build_scan_callback_given, pgsys.Raw } {
+pub layer ListIndex: pgapi.IndexAmRoutine_calls needs { pgapi.Transaction, pgapi.Fields, callbacks.table_index_build_scan_callback_given, pgsys.Raw } {
     fn ambuild(heap: pgapi.Relation, index: pgapi.Relation, info: pgapi.IndexInfo, cx: pgapi.MemoryContext) -> view pgapi.IndexBuildResult fails { pgood.Error } {
         let rows = Rows { list: [] }
         let n = callbacks.table_index_build_scan(heap, index, info, true, false, mut rows)?
         for e in rows.list { append(index, e)? }
-        let r = std.ffi.MutPtr.from_raw<pgsys.IndexBuildResult>(pgsys.palloc0(std.mem.size_of<pgsys.IndexBuildResult>())?.raw())
-        r.write(pgsys.IndexBuildResult { heap_tuples: n, index_tuples: rows.list.len().to_f64() })
-        pgapi.IndexBuildResult.lent(cx, r)
+        pgapi.IndexBuildResult.lent(cx, pgapi.put(cx, pgsys.IndexBuildResult { heap_tuples: n, index_tuples: rows.list.len().to_f64() })?)
     }
     fn ambuildempty(index: pgapi.Relation) fails { pgood.Error } { fail pgood.Error.new(pgood.sqlstate("0A000"), "no unlogged tables") }
     fn aminsert(index: pgapi.Relation, values: pgapi.Datum_pointer, isnull: pgapi.bool_pointer, tid: pgapi.ItemPointer, heap: Option<view pgapi.Relation>, unique: u32, unchanged: bool, info: Option<view pgapi.IndexInfo>) -> bool fails { pgood.Error } {
@@ -134,11 +120,11 @@ pub layer ListIndex: pgapi.IndexAmRoutine_calls needs { pgapi.Transaction, callb
     fn amoptions(options: pgsys.Datum, validate: bool, cx: pgapi.MemoryContext) -> Option<view pgapi.bytea> { .None }
     fn ambeginscan(index: pgapi.Relation, nkeys: i32, norderbys: i32, cx: pgapi.MemoryContext) -> view pgapi.IndexScanDesc fails { pgood.Error } {
         let s = pgsys.RelationGetIndexScan(index.raw(), nkeys, norderbys)?
-        pgsys.IndexScanDescData.opaque(s).write(pgsys.palloc0(std.mem.size_of<Place>())?)
+        pgsys.IndexScanDescData.opaque(s).write(std.ffi.MutPtr.from_raw(pgapi.put(cx, Place { page: 0, at: 0 })?.raw()))
         pgapi.IndexScanDesc.lent(cx, s)
     }
     fn amrescan(scan: pgapi.IndexScanDesc, keys: Option<view pgapi.ScanKey>, nkeys: i32, orderbys: Option<view pgapi.ScanKey>, norderbys: i32) {
-        let s = scan.raw().read()
+        let s = scan.get()
         if keys is .Some(k) { for i in 0..nkeys.to_u64() { s.keyData.write_at(i, k.raw().read_at(i)) } }
         std.ffi.MutPtr.from_raw<Place>(s.opaque.raw()).write(Place { page: 0, at: 0 })
     }

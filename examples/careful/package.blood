@@ -1,0 +1,1 @@
+Package { name: "careful", src: "src", ffi: Ffi {}, deps: [Dep { name: "pgsys", allow_ffi: true }] }

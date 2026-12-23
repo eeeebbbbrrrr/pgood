@@ -471,32 +471,38 @@ Two ending functions that core uses for the same results give one type; two that
 
 ### 5.4 Hooks
 
-**The contract of a callback is a service in `pgapi`, and what an author writes is a layer for it.** Nothing else is needed: `pgood` finds the layer in the source of the project, writes the function that Postgres calls, and installs it when the library loads. RAN on five majors ([`callbacks.blood`](../../tool/bindgen/tests/src/callbacks.blood)).
+**The contract of a callback is a service in `pgapi`, and what an author writes is a layer for it.** Nothing else is needed: `pgood` finds the layer in the source of the project, writes the function that Postgres calls, and installs it when the library loads. [docs/callbacks.md](../callbacks.md) explains it to authors. RAN on five majors ([`callbacks.blood`](../../tool/bindgen/tests/src/callbacks.blood)).
 
 ```blood
 // generated, in pgapi
-pub service ExecutorStart_hook_calls {
+pub service ExecutorStart_hook {
     /// OPEN: whether the hook that was there before, or standard_ExecutorStart, must run
-    fn ExecutorStart_hook(queryDesc: QueryDesc, eflags: i32, move before: ExecutorStart_hook_before) fails { pgood.Error };
+    fn call(move h: ExecutorStart) -> Chained fails { pgood.Error };
 }
+pub struct ExecutorStart { pub queryDesc: view QueryDesc, pub eflags: i32, priv before_: Before }
 
 // the author's
-pub layer OnStart: pgapi.ExecutorStart_hook_calls needs { pgapi.Chain } {
-    fn ExecutorStart_hook(q: pgapi.QueryDesc, flags: i32, move before: pgapi.ExecutorStart_hook_before) fails { pgood.Error } {
-        pgapi.Chain.ExecutorStart_hook_next(move before, q, flags)?
+pub layer OnStart: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
+    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { pgood.Error } {
+        look(h.queryDesc)?
+        h.next()?
     }
 }
 ```
 
-- `before` is linear, so forgetting it does not compile, also on one path or when an error is raised. `Chain` has two functions that consume it: `_next` calls the hook that was there before, or `standard_ExecutorStart` if there was none, and `_skip` says that the rest does not run.
+- **`h` can be used up once.** `h.next()` calls the hook that was there before, or `standard_ExecutorStart` if there was none, with the parameters as they are now. `h.skip()` says that the rest does not run. Doing it twice is `use_after_move`.
+- **`Chained` is the proof.** Only `next` and `skip` give one, so a hook that forgets the chain does not compile, also on one path. An error needs nothing: the statement ends. A hook with a result returns that instead, which in practice comes from `next`; one that lives in memory gets `cx` as a second parameter.
+- **The parameters are fields**, so one that a major adds makes no difference to a layer that does not name it: `planner_hook` is written once for 15 to 19. They have the names of the header's `typedef`.
+- A clone of `h` would go on twice. Nobody writes that by mistake, so nothing prevents it.
 - **The error is at the author's line**, and the compiler names a missing or an extra member. A service that Postgres does not provide at that point is refused too.
 - **An operation that cannot fail does not say `fails`.** One that may fail where the contract allows no error does not compile.
 - Each open question is a comment in the service, and the type is the strict one: `Option` for a pointer, no `fails`, only `Backend`.
 - An error or a trap in the layer becomes a Postgres error. Where none is allowed it becomes a `WARNING`, and the result is zero.
 - A number that the callback has to write through a pointer is part of its result, so `amcostestimate` returns five numbers.
 - The layer must be `pub`. Two layers for one hook, or a missing layer of a table (5.5), are mistakes that `pgood` reports itself (PG0108).
-- The layer may need `pgsys.Raw`, `pgood.Mem`, `pgood.Log`, `pgapi.Backend`, `pgapi.Chain` and, if the contract says that a transaction is open, `pgapi.Transaction`. It cannot get services of the author's own.
-- `emit_log_hook` is not among these: the server calls it with an error in flight (02, section 8.1).
+- The layer may need `pgsys.Raw`, `pgood.Mem`, `pgood.Log`, `pgapi.Backend`, `pgapi.Fields`, `pgapi.Chain` and, if the contract says that a transaction is open, `pgapi.Transaction`. It cannot get services of the author's own.
+- `x.get()` copies the struct behind any view of `pgapi`, through the service `Fields`. Pointers in the copy stay raw, since no contract says how long they last. `pgapi.put(cx, value)` puts a struct where C can keep it.
+- **`emit_log_hook` is offered, and must not be used yet.** The server calls it with an error in flight, where a call into Postgres loses messages or crashes (02, section 8.1). No contract says so, because the analyzer does not look for it.
 
 The `@pg.hook` form with its modes is 05's, and would be written on top of this.
 

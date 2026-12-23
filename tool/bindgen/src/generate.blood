@@ -28,6 +28,13 @@ pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, co
     if known.find_index({ v => rules.major_of(v.version) == major }) is .Some(own) {
         let (fit, why) = fitting_callbacks(m, f, known, own)
         callbacks = fit; misfits = why
+        let texts: Map<str, str> = Map.new()
+        for i in 0..callbacks.len() {
+            let header = if callbacks[i].kind == "member" { match m.records.get_view(callbacks[i].callback.split(".")[0]) { .Some(r) => r.header.clone(), .None => "" } } else { callbacks[i].header.clone() }
+            if header == "" || !std.sys.Fs.exists("$include_dir/$header")? { continue }
+            if !texts.contains(header) { texts.insert(header.clone(), std.sys.Fs.read_text("$include_dir/$header")?) }
+            callbacks[i] = named(m, callbacks[i], texts.lookup(header) ?? "")
+        }
         chain_calls(m, exports, callbacks, mut given)
     }
     let calls = emit_calls(m, f, exports, umbrella, given, mut need)

@@ -7,6 +7,7 @@ priv const OTHER_HEADER: str = """
 typedef struct MemoryContextData { int id; } MemoryContextData;
 typedef MemoryContextData *MemoryContext;
 extern MemoryContext CurrentMemoryContext;
+extern void *MemoryContextAlloc(MemoryContext c, unsigned long n);
 typedef struct Thing { int id; } Thing;
 typedef struct Other { int id; } Other;
 extern Thing *same(Thing *a, int n);
@@ -28,6 +29,7 @@ extern thing_hook_type same_hook, changed_hook, backported_hook;
 priv const OTHER_SERVER: str = """
 #include "access/things.h"
 MemoryContext CurrentMemoryContext;
+void *MemoryContextAlloc(MemoryContext c, unsigned long n) { return 0; }
 Thing *same(Thing *a, int n) { return a; }
 bool backported(Thing *a) { return true; }
 bool result_changed(Thing *a) { return true; }
@@ -90,7 +92,8 @@ test "a contract that does not fit the headers is not used" {
         let typed: Vec<str> = []
         for l in api.lines() { if l.starts_with("    fn ") && l.ends_with(";") { typed.push(l[7..l.find("(") ?? 7].clone()) } }
         typed.sort()
-        assert typed == ["backported", "backported_hook", "backported_hook_next", "backported_hook_skip", "renamed", "same", "same_hook", "same_hook_next", "same_hook_skip"]
+        assert typed == ["MemoryContext", "Thing", "backported", "backported_hook_next", "call", "call", "renamed", "same", "same_hook_next"]
+        assert api.contains("pub service same_hook {") && api.contains("pub service backported_hook {") && api.contains("pub struct same { pub a: view Thing, priv before_: Before }")
         assert api.contains("fn backported(a: Thing) -> bool")
         assert compile_wrappers(t.path(), s)? == ""
         let report = std.sys.Fs.read_text("${t.path()}/out/report.txt")?

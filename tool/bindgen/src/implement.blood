@@ -2,7 +2,7 @@
 /// fulfills the service of a callback is all that an author writes to have it called.
 namespace bindgen
 
-/// A layer in the author's code: `pub layer OnStart: pgapi.ExecutorStart_hook_calls`. `operations` have their parameters as
+/// A layer in the author's code: `pub layer OnStart: pgapi.ExecutorStart_hook`. `operations` have their parameters as
 /// written. `at` is the line.
 pub struct Layer { pub name: str, pub service: str, pub space: str, pub operations: Vec<(str, Vec<str>)>, pub at: u64, pub file: str = "", pub public: bool = true }
 
@@ -25,7 +25,7 @@ pub struct Layer { pub name: str, pub service: str, pub space: str, pub operatio
 }
 
 /// Whether the service can be that of a callback. A name that is close but wrong is for Blood to refuse.
-pub fn Layer.implements(l: Layer) -> bool { l.service.starts_with("callbacks.") || l.service.starts_with("pgapi.") && (l.service.ends_with("_calls") || l.service.ends_with("_calls_anytime")) }
+pub fn Layer.implements(l: Layer) -> bool { l.service.starts_with("callbacks.") || l.service.starts_with("pgapi.") && (l.service.ends_with("_hook") || l.service.ends_with("_calls") || l.service.ends_with("_calls_anytime")) }
 
 /// `callbacks` is what `bind` wrote to callbacks.json.
 pub fn implement(callbacks: str, layers: Vec<Layer>) -> Joined fails { std.json.Bad } {
@@ -48,11 +48,12 @@ pub fn implement(callbacks: str, layers: Vec<Layer>) -> Joined fails { std.json.
             let state = if p.state == 0 { "" } else { l.state(p) }
             if p.state > 0 && state == "" { j.problems.push((n, "the type of the author's state is not in the parameters of ${entry_name(p.callback)}")); continue }
             addresses.push("    @c_symbol(\"entry_$name\") fn $name() -> std.ffi.MutPtr<()>;\n")
-            if p.header != "" { j.c.push("\n#include \"${p.header}\"") }
+            let include = "\n#include \"${p.header}\"\n"       // once: not every header has a guard
+            if p.header != "" && !j.c.contains(include) { j.c.push(include) }
             j.c.push(p.c.replace("@NAME@", name))
             let provided: Vec<str> = []
             if p.transaction { provided.push("pgapi.Transaction.Live") }
-            provided.push("pgapi.Backend.Live")
+            provided.push("pgapi.Backend.Live, pgapi.Fields.Live")
             if p.kind == "hook" { provided.push("pgapi.Chain.Live") }
             j.entries.push(("@export(\"pgood_on_$name\") pub fn on_$name${p.head}", [std.text.join(provided, ", "), l.name.clone()], p.body.replace("@NAME@", name).replace("@STATE@", state)))
             if p.kind == "hook" {
@@ -107,7 +108,7 @@ priv fn find_argument(pieces: Vec<Piece>, service: str) -> Vec<u64> {
 /// The type that the author gave the state, as other namespaces write it.
 priv fn Layer.state(l: Layer, p: Piece) -> str {
     for (name, parameters) in l.operations {
-        if name != entry_name(p.callback) || parameters.len() < p.state { continue }
+        if name != "call" || parameters.len() < p.state { continue }
         let text = parameters[p.state - 1].clone()
         return seen_from_outside(text[(text.find(":") ?? return "") + 1..text.len()].trim().clone(), l.space)
     }

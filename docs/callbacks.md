@@ -1,0 +1,78 @@
+# Hooks and callbacks
+
+Postgres calls your extension at many places: before it plans a query, for each row of an index build, when an index of your own is searched. In PGOOD all of them work the same way: **`pgapi` has a service for the callback, and you write a layer for it.** `pgood` finds the layer in your source, writes the C function that Postgres calls, and installs it when the library loads. There is nothing to register.
+
+[`examples/careful`](../examples/careful) is a complete extension with one hook and its tests. Copy it to start.
+
+## A hook
+
+```blood
+pub layer Careful: pgapi.planner_hook needs { pgapi.Chain, pgapi.Fields, pgsys.Raw } {
+    fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { pgood.Error } {
+        let q = h.parse.get()
+        if q.commandType == pgsys.CMD_DELETE && q.jointree.read().quals.is_null() {
+            fail pgood.Error.new(pgsys.ERRCODE_CARDINALITY_VIOLATION, "add a WHERE clause")
+        }
+        h.next(cx)?
+    }
+}
+```
+
+- **`h` has the parameters** under their C names, and what ran here before you: the hook of another extension, or Postgres's own function.
+- **`h.next()?` runs that**, with the parameters as they are now. To change one, assign it first: `h.cursorOptions = 0`. It uses `h` up, so running it twice does not compile. To use a parameter afterwards, take it out before: `let q = h.queryDesc`.
+- **You cannot forget it.** A hook without a result returns `pgapi.Chained`, which only `h.next()` and `h.skip()` give. `skip` says that nothing else shall run. A hook with a result returns that, usually what `next` gave.
+- **An error needs no care.** Use `fail` or `?` anywhere. The statement ends with your error, and the rest does not run.
+- `cx` is the memory that is current at the call. It is there when the result lives in memory.
+
+A hook without a result, which does something afterwards:
+
+```blood
+pub layer OnStart: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
+    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { pgood.Error } {
+        let done = h.next()?
+        look_around()?
+        done
+    }
+}
+```
+
+**Majors.** A parameter that only some majors have does not matter until you name it, so one layer usually does for all. If a hook itself exists only in some, put `@pg.only(min: 18)` above the layer.
+
+## Reading what you are given
+
+`x.get()` copies the C struct behind `x`. It needs `pgapi.Fields`, and is safe. Pointers inside the copy are raw, because nothing says how long they last: following one needs `pgsys.Raw`, and `ffi: Ffi {}` in `package.blood`. A parameter that may be NULL is an `Option`, so the compiler asks you to test it.
+
+To return a struct, put it where Postgres can keep it:
+
+```blood
+pgapi.IndexBuildResult.lent(cx, pgapi.put(cx, pgsys.IndexBuildResult { heap_tuples: n, index_tuples: m })?)
+```
+
+## A table of functions
+
+A struct such as `IndexAmRoutine` has one service for the functions that Postgres always calls (`IndexAmRoutine_calls`), one for those that may run without a transaction (`IndexAmRoutine_calls_anytime`), and one for each optional function (`IndexAmRoutine_amgettuple_calls`). Here the operations have the names of the C members. `pgood` says which layer is missing. `pgapi.IndexAmRoutine_table.fill(r)` puts your functions into the struct. [The tests](../tool/bindgen/tests/src/callbacks.blood) have a small index access method.
+
+## A callback that you pass to a function
+
+Some functions of Postgres take a callback and a pointer for you. Name the type of your state in the layer:
+
+```blood
+pub layer EachRow: callbacks.table_index_build_scan_callback {
+    fn call(index: pgapi.Relation, .., mut state: Rows) fails { pgood.Error } { .. }
+}
+```
+
+Then `callbacks.table_index_build_scan(heap, index, info, true, false, mut rows)?` passes both the callback and your `rows`. Another type does not compile. The layer that makes the call `needs { callbacks.table_index_build_scan_callback_given }`. For a second callback of the same kind, add a name: `callbacks.table_index_build_scan_callback_count` goes with `callbacks.table_index_build_scan_count`.
+
+## What the signatures tell you
+
+They come from Postgres's own source: who calls the function, with what, and what they do with the answer. To see one, look for its service in `src/pgapi.blood` of the generated `pgsys`.
+
+- **No `fails`** means that Postgres cannot take an error there. Handle it yourself. If your code traps, that becomes a `WARNING`, and the result is zero.
+- **`needs`** can have `pgapi.Transaction` only where a transaction is open. Otherwise the compiler refuses it. `pgapi.Backend`, `pgapi.Fields`, `pgsys.Raw`, `pgood.Mem` and `pgood.Log` are always there, and `pgapi.Chain` in hooks. Services of your own are not.
+- **A number that C wants through a pointer** is part of the result.
+- **`OPEN`** marks what the source does not say. The type is then the strict one.
+
+A layer must be `pub`, and each hook can have one.
+
+**Do not use `emit_log_hook` yet.** Postgres calls it while it reports an error, when hardly anything may be called, and the signature does not say so.

@@ -1,0 +1,8 @@
+namespace bindgen
+
+test "names of parameters are read from a header" {
+    assert parameter_names(" (PlannerInfo *root,\n\t\tRelOptInfo *rel, /* a, b */ Index rti, const char *s);") == ["root", "rel", "rti", "s"]
+    assert parameter_names("(PlannerInfo *, Index, unsigned int, void *p)")[0..2] == ["", ""]
+    assert parameter_names("(void)") == [""]
+    assert parameter_names("(int (*f) (int), int b)").is_empty()
+}

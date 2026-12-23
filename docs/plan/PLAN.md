@@ -327,7 +327,7 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 
 - **Linux arm64 is mostly untested**: only the boundary probe has run there (P7). Finished suites run on x86-64. So are musl, which Blood does not support, and Intel Macs, for which Blood has no toolchain.
 - **The glue is still hand-written.** Probes run Blood over generated wrappers and entry points, but only prototypes of both generators exist. The exit criteria of M1 to M4 repeat everything over the real ones.
-- **Inferred contracts are incomplete.** 83 to 85% of internal functions have nothing open, but where the tool says nothing, something may be missing: half of the silences sampled hid a requirement, mostly a page lock, and those accept bad code (07 §1). Nothing is inferred about callbacks yet (API-23).
+- **Inferred contracts are incomplete.** 83 to 85% of internal functions have nothing open, but where the tool says nothing, something may be missing: half of the silences sampled hid a requirement, mostly a page lock, and those accept bad code (07 §1).
 - **`pgapi` ran against C stubs only.** RULES-P4 is the first run against a server.
 - **Drop-and-recreate of an extension's types within one session** has a design (05 §3) and no test yet (TYPES-P19).
 - **No equivalent of Cargo's features.** Code is gated by major only. That is left to Blood.

@@ -1,0 +1,33 @@
+/// Refuses `update` and `delete` without `where`, which are usually a mistake. Who means it says `where true`.
+/// One inside `with` is not looked at.
+namespace careful
+
+pub layer Careful: pgapi.planner_hook needs { pgapi.Chain, pgapi.Fields, pgsys.Raw } {
+    fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { pgood.Error } {
+        let q = h.parse.get()
+        if changes_all_rows(q.commandType, q.jointree.read().quals.is_null()) {
+            fail pgood.Error.new(pgsys.ERRCODE_CARDINALITY_VIOLATION, "this changes every row: add a WHERE clause, or WHERE true if you mean it")
+        }
+        h.next(cx)?
+    }
+}
+fn changes_all_rows(command: u32, unconditional: bool) -> bool {
+    unconditional && (command == pgsys.CMD_UPDATE || command == pgsys.CMD_DELETE)
+}
+
+test "only update and delete need a condition" {
+    assert changes_all_rows(pgsys.CMD_DELETE, true) && changes_all_rows(pgsys.CMD_UPDATE, true)
+    assert !changes_all_rows(pgsys.CMD_DELETE, false) && !changes_all_rows(pgsys.CMD_SELECT, true)
+}
+
+@pg.test
+pub fn a_condition_makes_it_all_right() needs { pgood.testing.Server } fails { pgood.Error } {
+    let _ = pgood.testing.Server.value("create temp table t as select n from generate_series(1, 5) n")?
+    for sql in ["update t set n = n + 1", "delete from t"] {
+        assert pgood.testing.Server.error(sql)?.message.starts_with("this changes every row")
+    }
+    let _ = pgood.testing.Server.value("delete from t where n > 3")?
+    assert pgood.testing.Server.value("select count(*) from t")? == "3"
+    let _ = pgood.testing.Server.value("delete from t where true")?
+    assert pgood.testing.Server.value("select count(*) from t")? == "0"
+}

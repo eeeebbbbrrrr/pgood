@@ -55,7 +55,9 @@ docs/
 | `tool/rules` | Contracts. No hand-written rules yet |
 | `runtime/c`, `runtime/pgood` | Errors, traps, messages, memory contexts, and values: numbers, dates and times, uuid, text, bytes, names, arrays, NULL; builders for text, bytea and arrays; soft errors; and state that outlives a call (`Cache`, `Session`). It is compiled into `pgsys`, because generated wrappers return `pgood.Error` |
 | `rules/` | `core.txt`: the macros and functions that the runtime itself needs. `contracts.jsonl`: the contracts of five majors |
-| `lsp`, `vendor`, `examples/` | Not started |
+| `examples/` | `careful`: a planner hook with tests |
+| `docs/callbacks.md` | Hooks and callbacks, for authors |
+| `lsp`, `vendor` | Not started |
 
 New code goes into its package here from the first commit. If none fits, change this page first.
 
@@ -116,7 +118,7 @@ We do not write a C preprocessor or parser. `clang` reads the headers and `bindg
 ## Not proven yet
 
 - Anything beyond the error boundary on Linux arm64. The finished suites pass on Linux x86-64.
-- Inference of every page lock a function needs (07, RULES-P8), and of callback contracts (API-23).
+- Inference of every page lock a function needs (07, RULES-P8).
 
 - Build time with all structs, accessors and wrappers. `pgapi` alone, with 18.6's real signatures, checks in under 3 seconds and is cached when only the extension changes ([PROBES.md](PROBES.md), F8).
 - That the stricter drafting workflow brings errors under 2%. The first trial reached 3.1% (07, RULES-P3).

@@ -31,8 +31,6 @@ struct Module {
     generic: str
     left_out: Vec<str>
     full: u64, partial: u64
-    /// Hooks that need not run what was there before.
-    skips: Vec<str>
 }
 
 priv const SERVICES: str = "Backend Transaction Chain"
@@ -280,7 +278,7 @@ pub fn emit(headers_: headers.Model, facts: headers.Facts, bound: Map<str, bool>
     let others: Vec<Vec<rules.Claim>> = [v.claims.clone() for v in all]
     let names = Names.new(headers_)
     let s = Install { plan: plan(names, claims, others), names: move names, bound: move below }
-    let m = Module { used: Set.new(), kinds: Map.new(), c_types: Map.new(), begun: Set.new(), operations: [], generic: "", left_out: [], full: 0, partial: 0, skips: [] }
+    let m = Module { used: Set.new(), kinds: Map.new(), c_types: Map.new(), begun: Set.new(), operations: [], generic: "", left_out: [], full: 0, partial: 0 }
     m.thing("MemoryContext", "std.ffi.MutPtr<pgsys.MemoryContextData>")
     for c in claims { m.function(s, c) }
     let (called, pieces) = m.callbacks(s, headers_, facts, callbacks)
@@ -299,15 +297,34 @@ pub fn emit(headers_: headers.Model, facts: headers.Facts, bound: Map<str, bool>
             heads.push("${o.about}    fn ${o.name}${o.signature("", false)};\n")
             bodies.push("    fn ${o.name}${o.signature("", true)} {\n$body    }\n")
         }
-        if at == 2 { let (h, b) = m.skipping(); heads.push(h); bodies.push(b); if heads == "" { continue } }
+        if at == 2 && heads == "" { continue }
         services.push("pub service ${names_[at]} {\n$heads}\npub layer ${names_[at]}.Live: ${names_[at]} needs { pgsys.Raw } {\n$bodies}\n")
     }
+    services.push(m.getting(headers_))
     let text = "/// Made by pgood from rules/contracts.jsonl and the headers of this install; do not edit.\nnamespace pgapi\n$SUPPORT$types"
     if direct != "" { text.push("/// Calls that write into Blood variables.\npub extern service Direct {\n$direct}\n") }
     text.push(called)
     text.push(services)
     text.push(m.generic)
     Typed { text: move text, left_out: m.left_out.clone(), full: m.full, partial: m.partial, callbacks: move pieces, misfits: move report }
+}
+
+/// `x.get()` for all that points at a struct: a copy of the struct. That `x` is still there is all it takes, so it is safe.
+/// Pointers in the copy are as C has them, since no contract says how long they last.
+priv fn Module.getting(m: Module, h: headers.Model) -> str {
+    let (heads, bodies, functions) = ("", "", "")
+    let names: Vec<str> = [n.clone() for n in m.used.items_view()]
+    names.sort()
+    for name in names {
+        let c = m.c_types.lookup(name) ?? continue
+        if !c.starts_with("std.ffi.MutPtr<pgsys.") { continue }
+        let of = c[21..c.len() - 1].clone()
+        if h.records.get_view(of) is .Some(r) { if !r.defined { continue } } else { continue }
+        heads.push("    fn $name(x: $name) -> pgsys.$of;\n")
+        bodies.push("    fn $name(x: $name) -> pgsys.$of { ${method(name, "raw")}(x).read() }\n")
+        functions.push("pub fn ${method(name, "get")}(x: $name) -> pgsys.$of needs { Fields } { Fields.$name(x) }\n")
+    }
+    "pub service Fields {\n$heads}\npub layer Fields.Live: Fields needs { pgsys.Raw } {\n$bodies}\n$functions"
 }
 
 /// Blood has methods only on types whose names begin with a capital letter.

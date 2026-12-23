@@ -135,30 +135,31 @@ pub fn no_relation() needs { pgapi.Transaction } fails { pgood.Error } { pgapi.T
 
 // Callbacks: the contract is a service, and what an author writes is a layer for it.
 
-// a hook that forgets the one before it: linear_not_consumed
-pub layer Forgets: pgapi.ExecutorStart_hook_calls { fn ExecutorStart_hook(q: pgapi.QueryDesc, flags: i32, move before: pgapi.ExecutorStart_hook_before) { let _ = flags } }
-// a hook that forgets it on one path: linear_not_consumed
-pub layer ForgetsOnce: pgapi.ExecutorStart_hook_calls needs { pgapi.Chain } {
-    fn ExecutorStart_hook(q: pgapi.QueryDesc, flags: i32, move before: pgapi.ExecutorStart_hook_before) fails { pgood.Error } {
-        if flags == 1 { return }
-        pgapi.Chain.ExecutorStart_hook_next(move before, q, flags)?
+// a hook that forgets the one before it: type_mismatch
+pub layer Forgets: pgapi.ExecutorStart_hook { fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained { let _ = h.eflags } }
+// a hook that forgets it on one path: type_mismatch
+pub layer ForgetsOnce: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
+    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { pgood.Error } {
+        if h.eflags == 1 { return }
+        h.next()?
     }
 }
 // a hook that calls the one before it twice: use_after_move
-pub layer CallsTwice: pgapi.ExecutorStart_hook_calls needs { pgapi.Chain } {
-    fn ExecutorStart_hook(q: pgapi.QueryDesc, flags: i32, move before: pgapi.ExecutorStart_hook_before) fails { pgood.Error } {
-        pgapi.Chain.ExecutorStart_hook_next(move before, q, flags)?
-        pgapi.Chain.ExecutorStart_hook_next(move before, q, flags)?
+pub layer CallsTwice: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
+    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { pgood.Error } {
+        let _ = h.next()?
+        h.next()?
     }
 }
-// a hook with a parameter of another type: type_mismatch
-pub layer OtherType: pgapi.ExecutorStart_hook_calls needs { pgapi.Chain } { fn ExecutorStart_hook(q: pgapi.Relation, flags: i32, move before: pgapi.ExecutorStart_hook_before) { pgapi.Chain.ExecutorStart_hook_skip(move before) } }
-// a hook that raises an error without a word about the rest of the chain: linear_not_consumed
-pub layer RaisesSilently: pgapi.ExecutorStart_hook_calls needs { pgapi.Chain } {
-    fn ExecutorStart_hook(q: pgapi.QueryDesc, flags: i32, move before: pgapi.ExecutorStart_hook_before) fails { pgood.Error } {
-        if flags == 1 { fail pgood.Error.new(1, "no") }
-        pgapi.Chain.ExecutorStart_hook_next(move before, q, flags)?
-    }
+// a hook that claims to have gone on: privacy_violation
+pub layer Claims: pgapi.ExecutorStart_hook { fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained { pgapi.Chained { went_on: true } } }
+// a hook with parameters of another: type_mismatch
+pub layer OtherType: pgapi.ExecutorStart_hook needs { pgapi.Chain } { fn call(move h: pgapi.ExecutorEnd) -> pgapi.Chained { h.skip() } }
+// a planner that returns nothing: type_mismatch
+pub layer NoPlan: pgapi.planner_hook { fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) {} }
+// a planner that takes parameters for granted that may be missing: type_mismatch
+pub layer TrustsParameters: pgapi.planner_hook needs { pgapi.Chain, pgapi.Fields } {
+    fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { pgood.Error } { let _ = pgapi.ParamListInfo.get(h.boundParams); h.next(cx)? }
 }
 // a step of a scan that does not say whether it found a row: type_mismatch
 pub layer NoAnswer: pgapi.IndexAmRoutine_amgettuple_calls { fn amgettuple(scan: pgapi.IndexScanDesc, dir: i32) {} }

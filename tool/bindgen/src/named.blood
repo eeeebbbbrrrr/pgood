@@ -1,0 +1,59 @@
+/// Names for the parameters of callbacks. clang gives the type of a pointer to a function without them, but the header has
+/// them: `typedef void (*set_rel_pathlist_hook_type) (PlannerInfo *root, RelOptInfo *rel, …)`.
+namespace bindgen
+
+/// `k` with the names from `text`, its header, for the parameters that have none yet.
+pub fn named(m: headers.Model, k: rules.CallbackClaim, text: str) -> rules.CallbackClaim {
+    let k = k.clone()
+    let nameless = k.params.any { p => p.name == "" || (p.name.starts_with("arg") && p.name.len() > 3 && p.name.byte(3) <= '9') }
+    if !nameless || k.kind == "parameter" { return k }
+    let words: Vec<str> = ["${k.callback}_type"]
+    // `extern PGDLLIMPORT row_security_policy_hook_type row_security_policy_hook_permissive;`
+    let declared = text.find(" ${k.callback};") ?? 0
+    let before = text[0..declared].split_whitespace()
+    if !before.is_empty() { words.push(before[before.len() - 1].clone()) }
+    let from: u64 = 0
+    if k.kind == "member" {
+        let sides = k.callback.split(".")
+        words = [sides[1].clone()]
+        if m.records.get_view(sides[0]) is .Some(r) { for x in r.members { if x.name == sides[1] { words.push(x.typ.clone()) } } }
+        from = text.find("struct ${sides[0]}") ?? 0
+    }
+    for w in words {
+        let start: u64 = if w == words[0] { from } else { 0 }
+        let at = text[start..text.len()].find("(*$w)") ?? continue
+        let found = parameter_names(text[start + at + w.len() + 3..text.len()].clone())
+        if found.len() != k.params.len() || found.contains("") { continue }
+        for i in 0..found.len() {
+            for j in 0..k.from.len() { if k.from[j] == k.params[i].name { k.from[j] = found[i].clone() } }
+            k.params[i].name = found[i].clone()
+        }
+        return k
+    }
+    k
+}
+
+/// The names in the brackets that `text` starts with, "" for a parameter without one.
+pub fn parameter_names(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let (depth, comment): (u64, bool) = (0, false)
+    let word = ""
+    // The last word, and how many there were: in `Index` or `void` it is the type.
+    let (last, words): (str, u64) = ("", 0)
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if comment { if c == '/' && text.byte(i - 1) == '*' { comment = false }; continue }
+        if text.matches_at(i, "/*") { comment = true; continue }
+        if std.text.is_ascii_alnum(c) || c == '_' { word.push(text[i..i + 1]); continue }
+        if word != "" { last = word.clone(); words += 1; word = "" }
+        if c == '*' { last = ""; if words == 0 { words = 1 } }
+        if c == '(' { depth += 1; if depth == 2 { return [] } }       // a function inside: nobody needs that yet
+        if c == ',' || c == ')' {
+            if words > 0 { out.push(if words > 1 && last != "" { last.clone() } else { "" }) }
+            last = ""; words = 0
+        }
+        if c == ')' { break }
+        if c == ';' { return [] }
+    }
+    out
+}

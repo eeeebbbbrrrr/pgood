@@ -303,6 +303,8 @@ priv fn check_dir(v: str) -> Result<(), pgood.GucReject> {
 
 ## 5. Hooks
 
+> **What exists** is the layer of 07, section 5.4: `h.next()` is `around`, with the compiler asking for the chain. The annotation and the other modes below are a shorter form for later, if they are still wanted.
+
 Every hook variable in the target's headers gets an argument struct, a `Prev` type and a chain wrapper, under its C name (07, section 5.4). This section owns the four modes and what is hand-written around them.
 
 ```blood

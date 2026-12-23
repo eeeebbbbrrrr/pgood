@@ -939,7 +939,7 @@ The tool is always built with plain `blood build`, never with `pgood`.
 | TOOLING-18 | `package`: directory and tar, symbols, licenses, CPU check | TOOLING-7, BINDINGS-W11 | a tar built in each container installs, loads, upgrades and is removed; no local path in any shipped file; two builds are identical |
 | TOOLING-18b | `deb`, `rpm`, PGXN, after 1.0 | TOOLING-18 | packages install, upgrade and remove with the system's own tools |
 | TOOLING-19 | `doctor`, `info`, `clean`, `vendor`, `upgrade` | TOOLING-8 | each `doctor` check has a test that breaks and detects it; a project with a vendored runtime builds offline and reports a modified file |
-| TOOLING-20 | Templates, examples, documentation tests **First template done** | TOOLING-11 | all build and pass on all majors; every documentation block compiles |
+| TOOLING-20 | Templates, examples, documentation tests **First template, the example `careful` and a page about callbacks done** | TOOLING-11 | all build and pass on all majors; every documentation block compiles |
 | TOOLING-21 | CI jobs in section 14 | TOOLING-11, TOOLING-12, RULES-W10 | matrix is green; the clean-machine job passes offline after `init` |
 | TOOLING-22 | Release pipeline and Blood mirror | TOOLING-18, TOOLING-21 | a release installs on three hosts with only documented prerequisites |
 | TOOLING-23 | `[[library]]`, after 1.0 | TOOLING-22 | two libraries that need different versions of a third are refused with both names; a library's entities and tests work in two extensions |
