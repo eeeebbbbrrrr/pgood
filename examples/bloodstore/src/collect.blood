@@ -1,0 +1,12 @@
+/// `bloodstore_agg(key, value)`: the rows of a group as one map. Several workers can share them.
+namespace bloodstore
+
+/// One map of all pairs. Of a key that is there twice, the first that was read counts.
+@pg.aggregate(name: "bloodstore_agg", parallel_safe)
+@derive(bind.Pack) pub struct Collected { pairs: Vec<(str, Option<str>)> }
+
+pub fn Collected.start() -> Collected { Collected { pairs: [] } }
+pub fn Collected.step(mut c: Collected, key: Option<str>, value: Option<str>) fails { pgood.Error } { c.pairs.push((key_of(key)?, value.clone())) }
+pub fn Collected.combine(mut c: Collected, other: Collected) { c.pairs.append_cloned(other.pairs) }
+/// A window asks more than once, so the pairs stay.
+pub fn Collected.finish(c: Collected) -> Option<Store> { if c.pairs.is_empty() { .None } else { .Some(Store.of(c.pairs.clone())) } }

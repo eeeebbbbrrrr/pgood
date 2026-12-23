@@ -66,3 +66,41 @@ fn of(name: str, e: str) -> str { "select i, (${e.replace("T", name)})::text r f
     assert ask("select count(*) from input where told(s, 'hstore') is distinct from told(s, 'bloodstore')")? == "0"
     assert ask("select bool_and(s::hstore::text = s::bloodstore::text) and count(*) > 1000 from input where told(s, 'hstore') is null")? == "t"
 }
+
+/// Maps with many equals, in every index and join that compares or hashes them.
+@pg.test pub fn sorted_and_hashed() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert ask("select bool_and(amvalidate(oid)) and count(*) = 2 from pg_opclass where opcintype = 'bloodstore'::regtype")? == "t"
+    let _ = ask("create temp table t as select i, bloodstore(array['n', 'long'], array[(i % 500)::text, repeat('x', i % 50)]) m from generate_series(1, 5000) i")?
+    let _ = ask("create index by_order on t (m)")?
+    let _ = ask("create index by_hash on t using hash (m)")?
+    if ask("select count(*) from pg_available_extensions where name = 'amcheck'")? == "1" {
+        let _ = ask("create extension amcheck")?
+        let _ = ask("select bt_index_parent_check('by_order', true)")?
+    }
+    for off in ["enable_indexscan, enable_bitmapscan, enable_indexonlyscan", "enable_seqscan", "enable_hashjoin, enable_hashagg", "enable_mergejoin, enable_sort"] {
+        for s in off.split(", ") { let _ = ask("select set_config('$s', 'off', true)")? }
+        assert ask("select count(*) from t where m = 'long=>xxx, n=>3'")? == "10"
+        assert ask("select count(distinct m) from t")? == "500"
+        assert ask("select count(*) from (select m from t group by m) g")? == "500"
+        assert ask("select count(*) from t a join t b using (m)")? == "50000"
+        assert ask("select count(*) from t where m < 'long=>xxx, n=>3' or m >= 'long=>xxx, n=>3'")? == "5000"
+        for s in off.split(", ") { let _ = ask("select set_config('$s', 'on', true)")? }
+    }
+}
+@pg.test pub fn collected() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert ask("select bloodstore_agg(k, v order by k) from (values ('b', null), ('a', '1'), ('a', '1')) r(k, v)")? == "\"a\"=>\"1\", \"b\"=>NULL"
+    assert ask("select bloodstore_agg('a', 'b') filter (where false)")? == "NULL"
+    assert error("select bloodstore_agg(null, 'b')")? == "22004 null value not allowed for bloodstore key"
+    assert ask("select string_agg(m::text, ' | ') from (select bloodstore_agg(i::text, null) over (order by i) m from generate_series(1, 2) i) w")? == "\"1\"=>NULL | \"1\"=>NULL, \"2\"=>NULL"
+}
+/// Workers that each see some of the rows make the same maps as one that sees all.
+@pg.test(conf: "min_parallel_table_scan_size=0, parallel_setup_cost=0, parallel_tuple_cost=0, max_parallel_workers_per_gather=2")
+pub fn collected_in_parallel() needs { pgood.testing.Server } fails { pgood.Error } {
+    let _ = ask("create table many as select i, i % 10 part from generate_series(1, 50000) i")?
+    let _ = ask("analyze many")?
+    let query = "select part, bloodstore_agg(i::text, (i * 2)::text) m from many group by part"
+    let _ = ask("create temp table shared as $query")?
+    assert ask("explain (format json) $query")?.contains("\"Partial Mode\": \"Partial\"")
+    let _ = ask("select set_config('max_parallel_workers_per_gather', '0', true)")?
+    assert ask("select bool_and(a.m = b.m) and count(*) = 10 from shared a join ($query) b using (part)")? == "t"
+}

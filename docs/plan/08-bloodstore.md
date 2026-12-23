@@ -80,7 +80,7 @@ Left out: hstore's deprecated `@` and `~`, its second names (`isexists`, `isdefi
 
 Not there yet, because PGOOD cannot express it: a map from a record. `jsonb`, `%#` and `populate_record` go through SQL functions, since PGOOD has no `jsonb`, no result of two dimensions and no `anyelement`. By that way a `json` column of `populate_record` gets a JSON string, where hstore reads the text as JSON. `populate_record` is STABLE, not IMMUTABLE as in hstore: the input functions it calls can be.
 
-One addition: `bloodstore_agg(text, text)`, an aggregate with a combine function, so it runs in parallel. hstore has none (VERIFIED, its install script), and it exercises the aggregate support.
+One addition: `bloodstore_agg(text, text)`, an aggregate with a combine function, so it runs in parallel. hstore has none (VERIFIED, its install script). Of a key that a group has twice, the first that was read counts, so in a parallel plan that can be either.
 
 ## 5. Indexes
 
