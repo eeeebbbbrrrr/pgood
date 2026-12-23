@@ -1,4 +1,4 @@
-/* Fixes for review findings C3, C4, M1 to M4, each with a negative control. */
+/* Fixes for the review's findings (docs/plan/90-review.md), each with the behavior it replaces. */
 #include "postgres.h"
 #include "access/relation.h"
 #include "access/xact.h"
@@ -36,13 +36,27 @@ caught(MemoryContext keep)
 }
 
 /* C3: a body that runs while an error is in flight */
-PG_FUNCTION_INFO_V1(finally_fixed);
+PG_FUNCTION_INFO_V1(finally_hook);
 Datum
-finally_fixed(PG_FUNCTION_ARGS)
+finally_hook(PG_FUNCTION_ARGS)
 {
 	MemoryContext before = CurrentMemoryContext;
+	bool		fixed = PG_GETARG_BOOL(0);
 	ErrorData  *volatile saved = NULL;
 
+	if (!fixed)					/* V1: the body runs with the error still in flight */
+	{
+		PG_TRY();
+		{
+			ereport(ERROR, (errcode(ERRCODE_DIVISION_BY_ZERO), errmsg("original")));
+		}
+		PG_FINALLY();
+		{
+			MemoryContextSwitchTo(before);
+			caught(before);
+		}
+		PG_END_TRY();
+	}
 	PG_TRY();
 	{
 		ereport(ERROR, (errcode(ERRCODE_DIVISION_BY_ZERO), errmsg("original")));
@@ -64,6 +78,17 @@ finally_fixed(PG_FUNCTION_ARGS)
 static char logbuf[256];
 static int	nlog;
 static emit_log_hook_type prev_log;
+static MemoryContext hook_cxt;
+static bool in_hook;
+static void
+log_hook_guarded(ErrorData *e)	/* V2: a guarded call flushes the message being reported */
+{
+	if (in_hook || e->elevel != WARNING)
+		return;
+	in_hook = true;
+	caught(hook_cxt);
+	in_hook = false;
+}
 static void
 log_hook(ErrorData *e)			/* nothrow operations and a fixed buffer only */
 {
@@ -75,12 +100,13 @@ log_hook(ErrorData *e)			/* nothrow operations and a fixed buffer only */
 	if (prev_log)
 		prev_log(e);
 }
-PG_FUNCTION_INFO_V1(log_fixed);
+PG_FUNCTION_INFO_V1(log_messages);
 Datum
-log_fixed(PG_FUNCTION_ARGS)
+log_messages(PG_FUNCTION_ARGS)
 {
 	prev_log = emit_log_hook;
-	emit_log_hook = log_hook;
+	hook_cxt = CurrentMemoryContext;
+	emit_log_hook = PG_GETARG_BOOL(0) ? log_hook : log_hook_guarded;
 	elog(WARNING, "first");
 	elog(WARNING, "second");
 	emit_log_hook = prev_log;

@@ -1,0 +1,8 @@
+/// Enough of the runtime to see what a library build pulls in.
+namespace lib
+@export("lib_sum") pub fn sum(n: u64) -> u64 {
+    let v: Vec<u64> = Vec.new()
+    for i in 0..n { v.push(i) }
+    let s: str = "$n"
+    v[n - 1] + s.len()
+}

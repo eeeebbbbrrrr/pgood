@@ -1,0 +1,39 @@
+/// Traps in awkward places.
+namespace rt
+
+@export("rt_trap") pub fn trap(i: u64) -> i32 { provide { Shim } {
+    defer Shim.note()
+    let v: Vec<i32> = [1, 2, 3]
+    v[i]
+} }
+@export("rt_leaf") pub fn leaf(x: i32) -> i32 { x }
+
+/// Recovers from whatever `q` does and returns normally.
+@export("rt_recover") pub fn recover(q: [u8], mut out: i32) -> i32 { provide { Shim } {
+    let sql = text(q)
+    out = try { subxact() { exec(sql)? }? } catch { e => e.state }
+    0i32
+} }
+/// The trap comes from a defer, while an error is on its way out.
+@export("rt_trap_in_defer") pub fn trap_in_defer(i: u64) -> i32 { provide { Shim } {
+    let v: Vec<i32> = [1, 2, 3]
+    try { defer { let _ = v[i] }
+        let _ = exec("select 1/0")?
+        0i32 } catch { e => hand_over(e) }
+} }
+@export("rt_trap_held") pub fn trap_held(i: u64) -> i32 { provide { Shim } {
+    let v: Vec<i32> = [1, 2, 3]
+    Shim.hold()
+    defer Shim.resume()
+    v[i]
+} }
+@export("rt_alloc") pub fn alloc(n: i64) -> i64 {
+    let v: Vec<u64> = Vec.with_capacity(n.to_u64())
+    v.push(7)
+    v.len().to_i64()
+}
+/// Traps in a closure, inside a generic function: both are named by a hash.
+@export("rt_trap_named") pub fn trap_named(i: u64) -> i32 { provide { Shim } {
+    let v: Vec<i32> = [1, 2, 3]
+    try { subxact() { v[i] }? } catch { e => hand_over(e) }
+} }

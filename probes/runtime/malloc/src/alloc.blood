@@ -1,0 +1,13 @@
+/// Allocates `n` words and says how many bytes the library held at that moment.
+namespace rt
+extern service Count { fn held() -> i64 = "rt_held"; }
+@export("rt_alloc") pub fn alloc(n: i64) -> i64 { provide { Count } {
+    let v: Vec<u64> = Vec.with_capacity(n.to_u64())
+    v.push(7)
+    let held = Count.held()
+    held + v.len().to_i64() - 1
+} }
+@export("rt_trap") pub fn trap(i: u64) -> i32 {
+    let v: Vec<i32> = [1, 2, 3]
+    v[i]
+}

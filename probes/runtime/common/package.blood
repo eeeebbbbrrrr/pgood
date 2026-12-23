@@ -1,0 +1,6 @@
+Package {
+    name: "rt"
+    src: "src"
+    caps: []
+    ffi: Ffi { symbols: ["rt_*"] }
+}

@@ -1,0 +1,12 @@
+/// Blood that runs in the postmaster first and in its children afterwards.
+namespace rt
+
+@export("rt_run") pub fn run(q: [u8], mut out: i32) -> i32 { provide { Shim } {
+    let sql = text(q)
+    try { out = exec(sql)?
+        0i32 } catch { e => hand_over(e) }
+} }
+@export("rt_trap") pub fn trap(i: u64) -> i32 {
+    let v: Vec<i32> = [1, 2, 3]
+    v[i]
+}

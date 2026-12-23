@@ -1,0 +1,6 @@
+Package {
+    name: "rtapi"
+    src: "src"
+    caps: []
+    ffi: Ffi { symbols: ["pgood_*"] }
+}

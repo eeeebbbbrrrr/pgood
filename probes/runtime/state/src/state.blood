@@ -1,0 +1,22 @@
+/// Blood state that lives across calls, in a `std.hot` box named by a number.
+namespace rt
+
+pub extern service Bind { fn bind(cxt: u64, handle: u64) -> i32 = "rt_bind"; }
+pub struct Counter { names: Vec<str>, total: i64 }
+
+@export("rt_state_new") pub fn state_new(cxt: u64) -> u64 { provide { Bind } {
+    let h = std.hot.box_new(Counter { names: Vec.new(), total: 0 })
+    if Bind.bind(cxt, h) != 0 { let _ = std.hot.try_box_drop<Counter>(h)
+        return 0u64 }
+    h
+} }
+/// Traps when `x` is more than 2, with the box taken.
+@export("rt_state_add") pub fn state_add(h: u64, x: i32) -> i64 {
+    std.hot.try_with_box_mut<Counter, i64>(h, |mut c: Counter| -> i64 {
+        c.names.push("a string that is too long for the inline form $x")
+        let v: [i64; 3] = [1, 2, 3]
+        c.total = c.total + v[x.to_u64()]
+        c.total
+    }) ?? -1
+}
+@export("rt_state_drop") pub fn state_drop(h: u64) -> i32 { if std.hot.try_box_drop<Counter>(h) { 1i32 } else { 0i32 } }

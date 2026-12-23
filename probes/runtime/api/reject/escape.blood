@@ -1,0 +1,2 @@
+namespace pgood
+pub fn escape(cx: Context) -> Text needs { Mem } fails { Error } { with_child(cx) { c => Mem.text(c, "abc")? }? }

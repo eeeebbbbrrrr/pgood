@@ -1,0 +1,16 @@
+# proves: RUNTIME-P7: Blood state lives across calls and dies with its memory context; a trap inside a std.hot box strands it
+# needs: blood pg
+# modes: dev release
+. "$PROBES/runtime/common/build.sh"
+is "P7: three calls share one state, dropped at the end of the query" "2,4,6 made=1 dropped=1 stranded=0" \
+  "$(echo $(q "select string_agg(state(1)::text, ',') from generate_series(1, 3)" 'select counts()'))"
+is "two call sites have two states" "4|4 made=2 dropped=2 stranded=0" \
+  "$(echo $(q 'select max(a), max(b) from (select state(1) a, state(1) b from generate_series(1, 2)) x' 'select counts()'))"
+OUT=$(q 'select state(1) + 1/(i-2) from generate_series(1, 3) i' 'select counts()')
+is "an error in the query still drops it" "ERROR:  22012: division by zero made=1 dropped=1 stranded=0" "$(nth 1) $(echo "$OUT" | tail -1)"
+is "a cancel does too" "made=1 dropped=1 stranded=0" "$(q "set statement_timeout = 200" 'select count(state(1)) from pg_class a, pg_class b, pg_class c, pg_class d' 'select counts()' | tail -1)"
+is "2,000 queries, 2,000 drops" "made=2000 dropped=2000 stranded=0" \
+  "$(q 'do $$ begin for i in 1..2000 loop execute format($q$select state(1), %s$q$, i); end loop; end $$' 'select counts()' | tail -1)"
+# The reason 02 section 6.4 rejects std.hot for this.
+is "P7: after a trap inside, the box is refused and can never be freed" "before=2 trapped=1 after=-1 made=1 dropped=0 stranded=1" "$(echo $(q 'select reuse()' 'select counts()'))"
+no_crash

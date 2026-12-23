@@ -1,0 +1,67 @@
+/// What the probes in this area share: the shims, `Error` and `subxact` of 02 sections 3 and 5.
+namespace rt
+
+pub extern service Shim {
+    fn last_error(mut id: u64) -> i32 = "rt_last_error";
+    fn hand_back(id: u64, state: i32) = "rt_return";
+    fn raise(state: i32, msg: [u8], detail: [u8], hint: [u8]) = "rt_raise";
+    fn sub_begin(mut at: i32) -> i32 = "rt_sub_begin";
+    fn sub_commit(at: i32) -> i32 = "rt_sub_commit";
+    fn sub_rollback(at: i32, any: i32) = "rt_sub_rollback";
+    fn interrupts() -> i32 = "rt_check_interrupts";
+    fn check_stack() -> i32 = "rt_check_stack";
+    fn hold() = "rt_hold";
+    fn resume() = "rt_resume";
+    fn spi(sql: [u8], mut out: i32) -> i32 = "rt_spi";
+    fn bad_cleanup() -> i32 = "rt_bad_cleanup";
+    fn now_ms() -> i64 = "rt_now_ms";
+    fn note() = "rt_note";
+}
+
+/// `id` is 0 for an error raised by Blood; then the text is in `msg`, `detail` and `hint`.
+pub struct Error { pub state: i32, priv id: u64, priv msg: str, priv detail: str, priv hint: str }
+
+pub fn Error.new(state: i32, move msg: str, move detail: str, move hint: str) -> Error {
+    Error { state, id: 0, msg: move msg, detail: move detail, hint: move hint }
+}
+/// Turns a shim's status into a value. Status 3 means that a cancel was ignored too often.
+pub fn ok(rc: i32) needs { Shim } fails { Error } {
+    if rc == 0 { return }
+    assert rc != 3
+    let id: u64 = 0
+    let state = Shim.last_error(mut id)
+    fail Error { state, id, msg: "", detail: "", hint: "" }
+}
+/// The end of every exported body: records which error leaves.
+pub fn hand_over(e: Error) -> i32 needs { Shim } {
+    if e.id == 0 { Shim.raise(e.state, e.msg, e.detail, e.hint) } else { Shim.hand_back(e.id, e.state) }
+    1i32
+}
+
+pub fn exec(sql: str) -> i32 needs { Shim } fails { Error } {
+    let out: i32 = 0
+    ok(Shim.spi(sql, mut out))?
+    out
+}
+pub fn check() needs { Shim } fails { Error } { ok(Shim.interrupts())? }
+
+pub fn subxact<T>(body: () -> T from { body } fails E) -> T needs { Shim } fails { Error, E } {
+    let at: i32 = 0
+    ok(Shim.sub_begin(mut at))?
+    errdefer Shim.sub_rollback(at, 0)
+    let r = body()?
+    ok(Shim.sub_commit(at))?
+    r
+}
+/// The form that clears a cancel as well.
+pub fn subxact_any<T>(body: () -> T from { body } fails E) -> T needs { Shim } fails { Error, E } {
+    let at: i32 = 0
+    ok(Shim.sub_begin(mut at))?
+    errdefer Shim.sub_rollback(at, 1)
+    let r = body()?
+    ok(Shim.sub_commit(at))?
+    r
+}
+
+/// `[u8]` from C as text. The probes only send ASCII.
+pub fn text(b: [u8]) -> str { (std.text.from_utf8_slice(b) ?? "").clone() }

@@ -1,0 +1,27 @@
+/// The smallest things that cross the boundary, to be timed.
+namespace rt
+pub extern service Cost {
+    fn guarded(x: i32, mut out: i32) -> i32 = "rt_guarded_add";
+    fn nothrow(x: i32) -> i32 = "rt_nothrow_add";
+}
+@export("rt_noop") pub fn noop(x: i32) -> i32 { x }
+@export("rt_index") pub fn index(x: i32) -> i32 {
+    let v: [i32; 4] = [1, 2, 3, 4]
+    v[x.to_u64()]
+}
+@export("rt_guarded") pub fn guarded(n: i32, mut out: i32) -> i32 { provide { Cost } {
+    let acc: i32 = 0
+    for _ in 0..n { if Cost.guarded(acc, mut acc) != 0 { return 1i32 } }
+    out = acc
+    0i32
+} }
+@export("rt_nothrow") pub fn nothrow(n: i32) -> i32 { provide { Cost } {
+    let acc: i32 = 0
+    for _ in 0..n { acc = Cost.nothrow(acc) }
+    acc
+} }
+@export("rt_checks") pub fn checks(n: i32, mut out: i32) -> i32 { provide { Shim } {
+    for _ in 0..n { if Shim.interrupts() != 0 { return 1i32 } }
+    out = n
+    0i32
+} }

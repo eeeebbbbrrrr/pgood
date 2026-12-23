@@ -1,0 +1,60 @@
+/// 02 sections 5.1 and 7.1: services over shims, and `subxact`.
+namespace pgood
+
+pub extern service Shim {
+    fn last(mut id: u64, mut state: i32) = "pgood_last_error";
+    fn sub_begin(mut at: i32) -> i32 = "pgood_sub_begin";
+    fn interrupts() -> i32 = "pgood_check_interrupts";
+    fn stack() -> i32 = "pgood_check_stack";
+}
+pub service Proc { fn check_interrupts() fails { Error }; fn check_stack() fails { Error }; }
+pub service Xact { fn begin() -> i32 fails { Error }; fn commit(at: i32) fails { Error }; fn rollback(at: i32); }
+@derive(Copy, Eq) pub enum Level { Debug, Info, Notice, Warning, Log }
+pub service Log { fn emit(level: Level, r: Report) fails { Error }; }
+pub bundle CallbackSafe = { Log }
+
+priv fn caught() -> Error needs { Shim } {
+    let id: u64 = 0
+    let state: i32 = 0
+    Shim.last(mut id, mut state)
+    Error { state: SqlState { packed: state }, id, own: .None, notes: Vec.new() }
+}
+pub layer Proc.Live: Proc needs { Shim } {
+    fn check_interrupts() fails { Error } { if Shim.interrupts() != 0 { fail caught() } }
+    fn check_stack() fails { Error } { if Shim.stack() != 0 { fail caught() } }
+}
+pub layer Proc.Fake: Proc {
+    fn check_interrupts() fails { Error } {}
+    fn check_stack() fails { Error } {}
+}
+pub layer Xact.Fake: Xact {
+    fn begin() -> i32 fails { Error } { 2 }
+    fn commit(at: i32) fails { Error } {}
+    fn rollback(at: i32) {}
+}
+
+pub fn subxact<T>(body: () -> T from { body } fails E) -> T needs { Xact } fails { Error, E } {
+    let at = Xact.begin()?
+    errdefer Xact.rollback(at)
+    let r = body()?
+    Xact.commit(at)?
+    r
+}
+
+pub fn sum(xs: [i64]) -> i64 needs { Proc } fails { Error } {
+    let t: i64 = 0
+    for i in 0..xs.len() {
+        if i % 4096 == 0 { Proc.check_interrupts()? }
+        t = t + xs[i]
+    }
+    t
+}
+priv fn load(n: i64) -> i64 needs { Proc } fails { Error } { if n == 0 { fail Error.new(DIVISION_BY_ZERO, "zero") }
+    sum([n, n])? }
+/// The test is inside the arm: see reject/guard.blood.
+pub fn status(n: i64) -> str needs { Xact, Proc } fails { Error } {
+    try { let _ = subxact() { load(n)? }?
+        "ok" } catch { e => if e.state() == DIVISION_BY_ZERO { "zero" } else { fail move e } }
+}
+test "a loop with interrupt checks runs without a server" { provide { Proc.Fake } { assert sum([1, 2, 3])? == 6 } }
+test "subxact as try and catch" { provide { Proc.Fake, Xact.Fake } { assert status(1)? == "ok" && status(0)? == "zero" } }

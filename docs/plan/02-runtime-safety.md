@@ -4,7 +4,7 @@ This document specifies the code that stands between Postgres and Blood: how err
 
 **Evidence.** Blood 0.0.19, source cited at commit `ffbc467`. Postgres source cited from 18.6 unless a version is given.
 
-- **RAN**: compiled and executed on macOS arm64 inside Postgres built with assertions. "Five majors" means 15.19, 16.15, 17.11, 18.6 and 19rc1. Linux is untested.
+- **RAN**: compiled and executed on macOS arm64 inside Postgres built with assertions. "Five majors" means 15.19, 16.15, 17.11, 18.6 and 19rc1. Section 13 says what has a repeatable probe. Linux is untested, except for what [PROBES.md](PROBES.md) lists under P7.
 - **VERIFIED**: read in source at the symbol cited.
 - **ASSUMED**: neither. Each has a probe in [section 13](#13-probes).
 
@@ -30,7 +30,7 @@ This document specifies the code that stands between Postgres and Blood: how err
 
 ## 2. The C core
 
-`runtime/c/frame.h` and `runtime/c/frame.c` are the only hand-written C in the runtime. The listings below follow the probe code that RAN on five majors (P1 to P7 and P9 in section 13), reformatted. The changes made after the review (the rollback rule in `pgood_leave_slow`, the cancel mark, the holdoff check, the error-in-flight wrapper) RAN on five majors in separate C (F1 to F6), not in these listings. Not yet run: `pgood_throw_trap`'s parser, the "original error" line, raising Blood errors through `ereport`, `CONTEXT` notes, and the nothrow variants.
+`runtime/c/frame.h` and `runtime/c/frame.c` are the only hand-written C in the runtime. The listings below are the code of [`probes/runtime/common`](../../probes/runtime/common/), shortened, which RAN on five majors with a control for each rule. The error-in-flight wrapper RAN in separate C (F1). Not yet run: `pgood_throw_trap`'s parser, the "original error" line, `CONTEXT` notes, and the nothrow variants.
 
 ### 2.1 The frame
 
@@ -40,7 +40,9 @@ This document specifies the code that stands between Postgres and Blood: how err
 typedef struct PgoodSaved {
     uint64      id;             /* never reused within a backend */
     int         sqlstate;       /* valid even when edata is NULL */
-    ErrorData  *edata;          /* in error_cxt, or NULL if saving failed */
+    bool        own;            /* raised by Blood, not by Postgres */
+    ErrorData  *edata;          /* in cxt, or NULL if saving failed */
+    MemoryContext cxt;          /* child of error_cxt, reset when the slot is reused */
 } PgoodSaved;
 
 typedef struct PgoodSub {       /* one open pgood.subxact */
@@ -61,8 +63,11 @@ typedef struct PgoodFrame {
     bool          aborted;
     int           abort_level;  /* meaningful only when aborted; 0 is legal */
     bool          abort_sticky; /* a cancel: subxact does not clear it */
-    uint64        abort_id;
+    TimestampTz   abort_time;   /* when that was */
+    uint32        refused;      /* calls refused since then */
+    uint64        abort_id;     /* the first error, or the cancel */
     uint64        ret_id;       /* the error Blood returned, set by hand_over */
+    int           ret_state;    /* its SQLSTATE, in case it was evicted */
     uint32        nsaved;
     PgoodSub     *subs;
     PgoodSaved    saved[PGOOD_SAVED];
@@ -90,6 +95,7 @@ pgood_enter(PgoodFrame *f)
     f->nothrow = false;
     f->aborted = false;
     f->abort_sticky = false;
+    f->refused = 0;
     f->ret_id = 0;
     f->nsaved = 0;                          /* saved[] is not cleared */
     f->subs = NULL;
@@ -117,6 +123,7 @@ pgood_leave_slow(PgoodFrame *f, int32 rc, bool trapped)
     char  msg[1024];                        /* Blood's own limit */
     int   code = blood_last_trap_code();
     int   floor = Max(f->nest_level, 1);
+    bool  canceled = f->aborted && f->abort_sticky;
 
     if (trapped)
         strlcpy(msg, blood_last_trap_msg(), sizeof msg);
@@ -130,9 +137,11 @@ pgood_leave_slow(PgoodFrame *f, int32 rc, bool trapped)
         MemoryContextSwitchTo(f->entry_cxt);
         if (PGOOD_LXID == f->lxid)
             CurrentResourceOwner = f->owner;
-        if (trapped)
+        if (trapped && !canceled)
             pgood_throw_trap(code, msg);
-        pgood_throw_saved(f, rc != 0 ? f->ret_id : f->abort_id);
+        if (rc != 0 && !canceled)
+            pgood_throw_saved(f, f->ret_id, f->ret_state);
+        pgood_throw_saved(f, f->abort_id, ERRCODE_INTERNAL_ERROR);
     }
     if (f->error_cxt)
         MemoryContextDelete(f->error_cxt);
@@ -146,12 +155,13 @@ The order matters:
 3. **Never roll back below nest level 1.** `RollbackAndReleaseCurrentSubTransaction` on a top-level transaction is `elog(FATAL)` (VERIFIED, `xact.c`, all five majors). A background worker's frame is entered at level 0 and can leave at level 1.
 4. **Roll back even if the transaction changed.** A procedure can commit, open a `subxact` and trap in it. Postgres refuses to commit while a subtransaction is active (VERIFIED, `_SPI_commit`, all majors), so the entry level is 1 whenever a commit was possible and the floor stays right. An earlier version skipped the rollback here and left the session stuck, with `ROLLBACK` itself `FATAL` (V4). With the rule above the next statement works (F4, RAN on five majors, with the old rule as the control).
 5. **Do not touch the owner if the transaction changed.** After a `COMMIT` in a procedure, `f->owner` is freed memory.
+6. **A cancel wins over whatever Blood returned, and over a trap.** Otherwise a function that catches a cancel and fails with an error of its own, or traps in its `catch`, hides the cancel, and a PL/pgSQL caller with `WHEN OTHERS` swallows it (RAN, both, with controls).
 
 ### 2.3 Shim classes
 
 | Class | Guard | Runs in an aborted frame | Use |
 |---|---|---|---|
-| **guarded** | yes | no, returns 1 at once | every bound function by default |
+| **guarded** | yes | no, it is refused (7.2) | every bound function by default |
 | **cleanup** | yes | yes | `MemoryContextDelete`, `pfree`, `table_close`, subtransaction rollback |
 | **nothrow** | no | yes | reviewed functions that cannot reach `ereport(ERROR)` |
 | **batched** | one for many operations | no | tuple deforming, array building |
@@ -164,7 +174,7 @@ The order matters:
     MemoryContext const _cxt = CurrentMemoryContext; \
     const uint32 _h = InterruptHoldoffCount, _q = QueryCancelHoldoffCount; \
     volatile int32 _rc = 0; \
-    if (unlikely(_f->aborted) && !(allow_aborted)) return 1; \
+    if (unlikely(_f->aborted) && !(allow_aborted)) return pgood_refuse(_f); \
     PG_TRY();
 #define PGOOD_TRY()          PGOOD_TRY_(false)
 #define PGOOD_TRY_CLEANUP()  PGOOD_TRY_(true)
@@ -190,6 +200,7 @@ Rules for generated shims:
 - Arguments and results are C ABI scalars, addresses as `uint64`, or `(pointer, length)` pairs.
 - No local is modified between `PG_TRY` and `PG_CATCH` and read afterwards. Results go straight through out-parameters.
 - `out` is not written on failure. Blood initializes it.
+- The status is 0 for success, 1 for a caught or refused error, 2 for a soft failure (3.4) and 3 for "trap now" (5.1). The Blood side of every generated operation must trap on 3 before it looks at anything else.
 - An Assert-only check, compiled into nothrow shims under `USE_ASSERT_CHECKING`, installs a handler that reports the function name at `PANIC` if it throws. That turns a wrong allowlist entry into a loud failure in CI.
 
 ### 2.4 Catching
@@ -199,6 +210,7 @@ pg_noinline void
 pgood_catch(PgoodFrame *f, MemoryContext cxt, uint32 holdoff, uint32 cancel_holdoff)
 {
     PgoodSaved *s = pgood_slot(f);          /* evicts the oldest; never abort_id's */
+    bool        sticky;
 
     pgood_top = f;                          /* inner frames died in the jump */
     s->sqlstate = geterrcode();
@@ -207,7 +219,7 @@ pgood_catch(PgoodFrame *f, MemoryContext cxt, uint32 holdoff, uint32 cancel_hold
      * jump to the caller's handler, over live Blood frames. */
     PG_TRY();
     {
-        MemoryContextSwitchTo(pgood_error_cxt(f));
+        MemoryContextSwitchTo(pgood_slot_cxt(f, s));
         s->edata = CopyErrorData();
     }
     PG_CATCH();
@@ -220,14 +232,21 @@ pgood_catch(PgoodFrame *f, MemoryContext cxt, uint32 holdoff, uint32 cancel_hold
     MemoryContextSwitchTo(cxt);
     InterruptHoldoffCount = holdoff;
     QueryCancelHoldoffCount = cancel_holdoff;
+    sticky = s->sqlstate == ERRCODE_QUERY_CANCELED
+        || s->sqlstate == ERRCODE_ASSERT_FAILURE;
+    if (f->aborted && (f->abort_sticky || !sticky)) {
+        f->abort_level = Min(f->abort_level, GetCurrentTransactionNestLevel());
+        return;                             /* the first error stays in charge */
+    }
     f->aborted = true;
     f->abort_level = GetCurrentTransactionNestLevel();
     f->abort_id = s->id;
-    f->abort_sticky = s->sqlstate == ERRCODE_QUERY_CANCELED
-        || s->sqlstate == ERRCODE_ASSERT_FAILURE;
+    f->abort_sticky = sticky;
+    f->abort_time = sticky ? GetCurrentTimestamp() : 0;
 }
 ```
 
+- **The first error stays in charge; only a cancel replaces it.** A cleanup-class call can fail in a frame that is already aborted. If the newer error took over, a failing `defer` would hide the reason for the cleanup, and after a cancel it would clear the sticky mark, so that the enclosing `subxact` swallowed the cancel (RAN, both, as controls).
 - **`FlushErrorState` empties the whole stack.** That is right only when no error was in flight before the frame was entered. Section 8.1 covers the entries where one is.
 - **The nested guard is required.** `CopyErrorData` calls `palloc` up to 20 times (VERIFIED, `elog.c`). P2 forced a failure there. With the nested guard the SQLSTATE survived and `defer` ran. Without it, `defer` was skipped and the SQLSTATE was replaced (RAN, both).
 - **When saving fails** the wrapper raises the original SQLSTATE with the message "error detail was lost while the error was being saved".
@@ -235,7 +254,9 @@ pgood_catch(PgoodFrame *f, MemoryContext cxt, uint32 holdoff, uint32 cancel_hold
 
 ### 2.5 Why four saved errors
 
-One slot is not enough: a `defer` that runs while an error is propagating may catch another. An unbounded list leaks, because a loop that recovers from a million bad rows stays inside one frame. Four covers one error in flight, one in cleanup and two held for comparison. Eviction calls `FreeErrorData`. An evicted error still has its SQLSTATE and is raised with the "detail was lost" message. P5 ran 20,000 recovered errors in one backend and left no contexts behind.
+One slot is not enough: a `defer` that runs while an error is propagating may catch another. An unbounded list leaks, because a loop that recovers from a million bad rows stays inside one frame. Four covers one error in flight, one in cleanup and two held for comparison. **Each slot has its own memory context, and eviction resets it.** `FreeErrorData` is not enough: `CopyErrorData` allocates copies of the file name, function name and two message domains that `FreeErrorData` never frees (VERIFIED, `elog.c`, all five majors). P5 recovered 20,000 errors in one frame. With a context per slot the frame held 5 kB at the end; with `FreeErrorData` it held 3.2 MB.
+
+An evicted error is raised with its SQLSTATE and the "detail was lost" message. The slot is gone by then, so `hand_over` has to pass the SQLSTATE along with the id (3.2).
 
 ## 3. Errors in Blood
 
@@ -297,13 +318,13 @@ Glue ends every fallible body the same way. 04 section 5.1 owns the body's signa
         }
 ```
 
-`hand_over` records the id of the error in the frame's `ret_id`, where `pgood_leave` reads it. So the body needs no extra parameter, and a function that catches one error and returns another still raises the one it returned. Notes are appended to that error's `context` by a small shim. For an error Blood raised, one shim, `pgood_raise`, takes every field as a `(pointer, length)` pair and stores a copy in `error_cxt`. Both shims have their own nested guard, like `pgood_catch`.
+`hand_over` records the id and the SQLSTATE of the error in the frame's `ret_id` and `ret_state`, where `pgood_leave` reads them. With the id alone, an error that had been evicted came out as `XX000` (P5's control). So the body needs no extra parameter, and a function that catches one error and returns another still raises the one it returned. Notes are appended to that error's `context` by a small shim. For an error Blood raised, one shim, `pgood_raise`, takes every field as a `(pointer, length)` pair and stores a copy in `error_cxt`. Both shims have their own nested guard, like `pgood_catch`.
 
-`pgood_throw_saved(f, id)`:
+`pgood_throw_saved(f, id, sqlstate)`:
 
-1. Finds `id` in `f->saved`.
+1. Finds `id` in `f->saved`. If it is not there, raises `sqlstate` with the "detail was lost" message.
 2. If `edata` came from Postgres, calls `ReThrowError`. SQLSTATE, detail, hint, context and source location survive (RAN).
-3. If it came from Blood, calls `ereport(ERROR)` field by field, always as `errmsg_internal("%s", ...)`. Text from Blood is never a format string. P6 raised a message containing `%s` through a copied `ErrorData` and it printed literally.
+3. If it came from Blood, calls `ereport(ERROR)` field by field, always as `errmsg_internal("%s", ...)`. Text from Blood is never a format string. P6 raised a message, detail and hint containing `%s`, `%%`, `%m` and `%n`, and they printed literally.
 4. If the frame aborted on a different error than the one Blood returned, adds a context line: `original error: 22012 division by zero`. Translating an error in a `catch` is legitimate, but the cause must not disappear.
 
 Calling `ereport` rather than rethrowing a hand-built `ErrorData` matters for case 3: it runs the server's context callbacks, applies `log_min_error_statement` and fills in the location.
@@ -322,7 +343,7 @@ Blood strings are UTF-8. Server messages are in the database encoding.
 
 ### 3.4 From Postgres to Blood
 
-`?` is the whole interface. `Error.caught()` reads the newest saved id and SQLSTATE from the frame and copies no text, so a caught error costs one Blood struct.
+`?` is the whole interface. `Error.caught()` reads the id and SQLSTATE of the error that aborted the frame and copies no text, so a caught error costs one Blood struct.
 
 An aborted frame returns the same error from every guarded call. Recovery needs a subtransaction (section 5). The exceptions are:
 
@@ -347,7 +368,7 @@ DETAIL:  in geo.nearest at src/geo.blood:142
 HINT:  This is a bug in the extension, not in the query.
 ```
 
-The raw message is `trap: bounds_check in rtp:rtp.state_add#fb57dc75... at src/rtp.blood:142: index 9 ...` (RAN). `pgood_throw_trap` parses it, drops the hash and uses the author's file name, which projection preserved. If it does not parse, the raw text is used.
+The raw message is `trap: bounds_check in rtp:rtp.state_add#fb57dc75... at src/rtp.blood:142: index 9 ...` (RAN). `pgood_throw_trap` first removes every `#` followed by 64 hexadecimal digits, wherever it stands, because a closure or a generic function is named by such a hash and it means nothing to a user (RAN, with the unstripped text as the control). Then it parses the rest and uses the author's file name, which projection preserved. If it does not parse, the stripped text is used.
 
 | Blood trap code | SQLSTATE |
 |---|---|
@@ -412,9 +433,11 @@ The test is inside the arm because Blood refuses a guard on a catch-all `catch` 
 
 There is no "catch without a subtransaction" API. pgrx offers one, and its safety depends on what the author does next.
 
-**A cancel is not swallowed.** `catch { _ => ... }` around a `subxact` also catches `57014`, and Postgres has already cleared the pending flag, so a loop that recovers from bad rows would ignore Ctrl-C and `statement_timeout`. PL/pgSQL leaves `QUERY_CANCELED` and `ASSERT_FAILURE` out of `WHEN OTHERS` for this reason (VERIFIED, `exception_matches_conditions` in `pl_exec.c`). Here the rollback happens, but the frame stays aborted: the next guarded call returns the cancel, and so does the wrapper if none is made. F3 ran both ways on five majors: with the rule the loop ended with `57014`, without it the loop ran to its own limit.
+**A cancel is not swallowed (R17).** `catch { _ => ... }` around a `subxact` also catches `57014`, and Postgres has already cleared the pending flag, so a loop that recovers from bad rows would ignore Ctrl-C and `statement_timeout`. PL/pgSQL leaves `QUERY_CANCELED` and `ASSERT_FAILURE` out of `WHEN OTHERS` for this reason (VERIFIED, `exception_matches_conditions` in `pl_exec.c`). Here the rollback happens, but the frame stays aborted: every later guarded call returns the cancel, and so does the wrapper, whatever Blood returned.
 
-`pgood.subxact_any` clears every error, cancels included, for the rare caller that means it. `pgood.transaction` in a background worker (05 section 7) does too, because a worker's loop is meant to outlive a failed iteration.
+That is still not enough for a loop with no other end, because the loop catches each refusal as well. F3 missed this: its C stand-in left the loop by itself. In Blood, `loop { try { subxact() { .. }? } catch { _ => {} } }` spun until its own limit (RAN, the `patience` control). So **a cancel that is ignored becomes a trap.** After 1,000 refused calls, or more than 10 over at least a second, the shim returns status 3, on which the Blood side traps. The wrapper then raises `57014`, not `XX000`. The trap skips `defer` and leaks, which is acceptable for code that ignored a thousand errors. Section 7.2 has the shim.
+
+`pgood.subxact_any` clears every error, cancels included, for the rare caller that means it, and even if an inner `subxact` saw the cancel first (RAN). `pgood.transaction` in a background worker (05 section 7) does too, because a worker's loop is meant to outlive a failed iteration.
 
 ### 5.2 Shims
 
@@ -439,7 +462,7 @@ pgood_sub_begin(int32 *at)
 }
 
 static int32
-pgood_sub_rollback_guarded(int32 at)
+pgood_sub_rollback_guarded(int32 at, bool any)
 {
     PGOOD_TRY_CLEANUP();
     while (GetCurrentTransactionNestLevel() >= at)
@@ -447,24 +470,25 @@ pgood_sub_rollback_guarded(int32 at)
     while (_f->subs && _f->subs->level >= at)
         pgood_sub_pop(_f);                  /* restores cxt and owner */
     if (_f->aborted && _f->abort_level >= at) {
-        if (_f->abort_sticky)
-            _f->abort_level = 0;            /* no rollback clears a cancel */
+        if (_f->abort_sticky && !any)       /* any: called by subxact_any */
+            _f->abort_level = at - 1;       /* now it belongs to the level outside */
         else
-            _f->aborted = false;
+            _f->aborted = _f->abort_sticky = false;
     }
     PGOOD_END();
 }
 
 void
-pgood_sub_rollback(int32 at)
+pgood_sub_rollback(int32 at, bool any)
 {
-    if (pgood_sub_rollback_guarded(at) != 0)
+    if (pgood_sub_rollback_guarded(at, any) != 0)
         pgood_top->abort_level = 0;         /* nothing can clear this mark now */
 }
 ```
 
 - **Rolling back to a level, not one step.** Failed C code may have left its own subtransaction open above ours. Rolling back a single level would undo that one and leave ours open.
 - **The owner is saved per level.** Inside nested subtransactions, the inner one's caller is the outer subtransaction, not the frame. Restoring the frame's owner would register later pins with the wrong owner.
+- **A cancel moves outward one level at a time.** An earlier version set the level to 0, after which an enclosing `subxact_any` could not clear it (RAN, as a control).
 - **A failed commit rolls back**, because `errdefer` still covers it.
 - **An error swallowed inside `body`** leaves the frame aborted, so `commit` returns the failure and the subtransaction rolls back. Swallowing works only at the `subxact` boundary.
 
@@ -480,7 +504,7 @@ P3 inserted row 1, failed in an inner subtransaction after inserting row 2, then
 
 ### 5.4 The SPI mode
 
-SPI takes a `read_only` flag. PGOOD chooses it as pgrx does (`Spi::is_xact_still_immutable`): read-only until the transaction has an XID or has run a statement through SPI that writes, and not read-only from then on. So a function that inserts a row and then counts sees it (V5 showed that a fixed read-only flag would not). PGOOD adds no visibility rules of its own. 05 section 3 owns the API.
+SPI takes a `read_only` flag. PGOOD chooses it by the rule of pgrx (`Spi::is_xact_still_immutable`), with one correction: read-only until the transaction has an XID or has run a statement through SPI that writes, and not read-only from then on. **The test is `GetTopTransactionIdIfAny`, not `GetCurrentTransactionIdIfAny`.** The second reports only the current subtransaction (VERIFIED, `xact.c`), so after an insert outside a `subxact`, a count inside it would run read-only and return 0. 05's SPI probe ran both. So a function that inserts a row and then counts sees it (V5 showed that a fixed read-only flag would not). PGOOD adds no visibility rules of its own. 05 section 3 owns the API.
 
 ## 6. Memory contexts
 
@@ -494,11 +518,14 @@ SPI takes a `read_only` flag. PGOOD chooses it as pgrx does (`Spi::is_xact_still
 | `cx.set_ident(s)` | guarded | Copied into the context. Shown in `pg_backend_memory_contexts`. |
 | `Mem.reset(mut cx)` | cleanup | Rejected at compile time while a value from `cx` is live. |
 | `Mem.delete(move cx)` | cleanup | Use with `defer`. |
+| `cx.reset()`, `cx.delete()` | cleanup | Methods over the two above. `reset` must pass `mut cx` on; see below. |
 | `cx.enter { ... }` | nothrow | Sets `CurrentMemoryContext` for raw calls. |
 | `cx.alloc(n) -> std.ffi.MutPtr<u8>` | guarded | Raw block. Holding the pointer is safe; using it needs `std.Unsafe`. |
 | `cx.copy_bytes(s: [u8]) -> [u8] from { cx }` | guarded | One copy in. |
 | `cx.text(s) -> Text from { cx }` | guarded | One copy. 03 owns the builder that needs none. |
 | `cx.used() -> u64` | nothrow | `MemoryContextMemAllocated`, for tests and limits. |
+
+**`mut` on a parameter does not by itself end borrows.** Blood reads the callee's body, across packages: if the body never writes the parameter, views taken earlier still compile after the call. A service operation always counts as a write. So a method that invalidates memory must hand its `mut` parameter to a service operation, or write one of its fields. P10 shows it: `fn Context.reset(mut cx) { Mem.reset(mut cx) }` ends every borrow, and the same method written as `Mem.reset_at(cx.p)` lets a `Text` be read after the reset. `move` has no such gap: a borrowed value cannot be moved, whatever the body does. In this document the rule applies to `reset` and to every shim that takes the handle's address. `delete` and `keep_in` take `move`.
 
 A context's name must be a static C string: `MemoryContextCreate` keeps the pointer. A name built in Blood would dangle, so the name is always `"pgood"` and the author's label goes in the identifier.
 
@@ -534,7 +561,7 @@ This shape type-checks (RAN, against stubs). Keeping `label` past the reset is a
 | Postgres bytes | Blood view | `t.as_str()`, `t.as_bytes()` | 0 |
 | Postgres bytes | Blood owner | `.to_owned()`, `.to_vec()` | 1 |
 | context | another context | `t.copy_to(cx2)` | 1 |
-| context | its parent | `MemoryContextSetParent` on the child, exposed as `cx.keep_in(parent)` | 0 |
+| context | its parent | `MemoryContextSetParent` on the child, exposed as `cx.keep_in(parent)`, which takes `move cx` and returns the handle with its new anchor | 0 |
 | Blood owner | context-managed | `Held<T>`, section 6.4 | 0: what it owns stays on Blood's heap |
 
 **A Blood-owned buffer can never become a palloc chunk.** `pfree` and `repalloc` read a chunk header that `malloc` memory does not have. Handing Blood's buffer to Postgres as a `Datum` is therefore never offered, even where it would appear to work.
@@ -658,7 +685,7 @@ A test provides `Proc.Fake`, and the loop runs under `blood test` with no server
 int32
 pgood_check_interrupts(void)
 {
-    if (likely(!INTERRUPTS_PENDING_CONDITION()))
+    if (likely(!INTERRUPTS_PENDING_CONDITION() && !pgood_top->aborted))
         return 0;
     {
         PGOOD_TRY();
@@ -666,9 +693,28 @@ pgood_check_interrupts(void)
         PGOOD_END();
     }
 }
+
+int32
+pgood_refuse(PgoodFrame *f)                 /* any guarded call in an aborted frame */
+{
+    if (INTERRUPTS_PENDING_CONDITION())
+        (void) pgood_check_interrupts_cleanup();    /* the same check, cleanup class */
+    if (!f->abort_sticky)
+        return 1;
+    f->refused++;
+    if (f->refused > 1000)
+        return 3;                           /* Blood traps on 3 */
+    if (f->refused > 10 && GetCurrentTimestamp() - f->abort_time > USECS_PER_SEC)
+        return 3;
+    return 1;
+}
 ```
 
-- The fast path is one C call and one load. P9 canceled a tight loop with `statement_timeout` and got `57014`.
+- **The fast path looks at the abort mark too.** Postgres clears its pending flag when it raises the cancel. A fast path that tests only the flag says "nothing pending" from then on, and `loop { try { check()? } catch { _ => {} } }` never ends (RAN, as a control).
+- **A refused call still looks for interrupts.** Otherwise a loop in a frame that an ordinary error had aborted could be neither canceled nor terminated until it ended by itself (RAN, as a control).
+- The fast path is one C call and three loads, about 1 ns (section 11).
+- The probe [`cancel`](../../probes/runtime/cancel/) ran eleven kinds of loop under `statement_timeout`, and three also under `pg_cancel_backend` and `pg_terminate_backend`: checking, recovering with and without `subxact`, already aborted, failing in cleanup, translating the cancel, trapping, inside SPI, through a nested frame under PL/pgSQL, after an error with interrupts held, and slow. Ten ended within 110 ms of the timeout on the loaded machine of section 11, most of them within 30 ms. The slow one, 50 ms of work per round, took 1.0 to 1.2 s.
+- **What remains:** a loop that makes no guarded call at all cannot be canceled, as in C.
 - **Do not read `InterruptPending` through `Ptr.read`.** It is `volatile` in C. Blood emits an ordinary load, which LLVM may move out of the loop. The same applies to every `volatile` global. Bindgen (01) must emit a C accessor for those, not a `@c_symbol`.
 - Cancellation can arrive in any guarded call that checks for it. That is already an ordinary error.
 - Holding interrupts is `pgood.hold_interrupts() { ... }`, a Blood closure with a `defer`. A trap inside it is repaired by the `ereport` that follows, which zeroes the counts.
@@ -788,6 +834,7 @@ _PG_init(void)
 
 - **It can run twice.** `internal_load_library` calls `_PG_init` before adding the library to its list, and does not call `dlclose` when it throws (VERIFIED, `dfmgr.c`). The next use runs it again with the same static variables. The stage bits stop a second `DefineCustomIntVariable`, which would fail with a confusing message, and a second hook installation, which would make the hook call itself.
 - **Hooks go last**, so a failed init leaves none behind.
+- **A guarded SPI call outside a transaction must fail before `SPI_connect`.** Otherwise the caught error leaves an entry on the SPI stack that no transaction end removes. In a preloaded library every backend inherited it and warned "transaction left non-empty SPI stack" (RAN, by accident, in P1). The shim tests `IsTransactionState()` and raises `25P01`.
 - Each GUC definition gets its own bit in generated code. The sketch shows one.
 - In the postmaster there is no outer handler, so a rethrown error becomes `FATAL` and the server does not start. That is correct for `shared_preload_libraries`.
 - The transaction nest level is 0 here. P1 swallowed an error in a preloaded `_PG_init` and recorded `abort_level = 0` with `aborted = true` (RAN). An implementation that used the level as the flag would have lost it.
@@ -838,15 +885,15 @@ Each library links its own copy of the runtime and of `frame.c`, with its own `p
 
 ## 11. Performance
 
-P9, release build, Postgres 18.6 **with assertions**, one laptop. The quiet run is quoted. Other runs, taken while the machine was heavily loaded, gave 11 to 43 ns for the guard, so treat these as orders of magnitude.
+P9 ([`cost`](../../probes/runtime/cost/)), release build, servers **with assertions**, one laptop. "Quiet" is one run on 18.6 during planning. "Loaded" is the lowest figure from several runs over five majors, 20 million calls each, on a machine with a load average near 50, where single runs were up to eight times higher. Treat all of it as orders of magnitude; RUNTIME-W14 measures properly.
 
-| Path | Cost |
-|---|---|
-| Bare C function returning its argument, 5 million rows | 462 ms total |
-| Same through a wrapper and an empty Blood export | 517 ms: about 11 ns per call |
-| Same with a bounds check, so the trap boundary is armed | 522 ms: about 12 ns |
-| One guarded shim call, from a loop of 100 million | about 7.6 ns |
-| One nothrow shim call | about 0.8 ns |
+| Path, cost per call | Quiet | Loaded |
+|---|---|---|
+| Wrapper and an empty Blood export, over a bare C function | 11 ns | 5 ns |
+| Same with a bounds check, so the trap boundary is armed | 12 ns | 9 ns |
+| One guarded shim call | 7.6 ns | 6 ns |
+| One nothrow shim call | 0.8 ns | 1.0 ns |
+| One interrupt check with nothing pending | not measured | 1.0 ns |
 
 A guard costs about ten times a plain call. So:
 
@@ -871,33 +918,36 @@ Not proposed: skipping the wrapper for functions the compiler can prove trap-fre
 | H8 | An author's own C source can throw through Blood | Same rule as Postgres: include `frame.h` and use `PGOOD_TRY`. Documented, not enforced. |
 | H9 | Raw pointers can outlive their context | Inherent in R4. `CLOBBER_FREED_MEMORY` in assert builds finds many. |
 | H10 | Blood's ownership checker is documented as incomplete | The rejection suite pins what we rely on. |
-| H11 | An unrelated call can free memory behind a view | Every such API takes its lender by `mut` or `move` (03, 05). |
+| H11 | An unrelated call can free memory behind a view | Every such API takes its lender by `move`, or by `mut` and passes it on as `mut` to a service operation (6.1, 03, 05). `mut` alone is not enough. |
 | H12 | Changing a catalog, GUC or static variable and then trapping leaves it changed | Use the server's transactional mechanisms (`NewGUCNestLevel`), never `defer` alone. |
 | H13 | An error swallowed in a nothrow callback may hide damage | Reported at `WARNING`. The alternative is `PANIC`. |
 | H14 | `FATAL` skips every `defer` | Inherent. Nothing outside the process may depend on `defer`. |
+| H16 | Code that ignores a cancel a thousand times is ended by a trap, which skips `defer` and leaks | Intended (5.1). The alternative is a session that only `SIGKILL` can end. |
 | H15 | `setjmp` in a wrapper with values held in registers | Wrappers and shims keep nothing across the jump. Reviewed once, in the generator. |
 
 ## 13. Probes
 
-The programs are in local scratch space and move to `probes/runtime/` under RUNTIME-W1.
+`probes/run runtime fixes` reproduces everything in the first table. Each program has controls that turn one rule off and show the failure it prevents.
 
-Done:
+Done. "Five majors" is 15.19 to 19rc1 with assertions, macOS arm64, Blood 0.0.19:
 
-| ID | Question | Result |
+| ID | Question | Result, and program in `probes/runtime/` |
 |---|---|---|
-| RUNTIME-P1 | Does the runtime survive preload and `fork`, including a trap in the postmaster? | RAN, five majors, macOS: yes. |
-| RUNTIME-P2 | What happens if saving an error fails? | RAN: contained with the nested guard on five majors. Negative control on 18.6: without it, `defer` is skipped and the SQLSTATE is lost. |
-| RUNTIME-P3 | Do nested subtransactions restore owner, context and data? | RAN, five majors, assertions on: yes. |
-| RUNTIME-P4 | Trap in an open subtransaction under PL/pgSQL, 2,000 times | RAN, five majors: clean. |
-| RUNTIME-P5 | Do 20,000 recovered errors leak? | RAN: no stray contexts, and Blood's `malloc` total is unchanged. Small slab blocks were not counted. |
-| RUNTIME-P6 | Do Blood-raised detail and hint survive, with no format injection? | RAN, five majors: yes. |
-| RUNTIME-P7 | Can Blood state live across calls and be freed by a context? | RAN, five majors: yes. A trap inside strands the box. |
-| RUNTIME-P8 | Can `malloc` be interposed at the final link? | RAN, 18.6, macOS: yes. Slab blocks bypass it through `mmap`. |
-| RUNTIME-P9 | Cancel, stack limit, impossible allocation, call costs | RAN: `57014`, `54001`, `53200`; costs in section 11. |
-| RUNTIME-P10 | Do the API shapes in sections 3, 5, 6.1, 6.2 and 7.1 type-check? | RAN against stub shims: yes, and an escape from `with_child` is refused. |
-| RUNTIME-P11 | Does `caps: []` block the thread pool? | RAN (checked): yes. |
+| RUNTIME-P1 | Does the runtime survive preload and `fork`, including a trap in the postmaster? | RAN, five majors: yes, and in 20 backends at once. `fork` |
+| RUNTIME-P2 | What happens if saving an error fails? | RAN, five majors: contained with the nested guard. Control: without it, `defer` is skipped and the SQLSTATE is lost. `errors` |
+| RUNTIME-P3 | Do nested subtransactions restore owner, context and data? | RAN, five majors: yes, also when C code left a subtransaction of its own open. `subxact` |
+| RUNTIME-P4 | Trap in an open subtransaction under PL/pgSQL, 2,000 times | RAN, five majors: clean. `subxact` |
+| RUNTIME-P5 | Do 20,000 recovered errors leak? | RAN, five majors. One frame: 5 kB held, after a fix (2.5). 20,000 frames: no stray contexts. Backend memory grew by 0 to 32 kB over 50,000 recovered errors, and by 1.6 MB over 50,000 traps. `errors`, `traps` |
+| RUNTIME-P6 | Do Blood-raised detail and hint survive, with no format injection? | RAN, five majors: yes. `errors` |
+| RUNTIME-P7 | Can Blood state live across calls and be freed by a context? | RAN, five majors: yes, also after an error or a cancel. A trap inside strands the box. `state` |
+| RUNTIME-P8 | Can `malloc` be interposed at the final link? | RAN, five majors, macOS: yes. Slab blocks bypass it through `mmap`. The program has a glibc branch that has not run. `malloc` |
+| RUNTIME-P9 | Cancel, stack limit, impossible allocation, call costs | RAN, five majors: `57014`, `54001`, `53200`; costs in section 11. Controls: unchecked recursion, and a 4 MiB local under `max_stack_depth = 7MB` (H4), kill the backend. `cancel`, `stack`, `traps`, `cost` |
+| RUNTIME-P10 | Do the API shapes in sections 3, 5, 6.1, 6.2 and 7.1 type-check? | RAN without a server: yes, and seven misuses are refused with the expected code. Control: a `reset` that hands on only the address is accepted (6.1). `api` |
+| RUNTIME-P11 | Does `caps: []` block the thread pool? | RAN (checked): yes. With the cap, the same program compiles. `library` |
+| RUNTIME-P16 | Does `COMMIT` in a procedure leave the frame usable? | RAN, five majors: commit, `subxact`, trap gives the trap's error and a working session, in Blood and in the real frame. Control: `ROLLBACK` is `FATAL`. `subxact` |
+| R17 | Does a cancel end every loop that makes guarded calls? | RAN, five majors, after five fixes (5.1, 7.2, C7 to C11). `cancel` |
 
-P1 to P4, P6, P7 and P9's errors gave identical output on the five majors in release builds, and on 18.6 in a dev build.
+`errors`, `subxact`, `traps`, `state` and `fork` ran in dev and release builds, the others in release only.
 
 Open:
 
@@ -907,7 +957,6 @@ Open:
 | RUNTIME-P13 | Can `CallSite.state<T>` be generic over `Held` with a fallible closure? | The section 6.4 example | compiles, runs | glue generates one accessor per `@pg.state` type |
 | RUNTIME-P14 | Does `errsave` in the wrapper work with `pg_input_is_valid` and `COPY ... ON_ERROR ignore`? | A type whose `parse` fails | soft failure on 16 and later | errors stay hard; documented |
 | RUNTIME-P15 | Is a nothrow callback safe during abort, including a trap in it? | An abort callback that traps | `WARNING`, transaction aborts cleanly | callbacks become C flags that Blood reads later |
-| RUNTIME-P16 | Does `COMMIT` in a procedure leave the frame usable? The C form ran (F4). | Commit through SPI, then fail, then `subxact` and trap, in the real frame | correct error, no use of the old owner, session usable | refresh the frame in the commit shim |
 | RUNTIME-P17 | Does a failed `_PG_init` recover on the next load? | Fail once, then succeed | one set of GUCs and hooks | refuse to load again in that backend |
 | RUNTIME-P18 | Does LLVM hoist a Blood load of `InterruptPending`? | A loop that reads it; inspect the code | yes, which confirms the rule in 7.2 | the rule stays either way |
 | RUNTIME-P19 | Does `Held` state made in the postmaster work after `fork`? | Park in a preloaded `_PG_init`; use and drop in two backends | independent, correct | build it in each backend on first use |
@@ -917,12 +966,12 @@ Open:
 
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
-| RUNTIME-W1 | Clean up P1 to P11 and move them to `probes/runtime/` with negative controls | AR-1 | one command reproduces section 13 |
+| RUNTIME-W1 | Clean up P1 to P11 and move them to `probes/runtime/` with negative controls | AR-1 | **done**: `probes/run runtime fixes` |
 | RUNTIME-W2 | `frame.h`, `frame.c`: enter, leave, catch, throw | W1 | P1 to P6 and F1 to F6 pass on assert builds of five majors (replaces AR-4) |
 | RUNTIME-W3 | Shim macros, trap message parser and SQLSTATE map | W2 | every trap kind has a test with the expected text; 01 generates against the macros |
 | RUNTIME-W4 | `Error`, `Report`, `SqlState`, `hand_over`, encoding rules | W2, BINDINGS-W5 | every field round-trips in UTF-8, LATIN1 and SQL_ASCII databases |
 | RUNTIME-W5 | The `pgood` skeleton: `Mem`, context kinds, `with_child`, `keep_in`, anchors (replaces AR-6) | W2, BINDINGS-W6 | the architecture 4.3 rejection table is a test; leaked contexts are counted after every test |
-| RUNTIME-W6 | `Xact`, `subxact`, `subxact_any` | W5 | P3 and P4, a C function that leaves its own subtransaction open, and F3: a loop of failing `subxact` calls stops within 100 ms of a cancel |
+| RUNTIME-W6 | `Xact`, `subxact`, `subxact_any` | W5 | P3 and P4, a C function that leaves its own subtransaction open, and the `cancel` probe through the real API: a loop of failing `subxact` calls stops within 100 ms of a cancel |
 | RUNTIME-W7 | `Held`, `CallSite`, `Session`, `Bound`, `Kept` | W5, CODEGEN-W5 | P13; F5 through the Blood API; 100,000 queries show no growth; no value is dropped twice or reused under a second type |
 | RUNTIME-W8 | `Proc`, `hold_interrupts`, stack lints | W2 | cancel arrives within 100 ms in a loop that follows the rule |
 | RUNTIME-W9 | No-throw and error-in-flight wrappers, `CallbackSafe` | W2 | P15, P20 and F1; a callback that needs `Spi` fails to compile |
@@ -944,7 +993,7 @@ Open:
 
 | Spec | Need |
 |---|---|
-| 01 | Shims written with the section 2.3 macros; the shim class of each function; C accessors for `volatile` globals; SQLSTATE constants |
+| 01 | Shims written with the section 2.3 macros; the shim class of each function; a trap on status 3; C accessors for `volatile` globals; SQLSTATE constants |
 | 03 | Reads and builders expressed as nothrow or batched shims; lender rules for every borrowed type |
 | 04 | The ending in 3.2; `<ext>_drop_state`; `CallSite` as a non-SQL parameter; `@pg.state`, `@pg.session`; soft-error handling in input function wrappers |
 | 05 | Which entries are nothrow; transaction control in procedures and workers |
@@ -962,6 +1011,18 @@ Open:
 | C4 | 3.5 step 1: copy the trap message into `entry_cxt`, then pop | A failed copy leaves `pgood_top` pointing at a dead frame | Copy to the stack, pop, then allocate (2.2) |
 | C5 | 3.4: nothrow shims delete contexts | `MemoryContextDelete` runs callbacks that can throw | A cleanup class (2.3) |
 | C6 | 3.5: one `ErrorData *error` per frame | A second error during cleanup would overwrite the first | Four slots with ids (2.5) |
+
+RUNTIME-W1 corrected this document in turn. The first column says what it used to claim:
+
+| # | This document said | Problem, each shown by a control | Correction |
+|---|---|---|---|
+| C7 | A cancel keeps the frame aborted, so a loop that recovers from errors ends | The loop catches the refusals too and never ends | Ignored refusals become a trap (5.1, 7.2) |
+| C8 | `pgood_check_interrupts` tests only for pending interrupts | After the cancel it reports success; in a frame aborted earlier, neither cancel nor terminate is seen | It tests the abort mark, and refused calls look for interrupts (7.2) |
+| C9 | The newest error takes over the abort mark | A cleanup failure after a cancel clears the sticky mark | The first error stays, a cancel replaces it (2.4) |
+| C10 | The wrapper raises the error that Blood returned, or the trap | A translated cancel, or a trap after one, is caught by `WHEN OTHERS` | A cancel wins (2.2) |
+| C11 | Rolling back sets a cancel's level to 0 | `subxact_any` around a `subxact` cannot clear it | The level moves out by one (5.2) |
+| C12 | Eviction calls `FreeErrorData` | It leaks about 160 bytes per error | One context per slot (2.5) |
+| C13 | An evicted error keeps its SQLSTATE | `hand_over` passed only the id | It passes both (3.2) |
 
 Additions rather than conflicts:
 

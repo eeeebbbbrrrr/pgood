@@ -1,0 +1,51 @@
+/// Errors from Postgres and from Blood, inside one frame.
+namespace rt
+
+/// Propagates; the defer has to run on the way.
+@export("rt_run") pub fn run(q: [u8], mut out: i32) -> i32 { provide { Shim } {
+    let sql = text(q)
+    defer Shim.note()
+    try { out = exec(sql)?
+        0i32 } catch { e => hand_over(e) }
+} }
+
+/// Drops the error without a subtransaction, then keeps calling.
+@export("rt_swallow") pub fn swallow(q: [u8], mut out: i32) -> i32 { provide { Shim } {
+    let sql = text(q)
+    let _ = try { exec(sql)? } catch { _ => 0 }
+    out = try { exec("insert into t values (99) returning 1")? } catch { _ => -1 }
+    0i32
+} }
+
+/// Recovers from `n` failures inside one frame.
+@export("rt_many") pub fn many(q: [u8], n: i32, mut out: i32) -> i32 { provide { Shim } {
+    let sql = text(q)
+    for _ in 0..n {
+        try { let _ = subxact() { exec(sql)? }? } catch { _ => { out = out + 1 } }
+    }
+    0i32
+} }
+
+/// Keeps the first of `n` errors and returns that one.
+@export("rt_first") pub fn first(n: i32, mut out: i32) -> i32 { provide { Shim } {
+    try { let _ = subxact() { exec("select 'x'::int")? }?
+        0i32 } catch { e => {
+        for _ in 1..n { try { let _ = subxact() { exec("select 1/0")? }? } catch { _ => { out = out + 1 } } }
+        hand_over(e)
+    } }
+} }
+
+/// The frame aborts, then `n` cleanup calls fail as well.
+@export("rt_cleanups") pub fn cleanups(n: i32, mut out: i32) -> i32 { provide { Shim } {
+    try { let _ = subxact() {
+            defer { for _ in 0..n { let _ = Shim.bad_cleanup() } }
+            exec("select 'x'::int")?
+        }?
+        0i32 } catch { e => { out = e.state
+        hand_over(e) } }
+} }
+
+@export("rt_raise_it") pub fn raise_it(m: [u8]) -> i32 { provide { Shim } {
+    let msg = text(m)
+    hand_over(Error.new(33685634, msg.clone(), "detail of $msg", "hint of $msg"))
+} }

@@ -1,0 +1,39 @@
+/// Recursion that asks before each level, and recursion that does not.
+namespace rt
+
+priv fn deep(n: i64, guard: bool, mut acc: i64) -> i64 needs { Shim } fails { Error } {
+    if n == 0 { return acc }
+    if guard { ok(Shim.check_stack())? }
+    let pad: [i64; 16] = [n; 16]
+    acc = acc + pad[(n % 16).to_u64()]
+    let r = deep(n - 1, guard, mut acc)?
+    r + pad[0] - n
+}
+@export("rt_deep") pub fn deep_x(n: i64, guard: i32, mut out: i64) -> i32 { provide { Shim } {
+    let acc: i64 = 0
+    defer Shim.note()
+    try { out = deep(n, guard == 1, mut acc)?
+        0i32 } catch { e => hand_over(e) }
+} }
+
+/// A local of 4 MiB: one level can step over the margin that Postgres keeps.
+priv fn wide(n: i64, mut acc: i64) -> i64 needs { Shim } fails { Error } {
+    if n == 0 { return acc }
+    ok(Shim.check_stack())?
+    let pad: [i64; 524288] = [n; 524288]
+    acc = acc + pad[(acc % 524288).to_u64()]
+    let r = wide(n - 1, mut acc)?
+    r + pad[(r % 524288).to_u64()] - n
+}
+@export("rt_wide") pub fn wide_x(n: i64, mut out: i64) -> i32 { provide { Shim } {
+    let acc: i64 = 0
+    try { out = wide(n, mut acc)?
+        0i32 } catch { e => hand_over(e) }
+} }
+
+/// Recursion through SQL: each level is a wrapper, a frame and a query.
+@export("rt_through_sql") pub fn through_sql(n: i32, mut out: i32) -> i32 { provide { Shim } {
+    defer Shim.note()
+    try { out = exec("select through_sql(${n + 1})")?
+        0i32 } catch { e => hand_over(e) }
+} }

@@ -1,0 +1,6 @@
+namespace lib
+@export("lib_pool") pub fn pool(n: u64) -> u64 { provide { std.tasks.PoolTasks } {
+    let v: Vec<u64> = [1, 2, n]
+    let r = std.tasks.par_map(v.view_of(), |x: u64| -> u64 { x + 1 })
+    r[0]
+} }

@@ -15,6 +15,7 @@ if [ "${1:-}" = --one ]; then   # --one PROBE PG_BIN|- MODE OUTDIR
   perl -e '$t=shift; $p=fork; if(!$p){setpgrp; exec @ARGV or exit 127} $SIG{ALRM}=sub{kill "KILL",-$p; print "FAIL timed out after ${t}s\n"; exit 1}; alarm $t; waitpid $p,0; exit($?>>8 || ($?&127 ? 1 : 0))' \
     "${PROBE_TIMEOUT:-600}" bash -c 'cd "$WORK/src"; . "$PROBES/lib.sh"; trap pg_down EXIT; . ./probe.sh' > "$log" 2>&1 || echo "FAIL probe.sh ended with an error" >> "$log"
   find "$WORK" -maxdepth 3 -name postmaster.pid 2>/dev/null | while read -r f; do kill -QUIT "$(head -1 "$f")" 2>/dev/null; done
+  mkdir -p "$out"; [ -f "$log" ] || echo "FAIL the log was deleted during the run" > "$log"
   n=$(grep -c '^ok ' "$log"); f=$(grep -c '^FAIL' "$log"); r=pass
   if [ "$f" -gt 0 ]; then r=FAIL; elif grep -q '^skip' "$log"; then r=skip; elif [ "$n" = 0 ]; then r=FAIL; echo "FAIL checked nothing" >> "$log"; fi
   if [ $r = FAIL ] && [ -n "${KEEP:-}" ]; then echo "kept $WORK" >> "$log"; else rm -rf "$WORK"; fi
