@@ -189,7 +189,7 @@ priv fn agree(n: Note, s: Signature) fails { Problem } {
     for a in n.args {
         let .Name(option) = a.value else { continue }
         if !a.key.is_empty() { continue }
-        if option == "strict" && (s.params.find { p => p.ty.text.starts_with("Option<") }) is .Some(p) { fail wrong(a.span, CONTRADICTION, "Postgres never gives NULL to a `strict` function, but `${p.name}` is an Option") }
+        if option == "strict" && (s.params.find { p => p.ty.sees_null() }) is .Some(p) { fail wrong(a.span, CONTRADICTION, "Postgres never gives NULL to a `strict` function, but `${p.name}` is ${if p.ty.text.starts_with("Option<") { "an Option" } else { "a pgood.Any, which can be NULL" }}") }
         if option == "procedure" && s.result.is_some() { fail wrong(a.span, CONTRADICTION, "a procedure returns nothing") }
         if option == "security_definer" && n.text("search_path").is_empty() { fail wrong(a.span, CONTRADICTION, "`security_definer` needs a `search_path`, such as \"@extschema@, pg_temp\": without one, a caller chooses what the names in it mean") }
     }

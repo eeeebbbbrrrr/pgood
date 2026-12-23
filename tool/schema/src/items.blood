@@ -62,7 +62,7 @@ pub fn Reader.names(r: Reader, i: source.Item, n: source.Note, key: str) -> Vec<
 
 priv fn Reader.function(mut r: Reader, i: source.Item, n: source.Note, e: source.Export) {
     let .Function(s) = i.kind else { return }
-    let strict = !s.params.any({ p => p.ty.text.starts_with("Option<") })
+    let strict = !s.params.any({ p => p.ty.sees_null() })
     let rows: Option<Returns> = .None
     for p in s.params { if r.own.columns(i.namespace_, p.ty) is .Some(columns) { rows = .Some(r.rows(n, p.ty.span, columns)) } }
     let args = r.args(i.namespace_, s.params.filter { p => r.own.columns(i.namespace_, p.ty).is_none() })
@@ -105,12 +105,12 @@ pub fn Reader.args(mut r: Reader, space: str, params: Vec<source.Param>) -> Vec<
     for p in params {
         let .Some(k) = r.own.taken(r.own.full(space, p.ty.text), 0, true) else { r.problems.push(problem(r.own.not_taken(r.own.full(space, p.ty.text), p.ty))); continue }
         let .Some(ty) = k.sql else { continue }       // a pgood.Context
-        let a = Arg { name: p.name.clone(), ty }
+        let a = Arg { name: p.name.clone(), ty, variadic: p.ty.text.contains("[pgood.Any]") }
         for m in p.notes { if m.name == "arg" {
             if !m.text("name").is_empty() { a.name = m.text("name") }
             if !m.text("type").is_empty() { a.ty = r.chosen(a.ty, m.text("type"), p.ty.text, m.span) }
             a.default = some(m.text("default"))
-            a.variadic = m.has("variadic")
+            if m.has("variadic") { a.variadic = true }
         } }
         if a.ty is .Sql { text } && text.is_empty() { r.problems.push(Problem { code: source.CONTRADICTION, at: at_span(p.span), why: "a pgsys.Datum can be of any SQL type: say which with @pg.arg(type: \"..\")" }); continue }
         args.push(a)

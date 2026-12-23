@@ -31,13 +31,13 @@ pub fn Reader.series(mut r: Reader, i: source.Item, n: source.Note) {
     let returns = if r.own.tuple(s) is .Some(columns) { r.rows(n, s.span, columns) }
         else if r.own.given(s.row) is .Some(g) { Returns.SetOf { ty: g.sql } }
         else { r.problems.push(no_type(source.TypeText { text: s.row.clone(), span: s.span.clone() })); return }
-    r.add_function(i, n, type_name(i, n), "entry_${series_symbol(i.path)}", args, returns, !params.any({ p => p.ty.text.starts_with("Option<") }))
+    r.add_function(i, n, type_name(i, n), "entry_${series_symbol(i.path)}", args, returns, !params.any({ p => p.ty.sees_null() }))
 }
 
 pub fn Glue.add_series(mut g: Glue, i: source.Item) fails { source.Problem } {
     let s = g.own.series(i)?
     let (all, symbol) = (signature(s.start).params, series_symbol(i.path))
-    let strict = !all.any({ p => p.ty.text.starts_with("Option<") })
+    let strict = !all.any({ p => p.ty.sees_null() })
     let k = g.passed(s.start.namespace_, all, 0, strict, true)?
     // The arguments are read when the first row is wanted. Later they may be gone.
     let first = std.text.join(["if $null { pgood.null_argument(\"$name\")? }; " for (name, null) in k.nulls], "")

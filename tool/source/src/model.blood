@@ -305,3 +305,5 @@ pub fn Reading.leftovers(mut r: Reading) {
         for p in check_note(n, "") { r.problems.push(p.clone()) }
     }
 }
+/// Whether a function with such a parameter is called for a NULL.
+pub fn TypeText.sees_null(t: TypeText) -> bool { t.text.starts_with("Option<") || t.text == "pgood.Any" || t.text == "[pgood.Any]" }

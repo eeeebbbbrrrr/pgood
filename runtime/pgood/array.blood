@@ -152,6 +152,20 @@ pub fn elements_in<T: Copy>(cx: Context, p: u64, n: i32, nulls: bool) -> [T] fro
     if nulls { fail Error.new(pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, "array must not contain nulls") }
     lend_slice<Context, T>(cx, p, n.to_u64())
 }
+/// An argument `[T; 3]`, which is an `A`: an array of `want` elements, without a copy.
+pub fn exactly<A: Copy>(cx: Context, p: u64, n: i32, nulls: bool, want: i32) -> view A from { cx } needs { pgsys.Raw } fails { Error } {
+    fits(n, nulls, want)?
+    lend<Context, A>(cx, p)
+}
+/// The same for an `Option`, which holds the array itself.
+pub fn held<A: Copy>(p: u64, n: i32, nulls: bool, want: i32) -> A needs { pgsys.Raw } fails { Error } {
+    fits(n, nulls, want)?
+    std.ffi.Ptr.from_raw<A>(p).read()
+}
+priv fn fits(n: i32, nulls: bool, want: i32) fails { Error } {
+    if nulls { fail Error.new(pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, "array must not contain nulls") }
+    if n != want { fail Error.new(pgsys.ERRCODE_ARRAY_SUBSCRIPT_ERROR, "the array must have $want elements, not $n") }
+}
 /// A value as a datum in the current context, or `.None` for NULL. This is what a result, a column or a parameter needs.
 pub fn word_of<T: IntoCell>(x: T) -> Option<u64> needs { pgsys.Raw } fails { Error } {
     let (out, problem): (Option<u64>, i32) = (.None, 0)

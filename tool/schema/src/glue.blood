@@ -104,7 +104,7 @@ priv fn yours(t: str) -> bool { let name = t[(t.rfind(".") catch { _ => { return
 
 priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
     let symbol = i.symbol()
-    let strict = !i.params.any({ p => p.ty.text.starts_with("Option<") })
+    let strict = !i.params.any({ p => p.ty.sees_null() })
     let nothing = source.TypeText { text: "()", span: source.Span { file: i.file.clone(), line: i.line, col: 0, len: 0 } }
     let result = i.result.clone() ?? nothing
     let .Some(out) = g.own.given(g.own.full(i.namespace_, result.text)) else { fail no_such(result) }
@@ -176,7 +176,7 @@ fail g.own.not_taken(typ, p.ty) }
         if k.fallible { out.fallible = true }
         if k.sql is .None { continue }
         n += 1
-        if !strict && !p.ty.text.starts_with("Option<") { out.nulls.push((p.name.clone(), k.null.clone())) }
+        if !strict && !p.ty.sees_null() { out.nulls.push((p.name.clone(), k.null.clone())) }
     }
     out
 }

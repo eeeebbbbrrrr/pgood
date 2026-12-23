@@ -79,6 +79,7 @@ pub fn stored_alike(sql: Type, wanted: str) -> bool {
     if text.is_empty() { return true }                   // a pgsys.Datum
     let (a, b) = (folded(text), folded(wanted))
     if a == b { return true }
+    if a == "\"any\"" { return b.starts_with("any") }
     if a.ends_with("[]") != b.ends_with("[]") { return false }
     if a.ends_with("[]") { return stored_alike(plain(a[0..a.len() - 2].clone()), b[0..b.len() - 2].clone()) }
     ALIKE.split("\n").any { l => let words = l.split(" "); words.contains(a) && words.contains(b) }
@@ -98,6 +99,12 @@ pub struct Taken {
     pub fallible: bool = false
 }
 /// `.None` if there is no such SQL type. `typ` has full names. `strict`: Postgres does not call the function if an argument is NULL.
+/// `[f64; 3]`: the type of an element, and how many.
+priv fn fixed_length(t: str) -> Option<(str, i32)> {
+    let x = inside(t, "[", "]")?
+    let at = x.find(";") catch { _ => return .None }
+    .Some((x[0..at].trim().clone(), try { std.num.parse_i32(x[at + 1..x.len()].trim())? } catch { _ => return .None }))
+}
 pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool) -> Option<Taken> {
     if typ == "pgood.Context" { return .Some(Taken { value: "cx_" }) }
     if typ == "pgapi.MemoryContext" { return .Some(Taken { value: "pgapi.MemoryContext.lent(cx_, cx_.raw())" }) }
@@ -108,6 +115,14 @@ pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool) -> Option<Taken> {
     let k: Taken = Taken {}
     // C evaluates what follows unless the argument is NULL.
     let unless_null = "${if strict { "" } else { "PG_ARGISNULL($n) ? 0 : " }}"
+    if t == "pgood.Any" || t == "[pgood.Any]" {
+        let k = Taken { sql: .Some(plain("\"any\"")), abi: ["u64"], c: ["uint64"], gives: ["(uint64) fcinfo"], fallible: true }
+        // They tell NULL themselves.
+        if t == "pgood.Any" { if own.is_some() { return .None }; k.value = "pgood.argument(cx_, a$n, $n)?"; return .Some(k) }
+        k.value = "pgood.arguments(cx_, a$n, $n)?"
+        if own.is_none() { k.value = "(${k.value} ?? { pgood.null_argument(\"VARIADIC\")?; [] })" }
+        return .Some(k)
+    }
     if by_value(t) is .Some(v) {
         k = Taken { sql: .Some(plain(v.sql)), abi: [v.abi.clone()], c: [v.c.clone()], gives: ["PG_GETARG_${v.get}($n)"], value: if t == "pgsys.Oid" { "pgsys.Oid { v: a$n }" } else { "a$n" } }
         if !strict { k.abi.push("bool"); k.c.push("bool"); k.gives.push("PG_ARGISNULL($n)"); k.null = "a${n}_1" }
@@ -128,6 +143,9 @@ pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool) -> Option<Taken> {
     } else if inside(t, "pgood.Array<", ">") is .Some(e) {
         let .Some(sql) = element(e, false) else { return .None }
         k = Taken { sql: .Some(plain("$sql[]")), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: "pgood.array_in<$e>(cx_, a$n)", null: "a$n == 0" }
+    } else if fixed_length(t) is .Some((e, count)) && numbers(e) {
+        k = o.taken("[$e]", n, strict)?
+        k.value = if own.is_some() { "pgood.held<$t>(a$n, a${n}_1, a${n}_2, $count)?" } else { "pgood.exactly<$t>(cx_, a$n, a${n}_1, a${n}_2, $count)?" }
     } else if inside(t, "[", "]") is .Some(e) && numbers(e) {
         let .Some(sql) = element(e, false) else { return .None }
         k = Taken { sql: .Some(plain("$sql[]")), abi: ["u64", "i32", "bool"], c: ["uint64", "int", "bool"], before: "\tArrayType  *v$n = ${unless_null}PG_GETARG_ARRAYTYPE_P($n);\n", value: "pgood.elements_in<$e>(cx_, a$n, a${n}_1, a${n}_2)?", null: "a$n == 0", fallible: true }
@@ -177,6 +195,7 @@ pub fn instead(typ: str) -> str {
         _ => {}
     }
     if !t.starts_with("Vec<") && !t.starts_with("[") { return "" }
+    if t.starts_with("[") && row.contains(";") { return ". The length is written as a number, and the elements are numbers or dates, as in `[f64; 3]`. For others take a `[T]`, and look at its length" }
     if row.contains(";") { return ". `Vec<[T; 2]>` can only be a result: take a `pgood.Array<T>`, which tells its dimensions" }
     if row.starts_with("Vec<") || row.starts_with("[") { return ". Rows must have one length, as in `Vec<[T; 2]>`" }
     ""

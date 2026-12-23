@@ -1,0 +1,8 @@
+namespace wrong
+
+const N: i32 = 3
+@pg.fn pub fn sides(x: [f64; N]) { }
+@pg.fn pub fn names(x: [str; 2]) { }
+
+// check src/wrong.blood:4:24: no SQL type stands for `[f64; N]`. The length is written as a number, and the elements are numbers or dates, as in `[f64; 3]`. For others take a `[T]`, and look at its length [PG0201]
+// check src/wrong.blood:5:24: no SQL type stands for `[str; 2]`. The length is written as a number, and the elements are numbers or dates, as in `[f64; 3]`. For others take a `[T]`, and look at its length [PG0201]

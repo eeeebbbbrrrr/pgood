@@ -500,7 +500,7 @@ match doc.read()?.get("city")? { .Some(.Text(name)) => .Some(name.to_owned()), _
 - A key is found by halving, in Postgres's order: by length, then by bytes. Text is a view. In a server that is not UTF-8 it is converted, as every text is (5.3).
 - Numbers are decoded from the bytes of a `numeric`, which is on disk too: `text()` with all decimals, `to_f64()`, and `to_i64()`, which is `.None` for a fraction.
 - Every offset is checked against the length of the value, because that is how Blood reads a slice.
-- `list.jsonb(cx)?` and `object.jsonb(cx)?` make a value of its own of a part: one copy.
+- `part.jsonb(cx)?` makes a value of its own of any part: one copy of a list or an object, and through text for a single value.
 
 **Writing** goes through text: `cx.jsonb(text)?` calls `jsonb_in`, so Postgres sorts and de-duplicates the keys. `std.json.encode` writes the text for a struct with `@derive(std.Json)`. `pushJsonbValue` would save the parsing. It is there in `pgapi`, and changed in 19.
 
@@ -547,7 +547,7 @@ A result needs no check in the glue: a refined value has passed the Blood rule. 
 - `runtime/tests/src/inward.blood` has a GIN class, a planner support function and a window function in this form.
 - **What Postgres gets by pointer is made with the context**: `cx.place(x)?` for a struct, `cx.place_all(xs)?` for a list, `cx.zeroed<T>()?` for one that Postgres fills. The functions of [`bloodstore`](../../examples/bloodstore) for GIN and GiST use them.
 
-A typed `Any`, which knows its type and checks it on `get`, would be better for authors. It needs a test of the type for each value, so it is a library on top and not part of the glue. It is open.
+**`pgood.Any`** is a value with its type: `x: pgood.Any` is SQL's `"any"`, and `@pg.arg(type: "anyelement") x: pgood.Any` one of the polymorphic types. `get` compares the type and says both names if they differ. It asks Postgres for the type once for each argument, so a function that does not want to know takes a `pgsys.Datum`.
 
 Blood generics do not become SQL polymorphism. A generic Blood function needs one `@pg.fn` for each SQL type.
 
@@ -709,7 +709,8 @@ pub fn join_all(sep: str, @pg.arg(variadic) parts: pgood.Array<pgood.Text>) -> s
 
 - Defaults are SQL text, evaluated by Postgres. The function receives a value and cannot tell a default from an explicit argument. Blood's own parameter defaults are not used: they would not be visible in SQL. If a Blood default is present on an annotated parameter, that is an error that suggests `@pg.arg`.
 - `variadic` on `[T]` or `Array<T>` makes `VARIADIC t[]`. Postgres builds the array: the caller pays one copy.
-- `VARIADIC "any"` is `[pgood.Any]`. Glue handles `VARIADIC array` at the call site through `get_fn_expr_variadic`, and spreads the elements. The slice of `Any` lives in a fixed buffer for up to 8 arguments, else in `cx`.
+- `VARIADIC "any"` is a last parameter `[pgood.Any]`, without an annotation. Postgres's own `extract_variadic_args` lists the arguments or takes a `VARIADIC` array apart ([`any.blood`](../../runtime/pgood/any.blood)). An `Any` knows its type and whether it is NULL, `a.get<i32>()?` gives the value, and `a.text(cx)?` what SQL writes for it. An `Option<[pgood.Any]>` is `.None` if the array itself is NULL; without the `Option` that is an error.
+- `[f64; 3]` as a parameter is an array of just so many elements, read in place. Another length is an error for the caller. The length has to be a number in the source, because glue is in another package. As a result it is not built: return a `Vec<T>`.
 - SQL allows overloading, Blood does not. Two Blood functions may share one `name:`.
 
 ### 10.3 Set-returning functions: materialize
@@ -980,7 +981,7 @@ Open:
 | TYPES-W9 | `Numeric`: conversions, arithmetic | TYPES-W4 | **done** (7.4): equal to Postgres's own output, casts and order for signs, fractions, extremes, NaN, and values of 80,000 digits |
 | TYPES-W10 | `Json`, `Jsonb` reader and writer | TYPES-W4 | the reader **done**, in place (7.5): equal to what Postgres prints for documents of 1 to 400 keys. Writing goes through text |
 | TYPES-W11 | Ranges, multiranges, network, geometric, bit types | TYPES-W3, TYPES-W4 | the six built-in ranges **done** (7.7): taken apart and made again, they are the same. The others are a `pgsys.Datum` |
-| TYPES-W12 | Enums, domains, `Any` | TYPES-W3 | enums and domains **done** (7.8). `anyelement` is a `pgsys.Datum`; a typed `Any` is open |
+| TYPES-W12 | Enums, domains, `Any` | TYPES-W3 | enums and domains **done** (7.8). `anyelement` is a `pgsys.Datum` or a `pgood.Any` (7.9) |
 | TYPES-W13 | Custom types: fixed, laid out, packed, I/O, hashing | TYPES-W5, CODEGEN-W5 | fixed, packed and read in place, text and binary I/O, `HashKey`, subscripts and statistics **done** (9). Results are still copied once; typmod is open |
 | TYPES-W14 | Rows, `@pg.series` | TYPES-W4, RUNTIME-W7, CODEGEN-W5 | **done** (10.3, 10.4) |
 | TYPES-W15 | Aggregates: flat and held state, combine, moving, ordered-set | TYPES-W3, RUNTIME-W7, RUNTIME-W9, CODEGEN-W5 | **done** (11.3): parallel and moving results equal those of a plain query |

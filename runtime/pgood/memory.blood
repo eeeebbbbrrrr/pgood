@@ -39,6 +39,9 @@ pub service Mem {
     /// What jsonb.blood uses. `b` lasts as long as `at`.
     fn text_of(at: Context, b: [u8]) -> view str from { at, b } fails { Error };
     fn jsonb(cx: Context, text: view str) -> Contents from { cx } fails { Error };
+    // What any.blood uses.
+    fn type_name(oid: u32) -> str fails { Error };
+    fn text_of_any(cx: Context, oid: u32, d: u64) -> view str from { cx } fails { Error };
     fn numeric(cx: Context, x: NumericFrom) -> Contents from { cx } fails { Error };
     /// `f` is the number of Postgres's function.
     fn numeric_of(cx: Context, f: i32, a: Contents, b: Contents) -> Contents from { cx } fails { Error };
@@ -232,6 +235,14 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
         let was = entered(cx)
         defer left(was)
         Contents { d: pgsys.OidFunctionCall1Coll(pgsys.Oid { v: pgsys.F_JSONB_IN.to_u32() }, pgsys.Oid { v: 0 }, pgsys.Datum { v: c_string(text)?.raw() })?.v, at: cx }
+    }
+    fn type_name(oid: u32) -> str fails { Error } { c_text(pgsys.format_type_be(pgsys.Oid { v: oid })?.raw()) }
+    fn text_of_any(cx: Context, oid: u32, d: u64) -> view str fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        let p = std.ffi.MutPtr.from_raw<u32>(pgsys.palloc(8)?.raw())
+        pgsys.getTypeOutputInfo(pgsys.Oid { v: oid }, std.ffi.MutPtr.from_raw(p.raw()), std.ffi.MutPtr.from_raw(p.raw() + 4))?
+        label_at(cx, pgsys.OidOutputFunctionCall(pgsys.Oid { v: p.read() }, pgsys.Datum { v: d })?.raw())?
     }
     fn numeric(cx: Context, x: NumericFrom) -> Contents fails { Error } {
         let was = entered(cx)

@@ -239,6 +239,7 @@ priv fn Plan.arguments(mut p: Plan, e: Entity, args: [Arg], support: str, mut ne
             optional = true
         } else if optional && !a.variadic { p.wrong("PG0307", e.at, "`${a.name}` has no default, but an argument before it has one") }
         if a.variadic && i + 1 < args.len() { p.wrong("PG0307", e.at, "`${a.name}` is variadic, so it must be the last argument") }
+        if a.variadic && a.ty is .Sql { text: t } && !t.ends_with("[]") && !t.contains("any") { p.wrong("PG0307", e.at, "`${a.name}` is variadic, so it must be an array, such as `[i32]`, or a `[pgood.Any]`") }
         out.push(text)
     }
     if args.len() > 100 { p.wrong("PG0307", e.at, "a function takes at most 100 arguments, and this has ${args.len()}") }

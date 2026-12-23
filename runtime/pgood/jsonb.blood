@@ -97,6 +97,10 @@ priv fn before(a: view str, b: view str) -> std.Ordering { if a.len() != b.len()
 /// The same list or object as a `jsonb` of its own: one copy.
 pub fn JsonList.jsonb(l: JsonList, cx: Context) -> Jsonb from { cx } needs { Mem } fails { Error } { Jsonb { v: Mem.bytes(cx, l.b)?.v } }
 pub fn JsonObject.jsonb(o: JsonObject, cx: Context) -> Jsonb from { cx } needs { Mem } fails { Error } { Jsonb { v: Mem.bytes(cx, o.b)?.v } }
+/// Any part of a document as a `jsonb` of its own, or one that you make: `pgood.Json.Text("new").jsonb(cx)?`.
+pub fn Json.jsonb(j: Json, cx: Context) -> Jsonb from { cx } needs { Mem } fails { Error } {
+    match j { .List(l) => l.jsonb(cx)?, .Object(o) => o.jsonb(cx)?, .Text(s) => cx.jsonb(std.json.encode<str>(s))?, .Number(n) => cx.jsonb(n.text())?, .Bool(b) => cx.jsonb(if b { "true" } else { "false" })?, .Null => cx.jsonb("null")? }
+}
 
 /// The value of `key`, or `.None` if this is no object or has no such key.
 pub fn Json.get(move j: Json, key: view str) -> Option<Json> from { j } needs { Mem } fails { Error } { match j { .Object(o) => o.get(key)?, _ => .None } }

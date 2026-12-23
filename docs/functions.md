@@ -45,6 +45,20 @@ SQL has no numbers without a sign. A type that is not here is a mistake, which `
 
 **Another SQL type that is stored alike** can be named: `@pg.arg(type: "varchar") s: view str`, `@pg.fn(returns: "json")` with a `str`, `@pg.arg(type: "regclass") t: pgsys.Oid`. If it is stored differently, that is a mistake too.
 
+**A value of any type** is a `pgood.Any`, and as many as the caller likes are a last parameter `[pgood.Any]`:
+
+```blood
+/// How many of the values are NULL.
+@pg.fn(immutable, parallel_safe)
+pub fn count_nulls(all: [pgood.Any]) -> i64 { all.filter({ a => a.is_null() }).len().to_i64() }
+```
+
+```sql
+select count_nulls(1, null, 'x', now()), count_nulls(variadic array[1, null]);
+```
+
+`a.oid` is its type, `a.get<i32>()?` the value if it is an `i32`, and `a.text(cx)?` what SQL writes for it. The function is called for a NULL, and asks `a.is_null()`. `@pg.arg(type: "anyelement") x: pgood.Any` takes one of SQL's polymorphic types.
+
 **Any other type**, such as `inet`, `record` or `anyelement`, is a `pgsys.Datum`, and you say which: `@pg.arg(type: "anyelement") x: pgsys.Datum`. It is a bare word: you decide how to read it, with `pgsys`. A row, whatever its type, is opened by `pgood.Tuple.open(cx, x)?`, which has its columns by name ([`tuple.blood`](../runtime/pgood/tuple.blood)).
 
 ## Arrays
@@ -53,7 +67,10 @@ SQL has no numbers without a sign. A type that is not here is a mistake, which `
 |---|---|
 | `[f64]`, `[i32]`, `[pgood.Date]` | Numbers and dates without NULL. A view of Postgres's memory: nothing is copied. A NULL element is an error. |
 | `[str]`, `[Option<str>]`, `[Kind]` | A list that is made for the call, with or without NULL. Simple, and good for short arrays. |
+| `[f64; 3]` | An array of three. Any other length is an error for the caller. |
 | `pgood.Array<T>`, such as `pgood.Array<pgood.Text>` | A handle. You read what you need: `items.len()?`, `items.get(i)?`, `items.dims()?`. For long arrays, for more than one dimension, and to give the array back. |
+
+A last parameter with `@pg.arg(variadic)`, such as `@pg.arg(variadic) all: [f64]`, takes the elements one by one: `most(1, 3.5, 2)`.
 
 A result `Vec<[T; 2]>` is an array of two dimensions. The length of a row is in its type, so rows cannot differ.
 
@@ -125,7 +142,7 @@ pub fn city(doc: pgood.Jsonb) -> Option<str> needs { pgood.Mem } fails { pgood.E
 }
 ```
 
-A number keeps all its decimals: `n.text()`, `n.to_f64()`, or `n.to_i64()`, which is `.None` for a fraction. To make a `jsonb`, write JSON text, for example with `std.json.encode`, and call `cx.jsonb(text)?`, where `cx: pgood.Context` is a parameter that SQL does not see.
+A number keeps all its decimals: `n.text()`, `n.to_f64()`, or `n.to_i64()`, which is `.None` for a fraction. To make a `jsonb`, write JSON text, for example with `std.json.encode`, and call `cx.jsonb(text)?`, where `cx: pgood.Context` is a parameter that SQL does not see. `part.jsonb(cx)?` makes one of any part of a document.
 
 ## Examples
 

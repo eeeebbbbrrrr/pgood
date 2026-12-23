@@ -1,0 +1,5 @@
+namespace wrong
+
+@pg.fn(strict) pub fn all(x: [pgood.Any]) { }
+
+// check src/wrong.blood:3:8: Postgres never gives NULL to a `strict` function, but `x` is a pgood.Any, which can be NULL [PG0106]
