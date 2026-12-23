@@ -1,0 +1,5 @@
+Package {
+    name: "geo", src: "src", caps: []
+    deps: [Dep { name: "pgood", allow_ffi: true }, Dep { name: "pgsys", allow_ffi: true }]
+    ffi: Ffi {}
+}

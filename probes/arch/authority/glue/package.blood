@@ -1,0 +1,5 @@
+Package {
+    name: "glue", src: "src", caps: []
+    deps: [Dep { name: "geo", allow_ffi: true }, Dep { name: "pgood", allow_ffi: true }, Dep { name: "pgsys", allow_ffi: true }]
+    ffi: Ffi { symbols: ["geo_*"] }
+}

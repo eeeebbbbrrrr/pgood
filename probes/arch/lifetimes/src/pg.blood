@@ -1,0 +1,58 @@
+/// The memory model of 00 section 4.3: a linear context, and Copy handles anchored to it.
+namespace pgood
+pub struct Anchor { priv id: u64 }
+pub linear struct Context { priv p: u64, priv lease: Anchor, priv parent: view Anchor, priv resets: u64 = 0 }
+@derive(Copy) pub struct Text { priv d: u64, priv at: view Anchor }
+
+@derive(Copy) @repr(C) pub struct Lent { b: [u8] }
+@derive(Copy) @repr(C) pub struct LentStr { s: view str }
+pub extern service C {
+    fn child(parent: u64) -> u64 = "c_child";
+    fn text(cx: u64, b: [u8]) -> u64 = "c_text";
+    fn length(d: u64) -> u64 = "c_length";
+    fn slice(d: u64) -> u64 = "c_slice";
+    fn reset(cx: u64) = "c_reset";
+    fn delete(cx: u64) = "c_delete";
+}
+
+pub service Mem {
+    fn child(cx: Context) -> Context from { cx };
+    fn text(cx: Context, s: str) -> Text from { cx };
+    fn length(t: Text) -> u64;
+    fn bytes(t: Text) -> [u8] from { t };
+    fn as_str(t: Text) -> view str from { t };
+    fn reset(mut cx: Context);
+    fn reset_at(p: u64);
+    fn delete(move cx: Context);
+}
+pub layer Mem.Live: Mem needs { std.Unsafe, C } {
+    fn child(cx: Context) -> Context { Context { p: C.child(cx.p), lease: Anchor { id: 0 }, parent: cx.lease } }
+    fn text(cx: Context, s: str) -> Text { Text { d: C.text(cx.p, s), at: cx.lease } }
+    fn length(t: Text) -> u64 { C.length(t.d) }
+    fn bytes(t: Text) -> [u8] { std.ffi.Ptr.from_raw<Lent>(C.slice(t.d)).read().b }
+    fn as_str(t: Text) -> view str { std.ffi.Ptr.from_raw<LentStr>(C.slice(t.d)).read().s }
+    fn reset(mut cx: Context) { C.reset(cx.p) }
+    fn reset_at(p: u64) { C.reset(p) }
+    fn delete(move cx: Context) { let Context { p, .. } = move cx
+        C.delete(p) }
+}
+pub fn Context.child(cx: Context) -> Context from { cx } needs { Mem } { Mem.child(cx) }
+pub fn Context.text(cx: Context, s: str) -> Text from { cx } needs { Mem } { Mem.text(cx, s) }
+pub fn Text.length(t: Text) -> u64 needs { Mem } { Mem.length(t) }
+pub fn Text.bytes(t: Text) -> [u8] from { t } needs { Mem } { Mem.bytes(t) }
+pub fn Text.as_str(t: Text) -> view str from { t } needs { Mem } { Mem.as_str(t) }
+/// Two resets outside the service. The checker reads the bodies: only the one that writes `cx` ends its borrows.
+pub fn Context.reset_counted(mut cx: Context) needs { Mem } { Mem.reset_at(cx.p)
+    cx.resets += 1 }
+pub fn Context.reset_quiet(mut cx: Context) needs { Mem } { Mem.reset_at(cx.p) }
+pub fn root(p: u64, at: view Anchor) -> Context from { at } needs { std.Unsafe } { Context { p, lease: Anchor { id: 0 }, parent: at } }
+pub fn anchor() -> Anchor needs { std.Unsafe } { Anchor { id: 0 } }
+
+namespace glue
+@export("go") pub fn go(p: u64) -> u64 { provide { std.Unsafe, pgood.C } { provide { pgood.Mem.Live } {
+    let a = pgood.anchor()
+    let cx = pgood.root(p, a)
+    let n = ext.w(cx)
+    pgood.Mem.delete(move cx)
+    n
+} } }

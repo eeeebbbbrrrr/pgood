@@ -1,0 +1,1 @@
+Package { name: "anchors", src: "src", ffi: Ffi { symbols: ["c_*", "go"] } }

@@ -1,0 +1,1 @@
+Package { name: "vw", src: "src", ffi: Ffi { symbols: ["c_*", "vw_*"] } }

@@ -54,7 +54,7 @@ Package {
 - An extension that calls Postgres internals adds `Dep { name: "pgapi", allow_ffi: true }`; the template includes it.
 - `ffi: Ffi {}` is needed only for raw access (`needs { pgsys.Raw }`). Without it the compiler refuses `std.Unsafe` anywhere in the package (A2, RAN).
 - `caps: []` means no files, network, processes, clock or threads. The template writes it. The glue package copies the author's `caps`, and Blood rejects a glue root that provides a capability it does not declare (A9, checked). An extension that wants the network says so in its manifest.
-- `allow_ffi: true` on the `pgood` edge is required even when the author's package has no `ffi`. Without it `pgood` itself loses `std.Unsafe` (`pkg_table` in `compiler/drive_core/workspace/authority.blood`; A2, RAN).
+- `allow_ffi: true` on the `pgood` edge is required even when the author's package has no `ffi`. Each package needs one unbroken chain of such edges from the glue root, and one is enough; with none, `pgood` itself loses `std.Unsafe` (`pkg_table` in `compiler/drive_core/workspace/authority.blood`; A2, RAN).
 
 ### 1.2 Source
 
@@ -374,7 +374,7 @@ pub service Mem {
 }
 ```
 
-`at` is the **anchor**. It is never read; it makes the value a borrower of whatever owns the memory. Handles are `Copy`, and copies stay anchored (01, 03 and F7, RAN). The checker then gives these results (A7):
+`at` is the **anchor**. It is never read; it makes the value a borrower of whatever owns the memory. Handles are `Copy`, and copies stay anchored (01, 03 and F7, RAN). The checker then gives these results (A7, `probes/arch/lifetimes`):
 
 | Program | Result |
 |---|---|
@@ -385,18 +385,39 @@ pub service Mem {
 | Forget to delete a child context | rejected, `linear_not_consumed` |
 | Copy from a child into `cx`, delete the child, return the copy | accepted; correct order at run time |
 
-The first five are check results. The last also ran, against a `malloc` stand-in.
+The first five are compile-time results. The last also ran, against a stand-in for memory contexts that overwrites what it frees.
 
 Contract:
 
 1. **`cx` is explicit.** An author function that returns a handle to Postgres memory takes `cx: pgood.Context` first. One that returns a scalar, a `str` or a derived type does not need it. Glue binds it to `CurrentMemoryContext` at entry. No safe API allocates into an ambient context.
 2. **Arguments are anchored to the call.** They live as long as `cx`, so a function may return an argument with `from { cx, a }`.
-3. **Every borrowed Postgres type has an anchor**: varlena types, arrays, tuples, tuple descriptors, SPI results. The lender is whatever frees it: a context, an SPI connection, a slot, a relation.
+3. **Every borrowed Postgres type has an anchor**: varlena types, arrays, tuples, tuple descriptors, SPI results. The lender is whatever frees it: a context, an SPI connection, a slot, a relation. **An API that invalidates what it lent must write a field of the lender, or pass it `mut` or `move` to a service operation.** `mut` in the signature is not enough: Blood reads the callee's body, across packages, and if the body never writes the parameter, earlier views stay usable after the call. A service operation always counts as a write (A7, RAN: the weak form compiles and reads freed memory).
 4. **Children borrow their parent.** `cx.child("name")?` returns a linear `Context`. Release it with `defer`.
 5. **Switching is scoped.** `cx.enter { ... }` sets `CurrentMemoryContext` for raw calls that allocate there, and restores it with `defer`. The wrapper restores it after a trap.
 6. **Contexts we do not own** (`TopMemoryContext`, `CacheMemoryContext`, `fn_extra`) are lent as `view Context`, so nobody can delete them. Values stored across calls use `Kept<T>` or `Held<T>` (02 section 6).
 
-Holes to state plainly: raw pointers have no anchor; an unrelated Postgres call can free memory behind a live view (`SPI_finish`, a tuple slot being cleared), so each such API must take its lender by `mut` or `move`; and Blood documents its own ownership checker as incomplete.
+**How far the checker can be trusted (A15).** About 170 programs tried to outlive a context. It refused them through locals, tuples, structs, `Option`, `Result`, enum payloads, recursive generic enums, `Vec`, `Map` (keys, values, clones, nested), `OrderedMap`, `BTreeMap`, `Box`, loops, `defer` order, callees that delete first, and closures. Two families got through. The five programs kept in the probe build and read freed memory when run:
+
+| Hole in Blood 0.0.19 | Examples | Closed by |
+|---|---|---|
+| H1. A generic function without a `from` row returns its type parameter from more than one source, and one source is a callback. The inferred row drops that source. The same function without generics is refused. | An author's `pick<T>(f, other)`, `Vec.fold`, `Map.update_or_insert` | A `from` row that names every source; a row that leaves one out is refused |
+| H2. A bulk copy of `Copy` elements drops their borrows. | `Vec.append_copy` | `append_cloned` or a loop |
+
+`check` also accepts three close relatives: H1 with a clone in place of the callback, the result of `Map.get_or_insert_with`, and `copy_from_slice`. `build` refused the forms we ran, so they are not shown to be exploitable, but the lint covers them.
+
+The holders asked about are sound, so the fallback is a narrow lint, not a ban on holders. `pgood check` will:
+
+1. refuse a generic function in the author's package or in `pgood` whose result mentions a type parameter that two or more of its parameters also mention, callbacks included, unless it has a `from` row that names them all;
+2. refuse `fold`, `update_or_insert`, the result of `get_or_insert_with`, `append_copy` and `copy_from_slice` when the element is an anchored type or a view.
+
+`probes/arch/lifetimes` keeps five such programs and expects each to be accepted and to read freed memory. When Blood fixes one (U12), that check fails, and its part of the lint can go.
+
+The lint does not see types it cannot name, such as an inferred element type, and other holes may exist. So the documentation says that the checker *catches* use after free. It does not say that it rules it out.
+
+Two more limits:
+
+- Raw pointers have no anchor, and an unrelated Postgres call can free memory behind a live view (`SPI_finish`, a tuple slot being cleared). Each such API follows rule 3.
+- `build` refuses some correct programs that `check` accepts, with `BIR ownership rule`: an anchored value moved out by `Map.remove`, in a `Map` of `Vec`, or in a `Box` inside an enum. This is an inconvenience, not a hazard. `pgood check` therefore cannot promise that a build succeeds.
 
 ### 4.4 Turning an address into a view
 
@@ -574,10 +595,10 @@ binding cache ── link ──────> .pgood/pg17/ws/{pgsys,pgapi}/    g
 4. **Generate** glue, and one sidecar file `<ext>__pgood.blood` in the projected copy of the author's package for code that must see private items. The author's tree is untouched. Type mistakes surface when Blood checks it: glue calls helpers that `pgood` keys by argument mode, because a trait cannot declare `needs` (03 section 3). 04 must turn "no impl" in glue into an error at the author's parameter.
 5. **Check and build** the glue package as a static library (P2).
 6. **Generate SQL**, before the library is linked, by running a small Blood program in the same workspace that evaluates `pgood.SqlType` for the spelled types. Blood resolves the types, and nothing has to load the extension or read a section out of it. 04 owns the details and may choose otherwise with evidence.
-7. **Link.** macOS: `-bundle -bundle_loader postgres`, so an unknown symbol fails the link. Linux: `-shared`, with undefined symbols checked against `postgres` by the tool, since the linker will not (ASSUMED, A11). Both export an explicit list only: module magic, `pg_finfo_*`, `_PG_init`, the SQL-callable functions, and tombstones for released functions that no longer exist (04 section 11).
+7. **Link.** macOS: `-bundle -bundle_loader postgres`, so an unknown symbol fails the link. Linux: `-shared`, with undefined symbols checked against `postgres` by the tool, since the linker will not (ASSUMED, A11). Both export an explicit list only: module magic, `pg_finfo_*`, `_PG_init`, the SQL-callable functions, and tombstones for released functions that no longer exist (04 section 6).
 8. **Install** atomically, into the scratch image that `run` and `test` use, never into the developer's real Postgres unless `pgood install` asks for it (06 section 5.4).
 
-The export list matters because Postgres loads libraries with `RTLD_GLOBAL`, and every Blood static library defines the same runtime symbols (`___blood_rt_trap` and about 100 more; RAN). With them hidden, two PGOOD libraries ran nested calls and traps in one macOS backend (A4). Linux is where a leak would bite.
+The export list matters because Postgres loads libraries with `RTLD_GLOBAL`, and every Blood static library exposes the same few names, among them `blood_last_trap_code` and `blood_last_trap_msg`. The rest of its runtime (`__blood_rt_*`) is already hidden in the archive (A4, RAN). With an export list, two PGOOD libraries run nested errors and traps in one backend on every major (A4). Without one, a library on Linux would read the *other* library's trap record (ASSUMED; `probes/arch/two-libraries` has the control for Linux). macOS binds each library to itself either way.
 
 **Caching.** Rewrite a projected file only when its bytes change, and keep each major's Blood store in its own workspace. Editing one version's branch then does not disturb the others.
 
@@ -609,7 +630,7 @@ Details:
 - The tool's release archive contains `runtime/` and `rules/` with a manifest of hashes. It contains no bindings. The tool copies it, marks the copies read-only and checks the hashes. An edited copy is an error unless `pgood vendor` was used.
 - `package.blood` names `pgood` with no source. That means "workspace member", which is true in the generated workspace. The PGOOD version is pinned in `pgood.toml`.
 - Ordinary third-party Blood packages work unchanged. They stay external and hold no `std.Unsafe`.
-- **Shared PGOOD libraries**, such as a package of geometric types that uses `pgood`, cannot be ordinary external packages if they use raw access, and whether an external package can depend on a workspace member at all is ASSUMED false (A13). This is `[[library]]`, and it comes after the first release (PLAN.md, milestone M8). `pgood.toml` lists them with a Git URL and commit; the tool projects them like the author's source and adds them as local members. `unsafe = true` is required for any that declare `ffi`.
+- **Shared PGOOD libraries**, such as a package of geometric types that uses `pgood`, cannot be ordinary external packages. Blood refuses a fetched manifest that lists the workspace's `pgood`, by name or by path (A13, RAN). A fetched package that uses `pgood` *without* listing it does compile, but that is an accident we do not rely on, and it can never hold `std.Unsafe`. This is `[[library]]`, and it comes after the first release (PLAN.md, milestone M8). `pgood.toml` lists them with a Git URL and commit; the tool projects them like the author's source and adds them as local members. `unsafe = true` is required for any that declare `ffi`.
 
 If U2 lands, `pgood` becomes an ordinary dependency. Projection, glue and the generated workspace stay.
 
@@ -627,14 +648,14 @@ Blood promises no compatibility before 1.0, and PGOOD relies on details it does 
 | Slice layout in a `@repr(C)` struct | A5b | argument views, else one copy |
 | Trap boundary and `blood_last_trap_*` in static libraries | P1, A3, A5 | no release on that Blood version |
 | `allow_ffi` reachability from the root | A2 | change generated manifests |
-| Anchor fields and `from` rows reject escapes | A7 | document the hole; add closure scopes |
+| Anchor fields and `from` rows reject escapes | A7, A15 | document the hole and extend the lint of 4.3; add closure scopes |
 | `caps: []` holds at glue roots | A9 | drop the claim |
 
 5. **Negative probes count.** A7's rejected programs must stay rejected. An upgrade that accepts one has weakened PGOOD's safety and blocks the release.
 6. **Cadence.** Try each Blood release; adopt one only when it brings a fix or feature we want.
-7. **Bugs go upstream** with the probe as the reproduction. Workarounds name the issue and the condition for removing them.
+7. **Bugs in Blood are filed and fixed in the maintainer's fork**, [github.com/eeeebbbbrrrr/blood](https://github.com/eeeebbbbrrrr/blood), with the probe as the reproduction. Never file anything with the Blood project itself. Workarounds name the issue and the condition for removing them.
 
-Wanted upstream, in order:
+Wanted in Blood, in order. These too are filed only in the fork:
 
 | ID | Change | Removes |
 |---|---|---|
@@ -647,6 +668,7 @@ Wanted upstream, in order:
 | U7 | Atomics at an address | the shared-memory shims (05) |
 | U9 | Generic service operations | per-type helpers (05) |
 | U10 | `split` over a `view str` | hand-written scanning in parsers (03) |
+| U12 | Inferred `from` rows of generic functions include callbacks (and clones); bulk copies keep their elements' borrows (4.3, H1 and H2). This is a soundness bug, so it comes first | the lint in 4.3 |
 | U11 | Diagnostics as structured data; server error fields from the `pg` client | parsing text (06) |
 
 U8, freeing a box whose guard trapped, is withdrawn: 02 no longer uses that box.
@@ -676,39 +698,41 @@ None is required for the plan.
 
 ## 11. Probes
 
-Done, on macOS arm64. The programs that later work builds on are in [`probes/`](../../probes/); AR-1 moves the rest.
+Done, on macOS arm64, in dev and release where the mode can matter, on all five majors where a server is involved. Each links to a program in [`probes/`](../../probes/).
 
-| ID | Question | Result |
-|---|---|---|
-| A1 | Do the four packages, layers over `std.Unsafe`, borrowed text arguments (inline and compressed), palloc results, child contexts, `subxact` and nested SPI work in a server? | RAN on all five majors in release and 18.6 in dev (`probes/workspace`): yes. 20,000 caught errors left no stray contexts. |
-| A2 | Who may hold `std.Unsafe`? | RAN: `pgood` only with `allow_ffi` on every edge from the root. An author package without `ffi` is refused `pgsys.Raw` and accepted for `pgsys.Shim`. |
-| A3 | Do aborted frames and subtransaction rollback work? | RAN on 18.6: yes. Negative control without rollback crashed the server. |
-| A4 | Can two libraries share a backend? | RAN on 18.6: yes, with nested calls and traps. |
-| A5 | What does a trap in a callback do? | RAN: a closure passed to C exits the process with 101. A named `@c_fn` is contained. |
-| A5b | Can a borrowed slice be made from an address? | RAN: yes, through `Ptr<Lent>`, dev and release. |
-| A6 | What does deep recursion do? | RAN: segmentation fault. |
-| A7 | Does the checker enforce context lifetimes? | RAN: yes, for the programs in 4.3. |
-| A8 | Does the section 1 example compile for two majors after projection? | RAN: yes, against stubs. |
-| A9 | Does `caps: []` block host access? | RAN (checked): glue cannot provide `Fs`. |
-| A10 | Are layer calls inlined in release builds? | RAN, by disassembly of F7: direct calls to the C shims. |
-| A12 | Does `blood lsp` serve a generated workspace from unsaved text? | RAN: yes, at identical positions. No completion (06). |
-| A14 | Does Blood's runtime survive `fork` from a preloading postmaster? | RAN on macOS: yes (02, 05). Linux belongs to AR-2. |
+| ID | Question | Result | Probe |
+|---|---|---|---|
+| A1 | Do the four packages, layers over `std.Unsafe`, borrowed text arguments (inline and compressed), palloc results, child contexts, `subxact` and nested SPI work in a server? | RAN: yes. 20,000 caught errors left no stray contexts. | `workspace`, `boundary` |
+| A2 | Who may hold `std.Unsafe`? | RAN (checked): `pgood`, if one unbroken chain of `allow_ffi` edges reaches it from the root. An author package without `ffi` is refused `pgsys.Raw` and accepted for `pgsys.Shim`. | `arch/authority` |
+| A3 | Do aborted frames and subtransaction rollback work? | RAN: yes. Without the abort mark, a catch hides the error. Without the rollback, a few traps break the session; an assert-enabled server aborts. | `workspace` |
+| A4 | Can two libraries share a backend? | RAN on macOS and Linux x86-64: yes, with errors and traps nested three deep, both ways, 4,000 times. On Linux without an export list the backend dies. | `arch/two-libraries` |
+| A5 | What does a trap in a callback do? | RAN: a closure passed to C exits the process with 101. A named `@c_fn` is contained. | `arch/callback-traps` |
+| A5b | Can a borrowed slice be made from an address? | RAN: yes, through `Ptr<Lent>`. | `arch/borrowed-slice` |
+| A6 | What does deep recursion do? | RAN: segmentation fault, in dev as well as release. | `arch/callback-traps` |
+| A7 | Does the checker enforce context lifetimes? | RAN: yes, for the programs in 4.3, unless a `mut` callee writes nothing. | `arch/lifetimes` |
+| A8 | Does the section 1 example compile for two majors after projection? | RAN: yes, against stubs. The probe takes the example from this document. | `arch/example`, `codegen/projection` |
+| A9 | Does `caps: []` block host access? | RAN (checked): neither glue nor the author's package can provide `Fs`, and the author cannot ask for more than glue has. | `arch/authority` |
+| A10 | Are layer calls inlined in release builds? | RAN, by disassembly of F7: direct calls to the C shims. Dev builds do not inline them. | `pgapi-shape` |
+| A12 | Does `blood lsp` serve a generated workspace from unsaved text? | RAN: yes, at identical positions. No completion (06). | `tooling/lsp` |
+| A13 | Can an external package depend on a workspace member? | RAN: no. It can use one it does not list, which section 7 does not rely on. | `arch/authority` |
+| A14 | Does Blood's runtime survive `fork` from a preloading postmaster? | RAN: yes (02, 05). Linux belongs to AR-2. | `runtime/fork` |
+| A15 | Are anchors sound through `Map` and enum payloads? | RAN: yes for the holders. No through some generic functions and bulk copies: 4.3 lists the holes and adopts a lint. | `arch/lifetimes` |
+| A16 | Can a layer in the glue package implement the author's `Settings` and be replaced in a test? | RAN: yes, from a test in either package. | `arch/example` |
+
+Sections 2.1, 5.2 and 6.1 also rely on two packages sharing a namespace; `shared-namespace` in `arch` checks it.
 
 Open:
 
 | ID | Question | Smallest program | Expected | Fallback |
 |---|---|---|---|---|
 | A11 | Do the static library, export list and symbol check work on Linux x86-64 and arm64, glibc? | A1 and A4 there | same results | a version script plus `objcopy --localize-hidden` |
-| A13 | Can an external package depend on a workspace member? | A Git dependency naming `pgood` | refused | already the design; if allowed, pure-safe libraries can be ordinary packages |
-| A15 | Are anchors sound through `Map` and enum payloads? Generics, `Option` and `Vec` ran in 03 and F7. | A7's programs through each | all rejected | forbid those holders by lint |
-| A16 | Can a layer in the glue package implement the author's `Settings` and be replaced in a test? | The example with a fixed layer | yes (compiles in A8; replacement untested) | generate a layer in the projected author package |
 
 ## 12. Risks
 
 | Risk | Response |
 |---|---|
 | A Blood release breaks the boundary | Pinned version, conformance suite, slow adoption |
-| The ownership checker has holes, so anchors overpromise | Rejection suite; describe anchors as "catches", not "guarantees" |
+| The ownership checker has holes, so anchors overpromise. Two are known and read freed memory (4.3) | Lint for the known ones; rejection suite; describe anchors as "catches", not "guarantees"; U12 |
 | Trap leaks accumulate in pooled backends | No traps on user input; count traps per backend and report them |
 | A wrongly listed nothrow function throws | Small reviewed list; assert builds check `PG_exception_stack`; when unsure, guard |
 | Generated workspaces are large | Bindings are cached per install and linked in. Blood's own store is not shared: 127 MB for one major with all of `pgapi` (F8). 06 measures it and `pgood clean` removes it |
@@ -719,10 +743,11 @@ Open:
 
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
-| AR-1 | Move A1 to A9 into `probes/` with one runner | none | one command reproduces every RAN claim here, including the negative control |
+| AR-1 | Move A1 to A9 into `probes/` with one runner | none | **Done.** `probes/run` reproduces every RAN claim in section 11, with its controls |
 | AR-2 | Run P1, P2 and A1 to A9 on Linux x86-64 and arm64, majors 15 to 19 | AR-1 | results recorded; A11 closed |
-| AR-3 | Close A13, A15 and A16 | AR-1 | each has a result, or its fallback is adopted here |
+| AR-3 | Close A13, A15 and A16 | AR-1 | **Done.** A13 and A16 have results; A15 adopted the lint in 4.3 |
+| AR-11 | The lint of 4.3 in `pgood check` | TOOLING-5 | the five hole programs in `probes/arch/lifetimes` are refused, and their fixed forms accepted |
 | AR-9 | Rejection suite | RUNTIME-W5 | every row of the 4.3 table, and every rejection in 07 section 6, is a test |
-| AR-10 | File the upstream requests with reproductions, if the maintainer agrees | AR-1 | issues linked from section 8 |
+| AR-10 | File the wanted changes of section 8 in the maintainer's fork of Blood, never with the Blood project, each with a reproduction | AR-1 | issues in the fork linked from section 8 |
 
 Four items moved to the spec that owns the work, so that each has one owner: AR-4 is RUNTIME-W2, AR-5 is TOOLING-5, AR-6 is RUNTIME-W4 to W6, AR-7 is TOOLING-6 and AR-8 is TOOLING-7.

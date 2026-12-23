@@ -9,6 +9,10 @@
 #include "varatt.h"
 #endif
 PG_MODULE_MAGIC;
+/* The controls in probe.sh switch these two off. */
+#ifndef ABORTS
+#define ABORTS GetCurrentTransactionNestLevel()
+#endif
 #ifndef UNWIND
 #define UNWIND
 #endif
@@ -17,7 +21,7 @@ extern int32 blood_last_trap_code(void); extern const char *blood_last_trap_msg(
 typedef struct Frame { struct Frame *prev; MemoryContext entry_cxt; MemoryContext err_cxt; ResourceOwner owner; int nest; ErrorData *err; int aborted; } Frame;
 static Frame *top;
 static void catch_error(Frame *f){ if(!f->err_cxt) f->err_cxt=AllocSetContextCreate(f->entry_cxt,"pgood error",ALLOCSET_SMALL_SIZES);
-  MemoryContextSwitchTo(f->err_cxt); f->err=CopyErrorData(); FlushErrorState(); f->aborted=GetCurrentTransactionNestLevel(); }
+  MemoryContextSwitchTo(f->err_cxt); f->err=CopyErrorData(); FlushErrorState(); f->aborted=ABORTS; }
 #define GUARD(body) Frame *f=top; MemoryContext cxt=CurrentMemoryContext; volatile int32 rc=0; if(f->aborted) return 1; \
   PG_TRY(); { body; } PG_CATCH(); { top=f; catch_error(f); MemoryContextSwitchTo(cxt); rc=1; } PG_END_TRY(); return rc
 typedef struct { const char *p; uint64 n; } Slice;
@@ -47,3 +51,4 @@ static void leave(Frame *f, int32 rc){
 #define FN(name,conv) extern int32 pgx_##name(uint64,uint64*); PG_FUNCTION_INFO_V1(name); Datum name(PG_FUNCTION_ARGS){ Frame f; uint64 o=0; int32 rc; enter(&f); rc=pgx_##name(PG_GETARG_DATUM(0),&o); leave(&f,rc); return (Datum)o; }
 FN(greet,) FN(child,) FN(guarded,) FN(run,) FN(trap,) FN(swallow,)
 PG_FUNCTION_INFO_V1(deletes_n); Datum deletes_n(PG_FUNCTION_ARGS){ PG_RETURN_INT64(deletes); }
+PG_FUNCTION_INFO_V1(nest_level); Datum nest_level(PG_FUNCTION_ARGS){ PG_RETURN_INT64(GetCurrentTransactionNestLevel()); }

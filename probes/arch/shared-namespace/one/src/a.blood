@@ -1,0 +1,2 @@
+namespace pgood
+pub struct Error { pub code: i32 }

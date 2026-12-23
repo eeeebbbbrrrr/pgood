@@ -1,0 +1,19 @@
+namespace pgsys
+pub extern service Shim {
+    fn guc_int(slot: u32) -> i32 = "c_guc_int";
+    fn count(sql: [u8], mut n: i64) -> i32 = "c_count";
+    fn text(b: [u8]) -> u64 = "c_text";
+    fn open(oid: u32, lock: i32, mut p: std.ffi.MutPtr<RelationData>) -> i32 = "c_open";
+    fn close(p: std.ffi.MutPtr<RelationData>, lock: i32) -> i32 = "c_close";
+}
+pub bundle Raw = { std.Unsafe, Shim }
+@derive(Copy, Eq) @repr(transparent) pub struct Oid { pub raw: u32 }
+@repr(C) @derive(Copy) pub struct RelationData { pub rd_id: u32, pub rd_refcnt: i32 }
+pub fn table_open(oid: Oid, lock: i32) -> std.ffi.MutPtr<RelationData> needs { Raw } fails { pgood.Error } {
+    let p = std.ffi.MutPtr.null<RelationData>()
+    if Shim.open(oid.raw, lock, mut p) != 0 { fail pgood.Error.caught() }
+    p
+}
+pub fn table_close(rel: std.ffi.MutPtr<RelationData>, lock: i32) needs { Raw } fails { pgood.Error } {
+    if Shim.close(rel, lock) != 0 { fail pgood.Error.caught() }
+}

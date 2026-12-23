@@ -1,0 +1,1 @@
+Package { name: "pgsys", src: "src", deps: [Dep { name: "pgood" }], ffi: Ffi { symbols: ["c_*"] } }

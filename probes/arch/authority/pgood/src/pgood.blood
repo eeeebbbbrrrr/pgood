@@ -1,0 +1,4 @@
+namespace pgood
+pub service Mem { fn first(id: u64) -> u32; }
+/// The only place in this workspace that turns an address into data.
+pub layer Mem.Live: Mem needs { pgsys.Raw } { fn first(id: u64) -> u32 { std.ffi.Ptr.from_raw<u32>(pgsys.Shim.block(id)).read() } }

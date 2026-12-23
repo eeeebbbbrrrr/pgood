@@ -1,0 +1,40 @@
+/// Just enough of `pgood` for the example in 00 section 1. The signatures are the point; most bodies are stubs.
+namespace pgood
+@derive(Copy, Eq) pub enum ErrorKind { Caught, Raised }
+pub struct Error { priv kind: ErrorKind, pub sqlstate: i32, pub message: str }
+pub fn Error.caught() -> Error { Error { kind: .Caught, sqlstate: 0, message: "" } }
+pub fn Error.new(sqlstate: i32, message: str) -> Error { Error { kind: .Raised, sqlstate, message: message.clone() } }
+pub const INVALID_TEXT: i32 = 33685634
+
+pub struct Anchor { priv id: u64 }
+pub linear struct Context { priv p: u64, priv lease: Anchor, priv parent: view Anchor }
+@derive(Copy) pub struct Text { priv d: u64, priv at: view Anchor }
+@derive(Copy) @repr(C) pub struct Lent { s: view str }
+pub fn Text.as_str(t: Text) -> view str from { t } needs { Mem } fails { Error } { Mem.as_str(t)? }
+pub fn Context.text(cx: Context, s: str) -> Text from { cx } needs { Mem } fails { Error } { Mem.text(cx, s)? }
+pub service Mem {
+    fn as_str(t: Text) -> view str from { t } fails { Error };
+    fn text(cx: Context, s: str) -> Text from { cx } fails { Error };
+}
+pub layer Mem.Live: Mem needs { pgsys.Raw } {
+    fn as_str(t: Text) -> view str fails { Error } { std.ffi.Ptr.from_raw<Lent>(t.d).read().s }
+    fn text(cx: Context, s: str) -> Text fails { Error } { Text { d: pgsys.Shim.text(s), at: cx.lease } }
+}
+pub service Spi { fn get_i64(sql: str) -> i64 fails { Error }; }
+pub layer Spi.Live: Spi needs { pgsys.Shim } {
+    fn get_i64(sql: str) -> i64 fails { Error } {
+        let n: i64 = 0
+        if pgsys.Shim.count(sql, mut n) != 0 { fail Error.caught() }
+        n
+    }
+}
+
+pub struct Rows<T> { pub n: u64, priv x: Option<T> = .None }
+pub fn Rows.new<T>() -> Rows<T> { Rows<T> { n: 0 } }
+pub fn Rows.push<T>(mut r: Rows<T>, move row: T) needs { Mem } fails { Error } { r.n += 1 }
+/// For tests: nothing the example's `grid` does reaches it.
+pub layer Mem.None: Mem {
+    fn as_str(t: Text) -> view str fails { Error } { fail Error.caught() }
+    fn text(cx: Context, s: str) -> Text fails { Error } { fail Error.caught() }
+}
+pub trait InOut { fn parse(s: str) -> Self fails { Error }; fn print(x: Self, mut out: str); }

@@ -1,0 +1,20 @@
+-- each library counts its own deletes
+65002|65002|65002|1|2
+-- an error, then a trap, three libraries deep, each way: SQLSTATE and message arrive intact
+ERROR:  division by zero
+CONTEXT:  SQL statement "select 1/0"
+SQL statement "select a.run('select 1/0')"
+SQL statement "select b.run('select a.run(''select 1/0'')')"
+ERROR:  Blood trap: bounds_check in ext:ext.trap at ext/src/ext.blood:21: index 99 out of bounds for len 3
+CONTEXT:  SQL statement "select b.trap(99)"
+SQL statement "select a.run('select b.trap(99)')"
+ERROR:  Blood trap: bounds_check in ext:ext.trap at ext/src/ext.blood:21: index 99 out of bounds for len 3
+CONTEXT:  SQL statement "select b.trap(99)"
+-- 777: one library recovers from an error or trap in the other, or in itself beneath the other
+777|777|777|1
+-- a trap in one is not remembered by the other
+777|1|1
+-- 4,000 failures, errors and traps in turn, in both directions
+NOTICE:  caught 4000
+0
+hello, a|hello, b|1|1

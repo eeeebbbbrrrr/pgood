@@ -1,0 +1,238 @@
+# Each block becomes `ext.w(cx: pgood.Context) -> u64`, after `let ch = cx.child()`, with DELETE as `pgood.Mem.delete(move ch)`.
+# Lines before a line "--" stand above the function. Blocks marked "whole" are complete programs.
+# In the twin, the last line runs before DELETE; the compiler must accept that. For a "limit" block, `check` accepts the twin and `build` does not.
+
+=== live_view: Text after delete
+let t = ch.text("abc")
+DELETE
+t.length()
+=== whole live_view: view str after reset
+pub fn w(cx: pgood.Context) -> u64 needs { pgood.Mem } {
+    let ch = cx.child()
+    let s = ch.text("abc").as_str()
+    pgood.Mem.reset(mut ch)
+    let n = s.len()
+    pgood.Mem.delete(move ch)
+    n
+}
+=== whole live_view: Text after a `mut` call that writes a field
+pub fn w(cx: pgood.Context) -> u64 needs { pgood.Mem } {
+    let ch = cx.child()
+    let t = ch.text("abc")
+    ch.reset_counted()
+    let n = t.length()
+    pgood.Mem.delete(move ch)
+    n
+}
+=== whole weak: Text after a `mut` call whose body writes nothing
+pub fn w(cx: pgood.Context) -> u64 needs { pgood.Mem } {
+    let ch = cx.child()
+    let t = ch.text("abc")
+    ch.reset_quiet()
+    let n = t.length()
+    pgood.Mem.delete(move ch)
+    n
+}
+=== whole live_view: child's Text returned as the parent's
+fn f(cx: pgood.Context) -> pgood.Text from { cx } needs { pgood.Mem } {
+    let ch = cx.child()
+    defer pgood.Mem.delete(move ch)
+    ch.text("abc")
+}
+pub fn w(cx: pgood.Context) -> u64 needs { pgood.Mem } { f(cx).length() }
+=== whole linear_not_consumed: child context never deleted
+pub fn w(cx: pgood.Context) -> u64 needs { pgood.Mem } {
+    let ch = cx.child()
+    ch.text("abc").length()
+}
+=== whole live_view: parent deleted before its child
+pub fn w(cx: pgood.Context) -> u64 needs { pgood.Mem } {
+    let a = cx.child()
+    let b = a.child()
+    pgood.Mem.delete(move a)
+    let n = b.text("abc").length()
+    pgood.Mem.delete(move b)
+    n
+}
+=== live_view: Vec
+let v: Vec<pgood.Text> = []
+v.push(ch.text("abc"))
+DELETE
+v[0].length()
+=== live_view: Option
+let o: Option<pgood.Text> = .Some(ch.text("abc"))
+DELETE
+if o is .Some(t) { t.length() } else { 0 }
+=== live_view: enum payload
+pub enum Holder { One { t: pgood.Text }, Two { a: u64, t: pgood.Text }, Nothing }
+--
+let h = Holder.Two { a: 1, t: ch.text("abc") }
+DELETE
+match h { .One { t } => t.length(), .Two { t, .. } => t.length(), .Nothing => 0 }
+=== live_view limit: recursive generic enum
+pub enum Tree<T> { Leaf, Node { v: T, l: Box<Tree<T>> } }
+--
+let b: Tree<pgood.Text> = .Node { v: ch.text("abc"), l: Box.new(Tree<pgood.Text>.Leaf) }
+DELETE
+match b { .Leaf => 0, .Node { v, .. } => v.length() }
+=== live_view: Result error
+fn f(c: pgood.Context) -> Result<u64, pgood.Text> needs { pgood.Mem } { .Err(c.text("abc")) }
+--
+let r = f(ch)
+DELETE
+match r { .Ok(n) => n, .Err(t) => t.length() }
+=== live_view: Map value
+let m = Map.new<u64, pgood.Text>()
+m.insert(1, ch.text("abc"))
+DELETE
+if m.get_view(1) is .Some(t) { t.length() } else { 0 }
+=== live_view: Map value, copied out by lookup
+let m = Map.new<u64, pgood.Text>()
+m.insert(1, ch.text("abc"))
+let o = m.lookup(1)
+DELETE
+if o is .Some(t) { t.length() } else { 0 }
+=== live_view limit: Map value, moved out by remove
+let m = Map.new<u64, pgood.Text>()
+m.insert(1, ch.text("abc"))
+let o = m.remove(1)
+DELETE
+if o is .Some(t) { t.length() } else { 0 }
+=== live_view: Map key
+let m = Map.new<view str, u64>()
+m.insert(ch.text("abc").as_str(), 1)
+DELETE
+m.keys_view()[0].len()
+=== live_view: clone of a Map
+let m = Map.new<u64, pgood.Text>()
+m.insert(1, ch.text("abc"))
+let c = m.clone()
+DELETE
+if c.get_view(1) is .Some(t) { t.length() } else { 0 }
+=== live_view limit: Map of Vec
+let m = Map.new<u64, Vec<pgood.Text>>()
+m.push_entry(1, ch.text("abc"))
+DELETE
+if m.get_view(1) is .Some(v) { v[0].length() } else { 0 }
+=== live_view: OrderedMap
+let m = std.OrderedMap.new<u64, pgood.Text>()
+m.insert(1, ch.text("abc"))
+DELETE
+if m.get_view(1) is .Some(t) { t.length() } else { 0 }
+=== live_view: BTreeMap
+let m = std.BTreeMap.new<u64, pgood.Text>()
+m.insert(1, ch.text("abc"))
+DELETE
+if m.get_view(1) is .Some(t) { t.length() } else { 0 }
+=== live_view: Map filled by a callee
+fn fill(mut m: Map<u64, pgood.Text>, c: pgood.Context) needs { pgood.Mem } { m.insert(1, c.text("abc")) }
+--
+let m = Map.new<u64, pgood.Text>()
+fill(mut m, ch)
+DELETE
+if m.get_view(1) is .Some(t) { t.length() } else { 0 }
+=== whole live_view: Map outlives the child inside a callee
+fn fill(cx: pgood.Context, mut m: Map<u64, pgood.Text>) needs { pgood.Mem } {
+    let ch = cx.child()
+    defer pgood.Mem.delete(move ch)
+    m.insert(1, ch.text("abc"))
+}
+pub fn w(cx: pgood.Context) -> u64 needs { pgood.Mem } {
+    let m = Map.new<u64, pgood.Text>()
+    fill(cx, mut m)
+    if m.get_view(1) is .Some(t) { t.length() } else { 0 }
+}
+=== whole live_view: kept across loop iterations
+pub fn w(cx: pgood.Context) -> u64 needs { pgood.Mem } {
+    let last: Option<pgood.Text> = .None
+    let n: u64 = 0
+    for i in 0..3u64 {
+        if last is .Some(t) { n += t.length() }
+        let ch = cx.child()
+        last = .Some(ch.text("abc"))
+        pgood.Mem.delete(move ch)
+    }
+    n
+}
+=== whole live_view: defers in the wrong order
+fn see(m: Map<u64, pgood.Text>) needs { pgood.Mem } { if m.get_view(1) is .Some(t) { let _ = t.length() } }
+pub fn w(cx: pgood.Context) -> u64 needs { pgood.Mem } {
+    let m = Map.new<u64, pgood.Text>()
+    defer see(m)
+    let ch = cx.child()
+    defer pgood.Mem.delete(move ch)
+    m.insert(1, ch.text("abc"))
+    1
+}
+=== whole live_view: closure that runs after its callee deletes the context
+fn f(move c: pgood.Context, body: () -> u64 from { body }) -> u64 needs { pgood.Mem } {
+    pgood.Mem.delete(move c)
+    body()
+}
+pub fn w(cx: pgood.Context) -> u64 needs { pgood.Mem } {
+    let ch = cx.child()
+    let t = ch.text("abc")
+    f(move ch) { t.length() }
+}
+=== whole view_escapes: Text returned from a scoped child
+fn scoped<T>(cx: pgood.Context, body: pgood.Context -> T from { body }) -> T needs { pgood.Mem } {
+    let c = cx.child()
+    defer pgood.Mem.delete(move c)
+    body(c)
+}
+pub fn w(cx: pgood.Context) -> u64 needs { pgood.Mem } { scoped(cx) { c => c.text("abc") }.length() }
+=== live_view: generic function that names its sources
+fn pick<T>(c: bool, f: () -> T from { f }, move other: T) -> T from { f, other } { if c { f() } else { other } }
+--
+let t = ch.text("abc")
+let u = pick(true, { => t }, cx.text("z"))
+DELETE
+u.length()
+=== whole view_escapes: generic function whose `from` leaves one out
+fn pick<T>(c: bool, f: () -> T from { f }, move other: T) -> T from { other } { if c { f() } else { other } }
+pub fn w(cx: pgood.Context) -> u64 needs { pgood.Mem } {
+    let ch = cx.child()
+    let t = ch.text("abc")
+    let u = pick(true, { => t }, cx.text("z"))
+    pgood.Mem.delete(move ch)
+    u.length()
+}
+=== live_view: Vec.append_cloned
+let v: Vec<pgood.Text> = [ch.text("abc")]
+let u: Vec<pgood.Text> = []
+u.append_cloned(v)
+DELETE
+u[0].length()
+=== hole: generic function with two sources and no `from`
+fn pick<T>(c: bool, f: () -> T from { f }, move other: T) -> T { if c { f() } else { other } }
+--
+let t = ch.text("abc")
+let u = pick(true, { => t }, cx.text("z"))
+DELETE
+u.length()
+=== hole: the same through an enum payload
+pub enum Holder { One { t: pgood.Text }, Nothing }
+fn pick<T>(c: bool, f: () -> T from { f }, move other: T) -> T { if c { f() } else { other } }
+--
+let t = ch.text("abc")
+let h = pick(true, { => Holder.One { t } }, Holder.Nothing)
+DELETE
+match h { .One { t } => t.length(), .Nothing => 0 }
+=== hole: Vec.fold
+let v: Vec<u64> = [1]
+let t = ch.text("abc")
+let u = v.fold(cx.text("z"), { acc, x => t })
+DELETE
+u.length()
+=== hole: Map.update_or_insert
+let m = Map.new<u64, pgood.Text>()
+let t = ch.text("abc")
+let _ = m.update_or_insert(1, { => t }, { mut v => () })
+DELETE
+if m.get_view(1) is .Some(u) { u.length() } else { 0 }
+=== hole: Vec.append_copy
+let v: Vec<pgood.Text> = [ch.text("abc")]
+let u: Vec<pgood.Text> = []
+u.append_copy(v)
+DELETE
+u[0].length()

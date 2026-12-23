@@ -1,0 +1,23 @@
+-- borrowed text in, palloced text out; a child context is deleted once
+hello, Ann|100007|65002|1
+-- the same with a compressed value from a table
+t|600007|697000
+-- recovered inside a subtransaction: an error, a nested trap, a nested error (777 = caught)
+777|777|777
+-- nested SPI that succeeds
+5|1
+-- swallowed without a subtransaction: the error is raised anyway
+1
+ERROR:  22012
+-- through two extension functions: the original SQLSTATE, message and location
+ERROR:  22012: division by zero
+CONTEXT:  SQL statement "select 1/0"
+SQL statement "select run('select 1/0')"
+LOCATION:  int4div, int.c:N
+ERROR:  XX000: Blood trap: bounds_check in ext:ext.trap at ext/src/ext.blood:21: index 99 out of bounds for len 3
+CONTEXT:  SQL statement "select trap(99)"
+LOCATION:  leave, shim.c:N
+-- 20,000 caught errors leave no context behind
+NOTICE:  caught 20000
+0
+alive|hello, still
