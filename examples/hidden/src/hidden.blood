@@ -1,0 +1,116 @@
+/// Rows whose `deleted_at` is set are not seen by any query, as if each had `deleted_at is null` in its WHERE.
+namespace hidden
+
+@pg.init
+pub fn start() needs { pgsys.Raw, callbacks.DefineCustomBoolVariable_assign_hook_given } fails { pgood.Error } {
+    // Postgres keeps the address of the value, so it is in memory that stays.
+    let value = pgsys.MemoryContextAllocZero(pgsys.Globals.TopMemoryContext().read(), 1)?
+    pgsys.DefineCustomBoolVariable(text(c"hidden.show"), text(c"Shows rows whose deleted_at is set."), std.ffi.MutPtr.null(), std.ffi.MutPtr.from_raw(value.raw()), false, pgsys.PGC_USERSET, 0,
+        std.ffi.CFn.null(), std.ffi.CFn.from_raw(callbacks.DefineCustomBoolVariable_assign_hook_given.address()), std.ffi.CFn.null())?
+}
+fn text(s: std.ffi.CStr) -> std.ffi.MutPtr<u8> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(s.as_ptr()) }
+
+/// Plans that were kept have the condition, or lack it.
+pub layer Changed: callbacks.DefineCustomBoolVariable_assign_hook needs { pgapi.Backend } {
+    fn call(show: bool, extra: Option<view pgapi.Pointer>) { pgapi.Backend.ResetPlanCache() }
+}
+
+pub layer Hide: pgapi.planner_hook needs { pgapi.Chain, pgapi.Transaction, pgapi.Backend, pgsys.Raw, callbacks.query_tree_walker_impl_walker_given } {
+    fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { pgood.Error } {
+        // Postgres's own checks of foreign keys must see every row, or a cascade would leave some behind.
+        if !pgapi.Backend.InNoForceRLSOperation() && pgood.c_text(pgsys.GetConfigOption(text(c"hidden.show"), false, false)?.raw()) == "off" {
+            let mark = Mark { column: text(c"deleted_at") }
+            let _ = visit(std.ffi.MutPtr.from_raw(h.parse.raw().raw()), mut mark)?
+        }
+        h.next(cx)?
+    }
+}
+
+/// Looks at one part of the tree, and has Postgres call `Part` for each part directly below it. True would end the walk.
+fn visit(node: std.ffi.MutPtr<pgsys.Node>, mut mark: Mark) -> bool needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw, callbacks.query_tree_walker_impl_walker_given } fails { pgood.Error } {
+    if node.read().r#type == pgsys.T_Query {
+        let query = std.ffi.MutPtr.from_raw<pgsys.Query>(node.raw())
+        hide(query, mark)?
+        return callbacks.query_tree_walker_impl(pgapi.Query.lent(pgood.here(), query), mut mark, 0)?
+    }
+    pgsys.expression_tree_walker_impl(node, std.ffi.CFn.from_raw(callbacks.query_tree_walker_impl_walker_given.address()), pgapi.pointer_to(mark).raw())?
+}
+@pg.only(max: 18) pub layer Part: callbacks.query_tree_walker_impl_walker needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw, callbacks.query_tree_walker_impl_walker_given } {
+    fn call(node: Option<view pgapi.fmNodePtr>, mut mark: Mark) -> bool fails { pgood.Error } { match node { .Some(n) => visit(pgapi.raw_fmNodePtr(n), mut mark)?, .None => false } }
+}
+@pg.only(min: 19) pub layer Part: callbacks.query_tree_walker_impl_walker needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw, callbacks.query_tree_walker_impl_walker_given } {
+    fn call(node: Option<view pgapi.Node>, mut mark: Mark) -> bool fails { pgood.Error } { match node { .Some(n) => visit(n.raw(), mut mark)?, .None => false } }
+}
+
+/// What the walk hands from part to part.
+struct Mark { column: std.ffi.MutPtr<u8> }
+
+/// Adds the condition to the tables of a query: to each on its own, as row level security does, so that it also holds in outer joins.
+fn hide(query: std.ffi.MutPtr<pgsys.Query>, mark: Mark) needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+    let q = query.read()
+    let here = pgood.here()
+    if q.rtable.is_null() { return }
+    for i in 1..=q.rtable.read().length {
+        // Rows are put into the table of an insert, not looked for.
+        if q.commandType == pgsys.CMD_INSERT && i == q.resultRelation { continue }
+        let at: std.ffi.MutPtr<pgsys.RangeTblEntry> = std.ffi.MutPtr.from_raw(pgsys.list_nth(q.rtable, i - 1)?.raw())
+        let t = at.read()
+        if t.rtekind != pgsys.RTE_RELATION { continue }
+        let column = pgapi.Transaction.get_attnum(t.relid, pgapi.CString.lent(here, mark.column))?
+        if column <= 0 { continue }
+        let (typ, typmod, collation) = (here.cx().place(pgsys.Oid { v: 0 })?, here.cx().place(0i32)?, here.cx().place(pgsys.Oid { v: 0 })?)
+        pgsys.get_atttypetypmodcoll(t.relid, column, typ, typmod, collation)?
+        let is_null: std.ffi.MutPtr<pgsys.NullTest> = here.cx().zeroed()?
+        is_null.write(pgsys.NullTest {
+            xpr: pgsys.Expr { r#type: pgsys.T_NullTest }
+            arg: std.ffi.MutPtr.from_raw(pgsys.makeVar(i, column, typ.read(), typmod.read(), collation.read(), 0)?.raw())
+            nulltesttype: pgsys.IS_NULL, argisrow: false, location: -1
+        })
+        pgsys.RangeTblEntry.securityQuals(at).write(pgsys.lappend(t.securityQuals, std.ffi.MutPtr.from_raw(is_null.raw()))?)
+    }
+}
+
+// ---- tests
+
+fn posts() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("create table post (id int primary key, title text, deleted_at timestamptz); insert into post values (1, 'a'), (2, 'b'), (3, 'c'); update post set deleted_at = now() where id = 2")?
+}
+@pg.test pub fn wherever_the_table_is() needs { pgood.testing.Server } fails { pgood.Error } {
+    posts()?
+    pgood.testing.Server.run("create view v as select id from post; create function f() returns bigint language sql as 'select count(*) from post'")?
+    for q in ["select id from post", "select id from v", "select id from (select * from post) x", "with x as (select * from post) select id from x", "select id from generate_series(1, 3) id where exists (select from post p where p.id = id.id)", "select id from post union select id from post", "(values (1), (3))"] {
+        assert pgood.testing.Server.value("select string_agg(id::text, ' ' order by id) from ($q) x(id)")? == "1 3"
+    }
+    assert pgood.testing.Server.value("select f()")? == "2"
+    // In an outer join the row is missing, not the pair.
+    assert pgood.testing.Server.rows("select n, title from generate_series(1, 3) n left join post on id = n order by n")? == [["1", "a"], ["2", "NULL"], ["3", "c"]]
+}
+@pg.test pub fn changes_leave_them_alone() needs { pgood.testing.Server } fails { pgood.Error } {
+    posts()?
+    pgood.testing.Server.run("update post set title = 'new'; delete from post where id < 3; insert into post select id + 10, title from post")?
+    pgood.testing.Server.run("set hidden.show = on")?
+    assert pgood.testing.Server.value("select string_agg(id || title, ' ' order by id) from post")? == "2b 3new 13new"
+}
+@pg.test pub fn parts_of_a_table() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("create table p (id int, deleted_at timestamptz) partition by range (id); create table p1 (deleted_at timestamptz, id int); alter table p attach partition p1 for values from (0) to (10)")?
+    pgood.testing.Server.run("insert into p values (1, null), (2, now())")?
+    assert pgood.testing.Server.value("select (select count(*) from p) || ' ' || (select count(*) from p1)")? == "1 1"
+}
+@pg.test pub fn a_kept_plan_follows_the_setting() needs { pgood.testing.Server } fails { pgood.Error } {
+    posts()?
+    pgood.testing.Server.run("set plan_cache_mode = force_generic_plan; prepare n as select count(*) from post")?
+    assert pgood.testing.Server.value("execute n")? == "2"
+    pgood.testing.Server.run("set hidden.show = on")?
+    assert pgood.testing.Server.value("execute n")? == "3"
+    pgood.testing.Server.run("reset hidden.show")?
+    assert pgood.testing.Server.value("execute n")? == "2"
+}
+@pg.test pub fn foreign_keys_see_everything() needs { pgood.testing.Server } fails { pgood.Error } {
+    posts()?
+    pgood.testing.Server.run("create table note (post int references post on delete cascade, deleted_at timestamptz); insert into note values (1, null), (1, now()), (3, now()); delete from post where id = 1; set hidden.show = on")?
+    assert pgood.testing.Server.value("select string_agg(post::text, ' ') from note")? == "3"
+}
+@pg.test pub fn an_index_on_what_is_left() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("create table post (id int, title text, deleted_at timestamptz); create index left_over on post (title) where deleted_at is null; set enable_seqscan = off")?
+    assert pgood.testing.Server.plan("select id from post where title = 'a'")?.contains("left_over")
+}

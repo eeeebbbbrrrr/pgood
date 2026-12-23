@@ -41,7 +41,7 @@ About PGOOD:
 - **A background worker.** `start` registers it when the server loads the library, and Postgres runs `work` in a process of its own. `@pg.fn(sql: false)` gives a function its entry in the library without a function in SQL.
 - **Transactions of your own.** A worker has none until it starts one. `in_transaction` runs a block in one, and every rule gets its own.
 - **What an error does.** One in a rule is written to the log, and the next rule has its turn. Any other ends the worker, and Postgres starts it again.
-- **Settings.** `expire.every` can be changed while the server runs: a reload wakes the worker.
+- **Settings.** `expire.every` can be changed while the server runs: a reload wakes the worker. Postgres keeps the address of a setting's value, and reads it when the setting is made. So the memory must last as long as the server, and must be zero: `MemoryContextAllocZero` in `TopMemoryContext`, as `start` does it. Memory from `MemoryContextAlloc` has anything in it, and a Postgres with assertions does not start.
 - **Rights.** The worker is a superuser, but a trigger is the code of the table's owner. So each delete runs as that owner, as `VACUUM` and `REINDEX` do it.
 - **A table that belongs to the extension.** `@pg.sql` creates `expiry`, and `pg_dump` keeps its rows.
 - **Where it is still low level.** Postgres's functions for settings, latches and signals are called as they are, through `pgsys`. The compiler cannot check those calls.

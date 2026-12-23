@@ -1,0 +1,7 @@
+/// Counters in shared memory, which every session sees.
+Package {
+    name: "hits"
+    src: "src"
+    ffi: Ffi {}
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}

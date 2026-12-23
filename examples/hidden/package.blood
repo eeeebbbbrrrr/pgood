@@ -1,0 +1,7 @@
+/// Rows that are marked as deleted are not seen by any query.
+Package {
+    name: "hidden"
+    src: "src"
+    ffi: Ffi {}
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}
