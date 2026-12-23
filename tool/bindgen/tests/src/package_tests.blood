@@ -26,7 +26,7 @@ test "the types refuse known mistakes, and accept correct programs" {
         std.sys.write_text("../refused/src/refused.blood", text)?
         std.sys.write_text("../refused/src/accepted.blood", std.sys.Fs.read_text("../../../programs/accepted.blood")?)?
         std.sys.write_text("../refused/package.blood", "Package { name: \"refused\", src: \"src\", deps: [Dep { name: \"pgsys\" }] }\n")?
-        std.sys.write_text("../workspace.blood", "Workspace { members: [\"ws/pgsys\", \"refused\"] }\n")?
+        std.sys.write_text("../workspace.blood", "Workspace { members: [\"test-ws/pgsys\", \"refused\"] }\n")?
         let c = std.sys.argv_command([std.sys.Env.var("PGOOD_BLOOD") ?? "blood", "check", "refused"])
         c.cwd = ".."
         c.stdout = .Capture
