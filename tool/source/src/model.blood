@@ -1,0 +1,274 @@
+/// The item model: every annotated item of a file, as written, for all majors at once (04, section 3).
+namespace source
+
+/// A type as written, without the word that says how it is passed.
+@derive(Eq, Show) pub struct TypeText { pub text: str, pub span: Span }
+@derive(Copy, Eq, Show) pub enum Mode { View, Mut, Move }
+@derive(Eq, Show) pub struct Param { pub name: str, pub ty: TypeText, pub mode: Mode, pub notes: Vec<Note>, pub span: Span }
+/// `result` is `.None` for a function that returns nothing. `origin` is what follows `from`.
+@derive(Eq, Show) pub struct Signature { pub params: Vec<Param>, pub result: Option<TypeText>, pub origin: str = "", pub needs: Vec<str> = [], pub fails: Vec<str> = [], pub generic: bool = false }
+/// A field, a variant with its fields, or an operation of a service.
+@derive(Eq, Show) pub struct Member { pub name: str, pub kind: MemberKind, pub doc: str, pub gate: Gate, pub notes: Vec<Note>, pub span: Span }
+@derive(Eq, Show) pub enum MemberKind { Field(TypeText), Variant(Vec<TypeText>), Operation(Signature) }
+@derive(Eq, Show) pub enum ItemKind {
+    Function(Signature)
+    Struct { fields: Vec<Member>, generic: bool }
+    Enum { variants: Vec<Member>, generic: bool }
+    /// `type Percent = u64 where self <= 100`
+    Refined(TypeText)
+    Service { operations: Vec<Member>, external: bool }
+    Namespace
+    /// An annotation that stands alone. It is the only one in `notes`.
+    Alone
+}
+/// `path` is the full name, and `namespace_` where the type texts must be resolved. `notes` has no `@pg.only`: that is `gate`.
+@derive(Eq, Show) pub struct Item { pub path: str, pub namespace_: str, pub kind: ItemKind, pub doc: str, pub gate: Gate, pub notes: Vec<Note>, pub span: Span }
+pub fn Item.note(i: source.Item, name: str) -> Option<Note> { i.notes.find { n => n.name == name } }
+pub fn Item.name(i: source.Item) -> str { let from = try { i.path.rfind(".")? + 1 } catch { _ => 0 }
+    i.path[from..i.path.len()].clone() }
+
+/// Bytes that `@pg.only` includes or leaves out.
+pub struct Cut { pub gate: Gate, pub lo: u64, pub hi: u64, pub docs: Vec<u64>, pub note: Span, pub whole: bool }
+
+pub struct Reading { l: Lexed, cuts: Vec<Cut>, used: Set<u64>, space: str, items: Vec<Item>, problems: Vec<Problem> }
+priv fn Reading.wrong(mut r: Reading, i: u64, why: str) { r.problems.push(r.l.text.problem(r.l.tokens[i].lo, r.l.tokens[i].hi, why)) }
+
+/// The gates of a file.
+pub fn Reading.cut(mut r: Reading, runs: Vec<Run>) {
+    for run in runs {
+        let gate = Gate {}
+        let note: Option<Note> = .None
+        for n in run.notes { if r.l.note(n) is .Some(x) && x.name == "only" { gate = gate.and(gate_of(x)); note = .Some(x) } }
+        let .Some(n) = note else { continue }
+        let place = r.l.tokens[run.outer]
+        let end = run.unit
+        let whole = r.l.is(run.unit, "namespace")
+        if !(place.kind is .End) && !r.l.is(run.outer, "}") { r.wrong(run.notes[0], "@pg.only cannot stand here: put it on the whole item or statement"); continue }
+        if !r.l.may_start(run.first) { r.wrong(run.notes[0], "@pg.only cannot stand inside an expression: put it before the whole statement"); continue }
+        if run.unit == run.outer { r.wrong(run.notes[0], "nothing follows this annotation"); continue }
+        end = if whole { r.l.tokens.len() - 1 } else { r.l.unit_end(run.unit, run.outer) }
+        r.cuts.push(Cut { gate, lo: r.l.tokens[run.first].lo, hi: r.l.tokens[end - 1].hi, docs: [r.l.tokens[d].lo for d in run.docs], note: n.span.clone(), whole })
+    }
+}
+pub fn gate_at(cuts: Vec<Cut>, at: u64) -> Gate {
+    let g = Gate {}
+    for c in cuts { if c.lo <= at && at < c.hi { g = g.and(c.gate) } }
+    g
+}
+
+priv fn Reading.doc(r: Reading, run: Run) -> str {
+    let out: Vec<str> = []
+    for d in run.docs { let line = r.l.word(d)
+        let from: u64 = if line.starts_with("/// ") { 4 } else { 3 }
+        out.push(line[from..line.len()].clone()) }
+    std.text.join(out, "\n")
+}
+/// The annotations of a run, checked. They are now accounted for.
+priv fn Reading.notes(mut r: Reading, run: Run, place: str) -> Vec<Note> {
+    let out: Vec<Note> = []
+    for i in run.notes {
+        let .Some(n) = r.l.note(i) else { continue }
+        r.used.insert(i)
+        for p in check_note(n, place) { r.problems.push(p.clone()) }
+        if n.name == "only" { continue }
+        if n.name != "operator" && n.name != "cast" && (out.any { x => x.name == n.name }) { r.wrong(i, "@pg.${n.name} is there twice") }
+        out.push(n)
+    }
+    if place == "function" && !(out.any { x => x.name == "fn" }) { for n in out { if n.name == "operator" { r.problems.push(Problem { span: n.span.clone(), why: "@pg.operator needs @pg.fn on the same function" }) } } }
+    out
+}
+
+pub fn Reading.read_items(mut r: Reading) {
+    let end = r.l.tokens.len() - 1
+    let i: u64 = 0
+    while i < end {
+        let run = r.l.run(i, end)
+        let u = run.unit
+        let gate = gate_at(r.cuts, r.l.tokens[u].lo)
+        let doc = r.doc(run)
+        if r.l.note(u) is .Some(n) {
+            let _ = r.notes(Run { docs: [], notes: run.notes.clone(), ..run }, "alone")
+            r.used.insert(u)
+            for p in check_note(n, "alone") { r.problems.push(p.clone()) }
+            r.items.push(Item { path: n.text("name"), namespace_: r.space.clone(), kind: .Alone, doc, gate, span: n.span.clone(), notes: [n] })
+            i = u + 1
+            continue
+        }
+        if u == end { return }
+        if r.l.is(u, "namespace") {
+            let (name, at) = r.path(u + 1)
+            r.space = name
+            let notes = r.notes(run, "namespace")
+            if !notes.is_empty() { r.items.push(Item { path: r.space.clone(), namespace_: r.space.clone(), kind: .Namespace, doc, gate, notes, span: r.l.text.span(r.l.tokens[u].lo, r.l.tokens[at - 1].hi) }) }
+            i = if r.l.is(at, ";") { at + 1 } else { at }
+            continue
+        }
+        r.declaration(run, doc, gate)
+        i = std.num.max(r.l.unit_end(u, end), i + 1)
+    }
+}
+/// `a.b.c` from token `i`, and the token after it.
+priv fn Reading.path(r: Reading, i: u64) -> (str, u64) {
+    let at = i + 1
+    while r.l.is(at, ".") && !r.l.tokens[at].newline { at += 2 }
+    let last = std.num.min(at - 1, r.l.tokens.len() - 1)
+    (r.l.text.s[r.l.tokens[i].lo..std.num.max(r.l.tokens[i].lo, r.l.tokens[last].hi)].clone(), at)
+}
+priv fn Reading.declaration(mut r: Reading, run: Run, doc: str, gate: Gate) {
+    let u = run.unit
+    let public = false
+    let external = false
+    let k = u
+    loop { match r.l.word(k) { "pub" => public = true, "extern" => external = true, "priv" | "shareable" => {}, _ => break }
+        k += 1 }
+    let what = r.l.word(k)
+    let place = match what { "fn" => "function", "struct" | "enum" | "type" | "service" => what.clone(), _ => "" }
+    if place.is_empty() {
+        for i in run.notes { if r.l.note(i) is .Some(n) && n.name != "only" { for p in check_note(n, if what.is_empty() { "" } else { what }) { r.problems.push(p.clone()) } } }
+        let _ = r.notes(Run { notes: run.notes.filter { i => r.l.note(i) is .Some(n) && n.name == "only" }, docs: [], ..run }, "any")
+        for i in run.notes { r.used.insert(i) }
+        return
+    }
+    let (name, at) = r.path(k + 1)
+    let head = r.l.text.span(r.l.tokens[u].lo, r.l.tokens[at - 1].hi)
+    let generic = r.l.is(at, "<")
+    if generic { at = (r.l.type_arguments(at) ?? at) + 1 }
+    let notes = r.notes(run, place)
+    let kind: ItemKind = match place {
+        "function" => { if notes.is_empty() && !r.noted_inside(at) { return }
+            .Function(r.signature(at, generic)) }
+        "struct" => .Struct { fields: r.members(at, "field"), generic }
+        "enum" => .Enum { variants: r.members(at, "variant"), generic }
+        "service" => .Service { operations: r.members(at, "operation"), external }
+        _ => .Refined(r.type_text(at + 1, r.l.tokens.len() - 1).0)
+    }
+    let inside = match kind { .Function(s) => s.params.any { p => !p.notes.is_empty() }, .Struct { fields: m, .. } | .Enum { variants: m, .. } | .Service { operations: m, .. } => m.any { x => !x.notes.is_empty() }, _ => false }
+    if notes.is_empty() && !inside { return }
+    if !public { r.wrong(k + 1, "`$name` must be `pub`: the code that pgood writes for it is in another package") }
+    r.items.push(Item { path: "${r.space}.$name", namespace_: r.space.clone(), kind, doc: doc.clone(), gate, notes, span: head })
+}
+/// Whether an annotation stands in the brackets at `i`.
+priv fn Reading.noted_inside(r: Reading, i: u64) -> bool {
+    if !(r.l.tokens[i].kind is .Open) { return false }
+    for n in i..r.l.tokens[i].mate { if r.l.tokens[n].kind is .Note { .. } { return true } }
+    false
+}
+
+/// A type from token `i`, and the token after it.
+priv fn Reading.type_text(r: Reading, i: u64, outer: u64) -> (TypeText, u64) {
+    let at = i
+    let last = i
+    while at < outer {
+        let t = r.l.tokens[at]
+        let closure = at > i && r.l.is(at - 1, "->")
+        if at > i && (t.newline && !closure && !r.l.is(at, "->") && !r.l.is(at, ".")) { break }
+        if t.kind is .Doc | .Note { .. } || r.l.is(at, "{") || (["=", ",", ";", "from", "needs", "fails", "requires", "ensures", "where"].any { w => r.l.is(at, w) }) { break }
+        if t.kind is .Open { at = t.mate } else if r.l.type_arguments(at) is .Some(close) { at = close }
+        last = at
+        at += 1
+    }
+    let (lo, hi) = (r.l.tokens[i].lo, r.l.tokens[last].hi)
+    (TypeText { text: if at == i { "" } else { r.l.text.s[lo..hi].clone() }, span: r.l.text.span(lo, hi) }, at)
+}
+/// From the parameters on.
+priv fn Reading.signature(mut r: Reading, open: u64, generic: bool) -> Signature {
+    let s = Signature { params: [], result: .None, generic }
+    if !r.l.is(open, "(") { return s }
+    let close = r.l.tokens[open].mate
+    let i = open + 1
+    while i < close {
+        let run = r.l.run(i, close)
+        let at = run.unit
+        let mode: Mode = .View
+        if r.l.is(at + 1, ":") {} else if r.l.is(at, "mut") { mode = .Mut; at += 1 } else if r.l.is(at, "move") { mode = .Move; at += 1 }
+        let name = r.l.word(at)
+        let from = if r.l.is(at + 2, "view") { at + 3 } else { at + 2 }
+        let span = r.l.text.span(r.l.tokens[run.unit].lo, r.l.tokens[at].hi)
+        s.params.push(Param { name, mode, ty: r.type_text(from, close).0, notes: r.notes(run, "parameter"), span })
+        i = std.num.max(r.l.unit_end(run.unit, close), i + 1)
+    }
+    let at = close + 1
+    let end = r.l.tokens.len() - 1
+    if r.l.is(at, "->") {
+        let (ty, next) = r.type_text(if r.l.is(at + 1, "view") { at + 2 } else { at + 1 }, end)
+        s.result = .Some(ty)
+        at = next
+    }
+    loop {
+        let w = r.l.word(at)
+        if w != "from" && w != "needs" && w != "fails" { break }
+        if r.l.is(at + 1, "{") {
+            let mate = r.l.tokens[at + 1].mate
+            let inside = r.l.text.s[r.l.tokens[at + 1].hi..r.l.tokens[mate].lo].clone()
+            if w == "from" { s.origin = inside.trim().clone() }
+            else { let list = r.names(at + 2, mate)
+                if w == "needs" { s.needs = list } else { s.fails = list } }
+            at = mate + 1
+        } else {
+            let (name, next) = r.path(at + 1)
+            if w == "from" { s.origin = name } else if w == "needs" { s.needs = [name] } else { s.fails = [name] }
+            at = next
+        }
+    }
+    s
+}
+/// The types of a row such as `{ A, b.C }`.
+priv fn Reading.names(r: Reading, i: u64, close: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = i
+    while at < close {
+        let (t, next) = r.type_text(at, close)
+        if !t.text.is_empty() { out.push(t.text.clone()) }
+        at = if r.l.is(next, ",") || next == at { next + 1 } else { next }
+    }
+    out
+}
+/// The fields, variants or operations in the braces at `open`.
+priv fn Reading.members(mut r: Reading, open: u64, place: str) -> Vec<Member> {
+    let out: Vec<Member> = []
+    if !r.l.is(open, "{") { return out }
+    let close = r.l.tokens[open].mate
+    let i = open + 1
+    while i < close {
+        let run = r.l.run(i, close)
+        if run.unit >= close { r.leave(run); break }
+        let at = run.unit
+        while r.l.is(at, "pub") || r.l.is(at, "priv") || r.l.is(at, "fn") { at += 1 }
+        let name = r.l.word(at)
+        let span = r.l.text.span(r.l.tokens[at].lo, r.l.tokens[at].hi)
+        let notes = r.notes(run, place)
+        let kind: MemberKind = match place {
+            "field" => .Field(r.type_text(at + 2, close).0)
+            "variant" => .Variant(r.payload(at + 1))
+            _ => { let generic = r.l.is(at + 1, "<")
+                .Operation(r.signature(if generic { (r.l.type_arguments(at + 1) ?? at) + 1 } else { at + 1 }, generic)) }
+        }
+        out.push(Member { name, kind, doc: r.doc(run), gate: gate_at(r.cuts, r.l.tokens[run.unit].lo), notes, span })
+        i = std.num.max(r.l.unit_end(run.unit, close), i + 1)
+    }
+    out
+}
+priv fn Reading.payload(mut r: Reading, open: u64) -> Vec<TypeText> {
+    if r.l.is(open, "(") {
+        let close = r.l.tokens[open].mate
+        let out: Vec<TypeText> = []
+        let i = open + 1
+        while i < close { let (t, next) = r.type_text(i, close)
+            out.push(t); i = next + 1 }
+        return out
+    }
+    let out: Vec<TypeText> = []
+    for m in r.members(open, "field") { if m.kind is .Field(t) { out.push(t.clone()) } }
+    out
+}
+/// Annotations with nothing after them.
+priv fn Reading.leave(mut r: Reading, run: Run) { for i in run.notes { r.used.insert(i); r.wrong(i, "nothing follows this annotation") } }
+
+/// Annotations that no item took, such as `@pg.fn` on a statement.
+pub fn Reading.leftovers(mut r: Reading) {
+    for i in 0..r.l.tokens.len() {
+        let .Some(n) = r.l.note(i) else { continue }
+        if r.used.contains(i) { continue }
+        for p in check_note(n, "") { r.problems.push(p.clone()) }
+    }
+}

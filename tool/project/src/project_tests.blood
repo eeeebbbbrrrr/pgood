@@ -29,3 +29,21 @@ test "a project is found from a directory inside it" {
         assert r == "/p p"
     }
 }
+priv fn said(files: Vec<(str, str)>) -> str {
+    provide { std.sys.MemFs } {
+        try {
+            std.sys.Fs.make_dir_all("/p/src")?
+            std.sys.write_text("/p/package.blood", "Package { name: \"p\" }")?
+            for (name, text) in files { std.sys.write_text("/p/src/$name", text)? }
+            let w = project(Project { root: "/p", name: "p", settings: Settings { versions: [16, 17], usual: 17 } })?
+            std.text.join([f.1.clone() for f in w.at(16)], "|")
+        } catch { base.Stop { why, .. } => why, _ => "io" }
+    }
+}
+test "a project is read once, and written for each major" {
+    assert said([("a.blood", "namespace p\n@pg.only(max: 16) fn f() { }\n@pg.only(min: 17) fn f() { }")]) == "Package { name: \"p\" }|namespace p\n                  fn f() { }\n                            "
+}
+test "what is wrong in every file is told at once" {
+    assert said([("a.blood", "namespace p\n@pg.fnn pub fn f() { }"), ("b.blood", "namespace p\n@pg.only(max: 15) fn f() { }")]) == "src/a.blood:2:1: there is no @pg.fnn. Did you mean `fn`?\nsrc/b.blood:2:1: no Postgres version of this project includes this: it builds for 16, 17"
+    assert said([("a_tests.blood", "namespace p\n@pg.test pub fn f() { }")]).starts_with("src/a_tests.blood:2: `f` cannot be here")
+}

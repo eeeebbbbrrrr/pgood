@@ -112,14 +112,14 @@ pub service Shared {
 pub service Cache { fn regions() -> pgood.Session<Regions>; }
 @pg.plans
 pub service Plans {
-    @pg.plan("select id, name from places where id = $$1", "int8")
+    @pg.plan("select id, name from places where id = $1", "int8")
     fn by_id() -> pgood.StaticPlan;
 }
 ```
 
 For each operation glue emits one C static and a layer returning a handle to it. Handles are `Copy` structs with private fields. A `blood test` provides its own layer, so logic over shared state is tested without a server. A generic handle returned from a glue layer compiled, and a test using a fake lock passed (API-P3).
 
-`$` starts interpolation in a Blood string, so a parameter is written `$$1`. That is easy to get wrong, so the generator rejects interpolation in `@pg.plan`, and `pgood check` warns when an SQL literal passed to `query` or `run` interpolates a value.
+In an annotation `$` is a plain character (04, section 2.1), so a parameter of `@pg.plan` is written `$1`. In a Blood string it starts interpolation, and there it is `$$1`. That is easy to get wrong, so `pgood check` warns when an SQL literal passed to `query` or `run` interpolates a value.
 
 ### 2.4 State across callbacks
 

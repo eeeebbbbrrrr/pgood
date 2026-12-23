@@ -1,0 +1,129 @@
+/// The annotation language (04, section 2.1).
+namespace source
+
+@derive(Eq, Show) pub enum Value { Text(str), Int(i64), Float(f64), Bool(bool), Name(str), List(Vec<Arg>) }
+/// `key` is empty for a bare value: in `(immutable, cost: 5)`, `immutable` is a `.Name` without a key.
+@derive(Eq, Show) pub struct Arg { pub key: str, pub value: Value, pub span: Span }
+/// `@pg.name(args)`. `lo..hi` are its bytes in the file.
+@derive(Eq, Show) pub struct Note { pub name: str, pub args: Vec<Arg>, pub span: Span, pub lo: u64, pub hi: u64 }
+
+pub fn Note.get(n: Note, key: str) -> Option<Value> {
+    for a in n.args { if a.key == key { return .Some(a.value.clone()) } }
+    .None
+}
+pub fn Note.text(n: Note, key: str) -> str { match n.get(key) { .Some(.Text(t)) => t, _ => "" } }
+/// Whether `(.., word, ..)` or `(.., word: true, ..)` is there.
+pub fn Note.has(n: Note, word: str) -> bool { n.args.any { a => (a.key == "" && a.value == Value.Name(word.clone())) || (a.key == word && a.value == Value.Bool(true)) } }
+
+/// From `@pg.` to past the closing parenthesis.
+pub fn Lexer.note(mut l: Lexer) -> Note fails { Problem } {
+    let lo = l.at
+    l.at += 4
+    let name = l.ident()
+    if name.is_empty() { fail l.t.problem(lo, l.at, "an annotation needs a name, as in @pg.fn") }
+    let after = l.at
+    while l.here() == ' ' { l.at += 1 }
+    let args: Vec<Arg> = []
+    if l.here() == '(' { args = l.args(')')? } else { l.at = after }
+    Note { name, args, span: l.t.span(lo, l.at), lo, hi: l.at }
+}
+/// The values between two brackets. The first of them is here.
+priv fn Lexer.args(mut l: Lexer, close: u8) -> Vec<Arg> fails { Problem } {
+    let from = l.at
+    let end = std.text.from_scalar(close.to_u32())
+    let out: Vec<Arg> = []
+    l.at += 1
+    loop {
+        let _ = l.gap()
+        if l.end() { fail l.wrong(from, "this `${l.t.s[from..from + 1]}` is not closed") }
+        if l.here() == close { l.at += 1; return out }
+        out.push(l.arg()?)
+        let _ = l.gap()
+        if l.here() == ',' { l.at += 1 }
+        else if l.end() { fail l.wrong(from, "this `${l.t.s[from..from + 1]}` is not closed") }
+        else if l.here() != close { fail l.wrong(l.at, "expected `,` or `$end`") }
+    }
+}
+priv fn Lexer.arg(mut l: Lexer) -> Arg fails { Problem } {
+    let from = l.at
+    let key = ""
+    let value = l.value()?
+    if value is .Name(word) && !word.contains(".") {
+        let after = l.at
+        let _ = l.gap()
+        if l.here() == ':' { key = word.clone(); l.at += 1; let _ = l.gap(); value = l.value()? } else { l.at = after }
+    }
+    Arg { key, value, span: l.t.span(from, l.at) }
+}
+priv fn Lexer.value(mut l: Lexer) -> Value fails { Problem } {
+    let from = l.at
+    let c = l.here()
+    if c == '"' || (c == 'r' && l.raw_quote() is .Some(_)) { l.string(false)?; return .Text(l.plain(from)?) }
+    if c == '[' { return .List(l.args(']')?) }
+    if std.text.is_ascii_digit(c) || c == '-' { return l.number()? }
+    let name = l.ident()
+    if name.is_empty() { fail l.wrong(from, "expected a value: a string, a number, true, false, a name or a list in [ ]") }
+    while l.here() == '.' && word_byte(l.ahead(1)) { l.at += 1; name.push("."); name.push(l.ident()) }
+    match name { "true" => .Bool(true), "false" => .Bool(false), _ => .Name(name) }
+}
+priv fn Lexer.number(mut l: Lexer) -> Value fails { Problem } {
+    let from = l.at
+    if l.here() == '-' { l.at += 1 }
+    let whole = true
+    while word_byte(l.here()) || (l.here() == '.' && std.text.is_ascii_digit(l.ahead(1))) || ((l.here() == '-' || l.here() == '+') && l.t.s.byte(l.at - 1) == 'e') {
+        if l.here() == '.' || l.here() == 'e' { whole = false }
+        l.at += 1
+    }
+    let digits = l.t.s[from..l.at].clone().replace("_", "")
+    if whole { .Int(std.num.parse_i64(digits) catch { _ => fail l.t.problem(from, l.at, "`$digits` is not a number that fits in 64 bits") }) }
+    else { .Float(std.num.parse_f64(digits) catch { _ => fail l.t.problem(from, l.at, "`$digits` is not a number") }) }
+}
+
+/// What the string between `from` and here says. `$` is a plain character.
+priv fn Lexer.plain(l: Lexer, from: u64) -> str fails { Problem } {
+    let s = l.t.s[from..l.at].clone()
+    if s.starts_with("r") { let quote = s.find("\"") ?? 0; return s[quote + 1..s.len() - quote].clone() }
+    if !s.starts_with("\"\"\"") { return l.unescaped(s[1..s.len() - 1].clone(), from + 1)? }
+    // The first line holds only the opening quotes. The indentation of the last comes off every other.
+    let lines: Vec<str> = []
+    for x in s[3..s.len() - 3].clone().split("\n") { lines.push(if x.ends_with("\r") { x[0..x.len() - 1].clone() } else { x.clone() }) }
+    if !lines[0].trim().is_empty() || lines.len() < 2 { fail l.wrong(from, "the text after \"\"\" starts on the next line") }
+    let margin = lines[lines.len() - 1].clone()
+    let out: Vec<str> = []
+    let at = from + 3 + (s[3..s.len()].find("\n") ?? 0) + 1
+    for n in 1..lines.len() - 1 {
+        let x = lines[n]
+        if x.starts_with(margin) { out.push(l.unescaped(x[margin.len()..x.len()].clone(), at + margin.len())?) }
+        else if x.trim().is_empty() { out.push("") }
+        else { fail l.wrong(at, "this line is indented less than the closing \"\"\"") }
+        at = (l.t.starts[l.t.line(at) + 1])
+    }
+    std.text.join(out, "\n")
+}
+priv fn Lexer.unescaped(l: Lexer, s: str, from: u64) -> str fails { Problem } {
+    if !s.contains("\\") { return s.clone() }
+    let out = ""
+    let (i, raw) = (0u64, 0u64)
+    while i < s.len() {
+        if s.byte(i) != '\\' { i += 1; continue }
+        out.push(s[raw..i])
+        let c = if i + 1 < s.len() { s.byte(i + 1) } else { 0 }
+        let end = i + 2
+        match c {
+            'n' => out.push("\n"), 't' => out.push("\t"), 'r' => out.push("\r"), '0' => out.push("\0")
+            '"' => out.push("\""), '\'' => out.push("'"), '\\' => out.push("\\")
+            'x' | 'u' => {
+                let digits = i + 2
+                if c == 'u' { if s[i + 2..s.len()].starts_with("{") { digits = i + 3 }; end = i + 2 + (s[i + 2..s.len()].find("}") ?? 0) } else { end = std.num.min(i + 4, s.len()) }
+                let n = if digits >= end { 0x110000u64 } else { std.num.parse_u64_radix(s[digits..end], 16) catch { _ => 0x110000 } }
+                if n > (if c == 'x' { 0x7Fu64 } else { 0x10FFFF }) || (n >= 0xD800 && n < 0xE000) { fail l.t.problem(from + i, from + i + 2, "write \\x with two hexadecimal digits up to 7F, or \\u with a character's number in { }") }
+                out.push(std.text.from_scalar(n.to_u32()))
+                if c == 'u' { end += 1 }
+            }
+            _ => fail l.t.problem(from + i, from + i + 1, "unknown escape: write \\\\ for a backslash")
+        }
+        i = end; raw = end
+    }
+    out.push(s[raw..s.len()])
+    out
+}

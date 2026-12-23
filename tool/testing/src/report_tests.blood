@@ -1,12 +1,17 @@
 namespace testing
 
-priv fn item(name: str) -> source.Item { source.Item { role: .Test, name: name.clone(), namespace_: "geo", file: "src/geo.blood", line: 7, params: [], result: .Nothing, fallible: true, expects: source.Expect {} } }
+priv fn item(name: str) -> source.Export { source.Export { role: .Test, name: name.clone(), namespace_: "geo", file: "src/geo.blood", line: 7, params: [], result: .Nothing, fallible: true, expects: source.Expect {} } }
 test "a report names each failure and how to run it again" {
     let all: Vec<(Ran, Verdict)> = [(Ran { index: 0, pid: 1, ms: 1, ending: .Done }, .Passed), (Ran { index: 1, pid: 42, ms: 1, ending: .Lost { told: false } }, .Crashed("the backend died"))]
     let log: Map<u64, Vec<str>> = Map.new()
     log.insert(1, log_of("9 LOG:  server process (PID 42) was terminated by signal 11\n9 LOG:  other\n42 LOG:  mine\n42 STATEMENT:  select 1\n", 42))
     let r = report(Heading { files: [], major: 18, project: "geo", release: false, seed: 5 }, Pure { passed: 3, cached: 2, skipped: 0, failed: [("geo.sum", "1 != 2")] }, [item("a"), item("b")], all, 3, 1250, log)
     assert r == "pg18  geo  dev  seed 5\n  pure     3 passed (2 cached), 1 failed\n  server   1 passed, 1 crashed, 1 not run   1.2 s\n\nFAILED  geo.sum\n  1 != 2\n\nCRASHED  pg18  geo.b   src/geo.blood:7\n  the backend died\n  log     9 LOG:  server process (PID 42) was terminated by signal 11\n  log     42 LOG:  mine\n  rerun   pgood test pg18 b --seed 5\n"
+}
+test "a test that this major does not have did not pass" {
+    let all: Vec<(Ran, Verdict)> = [(Ran { index: 0, pid: 1, ms: 1, ending: .Done }, .Passed), (Ran { index: 1, pid: 0, ms: 0, ending: .Absent }, .Passed)]
+    let r = report(Heading { files: [], major: 16, project: "geo", release: false, seed: 5 }, Pure { passed: 0, cached: 0, skipped: 0, failed: [] }, [item("a"), item("b")], all, 2, 0, Map.new())
+    assert r.contains("server   1 passed, 1 not for pg16   0.0 s")
 }
 test "what blood test says about ordinary tests" {
     let p = pure_of("{\"route\":\"q\",\"choices\":[{\"name\":\"a.good\",\"refusal\":\"\",\"observation\":{\"engine\":\"native\",\"stop\":\"Complete\",\"detail\":\"\"}},{\"name\":\"a.bad\",\"refusal\":\"\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"1 != 2\\n\"}},{\"name\":\"a.wrong\",\"refusal\":\"does not check\",\"observation\":null}],\"picked\":3,\"executed\":2,\"cached\":1,\"passed\":1,\"failed\":1,\"skipped\":0,\"refused\":1}")?

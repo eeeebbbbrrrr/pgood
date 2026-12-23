@@ -6,6 +6,8 @@ namespace testing
     Raised { code: str, message: str, detail: str = "" }
     /// The connection broke. `told`: the server said first that another backend had crashed.
     Lost { told: bool }
+    /// @pg.only leaves the test out of this major, so there was nothing to run.
+    Absent
 }
 /// One run of one test. `index` is its place in the list of items.
 @derive(Eq, Show) pub struct Ran { pub index: u64, pub pid: u32, pub ms: u64, pub ending: Ending, pub left: str = "" }
@@ -17,6 +19,7 @@ pub fn grace(limit_ms: u64) -> u64 { std.num.min(limit_ms, 5000) }
 
 pub fn judge(r: Ran, want: source.Expect, limit_ms: u64) -> Verdict {
     match r.ending {
+        .Absent => .Passed
         .Lost { .. } => if r.ms >= limit_ms + grace(limit_ms) { .Hung("ran for ${limit_ms / 1000} s and ignored the cancel, so the backend was killed; a loop probably lacks CHECK_FOR_INTERRUPTS") }
             else { .Crashed("the backend died") }
         .Raised { code: "57014", .. } if r.ms >= limit_ms => .Hung("canceled after ${limit_ms / 1000} s")

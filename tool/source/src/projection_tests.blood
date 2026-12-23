@@ -1,0 +1,178 @@
+/// The projection properties of 00, section 10, over generated files. The generator knows what each piece of a file is, so
+/// it says what must be left of it without reading it.
+namespace source
+
+priv enum What { Code, Doc, Note }
+priv struct Piece { text: str, what: What, gate: Gate }
+priv struct Maker { pieces: Vec<Piece>, gate: Gate, depth: u64 }
+
+priv fn Maker.put(mut m: Maker, move what: What, text: str) { m.pieces.push(Piece { text: text.clone(), what: move what, gate: m.gate }) }
+priv fn Maker.code(mut m: Maker, text: str) { m.put(.Code, text) }
+priv fn one_of(mut t: std.Tape, all: Vec<str>) -> str { all[t.pick(all.len())].clone() }
+
+/// Strings and characters that hold what must not be taken for brackets, quotes or annotations.
+priv const TRICKS: str = r##"
+"}"
+"a \" @pg.only(min: 17) {"
+'{'
+'"'
+'\''
+"${f("}", '"')} $$ $x"
+r#"" ) @pg.fn "#
+b"\""
+r"\"
+"é ("
+"${"${"}"}"}"
+1.5e-3"##
+priv fn expression(mut t: std.Tape, depth: u64) -> str {
+    let a = one_of(mut t, ["x", "f(1, 2)", "a.b", "[1, 2]", "m<Map<str, u8>>(x)", "(a, b)", "S { a: 1, b }"])
+    if t.pick(3) == 0 { a = one_of(mut t, [l.clone() for l in TRICKS.trim().split("\n")]) }
+    if depth == 0 { return a }
+    match t.pick(10) {
+        9 => "try { ${expression(mut t, depth - 1)} }\n    catch { e => $a }"
+        8 => "if a is .A { b, .. }\n    && ($a)\n    { ${expression(mut t, depth - 1)} }"
+        0 => "$a + ${expression(mut t, depth - 1)}"
+        1 => "$a\n    && ${expression(mut t, depth - 1)}"
+        2 => "$a\n    .len()"
+        3 => "if ($a) { ${expression(mut t, depth - 1)} } else { y }"
+        4 => "if ($a)\n    { ${expression(mut t, depth - 1)} }\n    else { y }"
+        5 => "$a.each { z => ${expression(mut t, depth - 1)} } // } \" @pg.fn\n    .len()"
+        6 => "$a < ${expression(mut t, depth - 1)}"
+        _ => a
+    }
+}
+
+/// An annotation, with a line of its own or not.
+priv fn Maker.note(mut m: Maker, mut t: std.Tape, text: str) {
+    m.put(.Note, text)
+    m.code(one_of(mut t, [" ", "\n", "\n    "]))
+}
+priv fn Maker.docs(mut m: Maker, mut t: std.Tape) { for _ in 0..t.pick(3) { m.put(.Doc, one_of(mut t, ["/// Doc { \" é", "///", "/// @pg.fn"])); m.code("\n") } }
+
+/// What comes before a unit, which may be gated. The caller writes the unit and then sets the gate back to the result.
+priv fn Maker.open(mut m: Maker, mut t: std.Tape, documented: bool) -> Gate {
+    m.code("\n")
+    let before = m.gate
+    let gated = t.pick(2) == 0
+    let gate = Gate {}
+    let text = "@pg.only("
+    if gated {
+        let v = 15 + t.pick(5)
+        match t.pick(3) {
+            0 => { gate = Gate { min: v }; text.push("min: $v") }
+            1 => { gate = Gate { max: v }; text.push("max: $v") }
+            _ => { gate = Gate { min: v, max: v + 1 }; text.push("min: $v,\n  max: ${v + 1}\n") }
+        }
+        text.push(")")
+    }
+    m.gate = before.and(gate)
+    if documented { m.docs(mut t) }
+    if gated { m.note(mut t, text) }
+    before
+}
+priv fn Maker.statement(mut m: Maker, mut t: std.Tape) {
+    let before = m.open(mut t, false)
+    let e = expression(mut t, 2)
+    match if m.depth == 0 { t.pick(4) } else { t.pick(6) } {
+        0 => m.code("let a: Map<str, u8> = $e")
+        1 => m.code("$e;")
+        2 => m.code("return $e")
+        3 => m.code("for q in ($e) { g(q) }")
+        4 => { m.code("{"); m.block(mut t); m.code("}") }
+        _ => {
+            m.code("match x {")
+            for n in 0..1 + t.pick(3) {
+                let outside = m.open(mut t, false)
+                m.code("${one_of(mut t, [".A", ".B(1, _)", "C | D", "_ if x < 2", ".D(_)\n    if x < 2 && f({ 1 })"])} => ${expression(mut t, 1)}${if n % 2 == 0 { "\n," } else { "" }}")
+                m.gate = outside
+            }
+            m.code("\n}")
+        }
+    }
+    m.gate = before
+}
+priv fn Maker.block(mut m: Maker, mut t: std.Tape) {
+    m.depth -= 1
+    for _ in 0..t.pick(4) { m.statement(mut t) }
+    m.depth += 1
+    m.code("\n")
+}
+/// The members of a struct, enum or service.
+priv fn Maker.members(mut m: Maker, mut t: std.Tape, before: str, forms: Vec<str>, ends: Vec<str>) {
+    for _ in 0..t.pick(4) {
+        let outside = m.open(mut t, true)
+        m.code("$before${one_of(mut t, forms)}${one_of(mut t, ends)}")
+        m.gate = outside
+    }
+    m.code("\n}")
+}
+priv fn Maker.item(mut m: Maker, mut t: std.Tape) {
+    let before = m.open(mut t, true)
+    match t.pick(5) {
+        0 | 1 => {
+            if t.pick(2) == 0 { let form = one_of(mut t, ["@pg.fn", "@pg.fn(immutable, name: \"a)\", cost: 5)", "@pg.fn(name: \"n\"\n)", "@pg.fn(name: \"\"\"\n  a\n\n  \"\"\")"])
+                m.note(mut t, form) }
+            if t.pick(3) == 0 { m.code("@overflow(wrap)\n") }
+            m.code("pub fn f(")
+            if t.pick(3) == 0 { m.put(.Note, "@pg.arg(default: \"1\")") }
+            m.code(" a: Map<str, u8>, b: i32) -> i32\n    needs { A, B } {")
+            m.block(mut t)
+            m.code("}")
+        }
+        2 => { m.code("pub struct S {"); m.members(mut t, "a: ", ["i32", "Map<str, u8>", "Vec<Vec<u8>>", "(i32, u8)", "u8 = 1 + 2"], [",", ""]) }
+        3 => { m.code("pub enum E {"); m.members(mut t, "", ["A", "B(i32, u8)", "C { n: u8 }"], [",", ""]) }
+        _ => { m.code("pub service Q {"); m.members(mut t, "fn a(x: i32) -> Vec<u8>", ["", "\n    fails { E }"], [";", ""]) }
+    }
+    m.gate = before
+}
+priv fn made(mut t: std.Tape) -> Vec<Piece> {
+    let m = Maker { pieces: [], gate: Gate {}, depth: 3 }
+    m.code("namespace a")
+    for _ in 0..1 + t.pick(4) { m.item(mut t) }
+    m.code("\n")
+    m.pieces
+}
+
+/// What is wrong with a piece in the projected file. Nothing: "".
+priv fn judged(p: Piece, now: str, major: u64) -> str {
+    let blank = now.replace("/", "").trim().is_empty()
+    let commented = p.what is .Doc && now == "// ${p.text[3..p.text.len()]}"
+    let ok = match p.what {
+        .Note => blank
+        .Doc => commented || if p.gate.has(major) { now == p.text } else { blank }
+        .Code => if p.gate.has(major) { now == p.text || (p.text.trim().is_empty() && blank) } else { blank }
+    }
+    if ok { "" } else { "`${p.text}` became `$now` for $major" }
+}
+priv fn held(pieces: Vec<Piece>) -> str {
+    let text = std.text.join([p.text.clone() for p in pieces], "")
+    let f = try { read("a.blood", text)? } catch { Problems { all } => return std.text.join([p.text() for p in all], "\n") }
+    for major in 15..=20 {
+        let now = f.at(major)
+        if now.len() != text.len() { return "the length changed" }
+        for i in 0..text.len() { if (text.byte(i) == '\n') != (now.byte(i) == '\n') { return "the lines changed" } }
+        let again = try { read("a.blood", now)?.at(major) } catch { _ => return "the projected file cannot be read" }
+        if again != now { return "a second projection changed it" }
+        let at: u64 = 0
+        for p in pieces {
+            let why = judged(p, now[at..at + p.text.len()].clone(), major)
+            if !why.is_empty() { return why }
+            at += p.text.len()
+        }
+    }
+    ""
+}
+test "projection keeps every line, column and character that it must, and does nothing the second time" {
+    verify.property(seed: 11, trials: 1500) { mut t =>
+        let pieces = made(mut t)
+        let why = held(pieces)
+        if !why.is_empty() { t.show("source", std.text.join([p.text.clone() for p in pieces], "")); t.show("why", why) }
+        why.is_empty()
+    }
+}
+/// The property can fail: a gate one major off is found.
+test "a projection for the wrong major is caught" {
+    let late = Gate { min: 18 }
+    let pieces: Vec<Piece> = [Piece { text: "namespace a\n", what: .Code, gate: Gate {} }, Piece { text: "@pg.only(min: 17)", what: .Note, gate: late }, Piece { text: "\nfn f() { }", what: .Code, gate: late }]
+    assert held(pieces) == "`\nfn f() { }` became `\nfn f() { }` for 17"
+}

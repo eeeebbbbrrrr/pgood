@@ -1,7 +1,7 @@
 /// Runs server tests: each in its own session and in a transaction that is rolled back.
 namespace testing
 
-pub struct Plan { pub items: Vec<source.Item>, pub order: Vec<u64>, pub sessions: u64, pub limit_ms: u64, pub first_only: bool }
+pub struct Plan { pub items: Vec<source.Export>, pub order: Vec<u64>, pub sessions: u64, pub limit_ms: u64, pub first_only: bool }
 priv linear struct Job { conn: pg.Conn, index: u64, name: str }
 
 priv fn Job.drop(move j: Job) needs { std.sys.Net, std.sys.Poll } { let Job { conn, index: _, name: _ } = move j
@@ -10,7 +10,7 @@ priv fn Job.drop(move j: Job) needs { std.sys.Net, std.sys.Poll } { let Job { co
 priv fn Plan.verdict(p: Plan, r: Ran) -> Verdict { judge(r, p.items[r.index].expects, p.limit_ms) }
 
 /// The tests in the order given, apart for each set of server settings. Those that need none come first.
-pub fn groups(items: Vec<source.Item>, order: Vec<u64>) -> Vec<(Vec<str>, Vec<u64>)> {
+pub fn groups(items: Vec<source.Export>, order: Vec<u64>) -> Vec<(Vec<str>, Vec<u64>)> {
     let out: Vec<(Vec<str>, Vec<u64>)> = [([], [])]
     for i in order {
         let conf = items[i].expects.conf
@@ -22,10 +22,20 @@ pub fn groups(items: Vec<source.Item>, order: Vec<u64>) -> Vec<(Vec<str>, Vec<u6
     out.filter { g => !g.1.is_empty() }
 }
 
-/// Every test of the plan with its verdict, in the order they ended.
+/// The major that a server runs.
+priv fn major_of(s: postgres.Server) -> u64 needs { std.sys.Host } fails { base.Stop } {
+    let c = s.dial() catch { e => fail base.Stop { code: 1, why: "cannot connect: ${std.text.show(e)}" } }
+    defer c.close()
+    let r = c.simple_query("show server_version_num") catch { e => fail base.Stop { code: 1, why: "show server_version_num: ${std.text.show(e)}" } }
+    (std.num.parse_u64(cell(r[0].rows[0], 0)) ?? 0) / 10000
+}
+
+/// Every test of the plan with its verdict, in the order they ended. First those that the server's major does not have.
 pub fn run_all(s: postgres.Server, p: Plan) -> Vec<(Ran, Verdict)> needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop } {
     let out: Vec<(Ran, Verdict)> = []
-    let waiting = p.order.clone()
+    let waiting: Vec<u64> = []
+    let major = major_of(s)?
+    for i in p.order { if p.items[i].gate.has(major) { waiting.push(i) } else { out.push((Ran { index: i, pid: 0, ms: 0, ending: .Absent }, .Passed)) } }
     let done: Set<u64> = Set.new()
     while !waiting.is_empty() {
         let round = one_round(s, p, waiting, p.sessions)

@@ -59,8 +59,8 @@ Derives stay useful for ordinary Blood traits on author types, such as `Eq`, `bi
 
 ```text
 annotation = "@pg." name [ "(" [ arg { "," arg } [ "," ] ] ")" ]
-arg        = flag | key ":" value
-value      = string | integer | float | "true" | "false" | path | "[" [ value { "," value } ] "]"
+arg        = flag | key ":" value | value        // a value without a key, as in @pg.sql_file("x.sql")
+value      = string | integer | float | "true" | "false" | path | "[" [ arg { "," arg } [ "," ] ] "]"        // [Point, table: "places"]
 path       = ident { "." ident }
 string     = Blood string, raw string or """ block, WITHOUT interpolation: "$" is a plain character
 ```
@@ -123,25 +123,25 @@ An annotated item must be `pub`: glue lives in another package, and Blood hides 
 
 ### 2.4 Blanking a multi-line annotation
 
-Architecture rule 6.3.1 turns each annotation line into `//` plus spaces. A closing line that is only `)` is too short for `//`. It becomes a blank line, and a `///` doc above it is then rejected as detached (C2, RAN). So:
+Architecture rule 6.3.1 turns each annotation line into `//` plus spaces. A closing line that is only `)` is too short for `//`. If it is not indented, it becomes a blank line, and a `///` doc above it is then rejected as detached (C2, RAN). So:
 
-> If an annotation contains a line shorter than two characters, the projector also changes each `///` of the doc comment above it to `//` plus one space. Lengths do not change.
+> If an annotation contains a line shorter than two characters, the projector also changes each `///` of the doc comment above it to `//` plus one space. Lengths do not change. The docs above an annotation that stands alone, such as `@pg.sql`, always change, since Blood sees nothing there to document.
 
 That compiles (C2, RAN). The cost is that Blood's own hover text loses the doc in that file. The item model keeps it for SQL comments, and `pgood lsp` can restore it. The template style closes on the last argument line, which avoids the case.
 
 ## 3. The item model
 
-The collector reads the author's source once. It reads item headers, not bodies: parameter lists, result types, `fails`, field and variant lists. It is part of `tool/source` (06, section 4.4), which links Blood's own lexer and parser as a library. That ran (TOOLING-R5), so an earlier plan to write a parser here is dropped. It stays the fallback if a Blood release closes that door.
+The collector reads the author's source once. It reads item headers, not bodies: parameter lists, result types, `fails`, field and variant lists. It is part of `tool/source` (06, section 4.4), in [`model.blood`](../../tool/source/src/model.blood). An item or member is in the model if it carries an annotation. An annotated item must be `pub`.
 
 ```blood
-pub struct Span  { pub file: u32, pub line: u32, pub col: u32, pub len: u32 }
-pub struct Gate  { pub min: u32, pub max: u32 }                     // inclusive majors, intersected with every enclosing gate
+pub struct Span  { pub file: str, pub line: u64, pub col: u64, pub len: u64 }      // columns and lengths in characters, as Blood counts
+pub struct Gate  { pub min: u64, pub max: u64 }                     // inclusive majors, intersected with every enclosing gate
 pub struct TypeText { pub text: str, pub span: Span }               // as written, `view` and `mut` removed
-pub struct Param { pub name: str, pub ty: TypeText, pub mode: Mode, pub notes: Vec<Note> }
+pub struct Param { pub name: str, pub ty: TypeText, pub mode: Mode, pub notes: Vec<Note>, pub span: Span }
 pub struct Item  {
     pub path: str              // geo.distance
-    pub namespace: str         // geo: where its type texts must be resolved
-    pub kind: ItemKind         // Fn { params, ret, fails, from }, Struct { fields }, Enum { variants }, Refined, Sql, ...
+    pub namespace_: str        // geo: where its type texts must be resolved
+    pub kind: ItemKind         // Function, Struct, Enum, Refined, Service, Namespace, or Alone for @pg.sql and its like
     pub doc: str
     pub gate: Gate
     pub notes: Vec<Note>       // parsed annotations
@@ -908,7 +908,7 @@ Open:
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
 | CODEGEN-W1 | Move P1 to P9 into `probes/`. Done, on macOS arm64 | AR-1 | one command reproduces them |
-| CODEGEN-W2 | Annotation parser and error codes | TOOLING-5 | rejection suite for section 2 passes |
+| CODEGEN-W2 | Annotation parser and error codes. **Parser, names, keys, value types and places: done** ([`known.blood`](../../tool/source/src/known.blood)). Open: numbered error codes, and the rules between options, such as `security_definer` with `search_path` | TOOLING-5 | rejection suite for section 2 passes |
 | CODEGEN-W3 | Collector and item model | W2 | agrees with `blood map --sig` on every example |
 | CODEGEN-W4 | `SqlType` in `pgood`, sidecar, slot program, error mapping. Owns the trait; impls come with each type in 03 | W3 | missing impl is reported at the author's column |
 | CODEGEN-W5 | Glue, entry points, magic, export list, `<ext>_drop_state` | W4, RUNTIME-W4, RUNTIME-W5, TYPES-W3, TOOLING-7 | the example in 14 is generated and passes on 15 to 19 |

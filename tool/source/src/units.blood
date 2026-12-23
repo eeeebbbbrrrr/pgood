@@ -1,0 +1,181 @@
+/// What an annotation belongs to, and how far a unit goes that `@pg.only` includes or leaves out (00, section 6.3).
+namespace source
+
+/// Inclusive majors.
+@derive(Copy, Eq, Show) pub struct Gate { pub min: u64 = 0, pub max: u64 = std.u64.MAX }
+pub fn Gate.has(g: Gate, major: u64) -> bool { g.min <= major && major <= g.max }
+pub fn Gate.and(g: Gate, other: Gate) -> Gate { Gate { min: std.num.max(g.min, other.min), max: std.num.min(g.max, other.max) } }
+
+/// The docs, annotations and attributes before one unit. All are indexes of tokens; `unit` is the unit's first, and `outer`
+/// closes the brackets around it.
+@derive(Eq, Show) pub struct Run { pub docs: Vec<u64>, pub notes: Vec<u64>, pub first: u64, pub unit: u64, pub outer: u64 }
+
+/// Annotations that belong to nothing.
+pub fn stands_alone(name: str) -> bool { place_of(name) == "alone" }
+
+pub fn Lexed.note(l: Lexed, i: u64) -> Option<Note> { if l.tokens[i].kind is .Note(n) { .Some(l.notes[n].clone()) } else { .None } }
+pub fn Lexed.run(l: Lexed, first: u64, outer: u64) -> Run {
+    let r = Run { docs: [], notes: [], first, unit: first, outer }
+    loop {
+        let i = r.unit
+        match l.tokens[i].kind {
+            .Doc => r.docs.push(i)
+            .Note(n) => { if stands_alone(l.notes[n].name) { return r }; r.notes.push(i) }
+            .Mark if l.is(i, "@") && l.tokens[i + 1].kind is .Word => {
+                r.unit = i + 2
+                while l.is(r.unit, ".") && l.tokens[r.unit + 1].kind is .Word { r.unit += 2 }
+                if l.is(r.unit, "(") && !l.tokens[r.unit].newline { r.unit = l.tokens[r.unit].mate + 1 }
+                continue
+            }
+            _ => return r
+        }
+        r.unit = i + 1
+    }
+}
+/// Every run in the file with an annotation.
+pub fn Lexed.runs(l: Lexed) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let outer: Vec<u64> = [l.tokens.len() - 1]
+    let i: u64 = 0
+    while i < l.tokens.len() {
+        let t = l.tokens[i]
+        if t.kind is .Open { outer.push(t.mate) }
+        if t.kind is .Close { let _ = outer.pop() ?? 0 }
+        if t.kind is .Doc | .Note { .. } || l.is(i, "@") {
+            let r = l.run(i, outer[outer.len() - 1])
+            i = std.num.max(i + 1, r.unit)
+            if l.tokens[r.unit].kind is .Note { .. } { i = r.unit + 1; out.push(r) } else if !r.notes.is_empty() { out.push(r) }
+        } else { i += 1 }
+    }
+    out
+}
+
+priv fn among(w: str, words: str) -> bool { words.split(" ").any { x => x == w } }
+/// Operators that need something on their right, and words that go on.
+priv const OPEN_ENDS: str = "=> -> == != <= >= << >> && || ?? = + - * / % & | ^ < > ! ~ . : @ else let if while for match in is as mut move view where"
+/// What can start a line without starting a statement: `else`, `is`, operators and what separates.
+priv const GOES_ON: str = "=> -> == != <= >= << >> && || ?? = + * / % & | ^ < > ? : . , ; else is"
+/// The words that declarations start with.
+priv const DECLARES: str = "pub priv fn struct enum trait impl service extern shareable layer bundle const type test prop namespace"
+
+/// Whether a value could end before token `i`, so that a unit could start there.
+pub fn Lexed.may_start(l: Lexed, i: u64) -> bool {
+    if i == 0 { return true }
+    let before = l.word(i - 1)
+    if l.tokens[i - 1].kind is .Doc | .Note { .. } | .Text { return l.tokens[i].newline }
+    if among(before, "{ } ; ,") { return true }
+    l.tokens[i].newline && (before == "=>" || !among(before, OPEN_ENDS) || l.closes_type(i - 1))
+}
+/// Whether the `>` at `i` ends a type, as in `Vec<u8>`.
+priv fn Lexed.closes_type(l: Lexed, i: u64) -> bool {
+    if !l.is(i, ">") && !l.is(i, ">>") { return false }
+    let at = i
+    while at > 0 {
+        at -= 1
+        match l.tokens[at].kind { .Close => at = l.tokens[at].mate, .Open => return false, _ => if l.type_arguments(at) == .Some(i) { return true } }
+    }
+    false
+}
+/// Whether the line that starts with token `i` goes on with what came before.
+priv fn Lexed.joins(l: Lexed, i: u64, after_type: bool) -> bool {
+    let before = l.tokens[i - 1]
+    if !after_type && before.kind is .Mark | .Word && among(l.word(i - 1), OPEN_ENDS) { return true }
+    let t = l.tokens[i]
+    if !(t.kind is .Mark | .Word) { return false }
+    let w = l.word(i)
+    let next = l.tokens[i + 1]
+    if w == "-" { return next.lo != t.hi }
+    // `.Some(x)` and `.{ }` are values. `.len()` goes on.
+    if w == "." { let c = l.text.s.byte(next.lo)
+        return !(next.kind is .Open || (c >= 'A' && c <= 'Z')) }
+    among(w, GOES_ON)
+}
+/// The `>` that closes the type arguments which `<` at `i` opens. `.None`: it compares.
+pub fn Lexed.type_arguments(l: Lexed, i: u64) -> Option<u64> {
+    if !l.is(i, "<") || i == 0 || !(l.tokens[i - 1].kind is .Word) || l.tokens[i - 1].hi != l.tokens[i].lo { return .None }
+    let depth: u64 = 0
+    let at = i
+    loop {
+        match l.tokens[at].kind {
+            .Open => at = l.tokens[at].mate
+            .Word => {}
+            .Mark => match l.word(at) {
+                "<" => depth += 1
+                ">" => { depth -= 1; if depth == 0 { return .Some(at) } }
+                ">>" => { if depth <= 2 { return if depth == 2 { .Some(at) } else { .None } }; depth -= 2 }
+                "." | "," | "->" | "|" | "?" => {}
+                _ => return .None
+            }
+            _ => return .None
+        }
+        at += 1
+    }
+}
+
+/// The token after the unit that starts at `i`: an item or operation, or else a field, variant, match arm or statement.
+/// A comma or semicolon after it belongs to it.
+pub fn Lexed.unit_end(l: Lexed, i: u64, outer: u64) -> u64 {
+    if l.tokens[i].kind is .Note { .. } { return i + 1 }
+    let top = l.tokens[outer].kind is .End
+    let head = i
+    while among(l.word(head), "pub priv") { head += 1 }
+    if top || (l.is(head, "fn") && l.tokens[head + 1].kind is .Word) { l.declaration_end(i, outer) } else { l.element_end(i, outer) }
+}
+/// Up to where the next one starts.
+priv fn Lexed.declaration_end(l: Lexed, i: u64, outer: u64) -> u64 {
+    let at = i
+    while among(l.word(at), DECLARES) { at += 1 }
+    while at < outer {
+        let t = l.tokens[at]
+        if t.kind is .Doc | .Note { .. } { return at }
+        if l.is(at, ";") { return at + 1 }
+        if (t.newline || l.is(at - 1, "}")) && t.kind is .Word | .Mark && (l.is(at, "@") || l.is(at, "let") || among(l.word(at), DECLARES)) { return at }
+        at = if t.kind is .Open { t.mate + 1 } else { at + 1 }
+    }
+    outer
+}
+/// Whether the `if` at `i` is the guard of a match arm on a line of its own: `=>` follows its condition.
+priv fn Lexed.guards(l: Lexed, i: u64, outer: u64) -> bool {
+    if !l.is(i, "if") { return false }
+    let at = i + 1
+    while at < outer && !l.is(at, "{") && !l.is(at, ",") && !l.is(at, ";") {
+        if l.is(at, "=>") { return true }
+        at = if l.tokens[at].kind is .Open { l.tokens[at].mate + 1 } else { at + 1 }
+    }
+    false
+}
+/// Whether the `{` at `i` belongs to a pattern, as in `if x is .A { y } && z {`: more of the condition or its block follows.
+priv fn Lexed.is_pattern(l: Lexed, i: u64) -> bool {
+    let next = l.tokens[i].mate + 1
+    if !among(l.word(next), "{ && || |") { return false }
+    let at = i
+    while at > 0 && (l.is(at - 1, ".") || (l.tokens[at - 1].kind is .Word && !l.is(at - 1, "is"))) { at -= 1 }
+    at < i && at > 0 && l.is(at - 1, "is")
+}
+priv fn Lexed.element_end(l: Lexed, i: u64, outer: u64) -> u64 {
+    let at = i
+    let blocks: u64 = 0          // that `if`, `for` and the like still need
+    let after_type = false
+    let tried = false            // `try { }` may have its `catch` on the next line
+    while at < outer {
+        let t = l.tokens[at]
+        if at > i {
+            if t.kind is .Doc | .Note { .. } { return at }
+            if t.newline && !l.joins(at, after_type) && !(blocks > 0 && l.is(at, "{")) && !(tried && l.is(at, "catch")) && !l.guards(at, outer) { return at }
+        }
+        after_type = false
+        if t.kind is .Open {
+            if l.is(at, "{") && blocks > 0 && !l.is_pattern(at) { blocks -= 1 }
+            at = t.mate + 1
+            continue
+        }
+        if t.kind is .Word {
+            let w = l.word(at)
+            if w == "try" && l.is(at + 1, "{") { tried = true }
+            if among(w, "if while for match loop else provide catch") && !l.is(at - (if at > 0 { 1 } else { 0 }), "else") { blocks += if w == "provide" { 2 } else { 1 } }
+        } else if l.is(at, ",") || l.is(at, ";") { return at + 1 }
+        else if l.type_arguments(at) is .Some(close) { at = close; after_type = true }
+        at += 1
+    }
+    outer
+}

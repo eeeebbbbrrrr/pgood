@@ -13,7 +13,7 @@ This document specifies the `pgood` command, the development environment it mana
 | T3 | All shared state is under `~/.pgood`. All project state is under `.pgood/`. `~/.pgrx` is never written. | 3 |
 | T4 | Postgres installs are read-only to PGOOD. Development and tests use a private **image**: a relocated copy of the install that costs 10 to 12 MB. Only `pgood install` writes to a real install. | 5.4 |
 | T5 | Each checkout has its own dev server, data directory, installed files and port per major. Dev servers listen on `localhost` and a Unix socket; test servers use a socket only. | 5.5 |
-| T6 | Annotated source is read with Blood's own lexer and parser, linked from the pinned compiler source. | 4.4 |
+| T6 | Annotated source is read with a small lexer of our own. Blood cannot link its compiler as a dependency. | 4.4 |
 | T7 | `pgood test` runs pure tests through `blood test`, which may cache them, and server tests through its own runner, which never caches. | 8 |
 | T8 | Server tests install the same extension SQL that ships. Test functions are created afterwards by a separate script and never belong to the extension. | 8.3 |
 | T9 | Each server test runs in a transaction that is rolled back, in a cluster cloned fresh for that run. | 8.4 |
@@ -211,7 +211,7 @@ Unknown keys are errors with a suggestion. The tool edits the file with `pkg/tom
 | ELF, Mach-O, DWARF lines | `pkg/binfmt` | VERIFIED |
 | File watching, directory walking | `pkg/watch`, `pkg/walk` | VERIFIED |
 | HTTPS | `pkg/http` over `pkg/tls` | Exists, but its README calls it unaudited and not for production. Not used. |
-| Reading Blood source | compiler package | RAN (4.4) |
+| Reading Blood source | our own, `tool/source` | RAN (4.4) |
 
 Limits found:
 
@@ -275,24 +275,19 @@ Child processes get a built environment, not the caller's: `PATH`, `HOME`, `TMPD
 
 ### 4.4 Reading annotated source
 
-00 left open whether the projector can reuse Blood's own lexer. It can. A Blood workspace that lists the compiler as a member can call it, and the result is small:
+[`tool/source`](../../tool/source/) has a lexer of its own with bracket matching. For each file it
 
-- `blood.lex_for_parse_docs` tokenizes the 00 example, annotations included. `blood.parse` parses it into 15 items. The probe binary is 750 KB (RAN).
-- `blood.parse` accepts `@pg.*` on functions, structs, parameters, fields, variants and service operations, with bare words such as `immutable` and keyed arguments (RAN). Each attribute carries its path, arguments and byte span (`SurfaceAttr` in `compiler/syntax/surface.blood`, VERIFIED).
-- It refuses an attribute on a statement, on a match arm, or before `namespace` (RAN).
-- The compiler must be a real directory in the workspace: Blood refuses a symlinked package (RAN). The first build of such a tool leaves a store of about 170 MB (RAN).
+1. splits the text into tokens and matches the brackets (`lex.blood`), reading each annotation on the way (`note.blood`);
+2. finds what each annotation belongs to, and how far the unit goes that a gate includes or leaves out (`units.blood`);
+3. checks names, keys, value types and places against one table of all annotations (`known.blood`);
+4. reads the headers of the annotated items into the model of 04 section 3, once for all majors (`model.blood`);
+5. writes the file for each major (`file.blood`).
 
-So `tool/source` works in this order:
+All errors of all files are reported at once, at the author's line and column, with the nearest name for a misspelled one. An annotation or option that is known but has no generator yet is an error that says so (`export.blood`).
 
-1. Lex the author's file.
-2. Resolve `@pg.only` gates on the token stream with bracket matching, for the forms the parser refuses as well as those it accepts. Blank the excluded text and the gates.
-3. Parse the result with `blood.parse`. This is now ordinary Blood plus item annotations.
-4. Read annotations and signatures into the item model (04).
-5. Blank the annotations, with the rule for short lines in 04 section 2.4. Write the projected file.
+**Why not Blood's own parser.** That was the plan, and as a workspace member the compiler can be called: `blood.parse` even accepts most annotations (RAN). But Blood refuses it as a dependency: `blood pkg lock` answers "a fetched package cannot be called 'blood'" (RAN). That leaves a copy of the compiler in our repository, 81 MB, and about 170 MB more of build store for everyone who builds PGOOD (RAN). It would also not be enough, since `blood.parse` refuses gates on statements, on match arms and before `namespace` (RAN), and its functions are internal and may change with any release. Our reader is about 1,150 lines, and the whole tool builds in 6 s.
 
-The item model in 04 covers all majors at once, so the tool runs steps 1 to 4 for each configured major and merges items by their span in the author's file. A gate becomes the item's range.
-
-Benefits: string, comment and interpolation rules can never drift from the compiler's, and syntax errors come from the real parser at the author's position. Costs: the compiler source is an 80 MB checkout, needed only to build the tool, and these are internal functions that may change with any Blood release. Both are contained by the version pin. `tool/source` wraps them in one file. If a future compiler makes this impossible, the fallback is our own lexer, about 600 lines, tested against `blood check` on the whole corpus.
+The risk is that our idea of where a unit ends drifts from Blood's. So we compared them once: in the 4,861 files of Blood's own repository that parse, we blanked 289,380 random units and gave each result to `blood.parse`. It refused 63: heads of closures, types in a `fails` row, branches of `race` and quoted code, where no gate can stand (RAN). The comparison found three errors in our rules first; those forms are now in the generator of the projection tests.
 
 Rejected: `pkg/syntax`, which is a line-oriented highlighter with no spans across lines.
 
@@ -619,7 +614,9 @@ Locking, visibility, invalidation and background workers need more than one conn
 
 It differs from this section so far:
 
-- **Annotations are read by a stand-in for `tool/source`** (4.4, TOOLING-5): [`scan.blood`](../../tool/source/src/scan.blood), a small reader that knows Blood's strings, comments and brackets. It finds `@pg.test`, with `sqlstate`, `error`, `conf` and `leaks`, and `@pg.fn`, on a `pub fn` whose parameters and result are `i32`, `i64`, `bool` or `str`; `@pg.init`; and one form each of two others: `@pg.callback` for a memory context's reset callback and `@pg.hook(emit_log, before)`, which take the raw address as a `u64`. `@pg.callback_addresses` marks an `extern service` that names C entry points, so that glue provides it. Any other `@pg.` annotation is an error, so nothing is ignored in silence. There are no gates: the same source must build on every major.
+- **Glue covers a few annotations and types.** `tool/source` reads all of 04 (4.4), but there is code only for `@pg.test` with `sqlstate`, `error`, `conf` and `leaks`; `@pg.fn` without options; `@pg.init`; `@pg.callback` for a memory context's reset callback and `@pg.hook(emit_log, before)`, which take the raw address as a `u64`; and `@pg.callback_addresses`, which marks an `extern service` that names C entry points, so that glue provides it. Parameters and results are `i32`, `i64`, `bool` or `str`. Anything else is an error that says it is not implemented yet.
+- **Gates work in all positions of 00 section 6.3.** A report counts the tests that a major does not have, as in `2 passed, 2 not for pg16`. Open: the runner groups tests by `conf` before it looks at gates, so a test for 18 that sets something only 18 knows makes a server fail to start on 17, and is reported as not run there. [`tool/testing/live/gated`](../../tool/testing/live/gated/) has a project with every kind of gate.
+- **`@pg.test` cannot be in a `*_tests.blood` file**, because Blood leaves those out of a library. That is an error with its line.
 - **`@pg.fn` gives a plain function, not a member of an extension.** There is no `CREATE EXTENSION` until 04 generates one, so 8.3 does not hold yet.
 - **Settings.** Tests with equal `conf` share a server, and the servers run one after the other. The library is found by the project's name, so `conf: "shared_preload_libraries=NAME"` preloads it. Tests whose server does not start are reported as not run.
 - **Dependencies.** The project's `package.lock` names the Blood packages that it uses. The runner writes the file if there is none.
@@ -894,7 +891,7 @@ The tool is always built with plain `blood build`, never with `pgood`.
 
 | Risk | Response |
 |---|---|
-| Compiler internals used by `tool/source` change | One wrapper file, version pin, own lexer as fallback |
+| Blood's syntax changes under `tool/source` | It reads tokens, brackets and item headers only; Blood itself checks what it writes; version pin; repeat the comparison in 4.4 at each new pin |
 | Images depend on Postgres relocation rules | Tested on every major and distribution layout; fallback is a full copy |
 | Blood caches grow without bound | Prune per store; `status` shows disk use |
 | Build time with full bindings is only partly measured (F8) | TOOLING-P9 before B5; split `pgsys` if needed |
@@ -912,7 +909,7 @@ The tool is always built with plain `blood build`, never with `pgood`.
 | TOOLING-2 | Close P1 to P5 on Linux | AR-2 | results recorded, fallbacks adopted where needed |
 | TOOLING-3 | `tool/postgres`: registry, download, build | none | `pg install` works for five majors on three hosts; a killed build leaves nothing registered; a changed byte in the archive is refused |
 | TOOLING-4 | Images, instances and clusters | TOOLING-3 | five servers run at once; two worktrees of one extension run, test and rebuild at the same time and share no port, socket, data directory or library; a hash of the original install is unchanged after a full test run; stale PID files are handled |
-| TOOLING-5 | `tool/source`: lexer pass, gates, projection, item reader (replaces AR-5) | none | properties in 00 section 10 hold on the corpus, including gates in every position |
+| TOOLING-5 | `tool/source`: lexer pass, gates, projection, item reader (replaces AR-5). **Done**, for the edges see 8.7 | none | properties in 00 section 10 hold on the corpus, including gates in every position |
 | TOOLING-6 | Project model: `pgood.toml`, plan, stages, locks, workspace assembly (replaces AR-7) | TOOLING-5 | an unchanged build runs no compiler; every stage survives a kill at any point |
 | TOOLING-7 | C compile, link, export audit, symbol check (replaces AR-8) | AR-2 | an extra export and a missing function each fail the build with the name |
 | TOOLING-8 | CLI, version pin check, output, exit codes, completions | TOOLING-6 | a pin mismatch names the fix; every command has `--json` tests |

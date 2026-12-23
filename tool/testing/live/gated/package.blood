@@ -1,0 +1,2 @@
+/// A project that is not the same for each major. ../src/live_tests.blood runs it.
+Package { name: "gated", src: "src", ffi: Ffi {}, deps: [Dep { name: "pgsys", allow_ffi: true }] }

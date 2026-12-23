@@ -1,13 +1,13 @@
 namespace testing
 
-priv fn needing(move conf: Vec<str>) -> source.Item { source.Item { role: .Test, name: "t", namespace_: "a", file: "a.blood", line: 1, params: [], result: .Nothing, fallible: false, expects: source.Expect { conf } } }
-priv fn shown(items: Vec<source.Item>, order: Vec<u64>) -> str {
+priv fn needing(move conf: Vec<str>) -> source.Export { source.Export { role: .Test, name: "t", namespace_: "a", file: "a.blood", line: 1, params: [], result: .Nothing, fallible: false, expects: source.Expect { conf } } }
+priv fn shown(items: Vec<source.Export>, order: Vec<u64>) -> str {
     let out: Vec<str> = []
     for (conf, tests) in groups(items, order) { out.push("${std.text.join(conf, ",")}:${std.text.show(tests)}") }
     std.text.join(out, " ")
 }
 test "tests that need the same settings share a server, and those that need none come first" {
-    let items: Vec<source.Item> = [needing(["jit=off"]), needing([]), needing(["jit=on"]), needing(["jit=off"])]
+    let items: Vec<source.Export> = [needing(["jit=off"]), needing([]), needing(["jit=on"]), needing(["jit=off"])]
     assert shown(items, [3, 2, 1, 0]) == ":[1] jit=off:[3, 0] jit=on:[2]"
     assert shown(items, [2]) == "jit=on:[2]" && groups(items, []).is_empty()
 }

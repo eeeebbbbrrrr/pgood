@@ -29,17 +29,33 @@ pub fn bindings(p: base.Paths, i: postgres.Install) -> Bindings needs { std.sys.
     b
 }
 
-/// The author's package with its annotations blanked, and what was annotated.
-pub struct Projected { pub items: Vec<source.Item>, pub files: Vec<(str, str)> }
+/// The author's package, read once for all majors. `files` are as written.
+pub struct Projected { pub items: Vec<source.Export>, pub files: Vec<(str, str)>, sources: Vec<(str, source.File)> }
 pub fn project(p: Project) -> Projected needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
-    let out = Projected { items: [], files: [("package.blood", base.read("${p.root}/package.blood")?)] }
+    let out = Projected { items: [], files: [("package.blood", base.read("${p.root}/package.blood")?)], sources: [] }
+    let bad: Vec<str> = []
+    let majors = [v.to_u64() for v in p.settings.versions]
     for f in base.files_in("${p.root}/src")? {
         if !f.ends_with(".blood") { continue }
         let text = base.read("${p.root}/src/$f")?
-        let s = source.scan("src/$f", text) catch { source.BadSource { file, line, why } => fail base.Stop { code: 1, why: "$file:$line: $why" } }
-        for i in s.items { out.items.push(i.clone()) }
-        out.files.push(("src/$f", s.text.clone()))
+        out.files.push(("src/$f", text.clone()))
+        try {
+            let s = source.read("src/$f", text)?
+            for w in s.never(majors) { bad.push(w.text()) }
+            for i in source.exports(s)? {
+                if f.ends_with("_tests.blood") { bad.push("src/$f:${i.line}: `${i.name}` cannot be here: Blood leaves files named *_tests.blood out of the library, so move it to another file") }
+                out.items.push(i.clone())
+            }
+            out.sources.push(("src/$f", move s))
+        } catch { source.Problems { all } => for w in all { bad.push(w.text()) } }
     }
+    if !bad.is_empty() { fail base.Stop { code: 1, why: std.text.join(bad, "\n") } }
+    out
+}
+/// The package as Blood sees it for one major.
+pub fn Projected.at(w: Projected, major: u64) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = [w.files[0].clone()]
+    for (name, s) in w.sources { out.push((name.clone(), s.at(major))) }
     out
 }
 
@@ -73,7 +89,7 @@ priv fn dependencies(p: Project, paths: base.Paths, ws: str) needs { std.sys.Fs,
 
 /// The test library of one major and mode.
 pub fn build(p: Project, w: Projected, paths: base.Paths, i: postgres.Install, b: Bindings, release: bool) -> Built needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
-    let g = schema.glue(w.items, true) catch { schema.Twice { name, first, second } => fail base.Stop { code: 1, why: "$second: a second `$name`; the first is at $first" } }
+    let g = schema.glue(w.items.filter { e => e.gate.has(i.major.to_u64()) }, true) catch { schema.Twice { name, first, second } => fail base.Stop { code: 1, why: "$second: a second `$name`; the first is at $first" } }
     let home = "${p.root}/.pgood/pg${i.major}"
     let ws = "$home/ws"
     std.sys.Fs.make_dir_all(ws)?
@@ -83,7 +99,7 @@ pub fn build(p: Project, w: Projected, paths: base.Paths, i: postgres.Install, b
     for f in base.files_in("${b.dir}/src")? { if f != "fault.blood" { generated.push(("src/$f", base.read("${b.dir}/src/$f")?)) } }
     for f in base.files_in(paths.testing)? { generated.push(("src/$f", base.read("${paths.testing}/$f")?)) }
     sync("$ws/pgsys", generated)?
-    sync("$ws/${p.name}", w.files)?
+    sync("$ws/${p.name}", w.at(i.major.to_u64()))?
     let manifest = "Package {\n    name: \"glue\"\n    src: \"src\"\n    deps: [Dep { name: \"pgsys\", allow_ffi: true }, Dep { name: \"${p.name}\", allow_ffi: true }]\n    ffi: Ffi { symbols: [\"pgood_*\", \"entry_*\"] }\n}\n"
     sync("$ws/glue", [("package.blood", manifest), ("src/glue.blood", g.blood.clone())])?
     base.put("$ws/workspace.blood", "Workspace { members: [\"pgsys\", \"${p.name}\", \"glue\"] }\n")?

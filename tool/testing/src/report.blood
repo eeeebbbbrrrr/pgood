@@ -2,7 +2,7 @@
 namespace testing
 
 pub struct Heading { pub files: Vec<(str, str)>, pub major: u32, pub project: str, pub release: bool, pub seed: u64 }
-/// Counts of server tests, in the order passed, failed, crashed, timed out.
+/// Counts of server tests, in the order passed, failed, crashed, timed out. A test that this major does not have counts as passed.
 pub fn counts(all: Vec<(Ran, Verdict)>) -> (u64, u64, u64, u64) {
     let (p, f, c, h): (u64, u64, u64, u64) = (0, 0, 0, 0)
     for (_, v) in all { match v { .Passed => p += 1, .Failed(_) => f += 1, .Crashed(_) => c += 1, .Hung(_) => h += 1 } }
@@ -12,13 +12,16 @@ priv fn seconds(ms: u64) -> str { "${ms / 1000}.${ms % 1000 / 100} s" }
 priv fn indented(s: str) -> str { s.trim().replace("\n", "\n  ") }
 
 /// `log` holds the server's log lines for a test, by its index.
-pub fn report(h: Heading, pure: Pure, items: Vec<source.Item>, all: Vec<(Ran, Verdict)>, selected: u64, ms: u64, log: Map<u64, Vec<str>>) -> str {
+pub fn report(h: Heading, pure: Pure, items: Vec<source.Export>, all: Vec<(Ran, Verdict)>, selected: u64, ms: u64, log: Map<u64, Vec<str>>) -> str {
     let out = "pg${h.major}  ${h.project}  ${if h.release { "release" } else { "dev" }}  seed ${h.seed}\n"
     out.push("  pure     ${pure.passed} passed (${pure.cached} cached)")
     if !pure.failed.is_empty() { out.push(", ${pure.failed.len()} failed") }
     if pure.skipped > 0 { out.push(", ${pure.skipped} skipped") }
     let (passed, failed, crashed, hung) = counts(all)
-    out.push("\n  server   $passed passed")
+    let absent: u64 = 0
+    for (r, _) in all { if r.ending is .Absent { absent += 1 } }
+    out.push("\n  server   ${passed - absent} passed")
+    if absent > 0 { out.push(", $absent not for pg${h.major}") }
     for (n, what) in [(failed, "failed"), (crashed, "crashed"), (hung, "timed out"), (selected - all.len(), "not run")] { if n > 0 { out.push(", $n $what") } }
     out.push("   ${seconds(ms)}\n")
     for (name, why) in pure.failed { out.push("\nFAILED  $name\n  ${indented(why)}\n") }

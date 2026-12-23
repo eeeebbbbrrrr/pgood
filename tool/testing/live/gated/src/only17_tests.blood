@@ -1,0 +1,5 @@
+/// A file of ordinary tests that one major has.
+@pg.only(min: 17, max: 17)
+namespace gated
+
+test "an ordinary test of one major" { assert half() == "new" }

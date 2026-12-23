@@ -1,0 +1,92 @@
+/// Reads one file of an author, and writes it as Blood sees it for one major (00, section 6.3).
+namespace source
+
+pub struct File { pub items: Vec<Item>, l: Lexed, runs: Vec<Run>, cuts: Vec<Cut> }
+/// Everything that is wrong with a file, in its order.
+pub struct Problems { pub all: Vec<Problem> }
+
+pub fn read(file: str, text: str) -> File fails { Problems } {
+    let l = lex(file, text) catch { p => fail Problems { all: [p] } }
+    let runs = l.runs()
+    let r = Reading { l, cuts: [], used: Set.new(), space: "", items: [], problems: [] }
+    r.cut(runs)
+    r.read_items()
+    r.leftovers()
+    let Reading { l, cuts, items, problems, .. } = move r
+    let f = File { items, l, runs, cuts }
+    for c in f.cuts { if f.moves(c.lo, c.hi) { problems.push(f.moved(c.lo, c.hi)) } }
+    for n in f.l.notes { if f.moves(n.lo, n.hi) { problems.push(f.moved(n.lo, n.hi)) } }
+    if !problems.is_empty() {
+        problems.sort_by_key { p => (p.span.line, p.span.col) }
+        fail Problems { all: problems }
+    }
+    f
+}
+
+/// Whether Blood sees anything of the file for `major`.
+pub fn File.is_in(f: source.File, major: u64) -> bool { !(f.cuts.any { c => c.whole && !c.gate.has(major) }) }
+/// The gates that leave their code out of every one of these majors.
+pub fn File.never(f: source.File, majors: Vec<u64>) -> Vec<Problem> {
+    let out: Vec<Problem> = []
+    for c in f.cuts {
+        let g = gate_at(f.cuts, c.lo)
+        if !(majors.any { m => g.has(m) }) { out.push(Problem { span: c.note.clone(), why: "no Postgres version of this project includes this: it builds for ${std.text.join(["$m" for m in majors], ", ")}" }) }
+    }
+    out
+}
+
+/// Whether blanking these bytes moves the column of code behind them: Blood counts characters.
+priv fn File.moves(f: source.File, lo: u64, hi: u64) -> bool {
+    let s = f.l.text.s
+    let at = hi
+    while at < s.len() && (s.byte(at) == ' ' || s.byte(at) == '\t' || s.byte(at) == '\r') { at += 1 }
+    if at >= s.len() || s.byte(at) == '\n' || s[at..s.len()].starts_with("//") { return false }
+    for i in std.num.max(lo, f.l.text.starts[f.l.text.line(hi - 1)])..hi { if s.byte(i) >= 128 { return true } }
+    false
+}
+priv fn File.moved(f: source.File, lo: u64, hi: u64) -> Problem { f.l.text.problem(hi, std.num.min(hi + 1, f.l.text.s.len()), "start a new line here: the text before it on this line is not plain ASCII, so Blood would report wrong columns for what follows") }
+
+/// The file for one major: every line and every column where the author wrote it.
+pub fn File.at(f: source.File, major: u64) -> str {
+    let b: Vec<u8> = std.bytes.of_str(f.l.text.s)
+    for n in f.l.notes { blank(mut b, n.lo, n.hi) }
+    for r in f.runs {
+        let detached = f.l.tokens[r.unit].kind is .Note { .. }
+        for i in r.notes { if f.keep_line(mut b, i) { detached = true } }
+        if f.l.tokens[r.unit].kind is .Note { .. } { let _ = f.keep_line(mut b, r.unit) }
+        if detached { for d in r.docs { b[f.l.tokens[d].lo + 2] = ' ' } }
+    }
+    for c in f.cuts {
+        if c.gate.has(major) { continue }
+        let from = c.lo
+        for d in c.docs {
+            blank(mut b, from, d)
+            b[d + 2] = ' '
+            from = f.l.text.line_end(d)
+        }
+        blank(mut b, from, c.hi)
+    }
+    (std.text.from_utf8_slice(b) ?? "").clone()
+}
+pub fn Text.line_end(t: Text, at: u64) -> u64 { let n = t.line(at) + 1
+    if n < t.starts.len() { t.starts[n] } else { t.s.len() } }
+priv fn blank(mut b: Vec<u8>, lo: u64, hi: u64) { for i in lo..hi { if b[i] != '\n' && b[i] != '\r' { b[i] = ' ' } } }
+
+/// Makes the empty lines of a blanked annotation comments, since an empty line cuts a doc off from what it documents.
+/// Whether one was too short for that.
+priv fn File.keep_line(f: source.File, mut b: Vec<u8>, note: u64) -> bool {
+    let t = f.l.tokens[note]
+    let short = false
+    for n in f.l.text.line(t.lo)..=f.l.text.line(t.hi - 1) {
+        let lo = f.l.text.starts[n]
+        let hi = f.l.text.line_end(lo)
+        while hi > lo && (b[hi - 1] == '\n' || b[hi - 1] == '\r') { hi -= 1 }
+        let empty = true
+        for i in lo..hi { if b[i] != ' ' && b[i] != '\t' { empty = false } }
+        if !empty { continue }
+        if hi - lo < 2 { short = true; continue }
+        let at = std.num.min(std.num.max(lo, t.lo), hi - 2)
+        b[at] = '/'; b[at + 1] = '/'
+    }
+    short
+}

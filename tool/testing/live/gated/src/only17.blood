@@ -1,0 +1,6 @@
+/// A file that one major has.
+@pg.only(min: 17, max: 17)
+namespace gated
+
+@pg.test
+pub fn runs_on_17() needs { pgsys.Raw } fails { pgood.Error } { server_is(17, 17)? }

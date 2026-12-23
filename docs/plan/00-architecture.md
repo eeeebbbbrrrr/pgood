@@ -530,17 +530,17 @@ So something has to run before the compiler. The alternatives:
 
 For major `V`, `project(source, V)` yields text with the same number of lines, each the same length:
 
-1. An `@pg.*` annotation on lines of its own becomes `//` padded with spaces. It must be a comment: a blank line would detach the `///` doc above it, and Blood rejects a detached doc (RAN).
+1. An `@pg.*` annotation on lines of its own becomes `//` padded with spaces. It must be a comment: a blank line would detach the `///` doc above it, and Blood rejects a detached doc (RAN). A comment between a doc and its item keeps them together (RAN).
 2. An annotation inside a line, as on a parameter, becomes spaces.
 3. `@pg.only(min: N)`, `(max: N)` or both apply to the next complete unit: item, field, variant, service operation, match arm, or statement, including a bare block. If `V` is outside the range, the unit and its docs are blanked too. Before `namespace`, it applies to the whole file.
 4. A `///` doc that documented a blanked unit becomes `//`, since Blood rejects a detached doc.
-5. An inline annotation with non-ASCII text and code after it on the same line is refused. Blanking it would move the columns.
+5. An inline annotation, or an excluded unit, with non-ASCII text and code after it on the same line is refused. Blood counts columns in characters (RAN), so blanking its bytes would move them.
 6. Anything else is copied byte for byte.
 7. An unknown `@pg.*` name, an empty range or an unterminated unit is an error from PGOOD, at the author's position.
 
 A8 used a small projector with rules 1 and 2 and one-line units: both versions of the example compiled, and an error in projected code reported its original line and column.
 
-Gates are resolved on tokens, so the projector needs a lexer and bracket matching. It uses Blood's own (`tool/source`, 06 section 4.4).
+Gates are resolved on tokens, by `tool/source` (06, section 4.4). A gate cannot stand on a parameter, on an element of a list or inside an expression: gate the whole item or statement. Code whose gate includes none of the project's majors is an error.
 
 Constants for code that differs only in values come from `pgsys.MAJOR`. It cannot select code, because the dead branch is still checked.
 
@@ -665,8 +665,7 @@ None is required for the plan.
 - **Assert-enabled Postgres** in CI, so leaked pins, locks and wrong resource owners fail loudly.
 - **Leak runs**: 300,000 caught errors must not grow backend memory. Trap growth is recorded, not asserted to be zero.
 - **Rejection suite**: programs that must not compile, with the expected code (section 8, rule 5).
-- **Projection properties**: for generated sources and every major, line count and line lengths are unchanged, projecting twice changes nothing, and text outside annotations and excluded units is identical.
-- **Export audit**: the final library exports the list and nothing else.
+- **Projection properties**: for generated sources and every major, line count and line lengths are unchanged, projecting twice changes nothing, and text outside annotations and excluded units is identical. **Done**: [`projection_tests.blood`](../../tool/source/src/projection_tests.blood), with Blood's `verify`.- **Export audit**: the final library exports the list and nothing else.
 
 ## 11. Probes
 

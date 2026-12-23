@@ -1,0 +1,141 @@
+/// Every annotation of the plan, where it may stand and what it takes (04, section 2.2; 05; 06, section 8.2).
+namespace source
+
+/// One line for each: the name, the places, and the arguments with their types. `_` is a value without a key, and `+` lets it
+/// repeat. An argument without a type is a bare word. `*` stands for keys that the annotation's own target defines.
+priv const KNOWN: str = """
+    only any min=int max=int
+    fn function name=text schema=text immutable stable volatile strict parallel_safe parallel_restricted parallel_unsafe leakproof window cost=number rows=number security_definer search_path=text support=name returns=text returns_table=text procedure requires=list symbol=text sql=text/bool trust_domain raw
+    operator function name=text commutator=text negator=text restrict=text join=text hashes merges
+    cast function/struct/enum/type implicit assignment explicit inout binary from=name to=name
+    trigger function name=text schema=text
+    event_trigger function name=text schema=text
+    test function sqlstate=text error=text detail=text hint=text leaks=text conf=text skip=text isolated serial upgrade_from=text before=text sessions=int timeout=number
+    bench function name=text
+    arg parameter name=text default=text type=text variadic
+    type struct name=text schema=text align=text storage=text category=text preferred delimiter=text like=text binary typmod=name analyze=name subscript=name flat packed requires=list
+    enum enum name=text schema=text requires=list
+    composite struct name=text schema=text requires=list
+    domain type name=text schema=text check=text not_null requires=list
+    ordered struct
+    hashed struct
+    aggregate struct name=text schema=text step=name finish=name combine=name init=name inverse=name moving_finish=name state=text space=int direct=int hypothetical sort_operator=text final_modify=text final_extra parallel_safe parallel_restricted parallel_unsafe requires=list
+    series struct name=text schema=text immutable stable volatile strict parallel_safe parallel_restricted parallel_unsafe cost=number rows=number returns_table=text requires=list
+    label variant _=text
+    other variant
+    state struct/function
+    session struct/function/service _=text+ lifetime=text invalidate=text depends=text save_on_subxact=bool
+    callbacks struct _=name name=text *=text
+    rmgr struct id=int name=text
+    opclass alone _=text name=text *=any
+    sql alone _=text name=text requires=list creates=list position=text
+    sql_file alone _=text name=text requires=list creates=list position=text
+    requires alone _=name+
+    extension alone preload=text
+    schema namespace _=text external=bool
+    init function
+    settings service prefix=text
+    guc operation name=text default=any min=number max=number context=name/text unit=name/text flags=list check=name doc=text long_doc=text
+    guc_enum enum
+    hook function _=name+
+    worker function name=text database=text stop=text restart_seconds=int interruptible=bool
+    workers service
+    start operation run=text wait=text
+    shared service preload=text
+    slots operation _=int
+    entries operation _=int
+    plans service
+    plan operation _=text+
+    callback function type=text
+    callback_addresses service
+    address operation _=name
+    in_place function
+    parallel function
+    support function
+    on_xact function _=name+
+    on_subxact function _=name+
+    on_relcache_inval function
+    on_syscache_inval function _=name
+    """
+
+/// The line of one annotation, in words.
+priv fn known(name: str) -> Option<Vec<str>> {
+    for line in KNOWN.split("\n") {
+        let words = [w.clone() for w in line.split(" ")]
+        if words[0] == name { return .Some(words) }
+    }
+    .None
+}
+pub fn place_of(name: str) -> str { match known(name) { .Some(words) => words[1].clone(), .None => "" } }
+
+/// `; did you mean ..?` if a known word is near.
+pub fn nearest(word: str, words: Vec<str>) -> str {
+    let best: Option<str> = .None
+    let limit = word.len() / 3 + 1
+    for w in words {
+        if std.text.damerau_levenshtein(word, w, limit) is .Some(d) { if best is .None || d < limit { limit = d; best = .Some(w.clone()) } }
+    }
+    match best { .Some(w) => ". Did you mean `$w`?", .None => "" }
+}
+priv fn a_place(p: str) -> str {
+    match p { "alone" => "nothing: it stands alone", "namespace" => "the namespace", "enum" => "an enum", "impl" => "an impl", "operation" => "an operation of a service", "type" => "a refined type", "any" => "anything", "" => "this", _ => "a $p" }
+}
+priv fn places(p: str) -> str { std.text.join([a_place(x) for x in p.split("/")], " or ") }
+
+/// What is wrong with an annotation that stands on a `place`.
+pub fn check_note(n: Note, place: str) -> Vec<Problem> {
+    let out: Vec<Problem> = []
+    let .Some(words) = known(n.name) else {
+        let all = [line.split(" ")[0].clone() for line in KNOWN.split("\n")]
+        return [Problem { span: n.span.clone(), why: "there is no @pg.${n.name}${nearest(n.name, all)}" }]
+    }
+    if words[1] != "any" && !(words[1].split("/").any { p => p == place }) { out.push(Problem { span: n.span.clone(), why: "@pg.${n.name} goes on ${places(words[1])}, not on ${a_place(place)}" }) }
+    let keys: Vec<str> = []
+    for w in words[2..words.len()] { keys.push(w.clone()) }
+    let seen: Set<str> = Set.new()
+    for a in n.args { if check_arg(n, a, keys, mut seen) is .Some(why) { out.push(Problem { span: a.span.clone(), why }) } }
+    if n.name == "only" && out.is_empty() {
+        if n.args.is_empty() { out.push(Problem { span: n.span.clone(), why: "@pg.only needs `min`, `max` or both, as in @pg.only(min: 17)" }) }
+        let g = gate_of(n)
+        if g.min > g.max { out.push(Problem { span: n.span.clone(), why: "no version is both at least ${g.min} and at most ${g.max}" }) }
+    }
+    out
+}
+pub fn gate_of(n: Note) -> Gate {
+    let g = Gate {}
+    if n.get("min") is .Some(.Int(v)) && v > 0 { g.min = v.to_u64() }
+    if n.get("max") is .Some(.Int(v)) { g.max = if v > 0 { v.to_u64() } else { 0 } }
+    g
+}
+/// Bare words may be written `word` or `word: true`.
+priv fn check_arg(n: Note, a: Arg, keys: Vec<str>, mut seen: Set<str>) -> Option<str> {
+    let bare: Option<str> = match a.value { .Name(w) if a.key == "" => .Some(w.clone()), _ => .None }
+    let name = if bare is .Some(w) { w } else { a.key.clone() }
+    let said = if name.is_empty() { "a value" } else { "`$name`" }
+    let free: Option<str> = .None
+    for k in keys {
+        let at = k.find("=") ?? k.len()
+        let key = k[0..at].clone()
+        let typ = if at < k.len() { k[at + 1..k.len()].clone() } else { "" }
+        if key == "_" { free = .Some(typ); continue }
+        if (key != name && !(key == "*" && !a.key.is_empty())) || name.is_empty() { continue }
+        if !seen.insert(name.clone()) { return .Some("$said is there twice") }
+        if typ.is_empty() || typ == "bool" { return if bare.is_some() || a.value is .Bool(_) { .None } else { .Some("$said takes no value but true or false") } }
+        if bare.is_some() { return .Some("$said needs a value: ${wanted(typ)}") }
+        return if fits(a.value, typ) { .None } else { .Some("$said must be ${wanted(typ)}") }
+    }
+    if a.key.is_empty() && free is .Some(typ) {
+        let many = typ.ends_with("+")
+        let one = if many { typ[0..typ.len() - 1].clone() } else { typ }
+        if !fits(a.value, one) { return .Some("the value of @pg.${n.name} must be ${wanted(one)}") }
+        return if seen.insert("_") || many { .None } else { .Some("@pg.${n.name} takes one value") }
+    }
+    if name.is_empty() { return .Some("@pg.${n.name} takes no value without a name") }
+    .Some("@pg.${n.name} has no $said${nearest(name, [k[0..k.find("=") ?? k.len()].clone() for k in keys])}")
+}
+priv fn fits(v: Value, typ: str) -> bool {
+    typ.split("/").any { t => match v { .Text(_) => t == "text", .Int(_) => t == "int" || t == "number", .Float(_) => t == "number", .Bool(_) => t == "bool", .Name(_) => t == "name", .List(_) => t == "list" } || t == "any" }
+}
+priv fn wanted(typ: str) -> str {
+    std.text.join([match t { "text" => "a string", "int" => "a whole number", "number" => "a number", "bool" => "true or false", "name" => "a name", "list" => "a list in [ ]", _ => "a value" } for t in typ.split("/")], " or ")
+}

@@ -223,7 +223,7 @@ That is: SPI, settings, triggers, workers, shared memory, WAL and row writes, ca
 
 ### Order of work
 
-`pgood test` (TOOLING-11) came first, before the server tooling and the projector that it was planned after, because everything else is tested with it. It stands on small stand-ins for TOOLING-4, 5, 6 and 7 and CODEGEN-W3 to W5; each is replaced when its item is done, in this order: finish moving checks out of `probes/`; join inferred contracts to the bindings (M2); then the projector and the rest of M1 and M3.
+`pgood test` (TOOLING-11) came first, before the server tooling and the projector that it was planned after, because everything else is tested with it. It stands on small stand-ins for TOOLING-4, 6 and 7 and CODEGEN-W3 to W5; each is replaced when its item is done, in this order: finish moving checks out of `probes/`; join inferred contracts to the bindings (M2); then the rest of M1 and M3. The projector (TOOLING-5) is done.
 
 TOOLING-3 and TOOLING-4 are done except for a port fixed by hand, `clean --orphans`, and images for test runs.
 

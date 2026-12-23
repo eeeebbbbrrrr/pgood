@@ -1,0 +1,157 @@
+namespace source
+
+/// The items as `path:line[gate]`, or everything that is wrong as `line:col why`.
+priv fn found(text: str) -> str {
+    try { std.text.join([shown(i) for i in read("a.blood", text)?.items], " ") }
+    catch { Problems { all } => std.text.join(["${p.span.line}:${p.span.col} ${p.why}" for p in all], " | ") }
+}
+priv fn shown(i: source.Item) -> str { "${i.path}:${i.span.line}${gate(i.gate)}" }
+priv fn gate(g: Gate) -> str { if (g == Gate {}) { "" } else { "[${if g.min == 0 { "" } else { "${g.min}" }}-${if g.max == std.u64.MAX { "" } else { "${g.max}" }}]" } }
+priv fn at(text: str, major: u64) -> str { try { read("a.blood", text)?.at(major) } catch { _ => found(text) } }
+priv fn items(text: str) -> Vec<source.Item> { try { read("a.blood", "namespace a\n$text")?.items } catch { _ => [] } }
+
+// ---- annotations ----
+
+priv fn args(text: str) -> str {
+    try {
+        let l = lex("a.blood", "@pg.x$text")?
+        std.text.join([one(a) for a in l.notes[0].args], ", ")
+    } catch { p => "${p.span.line}:${p.span.col} ${p.why}" }
+}
+priv fn one(a: Arg) -> str {
+    let v = match a.value { .Text(t) => "'$t'", .Int(n) => "$n", .Float(x) => "$x", .Bool(b) => "$b", .Name(n) => n.clone(), .List(l) => "[${std.text.join([one(x) for x in l], ", ")}]" }
+    if a.key.is_empty() { v } else { "${a.key}=$v" }
+}
+test "every form of value is read" {
+    assert args("(immutable, cost: 5, name: \"n\", rows: 1_000, min: -1, x: 2.5, on: true, support: a.b, )") == "immutable, cost=5, name='n', rows=1000, min=-1, x=2.5, on=true, support=a.b"
+    assert args("(requires: [Point, a.b], creates: [table: \"t\", type: T])") == "requires=[Point, a.b], creates=[table='t', type=T]"
+    assert args("(\n  a, // why\n  b)") == "a, b" && args("()") == "" && args("") == ""
+}
+test "a dollar in an annotation is a plain character" {
+    assert args("(\"select $$1, $$$${x} $$$$ \\\"q\\\" \\n \\u{e9}\")") == "'select $$1, $$$${x} $$$$ \"q\" \n é'"
+    assert args("(r#\"a\\n\"b\"#)") == "'a\\n\"b'"
+    assert args("(\"\"\"\n      create \\t\n\n        $$$$ x $$$$;\n      \"\"\")") == "'create \t\n\n  $$$$ x $$$$;'"
+}
+test "a malformed annotation is an error at its place" {
+    assert args("(a b)") == "1:9 expected `,` or `)`"
+    assert args("(a, ") == "1:6 this `(` is not closed"
+    assert args("(a: )") == "1:10 expected a value: a string, a number, true, false, a name or a list in [ ]"
+    assert args("(a: \"x)") == "1:10 this string has no end"
+    assert args("(a: \"é\\q\")") == "1:12 unknown escape: write \\\\ for a backslash"
+    assert args("(\n \"\"\"\n  a\n   \"\"\")") == "3:1 this line is indented less than the closing \"\"\""
+    assert args("(n: 12x)").starts_with("1:10 `12x` is not a number")
+}
+test "unknown names, keys and wrong values come with a suggestion" {
+    assert found("namespace a\n@pg.fnn\npub fn f() { }") == "2:1 there is no @pg.fnn. Did you mean `fn`?"
+    assert found("namespace a\n@pg.fn(imutable, cost: \"x\", cost: 1, strict: 3, name)\npub fn f() { }")
+        == "2:8 @pg.fn has no `imutable`. Did you mean `immutable`? | 2:18 `cost` must be a number | 2:29 `cost` is there twice | 2:38 `strict` takes no value but true or false | 2:49 `name` needs a value: a string"
+    assert found("namespace a\n@pg.fn(\"f\") pub fn f() { }") == "2:8 @pg.fn takes no value without a name"
+    assert found("namespace a\n@pg.zzzzzzzz pub fn f() { }") == "2:1 there is no @pg.zzzzzzzz"
+}
+test "an annotation in the wrong place is an error" {
+    assert found("namespace a\n@pg.type\npub fn f() { }") == "2:1 @pg.type goes on a struct, not on a function"
+    assert found("namespace a\n@pg.fn\npub const X: i32 = 1") == "2:1 @pg.fn goes on a function, not on a const"
+    assert found("namespace a\nfn f() {\n    @pg.fn\n    g()\n}") == "3:5 @pg.fn goes on a function, not on this"
+    assert found("namespace a\n@pg.fn\nfn f() { }") == "3:4 `f` must be `pub`: the code that pgood writes for it is in another package"
+    assert found("namespace a\n@pg.fn @pg.fn pub fn f() { }") == "2:8 @pg.fn is there twice"
+    assert found("namespace a\n@pg.operator(name: \"+\") pub fn f() { }") == "2:1 @pg.operator needs @pg.fn on the same function"
+    assert found("namespace a\n@pg.fn") == "2:1 @pg.fn goes on a function, not on this"
+}
+test "brackets and strings that do not end are errors where they start" {
+    assert found("namespace a\npub fn f() {\n  g(1]\n}") == "3:4 this `(` is not closed: the next closing bracket is a `]` on line 3"
+    assert found("namespace a\nfn f() { \"x }") == "2:10 this string has no end"
+    assert found("namespace a\n}") == "2:1 this `}` closes nothing"
+}
+
+// ---- items ----
+
+test "text that looks like an annotation is not one" {
+    assert found("namespace a\n// @pg.test\nfn f() -> str { \"@pg.test $${g(\"@pg.fn }\")} \\\"@pg.fn\" }\nfn q() -> u8 { '\"' }\nfn r() -> str { r#\"@pg.fn \" @pg.fn\"# }\nfn s() -> str { \"\"\"\n    @pg.fn \"\n    \"\"\" }\n@pg.test pub fn t() {}") == "a.t:9"
+}
+test "a signature is read as written" {
+    let i = items("/// First.\n/// Second.\n@pg.fn(immutable)\n@overflow(wrap)\npub fn f(a: view Point, mut out: pgood.Rows<(i32, Option<str>)>,\n    @pg.arg(default: \"0\") move b: Map<str, Vec<u8>>\n    c: [u8]) -> view Option<b.Point> from a\n    needs { std.Unsafe, x.Y<u8, str> } // why\n    fails { E } { .None }")
+    assert i.len() == 1 && i[0].path == "a.f" && i[0].name() == "f" && i[0].doc == "First.\nSecond." && i[0].notes.len() == 1
+    let .Function(s) = i[0].kind else { assert false; return }
+    assert std.text.join(["${p.name}:${std.text.show(p.mode)}:${p.ty.text}" for p in s.params], " ") == "a:Mode.View:Point out:Mode.Mut:pgood.Rows<(i32, Option<str>)> b:Mode.Move:Map<str, Vec<u8>> c:Mode.View:[u8]"
+    assert s.params[2].notes[0].text("default") == "0" && s.params[1].ty.span.line == 6
+    assert s.result is .Some(t) && t.text == "Option<b.Point>"
+    assert s.origin == "a" && s.needs == ["std.Unsafe", "x.Y<u8, str>"] && s.fails == ["E"] && !s.generic
+}
+test "structs, enums, refined types, services and what stands alone" {
+    let i = items("@pg.type(name: \"p\") @repr(C)\npub struct P { pub x: f64\n}\n@pg.enum pub enum E { @pg.label(\"one\") A\n @pg.other B(u32, str), C { n: i32 } }\n@pg.domain(check: \"value < 9\") pub type D = u64 where self < 9\n@pg.settings(prefix: \"g\")\npub service S {\n    /// Most.\n    @pg.guc(default: 1) fn most() -> i32\n    fn other() -> str;\n}\n@pg.sql(name: \"t\", \"\"\"\n    select 1;\n    \"\"\")\npub fn plain() { }")
+    assert std.text.join([shown(x) for x in i], " ") == "a.P:3 a.E:5 a.D:7 a.S:9 t:14"
+    assert i[0].kind is .Struct { fields, .. } && fields.len() == 1 && fields[0].kind is .Field(t) && t.text == "f64"
+    assert i[1].kind is .Enum { variants, .. } && [v.name.clone() for v in variants] == ["A", "B", "C"] && variants[0].notes.len() == 1 && variants[1].kind is .Variant(p) && p.len() == 2
+    assert i[2].kind is .Refined(b) && b.text == "u64"
+    assert i[3].kind is .Service { operations, .. } && operations.len() == 2 && operations[0].doc == "Most." && operations[1].kind is .Operation(s) && s.result is .Some(r) && r.text == "str"
+    assert i[4].kind is .Alone && i[4].notes[0].args[1].value == .Text("select 1;")
+}
+
+// ---- gates ----
+
+priv const FORMS: str = """
+    namespace a
+    /// Doc of f.
+    @pg.only(min: 17)
+    pub fn f() -> i32
+        needs { X }
+    { 1 }
+    @pg.fn @pg.only(max: 16) pub fn g(a: i32) { }
+    pub struct S {
+        @pg.only(min: 17) pub m: Map<str, u64>,
+        pub b: i32
+    }
+    pub enum E { @pg.only(max: 16) A(i32, u8), B }
+    pub service Q {
+        @pg.only(min: 17) fn a() -> i32
+        fn b();
+    }
+    fn h(x: E) -> i32 {
+        @pg.only(min: 17)
+        let y = one(x)
+            .two { z => z + 1 }
+            + 3
+        @pg.only(max: 16) { let q = 1; use(q) }
+        @pg.only(min: 17) if a { b } else if c
+        { d }
+        else { e }
+        match x {
+            @pg.only(max: 16) .A(1, 2) if x < 3 => f(1, 2)
+            .B => 2
+            @pg.only(min: 17) _ => { 3 }
+        }
+    }
+    """
+/// What is left, without the empty lines and comments.
+priv fn left(text: str, major: u64) -> str {
+    std.text.join([l.trim().clone() for l in at(text, major).split("\n") if !l.trim().is_empty() && !l.trim().starts_with("//")], "\n")
+}
+test "gates include or leave out each kind of unit, for each major" {
+    assert left(FORMS, 16) == "namespace a\npub fn g(a: i32) { }\npub struct S {\npub b: i32\n}\npub enum E {                   A(i32, u8), B }\npub service Q {\nfn b();\n}\nfn h(x: E) -> i32 {\n{ let q = 1; use(q) }\nmatch x {\n.A(1, 2) if x < 3 => f(1, 2)\n.B => 2\n}\n}"
+    assert left(FORMS, 17) == "namespace a\npub fn f() -> i32\nneeds { X }\n{ 1 }\npub struct S {\npub m: Map<str, u64>,\npub b: i32\n}\npub enum E {                               B }\npub service Q {\nfn a() -> i32\nfn b();\n}\nfn h(x: E) -> i32 {\nlet y = one(x)\n.two { z => z + 1 }\n+ 3\nif a { b } else if c\n{ d }\nelse { e }\nmatch x {\n.B => 2\n_ => { 3 }\n}\n}"
+}
+test "a gate before the namespace covers the file" {
+    let f = try { read("a.blood", "/// Doc.\n@pg.only(min: 17)\nnamespace a\n@pg.fn @pg.only(max: 18) pub fn f() { }")? } catch { _ => { assert false; return } }
+    assert !f.is_in(16) && f.is_in(17) && shown(f.items[0]) == "a.f:4[17-18]"
+    assert f.never([15, 16]).len() == 2 && f.never([16, 17]).is_empty()
+}
+test "gates that cannot work are errors" {
+    assert found("namespace a\n@pg.only(min: 17, max: 16) fn f() { }") == "2:1 no version is both at least 17 and at most 16"
+    assert found("namespace a\n@pg.only fn f() { }") == "2:1 @pg.only needs `min`, `max` or both, as in @pg.only(min: 17)"
+    assert found("namespace a\nfn f(@pg.only(min: 17) a: i32) { }").starts_with("2:6 @pg.only cannot stand here")
+    assert found("namespace a\nfn f() { let a =\n @pg.only(min: 17) 1 }").starts_with("3:2 @pg.only cannot stand inside an expression")
+    assert found("namespace a\nfn f() { a\n @pg.only(min: 17) }") == "3:2 nothing follows this annotation"
+    assert found("namespace a\nfn f() { @pg.only(min: 17) g(\"é\"); h() }").starts_with("2:35 start a new line here")
+}
+
+// ---- projection ----
+
+test "an annotation on its own lines becomes a comment, and one inside a line becomes spaces" {
+    let text = "namespace a\n/// Doc.\n@pg.test(error: \"x\")\npub fn f() { }\n@pg.fn pub fn g() { }\n"
+    assert at(text, 17) == "namespace a\n/// Doc.\n//                  \npub fn f() { }\n       pub fn g() { }\n"
+}
+test "docs become comments where an annotation has an empty line, and before what stands alone" {
+    assert at("namespace a\n/// Doc.\n@pg.fn(name: \"n\"\n)\npub fn f() { }", 17) == "namespace a\n//  Doc.\n//              \n \npub fn f() { }"
+    assert at("namespace a\n/// Doc.\n  @pg.fn(name: \"n\"\n  )\npub fn f() { }", 17) == "namespace a\n/// Doc.\n  //              \n// \npub fn f() { }"
+    assert at("namespace a\n/// Doc.\n@pg.sql(\"x\")\n", 17) == "namespace a\n//  Doc.\n//          \n"
+}

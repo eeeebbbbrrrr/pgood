@@ -1,0 +1,52 @@
+/// Each kind of unit that `@pg.only` can stand on. What is wrong for a major does not build, or fails its test.
+namespace gated
+
+/// Fails unless the server's major is in this range.
+fn server_is(min: i32, max: i32) needs { pgsys.Raw } fails { pgood.Error } {
+    let _ = pgsys.SPI_connect()?
+    let _ = pgsys.SPI_execute(pgood.c_string("select 1 / (current_setting('server_version_num')::int / 10000 between $min and $max)::int")?, false, 0)?
+    let _ = pgsys.SPI_finish()?
+}
+
+/// One name, two functions.
+@pg.only(max: 16)
+fn half() -> str { "old" }
+@pg.only(min: 17) fn half() -> str { "new" }
+
+struct Shape {
+    @pg.only(max: 16) old: i32
+    @pg.only(min: 17) new: i32,
+    both: i32
+}
+enum Side {
+    @pg.only(max: 16) Old
+    @pg.only(min: 17)
+    New(i32)
+}
+fn made() -> Side {
+    @pg.only(max: 16) let s: Side = .Old
+    @pg.only(min: 17)
+    let s: Side = .New(
+        17)
+    s
+}
+
+@pg.test
+pub fn each_unit_fits_the_major() needs { pgsys.Raw } fails { pgood.Error } {
+    @pg.only(max: 16) { server_is(15, 16)?; let s = Shape { old: 1, both: 2 }; assert s.old + s.both == 3 && half() == "old" }
+    @pg.only(min: 17) server_is(17, 99)?
+    @pg.only(min: 17)
+    let s = Shape { new: 1, both: 2 }
+    @pg.only(min: 17) assert s.new + s.both == 3 && half() == "new"
+    let n: i32 = match made() {
+        @pg.only(max: 16) .Old => 16
+        @pg.only(min: 17) .New(n) => n
+    }
+    @pg.only(max: 16) assert n == 16
+    @pg.only(min: 17) assert n == 17
+}
+@pg.only(max: 16) @pg.test
+pub fn runs_before_17() needs { pgsys.Raw } fails { pgood.Error } { server_is(15, 16)? }
+@pg.test(conf: "jit=off")
+@pg.only(min: 18)
+pub fn runs_from_18() needs { pgsys.Raw } fails { pgood.Error } { server_is(18, 99)? }

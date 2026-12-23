@@ -14,7 +14,7 @@ priv fn result(k: source.Kind, e: str) -> str { match k { .Nothing => e.clone(),
 priv fn zero(k: source.Kind) -> str { match k { .Nothing => "()", .Int4 => "0i32", .Int8 => "0i64", .Bool => "false", .Text | .Address => "0u64" } }
 
 /// `testing`: also what `pgood test` asks for: faults, and what a test left behind.
-pub fn glue(items: Vec<source.Item>, testing: bool) -> Glue fails { Twice } {
+pub fn glue(items: Vec<source.Export>, testing: bool) -> Glue fails { Twice } {
     let seen: Map<str, str> = Map.new()
     let g = Glue { services: "std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core", blood: "", c: "", functions: "", tests: "", exports: ["Pg_magic_func"] }
     g.blood = "/// Written by pgood. The exports of the library: C calls these.\nnamespace glue\n\n@export(\"pgood_trapped\") pub fn trapped(code: i32, msg: [u8]) { provide { ${g.services} } { pgood.trapped(code, msg) } }\n@export(\"pgood_report\") pub fn report() { provide { ${g.services} } { pgood.report() } }\n"
@@ -34,10 +34,10 @@ pub fn glue(items: Vec<source.Item>, testing: bool) -> Glue fails { Twice } {
 }
 
 /// A body that calls the author's function and hands over what it fails with.
-priv fn guarded(i: source.Item, args: str) -> str { if i.fallible { "try { ${i.full_name()}($args)? } catch { e => pgood.hand_over(e) }" } else { "${i.full_name()}($args)" } }
+priv fn guarded(i: source.Export, args: str) -> str { if i.fallible { "try { ${i.full_name()}($args)? } catch { e => pgood.hand_over(e) }" } else { "${i.full_name()}($args)" } }
 
 /// `_PG_init`: the author's function, then the hooks, which cannot fail. A library that does not load leaves none behind.
-priv fn Glue.add_init(mut g: Glue, own: Option<source.Item>, hook: bool) {
+priv fn Glue.add_init(mut g: Glue, own: Option<source.Export>, hook: bool) {
     let body = match own { .Some(i) => "${guarded(i, "")}\n    if !pgood.waiting().is_null() { return }", .None => "" }
     if hook {
         g.blood.push("extern service Hooks { @c_symbol(\"entry_pgood_hook_emit_log\") fn emit_log() -> std.ffi.MutPtr<()>; @c_symbol(\"pgood_prev_emit_log\") fn emit_log_prev() -> std.ffi.MutPtr<u64>; }\n")
@@ -49,7 +49,7 @@ priv fn Glue.add_init(mut g: Glue, own: Option<source.Item>, hook: bool) {
 }
 
 /// What Postgres calls through a pointer. The rest of a hook's chain runs when Blood has returned.
-priv fn Glue.add_callback(mut g: Glue, i: source.Item) {
+priv fn Glue.add_callback(mut g: Glue, i: source.Export) {
     let symbol = i.symbol()
     let log = i.role == .LogHook
     g.blood.push("@export(\"$symbol\") pub fn $symbol(a0: u64) { provide { ${g.services} } { ${guarded(i, "a0")} } }\n")
@@ -60,7 +60,7 @@ priv fn Glue.add_callback(mut g: Glue, i: source.Item) {
     g.c.push("}\n")
 }
 
-priv fn Glue.add(mut g: Glue, i: source.Item) {
+priv fn Glue.add(mut g: Glue, i: source.Export) {
     let symbol = i.symbol()
     let params: Vec<str> = []
     let args: Vec<str> = []

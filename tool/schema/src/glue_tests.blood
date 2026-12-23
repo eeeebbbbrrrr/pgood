@@ -1,6 +1,7 @@
 namespace schema
 
-priv fn made(text: str) -> Glue { try { glue(source.scan("a.blood", text)?.items, false)? } catch { _ => Glue { services: "", blood: "", c: "", functions: "", tests: "", exports: [] } } }
+priv fn exported(text: str) -> Vec<source.Export> { try { source.exports(source.read("a.blood", text)?)? } catch { _ => [] } }
+priv fn made(text: str) -> Glue { try { glue(exported(text), false)? } catch { _ => Glue { services: "", blood: "", c: "", functions: "", tests: "", exports: [] } } }
 
 test "a function that can fail hands its error over, and text is converted" {
     let g = made("namespace a\n@pg.fn pub fn run(q: str, n: i64) -> i32 fails { E } { 1 }")
@@ -20,7 +21,7 @@ test "tests are created apart from the functions" {
     assert g.tests.contains("create function pgood_tests.\"t\"() returns void")
 }
 test "two items of one name are refused" {
-    let r = try { let _ = glue(source.scan("a.blood", "namespace a\n@pg.fn pub fn t() { }\nnamespace b\n@pg.fn pub fn t() { }")?.items, false)?; "" } catch { Twice { first, second, .. } => "$first $second", _ => "?" }
+    let r = try { let _ = glue(exported("namespace a\n@pg.fn pub fn t() { }\nnamespace b\n@pg.fn pub fn t() { }"), false)?; "" } catch { Twice { first, second, .. } => "$first $second" }
     assert r == "a.blood:2 a.blood:4"
 }
 test "only the test build has the support for tests" {
