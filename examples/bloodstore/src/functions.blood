@@ -57,10 +57,6 @@ fn key_set(keys: [Option<str>]) -> Store {
 
 // ---- read it
 
-/// The value of a key.
-@pg.fn(name: "fetchval", immutable, parallel_safe) @pg.operator(name: "->")
-pub fn value_of(m: Store, key: view str) -> Option<view str> from { m } { m.get(key) }
-
 /// The values of some keys, in their order.
 @pg.fn(immutable, parallel_safe) @pg.operator(name: "->")
 pub fn slice_array(m: Store, keys: [Option<str>]) -> Vec<Option<str>> {
@@ -71,10 +67,6 @@ pub fn slice_array(m: Store, keys: [Option<str>]) -> Vec<Option<str>> {
 @pg.fn(name: "slice", immutable, parallel_safe)
 pub fn slice_of(m: Store, keys: [Option<str>]) -> Store { m.slice(key_set(keys)) }
 
-/// Whether it has the key.
-@pg.fn(immutable, parallel_safe) @pg.operator(name: "?", restrict: "contsel", join: "contjoinsel")
-pub fn exist(m: Store, key: view str) -> bool { m.find(key).is_some() }
-
 /// Whether it has one of the keys.
 @pg.fn(immutable, parallel_safe) @pg.operator(name: "?|", restrict: "contsel", join: "contjoinsel")
 pub fn exists_any(m: Store, keys: [Option<str>]) -> bool { keys.any { k => k is .Some(k) && m.find(k).is_some() } }
@@ -82,10 +74,6 @@ pub fn exists_any(m: Store, keys: [Option<str>]) -> bool { keys.any { k => k is 
 /// Whether it has all of the keys.
 @pg.fn(immutable, parallel_safe) @pg.operator(name: "?&", restrict: "contsel", join: "contjoinsel")
 pub fn exists_all(m: Store, keys: [Option<str>]) -> bool { keys.all { k => k is .None || k is .Some(k) && m.find(k).is_some() } }
-
-/// Whether it has the key, with a value that is not NULL.
-@pg.fn(immutable, parallel_safe)
-pub fn defined(m: Store, key: view str) -> bool { m.get(key).is_some() }
 
 @pg.fn(immutable, parallel_safe)
 pub fn akeys(m: Store) -> Vec<str> { [m.key(i).to_owned() for i in 0..m.len()] }

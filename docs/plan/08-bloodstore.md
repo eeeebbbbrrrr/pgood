@@ -37,14 +37,14 @@ values              all value bytes, in key order
 
 - **Eight bytes of overhead per pair**, the same as hstore.
 - **Keys sort by length, then bytes**, as in hstore. Most steps of a binary search then compare two integers and never touch the key.
-- **Everything a search needs comes first.** For a toasted value, `->` reads a 2 kB slice. If the key area is longer, it reads the rest of that. Then it reads one value. `?` stops after the keys.
-- **Compression.** With `pglz`, Postgres can fetch only enough compressed data to cover a slice. With `lz4` it fetches all of it (VERIFIED, `detoast_attr_slice`). So the gain is largest for uncompressed values, then `pglz`. The README says so and shows `ALTER TABLE .. SET STORAGE EXTERNAL`.
+- **Everything a search needs comes first.** For a toasted value, `->` reads a 2 kB slice. If the lengths or the keys go on after that, it reads up to their end. Then it reads one value. `?` stops after the keys. A value of up to 2 kB is read where it lies.
+- **Compression.** With `pglz`, Postgres can fetch only enough compressed data to cover a slice. With `lz4` it fetches all of it (VERIFIED, `detoast_attr_slice`), once for each piece, and PGOOD does not tell which method a value has. So the gain is largest for uncompressed values, then `pglz`. The README says so and shows `ALTER TABLE .. SET STORAGE EXTERNAL`.
 - **When not to slice.** A function that touches most of the value, such as `bloodstore_out` or `||`, detoasts once. Slicing is only for lookups on toasted values.
 - **Duplicate keys:** the first wins. hstore's documentation does not promise which one is kept, so comparisons with it leave duplicates out.
 - **Text is UTF-8**, whatever the encoding of the database.
 - **The binary protocol has hstore's form**, not this one, so a driver that reads hstore reads `bloodstore`. `recv` takes keys in any order and checks bounds, NULL keys and UTF-8. A malformed value is an ERROR, never a trap.
 
-This is what `@derive(bind.Pack)` makes of a struct with the two fields `ends` and `text`. The spec had a `flat` type here (03, section 9.2), read in place; STORE-P1 showed that it works, but the generator does not build flat types yet. Until it does, every call copies the value once.
+This is what `@derive(bind.Pack)` makes of a struct with the two fields `ends` and `text`. The spec had a `flat` type here (03, section 9.2), read in place; STORE-P1 showed that it works, but the generator does not build flat types yet. Until it does, every call copies the value once, except for the lookups `->`, `?` and `defined`: they take the stored bytes as `pgood.Bytea` and read them in pieces (`lookup.blood`). That code knows how PGOOD packs a struct, which a flat type would make unnecessary.
 
 ## 3. What it looks like
 
@@ -135,7 +135,7 @@ Subscripting is the awkward one. `SubscriptRoutines` has two function pointers, 
 | ID | Question | Expected | If not |
 |---|---|---|---|
 | STORE-P1 | Can 03's flat types describe a head, two arrays and bytes, read in place? | **RAN: yes**, once `FlatRef` gained `rest` ([`flat`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/types/flat)) | a hand-written view over `[u8]`, with no `Raw` |
-| STORE-P2 | Does the sliced lookup keep its advantage once parsing is included, for `EXTERNAL`, `pglz` and `lz4`? | clearly for the first two | detoast fully under `lz4` |
+| STORE-P2 | Does the sliced lookup keep its advantage once parsing is included, for `EXTERNAL`, `pglz` and `lz4`? | **RAN on 18.7** for the first two, 200 maps of 970 kB: `EXTERNAL` 26 ms against hstore's 208, `?` 20 against 213, `pglz` 132 against 206. For 1,000,000 small maps, 153 against 111. `lz4` was not measured. | detoast fully under `lz4` |
 | STORE-P3 | How large is the pair index, and where should the hash limit be? | up to twice hstore's | make `bloodstore_pair_ops` the recommendation for `@>` |
 | STORE-P4 | Can the rules express `SubscriptRoutines`? | yes, with one addition | raw, as in section 6 |
 

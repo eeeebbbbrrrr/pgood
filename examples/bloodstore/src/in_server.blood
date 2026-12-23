@@ -104,3 +104,14 @@ pub fn collected_in_parallel() needs { pgood.testing.Server } fails { pgood.Erro
     let _ = ask("select set_config('max_parallel_workers_per_gather', '0', true)")?
     assert ask("select bool_and(a.m = b.m) and count(*) = 10 from shared a join ($query) b using (part)")? == "t"
 }
+/// Lookups in maps that lie outside the row, in pieces, compressed and not. One has more keys than the first piece holds.
+@pg.test pub fn lookups_in_large_maps() needs { pgood.testing.Server } fails { pgood.Error } {
+    let _ = ask("create temp table large (n int, plain bloodstore, packed bloodstore)")?
+    let _ = ask("alter table large alter plain set storage external")?
+    let _ = ask("insert into large select n, m, m from (select n, bloodstore(array_agg('é' || i), array_agg(case when i % 10 > 0 then i || repeat('ü', 100000 / n) end)) m from (values (3), (200), (1000)) s(n), generate_series(1, n) i group by n) x")?
+    assert ask("select bool_and(pg_column_size(plain) > 100000) from large")? == "t"
+    for m in ["plain", "packed"] {
+        assert ask("select bool_and($m -> ('é' || i) is not distinct from v) and count(*) = 1203 from (select n, $m, (each($m)).* from large) l(n, $m, key, v), lateral substr(key, 2) i")? == "t"
+        assert ask("select bool_and($m ? 'é3' and not $m ? 'é0' and defined($m, 'é3') and not defined($m, 'é10') and $m -> 'nothing' is null) from large")? == "t"
+    }
+}

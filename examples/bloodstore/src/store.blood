@@ -22,12 +22,17 @@ priv fn Store.end(s: Store, i: u64) -> u32 { std.bytes.load_u32_le(s.ends, i * 4
 priv fn Store.after(s: Store, i: u64) -> u64 { (s.end(i) & ~NULL).to_u64() }
 
 pub fn Store.key(s: Store, i: u64) -> view str from { s } { s.text[if i == 0 { 0 } else { s.after(i - 1) }..s.after(i)] }
+/// How long all keys are together.
+fn Store.keys_len(s: Store) -> u64 { if s.len() == 0 { 0 } else { s.after(s.len() - 1) } }
+/// Where a value is, counted from the start of the values. `.None` for NULL.
+fn Store.value_span(s: Store, i: u64) -> Option<(u64, u64)> {
+    let at = s.len() + i
+    if s.end(at) & NULL != 0 { .None } else { .Some((if i == 0 { 0 } else { s.after(at - 1) }, s.after(at))) }
+}
 /// `.None` for NULL.
 pub fn Store.value(s: Store, i: u64) -> Option<view str> from { s } {
-    let n = s.len()
-    if s.end(n + i) & NULL != 0 { return .None }
-    let values = if n == 0 { 0 } else { s.after(n - 1) }
-    .Some(s.text[values + (if i == 0 { 0 } else { s.after(n + i - 1) })..values + s.after(n + i)])
+    let .Some((from, to)) = s.value_span(i) else { return .None }
+    .Some(s.text[s.keys_len() + from..s.keys_len() + to])
 }
 
 /// The order of keys.

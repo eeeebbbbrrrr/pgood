@@ -1,0 +1,54 @@
+/// Looking up one key without reading the rest: of a map that Postgres stores outside its row, only the pieces that count.
+namespace bloodstore
+
+/// The value of a key.
+@pg.fn(name: "fetchval", immutable, parallel_safe) @pg.operator(name: "->")
+pub fn value_of(cx: pgood.Context, @pg.arg(type: "bloodstore") m: pgood.Bytea, key: view str) -> Option<str> needs { pgood.Mem } fails { pgood.Error } {
+    let f = front(cx, m)?
+    let .Some(i) = f.keys.find(key) else { return .None }
+    let .Some((from, to)) = f.keys.value_span(i) else { return .None }
+    .Some(text_of(piece(cx, m, f.values_at + from, to - from)?)?)
+}
+/// Whether it has the key.
+@pg.fn(immutable, parallel_safe) @pg.operator(name: "?", restrict: "contsel", join: "contjoinsel")
+pub fn exist(cx: pgood.Context, @pg.arg(type: "bloodstore") m: pgood.Bytea, key: view str) -> bool needs { pgood.Mem } fails { pgood.Error } { front(cx, m)?.keys.find(key).is_some() }
+/// Whether it has the key, with a value that is not NULL.
+@pg.fn(immutable, parallel_safe)
+pub fn defined(cx: pgood.Context, @pg.arg(type: "bloodstore") m: pgood.Bytea, key: view str) -> bool needs { pgood.Mem } fails { pgood.Error } {
+    let keys = front(cx, m)?.keys
+    keys.find(key) is .Some(i) && keys.value_span(i).is_some()
+}
+
+/// What a search needs, and what comes first in a stored map: all lengths and all keys. Of the values, only where they begin.
+struct Front { keys: Store, values_at: u64 }
+
+/// How much to read at first: about what Postgres keeps in one piece outside the row.
+const FIRST: u64 = 2000
+
+// PGOOD stores a byte of its own, then `ends` and `text`, each after its length.
+fn front(cx: pgood.Context, m: pgood.Bytea) -> Front needs { pgood.Mem } fails { pgood.Error } {
+    let b = piece(cx, m, 0, FIRST)?
+    if b.is_empty() || b[0] != 1 { fail damaged() }
+    let (size, ends_at) = length(b, 1)?
+    b = at_least(cx, m, b, ends_at + size + 10)?
+    let (_, keys_at) = length(b, ends_at + size)?
+    let keys = Store { ends: b[ends_at..ends_at + size].to_vec(), text: "" }
+    let values_at = keys_at + keys.keys_len()
+    b = at_least(cx, m, b, values_at)?
+    if b.len() < values_at { fail damaged() }
+    keys.text = text_of(b[keys_at..values_at])?
+    Front { keys, values_at }
+}
+/// Bytes of a stored map. One that is no longer than the first piece is read where it lies.
+fn piece(cx: pgood.Context, m: pgood.Bytea, from: u64, len: u64) -> [u8] from { cx, m } needs { pgood.Mem } fails { pgood.Error } {
+    if m.size()? > FIRST { return m.slice(cx, from, len)?.as_bytes()? }
+    let b = m.as_bytes()?
+    b[std.num.min(from, b.len())..std.num.min(from + len, b.len())]
+}
+/// `b`, the start of the map, or a longer start if the map has more and `n` bytes are needed.
+fn at_least(cx: pgood.Context, m: pgood.Bytea, b: [u8], n: u64) -> [u8] from { cx, m, b } needs { pgood.Mem } fails { pgood.Error } {
+    if b.len() >= n || b.len() < FIRST { b } else { piece(cx, m, 0, n)? }
+}
+fn length(b: [u8], at: u64) -> (u64, u64) fails { pgood.Error } { match bind.read_uleb128(b, at) { .Ok { value, next } => (value, next), _ => fail damaged() } }
+fn text_of(b: [u8]) -> str fails { pgood.Error } { std.text.from_utf8_slice(b) catch { _ => fail damaged() } }
+fn damaged() -> pgood.Error { pgood.Error.new(pgsys.ERRCODE_DATA_CORRUPTED, "a stored bloodstore is damaged") }
