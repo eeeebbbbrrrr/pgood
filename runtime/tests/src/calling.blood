@@ -64,3 +64,28 @@ pub fn priced(cx: pgood.Context, amount: f64, currency: view str) -> Option<f64>
         assert pgood.testing.Server.value("select call_int('made_anew(int4)', 1)")? == n
     }
 }
+
+// ---- arrays
+
+@pg.fn pub fn call_array(cx: pgood.Context, name: view str, a: Option<pgood.Array<i32>>) -> Option<pgood.Array<i32>> from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.function(name)?.call((a,))? }
+@pg.fn pub fn call_words(cx: pgood.Context, a: pgood.Array<pgood.Text>, between: view str) -> Option<pgood.Text> from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.function("joined(text[], text)")?.call((a, between))? }
+@pg.fn pub fn call_made(cx: pgood.Context, n: i64) -> Option<i64> needs { pgood.Mem } fails { pgood.Error } {
+    let a = cx.new_array<i64>(n.to_u64())?
+    a.fill { xs => for i in 0..xs.len() { xs[i] = i.to_i64() } }
+    cx.function("total_of(int8[])")?.call((a.finish(),))?
+}
+@pg.sql("create function turned_round(int4[]) returns int4[] language sql as 'select array(select x from unnest($1) with ordinality u(x, n) order by n desc)';
+create function joined(text[], text) returns text language sql as 'select array_to_string($1, $2, ''null'')';
+create function total_of(int8[]) returns int8 language sql as 'select sum(x)::int8 from unnest($1) x';", name: "for_arrays")
+
+@pg.test pub fn arrays_in_calls() needs { pgood.testing.Server } fails { pgood.Error } {
+    for a in ["'{1,2,3}'", "'{1,null,3}'", "'{}'", "'{{1,2},{3,4}}'", "null", "array(select generate_series(1, 5000))"] {
+        assert pgood.testing.Server.value("select call_array('turned_round(int4[])', $a) is not distinct from turned_round($a)")? == "t"
+    }
+    assert pgood.testing.Server.value("select call_words('{a,null,ü}', '-')")? == "a-null-ü"
+    assert pgood.testing.Server.value("select call_made(1000)")? == "499500"
+    for (sql, message) in [("call_array('total_of(int8[])', '{1}')", "argument 1 of the function is bigint[], not integer[]"), ("call_array('plus_one(int4)', '{1}')", "argument 1 of the function is integer, not integer[]"), ("call_int('turned_round(int4[])', 1)", "argument 1 of the function is integer[], not integer")] {
+        let e = pgood.testing.Server.error("select $sql")?
+        assert e.sqlstate() == "42804" && e.message == message
+    }
+}

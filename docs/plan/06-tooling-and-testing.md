@@ -634,7 +634,7 @@ Locking, visibility, invalidation and background workers need more than one conn
 
 It differs from this section so far:
 
-- **Glue covers every annotation that makes an SQL object** (04, section 2.2), and `@pg.test`, `@pg.init`, callbacks and hooks. What `tool/source` reads and nothing builds yet is an error that says so: settings, workers, shared memory, `symbol:`. `WORKS` in `tool/source/src/export.blood` is the list.
+- **Glue covers every annotation that makes an SQL object** (04, section 2.2), and `@pg.test`, `@pg.init`, callbacks and hooks. What `tool/source` reads and nothing builds yet is an error that says so: settings, workers, shared memory. `WORKS` in `tool/source/src/export.blood` is the list.
 - **Gates work in all positions of 00 section 6.3.** A report counts the tests that a major does not have, as in `2 passed, 2 not for pg16`. The gate counts before `conf`, so a setting that only 18 knows starts no server on 17. [`tool/testing/live/gated`](../../tool/testing/live/gated/) has a project with every kind of gate.
 - **`@pg.test` cannot be in a `*_tests.blood` file**, because Blood leaves those out of a library. That is an error with its line.
 - **Settings.** Tests with equal `conf` share a server, and the servers run one after the other. The library is found by its name, so `conf: "shared_preload_libraries=NAME"` preloads it. Tests whose server does not start are reported as not run.

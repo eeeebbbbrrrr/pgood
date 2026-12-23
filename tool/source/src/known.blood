@@ -5,7 +5,7 @@ namespace source
 /// repeat. An argument without a type is a bare word. `*` stands for keys that the annotation's own target defines.
 priv const KNOWN: str = """
     only any min=int max=int
-    fn function name=text schema=text immutable stable volatile strict parallel_safe parallel_restricted parallel_unsafe leakproof window cost=number rows=number security_definer search_path=text support=name returns=text returns_table=text procedure requires=list symbol=text sql=text/bool
+    fn function name=text schema=text immutable stable volatile strict parallel_safe parallel_restricted parallel_unsafe leakproof window cost=number rows=number security_definer search_path=text support=name returns=text returns_table=text procedure requires=list sql=text/bool
     operator function name=text commutator=text negator=text restrict=text join=text hashes merges
     cast function/struct/enum/type implicit assignment explicit inout binary from=name to=name
     trigger function name=text schema=text

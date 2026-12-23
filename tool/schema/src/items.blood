@@ -4,6 +4,8 @@ namespace schema
 /// Everything of the package that ends up in SQL. `sql`: the files that @pg.sql_file names, by their path in the project.
 pub fn entities(items: Vec<source.Item>, exports: Vec<source.Export>, sql: Map<str, str>, major: u32) -> Vec<Entity> fails { Problems } {
     let all = items.filter { i => i.gate.has(major.to_u64()) }
+    let twice = declared_twice(all)
+    if !twice.is_empty() { fail Problems { all: twice } }
     let r = Reader { own: owns(all), paths: Set.new(), schemas: Map.new(), sql: sql.clone(), major, out: [], problems: [] }
     for p in r.own.problems { r.problems.push(p.clone()) }
     for i in all {
@@ -39,6 +41,16 @@ pub struct Reader { own: Owns, paths: Set<str>, schemas: Map<str, str>, sql: Map
 priv fn path_of(i: source.Item) -> str {
     if !(i.kind is .Alone) { return i.path.clone() }
     "${i.namespace_}.${if i.path.is_empty() { "${i.span.file}:${i.span.line}" } else { i.path.clone() }}"
+}
+/// Types of one name. This is told alone: what else would be said mixes up the two.
+priv fn declared_twice(all: Vec<source.Item>) -> Vec<Problem> {
+    let first: Map<str, At> = Map.new()
+    let out: Vec<Problem> = []
+    for i in all { if i.kind is .Struct { .. } | .Enum { .. } | .Refined(_) {
+        if first.lookup(i.path) is .Some(at) { out.push(Problem { code: "PG0302", at: at_span(i.span), why: "a second type called `${i.path}`: two of one name cannot be in one namespace", more: [also(at)] }) }
+        else { first.insert(i.path.clone(), at_span(i.span)) }
+    } }
+    out
 }
 priv fn at_span(s: source.Span) -> At { At { file: s.file.clone(), line: s.line.to_u32(), col: s.col.to_u32() } }
 /// The value without a key, as in @pg.schema("geo").

@@ -77,3 +77,12 @@ test "a trigger function takes nothing in SQL" {
     let s = flat(sql_for("@pg.trigger(name: \"touch\") pub fn t(e: pgapi.TriggerData, cx: pgood.Context) -> pgood.TriggerResult { .Keep }\n@pg.event_trigger pub fn u(e: pgsys.EventTriggerData) { }"))
     assert s.contains("CREATE FUNCTION touch() RETURNS trigger LANGUAGE c") && s.contains("'entry_pgood_trigger_t'") && s.contains("CREATE FUNCTION u() RETURNS event_trigger")
 }
+
+test "two types of one name are told alone, with both places" {
+    let said = sql_for("@pg.type @derive(Copy) pub struct Four { a: i32 }\npub struct Four { b: str }\n@pg.fn pub fn two(p: Four) -> Four { p }")
+    std.test.expect(said, "src/geo.blood:3:1: a second type called `geo.Four`: two of one name cannot be in one namespace [PG0302]\n    the other is at src/geo.blood:2")
+}
+test "one name in two namespaces, or for two majors, is no mistake" {
+    let two = sql_for("@pg.only(max: 17) pub struct Two { a: i32 }\n@pg.only(min: 18) pub struct Two { a: i64 }\n@pg.fn pub fn one(n: i32) -> i32 { n }")
+    assert !two.contains("PG0302") && two.contains("CREATE FUNCTION one")
+}

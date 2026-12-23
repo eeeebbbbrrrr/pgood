@@ -1,0 +1,7 @@
+namespace wrong
+
+@pg.type @derive(Copy, Eq, Show) pub struct Four { a: i32 }
+pub struct Four { b: str }
+@pg.fn pub fn two(p: Four) -> Four { p }
+
+// check src/wrong.blood:4:1: a second type called `wrong.Four`: two of one name cannot be in one namespace [PG0302]

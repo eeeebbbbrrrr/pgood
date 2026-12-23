@@ -807,7 +807,7 @@ Both are `@pg.fn` functions; 04 owns the annotations. Nothing special crosses th
 3. Builds the `fcinfo` itself, because `FunctionCall1` and its kin raise an internal error on NULL.
 4. Checks no privileges, as `FunctionCallInvoke` does not. The documentation says so.
 
-A set, an aggregate, a window function and a procedure are refused. The collation is the database's, or that of `f.collated(oid)`. Types of the author's own and arrays do not go through it.
+A set, an aggregate, a window function and a procedure are refused. The collation is the database's, or that of `f.collated(oid)`. Arrays go in and out as `Array<T>`: the types agree if their elements do. Types of the author's own do not go through it. Blood does not know their OID, which is another in each database and after each `CREATE EXTENSION`, so a call would have to find it by name, in the schema where the extension is now, and keep it no longer than it is true.
 
 ## 11. Aggregates
 

@@ -113,7 +113,6 @@ An annotated item must be `pub`: glue lives in another package, and Blood hides 
 | `returns: "sql type"`, `returns_table: "a, b"` | from the result type | |
 | `procedure` | off | `CREATE PROCEDURE`; result must be `()`. |
 | `requires: [path]` | none | Extra ordering edges. |
-| `symbol: "..."` | derived (section 5.3) | For a changed signature (section 11.3). |
 | `sql: "..."`, `sql: false` | generated | Replaces or omits the statement. The C entry still exists. |
 
 There is no `raw`: a parameter of the type `std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>` is the call itself.
@@ -255,7 +254,7 @@ Datum geo_distance(PG_FUNCTION_ARGS) { ... }    /* the template of 02, section 2
 
 There is one such block per function, and nothing else per function. **The entry point does not compare the number of arguments with the declaration.** SQL that is older than the library is a release-time matter: the tool refuses to change what a released symbol takes (11.3). A person who writes `CREATE FUNCTION` by hand with the wrong arguments gets what C gives.
 
-**Symbols.** `<ext>_<function>`. For a function in a sub-namespace, dots become underscores: `geo.admin.reset` is `geo_admin_reset`. Two items with one symbol are an error that suggests `symbol:`. SQL overloads are separate Blood functions sharing a `name:`.
+**Symbols.** `entry_pgood_fn_<function>`, without the namespace. So two functions of one name in one extension are an error that names both places, also if they are in two namespaces. An author never writes a symbol: a changed function gets another name in Blood (11.3), one that is gone or came from C gets a tombstone (6), and C code that looks for a function by its name has `@pg.export`. SQL overloads are separate Blood functions sharing a `name:`.
 
 **Magic block.** One per library, in C. The version string is the extension version, so `pg_get_loaded_modules()` reports it on 18 and later.
 
@@ -639,7 +638,7 @@ None is open.
 | CODEGEN-W2 | Annotation parser and error codes. **Parser, names, keys, value types and places: done** ([`known.blood`](../../tool/source/src/known.blood)). Numbered codes (2.5) and the rules between the options of `@pg.fn`: **done** | TOOLING-5 | rejection suite for section 2 passes |
 | CODEGEN-W3 | Collector and item model. **Done**; `items.blood` in `tool/schema` makes SQL objects of them | W2 | agrees with `blood map --sig` on every example |
 | CODEGEN-W4 | Which SQL type a type is, and its mistakes. By names instead of a trait and a program (4) | W3 | **done**: a type without one is reported at its line and column |
-| CODEGEN-W5 | Glue, entry points, magic, export list, the function that drops states | W4, RUNTIME-W4, RUNTIME-W5, TYPES-W3, TOOLING-7 | **done** for every annotation of 2.2 that makes an SQL object. `symbol:` is open |
+| CODEGEN-W5 | Glue, entry points, magic, export list, the function that drops states | W4, RUNTIME-W4, RUNTIME-W5, TYPES-W3, TOOLING-7 | **done** for every annotation of 2.2 that makes an SQL object. |
 | CODEGEN-W6 | Graph, order, renderer for functions, types, custom SQL, schemas | W4 | **done**; annotations feed functions, operators, casts, schemas and custom SQL. Graph properties hold; golden SQL installs |
 | CODEGEN-W7 | Operators, casts, ordering, hashing | W5, W6, TYPES-W13 | **done** |
 | CODEGEN-W8 | The `@pg.aggregate` annotation and SQL | W6, TYPES-W15 | **done**: the methods of the state (7.4) |

@@ -69,11 +69,18 @@ priv fn called_function(f: Function, types: [i32], words: [u64], nulls: [bool], 
     pgsys.pfree(space)?
     if null { .None } else { .Some(d.v) }
 }
+/// Blood names an array by its elements, as the number of their type below zero: only the catalogs have the number of the array.
 priv fn agree(sql: u32, blood: i32, what: str) needs { pgsys.Raw } fails { Error } {
-    if sql != blood.to_u32() { fail Error.new(pgsys.ERRCODE_DATATYPE_MISMATCH, "$what of the function is ${c_text(pgsys.format_type_be(pgsys.Oid { v: sql })?.raw())}, not ${c_text(pgsys.format_type_be(pgsys.Oid { v: blood.to_u32() })?.raw())}") }
+    let element = if blood < 0 { pgsys.Oid { v: (0 - blood).to_u32() } } else { pgsys.Oid { v: 0 } }
+    if blood < 0 && pgsys.get_element_type(pgsys.Oid { v: sql })?.v == element.v || blood >= 0 && sql == blood.to_u32() { return }
+    let has = if blood < 0 { pgsys.get_array_type(element)? } else { pgsys.Oid { v: blood.to_u32() } }
+    fail Error.new(pgsys.ERRCODE_DATATYPE_MISMATCH, "$what of the function is ${c_text(pgsys.format_type_be(pgsys.Oid { v: sql })?.raw())}, not ${c_text(pgsys.format_type_be(has)?.raw())}")
 }
 
 impl<T: Shaped> Shaped for Option<T> { fn shape() -> Shape { shape_of<T>() } }
+impl<T: Shaped> Shaped for Array<T> { fn shape() -> Shape { Shape { oid: 0 - shape_of<T>().oid, len: -1, by_value: false, align: 'i' } } }
+impl<T> Element for Array<T> { fn from_word(cx: Context, d: Word) -> Array<T> { Array { v: Contents { d: d.w, at: cx } } } }
+impl<T> IntoCell for Array<T> { fn emit(x: Array<T>, k: Cell -> ()) { k(.Word(x.v.d)) } }
 impl IntoCell for Cell { fn emit(x: Cell, k: Cell -> ()) { k(x) } }
 impl Shaped for () { fn shape() -> Shape { Shape { oid: pgsys.VOIDOID, len: 4, by_value: true, align: 'i' } } }
 impl Element for () { fn from_word(cx: Context, d: Word) -> () { () } }
