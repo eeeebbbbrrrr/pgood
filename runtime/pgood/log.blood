@@ -29,7 +29,7 @@ pub fn warning(m: str) needs { Log } fails { Error } { Log.send(.Warning, Error.
 pub layer Log.Live: Log needs { pgsys.Raw } {
     fn send(level: Level, r: Error) fails { Error } {
         if !pgsys.message_level_is_interesting(level.number()) { return }
-        let d = build(r, level.number())?
+        let d = build(r, level.number(), pgsys.Globals.TopMemoryContext().read())?
         defer release(d)
         pgsys.ThrowErrorData(d)?
     }

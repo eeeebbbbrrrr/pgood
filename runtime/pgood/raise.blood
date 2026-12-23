@@ -41,9 +41,9 @@ pub fn c_string(s: str) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error 
     c_string_in(pgsys.Globals.CurrentMemoryContext().read(), s)?
 }
 
-/// Builds an ErrorData in a context of its own.
-priv fn build(e: Error, level: i32) -> std.ffi.MutPtr<pgsys.ErrorData> needs { pgsys.Raw } fails { Error } {
-    let c = pgsys.AllocSetContextCreateInternal(pgsys.Globals.TopMemoryContext().read(), std.ffi.MutPtr.from_raw(c"pgood error".as_ptr()), 0, 1024, 8192)?
+/// Builds an ErrorData in a context of its own, below `above`.
+priv fn build(e: Error, level: i32, above: std.ffi.MutPtr<pgsys.MemoryContextData>) -> std.ffi.MutPtr<pgsys.ErrorData> needs { pgsys.Raw } fails { Error } {
+    let c = pgsys.AllocSetContextCreateInternal(above, std.ffi.MutPtr.from_raw(c"pgood error".as_ptr()), 0, 1024, 8192)?
     errdefer { let _ = try { pgsys.MemoryContextDelete(c)? } catch { _ => {} } }
     let d = std.ffi.MutPtr.from_raw<pgsys.ErrorData>(pgsys.MemoryContextAllocZero(c, std.mem.size_of<pgsys.ErrorData>())?.raw())
     d.write(pgsys.ErrorData {
@@ -83,10 +83,25 @@ pub fn hand_over(e: Error) needs { pgsys.Raw } {
     if !now.is_null() { set_waiting(std.ffi.MutPtr.null())
         release(now) }
     try {
-        let d = build(e, ERROR)?
+        let d = build(e, ERROR, pgsys.Globals.TopMemoryContext().read())?
         if e.raised { set_waiting(d) } else { defer release(d)
             pgsys.ThrowErrorData(d)? }          // caught at once; adds CONTEXT, like any ereport
     } catch { _ => {} }                         // that error, or the lack of memory for it, is waiting now
+}
+
+/// `ErrorSaveContext` of Postgres 16 and later. Its caller wants to hear of a bad value without an error.
+@derive(Copy) @repr(C) priv struct Soft { tag: u32, occurred: bool, details: bool, error: std.ffi.MutPtr<pgsys.ErrorData> }
+/// The end of an input function. `soft` is `PGOOD_SOFT` of its call: the address of that caller's struct, or 0. An error
+/// that Postgres raised is never soft, because something was interrupted.
+pub fn hand_over_softly(e: Error, soft: u64) needs { pgsys.Raw } {
+    if soft == 0 || !waiting().is_null() { hand_over(e); return }
+    let s = std.ffi.MutPtr.from_raw<Soft>(soft)
+    try {
+        let now = pgsys.Globals.CurrentMemoryContext().read()
+        let d = if s.read().details { build(e, ERROR, now)? } else { std.ffi.MutPtr.null() }
+        s.write(Soft { occurred: true, error: d, ..s.read() })
+        set_null()
+    } catch { _ => {} }                         // no memory for it: that error is waiting
 }
 
 /// Blood names closures and generic functions by a 64-digit hash. A user has no use for it.

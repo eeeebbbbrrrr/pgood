@@ -2,6 +2,7 @@
 
 PgoodCall  *pgood_call;
 uint64		pgood_slot[2];
+uint64		pgsys_session;
 extern void pgood_trapped(int32 code, const uint8 *msg, size_t len);	/* Blood */
 
 /* Called in PG_CATCH. The error becomes a value in a context of its own; the frames above keep running. */

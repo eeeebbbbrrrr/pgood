@@ -774,17 +774,11 @@ It refuses set-returning functions, aggregates and procedures; use SPI. Collatio
 
 02 section 6.4 owns `Held<T>`; it was designed here because aggregates forced it. The obvious home, a `std.hot` box, has 65,536 slots per process (VERIFIED, `std/hot.blood`), and a hash aggregate holds one state for every group. A query with 100,000 groups would fail. All parked state now uses `Held`.
 
-Parking puts the value's own bytes in palloc memory instead. `Held<T>` is one pointer:
-
-```blood
-Held.park(cx, move x)? -> Held<T>
-Held.take(h) -> Option<T>       // leaves .None behind; .None also if the type tag differs
-Held.put(h, move x)
-```
+Parking puts the value's own bytes in palloc memory instead, with `Held.park`, `take` and `put` of 02.
 
 - The block holds `Option<T>`. `take` swaps its bytes with those of a local `.None`, so at every moment exactly one place owns the value.
-- **A trap between `take` and `put`** leaves `.None`. The value leaks, a later call gets `XX000` "state lost after an earlier failure", and the drop callback finds nothing. No double free. RAN: `bounds_check` inside a step, then the callback ran and the backend answered.
-- Blood registers a `MemoryContextCallback` whose function is a generated entry point, `PGOOD_CALLBACK` in 02. It calls `<ext>_drop_state(kind, addr)`, one generated export that switches on the type's number.
+- **A trap between `take` and `put`** leaves `.None`. The value leaks, a later call fails with `pgood.lost()`, and the drop callback finds nothing.
+- A `MemoryContextCallback` drops it: one C function per library, which switches on the type's number.
 - It needs the address of a value on Blood's side. The code takes it from a `Vec` of one element, inside a function that holds the `Vec` as a parameter (rule in 13.1).
 
 RAN on five majors: 300,000 groups in a hash aggregate, each with a `Map` and two rows. The drop callback ran once for each. Another 200,000 states grew the backend by at most 2 MB, against about 152 MB with the callback left out.
@@ -971,7 +965,7 @@ Order: W1, W2, W3, W4 first. They unblock 04's glue and 05's SPI.
 | From | What |
 |---|---|
 | 01 | `NullableDatum`; a generated include header that covers `varatt.h` and `tuplestore.h` per major; `typlen`, `typalign` and OIDs of built-in types as constants; the nothrow class for the varlena macros |
-| 02 | `Held<T>` and `Keep`; the callback entry point; `CallSite` with collation, call-site cache and expression types |
+| 02 | `Held<T>`, `Cache`, `Session`; the callback entry point; collation and expression types of a call, which are not built |
 | 04 | The extended `Pass` set; `@pg.series`, `@pg.type(flat \| packed)`, `trust_domain`, `space:`, `@pg.other`; generated impls of `Labels`, `FromRow` and `IntoRow`; the `<ext>_drop_state` export |
 | 05 | Syscache invalidation for enums and functions; SPI rows and slots use `FromCell` |
 | 06 | Copy counters in test builds; databases in three encodings; value generators for every type in 7.1 |

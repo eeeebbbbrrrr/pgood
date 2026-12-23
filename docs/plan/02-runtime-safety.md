@@ -279,7 +279,7 @@ The body needs no status to return: the waiting error is the status.
 
 If there is no memory to build the error, that failure waits in its place.
 
-**Soft errors.** When an input function was called with an `ErrorSaveContext` in `fcinfo->context` (16 and later) and no Postgres error waits, glue passes the error to `errsave_start` and `errsave_finish` through a wrapper instead. An author's `parse` that fails then works with `pg_input_is_valid` and `COPY ... ON_ERROR ignore`. ASSUMED (P14).
+**Soft errors.** When an input function was called with an `ErrorSaveContext` in `fcinfo->context` (16 and later) and no Postgres error waits, glue ends with `pgood.hand_over_softly(e, soft)` instead of `hand_over`, where C passes `soft` as `PGOOD_SOFT()`. That notes the error where the caller looks for it, and returns NULL. An error that Postgres raised is never soft, because something was interrupted. Built and tested against that struct; `pg_input_is_valid` and `COPY ... ON_ERROR ignore` need glue for an input function.
 
 ### 3.3 Text encoding
 
@@ -470,54 +470,43 @@ RAN: a hundred rows of 100 kB never hold more than one. Keeping `label` past the
 
 ### 6.4 Blood state that outlives a call
 
-A compiled regex, a parsed model, a scan's position or an aggregate's map must survive between calls. Blood offers no way to write an owned value through a raw pointer: `MutPtr.write` requires `Copy` (VERIFIED, `std/ffi/ptr.blood`). Three designs were drafted:
-
-| Option | Verdict |
-|---|---|
-| A `std.hot` box named by a `u64` handle | Rejected. 65,536 slots per process, fewer than the groups of an ordinary hash aggregate, and a box whose guard trapped can never be freed (RUNTIME-P7). |
-| 05's `Slot<T>` over that box | Rejected with it. |
-| **`Held<T>`: the value's own bytes parked in palloc memory** | **Chosen**, for scans, caches, sessions, callback tables and aggregates. No limit, and nothing is stranded. |
+Built, in `runtime/pgood/held.blood`. A compiled regex, a parsed model, a scan's position or an aggregate's map must survive between calls.
 
 ```blood
-@pg.state
 pub struct Model { weights: Vec<f64>, names: Vec<str> }
 
-@pg.fn(name: "score", stable, strict)
-pub fn score(site: pgood.CallSite, x: f64) -> f64 needs { pgood.Mem } fails { pgood.Error } {
-    let m = site.state<Model>() { load_model()? }?
-    m.with { model => model.predict(x) }?
-}
+@pg.fn
+pub fn score(mut model: pgood.Cache<Model>, x: f64) -> f64 fails { pgood.Error } { model.get() { load_model()? }?.predict(x) }
 ```
 
-The generic accessor is ASSUMED (P13). TYPES-P2 ran the mechanism on five majors with a concrete type: 300,000 live states in one hash aggregate, each dropped once, and a trap in the middle of a step.
+**The author sees a `mut` parameter.** It is no SQL argument. Glue takes the value out before the call and puts it back afterwards, so the author needs no service and no annotation on the type, and Blood's ordinary rules cover the rest. An accessor such as `site.state<Model>()` cannot be offered to safe code: a service has no generic operations, and moving a value by its bytes needs `std.Unsafe` (RAN, `syntax_error`).
 
-| Holder | Bound to | Typical use |
+| Author writes | Lives as long as | Typical use |
 |---|---|---|
-| `CallSite` | `fcinfo->flinfo->fn_mcxt` | per-query caches, `fn_extra` |
-| `Session<T>` (`@pg.session`) | `TopMemoryContext`, slot in a generated static | per-backend caches |
-| `Bound<T>` from `cx.bind(move v)` | any context | state for a scan or an aggregate |
+| `mut c: pgood.Cache<T>` | the query's own memory of this call site (`fn_extra`, `fn_mcxt`) | something compiled or loaded once per query |
+| `mut s: pgood.Session<T>` | the session; every function that names the same `T` shares it | caches for the backend |
+| the state of an aggregate, a set or a callback table | the context that glue parks it in | 03 section 11, 05 |
 
-The mechanism:
+`value` is an `Option<T>`; `get` fills it. If the function fails, what it changed stays.
 
-```c
-typedef struct {
-    MemoryContextCallback cb;
-    uint32 kind;                /* which @pg.state type; checked on every access */
-    uint32 state;               /* full, busy or empty */
-    /* the bytes of an Option<T> follow, aligned for T */
-} PgoodHeld;
-```
+**For glue**, all with `pgsys.Raw`:
 
-`Held<T>` in Blood is the address of that block, and `Copy`.
+| Operation | Notes |
+|---|---|
+| `Held.park(cx, kind, dropper, .Some(x))? -> Held<T>` | Parks a value in any memory context. |
+| `cached<T>(flinfo, kind, dropper)?`, `in_session<T>(kind, dropper)?` | Find the block of a `Cache` or `Session`, or add an empty one. |
+| `h.take() -> Option<T>`, `h.put(option)` | Around the call. `put` runs on failure too. |
+| `h.address()`, `Held.at<T>(p)` | A block is one address, such as an aggregate's `internal`. Who has one must know its `T`. |
+| `kind_at(p)`, `Held.at<T>(p).drop()` | For the dropper. |
+| `lost()` | The error for a state that a trap has taken, where a new one would give a wrong answer. |
 
-- **Access takes and puts back.** `with` swaps the bytes with a local `.None`, runs the closure on the local, and swaps them back. At every moment exactly one place owns the value. 03 section 11.2 has the rules for doing this safely; the code is in the one minting file.
-- **`kind` and `state` replace what `std.hot` checks.** A wrong type or a second access while the first is running is `XX000`, not a trap and not undefined behavior.
-- **After a trap inside `with`** the block is empty. The value leaks. `CallSite` and `Session` build a new one; `Bound` and aggregates fail with `XX000`, "state lost after an earlier failure". The drop callback finds nothing, so there is no double free (RAN, TYPES-P2).
-- **Dropping needs the concrete type**, and an `@export` cannot be generic. So glue has one `<ext>_drop_state(kind, addr)` per library, with an arm for each `@pg.state`, series, aggregate and callback-table state type. The reset callback calls it through the no-throw entry point.
-- Dropping runs only compiler-generated code. No user-defined destructor was found in Blood, so the callback cannot call back into Postgres.
-- **The state borrows nothing.** `park` requires `std.Storable`, which excludes views, so a `Text` cannot be cached by accident. Section 6.6 is the way to keep one.
-- It relies on moving a value by copying its bytes, which Blood does not document. `std.hot` does the same. TYPES-P2 is a conformance probe for it.
-- **State made in the postmaster** and used in a backend after `fork` RAN with a `std.hot` box (RUNTIME-P1), not with `Held` (RUNTIME-P19).
+- **Dropping needs the concrete type**, and Blood can neither export a generic function nor store the address of one (RAN). So glue numbers the types that a library parks, and writes one callback per library: `match pgood.kind_at(p) { 0 => pgood.Held.at<Model>(p).drop(), .. }`. The address of its C entry point is the `dropper`. The number of the type is also what `cached` looks for.
+- The block is in palloc memory: a `MemoryContextCallback`, the number, and the bytes of an `Option<T>`. There is no limit on how many. A `std.hot` box was rejected because it has 65,536 slots per process.
+- **After a trap** between `take` and `put` the block is empty and the value leaks. The callback finds nothing, so nothing is freed twice (RAN).
+- **The state borrows nothing.** `std.Storable` excludes views, so a `Text` cannot be kept by accident. Keep its `str`.
+- Dropping runs only code that the compiler makes, so it cannot call Postgres.
+- It relies on moving a value by copying its bytes, which Blood does not document. `std.hot` does the same, and the tests here would show a change.
+- `FuncCallContext` uses `fn_extra` too. A set-returning function that has a `Cache` must keep its rows' state in one `Held`, and not call `init_MultiFuncCall`.
 
 ### 6.5 When Postgres aborts
 
@@ -529,23 +518,6 @@ typedef struct {
 | Anything when Blood trapped | Blood owners leak (section 4.3). Contexts are still cleaned up. |
 
 No PGOOD code needs a transaction callback to clean up Blood memory. Architecture P1 measured no growth in backend memory over 300,000 caught errors. P5 adds that no contexts are left behind.
-
-### 6.6 Keeping a Postgres value
-
-A scan that keeps the last key it saw needs a `Text` that outlives the call, and an anchored handle cannot be stored. The value and the context it lives in therefore have one owner. A state struct declares a place for the value, glue parks a block beside the state with a **child context of its own**, and the author's function gets a handle to it for the length of the call:
-
-```blood
-pub fn largest(mut last: Keep, t: Text) -> bool needs { Mem, Keeping } fails { Error } {
-    let bigger = match Keeping.get(last) { .Some(old) => Mem.as_str(t)?.len > Mem.as_str(old)?.len, .None => true }
-    if bigger { Keeping.set(mut last, t)? }      // resets the child context, copies `t` into it
-    bigger
-}
-```
-
-- `get` lends the value from the handle, and `set` is a service operation that takes the handle `mut`. So a value read before a `set` cannot be used after it, although the `set` freed it.
-- Only glue makes a `Keep`, once per call, anchored to the context that the block lives in. It cannot be stored, returned or made by the author.
-- Nothing is checked at run time. These are compile errors: using a value from `get` after a `set`, storing one, storing the `Keep`, returning it, and making one ([`api`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/api): CHECKED, not run in a server; RUNTIME-P22).
-- An author with a different need copies the value into Blood memory, or keeps a raw pointer through `pgsys` and is responsible for it.
 
 ## 7. Interrupts, stack and signals
 
@@ -787,11 +759,11 @@ Open:
 | RUNTIME-W4 | `Error`, `hand_over`, `recover`, `discard`, `Log`, encoding rules | W2, BINDINGS-W5 | **done**: every field arrives, and text in UTF-8, LATIN1 and SQL_ASCII. The model of AR-12 still agrees |
 | RUNTIME-W5 | `Mem`, children, `scratch`, `keep`, anchors (replaces AR-6) | W2, BINDINGS-W6 | **done**: the rejection table is a test ([`misuse`](../../tool/testing/live/misuse/)), and leaked contexts are counted after every test. One kind of context |
 | RUNTIME-W6 | Take subtransactions out of the runtime | W1 | **done** in the probes: no file of the runtime names them, and `subtransactions` and `cancel` passed. The generator still has to emit the three signatures of 5.3 |
-| RUNTIME-W7 | `Held`, `CallSite`, `Session`, `Bound`, `Keep` | W5, CODEGEN-W5 | P13; P22; 100,000 queries show no growth; no value is dropped twice or reused under a second type |
+| RUNTIME-W7 | `Held`, `Cache`, `Session` | W5 | **done** in the runtime: 100,000 values are each dropped once, and a trap frees none twice. Glue has to add the parameters and the dropper. `Keep` is withdrawn: a state keeps the `str` |
 | RUNTIME-W8 | Stack lints: large local arrays, recursion without a check | W2 | each lint has a program it refuses |
 | RUNTIME-W9 | No-throw entry point, `CallbackSafe` | W2 | P15 and P20 through the real API; a callback that runs SQL fails to compile |
 | RUNTIME-W10 | `_PG_init` body with steps | W2, CODEGEN-W5 | P17 |
-| RUNTIME-W11 | Soft errors from input functions | W4 | P14 |
+| RUNTIME-W11 | Soft errors from input functions | W4 | **done** in the runtime; P14 needs glue |
 | RUNTIME-W13 | Two-library, parallel-worker and replaced-library suites | W2, TOOLING-9 | pass on every major and OS; V7 gives the build-id error |
 | RUNTIME-W14 | Benchmarks for section 11 on a quiet machine, server without assertions | W2 | numbers recorded per release; a change over 20% needs a reason |
 | RUNTIME-W15 | Fault injection: fail the Nth `palloc` inside every wrapper | W2, TOOLING-12 | no run skips a `defer`; the backend always answers afterwards, except that a function that sets `ExitOnAnyError` must end the session |
@@ -809,6 +781,6 @@ Open:
 |---|---|
 | 01 | Wrappers written with `PGOOD_WRAP`; which functions are nothrow; C accessors for `volatile` globals; SQLSTATE constants |
 | 03 | Reads and builders over generated wrappers; lender rules for every borrowed type |
-| 04 | The entry point templates in 2.1, and the ending in 3.2; `<ext>_drop_state`; `CallSite` as a non-SQL parameter; `@pg.state`, `@pg.session`; soft errors in input functions |
+| 04 | The entry point templates in 2.1, and the ending in 3.2; `<ext>_drop_state`; `Cache` and `Session` as parameters, and the dropper (6.4); `hand_over_softly` in input functions |
 | 07 | Which functions release and which abort (2.5); which callbacks may not raise; linear results for what must be ended (5.3) |
 | 06 | A version script on Linux; the state check in the test runner |

@@ -16,6 +16,7 @@ typedef struct PgoodCall
 
 extern PgoodCall *pgood_call;
 extern uint64 pgood_slot[2];	/* an address and a length, which Blood reads back as a view (03, section 13.1) */
+extern uint64 pgsys_session;	/* Blood: the values that it keeps for the session (held.blood) */
 extern ErrorData *pgood_catch(MemoryContext cxt);
 extern void pgood_report(void);	/* Blood: what a callback that must not raise does with an error */
 extern void pgood_raise(void) __attribute__((noreturn));
@@ -34,6 +35,14 @@ extern void pgood_raise(void) __attribute__((noreturn));
 	CALL; \
 	if (unlikely(c_.error)) { FAILED(); } \
 	pgood_call = c_.outer
+
+/* For an input function: where its caller wants an error to be noted and not raised, or 0. */
+#if PG_VERSION_NUM >= 160000
+#include "nodes/miscnodes.h"
+#define PGOOD_SOFT() (fcinfo->context && IsA(fcinfo->context, ErrorSaveContext) ? (uint64) fcinfo->context : 0)
+#else
+#define PGOOD_SOFT() 0
+#endif
 
 /* The body of the entry point for emit_log_hook. The message is still on Postgres's error stack, so nothing here may touch
  * that: a trap is forgotten, and the message goes on. */

@@ -848,7 +848,7 @@ pgrx reaches these only through raw bindings. A search of `pgrx/src` and the exa
 |---|---|---|
 | N1 | 02 | Releases that do nothing after an error. **There** (2.5). |
 | N2 | 02 | For a worker's loop: the generated `AbortCurrentTransaction`, restore the context, `pgood.discard`. **Ran** in [`callbacks`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api/callbacks). |
-| N3 | 02 | `Keep` (02, 6.6); `Error.log()`; an error level for `FATAL`; `CallbackSafe` extended with atomics and `set_latch`. |
+| N3 | 02 | `Error.log()`; an error level for `FATAL`; `CallbackSafe` extended with atomics and `set_latch`. |
 | N4 | 03 | A cell reader that detoasts in a service operation and hands a **pure** conversion trait the borrowed bytes. A trait method cannot detoast. `SlotWriter`, `Rows` and row deforming use the same trait. |
 | N5 | 04, 07 | Companion lookup, author services backed by C statics, hook wrappers, `_PG_init` ordering, vtable emission from 01's struct table, and error mapping for `service_wiring` in glue. |
 | N6 | 01 | Per major: hook and callback typedefs, vtable structs with member order, syscache identifiers and catalog columns, node tags, nothrow classification of `SetLatch` and `pg_atomic_*`. |
@@ -862,7 +862,7 @@ The list stays for its evidence. Items 2 and 3 were about frames that C kept; 02
 2. **Section 3.4.** `aborted` holds "the current transaction nest level", with 0 meaning not aborted. Outside a transaction the level is 0, so an error in a worker loop, `ClientAuthentication` or `_PG_init` would not mark the frame. Now an error waits whatever the level is.
 3. **Section 3.3, step 2.** The catch path must also restore the interrupt holdoff counts. Without it, releasing an LWLock in `defer` aborts an assert-enabled server (RAN). Now that release does nothing.
 4. **Section 6.4, step 4.** `pgood.FromDatum` as a trait cannot detoast or allocate, because trait methods cannot declare `needs` (RAN). See N4.
-5. **Section 4.3.** Anchored values cannot be stored in callback state (RAN, checked). 02 section 6.6 keeps one beside the state.
+5. **Section 4.3.** Anchored values cannot be stored in callback state (RAN, checked). A state keeps the `str` or the bytes (02, section 6.4).
 6. **Section 9** assigns SRFs to 05. This document leaves them to 03, following its own brief. Triggers are in section 10.
 
 For 00's upstream list: **U6**, a public `MutPtr.view_mut(len)`; **U7**, address-based atomics under `std.Unsafe`. U8 is withdrawn, since `Held` replaced the box.

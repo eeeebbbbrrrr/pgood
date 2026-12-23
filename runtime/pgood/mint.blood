@@ -34,3 +34,19 @@ pub fn address_of_one<T: ?Discard>(x: view T) -> u64 needs { std.Unsafe, Core } 
     std.ffi.MutPtr.from_raw<Ref<T>>(s).write(Ref { v: x })
     std.ffi.MutPtr.from_raw<Span>(s).read().p
 }
+/// The same for elements that cannot be copied. Their bytes may be moved, never doubled.
+pub fn address_in<T>(v: [T]) -> u64 needs { std.Unsafe, Core } {
+    let s = Core.slot().raw()
+    std.ffi.MutPtr.from_raw<Slice<T>>(s).write(Slice { v })
+    std.ffi.MutPtr.from_raw<Span>(s).read().p
+}
+priv fn copy_words(to: u64, from: u64, n: u64) needs { std.Unsafe } {
+    let (x, y) = (std.ffi.MutPtr.from_raw<u8>(to), std.ffi.Ptr.from_raw<u8>(from))
+    for i in 0..n { x.write_at(i, y.read_at(i)) }
+}
+priv fn swap_words(a: u64, b: u64, n: u64) needs { std.Unsafe } {
+    let (x, y) = (std.ffi.MutPtr.from_raw<u64>(a), std.ffi.MutPtr.from_raw<u64>(b))
+    for i in 0..n / 8 { let t = x.read_at(i); x.write_at(i, y.read_at(i)); y.write_at(i, t) }
+    let (c, d) = (std.ffi.MutPtr.from_raw<u8>(a), std.ffi.MutPtr.from_raw<u8>(b))
+    for i in n / 8 * 8..n { let t = c.read_at(i); c.write_at(i, d.read_at(i)); d.write_at(i, t) }
+}

@@ -1,0 +1,90 @@
+/// Blood values that outlive a call (02 section 6.4). They are parked in Postgres memory, and dropped with it.
+///
+/// An author names one as a parameter, which is no SQL argument:
+///
+///     @pg.fn pub fn score(mut model: pgood.Cache<Model>, x: f64) -> f64 fails { pgood.Error } { model.get() { load()? }?.predict(x) }
+///
+/// Generated code takes the value out before the call and puts it back afterwards, so at every moment one place owns it.
+/// After a trap nobody does: the value leaks, the block stays empty, and nothing is freed twice.
+namespace pgood
+
+/// What the function kept from its last call in this place of this query. `.None` the first time, and after a trap.
+pub struct Cache<T> { pub value: Option<T> }
+/// The same for the whole session, and for every function that names the same type.
+pub struct Session<T> { pub value: Option<T> }
+
+/// The value, which `make` makes if there is none.
+pub fn Cache.get<T: std.Storable>(mut c: Cache<T>, make: () -> T fails E) -> view T from { c, make } fails { E } { kept(mut c.value, make)? }
+pub fn Session.get<T: std.Storable>(mut s: Session<T>, make: () -> T fails E) -> view T from { s, make } fails { E } { kept(mut s.value, make)? }
+priv fn kept<T: std.Storable>(mut v: Option<T>, make: () -> T fails E) -> view T from { v, make } fails { E } {
+    if v is .None { v = .Some(make()?) }
+    loop { match v { .Some(x) => return x, .None => {} } }        // once
+}
+
+// ---- for generated code
+
+/// The address of a block: this header, then the bytes of an `Option<T>`. Whoever has one must know its `T`.
+@derive(Copy) pub struct Held<T> { priv p: u64 }
+/// `kind` numbers the types that a library parks. `next` links the blocks of one call site, or of the session.
+@derive(Copy) @repr(C) priv struct Block { callback: pgsys.MemoryContextCallback, next: u64, kind: u64 }
+
+/// Parks `x` in `cx`. When `cx` is reset or deleted, Postgres calls `dropper` with the address: a C function that comes to
+/// `Held.at(p).drop()` for the type that `kind_at(p)` says.
+pub fn Held.park<T: std.Storable>(cx: std.ffi.MutPtr<pgsys.MemoryContextData>, kind: u64, dropper: u64, move x: Option<T>) -> Held<T> needs { pgsys.Raw } fails { Error } {
+    let p = pgsys.MemoryContextAlloc(cx, std.mem.size_of<Block>() + std.mem.size_of<Option<T>>())?.raw()
+    let h: Held<T> = Held { p }
+    let callback = pgsys.MemoryContextCallback { func: std.ffi.CFn.from_raw(dropper), arg: std.ffi.MutPtr.from_raw(p), next: std.ffi.MutPtr.null() }
+    let b = std.ffi.MutPtr.from_raw<Block>(p)
+    b.write(Block { callback, next: 0, kind })
+    started<T>([.None], h.bytes())
+    pgsys.MemoryContextRegisterResetCallback(cx, std.ffi.MutPtr.from_raw(p))?       // the first field
+    h.put(move x)
+    h
+}
+pub fn Held.at<T>(p: u64) -> Held<T> needs { std.Unsafe } { Held { p } }
+/// What to keep where `at` finds it again, such as an aggregate's state of type `internal`.
+pub fn Held.address<T>(h: Held<T>) -> u64 { h.p }
+/// `.None` if it is empty, or already taken.
+pub fn Held.take<T: std.Storable>(h: Held<T>) -> Option<T> needs { pgsys.Raw } {
+    let v: Vec<Option<T>> = [.None]
+    swapped(mut v, h.bytes())
+    v.pop() ?? .None
+}
+/// What was there is dropped.
+pub fn Held.put<T: std.Storable>(h: Held<T>, move x: Option<T>) needs { pgsys.Raw } {
+    let v: Vec<Option<T>> = [move x]
+    swapped(mut v, h.bytes())
+}
+pub fn Held.drop<T: std.Storable>(h: Held<T>) needs { pgsys.Raw } { let _ = h.take() }
+pub fn kind_at(p: u64) -> u64 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<Block>(p).read().kind }
+/// For a state that is gone after a trap, where a new one would give a wrong answer.
+pub fn lost() -> Error { Error.new(pgsys.ERRCODE_INTERNAL_ERROR, "the state of this function was lost in an earlier failure") }
+
+/// The block behind a `Cache`. It lives as long as the query's own memory of the function `f`.
+pub fn cached<T: std.Storable>(f: std.ffi.MutPtr<pgsys.FmgrInfo>, kind: u64, dropper: u64) -> Held<T> needs { pgsys.Raw } fails { Error } {
+    found(pgsys.FmgrInfo.fn_extra(f).raw(), f.read().fn_mcxt, kind, dropper)?
+}
+/// The block behind a `Session`.
+pub fn in_session<T: std.Storable>(kind: u64, dropper: u64) -> Held<T> needs { pgsys.Raw } fails { Error } {
+    found(Core.session().raw(), pgsys.Globals.TopMemoryContext().read(), kind, dropper)?
+}
+/// Looks for `kind` in the list that begins at `first`, and adds an empty block if there is none.
+priv fn found<T: std.Storable>(first: u64, cx: std.ffi.MutPtr<pgsys.MemoryContextData>, kind: u64, dropper: u64) -> Held<T> needs { pgsys.Raw } fails { Error } {
+    let head = std.ffi.MutPtr.from_raw<u64>(first)
+    let p = head.read()
+    while p != 0 {
+        let b = std.ffi.MutPtr.from_raw<Block>(p).read()
+        if b.kind == kind { return Held { p } }
+        p = b.next
+    }
+    let h: Held<T> = Held.park(cx, kind, dropper, .None)?
+    let b = std.ffi.MutPtr.from_raw<Block>(h.p)
+    b.write(Block { next: head.read(), ..b.read() })
+    head.write(h.p)
+    h
+}
+
+priv fn Held.bytes<T>(h: Held<T>) -> u64 { h.p + std.mem.size_of<Block>() }
+// The `Vec` is a parameter in both, so it lives until its bytes have moved. A `.None` owns nothing, so it may be doubled.
+priv fn started<T>(nothing: Vec<Option<T>>, p: u64) needs { std.Unsafe, Core } { copy_words(p, address_in(nothing), std.mem.size_of<Option<T>>()) }
+priv fn swapped<T>(mut v: Vec<Option<T>>, p: u64) needs { std.Unsafe, Core } { swap_words(p, address_in(v), std.mem.size_of<Option<T>>()) }

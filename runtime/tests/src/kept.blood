@@ -35,6 +35,8 @@ pub extern service Entries {
     @c_symbol("entry_pgood_callback_fails_late") fn fails_late() -> std.ffi.MutPtr<()>;
     @c_symbol("entry_pgood_callback_next_in_chain") fn next_in_chain() -> std.ffi.MutPtr<()>;
     @c_symbol("entry_pgood_callback_play_in_callback") fn play_in_callback() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_pgood_fn_soft") fn soft() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_pgood_callback_drop_parked") fn drop_parked() -> std.ffi.MutPtr<()>;
     @c_symbol("pgood_prev_emit_log") fn chain() -> std.ffi.MutPtr<u64>;
 }
 
