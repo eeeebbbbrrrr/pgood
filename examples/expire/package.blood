@@ -1,0 +1,7 @@
+/// A background worker that deletes old rows.
+Package {
+    name: "expire"
+    src: "src"
+    ffi: Ffi { symbols: ["SignalHandlerForConfigReload"] }
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}

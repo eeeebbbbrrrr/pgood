@@ -1,0 +1,145 @@
+/// Deletes rows when they are old. A table says which rows, and a background worker looks at it again and again.
+namespace expire
+
+@pg.sql(name: "rules", creates: [table: "expiry"], """
+    CREATE TABLE expiry (
+        name regclass PRIMARY KEY,
+        col name NOT NULL,
+        keep interval NOT NULL
+    );
+    COMMENT ON TABLE expiry IS 'Rows of the table "name" are deleted when "col" is longer ago than "keep".';
+    SELECT pg_catalog.pg_extension_config_dump('expiry', '');
+    """)
+
+// ---- settings, and the worker's place in the server
+
+@pg.init
+pub fn start() needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+    if !pgsys.Globals.process_shared_preload_libraries_in_progress().read() { return }
+    // Postgres keeps the address of each value, so they are in memory that stays.
+    let here = pgood.here()
+    let place = std.ffi.MutPtr.from_raw<u64>(pgsys.MemoryContextAllocZero(pgsys.Globals.TopMemoryContext().read(), 16)?.raw())
+    pgsys.DefineCustomIntVariable(text(c"expire.every"), text(c"Seconds between two looks for old rows."), std.ffi.MutPtr.null(), std.ffi.MutPtr.from_raw(place.raw()), 60, 1, 86400, pgsys.PGC_SIGHUP, pgsys.GUC_UNIT_S, std.ffi.CFn.null(), std.ffi.CFn.null(), std.ffi.CFn.null())?
+    pgsys.DefineCustomStringVariable(text(c"expire.database"), text(c"The database whose rows expire."), std.ffi.MutPtr.null(), std.ffi.MutPtr.from_raw(place.raw() + 8), text(c"postgres"), pgsys.PGC_POSTMASTER, 0, std.ffi.CFn.null(), std.ffi.CFn.null(), std.ffi.CFn.null())?
+    let worker: std.ffi.MutPtr<pgsys.BackgroundWorker> = here.cx().zeroed()?
+    write(pgsys.BackgroundWorker.bgw_name(worker).raw(), "expire")
+    write(pgsys.BackgroundWorker.bgw_type(worker).raw(), "expire")
+    write(pgsys.BackgroundWorker.bgw_library_name(worker).raw(), "expire")
+    write(pgsys.BackgroundWorker.bgw_function_name(worker).raw(), "entry_pgood_fn_work")
+    pgsys.BackgroundWorker.bgw_flags(worker).write(pgsys.BGWORKER_SHMEM_ACCESS | pgsys.BGWORKER_BACKEND_DATABASE_CONNECTION)
+    pgsys.BackgroundWorker.bgw_start_time(worker).write(pgsys.BgWorkerStart_RecoveryFinished)
+    pgsys.BackgroundWorker.bgw_restart_time(worker).write(10)
+    pgapi.Backend.RegisterBackgroundWorker(pgapi.BackgroundWorker.lent(here, worker))?
+}
+fn text(s: std.ffi.CStr) -> std.ffi.MutPtr<u8> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(s.as_ptr()) }
+fn write(at: u64, s: str) needs { std.Unsafe } { for n in 0..s.len() { std.ffi.MutPtr.from_raw<u8>(at + n).write(s.byte(n)) } }
+fn setting(name: std.ffi.CStr) -> str needs { pgsys.Raw } fails { pgood.Error } { pgood.c_text(pgsys.GetConfigOption(text(name), true, false)?.raw()) }
+
+// ---- the worker
+
+@pg.callback_addresses
+pub extern service Handlers {
+    @c_symbol("SignalHandlerForConfigReload") fn reload() -> std.ffi.MutPtr<()>;
+}
+
+/// What the worker runs. `sql: false`: no SQL function, only the entry that Postgres looks for in the library. An error that
+/// leaves it ends the worker, and Postgres starts it again after ten seconds.
+@pg.fn(sql: false)
+pub fn work() needs { pgapi.Transaction, pgapi.Backend, pgood.Log, pgsys.Raw, Handlers } fails { pgood.Error } {
+    let reload = std.ffi.CFn.from_raw(Handlers.reload().raw())
+    @pg.only(max: 17) let _ = pgsys.pqsignal(1, reload)?
+    @pg.only(min: 18) pgsys.pqsignal_be(1, reload)?
+    pgapi.Backend.BackgroundWorkerUnblockSignals()
+    pgsys.BackgroundWorkerInitializeConnection(pgsys.GetConfigOption(text(c"expire.database"), true, false)?, std.ffi.MutPtr.null(), 0)?
+    loop {
+        let all = in_transaction() { rules()? }?
+        for r in all {
+            // One rule that fails keeps none of the others from its work.
+            try { let _ = in_transaction() { delete(r)? }? } catch { e => {
+                pgood.warning("expire: ${r.name}: ${e.message}")?
+                pgood.recover(move e)?
+                pgapi.Transaction.AbortCurrentTransaction()?
+            } }
+        }
+        let seconds = std.num.parse_i64(setting(c"expire.every")?) catch { _ => 60 }
+        let latch = pgsys.Globals.MyLatch().read()
+        let woken = pgsys.WaitLatch(latch, pgsys.WL_LATCH_SET | pgsys.WL_TIMEOUT | pgsys.WL_POSTMASTER_DEATH, seconds * 1000, pgsys.PG_WAIT_EXTENSION)?
+        if woken & pgsys.WL_POSTMASTER_DEATH != 0 { return }
+        pgsys.ResetLatch(latch)?
+        pgsys.CHECK_FOR_INTERRUPTS()?
+        // The settings were changed, most likely.
+        if woken & pgsys.WL_LATCH_SET != 0 { pgapi.Backend.ProcessConfigFile(pgsys.PGC_SIGHUP)? }
+    }
+}
+fn in_transaction<T>(f: () -> T fails E) -> T needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error, E } {
+    pgapi.Transaction.StartTransactionCommand()?
+    pgsys.PushActiveSnapshot(pgsys.GetTransactionSnapshot()?)?
+    let out = f()?
+    pgsys.PopActiveSnapshot()?
+    pgapi.Transaction.CommitTransactionCommand()?
+    out
+}
+
+// ---- the rules
+
+struct Rule { name: str, owner: pgsys.Oid, delete: str }
+
+/// None if the extension is not in this database.
+fn rules() -> Vec<Rule> needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+    let place = ask("select quote_ident(nspname) from pg_extension join pg_namespace n on n.oid = extnamespace where extname = 'expire'")?
+    if place.is_empty() { return [] }
+    let all = ask("select c.oid::regclass, relowner, format('delete from %s where %I < now() - %L::interval', c.oid::regclass, col, keep) from ${place[0][0]}.expiry join pg_class c on c.oid = name order by 1")?
+    [Rule { name: r[0].clone(), owner: pgsys.Oid { v: std.num.parse_u32(r[1]) catch { _ => 0 } }, delete: r[2].clone() } for r in all]
+}
+/// As the owner of the table: its triggers are the owner's code, and must not run with the rights of the worker.
+fn delete(r: Rule) -> i64 needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+    let here = pgood.here()
+    let (user, context) = (here.cx().place(pgsys.Oid { v: 0 })?, here.cx().place(0i32)?)
+    pgsys.GetUserIdAndSecContext(user, context)?
+    pgapi.Backend.SetUserIdAndSecContext(r.owner, context.read() | pgsys.SECURITY_RESTRICTED_OPERATION)
+    let (_, spi) = pgapi.Backend.SPI_connect()?
+    defer pgapi.Backend.SPI_finish(move spi)?
+    let _ = pgapi.Transaction.SPI_execute(pgapi.CString.lent(here, pgood.c_string(r.delete)?), false, 0)?
+    // After an error, the end of the transaction does this.
+    pgapi.Backend.SetUserIdAndSecContext(user.read(), context.read())
+    pgsys.Globals.SPI_processed().read().to_i64()
+}
+fn ask(sql: str) -> Vec<Vec<str>> needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+    let (_, spi) = pgapi.Backend.SPI_connect()?
+    defer pgapi.Backend.SPI_finish(move spi)?
+    let _ = pgapi.Transaction.SPI_execute(pgapi.CString.lent(pgood.here(), pgood.c_string(sql)?), true, 0)?
+    let found = pgsys.Globals.SPI_tuptable().read().read()
+    [[pgood.c_text(pgsys.SPI_getvalue(found.vals.read_at(n), found.tupdesc, c)?.raw()) for c in 1..=found.tupdesc.read().natts] for n in 0..pgsys.Globals.SPI_processed().read()]
+}
+
+/// Deletes what is old now, and tells how much. An error in one rule is the error of all.
+@pg.fn(returns_table: "name, deleted")
+pub fn expire_now(row: (view str, i64) -> () fails E) needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw } fails { pgood.Error, E } {
+    for r in rules()? { row(r.name, delete(r)?)? }
+}
+@pg.sql(name: "rights", requires: ["expire_now"], """
+    REVOKE EXECUTE ON FUNCTION expire_now() FROM PUBLIC;
+    """)
+
+// ---- tests
+
+@pg.test pub fn old_rows_go() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("create table visit (at timestamptz); insert into visit select now() - n * interval '1 hour' from generate_series(1, 48) n")?
+    pgood.testing.Server.run("create table \"Odd one\" (\"When\" date); insert into \"Odd one\" values ('2020-02-02'), ('infinity'), (null)")?
+    pgood.testing.Server.run("insert into expiry values ('visit', 'at', '1 day'), ('\"Odd one\"', 'When', '1 year')")?
+    assert pgood.testing.Server.rows("select * from expire_now() order by 2")? == [["\"Odd one\"", "1"], ["visit", "24"]]
+    assert pgood.testing.Server.value("select count(*) || ' ' || (select count(*) from \"Odd one\") from visit")? == "24 2"
+    assert pgood.testing.Server.rows("select * from expire_now() order by 2")? == [["visit", "0"], ["\"Odd one\"", "0"]]
+}
+/// The owner of a table can write a trigger, and so could take the rights of whoever deletes its rows.
+@pg.test pub fn triggers_run_as_the_owner() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("create role guest; create table visit (at timestamptz); alter table visit owner to guest; create table seen (who text); grant insert on seen to guest")?
+    pgood.testing.Server.run("create function look() returns trigger language plpgsql as 'begin insert into seen values (current_user); return old; end'")?
+    pgood.testing.Server.run("create trigger t before delete on visit for each row execute function look(); insert into visit values ('2020-02-02'); insert into expiry values ('visit', 'at', '1 day')")?
+    assert pgood.testing.Server.rows("select * from expire_now()")? == [["visit", "1"]]
+    assert pgood.testing.Server.rows("select who, current_user = 'guest' from seen")? == [["guest", "f"]]
+}
+@pg.test(conf: "shared_preload_libraries=expire") pub fn the_worker_runs() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("do 'begin for i in 1..100 loop perform pg_sleep(0.05), pg_stat_clear_snapshot(); exit when exists (select from pg_stat_activity where backend_type = ''expire'' and wait_event_type = ''Extension''); end loop; end'")?
+    assert pgood.testing.Server.rows("select datname, wait_event_type from pg_stat_activity where backend_type = 'expire'")? == [["postgres", "Extension"]]
+}

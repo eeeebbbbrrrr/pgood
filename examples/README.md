@@ -13,6 +13,7 @@ Each is a complete extension with its tests. Its README says what it does, what 
 | [`stamps`](stamps) | trigger functions, for tables and for events |
 | [`survey`](survey) | queries from a function, through SPI |
 | [`attempt`](attempt) | errors that are caught, and subtransactions |
+| [`expire`](expire) | a background worker, with settings and a table of its own |
 | [`bloodstore`](bloodstore) | all of it together: a map type like `hstore` |
 
 To learn how one is made, follow [the tutorial](../docs/tutorial.md). To begin one of your own: `pgood new my_extension`.
