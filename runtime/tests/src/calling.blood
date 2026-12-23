@@ -31,6 +31,17 @@ namespace runtime_tests
 @pg.fn pub fn call_two(cx: pgood.Context, name: view str, x: i32) -> Option<i32> needs { pgood.Mem } fails { pgood.Error } { cx.function(name)?.call((x, x))? }
 @pg.fn pub fn upper_in(cx: pgood.Context, s: view str, collation: pgsys.Oid) -> Option<pgood.Text> from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.function("upper(text)")?.collated(collation).call((s,))? }
 
+/// As docs/server.md has it.
+@pg.fn
+pub fn priced(cx: pgood.Context, amount: f64, currency: view str) -> Option<f64> needs { pgood.Mem } fails { pgood.Error } {
+    let rate = cx.function("public.rate(text)")?
+    let r: Option<f64> = rate.call((currency,))?
+    r.map { move r => r * amount }
+}
+@pg.test pub fn a_total() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("create function public.rate(text) returns float8 language sql as 'select 1.5::float8'; select priced(3, 'eur')")? == "4.5"
+}
+
 @pg.test pub fn what_a_function_does_not_take() needs { pgood.testing.Server } fails { pgood.Error } {
     let wrong = [("call_int('not_there(int4)', 1)", "42883", "function \"not_there(int4)\" does not exist"),
         ("call_int('several()', 1)", "42809", "several() cannot be called in this way: it returns a set"),

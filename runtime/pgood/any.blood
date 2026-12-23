@@ -18,6 +18,10 @@ pub fn Any.get<T: Element + Shaped + Copy>(move a: Any) -> Option<T> from { a } 
 /// The value as SQL writes it, whatever its type is, or `.None` for NULL.
 pub fn Any.text(move a: Any, cx: Context) -> Option<view str> from { a, cx } needs { Mem } fails { Error } { if a.null { .None } else { .Some(Mem.text_of_any(cx, a.oid.v, a.d)?) } }
 
+/// The elements of an array of any type, with their type, in the order in which they are stored: for `a: pgood.Any` that is SQL's
+/// `anyarray`. `.None` if the array itself is NULL. Any other value is an error.
+pub fn Any.elements(move a: Any) -> Option<[Any]> from { a } needs { Mem } fails { Error } { Mem.elements_of_any(a)? }
+
 /// Argument `n` of a call, which is an `"any"`. A bare literal has no type of its own, so it becomes a `text`.
 pub fn argument(cx: Context, call: u64, n: i32) -> Any from { cx } needs { pgsys.Raw } fails { Error } {
     let f = std.ffi.MutPtr.from_raw<pgsys.FunctionCallInfoBaseData>(call)
@@ -38,3 +42,18 @@ pub fn arguments(cx: Context, call: u64, n: i32) -> Option<[Any]> from { cx } ne
     .Some(lend_slice<Context, Any>(cx, p.raw(), count.to_u64()))
 }
 @derive(Copy) @repr(C) priv struct Found { values: std.ffi.MutPtr<pgsys.Datum>, types: std.ffi.MutPtr<pgsys.Oid>, nulls: std.ffi.MutPtr<bool> }
+/// What `Mem.elements_of_any` does.
+priv fn any_elements(move a: Any) -> Option<[Any]> from { a } needs { pgsys.Raw } fails { Error } {
+    let t = pgsys.get_element_type(a.oid)?
+    if t.v == 0 { fail Error.new(pgsys.ERRCODE_DATATYPE_MISMATCH, "a value has the type ${c_text(pgsys.format_type_be(a.oid)?.raw())}, which is no array") }
+    if a.null { return .None }
+    let o = std.ffi.MutPtr.from_raw<Form>(pgsys.palloc0(std.mem.size_of<Form>())?.raw())
+    pgsys.get_typlenbyvalalign(t, std.ffi.MutPtr.from_raw(o.raw()), std.ffi.MutPtr.from_raw(o.raw() + 2), std.ffi.MutPtr.from_raw(o.raw() + 3))?
+    let f = o.read()
+    let e = elements_of(Contents { d: a.d, at: a.at }, Shape { oid: t.v.to_i32(), len: f.len.to_i32(), by_value: f.by_value, align: f.align })?
+    let n = e.words.len()
+    let p = std.ffi.MutPtr.from_raw<Any>(pgsys.palloc(std.num.max(n, 1) * std.mem.size_of<Any>())?.raw())
+    for i in 0..n { p.write_at(i, Any { oid: t, d: e.words[i], null: e.nulls[i], at: a.at }) }
+    .Some(lend_slice<Context, Any>(a.at, p.raw(), n))
+}
+@derive(Copy) @repr(C) priv struct Form { len: i16, by_value: bool, align: u8 }

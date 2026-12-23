@@ -75,7 +75,7 @@ pub fn count_nulls(all: [pgood.Any]) -> i64 {
 select count_nulls(1, null, 'x', now()), count_nulls(variadic array[1, null]);
 ```
 
-`a.oid` is its type, `a.get<i32>()?` the value if it is an `i32`, and `a.text(cx)?` what SQL writes for it. The function is called for a NULL, and asks `a.is_null()`. `@pg.arg(type: "anyelement") x: pgood.Any` takes one of SQL's polymorphic types.
+`a.oid` is its type, `a.get<i32>()?` the value if it is an `i32`, and `a.text(cx)?` what SQL writes for it. The function is called for a NULL, and asks `a.is_null()`. `@pg.arg(type: "anyelement") x: pgood.Any` takes one of SQL's polymorphic types. For `"anyarray"`, `x.elements()?` gives its elements as `[pgood.Any]`.
 
 **Any other type**, such as `inet`, `record` or `anyelement`, is a `pgsys.Datum`, and you say which: `@pg.arg(type: "anyelement") x: pgsys.Datum`. It is a bare word: you decide how to read it, with `pgsys`. A row, whatever its type, is opened by `pgood.Tuple.open(cx, x)?`, which has its columns by name ([`tuple.blood`](../runtime/pgood/tuple.blood)).
 

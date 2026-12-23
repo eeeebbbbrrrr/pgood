@@ -41,10 +41,10 @@ This is `_PG_init` in C: the place for settings and for registering a background
 
 ```blood
 @pg.fn
-pub fn total(cx: pgood.Context, amount: f64, currency: view str) -> Option<f64> needs { pgood.Mem } fails { pgood.Error } {
+pub fn priced(cx: pgood.Context, amount: f64, currency: view str) -> Option<f64> needs { pgood.Mem } fails { pgood.Error } {
     let rate = cx.function("shop.rate(text)")?
     let r: Option<f64> = rate.call((currency,))?
-    r.map { r => r * amount }
+    r.map { move r => r * amount }
 }
 ```
 
@@ -53,7 +53,7 @@ pub fn total(cx: pgood.Context, amount: f64, currency: view str) -> Option<f64> 
 - **The result** is an `Option`, because any function can return NULL. Its type says what you expect. If it, or an argument, is not of the type that the function has, that is an error which names both.
 - A `STRICT` function is not called for a NULL, as in SQL.
 - `f.collated(oid)` calls it with another collation than the database's.
-- Whether the user may call the function is not asked. Ask with `pgapi.Backend.object_aclcheck` if the name comes from the user.
+- Whether the user may call the function is not asked. Ask with `pgapi.Backend.object_aclcheck`, which is `pg_proc_aclcheck` on 15, if the name comes from the user.
 - Functions that return sets, aggregates, procedures, and arguments of types that you made need a query: `pgapi.Transaction.SPI_execute`.
 
 ## The address of a C function

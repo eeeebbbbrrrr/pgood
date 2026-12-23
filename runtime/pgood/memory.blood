@@ -46,6 +46,7 @@ pub service Mem {
     // What any.blood uses.
     fn type_name(oid: u32) -> str fails { Error };
     fn text_of_any(cx: Context, oid: u32, d: u64) -> view str from { cx } fails { Error };
+    fn elements_of_any(move a: Any) -> Option<[Any]> from { a } fails { Error };
     fn numeric(cx: Context, x: NumericFrom) -> Contents from { cx } fails { Error };
     /// `f` is the number of Postgres's function.
     fn numeric_of(cx: Context, f: i32, a: Contents, b: Contents) -> Contents from { cx } fails { Error };
@@ -262,6 +263,11 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
         called_function(f, types, words, nulls, returns)?
     }
     fn type_name(oid: u32) -> str fails { Error } { c_text(pgsys.format_type_be(pgsys.Oid { v: oid })?.raw()) }
+    fn elements_of_any(move a: Any) -> Option<[Any]> fails { Error } {
+        let was = entered(a.at)
+        defer left(was)
+        any_elements(a)?
+    }
     fn text_of_any(cx: Context, oid: u32, d: u64) -> view str fails { Error } {
         let was = entered(cx)
         defer left(was)

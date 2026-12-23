@@ -549,7 +549,7 @@ A result needs no check in the glue: a refined value has passed the Blood rule. 
 - `runtime/tests/src/inward.blood` has a GIN class, a planner support function and a window function in this form.
 - **What Postgres gets by pointer is made with the context**: `cx.place(x)?` for a struct, `cx.place_all(xs)?` for a list, `cx.zeroed<T>()?` for one that Postgres fills. The functions of [`bloodstore`](../../examples/bloodstore) for GIN and GiST use them.
 
-**`pgood.Any`** is a value with its type: `x: pgood.Any` is SQL's `"any"`, and `@pg.arg(type: "anyelement") x: pgood.Any` one of the polymorphic types. `get` compares the type and says both names if they differ. It asks Postgres for the type once for each argument, so a function that does not want to know takes a `pgsys.Datum`.
+**`pgood.Any`** is a value with its type: `x: pgood.Any` is SQL's `"any"`, and `@pg.arg(type: "anyelement") x: pgood.Any` one of the polymorphic types. `get` compares the type and says both names if they differ. It asks Postgres for the type once for each argument, so a function that does not want to know takes a `pgsys.Datum`. `a.elements()?` takes an `anyarray` apart, so there is no type `AnyArray`.
 
 Blood generics do not become SQL polymorphism. A generic Blood function needs one `@pg.fn` for each SQL type.
 
@@ -1025,7 +1025,7 @@ Open:
 | TYPES-W3 | By-value types, NULL; then the types of a fixed size | TYPES-W2, CODEGEN-W4 | **done** in the runtime (3.5): the extreme values of each go through unchanged. `timetz`, `macaddr` and `tid` are open |
 | TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | **done**: every storage form, three encodings, slices |
 | TYPES-W5 | Builders that write in place | TYPES-W4 | **done**: `TextBuilder`, `ByteaBuilder`, `NewArray` (6.2). Speed of `fill` is that of TYPES-P14 and was not measured again |
-| TYPES-W6 | The rest of `Array` (8.2), `AnyArray`, expanded arrays | TYPES-W4 | `Array` **done**. `AnyArray` and expanded arrays are open: P11 closed; the PL/pgSQL loop is linear on 18 and later |
+| TYPES-W6 | The rest of `Array` (8.2), arrays of any type, expanded arrays | TYPES-W4 | `Array` and `pgood.Any.elements` **done**. `Expanded<T>` is for the next version: on 15 to 17 PL/pgSQL copies the array on every call whatever we do, and on 18 the plain form is linear already (8.3) |
 | TYPES-W7 | `Tuple`, `TupleBuilder`, `@pg.composite` support | TYPES-W4, CODEGEN-W5 | `@pg.composite` **done** (7.6): added and dropped columns are tested. `Tuple` opens, changes and makes a row of any type; typed access waits for the version with safe SPI |
 | TYPES-W8 | Dates and times | TYPES-W3 | the types and their conversions **done** (7.2), and dates agree with Postgres from year 1 to 9999. What needs a time zone goes through `pgapi` |
 | TYPES-W9 | `Numeric`: conversions, arithmetic | TYPES-W4 | **done** (7.4): equal to Postgres's own output, casts and order for signs, fractions, extremes, NaN, and values of 80,000 digits |

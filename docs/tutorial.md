@@ -424,7 +424,8 @@ pg18  stopped
 | `#[derive(PostgresType)]` | `@pg.type`; the text form is always yours |
 | `TableIterator`, `SetOfIterator` | a last parameter `row`, or `@pg.series` |
 | `#[pg_aggregate]`, `#[pg_operator]`, `#[pg_trigger]` | `@pg.aggregate`, `@pg.operator`, `@pg.trigger` |
-| `AnyElement`, `VariadicArray<T>` | `pgood.Any`; `[T]` with `@pg.arg(variadic)`, or `[pgood.Any]` |
+| `fn_call` | `cx.function("f(int4)")?.call((x,))?` |
+| `AnyElement`, `VariadicArray<T>` | `pgood.Any`, whose `elements()` are the values of an array; `[T]` with `@pg.arg(variadic)`, or `[pgood.Any]` |
 | `AnyNumeric`, `Range<T>`, `JsonB` | `pgood.Numeric`, `pgood.Range<T>`, `pgood.Jsonb`, all read in place |
 | `#[pg_test]` | `@pg.test` |
 | `cargo pgrx schema` | `pgood expand` |

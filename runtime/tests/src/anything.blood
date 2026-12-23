@@ -39,6 +39,29 @@ namespace runtime_tests
     assert pgood.testing.Server.value("select glued('-', 'a', 'b') || glued('+', variadic array['c', 'd'])")? == "a-bc+d"
 }
 
+/// Of an array of any type, each element with its type.
+@pg.fn(stable) pub fn each_of(cx: pgood.Context, @pg.arg(type: "anyarray") all: pgood.Any) -> Option<str> needs { pgood.Mem } fails { pgood.Error } {
+    let .Some(parts) = all.elements()? else { return .None }
+    let out: Vec<str> = []
+    for a in parts { out.push(if a.is_null() { "null" } else { "${pgood.Mem.type_name(a.oid.v)?} ${a.text(cx)? ?? ""}" }) }
+    .Some(std.text.join(out, ", "))
+}
+@pg.fn(immutable) pub fn sum_of(@pg.arg(type: "anyarray") all: pgood.Any) -> i64 needs { pgood.Mem } fails { pgood.Error } {
+    let n: i64 = 0
+    for a in all.elements()? ?? [] { n += (a.get<i32>()? ?? 0).to_i64() }
+    n
+}
+@pg.fn(immutable) pub fn any_length(x: pgood.Any) -> i64 needs { pgood.Mem } fails { pgood.Error } { (x.elements()? ?? []).len().to_i64() }
+@pg.test pub fn elements_of_any_array() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select each_of(array['a', null, 'ü'])")? == "text a, null, text ü"
+    assert pgood.testing.Server.value("select each_of('{{1.5,2},{3,4}}'::numeric[])")? == "numeric 1.5, numeric 2, numeric 3, numeric 4"
+    assert pgood.testing.Server.value("select each_of(array[row(1, 'x')::record, row(2, 'y')])")? == "record (1,x), record (2,y)"
+    assert pgood.testing.Server.value("select each_of(array[true, false]) || each_of('{}'::uuid[]) || coalesce(each_of(null::int[]), '-')")? == "boolean t, boolean f-"
+    assert pgood.testing.Server.value("select sum_of(array[1, null, 5])")? == "6"
+    assert pgood.testing.Server.error("select sum_of(array[1.5])")?.message == "a value has the type numeric, not integer"
+    assert pgood.testing.Server.error("select any_length(5)")?.message == "a value has the type integer, which is no array"
+}
+
 // ---- a length in the type
 
 @pg.fn(immutable) pub fn volume(sides: [f64; 3]) -> f64 { sides[0] * sides[1] * sides[2] }
