@@ -137,6 +137,8 @@ On the way out, a `fails` value or a trap returns through glue to the C entry po
 
 ## 4. Milestones
 
+> **Being revised.** The first version is now the boundary in both directions: all of Postgres's functions, and callbacks from Postgres, through generated bindings. Handwritten safe APIs (SPI, settings, workers and the rest of 05) move to the next version, so M4 and M5 will shrink and callbacks will move forward.
+
 Eight milestones and what follows. Each ends with something that can be demonstrated, and the riskiest assumptions come first. There are no dates. Work inside a milestone can run in parallel where the item tables in the specs allow it.
 
 ### M0. Evidence

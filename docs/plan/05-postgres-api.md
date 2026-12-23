@@ -2,6 +2,8 @@
 
 The server API beyond data types: SPI, settings, hooks, triggers, workers, shared memory, relations, WAL, transactions, access methods, scan providers, decoding and planner trees. Serves R4, R8 and R11. Follows [00-architecture.md](00-architecture.md) and uses the entry points, wrapper classes and `Held` state of [02-runtime-safety.md](02-runtime-safety.md). Most of this surface is generated; [07-rules-and-pgapi.md](07-rules-and-pgapi.md) owns the generator's side, and the table below says which part is which. Data conversion, SRFs and aggregates belong to 03; annotations and SQL to 04; errors and contexts to 02.
 
+> **Mostly for the next version.** The handwritten APIs designed here (SPI, settings, workers, shared memory, WAL, triggers, access methods) are not part of the first version, which reaches all of them through generated bindings ([REQUIREMENTS.md](REQUIREMENTS.md)). Hooks and callbacks are in the first version, but generated. What this document found out about Postgres's behavior still holds, and is input for the generator.
+
 **Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1, all assert-enabled, macOS arm64. Linux untested. RAN, VERIFIED and ASSUMED mean what they mean in 00. RAN results marked "checked" were type-checked only. Probe IDs are in [section 17](#17-probes). Snippets marked *illustrative* have not been compiled.
 
 ## 0. What is generated and what is written by hand

@@ -28,7 +28,9 @@ Work follows the milestones of [PLAN.md](PLAN.md), starting with M0.
 
 ## Scope decisions
 
-- **First milestone:** everything in this table, including full API coverage. There is no 1.0 definition yet, for PGOOD or for Blood.
+- **First version: the boundary, working in both directions.** An extension can call any Postgres function, and Postgres can call the extension through hooks and callbacks, with Blood's compiler checking whatever the generator can work out. Complete API coverage means complete bindings. There is no 1.0 definition yet, for PGOOD or for Blood.
+- **Callbacks are first class, from the first version.** The generator infers what Postgres guarantees when it calls the extension and what the extension owes in return, as it does for calls into Postgres.
+- **Next version: safe APIs** designed around SPI, settings, background workers, WAL, triggers, access methods and the like. The designs in [05-postgres-api.md](05-postgres-api.md) are kept for it. Until then these are used through the generated bindings.
 - **Compile-time features** beyond Postgres version: not now. That is for Blood to provide.
 - **Tracking Blood's changes:** use what Blood 0.0.19 offers. Deal with later versions when they arrive.
 - **Changing the shape of a type already stored in tables** is the extension author's responsibility. PGOOD does not provide migration machinery.
