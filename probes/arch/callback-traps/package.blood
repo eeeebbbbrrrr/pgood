@@ -1,1 +1,0 @@
-Package { name: "cb", src: "src", ffi: Ffi { symbols: ["cb_*"] } }

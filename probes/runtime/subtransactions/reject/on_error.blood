@@ -1,5 +1,0 @@
-namespace rt
-/// Ends it only if nothing fails.
-fn wrong() needs { std.Unsafe, Pg } fails { pgood.Error } { let s = BeginInternalSubTransaction()?
-    let _ = exec("select 1")?
-    ReleaseCurrentSubTransaction(move s)? }

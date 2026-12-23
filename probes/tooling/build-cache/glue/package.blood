@@ -1,1 +1,0 @@
-Package { name: "glue", src: "src", caps: [], deps: [Dep { name: "core" }], ffi: Ffi { symbols: ["bc_*"] } }

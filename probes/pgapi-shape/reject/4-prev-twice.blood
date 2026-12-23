@@ -1,5 +1,0 @@
-// expect: use_after_move
-pub fn w(a: pgapi.ExecutorStart, move prev: pgapi.ExecutorStartPrev) needs { pgapi.chain } fails { pgood.Error } {
-    prev.call(a)?
-    prev.call(a)?
-}

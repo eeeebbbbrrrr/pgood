@@ -2,7 +2,7 @@
 
 What stands between Postgres and Blood: how errors cross in each direction, what a trap does, how memory contexts work, how Blood state outlives a call, and what the Blood runtime does inside a backend. It serves R3 and R5, supplies the lifetimes that R6 builds on, and follows [00-architecture.md](00-architecture.md).
 
-**Evidence.** Blood at the commit that [`probes/blood/pin`](../../probes/blood/pin) names; its source is cited at `ffbc467` (0.0.19), and `--host-trap` at the pin. Postgres source cited from 18.6 unless a version is given.
+**Evidence.** Blood at the commit that [`tool/blood/pin`](../../tool/blood/pin) names; its source is cited at `ffbc467` (0.0.19), and `--host-trap` at the pin. Postgres source cited from 18.6 unless a version is given.
 
 - **RAN**: compiled and executed inside Postgres on five majors, 15 to 19. On macOS arm64 the servers have assertions; on Linux x86-64 they do not. Section 13 names the programs.
 - **VERIFIED**: read in source at the symbol cited.
@@ -350,7 +350,7 @@ Integer overflow is deliberately not mapped to `22003`. A trap leaks and skips `
 
 > A trap inside a subtransaction that you began leaves it open, as an error raised there by C code would: inside `BEGIN` the end of the transaction repairs that, and outside it the session must be closed.
 
-This is what happens, on every major, and it is the same for a C function that calls `BeginInternalSubTransaction` and then `ereport` (RAN, [`subtransactions`](../../probes/runtime/subtransactions/)):
+This is what happens, on every major, and it is the same for a C function that calls `BeginInternalSubTransaction` and then `ereport` (RAN, [`subtransactions`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/runtime/subtransactions)):
 
 | Where the function was called | Afterwards |
 |---|---|
@@ -655,7 +655,7 @@ Each library links its own copy of the runtime and of `pgood.c`, with its own `p
 
 ## 11. Performance
 
-P9 ([`cost`](../../probes/runtime/cost/)), release build, best of five runs of 20 million calls. The Mac is a laptop with assertion-enabled servers, the Linux machine an x86-64 server without. Both cover five majors, and both were shared. RUNTIME-W14 measures properly.
+P9 ([`cost`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/runtime/cost)), release build, best of five runs of 20 million calls. The Mac is a laptop with assertion-enabled servers, the Linux machine an x86-64 server without. Both cover five majors, and both were shared. RUNTIME-W14 measures properly.
 
 | Path, ns per call | C frames, before (macOS, 18.6) | macOS | Linux |
 |---|---|---|---|

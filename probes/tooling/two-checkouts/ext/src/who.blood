@@ -1,4 +1,0 @@
-/// The function that differs between the checkouts.
-namespace who
-
-@export("who_am_i") pub fn am_i() -> i32 { 1 }

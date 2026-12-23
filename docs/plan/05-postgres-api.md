@@ -488,7 +488,7 @@ Storage.bitmap_scan(index, snapshot: MvccSnapshot, keys)? -> BitmapScan from { i
 Storage.fill(mut b: BitmapScan, mut bitmap)? -> i64                   // index_getbitmap
 ```
 
-API-P3 checked this with the scan as the lender. The slot as lender, lock modes as types, the bitmap scan and `IndexInfo` were checked as signatures in [`probes/rules/misuse`](../../probes/rules/misuse/), which also shows the damage in C that four of them prevent.
+API-P3 checked this with the scan as the lender. The slot as lender, lock modes as types, the bitmap scan and `IndexInfo` were checked as signatures in [`probes/rules/misuse`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse), which also shows the damage in C that four of them prevent.
 
 - **The slot lends the row, not the scan.** The slot has its own pin, so a row that was found stays readable after the scan has ended. When there is no row the result is `None`, and nothing leads to the mixture of two rows that Postgres leaves in the slot.
 - **An index scan's row is `.Exact(row)` or `.Recheck(row)`.** In the second case the author must test the condition again.

@@ -1,1 +1,0 @@
-Package { name: "reader", src: "src", entry: "reader.main", deps: [Dep { name: "blood", caps: [.Net] }] }

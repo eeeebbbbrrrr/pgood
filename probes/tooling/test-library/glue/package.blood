@@ -1,1 +1,0 @@
-Package { name: "glue", src: "src", caps: [], deps: [Dep { name: "ext" }], ffi: Ffi { symbols: ["t_*", "note", "say"] } }

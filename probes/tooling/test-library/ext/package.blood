@@ -1,1 +1,0 @@
-Package { name: "ext", src: "src", caps: [], deps: [Dep { name: "verify" }], batches: [Batch { name: "all", include: ["ext/src/*.blood"] }] }

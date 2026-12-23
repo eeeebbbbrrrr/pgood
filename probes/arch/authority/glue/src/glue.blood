@@ -1,2 +1,0 @@
-namespace glue
-@export("geo_answer") pub fn answer() -> u32 { provide { std.Unsafe, pgsys.Shim } { provide { pgood.Mem.Live } { geo.answer() } } }

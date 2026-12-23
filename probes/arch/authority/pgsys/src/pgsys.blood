@@ -1,3 +1,0 @@
-namespace pgsys
-pub extern service Shim { fn block(id: u64) -> u64 = "c_block"; }
-pub bundle Raw = { std.Unsafe, Shim }

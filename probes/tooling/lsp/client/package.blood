@@ -1,1 +1,0 @@
-Package { name: "client", src: "src", entry: "client.main" }

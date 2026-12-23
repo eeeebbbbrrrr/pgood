@@ -1,6 +1,0 @@
-/// The generated entry point.
-namespace geo_glue
-
-@export("geo_distance") pub fn distance(dx: f64, dy: f64, mut out: f64) -> i32 {
-    try { out = geo.distance(dx, dy)?; 0i32 } catch { pgood.Error { .. } => 1i32 }
-}

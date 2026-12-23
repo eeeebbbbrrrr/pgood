@@ -116,7 +116,7 @@ A rule can say only these things. **A misuse is met in one of two ways: a type o
 
 A nullable result that no rule or fact has marked is the most likely wrong wrapper, so the analyzer looks for it (4) and an unmarked pointer result is never silently treated as non-null: without evidence the generated type is `Option`.
 
-- **After false or NULL there is nothing to read.** Outputs, and a row lent by a slot, exist only inside the `Option`. After `index_getnext_slot` returns false, the C slot holds a row that never existed (RAN, [`probes/rules/misuse`](../../probes/rules/misuse/)); no Blood value leads to it.
+- **After false or NULL there is nothing to read.** Outputs, and a row lent by a slot, exist only inside the `Option`. After `index_getnext_slot` returns false, the C slot holds a row that never existed (RAN, [`probes/rules/misuse`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse)); no Blood value leads to it.
 - **A flag that says how to read the result becomes part of its type.** `index_getnext_slot` returns `.Exact(row)` or `.Recheck(row)`, from `status = "scan->xs_recheck"`, so an author has to say what happens in the second case.
 - **An owned object may arrive through an output parameter.** A parameter with `out = true` takes the keys of this table.
 - **Ownership that depends on another output**, such as `shouldFree` of `ExecFetchSlotHeapTuple`, is `raw`. So is a function that returns a pin and a lock together. `pgood` offers the pin and the lock as two handles, and the second borrows the first (05, section 8).
@@ -153,7 +153,7 @@ A nullable result that no rule or fact has marked is the most likely wrong wrapp
 
 `mutates` is how scans work: `heap_getnext` takes `mut` scan and lends a tuple from it, so holding the previous row across the call is a borrow error.
 
-**Narrower types carry a condition from the call that establishes it to the call that needs it**, so nothing is tested when they are used. Lock modes, page locks and filled slots are inferred (4.1). These need a rule (CHECKED in [`probes/rules/misuse/types`](../../probes/rules/misuse/types/)):
+**Narrower types carry a condition from the call that establishes it to the call that needs it**, so nothing is tested when they are used. Lock modes, page locks and filled slots are inferred (4.1). These need a rule (CHECKED in [`probes/rules/misuse/types`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse/types)):
 
 | Type | Comes from | Needed by |
 |---|---|---|
@@ -543,7 +543,7 @@ F7 compiled one right program and these eight wrong ones. Each is a test for eve
 | 7 | Make a `Ref` from an integer without `std.Unsafe` | `service_wiring` |
 | 8 | Keep a hook's argument in a `Vec` that outlives the call | `convention_mismatch` |
 
-These come from reading callers. A module made by inference alone refuses rows 1, 2, 3, 5, 6, 9 (the missing test), 10 (rows, not TIDs), 13 (catalogs, not `index_insert`), 17 and 18, and accepts 16 ([`probes/rules/inferred`](../../probes/rules/inferred/): RAN on five majors, macOS and Linux x86-64, 15 correct and 22 wrong programs each). The others need rules. The programs are checked against signatures only, in [`probes/rules/misuse/types`](../../probes/rules/misuse/types/), each beside an accepted one:
+These come from reading callers. A module made by inference alone refuses rows 1, 2, 3, 5, 6, 9 (the missing test), 10 (rows, not TIDs), 13 (catalogs, not `index_insert`), 17 and 18, and accepts 16 ([`probes/rules/inferred`](../../probes/rules/inferred/): RAN on five majors, macOS and Linux x86-64, 15 correct and 22 wrong programs each). The others need rules. The programs are checked against signatures only, in [`probes/rules/misuse/types`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse/types), each beside an accepted one:
 
 | # | Wrong program | Rejected with |
 |---|---|---|
@@ -636,7 +636,7 @@ Adding a major: run 01 and the analyzer over it, settle its claims with those of
 
 ## 9. Probes
 
-Done: F7 (shape), F8 (scale), F9 (analysis), P2 and P8 (section 4). P3 is answered in 9.1: the target was not met. **P7: do these misuses do damage without an error, and can types refuse them? Yes, and mostly (section 6, rows 9 to 18).** Four C programs in [`probes/rules/misuse`](../../probes/rules/misuse/) return a row that never existed, fetch `k=99` for `k=10`, put an index entry into the wrong index, and empty a page of a table under `AccessShareLock`. Each has the correct use as its control. The C programs RAN on 15 to 19, on macOS with assertions and on Linux x86-64 without. Open, with P3 kept for its repeat in RULES-W9:
+Done: F7 (shape), F8 (scale), F9 (analysis), P2 and P8 (section 4). P3 is answered in 9.1: the target was not met. **P7: do these misuses do damage without an error, and can types refuse them? Yes, and mostly (section 6, rows 9 to 18).** Four C programs in [`probes/rules/misuse`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse) return a row that never existed, fetch `k=99` for `k=10`, put an index entry into the wrong index, and empty a page of a table under `AccessShareLock`. Each has the correct use as its control. The C programs RAN on 15 to 19, on macOS with assertions and on Linux x86-64 without. Open, with P3 kept for its repeat in RULES-W9:
 
 | ID | Question | Smallest program | Expected | Fallback |
 |---|---|---|---|---|

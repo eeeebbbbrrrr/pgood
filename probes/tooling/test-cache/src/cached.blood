@@ -1,4 +1,0 @@
-/// Two functions: one depends on its arguments only, one on a file.
-namespace cached
-pub fn add(a: i32, b: i32) -> i32 { a + b }
-pub fn size(path: str) -> u64 needs { std.sys.Fs } { std.sys.Fs.read_text(path).len() catch { _ => 0 } }

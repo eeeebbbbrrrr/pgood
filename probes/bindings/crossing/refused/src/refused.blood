@@ -1,8 +1,0 @@
-namespace refused
-
-@derive(Copy) @repr(C) pub struct Holder { pub p: std.ffi.MutPtr<i32>, pub x: i32 }
-extern service C { fn set(mut h: Holder) -> i32 = "cr_set"; }
-
-test "a mut record with a pointer in it" { provide { C } {
-    let h = Holder { p: std.ffi.MutPtr.null(), x: 3 }
-    assert C.set(mut h) == 0 } }

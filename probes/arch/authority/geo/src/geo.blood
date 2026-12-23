@@ -1,2 +1,0 @@
-namespace geo
-pub fn answer() -> u32 needs { pgood.Mem } { pgood.Mem.first(0) }

@@ -220,7 +220,7 @@ Limits found:
 4. `std.sys.argv_command` discards standard output. To capture it, set `cmd.stdout = .Capture` (RAN).
 5. A time limit on `Process.run_status` also kills the program's children (RAN), so a server is always started detached.
 6. A forked task cannot call `std.sys.Unix.connect`, because that service is not `shareable`, and `fork` does not take a moved linear value (RAN: both refused). The runner's main task opens every connection and passes them to its tasks through a channel. This applies to `-j N` and to the watchdog in 8.4.
-7. `pkg/*` and the compiler source are not in Blood's release archive. Building the tool needs the Blood repository at the pinned commit. `probes/blood/build.sh` keeps it beside the compiler, and the probes read its location from `BLOOD_SRC`.
+7. `pkg/*` and the compiler source are not in Blood's release archive. Building the tool needs the Blood repository at the pinned commit. `tool/blood/build.sh` keeps it beside the compiler, and the probes read its location from `BLOOD_SRC`.
 
 ### 4.2 Packages
 

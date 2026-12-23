@@ -1,1 +1,0 @@
-Package { name: "core", src: "src", caps: [] }

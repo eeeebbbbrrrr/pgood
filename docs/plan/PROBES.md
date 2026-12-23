@@ -1,5 +1,7 @@
 # Probe results
 
+A probe is a temporary program: this file and the specs keep what it showed, and the program is deleted. Links to deleted ones go to the last commit that had them.
+
 What we have compiled and run, as opposed to read in source. P1 to P6 came before the specs, F1 to F10 check fixes made after the review, and the last sections collect what each spec ran. [PLAN.md](PLAN.md) lists the probes still open. Toolchain: Blood 0.0.19 on macOS arm64 (Apple clang 17); everything in `probes/` has since run on [the commit that PGOOD needs](../../probes/README.md#the-blood-they-need). Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. P7 and P8 ran on Linux from the start; the finished suites have since run on Linux x86-64 too.
 
 ## P1. Errors, traps and globals across the boundary: works
@@ -88,7 +90,7 @@ They first ran as a hand-written C extension, now removed. The last column says 
 
 ## F7. The shape of generated `pgapi`: works in miniature
 
-Source: [`probes/pgapi-shape`](../../probes/pgapi-shape/), with C stubs in place of Postgres, and [`probes/pgapi-names`](../../probes/pgapi-names/).
+Source: [`probes/pgapi-shape`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/pgapi-shape), with C stubs in place of Postgres, and [`probes/pgapi-names`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/pgapi-names).
 
 - One service per header, a `linear` handle with its release function, borrowed references, a nullable result, a hook argument and a single-use `Prev` compile, link and run, dev and release.
 - Eight wrong programs are refused, each with the expected code ([07, section 6](07-rules-and-pgapi.md)).
@@ -134,11 +136,11 @@ Each spec has the details. "Kept" means that the program is in `probes/`; the ot
 
 | Area | What ran | Majors | Program |
 |---|---|---|---|
-| Four-package workspace, layers over `std.Unsafe`, borrowed text, nested SPI, errors that wait (00: A1, A3) | works; 20,000 caught errors left no stray contexts | 15 to 19, macOS and Linux x86-64 | [`probes/workspace`](../../probes/workspace/) |
-| `std.Unsafe` grants, two libraries in one backend, traps in callbacks, context lifetimes, projection of the example, `caps: []` (00: A2, A4 to A9, A13, A15, A16) | works, apart from two holes in Blood's ownership checker (below) | 15 to 19 where a server is involved, macOS and Linux x86-64 | [`probes/arch`](../../probes/arch/) |
+| Four-package workspace, layers over `std.Unsafe`, borrowed text, nested SPI, errors that wait (00: A1, A3) | works; 20,000 caught errors left no stray contexts | 15 to 19, macOS and Linux x86-64 | [`probes/workspace`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/workspace) |
+| `std.Unsafe` grants, two libraries in one backend, traps in callbacks, context lifetimes, projection of the example, `caps: []` (00: A2, A4 to A9, A13, A15, A16) | works, apart from two holes in Blood's ownership checker (below) | 15 to 19 where a server is involved, macOS and Linux x86-64 | [`probes/arch`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/arch) |
 | Binding generator in Blood, with 7,000 or so C wrappers: layouts match C, a test extension runs, what depends on a library that is not installed is left out, with no list of libraries (01) | works | 15 to 19, macOS and Linux x86-64 | [`probes/bindings`](../../probes/bindings/) |
 | Callbacks as the analyzer writes them, joined with generated bindings and C, in real servers: two chained hooks with another extension inside and around them, the callback of an index build, an index access method; an error, a trap and a Postgres error in each, and one callback that may not raise (05: API-23; 07: RULES-W6, W7) | works; the types for results and some arguments still need changes | 15 to 19, macOS and Linux x86-64 | [`probes/bindings/callbacks`](../../probes/bindings/callbacks/) |
-| Misusing Postgres functions: four misuses in C that do damage, each beside the correct use, and type checks that refuse such code or show that no type can (07, RULES-P7) | works | 15 to 19, macOS and Linux x86-64 | [`probes/rules/misuse`](../../probes/rules/misuse/) |
+| Misusing Postgres functions: four misuses in C that do damage, each beside the correct use, and type checks that refuse such code or show that no type can (07, RULES-P7) | works | 15 to 19, macOS and Linux x86-64 | [`probes/rules/misuse`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse) |
 | Errors, `fork` after preload, errors while saving an error, nested subtransactions, cancel, traps, stack limit, `malloc` failure (02, section 13) | works; found seven mistakes in 02, now fixed (its table C7 to C13) | 15 to 19, macOS and Linux x86-64 | [`probes/runtime`](../../probes/runtime/) |
 | A model of how errors, cancels and traps cross, tried in every state with Blood's `verify`, and the real code compared with it step by step (00: AR-12; 02, section 2.4) | works; six broken rules are caught | 15 to 19, macOS and Linux x86-64 | [`probes/runtime/model`](../../probes/runtime/model/) |
 | Text, arrays, `Pod` views, NULLs, both kinds of set-returning function, parked aggregate states, flat types, UTF-8 checks (03: P1 to P6, P13, P14, P17; 08: STORE-P1) | works; element-by-element writes are slower than planned | 15 to 19, macOS and Linux x86-64 | [`probes/types`](../../probes/types/) |

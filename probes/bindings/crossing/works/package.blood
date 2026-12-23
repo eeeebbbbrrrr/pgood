@@ -1,1 +1,0 @@
-Package { name: "works", src: "src", caps: [], ffi: Ffi { symbols: ["cr_*"], common: Link { c_sources: ["c.c"] } } }

@@ -1,8 +1,0 @@
-namespace glue
-@export("ext_body_refcount") pub fn b1(rel: u32, mut out: i32) -> i32 {
-    provide { std.Unsafe, pgsys.h_access_table } { provide { pgapi.access_table.Live, pgood.Peek.Live } {
-        try { out = ext.refcount(pgsys.Oid { v: rel })?; 0 } catch { pgood.Error { code } => code } } } }
-@export("ext_body_start") pub fn b2(prev: u64, q: u64, eflags: i32) -> i32 {
-    provide { std.Unsafe, pgsys.h_executor_executor } { provide { pgapi.chain.Live } {
-        let a = pgood.new_anchor()
-        try { ext.on_start(pgapi.ExecutorStart { queryDesc: pgood.Ref.mint(q, a), eflags }, pgapi.ExecutorStartPrev.of(prev))?; 0 } catch { pgood.Error { code } => code } } } }

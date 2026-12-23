@@ -1,7 +1,7 @@
 # proves: A4: two PGOOD libraries in one backend call each other through errors and traps, and each keeps its own state
 # needs: blood pg
 # modes: dev release
-w=$PROBES/workspace; cp -R "$w"/ext "$w"/glue "$w"/src "$w"/rules .
+w=$PWD/workspace; cp -R "$w"/ext "$w"/glue "$w"/src "$w"/rules .
 MEMBERS="ext glue" BUILD_ONLY=1; . "$PROBES/runtime/common/build.sh"
 { cat "$w/fns.sql"; echo "create function defers() returns int as :'so' language c; create function frame_state() returns text as :'so' language c;"; } > fns.sql
 all="pgood.o wrappers.o entries.o test.o rt.a"

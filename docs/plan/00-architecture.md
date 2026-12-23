@@ -612,7 +612,7 @@ Blood promises no compatibility before 1.0, and PGOOD relies on details it does 
 1. **One PGOOD release, one Blood version.** No ranges. The generated `workspace.blood` sets `toolchain: "0.0.19"`, a field Blood already supports (`pkg_toolchain_field` in `compiler/drive_core/workspace/manifest/parse.blood`). The tool installs that toolchain in its own directory and never uses whatever `blood` is on `PATH`.
 2. **Extensions do not choose the Blood version.** They choose a PGOOD version.
 3. **`probes/` is the conformance suite.** Every behavior marked RAN here has a program there. An upgrade is a pull request that changes the pin and passes every probe on each supported OS and major, in dev and release, before any framework code is touched.
-   Until a release has `--host-trap` (02 section 2.3), the pin is a commit of a fork, in [`probes/blood/pin`](../../probes/blood/pin). [How to build it](../../probes/README.md#the-blood-they-need).
+   Until a release has `--host-trap` (02 section 2.3), the pin is a commit of a fork, in [`tool/blood/pin`](../../tool/blood/pin). [How to build it](../../probes/README.md#the-blood-they-need).
 4. **Undocumented dependencies are listed**, each with a probe and a fallback:
 
 | Dependency | Probe | If it breaks |

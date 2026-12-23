@@ -1,3 +1,0 @@
-extern int32 add1(int32 x)
-extern int32 add1_plain(int32 x)
-nothrow add1_plain

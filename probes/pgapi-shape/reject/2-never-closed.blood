@@ -1,5 +1,0 @@
-// expect: linear_not_consumed
-pub fn w(rel: pgsys.Oid) -> i32 needs { pgapi.access_table, pgood.Peek } fails { pgood.Error } {
-    let r = pgapi.access_table.table_open(rel, 1)?
-    pgapi.rd_refcnt(r.get())
-}

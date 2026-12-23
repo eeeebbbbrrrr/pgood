@@ -1,8 +1,0 @@
-/// The author's file after projection: annotations are blank, so every line and column is the author's.
-namespace geo
-
-//                         
-pub fn distance(dx: f64, dy: f64) -> f64 fails { pgood.Error } {
-    pgood.check(dx >= 0.0, "négatif 𝄞")?
-    (dx * dx + dy * dy).sqrt()
-}

@@ -1,2 +1,0 @@
-namespace pgood
-pub fn code(e: Error) -> i32 { e.code }

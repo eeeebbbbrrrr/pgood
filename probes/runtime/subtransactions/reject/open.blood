@@ -1,2 +1,0 @@
-namespace rt
-fn wrong() needs { std.Unsafe, Pg } fails { pgood.Error } { let _s = BeginInternalSubTransaction()? }

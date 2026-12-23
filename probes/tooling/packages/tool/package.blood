@@ -1,1 +1,0 @@
-Package { name: "tool", src: "src", entry: "tool.main", deps: [Dep { name: "toml" }, Dep { name: "tar" }, Dep { name: "diff" }] }

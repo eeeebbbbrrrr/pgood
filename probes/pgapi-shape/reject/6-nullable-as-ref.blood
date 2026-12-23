@@ -1,5 +1,0 @@
-// expect: type_mismatch
-pub fn w(cx: pgood.Context, rel: pgsys.Oid) -> u64 needs { pgapi.utils_lsyscache } fails { pgood.Error } {
-    let n: pgood.Ref<u8> = pgapi.utils_lsyscache.get_rel_name(cx, rel)?
-    n.addr()
-}

@@ -3,7 +3,7 @@
 PostgreSQL extensions written in [Blood](https://blood-lang.org). 🩸
 
 > [!NOTE]
-> **There is nothing to install or run yet.** The design is written, and the experiments behind it are being turned into a [test suite](probes/).
+> **There is nothing to install or run yet.** The design is written and its experiments are done. The bindings generator and the runtime are being built.
 
 PGOOD aims to be for Blood what [pgrx](https://github.com/pgcentralfoundation/pgrx) is for Rust: a framework and a complete development environment for writing full-featured Postgres extensions.
 

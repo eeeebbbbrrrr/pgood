@@ -1,1 +1,0 @@
-extern uint64 probe_guarded(uint64 bytes)
