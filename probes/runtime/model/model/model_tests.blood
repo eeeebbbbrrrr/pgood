@@ -10,6 +10,8 @@ impl verify.Model<State, Act> for Crossing {
         if s.lost_cancel || (s.top.cancel && s.top.waiting != Kind.Cancel) { broken.push(verify.FailureId.invariant("frame", .Custom("a cancel is raised in the end, unless it was discarded by name"))) }
         if s.lost || (s.top.owed && s.top.waiting == Kind.None) { broken.push(verify.FailureId.invariant("frame", .Custom("an error is raised in the end, unless someone recovered"))) }
         if s.invented { broken.push(verify.FailureId.invariant("frame", .Custom("nothing is raised when nothing is owed"))) }
+        if s.escaped { broken.push(verify.FailureId.invariant("frame", .Custom("nothing leaves a callback or the log hook by a jump"))) }
+        if s.disturbed { broken.push(verify.FailureId.invariant("frame", .Custom("a trap in the log hook leaves Postgres's error stack alone"))) }
     }
 }
 fn walk(depth: u64, b: Broken) -> verify.Explored<State, Act, verify.Exact<Crossing, State>> { verify.spec<Crossing, State, Act>(Crossing { depth, broken: b }).try_explore(.{ name: "crossing" }) }
@@ -21,6 +23,8 @@ test "each broken rule is caught" {
         verify.breaks("the first error always stays", walk(2, Broken.CancelReplaces).verdict, .{})
         verify.breaks("the returned error wins over a cancel", walk(2, Broken.CancelWins).verdict, .{})
         verify.breaks("a trap in the report of a trap goes unnoticed", walk(2, Broken.TwiceUnnoticed).verdict, .{})
+        verify.breaks("a trap in a callback raises", walk(2, Broken.TrapRaises).verdict, .{})
+        verify.breaks("a trap in the log hook is reported", walk(2, Broken.LogReports).verdict, .{})
     ])
 }
 

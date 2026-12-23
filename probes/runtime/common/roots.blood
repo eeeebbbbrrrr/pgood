@@ -6,8 +6,6 @@ namespace roots
 @export("pgood_trapped") pub fn trapped(code: i32, msg: [u8]) { provide { std.Unsafe, rt.Pg } { rt.trapped(code, msg) } }
 /// C calls this instead of raising, in a callback that must not raise.
 @export("pgood_report") pub fn report() { provide { std.Unsafe, rt.Pg } { rt.report() } }
-/// C calls this after a trap in the log hook. Entering Blood clears the trap, and there is nothing else to do.
-@export("pgood_forget") pub fn forget() { }
 
 // for the probes
 @export("sql_defers") pub fn defers() -> u64 { provide { std.Unsafe, rt.Pg } { rt.word(rt.Counts.counts().read()) } }

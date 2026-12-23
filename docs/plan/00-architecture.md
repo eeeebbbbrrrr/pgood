@@ -237,7 +237,7 @@ So neither jump may cross the other side's frames. Blood frames are always brack
 | C. Turn a Postgres error into a Blood trap, as pgrx turns one into a panic. | Rejected. A Rust panic runs destructors; a Blood trap does not. Every caught error would leak and skip `defer`. |
 | D. Run Blood on its own stack or thread and pass errors as messages. | Rejected. The backend is single-threaded, and stack-depth checks and `PG_exception_stack` assume one stack. |
 
-A guarded call costs about 6 ns on a laptop, where a plain one costs 1 (02 section 11). Reduce it by classifying functions, not by weakening the rule. A wrapper is **guarded** unless a rule with evidence says **nothrow**, and prefer the Postgres function that does the whole job in one call (02 section 11, 01 section 7.2).
+A guarded call costs about 5 ns on a laptop, where a plain one costs 1 (02 section 11). Reduce it by classifying functions, not by weakening the rule. A wrapper is **guarded** unless a rule with evidence says **nothrow**, and prefer the Postgres function that does the whole job in one call (02 section 11, 01 section 7.2).
 
 ### 3.3 One error, step by step
 
@@ -246,7 +246,7 @@ A query calls `geo_places()`; the query inside it fails.
 ```text
  1  Postgres executor
  2  C   geo_places              entry point, generated
- 3  B   sql_geo_places          @export: Blood's trap boundary armed
+ 3  B   sql_geo_places          @export: a trap from here on calls C
  4  B   geo.places              author code, defers pending
  5  C   pgsys_SPI_execute       wrapper, generated: PG_TRY armed
  6  Postgres SPI, parser ...    ereport(ERROR)
@@ -312,7 +312,7 @@ An error Blood raises itself (`pgood.Error.new`) waits like a caught one. `trait
 
 ### 3.6 Rules every spec must follow
 
-- **Never pass a closure to an `extern service`.** Blood allows it, but its callback trampoline clears the trap boundary first (`push_cb_jmp_save` in `compiler/llvm/ffi/trampoline.blood`), so a trap inside exits the process with status 101 (A5, RAN). A backend that exits that way makes the postmaster restart every session. Callbacks are exports with generated entry points.
+- **Never pass a closure to an `extern service`.** Blood allows it, but its callback trampoline clears the record of the entry point first (`push_cb_jmp_save` in `compiler/llvm/ffi/trampoline.blood`), so a trap inside exits the process with status 101 (A5, RAN). A backend that exits that way makes the postmaster restart every session. Callbacks are exports with generated entry points.
 - **Stack overflow is not a trap.** Deep recursion in a release build died with a segmentation fault (A6, RAN). Recursive author code calls the generated `check_stack_depth()?`, and generated recursive code does the same. Entry points do not check: recursion through SQL passes through Postgres's own checks (02 section 7.2).
 - **Long loops call `CHECK_FOR_INTERRUPTS()?`**, a generated binding. An interrupt is an ordinary guarded error.
 - **Traps are bugs, not errors.** They leak (P1: about 32 bytes for a three-element vector) and skip `defer`. No PGOOD API may trap on bad user input or a full disk.
@@ -612,12 +612,13 @@ Blood promises no compatibility before 1.0, and PGOOD relies on details it does 
 1. **One PGOOD release, one Blood version.** No ranges. The generated `workspace.blood` sets `toolchain: "0.0.19"`, a field Blood already supports (`pkg_toolchain_field` in `compiler/drive_core/workspace/manifest/parse.blood`). The tool installs that toolchain in its own directory and never uses whatever `blood` is on `PATH`.
 2. **Extensions do not choose the Blood version.** They choose a PGOOD version.
 3. **`probes/` is the conformance suite.** Every behavior marked RAN here has a program there. An upgrade is a pull request that changes the pin and passes every probe on each supported OS and major, in dev and release, before any framework code is touched.
+   Until a release has `--host-trap` (02 section 2.3), the pin is a commit of a fork, in [`probes/blood/pin`](../../probes/blood/pin). [How to build it](../../probes/README.md#the-blood-they-need).
 4. **Undocumented dependencies are listed**, each with a probe and a fallback:
 
 | Dependency | Probe | If it breaks |
 |---|---|---|
 | Slice layout in a `@repr(C)` struct | A5b | argument views, else one copy |
-| Trap boundary and `blood_last_trap_*` in static libraries | P1, A3, A5 | no release on that Blood version |
+| `--host-trap`: the runtime unwinds its records and calls `blood_host_trap`, which may enter Blood again and leaves by a jump | P1, A3, RUNTIME-P15, P20, AR-12 | no release on that Blood version |
 | `allow_ffi` reachability from the root | A2 | change generated manifests |
 | Anchor fields and `from` rows reject escapes | A7, A15 | document the hole and extend the lint of 4.3; add closure scopes |
 | `caps: []` holds at glue roots | A9 | drop the claim |

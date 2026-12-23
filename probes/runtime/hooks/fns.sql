@@ -2,6 +2,8 @@ create function log_hook(int) returns void language c as :'so';
 create function seen() returns text language c as :'so';
 create function run(text) returns int language c as :'so';
 create function finish(text) returns int language c as :'so';
+create function trap_now(int) returns void language c as :'so';
+create function trap_late() returns void language c as :'so';
 create function depth_on() returns void language c as :'so';
 create function depths() returns text language c as :'so';
 create function two() returns int language plpgsql as $$ begin raise warning 'first'; raise warning 'second'; return 2; end $$;

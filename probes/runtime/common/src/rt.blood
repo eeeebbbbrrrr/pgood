@@ -85,7 +85,9 @@ pub fn report() needs { std.Unsafe, Pg } {
     pgood.set_waiting(std.ffi.MutPtr.null())
     pgsys.ErrorData.elevel(e).write(WARNING)
     try { pgsys.ThrowErrorData(e)? } catch { _ => {} }
+    pgsys.ErrorData.elevel(e).write(ERROR)      // for the errors that are static in C
     pgood.release(e)
+    if pgood.broken("trap-in-report") { let _ = [1i32][1u64] }
 }
 
 pub fn resume() needs { std.Unsafe, Pg } { if !failed() { pgsys.RESUME_INTERRUPTS() } }

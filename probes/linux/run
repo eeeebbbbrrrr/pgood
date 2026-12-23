@@ -2,5 +2,5 @@
 # Runs the suite on Linux in a container, with this machine's architecture. Arguments go to probes/run.
 set -e
 cd "$(dirname "$0")"
-docker build -q -t pgood-probes . >/dev/null
-exec docker run --rm --init -v "$(cd .. && pwd):/probes:ro" pgood-probes /probes/run "$@"
+docker build -q -t pgood-probes -f Dockerfile .. >/dev/null
+exec docker run --rm --init -v "$(cd ../.. && pwd):/pgood:ro" pgood-probes /pgood/probes/run "$@"

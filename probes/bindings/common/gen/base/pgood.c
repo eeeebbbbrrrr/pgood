@@ -2,7 +2,6 @@
 
 PgoodCall  *pgood_call;
 uint64		pgood_slot[2];
-extern const char *blood_last_trap_msg(void);
 extern void pgood_trapped(int32 code, const uint8 *msg, size_t len);	/* Blood */
 
 /* Called in PG_CATCH. The error becomes a value in a context of its own; the frames above keep running. */
@@ -28,23 +27,25 @@ pgood_catch(MemoryContext cxt)
 	return e;
 }
 
-/* After a trap, Blood decides what error it is. The frames that would have cleaned up are gone. */
-pg_noinline void
-pgood_trap(void)
+/* Blood calls this on a trap, in place of returning. A Blood function says what error it is; then this leaves the entry
+ * point. The frames that would have cleaned up are gone. No live Blood frame is jumped over: C that Blood calls has a
+ * PG_TRY if it can enter Blood again. */
+void
+blood_host_trap(int32 code, const char *msg)
 {
-	int32		code = blood_last_trap_code();
-	char		msg[1024];		/* entering Blood clears its own copy */
+	PgoodCall  *c = pgood_call;
+	static ErrorData twice = {.elevel = ERROR, .sqlerrcode = ERRCODE_INTERNAL_ERROR, .output_to_server = true, .output_to_client = true, .message = "Blood trapped, and again while that was reported"};
 
-	if (!code)
-		return;
-	strlcpy(msg, blood_last_trap_msg(), sizeof msg);
-	pgood_trapped(code, (uint8 *) msg, strlen(msg));
-	if (!pgood_call->error)		/* it trapped as well */
+	if (!c->trapped)
 	{
-		static ErrorData twice = {.elevel = ERROR, .sqlerrcode = ERRCODE_INTERNAL_ERROR, .output_to_server = true, .output_to_client = true, .message = "Blood trapped, and again while that was reported"};
-
-		pgood_call->error = &twice;
+		c->trapped = true;
+		pgood_trapped(code, (const uint8 *) msg, strlen(msg));
 	}
+	else if (!c->error)			/* it trapped as well */
+		c->error = &twice;
+	if (c->back)
+		siglongjmp(*c->back, 1);
+	pgood_raise();
 }
 
 /* Blood has returned, so no Blood frame is left to jump over. */

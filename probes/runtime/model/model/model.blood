@@ -2,33 +2,45 @@
 ///
 /// A frame is one call from Postgres into Blood. The program in it may do anything, in any order: call a function that
 /// fails, call one that calls Blood again, make an error of its own, recover, forget to, return, trap, and trap again
-/// while the trap is reported.
+/// while the trap is reported. A trap does not return: Blood calls `blood_host_trap` in pgood.c, which has it reported
+/// and leaves the frame. Two other kinds of frame must not raise: a callback, whose error becomes a warning, and the log
+/// hook, which may only trap or return, and leaves Postgres's error stack alone.
 namespace model
 
 @derive(Eq, Hash, Show, Copy) pub enum Kind { None, Postgres, Cancel, Own, Trap, Twice }
 /// The error value that the program holds. `raised`: Postgres has raised it, so it was caught.
 @derive(Eq, Hash, Show, Copy) pub struct Held { pub kind: Kind = Kind.None, pub raised: bool = false }
+/// The macros of pgood.h: PGOOD_ENTER, PGOOD_CALLBACK, PGOOD_LOG.
+@derive(Eq, Hash, Show, Copy) pub enum Entry { Raises, Callback, Log }
 @derive(Eq, Hash, Show, Copy) pub struct Frame {
+    pub entry: Entry = Entry.Raises
     pub waiting: Kind = Kind.None
     pub held: Held = Held {}
+    /// In C: the next trap is not reported. In a log hook that is so from the start.
+    pub trapped: bool = false
     /// What the rules promise, kept apart from what the code does: an error arrived that nobody dealt with, and a
     /// cancel did.
     pub owed: bool = false, pub cancel: bool = false
+    /// A report used Postgres's error stack.
+    pub reported: bool = false
 }
 /// `lost`: a frame ended without the error that it owed. `invented`: with one although it owed none.
+/// `escaped`: with a jump out of a frame that must not raise. `disturbed`: a log hook touched the error stack.
+/// `warned`: what the callback that has just ended reported.
 @derive(Eq, Hash, Show) pub struct State {
     pub outer: Vec<Frame> = [], pub top: Frame = Frame {}, pub ended: Option<Kind> = .None
     pub lost: bool = false, pub lost_cancel: bool = false, pub invented: bool = false
+    pub escaped: bool = false, pub disturbed: bool = false, pub warned: Kind = Kind.None
 }
-@derive(Eq, Hash, Show, Copy) pub enum Act { Fail, Cancel, Make, Recover, Discard, Call, Return, Raise, Trap, TrapTwice }
-pub const ACTS: [Act; 10] = [Act.Fail, Act.Cancel, Act.Make, Act.Recover, Act.Discard, Act.Call, Act.Return, Act.Raise, Act.Trap, Act.TrapTwice]
-/// The same rules that the controls of the other probes break in the real code.
-@derive(Eq, Copy) pub enum Broken { Nothing, CancelStays, CancelReplaces, CancelWins, TwiceUnnoticed }
+@derive(Eq, Hash, Show, Copy) pub enum Act { Fail, Cancel, Make, Recover, Discard, Call, CallBack, CallLog, Return, Raise, Trap, TrapTwice }
+pub const ACTS: [Act; 12] = [Act.Fail, Act.Cancel, Act.Make, Act.Recover, Act.Discard, Act.Call, Act.CallBack, Act.CallLog, Act.Return, Act.Raise, Act.Trap, Act.TrapTwice]
+/// Rules that a variant of the code breaks. The first three can be broken in the real code as well.
+@derive(Eq, Copy) pub enum Broken { Nothing, CancelStays, CancelReplaces, CancelWins, TwiceUnnoticed, TrapRaises, LogReports }
 
 /// A wrapper returned an error: the first one waits, a cancel replaces it.
 priv fn caught(f: Frame, k: Kind, b: Broken) -> Frame {
     let replaces = f.waiting == Kind.None || (k == Kind.Cancel && f.waiting != Kind.Cancel && b != Broken.CancelReplaces)
-    Frame { waiting: if replaces { k } else { f.waiting }, held: Held { kind: k, raised: true }, owed: true, cancel: f.cancel || k == Kind.Cancel }
+    Frame { waiting: if replaces { k } else { f.waiting }, held: Held { kind: k, raised: true }, owed: true, cancel: f.cancel || k == Kind.Cancel, ..f }
 }
 /// The program fails with `h`: what will be raised.
 priv fn hand_over(f: Frame, h: Held, b: Broken) -> Kind {
@@ -36,46 +48,61 @@ priv fn hand_over(f: Frame, h: Held, b: Broken) -> Kind {
     else if f.waiting == Kind.Cancel && b != Broken.CancelWins { f.waiting }
     else { h.kind }
 }
-/// The frame ends, and C raises `k` if there is one. The wrapper in the frame outside catches it.
-priv fn end(s: State, k: Kind, owed: bool, b: Broken) -> State {
+/// `blood_host_trap`, up to where it leaves the frame. `again`: the report traps as well, before it changes anything.
+priv fn host_trap(f: Frame, again: bool, b: Broken) -> Frame {
+    if !f.trapped {
+        let g = Frame { trapped: true, owed: true, reported: true, ..f }
+        if again { host_trap(g, false, b) } else { Frame { waiting: hand_over(g, Held { kind: Kind.Trap, raised: false }, b), ..g } }
+    } else if f.waiting == Kind.None && b != Broken.TwiceUnnoticed { Frame { waiting: Kind.Twice, owed: true, ..f } } else { f }
+}
+/// `f` ends, and C does what its kind of entry does with the error that waits. A raised one is caught by the wrapper in
+/// the frame outside.
+priv fn end(s: State, f: Frame, trap: bool, b: Broken) -> State {
     let n = s.clone()
-    let cancel = s.top.cancel
-    n.lost = owed && k == Kind.None
-    n.lost_cancel = cancel && k != Kind.Cancel
-    n.invented = !owed && k != Kind.None
+    let k = f.waiting
+    if f.entry == Entry.Log { n.disturbed = f.reported }
+    else {
+        n.lost = f.owed && k == Kind.None
+        n.lost_cancel = f.cancel && k != Kind.Cancel
+        n.invented = !f.owed && k != Kind.None
+    }
     if n.outer.is_empty() { n.ended = .Some(k) }
-    let f = n.outer.pop() ?? Frame {}
-    n.top = if k == Kind.None { f } else { caught(f, k, b) }
+    n.top = n.outer.pop() ?? Frame {}
+    let raises = k != Kind.None && (f.entry == Entry.Raises || (trap && b == Broken.TrapRaises))
+    n.escaped = raises && f.entry != Entry.Raises
+    if f.entry == Entry.Callback { n.warned = k }
+    if raises { n.top = caught(n.top, k, b) }
     n
 }
 
 pub fn step(s: State, a: Act, depth: u64, b: Broken) -> Option<State> {
     if s.ended is .Some(_) { return .None }
     let f = s.top
+    if f.entry == Entry.Log && a != Act.Return && a != Act.Trap { return .None }
     let n = s.clone()
+    n.warned = Kind.None
     match a {
         .Fail => { n.top = caught(f, Kind.Postgres, b) }
         .Cancel => { n.top = caught(f, Kind.Cancel, b) }
         .Make => { n.top.held = Held { kind: Kind.Own, raised: false } }
         .Recover => { if f.held.kind == Kind.None { return .None }
-            n.top = if f.waiting == Kind.Cancel && b != Broken.CancelStays { Frame { held: Held { kind: Kind.Cancel, raised: true }, ..f } } else { Frame { cancel: b == Broken.CancelStays && f.cancel, ..Frame {} } } }
+            n.top = if f.waiting == Kind.Cancel && b != Broken.CancelStays { Frame { held: Held { kind: Kind.Cancel, raised: true }, ..f } } else { Frame { cancel: b == Broken.CancelStays && f.cancel, entry: f.entry, ..Frame {} } } }
         .Discard => { if f.held.kind == Kind.None { return .None }
-            n.top = Frame {} }
-        .Call => { if s.outer.len() + 1 >= depth { return .None }
+            n.top = Frame { entry: f.entry, ..Frame {} } }
+        .Call | .CallBack | .CallLog => { if s.outer.len() + 1 >= depth { return .None }
             n.outer.push(f)
-            n.top = Frame {} }
-        .Return => return .Some(end(s, f.waiting, f.owed, b))
+            n.top = if a == Act.Call { Frame {} } else if a == Act.CallBack { Frame { entry: Entry.Callback, ..Frame {} } } else { Frame { entry: Entry.Log, trapped: b != Broken.LogReports, ..Frame {} } } }
+        .Return => return .Some(end(s, f, false, b))
         .Raise => { if f.held.kind == Kind.None { return .None }
-            return .Some(end(s, hand_over(f, f.held, b), true, b)) }
-        .Trap => return .Some(end(s, hand_over(f, Held { kind: Kind.Trap, raised: false }, b), true, b))
-        // The report traps before it changes anything, and C sees that no error waits.
-        .TrapTwice => return .Some(end(s, if f.waiting != Kind.None { f.waiting } else if b == Broken.TwiceUnnoticed { Kind.None } else { Kind.Twice }, true, b))
+            return .Some(end(s, Frame { waiting: hand_over(f, f.held, b), owed: true, ..f }, false, b)) }
+        .Trap => return .Some(end(s, host_trap(f, false, b), true, b))
+        .TrapTwice => return .Some(end(s, host_trap(f, true, b), true, b))
     }
     .Some(n)
 }
 
 /// How a script for the real code writes an action, and what the real code answers.
-pub fn act_char(a: Act) -> str { match a { .Fail => "f", .Cancel => "c", .Make => "m", .Recover => "R", .Discard => "D", .Call => "(", .Return => ")", .Raise => "!", .Trap => "t", .TrapTwice => "T" } }
+pub fn act_char(a: Act) -> str { match a { .Fail => "f", .Cancel => "c", .Make => "m", .Recover => "R", .Discard => "D", .Call => "(", .CallBack => "[", .CallLog => "{", .Return => ")", .Raise => "!", .Trap => "t", .TrapTwice => "T" } }
 pub fn kind_char(k: Kind) -> str { match k { .None => "-", .Postgres => "P", .Cancel => "C", .Own => "O", .Trap => "T", .Twice => "W" } }
-/// What the frame that runs after a step says: the error that waits, and the one it holds.
-pub fn seen(s: State) -> str { match s.ended { .Some(k) => " ${kind_char(k)}", .None => "${kind_char(s.top.waiting)}${kind_char(s.top.held.kind)}" } }
+/// What the frame that runs after a step says: the error that waits, the one it holds, and after a callback its warning.
+pub fn seen(s: State) -> str { match s.ended { .Some(k) => " ${kind_char(k)}", .None => "${kind_char(s.top.waiting)}${kind_char(s.top.held.kind)}${if s.warned == Kind.None { "" } else { "~${kind_char(s.warned)}" }}" } }

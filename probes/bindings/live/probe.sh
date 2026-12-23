@@ -6,7 +6,7 @@ generator "$WORK/bindgen"
 bindings "$PG_BIN" "$PWD/pgsys"
 rm pgsys/src/layout_tests.blood
 
-build() { measure "$1" blood build ext --emit staticlib "--$MODE" -o ext.a; }
+build() { measure "$1" blood build ext --emit staticlib --host-trap "--$MODE" -o ext.a; }
 measure "blood check ext, cold" blood check ext
 rm -rf .blood
 build "blood build ext, cold"

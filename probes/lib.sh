@@ -18,7 +18,8 @@ rejects() { local l=$1 w=$2 o; shift 2
   case $o in *"$w"*) ok "$l ($w)" ;; *) bad "$l" "refused for another reason, wanted: $w" "$o" ;; esac; }
 
 # blood_lib PACKAGE OUT.a [args..]   static library in the current $MODE
-blood_lib() { local p=$1 o=$2; shift 2; must blood build "$p" --emit staticlib "--$MODE" -o "$o" "$@"; }
+# A probe with a C host of its own, which looks at blood_last_trap_code, stays without --host-trap.
+blood_lib() { local p=$1 o=$2 h=; shift 2; [ -f pgsys/pgood.c ] || [ -f pgood.c ] && h=--host-trap; must blood build "$p" --emit staticlib $h "--$MODE" -o "$o" "$@"; }
 
 # shim OUT.o SRC.c [args..]   compile C against the current server's headers
 shim() { local o=$1; shift; must ${CC:-clang} -w -O2 -fPIC $("$PG_BIN/pg_config" --cppflags) -I"$("$PG_BIN/pg_config" --includedir-server)" -c -o "$o" "$@"; }

@@ -220,7 +220,7 @@ Limits found:
 4. `std.sys.argv_command` discards standard output. To capture it, set `cmd.stdout = .Capture` (RAN).
 5. A time limit on `Process.run_status` also kills the program's children (RAN), so a server is always started detached.
 6. A forked task cannot call `std.sys.Unix.connect`, because that service is not `shareable`, and `fork` does not take a moved linear value (RAN: both refused). The runner's main task opens every connection and passes them to its tasks through a channel. This applies to `-j N` and to the watchdog in 8.4.
-7. `pkg/*` and the compiler source are not in Blood's release archive. Building the tool needs the Blood repository at the pinned version. The probes that use them read its location from `BLOOD_SRC` and are skipped without it.
+7. `pkg/*` and the compiler source are not in Blood's release archive. Building the tool needs the Blood repository at the pinned commit. `probes/blood/build.sh` keeps it beside the compiler, and the probes read its location from `BLOOD_SRC`.
 
 ### 4.2 Packages
 
@@ -784,7 +784,7 @@ For extension authors, `pgood new` writes a workflow with one job per major and 
 
 ## 16. Probes
 
-Settled on macOS arm64 with Blood 0.0.19. The programs are in `probes/tooling/`, and `probes/run tooling` reproduces every result. R1, R2, R5, R8, R9 and R10 need `BLOOD_SRC`, a checkout of Blood at the version under test.
+Settled on macOS arm64 with Blood 0.0.19. The programs are in `probes/tooling/`, and `probes/run tooling` reproduces every result. R1, R2, R5, R8, R9 and R10 use Blood's source, `BLOOD_SRC`, at the version under test.
 
 | ID | Question | Result |
 |---|---|---|

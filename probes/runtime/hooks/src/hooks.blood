@@ -20,6 +20,7 @@ bundle All = { rt.Pg, rt.Statics, rt.Previous, Entries }
 extern service Entries {
     @c_symbol("entry_emit_log") fn log() -> std.ffi.MutPtr<()>;
     @c_symbol("entry_run") fn run() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_late") fn late() -> std.ffi.MutPtr<()>;
 }
 /// mode 1: a trap after the text is made. Mode 2, the control: a Postgres call that fails, which the design has no way to write.
 @export("log_emit_log") pub fn on_log(e: u64) { provide { std.Unsafe, All } {
@@ -58,6 +59,18 @@ extern service Entries {
 /// A Blood call is live while the hook runs.
 @export("sql_run") pub fn run(a0: u64) -> i32 { provide { std.Unsafe, All } { try { rt.exec(rt.text(a0)?)? } catch { e => { rt.hand_over(e)
     0i32 } } } }
+
+/// Traps, reported while the log hook may trap as well: in a function, and in a callback that must not raise.
+@export("sql_trap_now") pub fn trap_now(a0: i32) { provide { std.Unsafe, All } { let v: Vec<i32> = [1, 2, 3]
+    let _ = v[a0.to_u64()] } }
+@export("callback_late") pub fn on_late(_: u64) { provide { std.Unsafe, All } { let v: Vec<i32> = [1, 2, 3]
+    let _ = v[9u64] } }
+@export("sql_trap_late") pub fn trap_late(fcinfo: u64) { provide { std.Unsafe, All } { try {
+    let c = std.ffi.MutPtr.from_raw<pgsys.FunctionCallInfoBaseData>(fcinfo).read().flinfo.read().fn_mcxt
+    let b = std.ffi.MutPtr.from_raw<pgsys.MemoryContextCallback>(pgsys.MemoryContextAlloc(c, std.mem.size_of<pgsys.MemoryContextCallback>())?.raw())
+    b.write(pgsys.MemoryContextCallback { func: std.ffi.CFn.from_raw(Entries.late().raw()), arg: std.ffi.MutPtr.null(), next: std.ffi.MutPtr.null() })
+    pgsys.MemoryContextRegisterResetCallback(c, b)?
+} catch { e => rt.hand_over(e) } } }
 
 /// The body of a `finally` hook, with a Postgres call in it that fails as well.
 @export("sql_finish") pub fn finish(a0: u64) -> i32 { provide { std.Unsafe, All } { try {

@@ -28,7 +28,7 @@ strip 's/caps: \[\]/caps: [.Fs]/' glue; runs "  control: caps: [.Fs] allows it" 
 new; echo "pub fn fs() -> u32 { $fs }" >> geo/src/geo.blood
 rejects "A9: caps: [] in the author's package refuses it there too" 'does not declare capability `.Fs`' blood check .
 new; strip 's/caps: \[\]/caps: [.Fs]/' geo
-rejects "A9: the author cannot ask for more than glue has" "it may not reach" blood check .
+rejects "A9: the author cannot ask for more than glue has" "not granted in Dep" blood check .
 
 command -v git >/dev/null || { note "no git: A13 not tried"; return 0 2>/dev/null || exit 0; }
 g() { git -C lib -c user.name=probe -c user.email=probe@example.invalid "$@"; }

@@ -5,6 +5,8 @@ pub extern service Tape {
     @c_symbol("probe_script") fn script() -> std.ffi.MutPtr<u8>;
     @c_symbol("probe_said") fn said() -> std.ffi.MutPtr<u8>;
     @c_symbol("probe_rule") fn rule() -> std.ffi.MutPtr<u8>;
+    @c_symbol("probe_warned") fn warned() -> std.ffi.MutPtr<u8>;
+    @c_symbol("probe_warned_state") fn warned_state() -> std.ffi.MutPtr<i32>;
 }
 priv fn put(to: std.ffi.MutPtr<u8>, s: str) needs { std.Unsafe } { for i in 0..s.len() { to.write_at(i, s.byte(i)) }
     to.write_at(s.len(), 0u8) }
@@ -17,11 +19,13 @@ priv fn letter(state: i32, message: str) -> str {
     if state == 33816706 { "P" } else if state == pgood.QUERY_CANCELED { "C" } else if state == 33685634 { "O" }
     else if message.starts_with("Blood trapped, and again") { "W" } else if message.starts_with("Blood trap") { "T" } else { "?" }
 }
-/// What waits, and what the program holds.
+/// What waits, what the program holds, and the warning that came since the last time.
 priv fn say(held: str) needs { std.Unsafe, Pg, Tape } {
     let e = pgood.waiting()
     let waits = if e.is_null() { "-" } else { letter(e.read().sqlerrcode, pgood.c_text(e.read().message.raw())) }
-    put(Tape.said(), "${pgood.c_text(Tape.said().raw())}$waits$held")
+    let warned = pgood.c_text(Tape.warned().raw())
+    put(Tape.warned(), "")
+    put(Tape.said(), "${pgood.c_text(Tape.said().raw())}$waits$held${if warned == "" { "" } else { "~${letter(Tape.warned_state().read(), warned)}" }}")
 }
 
 /// One frame. Without `?` on the script's calls, because the script says what to do with an error.
@@ -35,6 +39,8 @@ priv fn frame(first: bool) needs { std.Unsafe, Pg, Tape } fails { pgood.Error } 
         else if a == 'c' { try { pgsys.probe_cancel()? } catch { e => { held = .Some(e) } } }
         else if a == 'm' { held = .Some(pgood.Error.new(33685634, "the author's own")) }
         else if a == '(' { try { pgsys.probe_call()? } catch { e => { held = .Some(e) } } }
+        else if a == '[' { try { pgsys.probe_callback()? } catch { e => { held = .Some(e) } } }
+        else if a == '{' { try { pgsys.probe_log()? } catch { e => { held = .Some(e) } } }
         else if a == 'R' { let e = held ?? pgood.Error.new(0, "")
             held = .None
             try { pgood.recover(move e)? } catch { e => { held = .Some(e) } } }
@@ -52,10 +58,14 @@ priv fn frame(first: bool) needs { std.Unsafe, Pg, Tape } fails { pgood.Error } 
 @export("sql_play") pub fn play(a0: u64) { provide { std.Unsafe, Pg, Tape } {
     try { let first = a0 != 0
         if first { put(Tape.script(), text(a0)?)
+            pgsys.probe_watch()?
             put(Tape.said(), "")
             Counts.counts().write_at(1, 0) }
         frame(first)? } catch { e => hand_over(e) }
 } }
+/// The same frame, entered from C as a callback and as the log hook is.
+@export("callback_play") pub fn as_callback(_: u64) { provide { std.Unsafe, Pg, Tape } { try { frame(false)? } catch { e => hand_over(e) } } }
+@export("log_play") pub fn as_log_hook(_: u64) { provide { std.Unsafe, Pg, Tape } { try { frame(false)? } catch { _ => {} } } }
 @export("sql_said") pub fn said() -> u64 { provide { std.Unsafe, Pg, Tape } { try { ret_text(pgood.c_text(Tape.said().raw()))? } catch { e => { hand_over(e)
     0u64 } } } }
 @export("sql_play_broken") pub fn play_broken(a0: u64) { provide { std.Unsafe, Pg, Tape } { try { put(Tape.rule(), text(a0)?) } catch { e => hand_over(e) } } }

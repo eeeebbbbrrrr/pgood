@@ -2,6 +2,7 @@
 # Runs probes: every one, or those whose path starts with an argument.
 #   PG_BINS="/a/bin /b/bin" probes/run [-j N] [-l] [-v] [area[/probe]..]
 # Without PG_BINS it uses Debian's servers, else pg_config on PATH.
+# ANY_BLOOD=1 skips the check that `blood` is the build named in blood/pin.
 set -u
 here=$(cd "$(dirname "$0")" && pwd); export OS=$(uname -s | tr A-Z a-z) LC_ALL=C
 
@@ -42,6 +43,12 @@ plan() { (cd "$here" && find . -name probe.sh | sed 's|^\./||; s|/probe.sh$||' |
   done; done; }
 work=$(plan "$@")
 [ -n "$list" ] && exit 0
+# The build that PGOOD needs and the release it comes from report the same version, so build.sh leaves a file beside it.
+. "$here/blood/pin"; blood=$(command -v blood) && home=$(dirname "$(perl -MCwd=abs_path -e 'print abs_path(shift)' "$blood")") || home=/nonexistent
+if [ -z "${ANY_BLOOD:-}" ] && [ "$(cat "$home/pin" 2>/dev/null)" != "$BLOOD_COMMIT $(blood --version 2>/dev/null)" ]; then
+  echo "The probes need Blood at commit ${BLOOD_COMMIT:0:12}, which no release has yet. Yours is ${blood:-missing}${blood:+ ($(blood --version))}." >&2
+  echo "Build it with probes/blood/build.sh, and put the directory that it prints first on your PATH." >&2; exit 2; fi
+export BLOOD_SRC=${BLOOD_SRC:-$home/src}
 [ -n "$work" ] || { echo "nothing to run" >&2; exit 2; }
 out=${PROBE_OUT:-$(mktemp -d /tmp/pgprobes.XXXXXX)}; mkdir -p "$out"; : > "$out/results.tsv"
 echo "$work" | while read -r p b m; do echo "$p $b $m $out"; done | xargs -P "$jobs" -L 1 bash "$here/run" --one

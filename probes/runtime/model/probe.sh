@@ -8,8 +8,8 @@ must blood build model.main --release -o scripts; ./scripts > ../scripts.txt; cd
 EXTRA_C=test.c; . "$PROBES/runtime/common/build.sh"
 must sql -c "\\copy scripts from 'scripts.txt'"
 wrong="select count(*) filter (where answer(script) is distinct from want) || ' of ' || count(*) from scripts"
-is "the real code answers every script as the model does" "0 of $N $CLEAN" "$(echo $(q "$wrong" 'select frame_state()'))"
+is "the real code answers every script as the model does" "0 of $N $CLEAN" "$(echo $(q 'set client_min_messages = error' "$wrong" 'select frame_state()'))"
 for r in cancel-stays cancel-replaces cancel-wins; do
-  OUT=$(q "select play_broken('$r')" "$wrong"); [ "$(echo "$OUT" | tail -1)" != "0 of $N" ] && ok "control: the scripts notice when the real code breaks '$r'" || bad "control: '$r'" "$OUT"
+  OUT=$(q 'set client_min_messages = error' "select play_broken('$r')" "$wrong"); [ "$(echo "$OUT" | tail -1)" != "0 of $N" ] && ok "control: the scripts notice when the real code breaks '$r'" || bad "control: '$r'" "$OUT"
   note "$r: $(echo "$OUT" | tail -1) differ"; done
 no_crash

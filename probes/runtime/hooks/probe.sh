@@ -22,6 +22,9 @@ is "the same when the hook traps every time" 2000 "$WRITTEN"
 is "a trap in the hook changes nothing for the client" "first second|2|$CLEAN" "$(OUT=$(q 'select log_hook(1)' 'select two()' 'select frame_state()'); echo "$(warnings "$OUT")|$(echo "$OUT" | grep '^2$')|$(echo "$OUT" | tail -1)")"
 is "nor for a Blood call that is live around it" "first second|2" "$(OUT=$(q 'select log_hook(1)' "select run('select two()')"); echo "$(warnings "$OUT")|$(echo "$OUT" | tail -1)")"
 has "a message with its context keeps both" "CONTEXT:  PL/pgSQL function inline_code_block" log.many1
+for m in 0 1; do OUT=$(q "select log_hook($m)" 'select trap_now(9)' 'select trap_late()' 'select two()' 'select frame_state()')
+  is "a trap in a function and one in a callback are reported whole$([ $m = 1 ] && echo ', although the log hook traps at each report')" "1 1 first second|$CLEAN" \
+    "$(for l in ERROR WARNING; do echo "$OUT" | grep -cE "^$l: +XX000: Blood trap: bounds_check .*hooks.blood"; done | tr '\n' ' ')$(warnings "$OUT")|$(echo "$OUT" | tail -1)"; done
 
 OUT=$(q "select finish('select 1/0')" "select finish('select 1')")
 is "the first error reaches the client, although one more came while it was on its way" "ERROR:  22012: division by zero" "$(nth 1)"
