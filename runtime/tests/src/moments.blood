@@ -1,4 +1,5 @@
 /// uuid, dates and times wherever a value can stand: 03, section 3.5.
+@pg.defaults(immutable, parallel_safe)
 namespace runtime_tests
 
 @pg.fn pub fn same_uuid(x: std.Uuid) -> std.Uuid { x }
@@ -15,10 +16,13 @@ namespace runtime_tests
 @pg.fn pub fn names_back(all: pgood.Array<pgood.Name>) -> pgood.Array<pgood.Name> from { all } { all }
 @pg.composite pub struct Visit { who: std.Uuid, day: Option<pgood.Date>, stayed: pgood.Interval, days: Vec<pgood.Date>, mark: i8 }
 @pg.fn pub fn same_visit(v: Visit) -> Visit { Visit { who: v.who, day: v.day, stayed: v.stayed, days: v.days.clone(), mark: v.mark } }
-@pg.fn(returns_table: "day, at") pub fn days(from: pgood.Date, n: i32, row: (pgood.Date, pgood.TimestampTz) -> () fails E) fails { E } {
+@pg.fn(returns_table: "day, at", stable) pub fn days(from: pgood.Date, n: i32, row: (pgood.Date, pgood.TimestampTz) -> () fails E) fails { E } {
     for i in 0i32..n { row(pgood.Date { days: from.days + i }, pgood.TimestampTz { us: 0 })? }
 }
 
+@pg.test pub fn a_file_says_what_its_functions_are() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select string_agg(concat(proname, provolatile, proparallel), ' ' order by proname) from pg_proc where proname in ('same_uuid', 'days')")? == "daysss same_uuidis"
+}
 @pg.test pub fn moments_cross() needs { pgood.testing.Server } fails { pgood.Error } {
     let _ = pgood.testing.Server.value("set local timezone = 'UTC'")?
     for (f, x) in [("uuid", "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"), ("date", "2000-01-01"), ("date", "infinity"), ("date", "0044-03-15 BC"), ("time", "24:00:00"), ("timestamp", "-infinity"), ("timestamp", "2026-12-23 01:02:03.000004"), ("interval", "-1 mons +2 days -00:00:01")] {

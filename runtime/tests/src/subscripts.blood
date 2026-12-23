@@ -1,0 +1,69 @@
+/// The functions that a type names: `x[2]` with `subscript`, and its statistics with `analyze`.
+namespace runtime_tests
+
+@pg.type(subscript: six_subscript, analyze: six_analyze)
+@repr(C) @derive(Copy) pub struct Six { pub n: [i32; 4] }
+impl pgood.InOut for Six {
+    fn parse(text: str) -> Six fails { pgood.Error } { let n = std.num.parse_i32(text) catch { _ => fail pgood.bad_input("six", text) }
+        Six { n: [n, n + 1, n + 2, n + 3] } }
+    fn print(x: Six) -> str { "${x.n[0]}" }
+}
+/// No statistics.
+@pg.fn pub fn six_analyze(stats: std.ffi.MutPtr<()>) -> bool { false }
+
+/// Postgres asks what `x[i]` is, and then how it is worked out.
+@pg.fn(immutable, parallel_safe, strict)
+pub fn six_subscript(_unused: std.ffi.MutPtr<()>) -> std.ffi.MutPtr<pgsys.SubscriptRoutines> needs { pgapi.SubscriptRoutines_table, pgsys.Raw } fails { pgood.Error } {
+    let r = std.ffi.MutPtr.from_raw<pgsys.SubscriptRoutines>(pgsys.palloc0(std.mem.size_of<pgsys.SubscriptRoutines>())?.raw())
+    r.write(pgapi.SubscriptRoutines_table.fill(pgsys.SubscriptRoutines { fetch_strict: true, ..r.read() }))
+    r
+}
+pub layer SixSubscript: pgapi.SubscriptRoutines_calls_anytime needs { pgapi.SubscriptExecSteps_table, pgsys.Raw } {
+    /// The subscript becomes an int4, and so does the result.
+    fn transform(sbsref: pgapi.SubscriptingRef, indirection: pgapi.List, pstate: pgapi.ParseState, isSlice: bool, isAssignment: bool) {
+        let (s, p) = (sbsref.raw(), pstate.raw())
+        try {
+            let i = std.ffi.MutPtr.from_raw<pgsys.A_Indices>(pgsys.list_nth(indirection.raw(), 0)?.raw()).read()
+            let e = pgsys.transformExpr(p, i.uidx, p.read().p_expr_kind)?
+            let e = pgsys.coerce_to_target_type(p, e, pgsys.exprType(e)?, pgsys.Oid { v: pgsys.INT4OID.to_u32() }, -1, pgsys.COERCION_ASSIGNMENT, pgsys.COERCE_IMPLICIT_CAST, -1)?
+            s.write(pgsys.SubscriptingRef { refupperindexpr: pgsys.lappend(std.ffi.MutPtr.null(), std.ffi.MutPtr.from_raw(e.raw()))?, refrestype: pgsys.Oid { v: pgsys.INT4OID.to_u32() }, reftypmod: -1, ..s.read() })
+        } catch { _ => {} }
+    }
+    fn exec_setup(sbsref: pgapi.SubscriptingRef, sbsrefstate: pgapi.SubscriptingRefState, methods: pgapi.SubscriptExecSteps) {
+        let m = methods.raw()
+        m.write(pgapi.SubscriptExecSteps_table.fill(m.read()))
+    }
+}
+priv fn state_of(op: pgsys.ExprEvalStep) -> pgsys.SubscriptingRefState needs { pgsys.Raw } { op.d.sbsref.state.read() }
+pub layer SixCheck: pgapi.SubscriptExecSteps_calls needs { pgsys.Raw } {
+    fn sbs_check_subscripts(state: pgapi.ExprState, op: pgapi.ExprEvalStep, econtext: pgapi.ExprContext) -> bool fails { pgood.Error } {
+        let step = op.raw().read()
+        let s = state_of(step)
+        let i = s.upperindex.read().v.to_u32().to_i32()
+        if s.upperindexnull.read() { step.resnull.write(true); return false }
+        if i < 1 || i > 4 { fail pgood.Error.new(pgsys.ERRCODE_ARRAY_SUBSCRIPT_ERROR, "a six has no element $i") }
+        true
+    }
+}
+pub layer SixFetch: pgapi.SubscriptExecSteps_calls_anytime needs { pgsys.Raw } {
+    fn sbs_fetch(state: Option<view pgapi.ExprState>, op: Option<view pgapi.ExprEvalStep>, econtext: Option<view pgapi.ExprContext>) {
+        let .Some(op) = op else { return }
+        let step = op.raw().read()
+        let i = state_of(step).upperindex.read().v
+        let x = std.ffi.MutPtr.from_raw<i32>(step.resvalue.read().v).read_at(i - 1)
+        step.resvalue.write(pgsys.Datum { v: x.to_i64().to_u64() })
+    }
+}
+
+@pg.test pub fn a_type_can_have_subscripts() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select ('10'::six)[1] || ' ' || ('10'::six)[4]")? == "10 13"
+    assert pgood.testing.Server.value("select ('10'::six)[null] is null")? == "t"
+    let _ = pgood.testing.Server.value("create table sixes as select n::text::six as x from generate_series(1, 9) n")?
+    assert pgood.testing.Server.value("select sum(x[2]) from sixes where x[1] > 4")? == "40"
+}
+@pg.test(error: "a six has no element 5", sqlstate: "2202E") pub fn a_subscript_can_be_wrong() needs { pgood.testing.Server } fails { pgood.Error } { let _ = pgood.testing.Server.value("select ('10'::six)[5]")? }
+@pg.test pub fn a_type_can_have_its_own_statistics() needs { pgood.testing.Server } fails { pgood.Error } {
+    let _ = pgood.testing.Server.value("create table sixes as select n::text::six as x, n from generate_series(1, 9) n")?
+    let _ = pgood.testing.Server.value("analyze sixes")?
+    assert pgood.testing.Server.value("select string_agg(attname, ',') from pg_stats where tablename = 'sixes'")? == "n"
+}

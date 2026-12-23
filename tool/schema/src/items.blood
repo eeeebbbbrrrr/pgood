@@ -50,7 +50,7 @@ pub fn Reader.entity(r: Reader, i: source.Item, what: What) -> Entity {
     Entity { path: path_of(i), at: at_span(i.span), doc: i.doc.clone(), schema: r.schemas.lookup(i.namespace_) ?? "", name: i.name(), after: [], what: what.clone() }
 }
 /// What a name means where it is written: something of the same namespace, else a full path.
-priv fn Reader.resolve(r: Reader, i: source.Item, name: str) -> str {
+pub fn Reader.resolve(r: Reader, i: source.Item, name: str) -> str {
     let near = "${i.namespace_}.$name"
     if r.paths.contains(near) { near } else { name.clone() }
 }

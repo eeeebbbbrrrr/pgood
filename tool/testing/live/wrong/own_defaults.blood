@@ -1,0 +1,10 @@
+@pg.defaults(immutable, parallel_safe, stable, strict)
+namespace wrong
+
+@pg.fn pub fn a() -> i32 { 1 }
+@pg.defaults(immutable) pub fn b() -> i32 { 1 }
+
+// check src/wrong.blood:1:40: a function is only one of immutable, stable, volatile [PG0106]
+// check src/wrong.blood:1:48: @pg.defaults has no `strict` [PG0102]
+// check src/wrong.blood:5:1: @pg.defaults goes on the namespace, not on a function [PG0103]
+// check src/wrong.blood:5:1: a file has one @pg.defaults [PG0106]

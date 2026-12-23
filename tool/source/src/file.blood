@@ -13,6 +13,7 @@ pub fn read(file: str, text: str) -> File fails { Problems } {
     r.read_items()
     r.leftovers()
     let Reading { l, cuts, items, problems, .. } = move r
+    defaults(mut items, mut problems)
     let f = File { items, l, runs, cuts }
     for c in f.cuts { if f.moves(c.lo, c.hi) { problems.push(f.moved(c.lo, c.hi)) } }
     for n in f.l.notes { if f.moves(n.lo, n.hi) { problems.push(f.moved(n.lo, n.hi)) } }
@@ -21,6 +22,33 @@ pub fn read(file: str, text: str) -> File fails { Problems } {
         fail Problems { all: problems }
     }
     f
+}
+
+/// Options of which a function has only one.
+pub const GROUPS: str = "immutable stable volatile\nparallel_safe parallel_restricted parallel_unsafe"
+/// Gives what `@pg.defaults` says of this file to its functions. A function that says it differently keeps its own word.
+priv fn defaults(mut items: Vec<Item>, mut problems: Vec<Problem>) {
+    let given: Vec<Note> = []
+    for i in items { if i.note("defaults") is .Some(n) { given.push(n.clone()) } }
+    if given.is_empty() { return }
+    for group in GROUPS.split("\n") {
+        let these = given[0].args.filter { a => a.value is .Name(w) && group.split(" ").contains(w) }
+        if these.len() > 1 { problems.push(Problem { span: these[1].span.clone(), code: CONTRADICTION, why: "a function is only one of ${std.text.join(group.split(" "), ", ")}" }) }
+    }
+    if given.len() > 1 { problems.push(Problem { span: given[1].span.clone(), code: CONTRADICTION, why: "a file has one @pg.defaults" }) }
+    for k in 0..items.len() {
+        for j in 0..items[k].notes.len() {
+            let n = items[k].notes[j].clone()
+            if !["fn", "series", "aggregate"].to_vec().contains(n.name) || n.has("procedure") { continue }
+            for a in given[0].args {
+                let .Name(w) = a.value else { continue }
+                // An aggregate has no volatility in SQL.
+                let group = (GROUPS.split("\n").filter { g => g.split(" ").contains(w) })
+                if n.name == "aggregate" && !w.starts_with("parallel") || group.is_empty() { continue }
+                if !(group[0].split(" ").any { x => n.has(x) }) { items[k].notes[j].args.push(a.clone()) }
+            }
+        }
+    }
 }
 
 /// Whether Blood sees anything of the file for `major`.

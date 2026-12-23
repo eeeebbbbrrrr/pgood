@@ -50,7 +50,7 @@ priv const WORKS: str = """
     other
     composite name schema requires
     domain name schema check not_null requires
-    type name schema align storage category preferred delimiter requires
+    type name schema align storage category preferred delimiter analyze subscript requires
     ordered
     hashed
     fn returns_table rows name schema immutable stable volatile strict parallel_safe parallel_restricted parallel_unsafe leakproof window support procedure cost security_definer search_path returns requires sql
@@ -62,6 +62,7 @@ priv const WORKS: str = """
     event_trigger name schema
     cast implicit assignment explicit inout binary from to
     schema _ external
+    defaults immutable stable volatile parallel_safe parallel_restricted parallel_unsafe
     sql _ name requires creates position
     sql_file _ name requires creates position
     test sqlstate error leaks conf
@@ -164,7 +165,7 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
 /// Options of @pg.fn that exclude each other, or do not fit the function (04, section 2.3). The rest needs all of the
 /// extension, or what an SQL type is, so tool/schema looks at it.
 priv fn agree(n: Note, s: Signature) fails { Problem } {
-    for group in ["immutable stable volatile", "parallel_safe parallel_restricted parallel_unsafe"] {
+    for group in GROUPS.split("\n") {
         let these = n.args.filter { a => a.key.is_empty() && (a.value is .Name(w) && group.split(" ").contains(w)) }
         if these.len() > 1 { fail wrong(these[1].span, CONTRADICTION, "a function is only one of ${std.text.join(group.split(" "), ", ")}") }
     }

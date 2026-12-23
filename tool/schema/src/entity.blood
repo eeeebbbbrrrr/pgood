@@ -103,7 +103,6 @@ pub struct BaseType {
     pub category: Option<str> = .None
     pub preferred: bool = false
     pub delimiter: Option<str> = .None
-    pub like: Option<str> = .None
     /// Paths of functions.
     pub typmod_in: Option<str> = .None
     pub typmod_out: Option<str> = .None

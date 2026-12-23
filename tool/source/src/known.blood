@@ -13,7 +13,7 @@ priv const KNOWN: str = """
     test function sqlstate=text error=text detail=text hint=text leaks=text conf=text skip=text isolated serial upgrade_from=text before=text sessions=int timeout=number
     bench function name=text
     arg parameter name=text default=text type=text variadic
-    type struct name=text schema=text align=text storage=text category=text preferred delimiter=text like=text typmod=name analyze=name subscript=name flat requires=list
+    type struct name=text schema=text align=text storage=text category=text preferred delimiter=text typmod=name analyze=name subscript=name requires=list
     enum enum name=text schema=text requires=list
     composite struct name=text schema=text requires=list
     domain type name=text schema=text check=text not_null requires=list
@@ -33,6 +33,7 @@ priv const KNOWN: str = """
     requires alone _=name+
     extension alone preload=text
     schema namespace _=text external=bool
+    defaults namespace immutable stable volatile parallel_safe parallel_restricted parallel_unsafe
     init function
     settings service prefix=text
     guc operation name=text default=any min=number max=number context=name/text unit=name/text flags=list check=name doc=text long_doc=text

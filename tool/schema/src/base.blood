@@ -36,7 +36,7 @@ priv fn type_symbol(path: str) -> str { "pgood_type_${joined_name(path)}" }
 /// The entity of @pg.type.
 pub fn Reader.base_type(mut r: Reader, i: source.Item, n: source.Note, own: Own) -> What {
     if !own.does.contains("InOut") { r.wrong(i, "`${i.name()}` needs `impl pgood.InOut for ${i.name()}`: how it is read from text, and written") }
-    let b = BaseType { symbol: "entry_${type_symbol(i.path)}", binary: own.does.contains("Binary"), category: some(n.text("category")), preferred: n.has("preferred"), delimiter: some(n.text("delimiter")) }
+    let b = BaseType { symbol: "entry_${type_symbol(i.path)}", binary: own.does.contains("Binary"), category: some(n.text("category")), preferred: n.has("preferred"), delimiter: some(n.text("delimiter")), analyze: r.called(i, n, "analyze"), subscript: r.called(i, n, "subscript") }
     if own.form is .Fixed { size, align, .. } {
         b.length = .Some(size); b.align = align.clone(); b.storage = "plain"
         if !n.text("align").is_empty() && n.text("align") != align { r.wrong(i, "`${i.name()}` has the alignment \"$align\" in memory") }
@@ -44,6 +44,8 @@ pub fn Reader.base_type(mut r: Reader, i: source.Item, n: source.Note, own: Own)
     if !n.text("storage").is_empty() { b.storage = n.text("storage") }
     .Base(b)
 }
+/// The function of the author that `key` names.
+priv fn Reader.called(r: Reader, i: source.Item, n: source.Note, key: str) -> Option<str> { match n.get(key) { .Some(.Name(w)) => .Some(r.resolve(i, w)), _ => .None } }
 pub fn Reader.wrong(mut r: Reader, i: source.Item, why: str) { r.problems.push(Problem { code: source.UNFIT, at: at_span(i.span), why: why.clone() }) }
 /// @pg.ordered and @pg.hashed.
 pub fn Reader.class(mut r: Reader, i: source.Item, n: source.Note) {

@@ -42,3 +42,9 @@ test "options that exclude each other" {
     assert refused("@pg.fn(security_definer) pub fn f() { }").starts_with("2:8 `security_definer` needs a `search_path`")
     assert refused("@pg.fn(immutable, strict, procedure, security_definer, search_path: \"a\") pub fn f(a: i32) { }") == ""
 }
+test "what a file says for all its functions" {
+    let f = source.read("a.blood", "@pg.defaults(immutable, parallel_safe)\nnamespace a\n@pg.fn pub fn f() { }\n@pg.fn(volatile) pub fn g() { }\n@pg.fn(procedure) pub fn h() { }\n@pg.aggregate pub struct S { n: i32 }") catch { _ => { assert false
+        return } }
+    let said = [std.text.join([if a.value is .Name(w) { w.clone() } else { "" } for a in i.notes[0].args], " ") for i in f.items]
+    assert said == ["immutable parallel_safe", "immutable parallel_safe", "volatile parallel_safe", "procedure", "parallel_safe"]
+}

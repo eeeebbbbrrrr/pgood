@@ -358,14 +358,12 @@ priv fn Plan.base_type(mut p: Plan, all: Vec<Entity>, e: Entity, b: BaseType) {
             }
         }
     }
-    if b.like is .Some(l) { options.push("LIKE = ${dotted(l)}") } else {
-        if !one_of(["char", "int2", "int4", "double"], b.align) { p.wrong("PG0307", e.at, "`align` is char, int2, int4 or double") }
-        if !one_of(["plain", "external", "extended", "main"], b.storage) { p.wrong("PG0307", e.at, "`storage` is plain, external, extended or main") }
-        if b.length.is_some() && b.storage != "plain" { p.wrong("PG0307", e.at, "a type of a fixed length has `storage: \"plain\"`") }
-        options.push("INTERNALLENGTH = ${if b.length is .Some(n) { "$n" } else { "VARIABLE" }}")
-        options.push("ALIGNMENT = ${b.align}")
-        options.push("STORAGE = ${b.storage}")
-    }
+    if !one_of(["char", "int2", "int4", "double"], b.align) { p.wrong("PG0307", e.at, "`align` is char, int2, int4 or double") }
+    if !one_of(["plain", "external", "extended", "main"], b.storage) { p.wrong("PG0307", e.at, "`storage` is plain, external, extended or main") }
+    if b.length.is_some() && b.storage != "plain" { p.wrong("PG0307", e.at, "a type of a fixed length has `storage: \"plain\"`") }
+    options.push("INTERNALLENGTH = ${if b.length is .Some(n) { "$n" } else { "VARIABLE" }}")
+    options.push("ALIGNMENT = ${b.align}")
+    options.push("STORAGE = ${b.storage}")
     if b.category is .Some(c) {
         if c.len() != 1 || c.byte(0) < 32 || c.byte(0) > 126 { p.wrong("PG0307", e.at, "`category` is one ASCII character") }
         options.push("CATEGORY = ${literal(c)}")
