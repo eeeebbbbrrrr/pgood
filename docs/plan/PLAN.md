@@ -223,9 +223,12 @@ That is: SPI, settings, triggers, workers, shared memory, WAL and row writes, ca
 
 ### Order of work
 
-`pgood test` (TOOLING-11) came first, before the server tooling and the projector that it was planned after, because everything else is tested with it. It stands on small stand-ins for TOOLING-4, 6 and 7 and CODEGEN-W3 to W5; each is replaced when its item is done, in this order: finish moving checks out of `probes/`; join inferred contracts to the bindings (M2); then the rest of M1 and M3. The projector (TOOLING-5) is done.
+The tool, the runtime and the typed bindings stand (M1, most of M2 and M3). What comes next, partly at the same time:
 
-TOOLING-3 and TOOLING-4 are done except for a port fixed by hand, `clean --orphans`, and images for test runs.
+1. Custom types, operators, aggregates and triggers from annotations (M4), and builders for text and arrays.
+2. The contracts that inference leaves open, for the functions that people use most (RULES-W9), then the rest.
+3. Getting PGOOD onto a clean machine, and an extension onto a server without it (TOOLING-18, 22).
+4. `bloodstore`, as the first extension of real size (M5), then the pgrx examples (M7) and the documentation.
 
 ### Critical path
 
