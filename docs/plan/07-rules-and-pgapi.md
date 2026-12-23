@@ -39,7 +39,7 @@ rules/
   callbacks/<Struct>.toml   one file per callback table
   hooks.toml                one entry per hook variable
   entries.toml              what is legal at each kind of entry (5.7)
-  facts/<major>.jsonl       analyzer output (section 4): generated, committed, never edited
+  contracts.jsonl           analyzer output for all majors (2.3): generated, committed, never edited
   api/<major>.txt           the index of each major's API (01, section 9): generated, committed
 ```
 
@@ -95,6 +95,24 @@ Each rule cites at least one of:
 The tool stores, for each major, a hash of the cited definition with comments and whitespace removed. A new minor or major that changes it reopens the rule: the item keeps its old verdict but is listed as *stale*, with the diff. That is the mechanism that makes a new Postgres release a review of differences and not a new survey.
 
 A class rule cites evidence for its pattern, and names three or more members that were read in full.
+
+### 2.3 The contracts file
+
+`rules/contracts.jsonl` holds what the analyzer found out, for all five majors. `tool/analyze` writes it and `tool/bindgen` reads it, both through `tool/rules`. It has names and signatures from Postgres and nothing else of its source. One JSON object a line, always in the same order:
+
+1. **The header**: `format`, now 1; `read`, the versions whose source was read; `modes`, the relation lock modes with their numbers. A reader refuses a format that it does not know.
+2. **Functions**, by name. `majors` says for which majors the line holds. A function whose contract differs between majors has one line for each contract.
+3. **Callbacks**: hook variables, function pointers in structs, and parameters that are functions, in the same way.
+
+```json
+{"majors":[17,18,19],"function":"heap_copytuple","header":"access/htup_details.h","c_type":"HeapTuple (HeapTuple)",
+ "result":"allocated","result_grade":"proved","null":"maybe","null_grade":"proved","state":"anytime","state_grade":"shown",
+ "throws":"indirect","params":[{"name":"tuple","null":"maybe","null_grade":"shown"}]}
+```
+
+- Every key and its values are documented where they are defined, at `Claim`, `ParamClaim`, `CallbackClaim` and `ArgumentClaim` in [`tool/rules/src/contract.blood`](../../tool/rules/src/contract.blood). An empty value is left out.
+- `open` lists what is not known. Such a function is left out of `pgapi`. `notes` lists what is not known but does no harm.
+- Reading five majors and holding every claim against every call (`--check`) took 185 s and 2.9 GB (RAN, macOS arm64). It is 5 MB.
 
 ## 3. Vocabulary
 
@@ -357,7 +375,7 @@ This replaces a limit of eight calls, which was a judgment. On 18.6, 254 of 571 
 
 ### 4.5 What begins and must end
 
-RAN on the five majors on macOS; see the end of this section for Linux. `BeginInternalSubTransaction` returns nothing, and forgetting to end it is an error that no C compiler sees. The analyzer finds such pairs without a list of names:
+RAN on the source of all five majors on macOS arm64. `BeginInternalSubTransaction` returns nothing, and forgetting to end it is an error that no C compiler sees. The analyzer finds such pairs without a list of names:
 
 - **An effect**: a function changes global memory, such as a stack pointer, a counter or a flag, and another changes it back.
 - **A duty**: those that begin also reach an ending on every path that returns, or hand the duty to their own callers. From ten calls on this counts as shown. With fewer the claim is `strict`, and one caller alone is only a question above the function.
@@ -383,15 +401,28 @@ Seven more pairs have one caller each, such as `InitWalRecovery`; those are ques
 
 ## 5. Generated shapes
 
-`pgapi` is one package, generated per install beside `pgsys` (01, section 9). `tool/analyze` writes the signatures today ([`probes/rules/inferred`](../../probes/rules/inferred/)); RULES-W5 joins them to bindgen's calls. F8 checked the older shape at full size.
+`pgapi` is one generated file, `src/pgapi.blood`, in the package `pgsys` that is made for each install (01, section 9). It is a namespace of its own, so an author writes `pgapi.table_open`. It is in that package because `pgsys` already contains the `pgood` types that its signatures name. `tool/bindgen` writes it from the headers and `rules/contracts.jsonl` (`plan.blood`, `join.blood`, `typed.blood`).
+
+**All headers of all five majors compile** (RAN: `blood check` of the whole package, macOS arm64). So far that shows that the module is valid Blood, not that each call works on a server.
+
+| | 15.19 | 16.15 | 17.11 | 18.6 | 19rc1 |
+|---|---|---|---|---|---|
+| Functions with a full contract | 5,526 | 5,893 | 6,243 | 6,504 | 6,658 |
+| With a note about something unknown | 57 | 63 | 58 | 61 | 63 |
+| Left out | 1,298 | 1,385 | 1,284 | 1,355 | 1,404 |
+| `blood check`, seconds | 7 | 8 | 9 | 11 | 12 |
+
+`typed.txt` beside the package says why each function was left out. **Callbacks (5.4, 5.5) are not generated yet.**
 
 ### 5.1 Types and services
 
 | C | Blood |
 |---|---|
-| a pointer or a handle, `HeapTuple` | one linear type with the C name. What is only lent is a `view` of it |
-| a result that must be given back | a linear type that **lends the C type as a field**: `t.tuple`, no call |
-| new memory | a `view` from a context. If a function frees it early, a type for that |
+| a pointer, `HeapTuple` | a type with the C name, of which there are only views. **The address of the view is the C pointer**, so lending costs nothing |
+| a handle that is a number, or a pointer that every function gives with the same duty: `Buffer` | one linear type with the C name |
+| a result that must be given back | a linear type that **lends the C type by a method**: `t.tuple()`. After the end the compiler refuses what it lent |
+| new memory | a `view` from a context. If a function frees it early, a type for that, such as `OwnedHeapTuple` |
+| a plain number | the type in `pgsys`: `pgsys.Oid`, `u32`, `pgsys.Datum` |
 | a lock taken by a constant | a guard that borrows what it locks: `BufferShare`, and `BufferExclusive`, which lends a `BufferShare` |
 | a relation's lock mode | `Table<RowExclusiveLock>`. `t.row_exclusive()` exists only for modes that are at least that strong. A mode chosen at run time is `AnyLock` |
 | an output or a filled object | `Option` |
@@ -401,32 +432,24 @@ Seven more pairs have one caller each, such as `InitWalRecovery`; those are ques
 | Name | Rule | Examples |
 |---|---|---|
 | Function | the C name | `table_open` |
-| Owned type | the function that ends it, without its verb. "Owned" goes in front if a C type has that name | `ReleaseSysCache` gives `SysCache`, `systable_endscan` gives `SystableScan`, `index_endscan` gives `OwnedIndexScan` |
-| Field | what most functions call a parameter of that type | `tuple`, `rel`, `scan` |
+| Owned type | the function that ends it, without its verb. "Owned" goes in front if a C type has that name, and "EndedBy" if two functions would give one name, as `relation_close` and `RelationClose` do | `ReleaseSysCache` gives `SysCache`, `systable_endscan` gives `SystableScan`, `index_endscan` gives `OwnedIndexScan` |
+| Method | what most functions call a parameter of that type | `tuple`, `rel`, `scan` |
 | Guard | the C type and the constant's words that the function's name does not have | `BUFFER_LOCK_EXCLUSIVE` gives `BufferExclusive` and `LockBufferExclusive` |
 
 ```blood
-// before; the types of `r` and `t` were `Relation_table_close` and `HeapTuple_ReleaseSysCache`
-    let r = Transaction.table_open(oid, 1)?
-    let .Some(t) = Transaction.SearchSysCache1(1, 2)? else { return 0 }
-    let tuple = t.get()
-    if !Transaction.systable_recheck_tuple(s, tuple)? { return 0 }
-    let rel = r.get()
-    Transaction.RelationGetNumberOfBlocksInFork(rel, f)?
-// after
-pub fn grow(oid: u32, s: SysScanDesc, f: ForkNumber) -> u32 needs { Transaction } fails { Error } {
+pub fn grow(oid: pgsys.Oid, s: SysScanDesc, f: i32) -> u32 needs { Transaction } fails { Error } {
     let r = table_open(oid, AccessShareLock {})?
     defer table_close(move r, AccessShareLock {})
     let .Some(t) = Transaction.SearchSysCache1(1, 2)? else { return 0 }
     defer Transaction.ReleaseSysCache(move t)
-    if !Transaction.systable_recheck_tuple(s, t.tuple)? { return 0 }
-    Transaction.RelationGetNumberOfBlocksInFork(r.rel, f)?
+    if !Transaction.systable_recheck_tuple(s, t.tuple())? { return 0 }
+    Transaction.RelationGetNumberOfBlocksInFork(r.rel(), f)?
 }
 ```
 
 - **Services are `Transaction` and `Backend` in the inferred module.** One service per header, split by required state (3.5), remains the target for `pgapi`; RULES-W5 merges the two.
-- Functions generic over a lock mode are plain functions, because a service operation cannot be generic (CHECKED).
-- **A context is an argument**, `cx`, as [00](00-architecture.md) section 4 has it.
+- Functions generic over a lock mode are plain functions, because a service operation cannot be generic (CHECKED). Each calls an operation whose name ends in `_any` and takes the mode as a number.
+- **A context is an argument**, `cx: MemoryContext`, of each function whose result lives in one. The call makes it the current context and puts the old one back. `pgapi.here().cx()` is the current one.
 - **Header moves.** A service is named after the header that declares the function in the newest supported major. 96 functions have moved at least once (P5). Author code does not change.
 - **A function missing in some majors** is missing there. Author code gates it with `@pg.only`, and the build error names the range.
 - **A signature that changed** follows each major. A rule may give one shape for all, where an added argument has a value that means "as before".

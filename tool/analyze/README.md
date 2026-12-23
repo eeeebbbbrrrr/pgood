@@ -1,12 +1,22 @@
 # analyze
 
-Reads the source of one Postgres version with clang and writes facts about each of its functions. The rules in `rules/` are checked against these facts; see [section 4 of the rules document](../../docs/plan/07-rules-and-pgapi.md#4-what-the-analyzer-derives). It runs when PGOOD is developed, never on a user's machine.
+Reads the source of Postgres with clang and works out how each function must be used: who owns its result, what it borrows, what may be NULL, whether it raises errors, and what must be true before the call. It does the same for every hook and callback. The result is `rules/contracts.jsonl`, from which `bindgen` makes `pgapi`; see [sections 2.3 and 4 of the rules document](../../docs/plan/07-rules-and-pgapi.md#23-the-contracts-file). It runs when PGOOD is developed, never on a user's machine.
 
 ```sh
-cd tool/analyze && blood build analyze.main -o ./analyze
-./analyze ~/src/postgresql-18.6 -o facts.jsonl     # a tree in which ./configure and make have run
-./analyze ~/src/postgresql-18.6 --why table_open   # how can this throw?
+cd tool && blood build analyze.main --release -o analyze.out
+./analyze.out ~/pg/15.19 ~/pg/16.15 ~/pg/17.11 ~/pg/18.6 ~/pg/19rc1 -o ../rules/contracts.jsonl
+./analyze.out ~/pg/18.6 --why table_open --evidence table_open
 ```
+
+Each `TREE` is a source tree in which `./configure --enable-cassert` and `make` have run, with the server installed in a directory of it (`TREE/*/bin/pg_config`). Give all majors at once, because they settle each other's guesses.
+
+| Option | Does |
+|---|---|
+| `-o FILE` | Writes what is known about all trees |
+| `--evidence FUNCTION` | Prints what is known and what each caller does with the result |
+| `--why FUNCTION` | Prints how it can throw |
+| `--check` | Holds each claim against every call in core and contrib: kind, grade, function, calls, broken calls and where, separated by tabs |
+| `--clang PATH`, `-j N` | The clang to use, and how many compilations at once |
 
 ```text
 table_open: error
@@ -16,33 +26,9 @@ table_open: error
   src/backend/utils/error/elog.c:2013: pg_re_throw calls siglongjmp
 ```
 
-It has run with Apple clang 17 on macOS and clang 19 on Linux, on 15 to 19. It exits with 1 if a file of the server could not be compiled or a file was left out for a reason it does not know, and names the file.
+It exits with 1 if a file of the server could not be compiled or a file was left out for a reason it does not know, and names the file. The same trees and compiler always give the same bytes.
 
-## The output
-
-One JSON object a line: a header, then each file that was not analyzed on its own and why, then each function that other files can call, sorted by name. `--all` adds static functions and `--calls` adds what each function calls. The same tree and compiler always give the same bytes. `Fact` in [`src/facts.blood`](src/facts.blood) documents every key.
-
-**`throws` is the only fact that proves anything, and only when it is `"no"`.** Then no path leads to a jump, to a function pointer, or to a function whose behavior is unknown. Every other value means that the caller must be ready for an error. The other keys are evidence for a person or a draft: present means "seen in the source", absent means "not seen".
-
-| Limit | Effect |
-|---|---|
-| A function pointer counts as able to throw, whatever it can point at | `pfree` is `"indirect"` |
-| A `WARNING` goes through `errfinish`, as an `ERROR` does | a function that only warns is `"error"` |
-| An error caught by `PG_TRY` still counts | the same |
-| Code behind an option that this build lacks is not seen | the header line lists the options; analyze a build that has the ones that matter |
-| Assertions are in the facts only if the build has them | use `--enable-cassert` |
-| `returns_null` looks at one function at a time | "NULL if this argument is NULL" is reported for callers that never pass NULL |
-
-## Claims: what a Blood signature can say
-
-```sh
-./analyze TREE --declarations index.txt --claims 18.jsonl                            # index.txt comes from bindgen
-./analyze TREE --declarations index.txt --claims 18.jsonl --check                    # hold each claim against every call in core
-./analyze TREE --declarations index.txt --with 17.jsonl --with 19.jsonl --header access/table.h --blood table.blood
-./analyze TREE --evidence table_open                                                 # what each caller does with the result
-```
-
-One JSON object for each function in the server headers: who owns the result, what it borrows from, what may be NULL, which arguments the call ends or keeps, which lock an argument needs, which outputs count only after a yes, whether it needs a transaction, and whether it begins something that another function must end. `Claim` in [`src/api.blood`](src/api.blood) documents every key.
+## What the claims are worth
 
 | Grade | Means |
 |---|---|
@@ -50,20 +36,18 @@ One JSON object for each function in the server headers: who owns the result, wh
 | `shown` | Most callers do it. It can be wrong. |
 | `strict` | Nothing is known, so this is the choice that can only refuse good code. |
 
-`open` lists what a person still has to decide. `notes` lists questions that do not keep the function out of the module; they stand above it as `OPEN`. **A claim with nothing open is still not the whole contract**: a demand that few callers show is missed, and nothing says so. Section 4.3 of the rules document has the measurements.
+`open` lists what a person still has to decide. `notes` lists questions that do not keep the function out of `pgapi`; they stand above it as `OPEN`. **A claim with nothing open is still not the whole contract**: a demand that few callers show is missed, and nothing says so. Section 4.3 of the rules document has the measurements.
 
-## Callbacks: what Postgres guarantees when it calls an extension
+`throws` is `"no"` only if no path leads to a jump, to a function pointer, or to a function whose behavior is unknown. Its limits:
 
-```sh
-./analyze TREE --declarations index.txt --callbacks 18.cb --check                   # and hold it against core's own callbacks
-./analyze TREE --declarations index.txt --with-callbacks 17.cb --blood hooks.blood \
-    --header executor/executor.h --implement ExecutorStart_hook=OnStart --implement IndexAmRoutine=MyIndex:amgettuple \
-    --implement 'table_index_build_scan(callback)=OnRow:Count'
-```
+| Limit | Effect |
+|---|---|
+| A function pointer counts as able to throw, whatever it can point at | `pfree` is `"indirect"` |
+| A `WARNING` goes through `errfinish`, as an `ERROR` does | a function that only warns is `"error"` |
+| An error caught by `PG_TRY` still counts | the same |
+| Code behind an option that this build lacks is not seen | analyze a build that has the ones that matter |
 
-One JSON object for each hook variable, function pointer in a struct and parameter that is a function. `--implement` writes a Blood service with the contract and the functions through which Postgres calls it. The author writes the named layer of that service, and it does not compile if it breaks the contract. For a table, name the optional members after the colon; for a parameter, name the type of the state that goes with the function. What is open stands in the service as `OPEN`. The index must have the `var`, `typedef` and four-column `field` lines of bindgen. `"not seen"` for a lock means that only the nearest callers were searched. Section 4.4 of the rules document has the measurements.
-
-`--with` settles guesses with the claims about other versions. Give it files made without `--with`. `--check` prints kind, grade, function, calls, broken calls and where they are, separated by tabs.
+For a callback, `"not seen"` for a lock means that only the nearest callers were searched.
 
 ## How it works
 
@@ -81,11 +65,19 @@ One JSON object for each hook variable, function pointer in a struct and paramet
 | `check.blood` | Holds claims against every call in core, and withdraws guesses that it contradicts. |
 | `linked.blood` | Finds which functions a call through a pointer can reach, through members, globals and arguments. |
 | `callbacks.blood` | Works out the contract of each callback from its calls and its implementations. |
-| `implement.blood` | Settles callbacks between versions and writes their Blood entries. |
-| `agree.blood` | Settles guesses between versions. |
+| `agree.blood`, `agree_callbacks.blood` | Settle guesses between versions. |
 | `api.blood` | Joins that with the C declarations and grades it. |
-| `emit.blood` | Writes a Blood module from the claims. |
 | `externals.blood` | What the C library and ICU can do. A function that is not listed counts as able to throw. |
-| `facts.blood`, `main.blood` | Output and the command line. |
+| `explain.blood` | Prints how a function can throw. |
+| `study.blood` | From trees to contracts: what `pgood` can call. |
+| `main.blood` | The command line. |
 
-`blood test` runs the tests. [`probes/rules`](../../probes/rules/) checks the whole program on a small C server with known answers, and on real source.
+## Tests
+
+`blood test analyze`, in `tool/`, takes a few seconds. It includes the whole analyzer on [`corpus/`](corpus/), a small server in C whose contracts are known: `corpus/contracts.jsonl`. After a change that is meant to alter them, write them again and read the difference:
+
+```sh
+WRITE_CORPUS=$PWD/analyze/corpus/contracts.jsonl blood test analyze
+```
+
+[`probes/rules`](../../probes/rules/) still has the checks on real source. They are to become tests that run on request.

@@ -39,12 +39,12 @@ priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio }
     if args.len() < 5 { std.sys.Stdio.eprintln("usage: bindgen [resolve] OUT INCLUDE_DIR UMBRELLA [EXPORTS CONSTANTS] CLANG_FLAGS.."); return }
     let exports: Set<str> = Set.new()
     for s in std.sys.Fs.read_text(args[3])?.lines() { exports.insert(s.clone()) }
-    for l in generate(args[0], args[1], args[2], exports, std.sys.Fs.read_text(args[4])?.lines(), args.slice(5, args.len()))? { std.sys.Stdio.eprintln(l) }
+    for l in generate(args[0], args[1], args[2], exports, std.sys.Fs.read_text(args[4])?.lines(), args.slice(5, args.len()), "")? { std.sys.Stdio.eprintln(l) }
 }
 
 /// Writes the package. OUT must have `rules`, and `unresolved.txt` from `run_resolve`. The result is what was left out
 /// and why, for the user.
-pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, constants: Vec<str>, flags: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, headers.Schema, std.Malformed, std.Overflow, headers.Stuck } {
+pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, constants: Vec<str>, flags: Vec<str>, contracts: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, headers.Schema, std.Malformed, std.Overflow, headers.Stuck } {
     let ast = "$out/ast.json"
     clang(flags, ["-fsyntax-only", "-Xclang", "-ast-dump=json", umbrella.clone()], .File { path: ast.clone() })?
     let tops = read_file(ast)?
@@ -78,9 +78,13 @@ pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, co
     std.sys.write_text("$out/src/constants.blood", consts)?
     std.sys.write_text("$out/shims.c", calls.shims)?
     std.sys.write_text("$out/report.txt", "${lost.report(calls.left_out, types.left_out)}${std.text.join(calls.skipped, "\n")}\n${std.text.join(types.unmapped, "\n")}\n${std.text.join(types.notes, "\n")}\n")?
+    if contracts != "" { write_typed(out, m, f, calls.bound, contracts, major_in(f))? }
     std.sys.write_text("$out/index.txt", index(m, f))?
     lost.warnings(calls.left_out, types.left_out)
 }
+
+/// The major of the headers, from `PG_VERSION_NUM`.
+priv fn major_in(f: headers.Facts) -> u32 { for c in f.constants { if c.name == "PG_VERSION_NUM" { return ((std.num.parse_u64(c.value) ?? 0) / 10000).to_u32() } }; 0 }
 
 /// Clang's output passes the 128 MiB that `Process.run` can capture, so it goes through a file. Mapping
 /// that file keeps it out of this process's own memory.

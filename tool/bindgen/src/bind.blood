@@ -9,6 +9,7 @@ pub struct Request {
     pub cppflags: Vec<str>      // pg_config --cppflags
     pub fixed: Vec<str>         // directories of the handwritten part
     pub rules: str              // see rules.blood
+    pub contracts: str = ""     // the text of rules/contracts.jsonl; without it there is no pgapi
 }
 
 /// The flags that every later compile against these bindings needs.
@@ -37,5 +38,5 @@ pub fn bind(r: Request) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails 
     let constants = headers.integer_macros(r.out, umbrella, r.include_dir, flags)?
     let exports: Set<str> = Set.new()
     for s in headers.exports_of(r.postgres)? { exports.insert(s.clone()) }
-    generate(r.out, r.include_dir, umbrella, exports, constants, flags)?
+    generate(r.out, r.include_dir, umbrella, exports, constants, flags, r.contracts)?
 }

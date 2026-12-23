@@ -8,9 +8,11 @@ pub struct Built { pub library: str, pub functions: str, pub tests: str, pub wor
 pub fn bindings(p: base.Paths, i: postgres.Install) -> Bindings needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { base.Stop, std.sys.IoError } {
     let parts: Vec<str> = [i.identity()?, base.digest_of(std.sys.Process.self_path()?)?]     // the same source builds the same tool
     for d in p.fixed { for f in base.files_in(d)? { parts.push(f.clone()); parts.push(base.read("$d/$f")?) } }
+    let contracts = base.read("${base.above(p.rules)}/contracts.jsonl")?
     parts.push(base.read(p.rules)?)
+    parts.push(contracts.clone())
     let dir = "${p.shared}/bindings/${base.key_of(parts)}"
-    let r = bindgen.Request { out: dir.clone(), include_dir: i.include_dir.clone(), postgres: "${i.bin}/postgres", cppflags: i.cppflags.clone(), fixed: p.fixed.clone(), rules: base.read(p.rules)? }
+    let r = bindgen.Request { out: dir.clone(), include_dir: i.include_dir.clone(), postgres: "${i.bin}/postgres", cppflags: i.cppflags.clone(), fixed: p.fixed.clone(), rules: base.read(p.rules)?, contracts }
     let b = Bindings { dir: dir.clone(), flags: r.flags() }
     let _ = base.once(dir) {
         std.sys.Stdio.eprintln("making bindings for ${i.version}")

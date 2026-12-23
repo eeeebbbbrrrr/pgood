@@ -17,9 +17,9 @@ runtime/                 linked into every extension
 
 (generated on the developer's machine, never committed)
   pgsys/                 raw Postgres: structs, constants, globals, functions
-  pgapi/                 services, hooks and callback tables for all of Postgres
+    src/pgapi.blood      the namespace `pgapi`: services, hooks and callback tables for all of Postgres
 
-rules/                   data        what cannot be inferred, with evidence
+rules/                   data: contracts.jsonl, what `analyze` found out; and what cannot be inferred, with evidence
 
 tool/                    the `pgood` command; package.lock pins the Blood packages it uses
   base/                  files, running programs, where things are
@@ -28,7 +28,7 @@ tool/                    the `pgood` command; package.lock pins the Blood packag
   postgres/              install, run and stop several Postgres versions
   headers/               read Postgres headers into a model
   analyze/               infer from Postgres's source how each function must be used: what it owns, borrows, needs and raises
-  rules/                 load, check and report on the rules
+  rules/                 what a contract is, and reading and writing rules/contracts.jsonl; later also the hand-written rules
   bindgen/               model + inferred contracts + rules -> pgsys, pgapi and C wrappers; `base/` holds pgsys's few hand-written types, `tests/` a project that runs over real bindings
   source/                read the author's Blood source and its @pg annotations
   schema/                annotations -> SQL, upgrade scripts, glue code
@@ -48,11 +48,12 @@ docs/
 | `tool/base`, `cli`, `project`, `postgres`, `link`, `testing` | What `pgood test` needs ([06](06-tooling-and-testing.md), section 8.7) |
 | `tool/schema` | The install script and the control file, from plain values (04, section 8). `glue.blood` is still a stand-in |
 | `tool/source`, `schema/src/glue.blood` | Small stand-ins: two annotations, four types, no version gates |
-| `tool/headers`, `bindgen` | Complete `pgsys` for five majors. Inferred contracts are not joined yet |
-| `tool/analyze` | Works on five majors; still a program of its own, not linked into `pgood` |
+| `tool/headers`, `bindgen` | Complete `pgsys` for five majors, and `pgapi` for all functions with a full contract. No callbacks in it yet |
+| `tool/analyze` | A library, and a program that writes `rules/contracts.jsonl` for five majors. `pgood` does not call it |
+| `tool/rules` | Contracts. No hand-written rules yet |
 | `runtime/c`, `runtime/pgood` | Errors and traps. Part of `runtime/pgood` is compiled into `pgsys`, because generated wrappers return `pgood.Error` |
-| `rules/` | `core.txt`: the macros and functions that the runtime itself needs |
-| `tool/rules`, `lsp`, `vendor`, `examples/`, generated `pgapi` | Not started |
+| `rules/` | `core.txt`: the macros and functions that the runtime itself needs. `contracts.jsonl`: the contracts of five majors |
+| `lsp`, `vendor`, `examples/` | Not started |
 
 New code goes into its package here from the first commit. If none fits, change this page first.
 
@@ -96,7 +97,7 @@ We do not write a C preprocessor or parser. `clang` reads the headers and `bindg
 
 | Question | Decision |
 |---|---|
-| Are `pgood` and `pgapi` one package or two? | Two. Generated and hand-written code stay apart. |
+| Are `pgood` and `pgapi` one package or two? | Two namespaces. `pgapi` is generated and `pgood` is written by hand. Both are compiled in the generated package `pgsys`, because each names types of the others. |
 | Is generated code committed or shipped? | No. Layouts depend on build flags and platform, so one copy cannot be right for everyone. This reverses an earlier decision (R15). |
 | Do authors run bindgen? | Not by hand. The tool runs it when needed. Forks and extra headers work the same way, through configuration. |
 | Is `bindgen` a separate command? | No, it is part of `pgood`. |
@@ -117,4 +118,4 @@ We do not write a C preprocessor or parser. `clang` reads the headers and `bindg
 
 - Build time with all structs, accessors and wrappers. `pgapi` alone, with 18.6's real signatures, checks in under 3 seconds and is cached when only the extension changes ([PROBES.md](PROBES.md), F8).
 - That the stricter drafting workflow brings errors under 2%. The first trial reached 3.1% (07, RULES-P3).
-- `pgapi` generated from real rules against a real server. Its shape ran with stand-ins (F7). The source analysis ran over all of 18.6's backend with clang (F9).
+- `pgapi` against a real server. It compiles for five majors; its shape ran with stand-ins (F7). The source analysis ran over all of 18.6's backend with clang (F9).

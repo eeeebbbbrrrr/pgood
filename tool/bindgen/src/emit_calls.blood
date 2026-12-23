@@ -9,6 +9,7 @@ pub struct Calls {
     pub symbols: Vec<str>          // data symbols, for the manifest
     pub skipped: Vec<str>          // `name: reason`
     pub left_out: Vec<(str, str)>  // function or global, and the type it lacks
+    pub bound: Map<str, bool>      // the wrappers, and whether each can fail
 }
 
 /// How one value crosses: what the author sees, what is on the wire, and the conversions.
@@ -25,7 +26,7 @@ priv fn crossing(m: headers.Model, f: headers.Facts, t: headers.CType, mut need:
 }
 
 pub fn emit_calls(m: headers.Model, f: headers.Facts, exports: Set<str>, umbrella: str, rules: Rules, mut need: Needed) -> Calls {
-    let o = Calls { services: "namespace pgsys\n", wrappers: "namespace pgsys\n", shims: "#include \"$umbrella\"\n#include \"pgood.h\"\n${rules.prototypes}", globals: "namespace pgsys\npub extern service Globals {\n", symbols: [], skipped: [], left_out: [] }
+    let o = Calls { services: "namespace pgsys\n", wrappers: "namespace pgsys\n", shims: "#include \"$umbrella\"\n#include \"pgood.h\"\n${rules.prototypes}", globals: "namespace pgsys\npub extern service Globals {\n", symbols: [], skipped: [], left_out: [], bound: Map.new() }
     let ops: Map<str, str> = Map.new()          // service to its operations
     for x in m.functions.values_view() {
         if x.header.is_empty() || x.name.starts_with("__") || x.typ == "Datum (FunctionCallInfo)" { continue }
@@ -133,5 +134,6 @@ priv fn emit_function(m: headers.Model, f: headers.Facts, x: headers.Function, n
     let i = ops.ensure(service, "")
     ops.with_value_mut(i) { v => v.push("    fn $q(${std.text.join(wire, ", ")})$status = \"pgsys_${x.name}\";\n") }
     all.add_all(need)
+    o.bound.insert(x.name.clone(), !nothrow)
     true
 }

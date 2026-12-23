@@ -1,0 +1,281 @@
+/// How an operation of `pgapi` calls the wrapper that `pgsys` has for the same C function. No name of a Postgres function
+/// is in this file.
+namespace bindgen
+
+/// How a type of `pgapi` holds what C has.
+pub enum Held {
+    /// There are only views of it, and the address of one is the C pointer.
+    Lent
+    /// It holds the C value, of this type.
+    Whole(str)
+    /// It holds a view of `inner`, which its method lends. `modes` are the locks that somebody demands of such a thing.
+    Owner { inner: str, modes: Vec<(u64, str)>, linear: bool }
+    /// A public field: `BufferShare` has the `Buffer` that it locks. `owned` if the field is not a view.
+    Within { field: str, inner: str, owned: bool }
+}
+
+/// A parameter of an operation. `how` is "", "mut" or "move".
+pub struct Argument { pub name: str, pub how: str, pub typ: str }
+pub fn Argument.text(a: Argument) -> str { "${if a.how == "" { "" } else { "${a.how} " }}${a.name}: ${a.typ}" }
+
+/// What a C argument is made of.
+pub enum Give {
+    Given(u64)
+    Null
+    /// One of the outputs, which become part of the answer.
+    Out(u64)
+    Number(str)
+}
+
+pub struct Operation {
+    pub service: u64, pub name: str, pub function: str
+    /// What stands above it.
+    pub about: str = ""
+    pub arguments: Vec<Argument> = []
+    pub gives: Vec<Give> = []
+    pub outputs: Vec<str> = []
+    /// What the C result becomes, "" for nothing, and whether it can be NULL.
+    pub core: str = "", pub nullable: bool = false
+    /// The result is a type of `pgapi`, not a C value.
+    pub gives_thing: bool = false
+    /// The argument that is filled if the answer is true, and the type that says so.
+    pub object: str = "", pub filled: str = ""
+    /// The guard that it gives for its first argument.
+    pub guard: str = ""
+    /// What it begins, and whether only if the answer is true.
+    pub begins: str = "", pub begins_if: bool = false
+    /// If it fails it gives back what was to be ended.
+    pub back: str = ""
+    pub lenders: Vec<str> = []
+    /// Its result lives in the memory context `cx`, so that is current during the call.
+    pub in_context: bool = false
+    pub throws: bool = false
+    /// It ends something, which the abort does as well unless `runs`.
+    pub ends: bool = false, pub runs: bool = false
+}
+
+priv fn Operation.answer(o: Operation) -> str {
+    if o.back != "" { return "Option<${o.back}>" }
+    if o.guard != "" { return o.guard.clone() }
+    let a = if o.core == "" { "" } else if o.nullable { "Option<${o.core}>" } else { o.core.clone() }
+    if o.filled != "" { a = "Option<view ${o.filled}>" }
+    if o.outputs.len() == 1 { a = "Option<${o.outputs[0]}>" }
+    if o.outputs.len() > 1 { a = "Option<(${std.text.join(o.outputs, ", ")})>" }
+    if o.begins == "" { a } else if o.begins_if { "Option<${o.begins}>" } else if a == "" { o.begins.clone() } else { "($a, ${o.begins})" }
+}
+
+/// `(PARAMETERS) -> ANSWER from { LENDERS } fails { ERROR }`.
+/// A layer leaves out `from`, which its service says.
+pub fn Operation.signature(o: Operation, needs: str, in_layer: bool) -> str {
+    let answer = o.answer()
+    let own = o.begins != "" || o.back != "" || o.core != "" && o.gives_thing
+    let from = if in_layer || answer == "" || o.lenders.is_empty() && !own { "" } else if o.lenders.is_empty() { " from {}" } else { " from { ${std.text.join(o.lenders, ", ")} }" }
+    "(${std.text.join([a.text() for a in o.arguments], ", ")})${if answer == "" { "" } else { " -> $answer" }}$from$needs${if o.throws { " fails { pgood.Error }" } else { "" }}"
+}
+
+/// `u32`, `i8`, `f64`.
+priv fn is_number(t: str) -> bool { t.len() > 1 && (t.byte(0) == 'u' || t.byte(0) == 'i' || t.byte(0) == 'f') && ["8", "16", "32", "64"].any({ n => n == t[1..t.len()] }) }
+
+/// `pgsys` types as another namespace writes them: `std.ffi.MutPtr<RelationData>` is `std.ffi.MutPtr<pgsys.RelationData>`.
+pub fn qualified(t: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while i < t.len() {
+        let start = i
+        while i < t.len() && (std.text.is_ascii_alnum(t.byte(i)) || t.byte(i) == '_' || t.byte(i) == '#' || t.byte(i) == '.') { i += 1 }
+        let word = t[start..i].clone()
+        let own = word == "" || word.contains(".") || word == "fn" || word == "bool" || word.byte(0) >= '0' && word.byte(0) <= '9' || is_number(word)
+        out.push(if own { word } else { "pgsys.$word" })
+        if i < t.len() { out.push(t[i..i + 1]); i += 1 }
+    }
+    out
+}
+
+/// What a variable of this type starts as, "" if there is no way to say it.
+pub fn zero_of(t: str) -> str {
+    if t == "bool" { return "false" }
+    if t == "f32" || t == "f64" { return "0.0" }
+    if t.starts_with("std.ffi.MutPtr<") { return "std.ffi.MutPtr.null()" }
+    if t.starts_with("pgsys.") && headers.is_newtype(t[6..t.len()]) { return "$t { v: 0 }" }
+    if !t.contains(".") && !t.contains("[") && is_number(t) { "0" } else { "" }
+}
+
+/// `Table<AnyLock>` is looked up as `Table`.
+fn plain(t: str) -> str { t.split("<")[0].clone() }
+
+/// What C gets for `e` of type `t`: an expression and its type, which is "address" for a bare address.
+priv fn behind(kinds: Map<str, Held>, t: str, e: str) -> (str, str) {
+    match kinds.lookup(plain(t)) {
+        .Some(.Lent) => ("address_of<$t>($e)", "address")
+        .Some(.Whole(c)) => ("$e.p", c)
+        .Some(.Owner { inner, .. }) => behind(kinds, inner, "$e.r")
+        .Some(.Within { field, inner, .. }) => behind(kinds, inner, "$e.$field")
+        .None => (e.clone(), t.clone())
+    }
+}
+/// The same for something that the operation takes over: the statements that take it apart, then the expression.
+priv fn taken(kinds: Map<str, Held>, t: str, e: str) -> (str, str, str) {
+    match kinds.lookup(plain(t)) {
+        .Some(.Whole("()")) => ("let ${plain(t)} { .. } = move $e\n", "", "()")
+        .Some(.Whole(c)) => ("let ${plain(t)} { p: ${e}_, .. } = move $e\n", "${e}_", c)
+        .Some(.Owner { inner, .. }) => { let (x, c) = behind(kinds, inner, "${e}_"); ("let ${plain(t)} { r: ${e}_, .. } = move $e\n", x, c) }
+        .Some(.Within { field, inner, owned }) => {
+            let open = "let ${plain(t)} { $field: ${e}_ } = move $e\n"
+            if owned { let (more, x, c) = taken(kinds, inner, "${e}_"); ("$open        $more", x, c) } else { let (x, c) = behind(kinds, inner, "${e}_"); (open, x, c) }
+        }
+        _ => ("", "", "")
+    }
+}
+/// `x` of type `c` as the C type `to`, "" if there is no way.
+priv fn as_c(x: str, c: str, to: str) -> str {
+    if c == to { return x.clone() }
+    if to == "u64" && (c == "address" || c.starts_with("std.ffi.")) { return if c == "address" { x.clone() } else { "$x.raw()" } }
+    let maker = if to.starts_with("std.ffi.CFn<") { "std.ffi.CFn" } else { "std.ffi.MutPtr" }
+    if to.starts_with("std.ffi.") { if c == "address" { return "$maker.from_raw($x)" }; if c.starts_with("std.ffi.") { return "$maker.from_raw($x.raw())" } }
+    ""
+}
+/// An argument for C.
+priv fn lowered(kinds: Map<str, Held>, a: Argument, to: str, mut before: str) -> str {
+    if a.typ.starts_with("Option<") {
+        let t = a.typ[7..a.typ.len() - 1].clone()
+        if t.starts_with("view ") { t = t[5..t.len()].clone() }
+        let (open, x, c) = if a.how == "move" { taken(kinds, t, "x_") } else { let (x, c) = behind(kinds, t, "x_"); ("", x, c) }
+        let e = as_c(x, c, to)
+        let none = zero_of(to)
+        if e == "" || none == "" { return "" }
+        let either = "match ${if a.how == "move" { "move " } else { "" }}${a.name} { .Some(x_) => { $open$e }, .None => $none }"
+        if a.how != "move" { return "($either)" }
+        before.push("        let ${a.name}_: $to = $either\n")
+        return "${a.name}_"
+    }
+    if a.how == "move" { let (open, x, c) = taken(kinds, a.typ, a.name); before.push("        $open"); return as_c(x, c, to) }
+    let (x, c) = behind(kinds, a.typ, a.name)
+    as_c(x, c, to)
+}
+
+/// `r_`, of C type `c`, as `t`, borrowed from the argument `lender`; "" if there is no way.
+priv fn raised(kinds: Map<str, Held>, t: str, c: str, lender: Option<Argument>) -> str {
+    if t == c { return "r_" }
+    if t == "LentDatum" { return "LentDatum { datum: r_, at: standing<Anchor>(1) }" }
+    if t.starts_with("view ") {
+        let .Some(l) = lender else { return "" }
+        let from = if l.typ.starts_with("view ") { l.typ[5..l.typ.len()].clone() } else { l.typ.clone() }
+        return if kinds.lookup(t[5..t.len()]) is .Some(.Lent) && c.starts_with("std.ffi.") { "at_address<$from, ${t[5..t.len()]}>(${l.name}, r_.raw())" } else { "" }
+    }
+    match kinds.lookup(plain(t)) {
+        .Some(.Whole(own)) => { let e = as_c("r_", c, own); if e == "" { "" } else { "$t { p: $e, lease: standing<Anchor>(1) }" } }
+        .Some(.Owner { inner, modes, .. }) => {
+            if !c.starts_with("std.ffi.") { return "" }
+            let out = "${plain(t)} { r: standing<$inner>(r_.raw()), "
+            for (n, held) in modes.view_of() { out.push("held_$n: standing<$held>(r_.raw()), ") }
+            "${out}lease: standing<Anchor>(1)${if t.contains("<") { ", mode: .None" } else { "" }} }"
+        }
+        _ => ""
+    }
+}
+priv fn is_zero(c: str) -> str { if c.starts_with("std.ffi.") { "r_.is_null()" } else if c.starts_with("pgsys.") { "r_.v == 0" } else { "r_ == 0" } }
+
+/// What `pgsys` has for a C function: the types of its parameters and of its result, and whether the wrapper can fail.
+pub struct Below { pub params: Vec<str>, pub result: str, pub fails: bool }
+
+/// The operation's body, or why there is none. `direct` gets the operation of an extern service that a call with outputs
+/// needs: C writes those into Blood variables.
+pub fn Operation.body(o: Operation, kinds: Map<str, Held>, b: Below, mut direct: str, mut why: str) -> str {
+    let before = ""
+    let args: Vec<str> = []
+    for i in 0..o.gives.len() {
+        // Without the function around it, the wrapper takes addresses.
+        let to = if !o.outputs.is_empty() && b.params[i].starts_with("std.ffi.") { "u64" } else { b.params[i].clone() }
+        let a = match o.gives[i] {
+            .Given(at) => lowered(kinds, o.arguments[at], to, mut before)
+            .Null => zero_of(to)
+            .Out(n) => "mut out_$n"
+            .Number(n) => if zero_of(to) == "0" { n.clone() } else if zero_of(to).ends_with("{ v: 0 }") { "$to { v: $n }" } else { "" }
+        }
+        if a == "" { why = "no way to give argument ${i + 1} as $to"; return "" }
+        args.push(a)
+    }
+    // What was begun is no argument in C.
+    for at in 0..o.arguments.len() {
+        if o.arguments[at].how == "move" && !o.gives.any({ g => g is .Given(n) && n == at }) { let (open, _, _) = taken(kinds, o.arguments[at].typ, o.arguments[at].name); before.push("        $open") }
+    }
+    let call = ""
+    if o.outputs.is_empty() { call = "pgsys.${ident(o.function)}(${std.text.join(args, ", ")})${if b.fails { "?" } else { "" }}" }
+    else {
+        // The same C wrapper, called without the function around it.
+        let wires: Vec<str> = []
+        for i in 0..args.len() {
+            if o.gives[i] is .Out(n) { wires.push("mut a$i: ${o.outputs[n]}"); before.push("        let out_$n: ${o.outputs[n]} = ${zero_of(o.outputs[n])}\n") }
+            else if b.params[i].starts_with("std.ffi.") { wires.push("a$i: u64") }
+            else { wires.push("a$i: ${b.params[i]}") }
+        }
+        if b.fails { wires.push("mut r: bool"); args.push("mut r_") }
+        direct.push("    fn ${ident(o.function)}(${std.text.join(wires, ", ")}) -> ${if b.fails { "u64" } else { "bool" }} = \"pgsys_${o.function}\";\n")
+        call = "Direct.${ident(o.function)}(${std.text.join(args, ", ")})"
+        if b.fails { call = "{ let r_ = false; pgood.ok($call)?; r_ }" }
+    }
+    let result = b.result != ""
+    let lender: Option<Argument> = .None
+    if !o.lenders.is_empty() && o.arguments.find_index({ a => a.name == o.lenders[0] }) is .Some(i) { lender = .Some(o.arguments[i].clone()) }
+    let answer = ""
+    if o.guard != "" { answer = guard_of(kinds, o.guard, o.arguments[0].name) }
+    else if o.core != "" {
+        answer = raised(kinds, o.core, b.result, lender)
+        if answer == "" { why = "no way to give back ${b.result} as ${o.core}"; return "" }
+        if o.nullable { answer = "if ${is_zero(b.result)} { .None } else { .Some($answer) }" }
+    }
+    if o.outputs.len() == 1 { answer = "if r_ { .Some(out_0) } else { .None }" }
+    if o.outputs.len() > 1 { answer = "if r_ { .Some((${std.text.join(["out_$n" for n in 0..o.outputs.len()], ", ")})) } else { .None }" }
+    if o.filled != "" {
+        let t = lender_type(o.arguments, o.object)
+        answer = "if r_ { .Some(at_address<$t, ${o.filled}>(${o.object}, address_of<$t>(${o.object}))) } else { .None }"
+    }
+    if o.begins != "" {
+        let thing = "${o.begins} { begun: true, lease: standing<Anchor>(1) }"
+        answer = if o.begins_if { "if r_ { .Some($thing) } else { .None }" } else if answer == "" { thing } else { "($answer, $thing)" }
+    }
+    let within = if o.in_context { "        let was_ = pgsys.Globals.CurrentMemoryContext().read()\n        pgsys.Globals.CurrentMemoryContext().write(cx.raw())\n        defer pgsys.Globals.CurrentMemoryContext().write(was_)\n" } else { "" }
+    if o.back != "" { return "$before        try { ${if result { "let _ = " } else { "" }}$call; .None } catch { _ => .Some(${o.back} { begun: true, lease: standing<Anchor>(1) }) }\n" }
+    if b.fails && !o.throws {
+        // Whoever found that it raises nothing was wrong. The error waits, and is raised when Blood returns.
+        call = if result { "try { $call } catch { _ => wrong<${b.result}>() }" } else { "try { $call } catch { _ => {} }" }
+        if o.ends && !o.runs && !result && answer == "" { call = "if pgood.waiting().is_null() { $call }" }
+    }
+    "$before$within        ${if answer == "" { if result && o.core == "" { "let _ = $call" } else { call } } else if result { "let r_ = $call\n        $answer" } else { "$call\n        $answer" }}\n"
+}
+priv fn lender_type(arguments: Vec<Argument>, name: str) -> str { for a in arguments { if a.name == name { return a.typ.clone() } }; "" }
+priv fn guard_of(kinds: Map<str, Held>, guard: str, name: str) -> str {
+    match kinds.lookup(guard) { .Some(.Within { field, inner, owned }) => "$guard { $field: ${if owned { guard_of(kinds, inner, name) } else { name.clone() }} }", _ => name.clone() }
+}
+
+/// What the bodies use, and what an author who has `pgsys.Raw` can use.
+pub const SUPPORT: str = """
+@derive(Copy) @repr(C) struct Address<T> { v: view T }
+@derive(Copy) @repr(C) struct Span { p: u64, n: u64 }
+/// The object at `p`, for as long as `at` lasts.
+fn at_address<L: ?Discard, T: ?Discard>(at: L, p: u64) -> view T from { at } needs { std.Unsafe, pgood.Core } {
+    let s = pgood.Core.slot().raw()
+    std.ffi.MutPtr.from_raw<Span>(s).write(Span { p, n: 1 })
+    std.ffi.Ptr.from_raw<Address<T>>(s).read().v
+}
+/// The same for the private field of an owner, whose method says how long it lasts.
+fn standing<T: ?Discard>(p: u64) -> view T from {} needs { std.Unsafe, pgood.Core } {
+    let s = pgood.Core.slot().raw()
+    std.ffi.MutPtr.from_raw<Span>(s).write(Span { p, n: 1 })
+    std.ffi.Ptr.from_raw<Address<T>>(s).read().v
+}
+fn address_of<T: ?Discard>(x: view T) -> u64 needs { std.Unsafe, pgood.Core } {
+    let s = pgood.Core.slot().raw()
+    std.ffi.MutPtr.from_raw<Address<T>>(s).write(Address { v: x })
+    std.ffi.MutPtr.from_raw<u64>(s).read()
+}
+fn wrong<T: ?Discard>() -> T { assert false
+    wrong<T>() }
+pub linear struct Anchor { priv id: u8 }
+/// A number that may point at something, for as long as that lasts.
+@derive(Copy) pub struct LentDatum { pub datum: pgsys.Datum, priv at: view Anchor }
+/// The memory context that is current now, for as long as this is in scope. Whoever calls `here` promises that it lasts.
+pub struct Here { priv r: view MemoryContext }
+pub fn here() -> Here needs { pgsys.Raw } { Here { r: standing<MemoryContext>(pgsys.Globals.CurrentMemoryContext().read().raw()) } }
+pub fn Here.cx(h: Here) -> view MemoryContext from { h } { h.r }
+"""
