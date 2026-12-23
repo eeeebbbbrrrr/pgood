@@ -66,5 +66,5 @@ priv fn filled(file: str, text: str, name: str, majors: Vec<u32>, released: Vec<
     for l in out.split("\n") {
         lines.push(if l.starts_with("versions = ") { "versions = [${std.text.join(["$m" for m in majors], ", ")}]" } else if l.starts_with("default = ") { "default = $usual" } else { l.clone() })
     }
-    std.text.join(lines, "\n")
+    "pgood = \"${base.VERSION}\"\n\n${std.text.join(lines, "\n")}"
 }

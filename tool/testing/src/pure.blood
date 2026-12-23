@@ -20,9 +20,10 @@ pub fn pure_of(json: str) -> Pure fails { std.json.Bad } {
 
 /// `-k` gives Blood the filters. No file is named, although only the author's have tests: for a file, Blood first looks
 /// through all of the bindings for tests that reach it, which takes ten seconds after every edit.
-pub fn run_pure(blood: str, workspace: str, files: Vec<(str, str)>, filters: Vec<str>, release: bool, timeout: u64) -> Pure needs { std.sys.Process } fails { base.Stop } {
+pub fn run_pure(blood: Vec<str>, workspace: str, files: Vec<(str, str)>, filters: Vec<str>, release: bool, timeout: u64) -> Pure needs { std.sys.Process } fails { base.Stop } {
     if !files.any({ f => "\n${f.1}".contains("\ntest \"") }) { return Pure { passed: 0, cached: 0, skipped: 0, failed: [] } }
-    let argv: Vec<str> = [blood.clone(), "test"]
+    let argv = blood.clone()
+    argv.push("test")
     argv.push("--json")
     argv.push("--timeout")
     argv.push("$timeout")
@@ -32,6 +33,6 @@ pub fn run_pure(blood: str, workspace: str, files: Vec<(str, str)>, filters: Vec
     c.stdout = .Capture
     c.stderr = .Capture
     c.cwd = workspace.clone()
-    let r = std.sys.Process.run_status(c) catch { e => fail base.Stop { code: 3, why: "cannot run $blood: ${std.text.show(e)}" } }
+    let r = std.sys.Process.run_status(c) catch { e => fail base.Stop { code: 3, why: "cannot run blood: ${std.text.show(e)}" } }
     pure_of(r.stdout) catch { _ => fail base.Stop { code: 1, why: "blood test failed\n${r.stdout}${r.stderr}" } }
 }

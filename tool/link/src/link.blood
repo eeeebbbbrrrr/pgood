@@ -2,10 +2,9 @@
 namespace link
 
 priv const C_FLAGS: [str; 5] = ["-g0", "-O2", "-fPIC", "-ffunction-sections", "-c"]
-/// Compiles one C file with the flags of an install.
+/// Compiles one C file. `flags`: the compiler, and the flags of an install.
 pub fn compile(flags: Vec<str>, from: str, to: str, more: Vec<str>) needs { std.sys.Process } fails { base.Stop } {
-    let argv: Vec<str> = ["clang"]
-    for f in flags { argv.push(f.clone()) }
+    let argv = flags.clone()
     for f in C_FLAGS { argv.push(f.clone()) }
     for f in more { argv.push(f.clone()) }
     argv.push("-o"); argv.push(to.clone()); argv.push(from.clone())
@@ -13,12 +12,12 @@ pub fn compile(flags: Vec<str>, from: str, to: str, more: Vec<str>) needs { std.
 }
 
 /// Links a library that exports only `exports`. On Linux a symbol that nobody defines links in silence, so it is looked for.
-pub fn link(server: str, exports: Vec<str>, objects: Vec<str>, out: str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+pub fn link(clang: str, server: str, exports: Vec<str>, objects: Vec<str>, out: str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
     let mac = std.os.target() is .MacOs
-    let argv: Vec<str> = ["clang", "-o", out.clone()]
+    let argv: Vec<str> = [clang.clone(), "-o", out.clone()]
     for o in objects { argv.push(o.clone()) }
     base.put("$out.exports", export_list(exports, mac))?
-    if mac { for f in ["-bundle", "-bundle_loader", "$server", "-Wl,-dead_strip", "-Wl,-exported_symbols_list,$out.exports"] { argv.push(f.clone()) } }
+    if mac { for f in ["-bundle", "-bundle_loader", "$server", "-Wl,-dead_strip", "-Wl,-reproducible", "-Wl,-exported_symbols_list,$out.exports"] { argv.push(f.clone()) } }
     else { for f in ["-shared", "-Wl,--gc-sections", "-Wl,--version-script=$out.exports"] { argv.push(f.clone()) } }
     if std.sys.Fs.exists(out)? { std.sys.Fs.remove(out)? }     // macOS remembers the signature of the old file
     let _ = base.output_of("linking $out", argv, "")?
@@ -28,6 +27,55 @@ pub fn link(server: str, exports: Vec<str>, objects: Vec<str>, out: str) needs {
     let lacking = undefined(base.output_of("nm", ["nm", "-D", "--undefined-only", out.clone()], "")?).filter { s => !has.contains(s) }
     if !lacking.is_empty() { fail base.Stop { code: 1, why: "$out uses symbols that Postgres does not export: ${std.text.join(lacking, ", ")}" } }
 }
+/// Moves the line numbers of a library into `debug`, a directory for them alone. The names of its functions stay, so a
+/// backtrace from a crash still says something.
+pub fn split(library: str, debug: str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    if std.sys.Fs.exists(debug)? { std.sys.Fs.remove_tree(debug)? }
+    std.sys.Fs.make_dir_all(debug)?
+    let name = library[base.above(library).len() + 1..library.len()].clone()
+    let steps: Vec<Vec<str>> = if std.os.target() is .MacOs { [["dsymutil", library.clone(), "-o", "$debug/$name.dSYM"], ["strip", "-S", library.clone()]] }
+        else { [["objcopy", "--only-keep-debug", library.clone(), "$debug/$name.debug"], ["objcopy", "--strip-debug", "--add-gnu-debuglink=$debug/$name.debug", library.clone()]] }
+    for argv in steps { let _ = base.output_of("taking the line numbers out of $name", argv, "")? }
+    let extra = "$debug/$name.dSYM/Contents/Resources/Relocations"      // only for joining several, and it names this directory
+    if std.sys.Fs.exists(extra)? { std.sys.Fs.remove_tree(extra)? }
+}
+
+/// Which glibc a library needs at least, such as `2.34`. Empty on macOS.
+pub fn oldest_glibc(library: str) -> str needs { std.sys.Process } fails { base.Stop } {
+    if std.os.target() is .MacOs { return "" }
+    newest_version(base.output_of("nm", ["nm", "-D", "--undefined-only", library.clone()], "")?)
+}
+/// The highest GLIBC_x.y in what `nm -D` says.
+pub fn newest_version(nm: str) -> str {
+    let best: (u64, u64) = (0, 0)
+    for l in nm.lines() {
+        let parts = l.split("@GLIBC_")
+        if parts.len() < 2 { continue }
+        let n = parts[1].trim().split(".")
+        if n.len() < 2 { continue }
+        let v = (std.num.parse_u64(n[0]) ?? 0, std.num.parse_u64(n[1]) ?? 0)
+        if v.0 > best.0 || (v.0 == best.0 && v.1 > best.1) { best = v }
+    }
+    if best.0 == 0 { "" } else { "${best.0}.${best.1}" }
+}
+/// The shared libraries that it needs besides those that every system has.
+pub fn needed(library: str) -> Vec<str> needs { std.sys.Process } fails { base.Stop } {
+    let mac = std.os.target() is .MacOs
+    needed_in(if mac { base.output_of("otool", ["otool", "-L", library.clone()], "")? } else { base.output_of("objdump", ["objdump", "-p", library.clone()], "")? }, mac)
+}
+pub fn needed_in(said: str, mac: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in said.lines() {
+        let t = l.trim()
+        if mac { if t.contains(" (compatibility") && !t.starts_with("/usr/lib/") && !t.starts_with("/System/") { out.push(t.split(" ")[0].clone()) } }
+        else if t.starts_with("NEEDED") {
+            let name = t[6..t.len()].trim().clone()
+            if !(["libc.so.", "libm.so.", "ld-linux", "libdl.so.", "libpthread.so.", "librt.so."].any { s => name.starts_with(s) }) { out.push(name) }
+        }
+    }
+    out
+}
+
 pub fn export_list(exports: Vec<str>, mac: bool) -> str {
     let out = if mac { "" } else { "{ global:\n" }
     for e in exports { out.push(if mac { "_$e\n" } else { "$e;\n" }) }

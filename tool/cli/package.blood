@@ -8,6 +8,8 @@ Package {
         Dep { name: "base" }
         Dep { name: "postgres", caps: [.Clock, .Fs, .Net, .Random] }
         Dep { name: "source" }
+        Dep { name: "link" }
+        Dep { name: "tar", source: .Git { url: "https://github.com/eeeebbbbrrrr/blood.git", rev: "7b58148e39f53ac95334253e60abeb238814fc03", path: "pkg/tar" } }
         Dep { name: "project", caps: [.Clock, .Fs, .Net, .Random] }
         Dep { name: "testing", caps: [.Clock, .Fs, .Net, .Random] }
     ]

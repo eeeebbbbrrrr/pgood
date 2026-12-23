@@ -1,0 +1,32 @@
+/// The C compiler (06, section 4.3).
+namespace base
+
+/// Blood gives it a kind of code that older ones cannot read.
+pub const OLDEST_CLANG: u64 = 16
+priv const NEWEST_CLANG: u64 = 24
+
+/// The clang to use: PGOOD_CLANG, or `clang` if it is new enough, or the newest of `clang-24` to `clang-16`, as Debian and
+/// Ubuntu name those that are not their usual one.
+pub fn find_clang() -> str needs { std.sys.Env, std.sys.Process } fails { Stop } {
+    if std.sys.Env.var("PGOOD_CLANG") is .Some(c) {
+        let n = clang_version(c)
+        if n >= OLDEST_CLANG { return c.clone() }
+        fail Stop { code: 3, why: "PGOOD_CLANG is $c, ${if n == 0 { "which does not run" } else { "version $n, and pgood needs $OLDEST_CLANG or later" }}.\n  Name another, or none: unset PGOOD_CLANG" }
+    }
+    let usual = clang_version("clang")
+    if usual >= OLDEST_CLANG { return "clang" }
+    let n = NEWEST_CLANG
+    while n >= OLDEST_CLANG { if clang_version("clang-$n") >= OLDEST_CLANG { return "clang-$n" }; n -= 1 }
+    fail Stop { code: 3, why: "pgood needs clang $OLDEST_CLANG or later, and ${if usual == 0 { "there is none on PATH" } else { "`clang` is version $usual" }}.\n  ${how_to_get(std.os.target() is .MacOs)}" }
+}
+pub fn how_to_get(mac: bool) -> str {
+    if mac { "Install it: xcode-select --install" }
+    else { "Install it: apt-get install clang (or clang-16 on Debian 12), or dnf install clang. For Ubuntu 22.04: https://apt.llvm.org" }
+}
+/// 0 if it does not run.
+pub fn clang_version(name: str) -> u64 needs { std.sys.Process } { major_in(output_of("clang", [name.clone(), "--version"], "") catch { _ => "" }) }
+/// `Apple clang version 17.0.0 (..)`, `Debian clang version 14.0.6`.
+pub fn major_in(said: str) -> u64 {
+    let halves = said.split("clang version ")
+    if halves.len() < 2 { 0 } else { std.num.parse_u64(halves[1].split(".")[0]) ?? 0 }
+}

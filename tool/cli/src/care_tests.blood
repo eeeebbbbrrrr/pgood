@@ -1,0 +1,10 @@
+namespace pgood
+
+test "each finding has its fix below it" {
+    assert line_for(seen("ok", "clang", "17", "")) == "ok       clang      17\n"
+    assert line_for(seen("missing", "pg18", "no headers", "Install a\nor b")) == "MISSING  pg18       no headers\n                    Install a\n                    or b\n"
+}
+test "free space is the fourth column of df" {
+    assert free_in("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5  1000 2 5242880 1% /\n") == 5120
+    assert free_in("") == 0 && free_in("a\nb c\n") == 0
+}

@@ -23,8 +23,8 @@ pub fn obtain(p: base.Paths, w: Wish) -> Obtained needs { std.sys.Host } fails {
         let home = "$root/$version"
         let there = std.sys.Fs.exists("$home/bin/pg_config")?
         if !there || w.again {
-            need_tools(major)?
-            build(p, w, version, archive(p, version, w.offline)?, home)?
+            let cc = need_tools(major)?
+            build(p, w, version, archive(p, version, w.offline)?, home, cc)?
         }
         Obtained { version, pg_config: "$home/bin/pg_config", built: !there || w.again }
     }?
@@ -77,8 +77,11 @@ priv fn archive(p: base.Paths, version: str, offline: bool) -> str needs { std.s
     path
 }
 pub fn sha256_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    hex_sum(std.sys.Fs.read_os(std.path.OsPath.from_str(path))?)
+}
+pub fn hex_sum(bytes: Vec<u8>) -> str {
     let out: Vec<u8> = []
-    for b in std.crypto.sha256(std.sys.Fs.read_os(std.path.OsPath.from_str(path))?) { out.push_hex(b.to_u64(), 2, .Lower) }
+    for b in std.crypto.sha256(bytes) { out.push_hex(b.to_u64(), 2, .Lower) }
     (std.text.from_utf8_slice(out) ?? "").clone()
 }
 
@@ -103,26 +106,26 @@ pub fn configure_flags(prefix: str, major: u32, w: Wish, icu: bool) -> Vec<str> 
 }
 
 priv fn runs(argv: Vec<str>) -> bool needs { std.sys.Process } { try { let _ = base.output_of("", argv, "")?; true } catch { _ => false } }
-/// Says everything that is missing at once.
-priv fn need_tools(major: u32) needs { std.sys.Process } fails { base.Stop } {
+/// Says everything that is missing at once. The result is the C compiler to name to Postgres; empty if it finds its own.
+priv fn need_tools(major: u32) -> str needs { std.sys.Process, std.sys.Env } fails { base.Stop } {
     let missing: Vec<str> = []
     // Since 17 the archives leave out what bison and flex make.
     let wanted: Vec<str> = if major >= 17 { ["make", "perl", "bison", "flex"] } else { ["make", "perl"] }
     for t in wanted { if !runs([t.clone(), "--version"]) { missing.push(t.clone()) } }
-    if !runs(["cc", "--version"]) && !runs(["gcc", "--version"]) { missing.push("cc") }
-    if missing.is_empty() { return }
+    let cc = if runs(["cc", "--version"]) || runs(["gcc", "--version"]) { "" } else { base.find_clang() catch { _ => { missing.push("clang"); "" } } }
+    if missing.is_empty() { return cc }
     fail base.Stop { code: 3, why: "building Postgres needs ${std.text.join(missing, ", ")}. ${advice()}" }
 }
 priv fn advice() -> str {
     if std.os.target() is .MacOs { "Install Apple's command line tools: xcode-select --install" }
-    else { "On Debian and Ubuntu: apt install build-essential perl bison flex pkg-config libreadline-dev zlib1g-dev libicu-dev\nOn Fedora: dnf install gcc make perl bison flex pkgconf readline-devel zlib-devel libicu-devel" }
+    else { "On Debian and Ubuntu: apt install clang make perl bison flex pkg-config libreadline-dev zlib1g-dev libicu-dev\nOn Fedora: dnf install clang make perl bison flex pkgconf readline-devel zlib-devel libicu-devel" }
 }
 
 priv fn processors() -> u64 needs { std.sys.Process } { try { std.num.parse_u64(base.output_of("", ["getconf", "_NPROCESSORS_ONLN"], "")?.trim())? } catch { _ => 4 } }
 
 /// Postgres keeps its prefix in many files, so it is configured for its final place and installed below another
 /// directory, from which the finished tree is renamed.
-priv fn build(p: base.Paths, w: Wish, version: str, archive: str, home: str) needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+priv fn build(p: base.Paths, w: Wish, version: str, archive: str, home: str, cc: str) needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
     let from = std.sys.Clock.now()
     let top = "postgresql-$version"
     let work = "${base.above(home)}/.build"
@@ -139,6 +142,7 @@ priv fn build(p: base.Paths, w: Wish, version: str, archive: str, home: str) nee
     tell("pg$version  building with $jobs jobs; this takes a minute or more. Log: $log")
     let configure: Vec<str> = ["./configure"]
     for f in configure_flags(home, w.release.major, w, icu) { configure.push(f.clone()) }
+    if !cc.is_empty() { configure.push("CC=$cc") }
     std.sys.Fs.write_atomic(log, "")?
     for argv in [configure, ["make", "-j$jobs", "world-bin"], ["make", "DESTDIR=$work/root", "install-world-bin"]] { step(argv, "$work/$top", log, version)? }
     let old = "${base.above(home)}/.old"

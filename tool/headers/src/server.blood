@@ -67,11 +67,8 @@ priv fn Ask.accepted(a: Ask, names: Vec<str>, line: (str, u64) -> str) -> Vec<st
     for i in 0..names.len() { if !refused.contains(i + 1) { out.push(names[i].clone()) } }
     out
 }
-priv fn clang_command(flags: Vec<str>) -> std.sys.Command {
-    let c = std.sys.command("clang")
-    for f in flags { std.sys.arg(mut c, f) }
-    c
-}
+/// `flags` starts with the compiler itself.
+pub fn clang_command(flags: Vec<str>) -> std.sys.Command { std.sys.argv_command(flags.clone()) }
 
 /// The lines of the file "ask" that have an error.
 pub fn refused_lines(errors: str) -> Set<u64> fails { std.Malformed, std.Overflow } {

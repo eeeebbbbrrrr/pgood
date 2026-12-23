@@ -30,3 +30,18 @@ test "the workspace has only the files of now" {
     }
 }
 test "keys tell where one part ends" { assert base.key_of(["ab", "c"]) != base.key_of(["a", "bc"]) && base.key_of(["ab"]) == base.key_of(["ab"]) }
+
+priv fn swapped(text: str, from: str, to: str) -> str {
+    let bytes: Vec<u8> = []
+    for c in std.bytes.of_str(text) { bytes.push(c) }
+    (std.text.from_utf8_slice(replaced(bytes, std.bytes.of_str(from), std.bytes.of_str(to))) ?? "").clone()
+}
+test "a path in an archive gives way to one of the same length" {
+    assert swapped("a/home/me b/home/m /home/me", "/home/me", "/geo////") == "a/geo//// b/home/m /geo////"
+    assert swapped("", "/home/me", "/geo////") == ""
+}
+test "the packages of package.lock" {
+    let lock = "Lock {\n    deps: [\n        LockedDep {\n            name: \"toml\"\n            url: \"https://example.org/blood.git\"\n            commit: \"7b58\"\n            path: \"pkg/toml\"\n            hash: \"blake3:ab12\"\n        }\n    ]\n}\n"
+    assert locked_in(lock) == [Locked { name: "toml", url: "https://example.org/blood.git", commit: "7b58", hash: "ab12", path: "pkg/toml" }]
+    assert locked_in("Lock { deps: [] }").is_empty()
+}

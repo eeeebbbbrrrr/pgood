@@ -9,13 +9,15 @@ pub struct Request {
     pub cppflags: Vec<str>      // pg_config --cppflags
     pub fixed: Vec<str>         // directories of the handwritten part
     pub rules: str              // see rules.blood
+    pub clang: str = "clang"
     pub contracts: str = ""     // the text of rules/contracts.jsonl; without it there is no pgapi
     pub reviewed: str = ""      // the text of rules/reviewed.jsonl: answers to what the contracts leave open
 }
 
-/// The flags that every later compile against these bindings needs.
+/// The compiler, and the flags that every later compile against these bindings needs.
 pub fn Request.flags(r: Request) -> Vec<str> {
-    let out = r.cppflags.clone()
+    let out: Vec<str> = [r.clang.clone()]
+    for f in r.cppflags { out.push(f.clone()) }
     for a in ["-w", "-I${r.include_dir}", "-I${r.out}", "-ivfsoverlay", "${r.out}/overlay.yaml", "-idirafter", "${r.out}/missing"] { out.push(a.clone()) }
     out
 }
@@ -32,7 +34,8 @@ pub fn bind(r: Request) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails 
     let umbrella = "${r.out}/all.h"
     let found = headers.headers_in(r.include_dir)?
     std.sys.write_text(umbrella, headers.umbrella_of(found.filter { h => headers.is_bound(h) }))?
-    let plain = r.cppflags.clone()
+    let plain: Vec<str> = [r.clang.clone()]
+    for f in r.cppflags { plain.push(f.clone()) }
     for a in ["-w", "-I${r.include_dir}", "-I${r.out}"] { plain.push(a.clone()) }
     headers.run_resolve(r.out, r.include_dir, umbrella, plain)?
     let flags = r.flags()

@@ -1,0 +1,11 @@
+/// Which PGOOD this is.
+namespace base
+
+/// The release that this source is, or becomes: the tag is v and this. pgood.toml names the one that a project is for.
+pub const VERSION: str = "0.1.0"
+pub const INSTALLER: str = "https://github.com/eeeebbbbrrrr/pgood/releases/latest/download/install.sh"
+
+/// What to tell someone whose project is for another release.
+pub fn other_version(wanted: str) -> str {
+    "this project is for pgood $wanted, and this is $VERSION.\n  Get that one: curl -fsSL $INSTALLER | sh -s -- $wanted\n  Or move the project to this one: pgood = \"$VERSION\""
+}

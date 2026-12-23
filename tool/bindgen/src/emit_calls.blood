@@ -94,7 +94,11 @@ priv fn emit_function(m: headers.Model, f: headers.Facts, x: headers.Function, n
         if t is .Ptr(_) { pass.push("$name.raw()") } else { pass.push(name.clone()) }
         if t is .Record(_) { c_params.push("const ${a.typ} *a$i"); c_args.push("*a$i") }
         else if t is .Newtype(_) { c_params.push("${k.c} a$i"); c_args.push("a$i") }
-        else { c_params.push("${k.c} a$i"); c_args.push("(${a.typ}) a$i") }
+        else {
+            c_params.push("${k.c} a$i")
+            // clang 22 keeps its own va_list apart from a type that is written with the same name.
+            c_args.push(if a.typ.contains("__va_list_tag") { "(void *) a$i" } else { "(${a.typ}) a$i" })
+        }
     }
     let .Fn { ret, .. } = m.ctype(x.typ, "") else { return false }
     let result = x.typ[0..x.typ.find(" (") ?? x.typ.len()].clone()

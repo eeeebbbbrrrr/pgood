@@ -1,0 +1,155 @@
+/// `doctor` and `clean` (06, sections 5.6 and 5.3).
+namespace pgood
+
+/// One thing that was looked at. `state` is `ok`, `missing` (something will not work) or `note` (all works, but). `fix` is
+/// what to do.
+@derive(Eq, Show, std.Json) pub struct Check { format: u32, event: str, state: str, what: str, found: str, fix: str }
+priv fn seen(state: str, what: str, found: str, fix: str) -> Check { Check { format: FORMAT, event: "check", state: state.clone(), what: what.clone(), found: found.clone(), fix: fix.clone() } }
+
+/// Shows each finding at once, since the last one takes seconds.
+priv fn doctor_command(json: bool) -> u8 needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let p = base.paths()?
+    let bad: u64 = 0
+    for look in 0..6 {
+        let found: Vec<Check> = match look {
+            0 => [seen("ok", "pgood", "${base.VERSION} in ${short(p.root)}", ""), blood_check(p)]
+            1 => [clang_check()]
+            2 => tool_checks()
+            3 => postgres_checks(p)?
+            4 => shared_checks(p)?
+            _ => if bad == 0 { [trial(p)?] } else { [] }
+        }
+        for c in found {
+            if c.state == "missing" { bad += 1 }
+            if json { say("${std.json.encode(c)}\n") } else { say(line_for(c)) }
+        }
+    }
+    if bad == 0 { 0 } else { 3 }
+}
+pub fn line_for(c: Check) -> str {
+    let sign = match c.state { "ok" => "ok     ", "note" => "note   ", _ => "MISSING" }
+    "$sign  ${c.what}${" ".repeat(if c.what.len() < 9 { 9 - c.what.len() } else { 0 })}  ${c.found}\n${if c.fix.is_empty() { "" } else { "                    ${c.fix.replace("\n", "\n                    ")}\n" }}"
+}
+/// For what goes into bug reports.
+priv fn short(path: str) -> str needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    if home.len() > 1 && path.starts_with("$home/") { "~${path[home.len()..path.len()]}" } else { path.clone() }
+}
+
+priv fn blood_check(p: base.Paths) -> Check needs { std.sys.Process, std.sys.Env } {
+    let version = (base.output_of("", [p.blood.clone(), "--version"], "") catch { _ => "" }).trim().clone()
+    if version.is_empty() { seen("missing", "blood", "${short(p.blood)} does not run", "Install pgood again; Blood comes with it.") } else { seen("ok", "blood", version.replace("blood ", ""), "") }
+}
+priv fn clang_check() -> Check needs { std.sys.Process, std.sys.Env } {
+    try { let c = base.find_clang()?; seen("ok", "clang", "${base.clang_version(c)}${if c == "clang" { "" } else { ", as $c" }}", "") } catch {
+        base.Stop { why, .. } => { let lines = why.split("\n"); seen("missing", "clang", lines[0].clone(), lines[lines.len() - 1].trim().clone()) }
+    }
+}
+priv fn tool_checks() -> Vec<Check> needs { std.sys.Process } {
+    if std.os.target() is .MacOs { return [] }
+    let tools: Vec<str> = ["nm", "objcopy", "objdump"]
+    let gone = tools.filter { t => !answers(t) }
+    if gone.is_empty() { [seen("ok", "binutils", "there", "")] } else { [seen("missing", "binutils", "no ${std.text.join(gone, ", ")}", "Install the package binutils.")] }
+}
+priv fn answers(tool: str) -> bool needs { std.sys.Process } { try { let _ = base.output_of("", [tool.clone(), "--version"], "")?; true } catch { _ => false } }
+
+priv fn postgres_checks(p: base.Paths) -> Vec<Check> needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let all = postgres.registered(config_text(p)?)?
+    if all.is_empty() { return [seen("note", "postgres", "none yet", "Build one: pgood init 18")] }
+    let mac = std.os.target() is .MacOs
+    let out: Vec<Check> = []
+    for r in all {
+        let again = if r.built { "pgood pg rebuild ${r.major}" } else { "pgood init ${r.pg_config}, once it is there again; or build one: pgood init ${r.major}" }
+        try {
+            let i = postgres.installs([r.pg_config.clone()])?[0].clone()
+            if !std.sys.Fs.exists("${i.include_dir}/postgres.h")? { out.push(seen("missing", "pg${r.major}", "${i.release()} has no server headers in ${short(i.include_dir)}", headers_from(r.major, mac))) }
+            else if i.major != r.major { out.push(seen("missing", "pg${r.major}", "${short(r.pg_config)} is ${i.release()} now", "pgood init ${r.pg_config}, and pgood init ${r.major}")) }
+            else if mac && !(base.output_of("", ["lipo", "-archs", "${i.bin}/postgres"], "") catch { _ => "arm64" }).contains("arm64") { out.push(seen("missing", "pg${r.major}", "${short(i.bin)} is for Intel, and Blood makes code for Apple silicon only", "Build one: pgood init ${r.major}")) }
+            else { out.push(seen("ok", "pg${r.major}", "${i.release()} in ${short(i.bin)}", "")) }
+        } catch {
+            base.Stop { .. } => out.push(seen("missing", "pg${r.major}", "${short(r.pg_config)} does not run", again))
+            _ => ?
+        }
+    }
+    out
+}
+pub fn headers_from(major: u32, mac: bool) -> str {
+    if mac { "Build one that has them: pgood init $major" } else { "Install postgresql-server-dev-$major (Debian, Ubuntu) or postgresql$major-devel (Red Hat), or build one: pgood init $major" }
+}
+
+priv fn shared_checks(p: base.Paths) -> Vec<Check> needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let out: Vec<Check> = []
+    std.sys.Fs.make_dir_all(p.shared)?
+    let free = free_in(base.output_of("", ["df", "-Pk", p.shared.clone()], "") catch { _ => "" })
+    // A major that is built takes 300 MB, a project 200 MB.
+    if free > 0 && free < 2000 { out.push(seen("note", "disk", "$free MB free for ${short(p.shared)}", "See what can go: pgood clean --shared --dry-run")) }
+    let old = left_over(p)?
+    if !old.is_empty() { out.push(seen("note", "servers", "${old.len()} of checkouts that are gone", "Remove them: pgood clean --shared")) }
+    out
+}
+/// Megabytes, from `df -Pk`.
+pub fn free_in(df: str) -> u64 {
+    let lines = df.lines()
+    if lines.len() < 2 { return 0 }
+    let words: Vec<str> = []
+    for w in lines[1].split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    if words.len() < 4 { 0 } else { (std.num.parse_u64(words[3]) ?? 0) / 1024 }
+}
+
+/// Compiles a small program and runs it. Whatever the rest did not think of shows here.
+priv fn trial(p: base.Paths) -> Check needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let clang = base.find_clang()?
+    let dir = "${p.shared}/trial-${std.sys.Clock.now()}"
+    std.sys.Fs.make_dir_all("$dir/src")?
+    std.sys.write_text("$dir/package.blood", "Package {\n    name: \"trial\"\n    src: \"src\"\n}\n")?
+    std.sys.write_text("$dir/src/trial.blood", "namespace trial\npub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out(\"it works\")? }\n")?
+    let r = try {
+        let _ = base.output_of("compiling a small program", ["env", "BLOOD_CC=$clang", p.blood.clone(), "build", "trial.main", "--dev", "-o", "$dir/trial"], dir)?
+        let said = base.output_of("running a small program", ["$dir/trial"], "")?
+        if said.trim() == "it works" { seen("ok", "trial", "a small program compiles and runs", "") } else { seen("missing", "trial", "a small program says `${said.trim()}`", "") }
+    } catch { base.Stop { why, .. } => seen("missing", "trial", why.trim(), "") }
+    let _ = base.output_of("", ["chmod", "-R", "u+w", dir.clone()], "") catch { _ => "" }
+    std.sys.Fs.remove_tree(dir)?
+    r
+}
+
+/// Servers whose checkout is gone. If the directory above it is gone too, that may be a disk that is not there today.
+priv fn left_over(p: base.Paths) -> Vec<postgres.Dev> needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    let out: Vec<postgres.Dev> = []
+    for d in postgres.all_devs(p)? {
+        let c = d.record.checkout.clone()
+        if !c.is_empty() && !std.sys.Fs.exists(c)? && std.sys.Fs.exists(base.above(c))? { out.push(d.clone()) }
+    }
+    out
+}
+
+@derive(std.Json) priv struct Removed { format: u32, event: str, path: str, what: str, megabytes: u64, dry_run: bool }
+
+/// In a project: what was built, which the next build makes again. `shared`: in ~/.pgood, what nobody needs or anybody can
+/// make again. A server's data goes only with its checkout.
+priv fn clean_command(shared: bool, dry: bool, w: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let gone: Vec<(str, str)> = []
+    let p = base.paths()?
+    if shared {
+        for d in left_over(p)? {
+            if !dry { let _ = postgres.stop_dev(d.dir, 2)? }
+            gone.push((d.dir.clone(), "the server of ${d.record.checkout}, which is gone"))
+        }
+        for (d, what) in [("bindings", "bindings, made again when needed"), ("cache", "downloads")] { if std.sys.Fs.exists("${p.shared}/$d")? { gone.push(("${p.shared}/$d", what.clone())) } }
+    } else {
+        let root = project.find_project(w.directory ?? ".")?.root
+        if std.sys.Fs.exists("$root/.pgood")? { gone.push(("$root/.pgood", "what was built; the servers and their data stay")) }
+    }
+    for (path, what) in gone {
+        let size = (std.num.parse_u64((base.output_of("", ["du", "-sk", path.clone()], "") catch { _ => "0" }).split("\t")[0].trim()) ?? 0) / 1024
+        if !dry {
+            // Blood makes the files of its store read-only.
+            let _ = base.output_of("making $path removable", ["chmod", "-R", "u+w", path.clone()], "")?
+            std.sys.Fs.remove_tree(path)?
+        }
+        if w.json { say("${std.json.encode(Removed { format: FORMAT, event: "removed", path: path.clone(), what: what.clone(), megabytes: size, dry_run: dry })}\n") }
+        else { say("${if dry { "would remove" } else { "removed" }}  ${short(path)}  $size MB  $what\n") }
+    }
+    if gone.is_empty() && !w.json { note("Nothing to remove.") }
+    0
+}

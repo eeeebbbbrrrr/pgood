@@ -73,8 +73,7 @@ pub struct Stuck { pub why: str }
 
 /// Clang's errors, or empty if it accepts the headers.
 priv fn errors_of(flags: Vec<str>, umbrella: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
-    let c = std.sys.command("clang")
-    for a in flags { std.sys.arg(mut c, a) }
+    let c = clang_command(flags)
     // A macro that is missing after a struct's body, such as a packing attribute, would read as a variable.
     for a in ["-fsyntax-only", "-ferror-limit=0", "-fno-caret-diagnostics", "-Werror=missing-variable-declarations", umbrella.clone()] { std.sys.arg(mut c, a) }
     try { let _ = std.sys.Process.run(c)?; "" } catch {
@@ -327,8 +326,7 @@ priv fn Repair.take_out_conditions(mut r: Repair, flags: Vec<str>) -> bool needs
 }
 
 priv fn macros_of(flags: Vec<str>, umbrella: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
-    let c = std.sys.command("clang")
-    for a in flags { std.sys.arg(mut c, a) }
+    let c = clang_command(flags)
     for a in ["-E", "-dM", umbrella.clone()] { std.sys.arg(mut c, a) }
     try { std.sys.Process.run(c)?.stdout } catch { std.sys.Nonzero { output } => output.stdout, _ => ? }
 }

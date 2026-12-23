@@ -2,7 +2,7 @@
 
 The command that extension authors use. It starts projects, builds extensions, runs them in development servers, tests and installs them, and sets up Postgres. [06](../../docs/plan/06-tooling-and-testing.md) specifies it, with what is still to come.
 
-You need [the Blood that PGOOD needs](../../tool/blood/README.md) on your `PATH`, and clang. Postgres is optional: `pgood init` builds it.
+[docs/install.md](../../docs/install.md) says how people will get a release. To build it from this repository, you need [the Blood that PGOOD needs](../../tool/blood/README.md) on your `PATH`, and clang. Postgres is optional: `pgood init` builds it.
 
 ```sh
 cd tool
@@ -32,6 +32,8 @@ pgood check all                     # mistakes in all of the code, on every majo
 pgood test all                      # tests on every major
 pgood expand                        # the SQL script; --source, --glue and --c show the rest
 pgood install                       # a release build, into your own Postgres; --dry-run shows where
+pgood package --pg-config /usr/lib/postgresql/18/bin/pg_config      # an archive for people without pgood, in dist/
+pgood clean                         # remove what was built; the next build makes it again
 ```
 
 After an edit, `pgood run` takes under a second. It keeps tables and data as long as the SQL of the extension stays the same; `--fresh` starts with an empty database. A mistake is shown at its line in your file:
@@ -97,4 +99,10 @@ With `--json`, every result is one JSON object on a line of standard output. Exi
 pub fn dividing_by_zero() needs { pgsys.Raw } fails { pgood.Error } { .. }
 ```
 
-`bindings/` and `cache/` in `~/.pgood` (or `PGOOD_HOME`) are shared by all projects and can be deleted at any time. So can a project's `.pgood/`.
+## Shipping
+
+`pgood package` builds for one Postgres install, and its archive fits the servers that have the same major, system and an equal or newer glibc. So for Linux, run it on the distribution that you ship for, with that one's Postgres packages. In the archive are the extension, `install.sh`, a manifest and the licenses of what is linked in. A second archive has the line numbers for debuggers. The library runs on every processor of its kind, holds no path of your machine, and comes out the same each time.
+
+## When something is wrong
+
+`pgood doctor` looks at everything that pgood needs and says how to get what is missing. Put its output into bug reports. `pgood clean --shared` empties the shared `bindings/` and `cache/` in `~/.pgood` (or `PGOOD_HOME`), which are made again when needed, and removes the servers of checkouts that are gone; `--dry-run` shows what would go.

@@ -1,6 +1,6 @@
 namespace postgres
 
-priv fn here() -> base.Paths { base.Paths { fixed: [], rules: "", testing: "", templates: "", shared: "/h", blood: "" } }
+priv fn here() -> base.Paths { base.Paths { root: "", fixed: [], rules: "", testing: "", templates: "", shared: "/h", blood: "" } }
 priv fn record(port: u16) -> Record { Record { format: 1, checkout: "/work/geo", database: "geo", major: 18, version: "18.6", port, socket: "/h/run", tcp: true, user: "me", conf: ["work_mem=1MB"] } }
 priv fn joined(old: Vec<str>, new: Vec<str>) -> str { try { std.text.join(join_conf(old, new)?, " ") } catch { base.Stop { why, .. } => why } }
 

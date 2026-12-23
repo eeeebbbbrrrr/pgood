@@ -41,6 +41,11 @@ pub fn settings_of(text: str) -> Settings fails { base.Stop } {
     let s = Settings { versions: [], usual: 0 }
     let .Table { entries } = doc else { fail wrong("not a table") }
     for section in entries {
+        if section.key == "pgood" {
+            let wanted = words("pgood", section.value)?
+            if wanted != base.VERSION { fail base.Stop { code: 2, why: "pgood.toml:${line_of(text, "", "pgood")}: ${base.other_version(wanted)}" } }
+            continue
+        }
         let .Table { entries: keys } = section.value else { fail unknown(section.key, [k.clone() for k in KEYS]) }
         for k in keys { s.set("${section.key}.${k.key}", k.value) catch { base.Stop { why, .. } => fail base.Stop { code: 2, why: why.replace("pgood.toml:", "pgood.toml:${line_of(text, section.key, k.key)}:") } } }
         if keys.is_empty() && !(KEYS.any { k => k.starts_with("${section.key}.") }) { fail unknown("[${section.key}]", ["[extension]", "[postgres]", "[run]", "[test]"]) }
@@ -52,7 +57,7 @@ pub fn settings_of(text: str) -> Settings fails { base.Stop } {
 }
 /// TOML's reader does not say where a value was. Looks for the key below its section.
 priv fn line_of(text: str, section: str, key: str) -> u64 {
-    let inside = false
+    let inside = section.is_empty()
     let n: u64 = 0
     for l in text.lines() {
         n += 1

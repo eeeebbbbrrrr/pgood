@@ -1,0 +1,17 @@
+#!/bin/sh
+# Uses the Linux archive as its users will: in bare containers, with only the packages that the installation page names.
+#   tool/release/try OUT-DIR [IMAGE...]          OUT-DIR is what ./linux filled
+# In each image: install, build a Postgres, `new`, `run`, `test`. Then package the extension for the Postgres that the
+# system's own packages bring, and install that in a fresh container that has nothing of PGOOD.
+set -eu
+dist=$(cd "$1" && pwd); shift; here=$(cd "$(dirname "$0")" && pwd)
+[ $# -gt 0 ] || set -- debian:12 ubuntu:24.04 almalinux:9
+for image; do
+  echo "== $image"; work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+  cp "$dist"/pgood-*.tar.gz* "$here/install.sh" "$here/inside" "$work"
+  run() { (cd "$work" && tar cf - .) | docker run --rm -i --init "$image" sh -c 'mkdir /try && tar xf - -C /try && sh /try/inside "$@"' inside "$@"; }
+  run author > "$work/out.tar"
+  tar xf "$work/out.tar" -C "$work"; rm "$work"/pgood-* "$work/out.tar"
+  run user >&2
+  rm -rf "$work"
+done

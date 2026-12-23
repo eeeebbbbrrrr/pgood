@@ -1,0 +1,48 @@
+#!/bin/sh
+# The part of ./try that runs in a container, as root at first. What it is to give back goes to standard output as a tar.
+set -eu
+exec 3>&1 >&2
+. /etc/os-release
+system() {      # system PACKAGE.. for Debian and Ubuntu -- PACKAGE.. for Red Hat
+  deb='' rpm='' to=deb; for p; do if [ "$p" = -- ]; then to=rpm; else eval "$to=\"\$$to $p\""; fi; done
+  if command -v apt-get >/dev/null; then export DEBIAN_FRONTEND=noninteractive; apt-get update -qq >/dev/null; apt-get install -y -qq --no-install-recommends $deb >/dev/null 2>&1 || { echo "cannot install$deb"; exit 1; }
+  else dnf install -y -q --allowerasing $rpm >/dev/null 2>&1 || { echo "cannot install$rpm"; exit 1; }; fi
+}
+# The PostgreSQL project's own packages, with or without what building an extension needs.
+postgres_18() {
+  if command -v apt-get >/dev/null; then
+    system postgresql-common ca-certificates; /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null 2>&1
+    mkdir -p /etc/postgresql-common; echo 'create_main_cluster = false' > /etc/postgresql-common/createcluster.conf
+    system postgresql-18 ${1:+postgresql-server-dev-18}; bin=/usr/lib/postgresql/18/bin
+  else
+    dnf install -y -q "https://download.postgresql.org/pub/repos/yum/reporpms/EL-9-$(uname -m)/pgdg-redhat-repo-latest.noarch.rpm" >/dev/null 2>&1; dnf -qy module disable postgresql >/dev/null 2>&1 || true
+    if [ -n "${1:-}" ]; then dnf install -y -q epel-release >/dev/null 2>&1; dnf config-manager --set-enabled crb >/dev/null 2>&1 || true; fi
+    system -- postgresql18-server postgresql18-contrib ${1:+postgresql18-devel}; bin=/usr/pgsql-18/bin
+  fi
+}
+
+case $1 in
+author)
+  # What the installation page asks for.
+  clang=clang; [ "$ID$VERSION_ID" != debian12 ] || clang=clang-16
+  system ca-certificates curl $clang binutils make perl bison flex libreadline-dev zlib1g-dev libc6-dev -- ca-certificates curl clang binutils make perl bison flex readline-devel zlib-devel glibc-devel tar gzip
+  useradd -m author; chmod -R a+rX /try
+  cat > /try/author.sh <<'IN'
+set -eu; cd; export PATH="$HOME/.local/bin:$PATH"
+PGOOD_FROM=/try sh /try/install.sh "$(ls /try/pgood-*.tar.gz | sed 's/.*pgood-\([0-9.]*\)-linux.*/\1/')"
+pgood --version; pgood init 18
+pgood new geo; cd geo
+pgood run -c "select greet('you')" | grep 'Hello, you!'
+pgood check; pgood test; pgood stop
+IN
+  su author -c 'sh /try/author.sh'
+  postgres_18 dev
+  su author -c "cd ~/geo && ~/.local/bin/pgood package --pg-config $bin/pg_config && mv dist one && rm -rf .pgood && ~/.local/bin/pgood package --pg-config $bin/pg_config >/dev/null && diff -r one dist && echo 'Two packages are identical'"
+  tar cf - -C /home/author/geo/dist . >&3 ;;
+user)
+  postgres_18; cd /try; rm -f ./*-debug.tar.gz; tar xzf geo-*.tar.gz; ./geo-*/install.sh
+  as() { su postgres -s /bin/sh -c "$1"; }
+  as "$bin/initdb -D /tmp/data >/dev/null && $bin/pg_ctl -D /tmp/data -l /tmp/log -w start >/dev/null"
+  as "$bin/psql -d postgres -Atc 'create extension geo' -c \"select greet('you'), share(9, 3)\" -c 'drop extension geo'"
+  ./geo-*/install.sh --remove >/dev/null; as "$bin/psql -d postgres -Atc \"select count(*) from pg_available_extensions where name = 'geo'\"" | grep -x 0 ;;
+esac

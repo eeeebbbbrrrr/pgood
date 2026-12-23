@@ -1,0 +1,117 @@
+/// `pgood package`: an extension for people who do not have pgood (06, section 12.2).
+namespace pgood
+
+@derive(std.Json) priv struct PackedFile { path: str, sha256: str }
+/// manifest.json of a package. `glibc`: the oldest that has what the library needs; empty on macOS.
+@derive(std.Json) priv struct Manifest { format: u32, name: str, version: str, postgres: str, system: str, cpu: str, glibc: str, libraries: Vec<str>, pgood: str, blood: str, files: Vec<PackedFile> }
+@derive(std.Json) priv struct PackageEvent { format: u32, event: str, major: u32, archive: str, debug: str, sha256: str, glibc: str, libraries: Vec<str> }
+/// A file of a package: its place, its bytes, and whether it is a program.
+priv struct Packed { path: str, bytes: Vec<u8>, runs: bool = false }
+
+/// 2000-01-01, for every file, so that the same source gives the same archive.
+priv const FILE_TIME: i64 = 946684800
+
+priv fn package_command(words: Vec<str>, pg_config: Option<str>, out: Option<str>, o: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
+    let j = job_with(words, pg_config, o.directory)?
+    no_rest(j)?
+    for i in j.installs {
+        // Such headers make a library that needs functions which other servers do not have.
+        if base.output_of("pg_config", ["${i.bin}/pg_config", "--configure"], "")?.contains("--enable-cassert") {
+            fail base.Stop { code: 2, why: "pg${i.major}: ${i.bin} was built with assertions, for development, and a package must fit the Postgres of others.\n  Use the one of your system: pgood package --pg-config /path/to/pg_config\n  Or build one without them: pgood pg rebuild ${i.major} --cassert off" }
+        }
+    }
+    let c = j.p.settings.control.clone()
+    let to = out ?? "${j.p.root}/dist"
+    let system = if std.os.target() is .MacOs { "macos" } else { "linux" }
+    let machine = base.output_of("uname", ["uname", "-m"], "")?.trim().replace("aarch64", "arm64")
+    for m in make(j, .Package, .None, o.json)? {
+        let major = m.install.major
+        let name = "${c.name}-${c.version}-pg$major-$system-$machine"
+        let glibc = link.oldest_glibc(m.built.library)?
+        let libraries = link.needed(m.built.library)?
+        let files: Vec<Packed> = [
+            Packed { path: "lib/${last(m.built.library)}", bytes: std.sys.Fs.read(m.built.library)?, runs: true }
+            Packed { path: "install.sh", bytes: std.bytes.of_str(base.read("${j.paths.templates}/package/install.sh")?.replace("MAJOR", "$major").replace("NAME", c.name)), runs: true }
+        ]
+        for f in m.built.files { files.push(Packed { path: "share/extension/${last(f)}", bytes: std.sys.Fs.read(f)? }) }
+        for (at, text) in licenses(j, m)? { files.push(Packed { path: at.clone(), bytes: std.bytes.of_str(text) }) }
+        files.sort_by_key { f => f.path.clone() }
+        let manifest = Manifest { format: 1, name: c.name.clone(), version: c.version.clone(), postgres: m.install.release(), system: "$system-$machine", cpu: if machine == "x86_64" { "any x86-64" } else { machine.clone() }
+            glibc: glibc.clone(), libraries: libraries.clone(), pgood: base.VERSION.clone(), blood: base.output_of("blood", [j.paths.blood.clone(), "--version"], "")?.trim().clone()
+            files: [PackedFile { path: f.path.clone(), sha256: postgres.hex_sum(f.bytes) } for f in files] }
+        files.push(Packed { path: "manifest.json", bytes: std.bytes.of_str("${std.json.encode(manifest)}\n") })
+        no_local_paths(j, files)?
+        std.sys.Fs.make_dir_all(to)?
+        let sum = pack("$to/$name.tar.gz", name, files)?
+        let debug: Vec<Packed> = []
+        for f in base.files_in(m.built.debug)? { debug.push(Packed { path: f.clone(), bytes: std.sys.Fs.read("${m.built.debug}/$f")? }) }
+        no_local_paths(j, debug)?
+        let _ = pack("$to/$name-debug.tar.gz", "$name-debug", debug)?
+        if o.json {
+            say("${std.json.encode(PackageEvent { format: FORMAT, event: "package", major, archive: "$to/$name.tar.gz", debug: "$to/$name-debug.tar.gz", sha256: sum, glibc, libraries })}\n")
+            continue
+        }
+        say("$to/$name.tar.gz\n")
+        note("  For Postgres $major on $system $machine${if glibc.is_empty() { "" } else { ", glibc $glibc or later" }}. There: tar xzf $name.tar.gz && sudo $name/install.sh")
+        if !libraries.is_empty() { note("  Needs on that machine: ${std.text.join(libraries, ", ")}") }
+    }
+    if !o.json && license_file(j.p.root)? is .None { note("  The project has no LICENSE file, so nobody knows whether they may use this.") }
+    0
+}
+priv fn last(path: str) -> str { path[base.above(path).len() + 1..path.len()].clone() }
+priv fn license_file(root: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    for n in ["LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"] { if std.sys.Fs.exists("$root/$n")? { return .Some(n.clone()) } }
+    .None
+}
+
+/// Of the project, of PGOOD and Blood, whose code is in every extension, and of the packages in package.lock.
+priv fn licenses(j: Job, m: Made) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { base.Stop, std.sys.IoError } {
+    let out: Vec<(str, str)> = []
+    for f in ["README.md", "README"] { if std.sys.Fs.exists("${j.p.root}/$f")? { out.push((f.clone(), base.read("${j.p.root}/$f")?)); break } }
+    if license_file(j.p.root)? is .Some(f) { out.push(("licenses/${j.p.name}", base.read("${j.p.root}/$f")?)) }
+    for (name, path) in j.paths.licenses()? { out.push(("licenses/$name", base.read(path)?)) }
+    let store = "${m.built.workspace}/.blood/pkgs"
+    for d in project.locked(j.p)? {
+        let text = "From ${d.url}, commit ${d.commit}, ${d.path}\n"
+        let at = "$store/${d.hash}"
+        let found = false
+        if std.sys.Fs.exists(at)? { for f in base.files_in(at)? { if f == "LICENSE" || f.starts_with("LICENSE.") || f == "COPYING" { text.push("\n${base.read("$at/$f")?}"); found = true } } }
+        if !found { note("  The package ${d.name} (${d.url}) has no LICENSE file of its own. See to it that its license is in yours.") }
+        out.push(("licenses/packages/${d.name}", text))
+    }
+    out
+}
+
+/// Nobody else has the directories of this machine.
+priv fn no_local_paths(j: Job, files: Vec<Packed>) needs { std.sys.Env } fails { base.Stop } {
+    for f in files { for p in [j.p.root.clone(), j.paths.shared.clone(), std.sys.Env.var("HOME") ?? ""] {
+        if p.len() > 1 && std.bytes.find(f.bytes, 0, f.bytes.len(), std.bytes.of_str("$p/")) < f.bytes.len() { fail base.Stop { code: 4, why: "${f.path} would tell others about $p" } }
+    } }
+}
+
+/// Writes a .tar.gz with everything below one directory, and gives its SHA-256.
+priv fn pack(to: str, top: str, files: Vec<Packed>) -> str needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    let out: Vec<u8> = []
+    let r: Result<(), tar.Error> = try {
+        let w = tar.Writer.new()
+        let made: Set<str> = Set.new()
+        for f in files {
+            let parts = "$top/${f.path}".split("/")
+            for n in 1..parts.len() {
+                let dir = std.text.join([q.clone() for q in parts[0..n]], "/")
+                if made.contains(dir) { continue }
+                made.insert(dir.clone())
+                w.write_entry(tar.Header { mtime: FILE_TIME, ..tar.Header.dir(dir) }, b"", mut out)?
+            }
+            w.write_entry(tar.Header { mtime: FILE_TIME, mode: if f.runs { 493 } else { 420 }, ..tar.Header.file("$top/${f.path}", f.bytes.len()) }, f.bytes, mut out)?
+        }
+        w.finish(mut out)?
+        ()
+    }
+    if r is .Err(e) { fail base.Stop { code: 4, why: "$to: ${std.text.show(e)}" } }
+    let small = std.compress.gzip.compress(out)
+    std.sys.Fs.write("$to.new", small.clone())?
+    let _ = base.output_of("chmod", ["chmod", "644", "$to.new"], "")?
+    std.sys.Fs.rename("$to.new", to)?
+    postgres.hex_sum(small)
+}

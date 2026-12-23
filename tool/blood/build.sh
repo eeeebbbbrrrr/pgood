@@ -14,7 +14,9 @@ mkdir -p "$out.new"; new=$(cd "$out.new" && pwd); w=$new/work; src=$new/src; exp
 rm -rf "$w"; mkdir -p "$w/dev/pkg" "$w/dev/apps"
 
 sh "$src/tools/stage-bootstrap-ws.sh" "$w/ws"
-(cd "$w/ws"; "$seed" --db "$w/db" build blood.drive.main -o "$new/blood"; "$new/blood" build --std-store "$new/std-store")
+(cd "$w/ws"; "$seed" --db "$w/db" build blood.drive.main -o "$new/blood"
+ [ "$(uname -s)" = Darwin ] || strip "$new/blood"          # before the store, which is sealed against this very file
+ "$new/blood" build --std-store "$new/std-store")
 
 # `blood-dev`, and what the release archive has beside the compiler
 cp -R "$src/std" "$w/dev/std"; cp -R "$src/pkg/binfmt" "$src/pkg/tar" "$w/dev/pkg"; cp -R "$src/apps/bdev" "$w/dev/apps"

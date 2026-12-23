@@ -1,9 +1,11 @@
 /// Where things are.
 namespace base
 
-pub struct Paths { pub fixed: Vec<str>, pub rules: str, pub testing: str, pub templates: str, pub shared: str, pub blood: str }
+/// `root`: the release or the repository.
+pub struct Paths { pub root: str, pub fixed: Vec<str>, pub rules: str, pub testing: str, pub templates: str, pub shared: str, pub blood: str }
 
-/// ~/.pgood or PGOOD_HOME; the blood to run; and the handwritten parts, in the repository above the program itself.
+/// ~/.pgood or PGOOD_HOME; the handwritten parts, in the release or the repository above the program itself; and the Blood
+/// that comes with a release. The repository has none, so there it is the one on PATH. PGOOD_BLOOD wins over both.
 pub fn paths() -> Paths needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Stop, std.sys.IoError } {
     let shared = std.sys.Env.var("PGOOD_HOME") ?? "${std.sys.Env.var("HOME") ?? ""}/.pgood"
     let own = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
@@ -12,6 +14,17 @@ pub fn paths() -> Paths needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails
         if at == "/" { fail Stop { code: 3, why: "no runtime/c in any directory above $own" } }
         at = above(at)
     }
-    Paths { fixed: ["$at/runtime/c", "$at/runtime/pgood", "$at/tool/bindgen/base"], rules: "$at/rules/core.txt", testing: "$at/runtime/testing", templates: "$at/templates", shared, blood: std.sys.Env.var("PGOOD_BLOOD") ?? "blood" }
+    let blood = if std.sys.Fs.exists("$at/blood/blood")? { "$at/blood/blood" } else { "blood" }
+    Paths { root: at.clone(), fixed: ["$at/runtime/c", "$at/runtime/pgood", "$at/tool/bindgen/base"], rules: "$at/rules/core.txt", testing: "$at/runtime/testing", templates: "$at/templates", shared, blood: std.sys.Env.var("PGOOD_BLOOD") ?? blood }
 }
 
+
+/// The licenses of what is in every extension, PGOOD and Blood: names and files. A release has them in one place.
+pub fn Paths.licenses(p: Paths) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Process } fails { Stop, std.sys.IoError } {
+    let all = "${p.root}/licenses"
+    if std.sys.Fs.exists(all)? { return [(f.clone(), "$all/$f") for f in files_in(all)?] }
+    let blood = std.sys.Fs.resolve(output_of("finding blood", ["sh", "-c", "command -v \"$$1\"", "sh", p.blood.clone()], "")?.trim().clone())?
+    let out = [("PGOOD", "${p.root}/LICENSE")]
+    for f in ["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"] { out.push(("blood/$f", "${above(blood)}/$f")) }
+    out
+}

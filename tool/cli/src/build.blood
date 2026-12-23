@@ -26,10 +26,20 @@ priv fn no_rest(j: Job) fails { base.Stop } {
     if !j.rest.is_empty() { fail base.Stop { code: 2, why: "`${j.rest[0]}` is not a major version. Write 18, all or default" } }
 }
 
+priv fn mode(release: bool) -> project.Mode { if release { .Release } else { .Dev } }
+/// Like `job`, with an install that need not be registered.
+priv fn job_with(words: Vec<str>, pg_config: Option<str>, directory: Option<str>) -> Job needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
+    let .Some(c) = pg_config else { return job(words, directory)? }
+    let i = postgres.installs([c.clone()])?[0].clone()
+    let j = job(["${i.major}"], directory) catch { base.Stop { code: 3, .. } => job([], directory)?, _ => ? }
+    j.installs = [i]
+    j
+}
+
 priv struct Made { install: postgres.Install, plan: project.Plan, built: project.Built, ms: u64 }
 /// Builds every major, and tells the mistakes of all of them at once. With a place, the result also goes into the
 /// images of its servers, while nobody else can build.
-priv fn make(j: Job, release: bool, into: Option<postgres.Place>, json: bool) -> Vec<Made> needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
+priv fn make(j: Job, how: project.Mode, into: Option<postgres.Place>, json: bool) -> Vec<Made> needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
     let out: Vec<Made> = []
     let bad: Vec<(u32, project.Fault)> = []
     for i in j.installs {
@@ -39,7 +49,7 @@ priv fn make(j: Job, release: bool, into: Option<postgres.Place>, json: bool) ->
             if !std.sys.Fs.exists("${j.p.root}/.pgood/pg${i.major}")? && !json { note("pg${i.major}  building for the first time, which takes a minute") }
             let b = project.bindings(j.paths, i)?
             let built = std.sys.Fs.with_lock(project.lock_for(j.p, i.major, false)?, .Exclusive) {
-                let built = project.build(j.p, j.w, m, j.paths, i, b, release)?
+                let built = project.build(j.p, j.w, m, j.paths, i, b, how)?
                 match into { .Some(at) => postgres.add_to_dev(at, i, built.library, built.files)?, .None => {} }
                 built
             }?
@@ -64,7 +74,7 @@ priv fn show_made(m: Made, release: bool, json: bool) needs { std.sys.Stdio } {
 priv fn build_command(words: Vec<str>, release: bool, o: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
     let j = job(words, o.directory)?
     no_rest(j)?
-    for m in make(j, release, .None, o.json)? { show_made(m, release, o.json) }
+    for m in make(j, mode(release), .None, o.json)? { show_made(m, release, o.json) }
     0
 }
 
@@ -93,7 +103,7 @@ priv fn run_command(words: Vec<str>, r: RunOptions, o: Where) -> u8 needs { std.
     if j.installs.len() > 1 && !r.stay { fail base.Stop { code: 2, why: "psql is for one major. For several: pgood run ${std.text.join(words, " ")} --no-psql" } }
     let at = place_for(j.paths, j.p, o.instance)?
     let database = if !j.rest.is_empty() { j.rest[0].clone() } else if !j.p.settings.database.is_empty() { j.p.settings.database.clone() } else { j.p.settings.control.name.clone() }
-    for m in make(j, r.release, .Some(at.clone()), o.json)? {
+    for m in make(j, mode(r.release), .Some(at.clone()), o.json)? {
         let major = m.install.major
         let dev = server_for(j, at, m, database)?
         let c = j.p.settings.control.clone()
@@ -189,14 +199,9 @@ priv fn expand_command(words: Vec<str>, parts: Parts, o: InProject) -> u8 needs 
 
 /// The library first and the control file last, so that nobody can create an extension of which a part is missing.
 priv fn install_command(words: Vec<str>, how: InstallOptions, o: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
-    let j = if how.pg_config is .Some(c) {
-        let i = postgres.installs([c.clone()])?[0].clone()
-        let j = job(["${i.major}"], o.directory) catch { base.Stop { code: 3, .. } => job([], o.directory)?, _ => ? }
-        j.installs = [i]
-        j
-    } else { job(words, o.directory)? }
+    let j = job_with(words, how.pg_config, o.directory)?
     no_rest(j)?
-    for m in make(j, !how.dev, .None, o.json)? {
+    for m in make(j, mode(!how.dev), .None, o.json)? {
         for f in [m.built.library.clone(), m.built.files[0].clone(), m.built.files[1].clone()] {
             let to = if f == m.built.library { m.install.lib.clone() } else { "${m.install.share}/extension" }
             let name = f[base.above(f).len() + 1..f.len()].clone()

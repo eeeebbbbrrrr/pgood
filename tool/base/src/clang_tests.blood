@@ -1,0 +1,6 @@
+namespace base
+
+test "the version of every clang" {
+    assert major_in("Apple clang version 17.0.0 (clang-1700.6.3.2)\nTarget: arm64") == 17 && major_in("Debian clang version 14.0.6\n") == 14
+    assert major_in("clang version 21.1.8 (Red Hat 21.1.8-1.el9)") == 21 && major_in("") == 0 && major_in("gcc 13") == 0
+}

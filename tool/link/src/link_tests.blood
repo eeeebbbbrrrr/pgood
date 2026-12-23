@@ -1,0 +1,8 @@
+namespace link
+
+test "a package says what it needs" {
+    let nm = "                 U memcpy@GLIBC_2.14\n                 U __errno_location@GLIBC_2.2.5\n                 U __libc_start_main@GLIBC_2.34\n                 U palloc\n                 w x@GLIBC_2.9\n"
+    assert newest_version(nm) == "2.34" && newest_version("U palloc\n") == ""
+    assert needed_in("  NEEDED               libc.so.6\n  NEEDED               libssl.so.3\n  SONAME  geo.so\n", false) == ["libssl.so.3"]
+    assert needed_in("geo.dylib:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n\t/opt/x/libz.dylib (compatibility version 1.0.0)\n", true) == ["/opt/x/libz.dylib"]
+}

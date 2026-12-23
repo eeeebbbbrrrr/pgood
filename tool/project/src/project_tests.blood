@@ -11,13 +11,18 @@ test "mistakes in pgood.toml are named" {
     assert told("[test]\njobs = 0\n") == "pgood.toml:2: `test.jobs` must be a whole number above 0"
     assert told("# geo\n[postgres]\nversions = [15]\n[extension]\n  superuser = 1\n") == "pgood.toml:5: `extension.superuser` must be true or false"
     assert told("[packages]\n") == "pgood.toml: unknown key `[packages]`"
-    assert told("pgood = 1\n") == "pgood.toml: unknown key `pgood`"
+    assert told("pgood = 1\n") == "pgood.toml: `pgood` must be a string"
     assert told("") == "pgood.toml: [postgres] needs `versions`, such as [17, 18]"
 }
 test "what the extension is, and how its development server runs" {
     let r = try { settings_of("[extension]\nversion = \"1.2\"\nrequires = [\"hstore\"]\nrelocatable = false\n[postgres]\nversions = [18]\n[run]\nconf = { jit = false, work_mem = \"1MB\", max_connections = 9 }\ncreate = [\"citext\"]\n")? } catch { _ => Settings { versions: [], usual: 0 } }
     assert r.control.version == "1.2" && r.control.extensions == ["hstore"] && !r.control.relocatable && r.create == ["citext"]
     assert r.conf == ["jit=off", "work_mem=1MB", "max_connections=9"]
+}
+test "a project for another release says how to get that one" {
+    assert told("pgood = \"${base.VERSION}\"\n[postgres]\nversions = [18]\n") == "1 18 30 0"
+    let other = told("# mine\npgood = \"9.9.9\"\n[postgres]\nversions = [18]\n")
+    assert other.starts_with("pgood.toml:2: this project is for pgood 9.9.9, and this is ${base.VERSION}.") && other.contains("sh -s -- 9.9.9")
 }
 test "the name of a package" { assert package_name("Package {\n    name: \"geo\"\n    src: \"src\" }") == .Some("geo") }
 test "the major of every kind of version" {

@@ -71,6 +71,16 @@ pub enum Cmd {
         dry_run: bool
         project: InProject
     }
+    /// Make an archive for people without pgood: the extension, a script that installs it, and the licenses.
+    Package {
+        /// Majors: `17`, `pg17`, `all`, `default`.
+        @cli.Command(positional: true) majors: Vec<str>
+        /// The pg_config program of the install to build for, in place of a registered one.
+        pg_config: Option<str>
+        /// Where the archives go. The default is dist/ in the project.
+        @cli.Command(short: "o") out: Option<str>
+        project: InProject
+    }
     /// Set up the Postgres majors to develop with.
     Init {
         /// Majors or versions to download and build (`18`, `18.6`, `all`), and pg_config programs of installs that you
@@ -150,10 +160,23 @@ pub enum Cmd {
         /// The project, in place of the current directory.
         @cli.Command(short: "C") directory: Option<str>
     }
+    /// Look at what pgood needs from this machine, and say how to get what is missing. Its output belongs in bug reports.
+    Doctor {
+        /// One JSON object for each finding, on standard output.
+        json: bool
+    }
+    /// Remove what was built in this project. The next build makes it again.
+    Clean {
+        /// In ~/.pgood instead: bindings, downloads, and the servers of checkouts that are gone.
+        shared: bool
+        /// Show what would go, and stop.
+        dry_run: bool
+        project: InProject
+    }
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.ProcSys, std.tasks.PoolTasks } { cli.run<Cmd>() { cmd => dispatch(cmd) } }
+    provide { std.sys.Host, std.sys.ProcSys, std.tasks.PoolTasks } { cli.run_as<Cmd>("pgood", "pgood ${base.VERSION}") { cmd => dispatch(cmd) } }
 }
 
 priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.tasks.Tasks } {
@@ -164,6 +187,7 @@ priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.task
         .Build { majors, release, project: j } => build_command(majors, release, j)?
         .Expand { words, sql, source, glue, c_code, project: j } => expand_command(words, Parts { sql: sql || !(source || glue || c_code), source, glue, c_code }, j)?
         .Install { majors, pg_config, sudo, dev, dry_run, project: j } => install_command(majors, InstallOptions { pg_config: pg_config.clone(), sudo, dev, dry_run }, j)?
+        .Package { majors, pg_config, out, project: j } => package_command(majors, pg_config, out, j)?
         .Init { what, build } => init_command(what, build)?
         .Pg { what } => pg_command(what)?
         .Start { majors, conf, at } => start_command(majors, conf, at)?
@@ -171,6 +195,8 @@ priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.task
         .Restart { majors, conf, mode, at } => restart_command(majors, conf, mode, at)?
         .Status { majors, all, at } => status_command(majors, all, at)?
         .Connect { words, command, psql, at } => connect_command(words, command, psql, at)?
+        .Doctor { json } => doctor_command(json)?
+        .Clean { shared, dry_run, project: j } => clean_command(shared, dry_run, j)?
         .Env { major, at } => env_command(major, at)?
         .Test { words, list, jobs, first, seed, timeout, release, keep, pg_config, directory } => {
             let p = project.find_project(directory ?? ".")?
@@ -218,7 +244,7 @@ priv fn test_command(p: project.Project, s: project.Selection, o: Options, confi
     bad
 }
 
-priv fn ordinary_tests(blood: str, ws: str, files: Vec<(str, str)>, filters: Vec<str>, release: bool, timeout: u64) -> Result<testing.Pure, base.Stop> needs { std.sys.Process } {
+priv fn ordinary_tests(blood: Vec<str>, ws: str, files: Vec<(str, str)>, filters: Vec<str>, release: bool, timeout: u64) -> Result<testing.Pure, base.Stop> needs { std.sys.Process } {
     try { testing.run_pure(blood, ws, files, filters, release, timeout)? }
 }
 
@@ -230,8 +256,8 @@ priv fn one_major(p: project.Project, w: project.Projected, chosen: Vec<u64>, s:
         let ws = project.assemble(p, m, paths, bindings)?
         // Blood shares no work between the two, so they run side by side.
         let (b, ran) = scope {
-            let ordinary = fork { ordinary_tests(paths.blood, ws, w.files, s.filters, o.release, o.timeout) }
-            let b = project.build(p, w, m, paths, i, bindings, o.release) catch {
+            let ordinary = fork { ordinary_tests(bindings.blood, ws, w.files, s.filters, o.release, o.timeout) }
+            let b = project.build(p, w, m, paths, i, bindings, mode(o.release)) catch {
                 project.Faults { all } => { std.tasks.Task.cancel(move ordinary); fail project.Faults { all } }
                 base.Stop { code, why } => { std.tasks.Task.cancel(move ordinary); fail base.Stop { code, why } }
                 std.sys.IoError { kind, path } => { std.tasks.Task.cancel(move ordinary); fail std.sys.IoError { kind, path } }

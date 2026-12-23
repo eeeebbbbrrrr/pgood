@@ -11,6 +11,14 @@ Lock {
       caps: [.Clock, .Fs, .Net, .Random]
     }
     LockedDep {
+      name: "tar"
+      url: "https://github.com/eeeebbbbrrrr/blood.git"
+      version: "0.1.0"
+      commit: "7b58148e39f53ac95334253e60abeb238814fc03"
+      hash: "blake3:81d78e7e3fff268b96bdf0fd55a6330e417460156e7bc88c2439c5ab023e45a9"
+      path: "pkg/tar"
+    }
+    LockedDep {
       name: "tls"
       url: "https://github.com/eeeebbbbrrrr/blood.git"
       version: "0.1.0"
