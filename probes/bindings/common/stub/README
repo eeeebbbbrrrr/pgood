@@ -1,0 +1,7 @@
+Stand-ins for the headers of optional libraries that a server was built with, used only where the real
+ones are not installed. Two kinds of type:
+
+- An incomplete struct, where Postgres's headers only point at it. Its size never matters.
+- `PGOOD_UNKNOWN(name)`, where they use it by value. Its size here is made up, so the generator refuses
+  every record and function that depends on it. `bindings/optional` changes the size and checks that
+  nothing generated or compiled changes with it.

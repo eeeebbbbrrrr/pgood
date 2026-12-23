@@ -1,0 +1,215 @@
+/// Records, their fields and bitfields, constants and nodes.
+namespace bindgen
+
+pub struct Types {
+    pub types: str
+    pub fields: str
+    pub tests: str
+    pub mapped: u64            // records with every member mapped
+    pub checked: u64           // of these, compared with C
+    pub field_functions: u64
+    pub refused: u64           // records whose layout depends on a library that is not installed
+    pub unmapped: Vec<str>     // `Record: reason`; emitted as bytes of the right size
+    pub notes: Vec<str>        // `Record: why it is opaque or not checked`
+}
+
+/// One slot of a Blood struct: a member, or the bytes a run of bitfields occupies.
+priv struct Slot { name: str, typ: str }
+
+/// Emits every record in `need`, which grows as members mention others.
+pub fn emit_types(m: Model, f: Facts, mut need: Needed) -> Types {
+    let o = Types { types: "namespace pgsys\n", fields: "namespace pgsys\n", tests: "namespace pgsys\n", mapped: 0, checked: 0, field_functions: 0, refused: 0, unmapped: [], notes: [] }
+    let i: u64 = 0
+    while i < need.names.len() {
+        let name = need.names[i].clone()
+        i += 1
+        let q = ident(name)
+        let .Some(r) = m.records.get_view(name) else { o.types.push("@derive(Copy) @repr(C) pub struct $q { priv opaque_: u8 }\n"); continue }
+        if !r.defined { o.types.push("@derive(Copy) @repr(C) pub struct $q { priv opaque_: u8 }\n"); continue }
+        if m.guesses.lookup(name) is .Some(guess) {
+            // Opaque: a pointer to it is all an author gets, and no size or offset is claimed.
+            o.types.push("@derive(Copy) @repr(C) pub struct $q { priv opaque_: u8 }\n")
+            o.refused += 1
+            o.notes.push("$name: opaque, its layout depends on $guess, which only a stub declares")
+            continue
+        }
+        let layout = f.layouts.lookup(name)
+        let align = if layout is .Some(l) { "@align(${l.align}) " } else { "" }
+        let bad = ""
+        let slots = record_slots(m, f, r, mut need, mut bad)
+        if !bad.is_empty() {
+            o.unmapped.push("$name: $bad")
+            let size = if layout is .Some(l) { l.size } else { 1 }
+            o.types.push("@derive(Copy) ${align}@repr(C) pub struct $q { priv opaque_: [u8; $size] }\n")
+            continue
+        }
+        o.mapped += 1
+        let parts: Vec<str> = []
+        for s in slots { parts.push("pub ${ident(s.name)}: ${s.typ}") }
+        o.types.push("@derive(Copy) ${align}@repr(C${if r.is_union { ", union" } else { "" }}) pub struct $q { ${std.text.join(parts, ", ")} }\n")
+        emit_fields(m, f, r, mut need, mut o)
+        if layout is .Some(l) {
+            // Few statements per test: a very long function overflows the compiler's stack.
+            if o.checked % 40 == 0 { o.tests.push("${if o.checked > 0 { "    assert bad == 0\n}\n" } else { "" }}test \"layout ${o.checked / 40}\" {\n    let bad: u64 = 0\n") }
+            o.tests.push("    if std.mem.size_of<$q>() != ${l.size} || std.mem.align_of<$q>() != ${l.align} { bad += 1; dbg(\"$name\") }\n")
+            o.checked += 1
+        } else { o.notes.push("$name: not compared with C, which has no name for it") }
+    }
+    if o.checked > 0 { o.tests.push("    assert bad == 0\n}\n") }
+    o
+}
+
+priv fn record_slots(m: Model, f: Facts, r: Record, mut need: Needed, mut bad: str) -> Vec<Slot> {
+    let slots: Vec<Slot> = []
+    let runs: u64 = 0
+    let i: u64 = 0
+    while i < r.members.len() {
+        let x = r.members.get_view(i) ?? break
+        if x.bitfield {
+            let (first, end) = bit_run(f, r, i)
+            slots.push(Slot { name: "bits_$runs", typ: "[u8; ${end - first}]" })
+            runs += 1
+            while i < r.members.len() && r.members[i].bitfield { i += 1 }
+            continue
+        }
+        i += 1
+        let t = m.ctype(x.typ, x.anon)
+        if t is .Array { flexible: true, .. } { continue }          // its address comes from a field function
+        match blood_type(m, f, t, mut need) {
+            .Some(b) => slots.push(Slot { name: x.name.clone(), typ: b })
+            .None => bad = "${x.name} has type ${x.typ}"
+        }
+    }
+    if slots.is_empty() { slots.push(Slot { name: "empty_", typ: "[u8; 0]" }) }
+    slots
+}
+
+/// First byte and end of the run of bitfields that starts at member `at`.
+priv fn bit_run(f: Facts, r: Record, at: u64) -> (u64, u64) {
+    let first = std.u64.MAX
+    let end: u64 = 0
+    for i in at..r.members.len() {
+        if !r.members[i].bitfield { break }
+        let .Some(b) = f.bits.lookup("${r.name}.${r.members[i].name}") else { continue }
+        first = std.num.min(first, b.first)
+        end = std.num.max(end, b.first + b.bytes)
+    }
+    if end == 0 { (0, 0) } else { (first, end) }
+}
+
+/// A function per member that returns its address, and a getter and setter per bitfield.
+priv fn emit_fields(m: Model, f: Facts, r: Record, mut need: Needed, mut o: Types) {
+    let q = ident(r.name)
+    for x in m.reachable(r) {
+        if x.bitfield { continue }
+        let .Some(offset) = f.offsets.lookup("${r.name}.${x.name}") else { continue }
+        let t = m.ctype(x.typ, x.anon)
+        let target = match t {
+            .Array { of, flexible: true, .. } => blood_type(m, f, of.view(), mut need)
+            _ => blood_type(m, f, t, mut need)
+        }
+        let .Some(b) = target else { continue }
+        o.fields.push("pub fn $q.${ident(x.name)}(p: std.ffi.MutPtr<$q>) -> std.ffi.MutPtr<$b> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(p.byte_add($offset).raw()) }\n")
+        o.field_functions += 1
+    }
+    let runs: u64 = 0
+    let first: u64 = 0
+    for i in 0..r.members.len() {
+        let x = r.members.get_view(i) ?? continue
+        if !x.bitfield { continue }
+        if i == 0 || !r.members[i - 1].bitfield { first = bit_run(f, r, i).0; runs += 1 }
+        let .Some(b) = f.bits.lookup("${r.name}.${x.name}") else { continue }
+        let word = blood_type(m, f, m.ctype(x.typ, x.anon), mut need) ?? "u32"
+        emit_bitfield(q, x.name, "bits_${runs - 1}", b.first - first, b, word, mut o.fields)
+    }
+}
+
+priv fn emit_bitfield(q: str, name: str, slot: str, at: u64, b: Bits, word: str, mut out: str) {
+    let shift = b.mask.trailing_zeros()
+    let load: Vec<str> = []
+    let store = ""
+    for i in 0..b.bytes {
+        let mask = (b.mask >> (i * 8)) & 255
+        load.push("(s.$slot[${at + i}].to_u64() << ${i * 8})")
+        store.push("; b[${at + i}] = (b[${at + i}] & ${255 - mask}) | ((w >> ${i * 8}) & $mask).to_u8()")
+    }
+    let get = "((${std.text.join(load, " | ")}) & ${b.mask}) >> $shift"
+    let (typ, read, write) = if word == "bool" { ("bool", "$get != 0", "(if v { 1u64 } else { 0u64 })") } else { ("u32", "($get).to_u32()", "v.to_u64()") }
+    out.push("pub fn $q.${ident(name)}(s: $q) -> $typ { $read }\n")
+    out.push("pub fn $q.with_$name(s: $q, v: $typ) -> $q { let w = ($write << $shift) & ${b.mask}; let b = s.$slot$store; $q { $slot: b, ..s } }\n")
+}
+
+pub fn emit_constants(m: Model, f: Facts, mut count: u64) -> str {
+    let s = "namespace pgsys\n"
+    let seen: Set<str> = Set.new()
+    for k in f.constants { if seen.insert(k.name.clone()) { s.push("pub const ${ident(k.name)}: ${k.typ} = ${k.value}\n"); count += 1 } }
+    for e in m.enums.values_view() {
+        if e.header.is_empty() { continue }
+        let word = enum_word(m, f, e.name)
+        for i in e.items {
+            if !seen.insert(i.clone()) { continue }
+            s.push("pub const ${ident(i)}: $word = ${f.enumerators.lookup(i) ?? 0}\n")
+            count += 1
+        }
+    }
+    s
+}
+
+pub struct Nodes { pub code: str, pub tags: u64, pub with_record: u64, pub depth: u64 }
+
+/// `T_Var` has the record `Var`. A node begins with its base, or with the tag itself.
+pub fn emit_nodes(m: Model) -> Nodes {
+    let o = Nodes { code: "namespace pgsys\n", tags: 0, with_record: 0, depth: 0 }
+    let .Some(tags) = m.enums.get_view("NodeTag") else { return o }
+    let done: Set<str> = Set.new()
+    for t in tags.items {
+        if t == "T_Invalid" { continue }
+        o.tags += 1
+        let name = t[2..t.len()].clone()
+        let chain = bases_of(m, name)
+        if chain.is_empty() { continue }
+        o.with_record += 1
+        o.depth = std.num.max(o.depth, chain.len() - 1)
+        o.code.push("impl IsNode for ${ident(name)} { fn tag() -> u32 { $t } }\n")
+        // A base is itself a node, and a value of its own type: `AnyExpr` covers `Expr` and `Var`.
+        let above = chain.clone()
+        let at = name.clone()
+        while at != "NodeTag" {
+            if done.insert(at.clone()) { emit_bases(at, above, chain.contains(at), mut done, mut o.code) }
+            at = above[0].clone()
+            above = above.slice(1, above.len())
+        }
+    }
+    o
+}
+
+/// The trait impls for one node type. `is_base` if other nodes begin with it.
+priv fn emit_bases(name: str, above: Vec<str>, is_base: bool, mut done: Set<str>, mut code: str) {
+    let q = ident(name)
+    code.push("impl AnyNode for $q { }\n")
+    for b in above {
+        if b == "NodeTag" { continue }
+        base_trait(b, mut done, mut code)
+        code.push("impl Any$b for $q { }\n")
+    }
+    if is_base { base_trait(name, mut done, mut code) }
+}
+
+priv fn base_trait(b: str, mut done: Set<str>, mut code: str) {
+    if done.insert("trait $b") { code.push("pub trait Any$b { }\nimpl Any$b for $b { }\npub fn as_$b<T: Any$b>(p: std.ffi.MutPtr<T>) -> std.ffi.MutPtr<$b> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(p.raw()) }\n") }
+}
+
+/// The types `name` begins with, outermost first, ending in `NodeTag`. Empty if it is not a node.
+priv fn bases_of(m: Model, name: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = name.clone()
+    loop {
+        let .Some(r) = m.records.get_view(at) else { return [] }
+        let .Some(first) = r.members.get_view(0) else { return [] }
+        match m.ctype(first.typ, "") {
+            .Enum(e) => { if e != "NodeTag" { return [] }; out.push("NodeTag"); return out }
+            .Record(b) => { out.push(b.clone()); at = b.clone() }
+            _ => return []
+        }
+    }
+}

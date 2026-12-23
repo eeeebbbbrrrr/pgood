@@ -1,0 +1,44 @@
+functions	10351
+functions callable from SQL	2849
+functions static inline	613
+functions not exported	132
+functions variadic	32
+functions taking va_list	8
+functions noreturn	32
+structs	1481
+unions	42
+records without a name	106
+fields	9636
+records with a flexible array	87
+records with bitfields	14
+bitfields	46
+records with an unnamed member	0
+records with function pointers	74
+function pointer fields	373
+function pointer field types	324
+enums	290
+enumerators	2720
+globals	631
+globals that are function pointers	29
+shims	7346
+record parameters	70
+record results	127
+volatile globals	19
+field functions	9690
+records mapped	1535
+records checked against C	1535
+records unmapped	0
+records refused for a missing library	0
+constants	9917
+node tags	454
+node tags with a record	444
+levels below NodeTag	2
+headers	703
+macros, object-like and not empty	7442
+macros, integer constants	7197
+of these, OIDs named F_*	3286
+macros, string literals	93
+macros, float or address constants	34
+macros, code at run time	81
+macros, not expressions	37
+macros, function-like	1631

@@ -2,7 +2,7 @@
 
 This spec covers R1, R4, R8 (the `pgsys` part), R9 (the generator), R11 (raw hook and callback types), R13 and R15. It follows [00-architecture.md](00-architecture.md). The same run of the generator also writes `pgapi`; [07-rules-and-pgapi.md](07-rules-and-pgapi.md) owns its shape and the rules that drive it.
 
-**Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1, all built with assertions, ICU on in 16 to 19. macOS arm64, Apple clang 17. **Nothing here has run on Linux.**
+**Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1, all built with assertions, ICU on in 16 to 19. macOS arm64, Apple clang 17. The same probes ran on Linux x86-64 (Debian 13, clang 19) against PGDG's 15.20, 16.16, 17.12, 18.7 and 19.0: packaged release builds, stripped, made with GCC. A RAN claim that a probe of [section 13](#13-probes) covers holds on both, unless it names a platform; other RAN claims are from macOS only. **Nothing here has run on Linux arm64.** Tables give the macOS numbers.
 
 - **RAN**: compiled and executed. `probes/run bindings` repeats every such claim, except the few marked with where they came from.
 - **VERIFIED**: read in source, at the symbol cited.
@@ -29,7 +29,7 @@ To measure the design at full scale, a small generator in Blood ([`probes/bindin
 
 | | 15.19 | 16.15 | 17.11 | 18.6 | 19rc1 |
 |---|---|---|---|---|---|
-| Headers | 694 | 704 | 720 | 743 | 755 |
+| Headers | 693 | 703 | 719 | 742 | 754 |
 | Distinct functions | 9,836 | 10,351 | 10,633 | 11,046 | 11,321 |
 | of these, SQL-callable `Datum f(FunctionCallInfo)` | 2,807 | 2,849 | 2,882 | 2,960 | 3,006 |
 | of these, `static inline` | 374 | 613 | 665 | 751 | 855 |
@@ -53,7 +53,7 @@ To measure the design at full scale, a small generator in Blood ([`probes/bindin
 | Function-like macros | 1,770 | 1,631 | 1,649 | 1,607 | 1,575 |
 | Data globals bound | 606 | 631 | 650 | 705 | 772 |
 
-[`probes/bindings/extract`](../../probes/bindings/extract/) repeats these counts (RAN). They hold for macOS arm64 with assertions; other builds differ slightly. [PROBES.md](PROBES.md) P5 counts functions with regular expressions over a different header set, so its totals differ by a few percent.
+[`probes/bindings/extract`](../../probes/bindings/extract/) repeats these counts (RAN). They hold for macOS arm64 with assertions, and only there does the probe compare them; other builds differ slightly. On Linux 18.7 gives 11,093 functions, 1,645 records and 712 globals. [PROBES.md](PROBES.md) P5 counts functions with regular expressions over a different header set, so its totals differ by a few percent.
 
 What this says:
 
@@ -160,19 +160,37 @@ Pass 7 matters. About 100 declared functions per major are not in the server: co
 pgrx keeps a list of about 500 `#include` lines per major. R13 asks for something that is not maintained by hand. RAN on all five majors:
 
 1. Walk `includedir-server` (831 headers in 15, 910 in 19).
-2. Skip by pattern: `fe_utils/`, `port/`, `jit/`, `extension/`, `snowball/`, Unicode data tables, Windows headers, `parser/gram.h`, and `storage/checksum_impl.h`, which defines a function and so would define it again in the shims. 703 to 771 remain.
-3. Compile each alone after `postgres.h`. 6 to 12 fail, all lists meant for inclusion inside a macro (`parser/kwlist.h`, `tcop/cmdtaglist.h`) or frontend headers. Drop them and record why. This took 7 to 20 s with four compiles at a time, so run it in CI and commit the list; on a user's machine, run it only if the headers fail together.
-4. Compile the rest together. The few conflicts are the regex library's private headers, `catalog/syscache_ids.h` (no include guard, already included by `utils/syscache.h`) and, in 19, `postgres_fe.h`, which defines `FRONTEND`. `rules/headers.toml` names these.
+2. Skip by pattern: `fe_utils/`, `port/`, `jit/`, `extension/`, `snowball/`, Unicode data tables, Windows headers, `parser/gram.h`, the headers that PL/Perl, PL/Python and PL/Tcl install, `libpq/libpq-be-fe*.h` (for code that calls libpq), `common/openssl.h` (two macros whose values depend on OpenSSL's version), and `storage/checksum_impl.h`, which defines a function and so would define it again in the shims. 700 to 769 remain.
+3. Leave out the fragments: lists meant for inclusion inside a macro, such as `parser/kwlist.h` and `tcop/cmdtaglist.h`.
+4. Leave out the few that conflict with the rest: the regex library's private headers, `catalog/syscache_ids.h` (no include guard, already included by `utils/syscache.h`) and `postgres_fe.h`, which defines `FRONTEND`.
+5. Compile the rest together: 693 to 754 headers, one compile, 0.2 s. If that fails, drop the header clang blames, record clang's reason in `report.txt`, and repeat.
 
-This finds every header on pgrx's lists except `jit/jit.h` and `pg_config.h` (which `c.h` includes), and adds about 200 more. [`headers`](../../probes/bindings/headers/) checks the lists against each server.
+The patterns of 2 to 4 come from upstream's sources and are the same for every packager. What a particular machine lacks is found by step 5, never listed. `rules/headers.toml` holds the patterns.
 
-A header that passes alone but conflicts with the rest and is not in the policy file is an error in PGOOD's CI, and a warning that drops the header on a user's machine. A new minor release must not stop people building.
+[`headers`](../../probes/bindings/headers/) checks them on each server by compiling every candidate alone. One that fails must be a listed fragment, or need a header that is not installed here and has no stub. Anything else is an error. This takes 7 to 15 s with four compiles at a time, so it runs in PGOOD's CI, and on a user's machine only when step 5 has dropped something.
+
+This finds every header on pgrx's lists except `jit/jit.h` and `pg_config.h` (which `c.h` includes), and adds about 200 more.
+
+A header that conflicts with the rest and is not in the policy file is an error in PGOOD's CI, and a warning that drops the header on a user's machine. A new minor release must not stop people building.
+
+**Libraries the server was built with.** A packaged server is built with GSSAPI, OpenSSL and ICU, and some of its headers include theirs. Installing the server's headers does not install those. On Debian `libpq/libpq-be.h` cannot compile without `gssapi/gssapi.h`, and takes `libpq/auth.h`, `Port` and `ClientAuthentication_hook` with it. An author who never touches GSSAPI should not need its headers, so PGOOD has stubs for the three libraries, last on the search path (`-idirafter`). Real headers win where they are installed.
+
+A stub does not guess:
+
+- A type Postgres uses only through a pointer (`SSL`, `X509`, `UCollator`) is an incomplete struct, so C itself refuses to look inside.
+- A type Postgres holds by value (`gss_buffer_desc`, `OM_uint32`, `UChar`) has a made-up size and is marked. The generator refuses every record whose layout depends on one, however deeply: it is an opaque type with no size, offsets or fields. It also refuses every function and global whose type mentions one. On Debian that is one record, `pg_gssinfo`, and the functions `pg_GSS_error` and `pg_store_delegated_credential`. `Port` holds only a pointer to `pg_gssinfo`, so its layout is sound.
+- `report.txt` names each stub used, each header dropped and each item refused, with the reason.
+
+[`optional`](../../probes/bindings/optional/) proves it with all three libraries switched on. With neither stub nor real header the umbrella fails. Apart from the opaque records, types, fields and calls made from stubs equal those made from real headers: GSSAPI's on macOS, OpenSSL's and ICU's on Linux. Changing the made-up size from 1 to 64 bytes changes neither the generated Blood nor the compiled shims, so no inline function uses a guessed layout either (RAN). GSSAPI's stub was compared with Heimdal's header, not MIT's.
+
+A header that needs any other missing library is dropped. On Debian these are `pg_trace.h` and `utils/probes.h`, which need `sys/sdt.h` (RAN).
 
 **Failure modes seen:**
 
 | Problem | Response |
 |---|---|
-| ICU headers are not installed, but the server was built with ICU. `utils/pg_locale.h` then cannot compile. | Put stubs for `unicode/ucol.h` and `unicode/ucasemap.h` last on the search path (`-idirafter`). They declare `UCollator`, `UCaseMap` and `UChar`. Every bound header of 16 to 19 parses with them (RAN). Real headers win if present. |
+| Headers of GSSAPI, OpenSSL or ICU are not installed, but the server was built with them. | Stubs, as above. |
+| Headers of another library are not installed. | Drop the headers that need it, and say so. |
 | `pg_config --cppflags` names a macOS SDK that an update removed. | If the `-isysroot` path is missing, use `xcrun --show-sdk-path` and say so. |
 | Server headers are absent (no `-dev` package). | Name the missing package for the platform. |
 
@@ -182,7 +200,7 @@ A header that passes alone but conflicts with the rest and is not in the policy 
 - **Types are text** (`"bool (*)(struct Node *, void *)"`). `ctype.blood` is a small recursive-descent parser for C type names: base type, pointers, arrays, function types, qualifiers. Typedefs resolve through the typedef table. Records keep their names.
 - **Unnamed records** are named `Parent__field`, for example `ExprEvalStep__d`. `typedef struct { .. } X` takes the name `X`.
 - **The text for an unnamed type varies.** Clang writes `struct Outer::(unnamed at ..)` or `(anonymous at ..)` with or without the outer name. The parser accepts all of them, and matches the record by position, not by text.
-- **Names can be hidden by macros.** `regex_t` is both a typedef and, after `regex/regex.h`, a macro. The fact program undefines a macro that hides a record's name.
+- **Names can be hidden by macros.** `regex_t` is both a typedef and, after `regex/regex.h`, a macro. glibc does it to members: `si_pid` is a macro for `_sifields._kill.si_pid`. The fact program undefines a macro that hides the name of a record, or of a member of a system record.
 - **`noreturn` moves.** It is part of the type's text in 15 to 17 and an attribute from 18.
 - **Some types have no Blood form:** `__int128` and the SIMD vectors in `port/simd.h`. Functions that use them are reported, not bound.
 - **Schema changes.** A missing key that the reader depends on is an error naming the clang version, never a silently absent declaration. Section 10's witnesses catch a changed meaning.
@@ -456,9 +474,10 @@ pgsys_table_open(Oid a0, int32 a1, uint64 *r)
 
 - Casts use C's own spelling from the AST, so clang checks every call against the real prototype.
 - Compiled with the install's headers and preprocessor flags, `-O2 -ffunction-sections -fvisibility=hidden`.
+- Only shims may use `-fvisibility=hidden`. In 15 `PG_MODULE_MAGIC` does not mark its function as exported, so glue compiled that way has no magic block (RAN). An export list at link time hides what glue should not show.
 - All shims for all five majors compiled without an error, using a simplified guard macro (RAN).
 
-**Cost for 18.6 (RAN):** 1.1 MB of C, about 4 s in one file at `-O2`, a 4 MB object. Linked into the test extension with `-dead_strip`, only the 4 shims it uses remain of 7,925, and the library is 56 KB in release and 78 KB in dev. So compile them once per install, one object per header in `libpgsys_shims.a`, and let the linker discard the rest. The Linux equivalent, `--gc-sections`, is ASSUMED (BINDINGS-P1).
+**Cost for 18.6 (RAN):** 1.1 MB of C, about 4 s in one file at `-O2`, a 4 MB object. Linked into the test extension with `-dead_strip`, only the 4 shims it uses remain of 7,925, and the library is 56 KB in release and 78 KB in dev. So compile them once per install, one object per header in `libpgsys_shims.a`, and let the linker discard the rest. On Linux `--gc-sections` leaves the same 4, and the library is 84 KB in release and 102 KB in dev. The one-file compile takes 13 s there (RAN).
 
 ### 7.2 Which functions need no guard
 
@@ -473,8 +492,9 @@ Each function's rule may set `wrapper = "nothrow"` or `"cleanup"`; without one i
 | Cannot throw directly, but reach an indirect call | 652 | 668 | 1,125 | 1,181 | 1,196 |
 
 - Only about one function in nine is provably safe. Guarding by default is right.
-- Intuition is unreliable. `bms_is_member`, `BufferGetBlockNumber`, `pg_mblen` and `RelationClose` look harmless, and the audit could prove none of them safe: each reaches a throw or an indirect call.
-- The proof covers one build. An assert build is not a release build, and inline functions need the same check on the compiled shims. So the tool **vetoes and suggests**; a person adds the entry, with a reason. An entry the tool cannot prove needs a stated argument and a second reviewer.
+- Intuition is unreliable. `bms_is_member`, `pg_mblen` and `RelationClose` look harmless, and the audit could prove none of them safe: each reaches a throw or an indirect call.
+- The proof covers one build. `BufferGetBlockNumber` is proved on a release server and not on an assert build, where its `Assert` calls other functions (RAN). And inline functions need the same check on the compiled shims. So the tool **vetoes and suggests**; a person adds the entry, with a reason. An entry the tool cannot prove needs a stated argument and a second reviewer.
+- A stripped server works too. Its local functions have no names, so their calls count for the exported function before them: less is proved, and what is proved holds. The PGDG servers give 783, 809, 858, 923 and 911 functions of 6,580 to 7,361 (RAN).
 - 02's assertion-build handler catches what both miss.
 - `tool/analyze` will work from source instead (07 section 4). Clang over the whole 18.6 backend gave the same kind of graph in 16 s (F9), and source also shows null returns, allocation and assertions, which a disassembly does not.
 
@@ -526,7 +546,7 @@ The question was whether complete bindings are affordable or must be pruned. For
 | `blood build ext --emit staticlib --dev`, cold | 1.1 s | 504 MB | 122 MB |
 | The same in release, cold | 1.1 s | 512 MB | 122 MB |
 | Either after an edit to the extension | 0.2 s | 195 MB | |
-| `blood check` of **all of `pgsys`**, cold | 9 to 17 s, machine busy | 1.25 GB | 200 to 215 MB |
+| `blood check` of **all of `pgsys`**, cold | 6 to 17 s, by load | 1.2 to 1.3 GB | 200 to 215 MB |
 
 **Blood checks only what is reached.** So bind everything, and never check the whole workspace on a user's machine. `pgood check` must name the author's package and glue. Checking all of `pgsys` belongs in PGOOD's CI. The same holds with `pgapi` on top: 484 services and 7,365 operations over the real 18.6 signatures check in 2.3 to 2.8 s, and an extension that uses one of them builds in 1.4 s cold and 0.25 s after an edit (F8, RAN).
 
@@ -598,11 +618,12 @@ Symbols from added headers must come from `postgres` or a library the author lin
 | `_Static_assert` on size, alignment and every offset, in each shim file | every shim compile | stale cache, wrong flags |
 | **Type witnesses**: for each function, `_Static_assert(__builtin_types_compatible_p(__typeof__(&table_open), Relation (*)(Oid, LOCKMODE)))`, with the right side printed from **our** type tree | every generation | errors in the type parser, changes in clang's JSON |
 | The same for every field | every generation | same |
-| `size_of` and `align_of` in Blood against C | PGOOD CI, all majors | Blood layout changes. RAN, all pass. |
+| `size_of` and `align_of` in Blood against C | PGOOD CI, all majors | Blood layout changes. RAN, all pass. C has no name for 6 unnamed records in 19, and 14 inside glibc's `rusage` on Linux, so those are not compared; `report.txt` names them. |
 | C fills a record with a pattern and Blood reads each field, both ways | PGOOD CI | field order or offset errors. Not yet run. |
 | Full `blood check` of `pgsys` | PGOOD CI | anything unreached by examples |
 | Live test: open a relation, read fields, get a null, catch an error | CI, every major, dev and release | wire errors. RAN. |
 | Nothrow audit (7.2) | CI, every major | bad policy entries |
+| A stubbed type's made-up size does not change the output or the shims (3.3) | PGOOD CI | a guessed layout in use |
 | Two generations are byte-identical | CI | nondeterminism. RAN. |
 
 The witness check is the answer to an unstable JSON schema: the parser's result is proved against the compiler by a route that does not use the JSON.
@@ -624,12 +645,13 @@ C does not say whether a callback is required. For 05's "missing required member
 
 | | macOS arm64 | Linux |
 |---|---|---|
-| Status | RAN | ASSUMED throughout |
+| Status | RAN | RAN on x86-64 with PGDG's packages; ASSUMED on arm64 |
 | `char` | signed | unsigned on arm64; both map to `u8` |
 | Reading exports | Mach-O | ELF `.dynsym` |
 | Discarding shims | `-dead_strip` | `--gc-sections` |
 | Undefined symbols | linker, with `-bundle_loader` | the tool, from pass 7's set |
-| Server built with GCC | no | common; keep only ABI flags from `pg_config --cflags` |
+| Server built with GCC | no | yes. The generator takes `--cppflags` only and ignores `--cflags` (RAN) |
+| Missing library headers | none | GSSAPI stubbed, `sys/sdt.h` dropped (3.3) |
 
 `pkg/binfmt` has ELF and Mach-O readers (VERIFIED present; use for symbol tables ASSUMED). `nm` is the fallback, and comes with the compilers.
 
@@ -637,12 +659,13 @@ The generator binds the host only. Cross-compilation would need the fact program
 
 ## 13. Probes
 
-Done, on macOS arm64. All are in [`probes/bindings`](../../probes/bindings/), and `probes/run bindings` runs them on every server given.
+Done, on macOS arm64 and Linux x86-64. All are in [`probes/bindings`](../../probes/bindings/), and `probes/run bindings` runs them on every server given.
 
 | Probe | Shows | Sections |
 |---|---|---|
 | `extract` | A Blood program runs clang and reads 422 MB of JSON; the counts; macro classification; repeatable output | 1, 2, 3.4, 3.5 |
-| `headers` | Discovery, the exception lists, the ICU stub | 3.3 |
+| `headers` | Discovery, the exception lists, dropping what cannot compile | 3.3 |
+| `optional` | Stubs for libraries whose headers are missing: same bindings, less what depends on them | 3.3 |
 | `majors` | Differences between majors; macros that become functions | 1.1, 5.1, 7.3 |
 | `variants` | Layouts and functions depend on build options | 1.2 |
 | `crossing` | Nulls, records and `char` between Blood and C | 4 |
@@ -656,20 +679,20 @@ Open:
 
 | ID | Question | Smallest program | Expected | If not |
 |---|---|---|---|---|
-| BINDINGS-P1 | Does all of this hold on Linux x86-64 and arm64? | The generator, layout tests and live test with distribution packages | same results | per-platform fixes in passes 1 and 7; `nm`; one shim object per function |
+| BINDINGS-P1 | Does all of this hold on Linux arm64? (x86-64: yes, RAN) | The generator, layout tests and live test with distribution packages | same results | per-platform fixes in passes 1 and 7; `nm`; one shim object per function |
 | BINDINGS-P2 | Is the JSON usable from clang 16 to the newest release? | Pass 3 and the witnesses under each version | witnesses pass | per-version readers, or the parser over `clang -E` |
 | BINDINGS-P3 | Do type witnesses hold for all functions and fields? | Generate them for five majors | no failures | list exceptions; each is a parser bug or a documented C quirk |
 | BINDINGS-P4 | Do field offsets agree between Blood and C? | Fill in C, read in Blood, and the reverse | all agree | reads go through field pointers, never whole structs |
 | BINDINGS-P5 | Can one service hold about 3,000 `@c_symbol` functions? | `Builtins` for 18.6; call `int4pl` | builds; unreached names not linked | C table from name to address |
 | BINDINGS-P6 | Do guarded function-pointer callers work? | Call a saved `planner_hook` and one that throws | value or `fails` | hand-written callers for hooks only |
-| BINDINGS-P7 | Does the generator handle flags from GCC-built servers? | `pg_config` from Debian, Ubuntu and PGDG packages | parses with filtered flags | per-flag denylist |
+| BINDINGS-P7 | Does the generator handle flags from GCC-built servers? | `pg_config` from Debian's own, Ubuntu's and RPM packages (PGDG on Debian: yes, RAN) | parses with filtered flags | per-flag denylist |
 | BINDINGS-P9 | Is the C type parser fast and complete in Blood? | `ctype.blood` over all type strings of five majors | under 0.5 s, no failures | cache by string |
 
 ## 14. Work items
 
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
-| BINDINGS-W1 | Move the finished probes into `probes/bindings` | none | one command reproduces every RAN claim here. **Done** on macOS arm64. |
+| BINDINGS-W1 | Move the finished probes into `probes/bindings` | none | one command reproduces every RAN claim here. **Done** on macOS arm64 and Linux x86-64. |
 | BINDINGS-W2 | `install`, `headers`, `clang`, `ast`, `ctype` | none | all declarations of five majors parsed; P2, P3, P9 closed |
 | BINDINGS-W3 | `macros`, `facts` | W2 | classification counts match section 1 or the difference is explained |
 | BINDINGS-W4 | `model`, export check, `model.json` | W2, W3 | holds every item section 11 lists, for five majors |
@@ -681,7 +704,7 @@ Open:
 | BINDINGS-W10 | API index and its diff in CI | W4 | adding a minor release yields a reviewable diff |
 | BINDINGS-W11 | Cache, fingerprint, `[bindings]` | W6, TOOLING-6 | changing one header recompiles only its shims; switching between assert and release servers never mixes bindings |
 | BINDINGS-W12 | Function-pointer callers, `Builtins` | W6 | P5, P6 closed |
-| BINDINGS-W13 | Linux | W6 | P1, P7 closed in CI on both architectures |
+| BINDINGS-W13 | Linux | W6 | P1, P7 closed in CI on both architectures. x86-64 with PGDG packages passes by hand |
 | BINDINGS-W14 | Reference page listing unbound items and reasons | W10 | generated from the index |
 
 ## 15. Conflicts, settled

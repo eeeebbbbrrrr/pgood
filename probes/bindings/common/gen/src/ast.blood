@@ -1,0 +1,123 @@
+/// Reads the JSON that `clang -Xclang -ast-dump=json` writes. One pass, no tree of the whole file.
+///
+/// Only declarations become `Node`s. A function body, an initializer or an attribute argument is
+/// passed over with `Pull.skip_value`, so the cost is close to the cost of scanning the bytes.
+namespace bindgen
+
+@derive(Copy) pub enum NodeKind { Record, Field, Enum, Enumerator, Typedef, Func, Param, Var, NoReturn, Other }
+
+/// One declaration, as clang describes it. Fields that do not apply are empty.
+pub struct Node {
+    pub kind: NodeKind
+    pub name: str
+    pub file: str          // absolute path of the header that declares it
+    pub typ: str           // C type text
+    pub is_union: bool
+    pub is_static: bool
+    pub complete: bool     // a record with a body
+    pub variadic: bool
+    pub bitfield: bool
+    pub inner: Vec<Node>
+}
+
+/// A key this reader depends on was missing: clang's schema has changed.
+pub struct Schema { pub key: str, pub at: u64 }
+
+/// Clang writes `loc.file` only when it differs from the last one it wrote, anywhere in the file,
+/// function bodies included. So this scans every byte in order, apart from the JSON walk.
+/// `includedFrom` holds a `file` too, which does not count: it follows `{`, a location's own follows `,`.
+priv struct FileScan { at: u64, file: str }
+
+priv fn FileScan.advance(mut s: FileScan, src: [u8], to: u64) {
+    while s.at < to {
+        let i = std.bytes.find(src, s.at, to, "\"file\"")
+        if i >= to { s.at = to; return }
+        s.at = i + 6
+        let b = i - 1
+        while src[b] <= ' ' { b -= 1 }
+        if src[b] != ',' { continue }
+        let open = std.bytes.find_byte(src, s.at, src.len, '"')
+        let close = std.bytes.find_byte(src, open + 1, src.len, '"')
+        s.file = std.text.from_utf8_lossy(src[open + 1..close])
+        s.at = close
+    }
+}
+
+priv struct Reader { p: std.json.Pull, files: FileScan }
+
+/// The top-level declarations in `src`, in order.
+pub fn read_ast(src: [u8]) -> Vec<Node> fails { std.json.Bad, Schema } {
+    let r = Reader { p: std.json.Pull.new(src), files: FileScan { at: 0, file: "" } }
+    let tops: Vec<Node> = []
+    let found = false
+    r.p.enter_object()?
+    while r.p.next_field_key()? is .Some(k) {
+        if std.json.key_eq(k, "inner") { read_nodes(mut r, src, mut tops)?; found = true } else { r.p.skip_value()? }
+    }
+    if !found { fail Schema { key: "inner", at: 0 } }
+    tops
+}
+
+/// Reads an `inner` array, keeping the declarations.
+priv fn read_nodes(mut r: Reader, src: [u8], mut out: Vec<Node>) fails { std.json.Bad, Schema } {
+    r.p.enter_array()?
+    while r.p.next_elem_kind()? is .Some(_) {
+        if read_node(mut r, src)? is .Some(n) { out.push(n) }
+    }
+}
+
+priv fn read_node(mut r: Reader, src: [u8]) -> Option<Node> fails { std.json.Bad, Schema } {
+    let n = Node { kind: .Other, name: "", file: "", typ: "", is_union: false, is_static: false, complete: false, variadic: false, bitfield: false, inner: [] }
+    let start = r.p.offset()
+    let keep = false
+    let seen = false
+    r.p.enter_object()?
+    while r.p.next_field_key()? is .Some(k) {
+        if !seen && std.json.key_eq(k, "kind") {
+            n.kind = kind_of(r.p.read_str_raw()?)
+            keep = !(n.kind is .Other)
+            seen = true
+        } else if !keep { r.p.skip_value()? }
+        else if std.json.key_eq(k, "loc") {
+            r.p.skip_value()?
+            r.files.advance(src, r.p.offset())
+            n.file = r.files.file.clone()
+        }
+        else if std.json.key_eq(k, "name") { n.name = r.p.read_str()? }
+        else if std.json.key_eq(k, "type") { n.typ = read_type(mut r.p)? }
+        else if std.json.key_eq(k, "tagUsed") { n.is_union = std.json.key_eq(r.p.read_str_raw()?, "union") }
+        else if std.json.key_eq(k, "storageClass") { n.is_static = std.json.key_eq(r.p.read_str_raw()?, "static") }
+        else if std.json.key_eq(k, "completeDefinition") { n.complete = r.p.read_bool()? }
+        else if std.json.key_eq(k, "variadic") { n.variadic = r.p.read_bool()? }
+        else if std.json.key_eq(k, "isBitfield") { n.bitfield = r.p.read_bool()? }
+        else if std.json.key_eq(k, "inner") && (n.kind is .Record | .Enum | .Func) { read_nodes(mut r, src, mut n.inner)? }
+        else { r.p.skip_value()? }
+    }
+    // clang writes `{}` for an absent child, for example an omitted `for` condition
+    if !seen && r.p.offset() - start > 8 { fail Schema { key: "kind", at: start } }
+    if keep { .Some(n) } else { .None }
+}
+
+priv fn read_type(mut p: std.json.Pull) -> str fails { std.json.Bad, Schema } {
+    let at = p.offset()
+    let typ = ""
+    p.enter_object()?
+    while p.next_field_key()? is .Some(k) {
+        if std.json.key_eq(k, "qualType") { typ = p.read_str()? } else { p.skip_value()? }
+    }
+    if typ.is_empty() { fail Schema { key: "qualType", at } }
+    typ
+}
+
+priv fn kind_of(raw: [u8]) -> NodeKind {
+    if std.json.key_eq(raw, "FieldDecl") { return .Field }
+    if std.json.key_eq(raw, "ParmVarDecl") { return .Param }
+    if std.json.key_eq(raw, "FunctionDecl") { return .Func }
+    if std.json.key_eq(raw, "EnumConstantDecl") { return .Enumerator }
+    if std.json.key_eq(raw, "TypedefDecl") { return .Typedef }
+    if std.json.key_eq(raw, "RecordDecl") { return .Record }
+    if std.json.key_eq(raw, "EnumDecl") { return .Enum }
+    if std.json.key_eq(raw, "VarDecl") { return .Var }
+    if std.json.key_eq(raw, "NoReturnAttr") || std.json.key_eq(raw, "C11NoReturnAttr") { return .NoReturn }
+    .Other
+}

@@ -1,0 +1,125 @@
+/// Services, wrappers and C shims for functions, and accessors for globals.
+namespace bindgen
+
+pub struct Calls {
+    pub services: str
+    pub wrappers: str
+    pub shims: str
+    pub globals: str
+    pub symbols: Vec<str>          // data symbols, for the manifest
+    pub shim_count: u64
+    pub by_value: u64              // record parameters
+    pub record_results: u64
+    pub volatiles: u64
+    pub not_exported: u64
+    pub skipped: Vec<str>          // `name: reason`
+}
+
+/// How one value crosses: what the author sees, what is on the wire, and the conversions.
+priv struct Crossing { author: str, wire: str, c: str }
+
+/// Pointers cross as addresses and everything else as itself; `.None` if the type has no equivalent.
+priv fn crossing(m: Model, f: Facts, t: CType, mut need: Needed) -> Option<Crossing> {
+    let author = blood_type(m, f, t, mut need)?
+    match t {
+        .Ptr(_) => .Some(Crossing { author, wire: "u64", c: "uint64" })
+        .Record(_) => .Some(Crossing { wire: author.clone(), author, c: "" })
+        _ => .Some(Crossing { wire: author.clone(), c: c_wire(author), author })
+    }
+}
+
+pub fn emit_calls(m: Model, f: Facts, exports: Set<str>, umbrella: str, mut need: Needed) -> Calls {
+    let o = Calls { services: "namespace pgsys\n", wrappers: "namespace pgsys\n", shims: "#include \"$umbrella\"\n#include \"guard.h\"\n", globals: "namespace pgsys\npub extern service Globals {\n", symbols: [], shim_count: 0, by_value: 0, record_results: 0, volatiles: 0, not_exported: 0, skipped: [] }
+    let ops: Map<str, str> = Map.new()          // service to its operations
+    for x in m.functions.values_view() {
+        if x.header.is_empty() || x.name.starts_with("__") || x.typ == "Datum (FunctionCallInfo)" { continue }
+        if !x.is_static && !exports.contains(x.name) { o.not_exported += 1; o.skipped.push("${x.name}: not in the server"); continue }
+        if x.variadic { o.skipped.push("${x.name}: variadic"); continue }
+        let stub = stub_in(m, x)
+        if !stub.is_empty() { o.skipped.push("${x.name}: needs $stub, which only a stub declares"); continue }
+        if !emit_function(m, f, x, mut need, mut ops, mut o) { o.skipped.push("${x.name}: type has no equivalent: ${x.typ}") }
+    }
+    for g in m.globals.values_view() {
+        if g.header.is_empty() || !exports.contains(g.name) { continue }
+        if is_volatile(g.typ) {
+            // Blood would load it once and keep the value, so C reads it.
+            let x = Function { name: g.name.clone(), header: g.header.clone(), typ: "${g.typ} (void)", args: [], is_static: false, variadic: false, noreturn: false, is_data: true }
+            if emit_function(m, f, x, mut need, mut ops, mut o) { o.volatiles += 1 }
+            continue
+        }
+        let t = m.ctype(g.typ, "")
+        let stub = m.mentions_stub(t)
+        if !stub.is_empty() { o.skipped.push("${g.name}: needs $stub, which only a stub declares"); continue }
+        let target = match t { .Array { of, .. } => pointee(m, f, of.view(), mut need), _ => pointee(m, f, t, mut need) }
+        o.globals.push("    @c_symbol(\"${g.name}\") fn ${ident(g.name)}() -> std.ffi.MutPtr<$target>;\n")
+        o.symbols.push(g.name.clone())
+    }
+    o.globals.push("}\n")
+    let names: Vec<str> = []
+    ops.for_each { name, body => names.push(name.clone()); o.services.push("pub extern service $name {\n$body}\n") }
+    o.services.push("pub bundle Headers = { ${std.text.join(names, ", ")} }\n")
+    o
+}
+
+/// A stubbed type in the signature of `x`, or empty.
+priv fn stub_in(m: Model, x: Function) -> str {
+    for a in x.args { let g = m.mentions_stub(m.ctype(a.typ, "")); if !g.is_empty() { return g } }
+    m.mentions_stub(m.ctype(x.typ, ""))
+}
+
+priv fn pointee(m: Model, f: Facts, t: CType, mut need: Needed) -> str {
+    if t is .Record(s) { need.add(s); return ident(s) }
+    blood_type(m, f, t, mut need) ?? "()"
+}
+
+priv fn is_volatile(typ: str) -> bool { typ.contains("volatile") && !typ.contains("*") }
+
+/// Writes the service operation, the wrapper and the shim. False if a type has no equivalent.
+priv fn emit_function(m: Model, f: Facts, x: Function, mut need: Needed, mut ops: Map<str, str>, mut o: Calls) -> bool {
+    let author: Vec<str> = []
+    let wire: Vec<str> = []
+    let pass: Vec<str> = []
+    let c_params: Vec<str> = []
+    let c_args: Vec<str> = []
+    let records: u64 = 0
+    for i in 0..x.args.len() {
+        let a = x.args.get_view(i) ?? break
+        let t = decay(m.ctype(a.typ, ""))
+        let .Some(k) = crossing(m, f, t, mut need) else { return false }
+        let name = ident(if a.name.is_empty() { "a$i" } else { a.name.clone() })
+        author.push("$name: ${k.author}")
+        wire.push("$name: ${k.wire}")
+        if t is .Ptr(_) { pass.push("$name.raw()") } else { pass.push(name.clone()) }
+        if t is .Record(_) { c_params.push("const ${a.typ} *a$i"); c_args.push("*a$i"); records += 1 }
+        else if t is .Newtype(_) { c_params.push("${k.c} a$i"); c_args.push("a$i") }
+        else { c_params.push("${k.c} a$i"); c_args.push("(${a.typ}) a$i") }
+    }
+    let .Fn { ret, .. } = m.ctype(x.typ, "") else { return false }
+    let call = if x.is_data { x.name.clone() } else { "${x.name}(${std.text.join(c_args, ", ")})" }
+    let service = service_of(x.header)
+    let q = ident(x.name)
+    let needs = "needs { std.Unsafe, $service } fails { pgood.Error }"
+    if ret.view() is .Void {
+        o.wrappers.push("pub fn $q(${std.text.join(author, ", ")}) $needs {\n    if $service.$q(${std.text.join(pass, ", ")}) != 0 { fail pgood.Error.caught() }\n}\n")
+        o.shims.push("int32 pgsys_${x.name}(${if c_params.is_empty() { "void" } else { std.text.join(c_params, ", ") }}) { GUARD($call); }\n")
+    } else {
+        let .Some(k) = crossing(m, f, ret.view(), mut need) else { return false }
+        let (wt, zero, back, c, store) = match ret.view() {
+            .Ptr(_) => ("u64", "0", "${if is_function_pointer(ret.view()) { "std.ffi.CFn" } else { "std.ffi.MutPtr" }}.from_raw(ret_)", "uint64", "*r = (uint64) $call")
+            .Record(_) => ("u64", "0", "std.ffi.MutPtr.from_raw<${k.author}>(ret_).read()", "uint64", "static __typeof__($call) v; v = $call; *r = (uint64) &v")
+            .Newtype(_) => (k.wire.clone(), "${k.wire} { v: 0 }", "ret_", k.c.clone(), "*r = $call")
+            _ => (k.wire.clone(), if k.wire == "bool" { "false" } else if k.wire.starts_with("f") { "0.0" } else { "0" }, "ret_", k.c.clone(), "*r = $call")
+        }
+        if ret.view() is .Record(_) { o.record_results += 1 }
+        wire.push("mut ret_: $wt")
+        pass.push("mut ret_")
+        c_params.push("$c *r")
+        o.wrappers.push("pub fn $q(${std.text.join(author, ", ")}) -> ${k.author} $needs {\n    let ret_: $wt = $zero\n    if $service.$q(${std.text.join(pass, ", ")}) != 0 { fail pgood.Error.caught() }\n    $back\n}\n")
+        o.shims.push("int32 pgsys_${x.name}(${std.text.join(c_params, ", ")}) { GUARD($store); }\n")
+    }
+    let i = ops.ensure(service, "")
+    ops.with_value_mut(i) { v => v.push("    fn $q(${std.text.join(wire, ", ")}) -> i32 = \"pgsys_${x.name}\";\n") }
+    o.shim_count += 1
+    o.by_value += records
+    true
+}

@@ -1,0 +1,76 @@
+/// Spelling C things in Blood.
+namespace bindgen
+
+priv const KEYWORDS: str = " fn let struct enum type match if else for in while loop break continue return fail fails needs provide priv pub test move mut view trait impl layer service bundle const static namespace linear where requires ensures try catch defer errdefer assert is and or not use as from true false extern newtype refines self Self shareable import with yield async await macro do String "
+
+/// `type` is a keyword and `String` is reserved, so both need the raw prefix.
+pub fn ident(name: str) -> str { if KEYWORDS.contains(" $name ") { "r#$name" } else { name.clone() } }
+
+/// `access/table.h` to `h_access_table`.
+pub fn service_of(header: str) -> str {
+    let s = "h_"
+    for i in 0..header.len() - 2 { let b = header.byte(i); if std.text.is_ascii_alnum(b) { s.push(header[i..i + 1]) } else { s.push("_") } }
+    s
+}
+
+/// Names of records that generated code mentions, in order of first mention.
+pub struct Needed { pub names: Vec<str>, priv seen: Set<str> }
+pub fn Needed.new() -> Needed { Needed { names: [], seen: Set.new() } }
+pub fn Needed.add(mut n: Needed, name: str) { if n.seen.insert(name.clone()) { n.names.push(name.clone()) } }
+
+/// The integer an enum is held in: `i32` if any enumerator is negative.
+pub fn enum_word(m: Model, f: Facts, name: str) -> str {
+    if m.enums.get_view(name) is .Some(e) {
+        for i in e.items { if (f.enumerators.lookup(i) ?? 0) < 0 { return "i32" } }
+    }
+    "u32"
+}
+
+/// The Blood type for `t`, or `.None` if it has no equivalent.
+pub fn blood_type(m: Model, f: Facts, t: CType, mut need: Needed) -> Option<str> {
+    match t {
+        .Scalar(s) => .Some(s.clone())
+        .Newtype(s) => .Some(s.clone())
+        .Enum(s) => .Some(enum_word(m, f, s))
+        .Record(s) => {
+            let r = m.records.get_view(s)?
+            if !r.defined || m.guesses.contains(s) { return .None }
+            need.add(s)
+            .Some(ident(s))
+        }
+        .Array { of, len, .. } => { let e = blood_type(m, f, of.view(), mut need)?; .Some("[$e; $len]") }
+        .Ptr(_) => if !m.mentions_stub(t).is_empty() { .Some("std.ffi.MutPtr<()>") } else { blood_pointer(m, f, t, mut need) }
+        _ => .None
+    }
+}
+
+priv fn blood_pointer(m: Model, f: Facts, t: CType, mut need: Needed) -> Option<str> {
+    match t {
+        .Ptr(to) => match to.view() {
+            .Fn { params, ret, variadic } => .Some(blood_fn(m, f, params, ret.view(), variadic, mut need) ?? "std.ffi.MutPtr<()>")
+            .Record(s) => { let name = s.clone(); need.add(name); .Some("std.ffi.MutPtr<${ident(name)}>") }
+            .Void => .Some("std.ffi.MutPtr<()>")
+            other => .Some("std.ffi.MutPtr<${blood_type(m, f, other, mut need) ?? "()"}>")
+        }
+        _ => .None
+    }
+}
+
+priv fn blood_fn(m: Model, f: Facts, params: Vec<CType>, ret: CType, variadic: bool, mut need: Needed) -> Option<str> {
+    if variadic { return .None }
+    let ps: Vec<str> = []
+    for p in params { ps.push(blood_type(m, f, p, mut need)?) }
+    let r = if ret is .Void { "" } else { " -> ${blood_type(m, f, ret, mut need)?}" }
+    .Some("std.ffi.CFn<fn(${std.text.join(ps, ", ")})$r>")
+}
+
+pub fn is_function_pointer(t: CType) -> bool { match t { .Ptr(to) => to.view() is .Fn { .. }, _ => false } }
+
+/// The C type that carries a Blood scalar or newtype across the boundary.
+pub fn c_wire(blood: str) -> str {
+    if blood == "f32" { return "float" }
+    if blood == "f64" { return "double" }
+    if blood == "bool" { return "bool" }
+    if is_newtype(blood) { return blood.clone() }
+    if blood.starts_with("u") { "uint${blood[1..blood.len()]}" } else { "int${blood[1..blood.len()]}" }
+}

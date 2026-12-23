@@ -1,0 +1,4 @@
+/// Stand-in for the error type of docs/plan/02-runtime-safety.md.
+namespace pgood
+pub struct Error { pub code: i32 }
+pub fn Error.caught() -> Error { Error { code: 1 } }

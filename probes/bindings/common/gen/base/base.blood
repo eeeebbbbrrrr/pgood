@@ -1,0 +1,22 @@
+/// The part of `pgsys` that is not generated.
+namespace pgsys
+
+@derive(Copy, Eq) @repr(transparent) pub struct Oid { pub v: u32 }
+@derive(Copy, Eq) @repr(transparent) pub struct Datum { pub v: u64 }
+@derive(Copy, Eq) @repr(transparent) pub struct TransactionId { pub v: u32 }
+@derive(Copy, Eq) @repr(transparent) pub struct MultiXactId { pub v: u32 }
+@derive(Copy, Eq) @repr(transparent) pub struct CommandId { pub v: u32 }
+@derive(Copy, Eq) @repr(transparent) pub struct XLogRecPtr { pub v: u64 }
+
+pub bundle Raw = { std.Unsafe, Headers, Globals }
+
+/// A concrete node type.
+pub trait IsNode { fn tag() -> u32; }
+/// Begins with a NodeTag.
+pub trait AnyNode { }
+
+pub fn node_tag<S: AnyNode>(p: std.ffi.MutPtr<S>) -> u32 needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(p.raw()).read() }
+pub fn is_a<T: IsNode, S: AnyNode>(p: std.ffi.MutPtr<S>) -> bool needs { std.Unsafe } { !p.is_null() && node_tag(p) == T.tag() }
+pub fn cast<T: IsNode, S: AnyNode>(p: std.ffi.MutPtr<S>) -> Option<std.ffi.MutPtr<T>> needs { std.Unsafe } {
+    if is_a<T, S>(p) { .Some(std.ffi.MutPtr.from_raw<T>(p.raw())) } else { .None }
+}

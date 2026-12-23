@@ -1,0 +1,16 @@
+/// Each of these compiles, and stops the program when C passes or receives a null.
+namespace traps
+
+extern service C {
+    fn is_null(p: std.ffi.MutPtr<i32>) -> i32 = "cr_is_null";
+    fn is_null_fn(f: std.ffi.CFn<fn(i32) -> i32>) -> i32 = "cr_is_null";
+    fn nothing(mut p: std.ffi.MutPtr<i32>) -> i32 = "cr_nothing";
+    fn null() -> std.ffi.MutPtr<i32> = "cr_null";
+}
+
+test "null argument" { provide { C } { assert C.is_null(std.ffi.MutPtr.null()) == 1 } }
+test "null function argument" { provide { C } { assert C.is_null_fn(std.ffi.CFn.null()) == 1 } }
+test "still null after the call" { provide { C } {
+    let p = std.ffi.MutPtr.null<i32>()
+    assert C.nothing(mut p) == 1 } }
+test "null result" { provide { C } { assert C.null().is_null() } }

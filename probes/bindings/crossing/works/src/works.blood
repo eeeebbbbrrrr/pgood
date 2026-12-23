@@ -1,0 +1,65 @@
+/// What may cross between Blood and C.
+namespace works
+
+@derive(Copy) @repr(C) pub struct Plain { pub a: u32, pub b: u32, pub c: i32 }
+@derive(Copy) @repr(C) pub struct Rec { pub p: std.ffi.MutPtr<i32>, pub x: i32, pub f: std.ffi.CFn<fn(i32) -> i32>, pub next: std.ffi.MutPtr<Rec> }
+
+extern service C {
+    fn is_null(p: u64) -> i32 = "cr_is_null";
+    fn is_null_option(p: Option<std.ffi.MutPtr<i32>>) -> i32 = "cr_is_null";
+    fn clear(mut p: u64) -> i32 = "cr_clear";
+    fn clear_option(mut p: Option<std.ffi.MutPtr<i32>>) -> i32 = "cr_clear";
+    fn null() -> u64 = "cr_null";
+    fn null_option() -> Option<std.ffi.MutPtr<i32>> = "cr_null";
+    fn sum(p: Plain) -> i32 = "cr_sum";
+    fn set(mut p: Plain) -> i32 = "cr_set";
+    fn make(a: u32) -> Plain = "cr_make";
+    fn rec() -> u64 = "cr_rec";
+    @c_symbol("cr_global") fn global() -> std.ffi.MutPtr<std.ffi.MutPtr<i32>>;
+    fn char(c: u8) -> i32 = "cr_char";
+    fn char_back() -> u8 = "cr_char_back";
+}
+
+test "u64 carries null in every position" {
+    provide { C } {
+        assert C.is_null(0) == 1
+        let p: u64 = 5
+        assert C.clear(mut p) == 0
+        assert p == 0
+        assert C.null() == 0
+    }
+}
+test "Option<MutPtr> carries null in every position" {
+    provide { C, std.Unsafe } {
+        assert C.is_null_option(.None) == 1
+        let p: Option<std.ffi.MutPtr<i32>> = .Some(std.ffi.MutPtr.from_raw(16))
+        assert C.clear_option(mut p) == 0
+        assert p is .None
+        assert C.null_option() is .None
+    }
+}
+test "records: the address goes in, the value comes back" {
+    provide { C } {
+        let p = C.make(5)
+        assert p.a == 5 && p.b == 2 && p.c == -3
+        assert C.sum(p) == 4
+        assert C.set(mut p) == 0
+        assert p.a == 9
+    }
+}
+test "reading and writing a record that holds nulls" {
+    provide { C, std.Unsafe } {
+        let m = std.ffi.MutPtr.from_raw<Rec>(C.rec())
+        let r = m.read()
+        assert r.x == 7
+        assert r.p.is_null()
+        assert r.f.is_null()
+        assert r.next.raw() == C.rec()
+        m.write(Rec { p: r.p, x: 8, f: r.f, next: std.ffi.MutPtr.null() })
+        assert m.read().x == 8
+        assert m.read().next.is_null()
+    }
+}
+test "a null pointer global" { provide { C, std.Unsafe } { assert C.global().read().is_null() } }
+test "char is u8" { provide { C } { assert C.char(200) == 1
+    assert C.char_back() == 200 } }

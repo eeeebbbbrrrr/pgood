@@ -1,0 +1,103 @@
+/// A small bindings generator: headers in, a `pgsys` package and its C shims out.
+///
+///     bindgen OUT INCLUDE_DIR STUB_DIR UMBRELLA EXPORTS CONSTANTS CLANG_FLAGS..
+///
+/// OUT        directory to write; must exist, and be on the include path so that shims find guard.h
+/// STUB_DIR   stand-ins for headers of libraries that are not installed; what depends on one is refused
+/// UMBRELLA   header that includes everything to bind
+/// EXPORTS    file naming the symbols the server exports, one a line
+/// CONSTANTS  file naming the macros that are integer constants, one a line
+///
+/// It stands in for `tool/headers` and `tool/bindgen` of docs/plan/01-bindings.md.
+namespace bindgen
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { run(std.os.args())?; 0 } catch {
+            std.sys.IoError { path, .. } => complain("cannot use $path")
+            std.sys.Nonzero { output } => complain(output.stderr)
+            std.json.Bad { at, .. } => complain("clang's JSON is malformed at byte $at")
+            Schema { key, at } => complain("clang's JSON has no \"$key\" at byte $at: unsupported clang version?")
+            std.Malformed { .. } => complain("unreadable input or fact")
+            std.Overflow { .. } => complain("a fact is out of range")
+        }
+    }
+}
+
+priv fn complain(what: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("bindgen: $what"); 1 }
+
+/// Times each step, for the measurements in the plan.
+@derive(Copy) priv struct Watch { last: u64 }
+priv fn Watch.lap(mut w: Watch, what: str) needs { std.sys.Clock, std.sys.Stdio } {
+    let now = std.sys.Clock.now()
+    std.sys.Stdio.eprintln("time $what ${(now - w.last) / 1_000_000} ms")
+    w.last = now
+}
+
+priv fn run(args: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, Schema, std.Malformed, std.Overflow } {
+    if args.len() < 6 { std.sys.Stdio.eprintln("usage: bindgen OUT INCLUDE_DIR STUB_DIR UMBRELLA EXPORTS CONSTANTS CLANG_FLAGS.."); return }
+    let out = args[0].clone()
+    let umbrella = args[3].clone()
+    let flags = args.slice(6, args.len())
+    let exports: Set<str> = Set.new()
+    for s in std.sys.Fs.read_text(args[4])?.lines() { exports.insert(s.clone()) }
+    let constants = std.sys.Fs.read_text(args[5])?.lines()
+
+    let w = Watch { last: std.sys.Clock.now() }
+    let ast = "$out/ast.json"
+    clang(flags, ["-fsyntax-only", "-Xclang", "-ast-dump=json", umbrella.clone()], .File { path: ast.clone() })?
+    w.lap("clang")
+    let tops = read_file(ast)?
+    w.lap("read")
+    std.sys.Fs.remove(ast)?
+    let m = build_model(tops, args[1], args[2])
+    w.lap("model")
+
+    std.sys.write_text("$out/facts.c", facts_program(m, umbrella, constants))?
+    clang(flags, ["-O0", "$out/facts.c", "-o", "$out/facts"], .Capture)?
+    let f = read_facts(std.sys.Process.run(std.sys.command("$out/facts"))?.stdout)?
+    w.lap("facts")
+
+    let need = Needed.new()
+    for r in m.records.values_view() { if r.defined && !r.header.is_empty() { need.add(r.name) } }
+    let calls = emit_calls(m, f, exports, umbrella, mut need)
+    let types = emit_types(m, f, mut need)
+    let nodes = emit_nodes(m)
+    let constant_count: u64 = 0
+    let consts = emit_constants(m, f, mut constant_count)
+
+    let symbols: Vec<str> = ["\"pgsys_*\""]
+    for s in calls.symbols { symbols.push("\"$s\"") }
+    std.sys.write_text("$out/package.blood", "Package { name: \"pgsys\", src: \"src\", ffi: Ffi { symbols: [${std.text.join(symbols, ", ")}] } }\n")?
+    std.sys.write_text("$out/src/types.blood", types.types)?
+    std.sys.write_text("$out/src/fields.blood", types.fields)?
+    std.sys.write_text("$out/src/layout_tests.blood", types.tests)?
+    std.sys.write_text("$out/src/services.blood", calls.services)?
+    std.sys.write_text("$out/src/calls.blood", calls.wrappers)?
+    std.sys.write_text("$out/src/globals.blood", calls.globals)?
+    std.sys.write_text("$out/src/nodes.blood", nodes.code)?
+    std.sys.write_text("$out/src/constants.blood", consts)?
+    std.sys.write_text("$out/shims.c", calls.shims)?
+    std.sys.write_text("$out/report.txt", "${std.text.join(m.stubs, "\n")}\n${std.text.join(calls.skipped, "\n")}\n${std.text.join(types.unmapped, "\n")}\n${std.text.join(types.notes, "\n")}\n")?
+    std.sys.write_text("$out/index.txt", index(m, f))?
+    let counts = count_model(m, exports)
+    counts.push("shims\t${calls.shim_count}\nrecord parameters\t${calls.by_value}\nrecord results\t${calls.record_results}\nvolatile globals\t${calls.volatiles}\nfield functions\t${types.field_functions}\nrecords mapped\t${types.mapped}\nrecords checked against C\t${types.checked}\nrecords unmapped\t${types.unmapped.len()}\nrecords refused for a missing library\t${types.refused}\nconstants\t$constant_count\nnode tags\t${nodes.tags}\nnode tags with a record\t${nodes.with_record}\nlevels below NodeTag\t${nodes.depth}\n")
+    std.sys.write_text("$out/counts.txt", counts)?
+    w.lap("emit")
+}
+
+/// Clang's output passes the 128 MiB that `Process.run` can capture, so it goes through a file. Mapping
+/// that file keeps it out of this process's own memory.
+priv fn read_file(path: str) -> Vec<Node> needs { std.sys.Fs } fails { std.sys.IoError, std.json.Bad, Schema } {
+    let map = std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(path))?
+    defer { let _ = (try std.ReadMap.close(move map)).ok() }
+    read_ast(map.view_of())?
+}
+
+priv fn clang(flags: Vec<str>, args: Vec<str>, stdout: std.sys.Stream) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let c = std.sys.command("clang")
+    for a in flags { std.sys.arg(mut c, a) }
+    for a in args { std.sys.arg(mut c, a) }
+    c.stdout = stdout.clone()
+    let _ = std.sys.Process.run(c)?
+}

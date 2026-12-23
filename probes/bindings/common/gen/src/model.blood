@@ -1,0 +1,204 @@
+/// Everything the emitters need, indexed by name.
+namespace bindgen
+
+pub struct Member {
+    pub name: str          // `anonN` for an unnamed member
+    pub typ: str
+    pub anon: str          // the record that `(unnamed ..)` in `typ` stands for
+    pub bitfield: bool
+    pub unnamed: bool
+}
+pub struct Record {
+    pub name: str
+    pub c: str             // how C spells the type; empty when it cannot
+    pub header: str
+    pub is_union: bool
+    pub defined: bool
+    pub nested: bool       // had no name of its own
+    pub members: Vec<Member>
+}
+pub struct Enumeration { pub name: str, pub header: str, pub items: Vec<str> }
+pub struct Arg { pub name: str, pub typ: str }
+pub struct Function {
+    pub name: str
+    pub header: str
+    pub typ: str
+    pub args: Vec<Arg>
+    pub is_static: bool
+    pub variadic: bool
+    pub noreturn: bool
+    pub is_data: bool      // stands for a volatile global, read rather than called
+}
+pub struct Global { pub name: str, pub header: str, pub typ: str }
+
+pub struct Model {
+    pub typedefs: Map<str, str>
+    pub records: Map<str, Record>
+    pub enums: Map<str, Enumeration>
+    pub functions: Map<str, Function>
+    pub globals: Map<str, Global>
+    pub stubs: Vec<str>              // `header: stubbed`, for the report
+    pub guesses: Map<str, str>       // record to the stubbed type its layout depends on
+}
+
+/// `include_dir` is where the server's headers are. A declaration from elsewhere gets an empty `header`.
+/// `stub_dir` holds stand-ins for libraries that are not installed. See `Model.guesses`.
+pub fn build_model(tops: Vec<Node>, include_dir: str, stub_dir: str) -> Model {
+    let m = Model { typedefs: Map.new(), records: Map.new(), enums: Map.new(), functions: Map.new(), globals: Map.new(), stubs: [], guesses: Map.new() }
+    let stubs: Set<str> = Set.new()
+    for i in 0..tops.len() {
+        let n = tops.get_view(i) ?? continue
+        let header = header_of(n.file, include_dir)
+        let stub = header_of(n.file, stub_dir)
+        if !stub.is_empty() && stubs.insert(stub.clone()) { m.stubs.push("$stub: stubbed, the library's headers are not installed") }
+        match n.kind {
+            .Typedef => m.typedefs.insert(n.name.clone(), n.typ.clone())
+            .Record => {
+                let name = own_name(tops, i)
+                let c = if n.name.is_empty() { name.clone() } else { tag(n) }
+                add_record(mut m, n, name, c, header)
+                if !stub.is_empty() && n.complete { m.guesses.insert(name.clone(), name.clone()) }
+            }
+            .Enum => add_enum(mut m, n, own_name(tops, i), header)
+            .Func => add_function(mut m, n, header)
+            .Var => m.globals.insert(n.name.clone(), Global { name: n.name.clone(), header, typ: n.typ.clone() })
+            _ => {}
+        }
+    }
+    if !m.stubs.is_empty() { spread_guesses(mut m) }
+    m
+}
+
+/// A record that holds a guessed one by value is a guess too, however deep.
+priv fn spread_guesses(mut m: Model) {
+    loop {
+        let found: Vec<(str, str)> = []
+        for r in m.records.values_view() {
+            if m.guesses.contains(r.name) { continue }
+            for x in r.members {
+                let g = m.guess(m.ctype(x.typ, x.anon))
+                if !g.is_empty() { found.push((r.name.clone(), g)); break }
+            }
+        }
+        if found.is_empty() { return }
+        for x in found { m.guesses.insert(x.0.clone(), x.1.clone()) }
+    }
+}
+
+/// The stubbed type that decides the size of `t`, or empty. A pointer has a size whatever it points at.
+pub fn Model.guess(m: Model, t: CType) -> str {
+    match t {
+        .Record(s) => m.guesses.lookup(s) ?? ""
+        .Array { of, .. } => m.guess(of.view())
+        _ => ""
+    }
+}
+
+/// The same, but looking behind pointers and into function types. A signature that names a stubbed type
+/// would change with what is installed. Records are named, not entered: `Port *` is `Port *` anywhere.
+pub fn Model.mentions_stub(m: Model, t: CType) -> str {
+    match t {
+        .Record(s) => if (m.guesses.lookup(s) ?? "") == s { s.clone() } else { "" }
+        .Array { of, .. } => m.mentions_stub(of.view())
+        .Ptr(to) => m.mentions_stub(to.view())
+        .Fn { params, ret, .. } => {
+            for p in params { let g = m.mentions_stub(p); if !g.is_empty() { return g } }
+            m.mentions_stub(ret.view())
+        }
+        _ => ""
+    }
+}
+
+priv fn header_of(file: str, dir: str) -> str {
+    if file.starts_with(dir) { file[dir.len() + 1..file.len()].clone() } else { "" }
+}
+
+priv fn tag(n: Node) -> str { if n.is_union { "union ${n.name}" } else { "struct ${n.name}" } }
+
+/// A record or enum without a tag takes the name of the typedef that follows it.
+priv fn own_name(tops: Vec<Node>, i: u64) -> str {
+    if !tops[i].name.is_empty() { return tops[i].name.clone() }
+    if i + 1 < tops.len() && tops[i + 1].kind is .Typedef { tops[i + 1].name.clone() } else { "" }
+}
+
+priv fn add_enum(mut m: Model, n: Node, name: str, header: str) {
+    let items: Vec<str> = []
+    for c in n.inner { if c.kind is .Enumerator { items.push(c.name.clone()) } }
+    let key = if name.is_empty() && !items.is_empty() { "enum_${items[0]}" } else { name.clone() }
+    if !items.is_empty() { m.enums.insert(key.clone(), Enumeration { name: key, header: header.clone(), items: move items }) }
+}
+
+priv fn add_function(mut m: Model, n: Node, header: str) {
+    let f = Function { name: n.name.clone(), header: header.clone(), typ: n.typ.clone(), args: [], is_static: n.is_static, variadic: n.variadic, noreturn: n.typ.contains("noreturn"), is_data: false }      // before 18 it is part of the type
+    for c in n.inner {
+        if c.kind is .Param { f.args.push(Arg { name: c.name.clone(), typ: c.typ.clone() }) }
+        if c.kind is .NoReturn { f.noreturn = true }
+    }
+    // Declared twice: the first header owns it, and either declaration can say static or noreturn.
+    if m.functions.get_view(n.name) is .Some(old) {
+        f.is_static = f.is_static || old.is_static
+        f.noreturn = f.noreturn || old.noreturn
+        if !old.header.is_empty() { f.header = old.header.clone() }
+    }
+    m.functions.insert(n.name.clone(), move f)
+}
+
+/// Adds `n` and the records inside it. One without a name becomes `Parent__member`.
+priv fn add_record(mut m: Model, n: Node, name: str, c: str, header: str) {
+    if name.is_empty() { return }
+    if !n.complete && m.records.contains(name) { return }
+    let r = Record { name: name.clone(), c: c.clone(), header: header.clone(), is_union: n.is_union, defined: n.complete, nested: n.name.is_empty() && name != c, members: [] }
+    let anon = ""
+    for i in 0..n.inner.len() {
+        let k = n.inner.get_view(i) ?? continue
+        match k.kind {
+            .Record => {
+                if !k.name.is_empty() { add_record(mut m, k, k.name, tag(k), header); continue }
+                let .Some(at) = next_field(n.inner, i) else { continue }
+                let user = n.inner.get_view(at) ?? continue
+                let member = if user.name.is_empty() { "anon$i" } else { user.name.clone() }
+                anon = "${name}__$member"
+                let inner_c = if user.name.is_empty() || c.is_empty() { "" } else { "__typeof__(${stars(user.typ)}((($c *) 0)->${user.name}))" }
+                add_record(mut m, k, anon, inner_c, header)
+            }
+            .Enum => {
+                let at = next_field(n.inner, i) ?? i
+                anon = if k.name.is_empty() { "${name}__${n.inner[at].name}" } else { k.name.clone() }
+                add_enum(mut m, k, anon, header)
+            }
+            .Field => {
+                let unnamed = k.name.is_empty()
+                if unnamed && k.bitfield { continue }          // padding
+                let member = if unnamed { anon[name.len() + 2..anon.len()].clone() } else { k.name.clone() }
+                r.members.push(Member { name: member, typ: k.typ.clone(), anon: anon.clone(), bitfield: k.bitfield, unnamed })
+            }
+            _ => {}
+        }
+    }
+    m.records.insert(name.clone(), move r)
+}
+
+priv fn next_field(xs: Vec<Node>, from: u64) -> Option<u64> {
+    for i in from..xs.len() { if xs[i].kind is .Field { return .Some(i) } }
+    .None
+}
+
+/// One `*` for each pointer or array level around an unnamed record: `struct (unnamed ..)[3]` needs one.
+priv fn stars(typ: str) -> str {
+    let close = typ.rfind(")") ?? 0
+    let s = ""
+    for i in close..typ.len() { if typ.byte(i) == '*' || typ.byte(i) == '[' { s.push("*") } }
+    s
+}
+
+/// The members a C author can name on `r`, going through unnamed members.
+pub fn Model.reachable(m: Model, r: Record) -> Vec<Member> {
+    let out: Vec<Member> = []
+    for f in r.members {
+        if !f.unnamed { out.push(f.clone()); continue }
+        if m.records.get_view(f.anon) is .Some(sub) { for g in m.reachable(sub) { out.push(g.clone()) } }
+    }
+    out
+}
+
+pub fn Model.ctype(m: Model, typ: str, anon: str) -> CType { parse_type(typ, m.typedefs, anon) }

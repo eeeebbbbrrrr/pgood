@@ -1,0 +1,77 @@
+/// Numbers only the C compiler knows. Writes a C program that prints them, and reads its output.
+namespace bindgen
+
+@derive(Copy) pub struct Layout { pub size: u64, pub align: u64 }
+/// The bytes a bitfield touches, from `first`, and its bits within them.
+@derive(Copy) pub struct Bits { pub first: u64, pub bytes: u64, pub mask: u64 }
+
+pub struct Facts {
+    pub layouts: Map<str, Layout>
+    pub offsets: Map<str, u64>        // by `Record.member`
+    pub bits: Map<str, Bits>          // by `Record.member`
+    pub constants: Vec<Constant>      // integer macros, in the order given
+    pub enumerators: Map<str, i64>
+}
+pub struct Constant { pub name: str, pub typ: str, pub value: str }
+
+/// `constants` are macros known to be integer constant expressions.
+pub fn facts_program(m: Model, umbrella: str, constants: Vec<str>) -> str {
+    let s = "#include \"$umbrella\"\n#undef printf\n"
+    // Macros hide some names of system records: `#define regex_t pg_regex_t` in Postgres, and
+    // `#define si_pid _sifields._kill.si_pid` in glibc.
+    for r in m.records.values_view() {
+        if !r.header.is_empty() || !r.defined { continue }
+        if r.c == r.name { s.push("#undef ${r.name}\n") }
+        for x in r.members { if !x.unnamed { s.push("#undef ${x.name}\n") } }
+    }
+    s.push("""
+#define S(n, ...) {"S " n, sizeof(__VA_ARGS__), _Alignof(__VA_ARGS__)},
+#define F(n, f, ...) {"F " n, __builtin_offsetof(__VA_ARGS__, f), 0},
+#define K(n) {(((__typeof__(n)) -1) < 0) ? "I " #n : "U " #n, (unsigned long long) (n), sizeof(n)},
+#define E(n) {"E " #n, (unsigned long long) (long long) (n), 0},
+#define B(n, f, ...) { __VA_ARGS__ x; memset(&x, 0, sizeof x); x.f = -1; printf("B %s", n); \\
+  for (size_t i = 0; i < sizeof x; i++) if (((unsigned char *) &x)[i]) printf(" %zu %d", i, ((unsigned char *) &x)[i]); printf("\\n"); }
+static const struct { const char *n; unsigned long long a, b; } facts[] = {
+
+""")
+    let bits = ""
+    for name in m.records.keys_view() {
+        let r = m.records.get_view(name) ?? continue
+        if !r.defined || r.c.is_empty() || m.guesses.contains(name) { continue }
+        s.push("S(\"$name\", ${r.c})\n")
+        for f in m.reachable(r) {
+            if f.bitfield { bits.push("B(\"$name.${f.name}\", ${f.name}, ${r.c})\n") }
+            else { s.push("F(\"$name.${f.name}\", ${f.name}, ${r.c})\n") }
+        }
+    }
+    for e in m.enums.values_view() { for i in e.items { s.push("E($i)\n") } }
+    for k in constants { s.push("K($k)\n") }
+    s.push("};\nint main(void) {\n  for (size_t i = 0; i < sizeof facts / sizeof *facts; i++) printf(*facts[i].n == 'E' || *facts[i].n == 'I' ? \"%s %lld %llu\\n\" : \"%s %llu %llu\\n\", facts[i].n, facts[i].a, facts[i].b);\n")
+    s.push(bits)
+    s.push("  return 0;\n}\n")
+    s
+}
+
+pub fn read_facts(text: str) -> Facts fails { std.Malformed, std.Overflow } {
+    let f = Facts { layouts: Map.new(), offsets: Map.new(), bits: Map.new(), constants: [], enumerators: Map.new() }
+    for line in text.lines() {
+        let w = line.split(" ")
+        if w.len() < 2 { continue }
+        let name = w[1].clone()
+        if w[0] == "B" {
+            let first = std.text.parse_u64(w[2])?
+            let last = std.text.parse_u64(w[w.len() - 2])?
+            let mask: u64 = 0
+            for i in 1..w.len() / 2 { mask = mask | (std.text.parse_u64(w[i * 2 + 1])? << ((std.text.parse_u64(w[i * 2])? - first) * 8)) }
+            f.bits.insert(name, Bits { first, bytes: last - first + 1, mask })
+            continue
+        }
+        let b = std.text.parse_u64(w[3])?
+        if w[0] == "S" { f.layouts.insert(name, Layout { size: std.text.parse_u64(w[2])?, align: b }) }
+        else if w[0] == "F" { f.offsets.insert(name, std.text.parse_u64(w[2])?) }
+        else if w[0] == "E" { f.enumerators.insert(name, std.text.parse_i64(w[2])?) }
+        else if w[0] == "I" { f.constants.push(Constant { name, typ: if b > 4 { "i64" } else { "i32" }, value: w[2].clone() }) }
+        else if w[0] == "U" { f.constants.push(Constant { name, typ: if b > 4 { "u64" } else { "u32" }, value: w[2].clone() }) }
+    }
+    f
+}
