@@ -899,6 +899,17 @@ RAN: 200,000 calls of each on Debian x86-64, Postgres 18, release, with the call
 | a value from a builder | 1, the result | 0 |
 | a new `str` | 1, the result | 1 if it has over 23 bytes |
 
+For each row of a set, against C's `generate_series` (200,000 rows, `FROM f()`):
+
+| Row | `palloc` | Blood's heap | Time, ms |
+|---|---|---|---|
+| `generate_series`, in C | 2, the row in Postgres's store | 0 | 26 |
+| a number, given to `row` | 2, the same | 0 | 27 |
+| a number and a `view str`, given to `row` | 3: the text needs a header before Postgres copies it to the store | 0 | 39 |
+| a number from a `@pg.series` | 2, the same | 0 | 30 |
+
+A value that is kept between calls (`Cache`, `Session`, the state of a series or of an aggregate) moves to the call and back without the heap.
+
 ### 12.2 Time
 
 The same runs, in ns per call on short values. An empty call of the author's costs what one in C does, and a few ns more for the text.
@@ -1056,7 +1067,7 @@ Open:
 | TYPES-W14 | Rows, `@pg.series` | TYPES-W4, RUNTIME-W7, CODEGEN-W5 | **done** (10.3, 10.4) |
 | TYPES-W15 | Aggregates: flat and held state, combine, moving, ordered-set | TYPES-W3, RUNTIME-W7, RUNTIME-W9, CODEGEN-W5 | **done** (11.3): parallel and moving results equal those of a plain query, and ordered and hypothetical sets those of `percentile_disc` and `rank` |
 | TYPES-W16 | Calling a SQL function by name | TYPES-W3 | **done** (10.7): NULL, `STRICT` and collation match the executor on 15 to 19 |
-| TYPES-W18 | Benchmarks for section 12 on a quiet machine, with C equivalents | TYPES-W4, TYPES-W14, TYPES-W15 | recorded per release |
+| TYPES-W18 | Benchmarks for section 12 on a quiet machine, with C equivalents | TYPES-W4, TYPES-W14, TYPES-W15 | **done** once: times in 12.2, allocations and copied bytes of every type in 12.1, bloodstore against hstore in its README. A run for each release comes with RUNTIME-W14 |
 
 Order: W1, W2, W3, W4 first. They unblock 04's glue and 05's SPI.
 

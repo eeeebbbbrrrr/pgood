@@ -536,7 +536,7 @@ An `ERROR` inside a critical section is a `PANIC`. So is a trap: `hand_over` pas
 
 Recursive Blood code calls `check_stack_depth()?`, a generated binding, at each level. It then gets `54001` instead of a crash (RAN). Recursion through SQL is caught by Postgres's own checks (RAN), so entry points make none.
 
-**This is not complete.** Blood allows a single stack frame of up to 16 MiB (VERIFIED, `MAX_STACK_FRAME_BYTES`), while Postgres keeps a margin of 512 KiB below the limit (VERIFIED, `STACK_DEPTH_SLOP`). A function with a large local array can jump past the guard. `pgood check` warns about local arrays over 64 KiB. The full fix is U5 upstream.
+**This is not complete.** Blood allows a single stack frame of up to 16 MiB (VERIFIED, `MAX_STACK_FRAME_BYTES`), while Postgres keeps a margin of 512 KiB below the limit (VERIFIED, `STACK_DEPTH_SLOP`). A function with a large local array can jump past the guard. Nothing warns about it yet (RUNTIME-W8). The full fix is U5 upstream.
 
 ### 7.3 Signals
 
@@ -579,7 +579,7 @@ void _PG_init(void) { PGOOD_ENTER(pg_init(), pgood_raise); }
 
 The body is generated Blood. It runs the author's `@pg.init` function and installs hooks, through wrappers.
 
-- **It can run twice.** `internal_load_library` calls `_PG_init` before adding the library to its list, and does not call `dlclose` when it throws (VERIFIED, `dfmgr.c`). The next use runs it again with the same static variables. The body therefore records each finished step in a generated C static, and skips it the second time. Otherwise a hook installed twice calls itself.
+- **It can run twice.** `internal_load_library` calls `_PG_init` before adding the library to its list, and does not call `dlclose` when it throws (VERIFIED, `dfmgr.c`). The next use runs it again with the same static variables. The hooks come after everything that can fail, so they are never installed twice. The author's function does run again from its start: a setting that it defined the first time is defined already, and Postgres refuses it. Define settings last, or start a new session.
 - **Hooks go last**, so a failed init leaves none behind.
 - In the postmaster there is no outer handler, so a rethrown error becomes `FATAL` and the server does not start. That is correct for `shared_preload_libraries`.
 
@@ -762,19 +762,19 @@ Open:
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
 | RUNTIME-W1 | Clean up P1 to P11 and move them to `probes/runtime/` with negative controls | AR-1 | **done**; the probes have since become [`runtime/tests`](../../runtime/tests/) or were deleted (13) |
-| RUNTIME-W2 | `pgood.h`, `pgood.c`: wrap, enter, catch, raise. In the generator's prototype already | W1 | P1 to P6 pass on assert builds of five majors (replaces AR-4) |
-| RUNTIME-W3 | `pgood_trapped` in Blood: message parser and SQLSTATE map | W2 | every trap kind has a test with the expected text |
+| RUNTIME-W2 | `pgood.h`, `pgood.c`: wrap, enter, catch, raise. In the generator's prototype already | W1 | **done**: [`crossing`](../../runtime/tests/src/crossing.blood) is the state machine, and `replay` has the real code take each step, on five majors |
+| RUNTIME-W3 | `pgood_trapped` in Blood: message parser and SQLSTATE map | W2 | **done**: every trap is an `XX000` with Blood's own text, file and line, so there is no map. Tests: a bounds check, a failed assert, a trap in a `defer`, and one while a trap is reported |
 | RUNTIME-W4 | `Error`, `hand_over`, `recover`, `discard`, `Log`, encoding rules | W2, BINDINGS-W5 | **done**: every field arrives, and text in UTF-8, LATIN1 and SQL_ASCII. The model of AR-12 still agrees |
 | RUNTIME-W5 | `Mem`, children, `scratch`, `keep`, anchors (replaces AR-6) | W2, BINDINGS-W6 | **done**: the rejection table is a test ([`misuse`](../../tool/testing/live/misuse/)), and leaked contexts are counted after every test. One kind of context |
-| RUNTIME-W6 | Take subtransactions out of the runtime | W1 | **done** in the probes: no file of the runtime names them, and `subtransactions` and `cancel` passed. The generator still has to emit the three signatures of 5.3 |
-| RUNTIME-W7 | `Held`, `Cache`, `Session` | W5 | **done** in the runtime: 100,000 values are each dropped once, and a trap frees none twice. Glue has to add the parameters and the dropper. `Keep` is withdrawn: a state keeps the `str` |
-| RUNTIME-W8 | Stack lints: large local arrays, recursion without a check | W2 | each lint has a program it refuses |
-| RUNTIME-W9 | No-throw entry point, `CallbackSafe` | W2 | P15 and P20 through the real API; a callback that runs SQL fails to compile |
-| RUNTIME-W10 | `_PG_init` body with steps | W2, CODEGEN-W5 | P17 |
-| RUNTIME-W11 | Soft errors from input functions | W4 | **done** in the runtime; P14 needs glue |
-| RUNTIME-W13 | Two-library, parallel-worker and replaced-library suites | W2, TOOLING-9 | pass on every major and OS; V7 gives the build-id error |
-| RUNTIME-W14 | Benchmarks for section 11 on a quiet machine, server without assertions | W2 | numbers recorded per release; a change over 20% needs a reason |
-| RUNTIME-W15 | Fault injection: fail the Nth `palloc` inside every wrapper | W2, TOOLING-12 | no run skips a `defer`; the backend always answers afterwards, except that a function that sets `ExitOnAnyError` must end the session |
+| RUNTIME-W6 | Take subtransactions out of the runtime | W1 | **done**: no file of the runtime names them, and `pgapi` has the three functions of 5.3 |
+| RUNTIME-W7 | `Held`, `Cache`, `Session` | W5 | **done**: glue adds the parameters and the dropper. 100,000 values are each dropped once, and a trap frees none twice. `Keep` is withdrawn: a state keeps the `str` |
+| RUNTIME-W8 | Stack lints: large local arrays, recursion without a check | W2 | **next version.** Neither lint exists. A lint for recursion has to follow calls and would often be wrong, and Blood's own stack check (U5) makes both needless. Until then `docs/` tells authors to call `check_stack_depth` |
+| RUNTIME-W9 | No-throw entry point, `CallbackSafe` | W2 | **done** (`hooks`): P15 and P20 through the real entry points. What may run in a callback is a service of `pgapi`, so one that must not run SQL cannot (07) |
+| RUNTIME-W10 | `_PG_init` body with steps | W2, CODEGEN-W5 | the entry point, and hooks after all that can fail: **done**. **Next version:** steps that are not repeated when a failed load is tried again (9) |
+| RUNTIME-W11 | Soft errors from input functions | W4 | **done**: input functions fail softly from 16 on (P14) |
+| RUNTIME-W13 | Two-library, parallel-worker and replaced-library suites | W2, TOOLING-9 | parallel workers **done** (`bloodstore`, `stats`, `hits`). **Open:** two libraries in one backend, and a replaced library. Both ran as probes (A4, V7), and no suite repeats them |
+| RUNTIME-W14 | Benchmarks for section 11 on a quiet machine, server without assertions | W2 | the costs of a call are those of section 11, and of values those of 03 section 12, each measured once. **Next version:** a run for each release that compares them |
+| RUNTIME-W15 | Fault injection: fail the Nth `palloc` inside every wrapper | W2, TOOLING-12 | **open**, and the first to do: nothing fails an allocation on purpose yet, except where the runtime itself saves or reports an error |
 
 ### Test strategy
 

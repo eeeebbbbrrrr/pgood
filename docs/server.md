@@ -84,6 +84,10 @@ pgsys.pg_atomic_add_fetch_u64(std.ffi.MutPtr.from_raw(Counter.count(c).raw()), 1
 
 Do not lend such memory as a `view` or a slice of your own type. A release build relies on it that what is lent does not change, so it can drop a write or use an old value. Go through the pointer, or put a `std.cell.Cell` in the struct, as the handles of `pgapi` have. The state that a tree walker gets back from C is `mut` for the same reason: `pgapi.pointer_to(mut state)`.
 
+## Functions that call themselves
+
+Blood does not notice when the stack is full, and the session would crash. Begin each level with `pgsys.check_stack_depth()?`, as C functions do: it is an error (`54001`) before that happens.
+
 ## Values that stay
 
 A Blood value ends with the call. To keep one, take a parameter of one of these types. It is no argument in SQL, and the type that it keeps must be `pub`:
