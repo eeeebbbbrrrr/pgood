@@ -206,7 +206,7 @@ Rules:
   runtime/      pgood/: the hand-written part of every extension
   rules/        what the headers do not say, with evidence (07)
   tool/         the pgood command
-  examples/     each a real extension, each in CI
+  examples/     each a real extension, each tested on every major
   probes/       the conformance suite (section 8)
   docs/plan/
 ```
@@ -573,7 +573,7 @@ The export list matters because Postgres loads libraries with `RTLD_GLOBAL`, and
 
 **Caching.** Rewrite a projected file only when its bytes change, and keep each major's Blood store in its own workspace. Editing one version's branch then does not disturb the others.
 
-**Checking.** `pgood check` checks the default major; `pgood check --all` checks every major in `pgood.toml`. CI uses `--all`. Code excluded everywhere is an error.
+**Checking.** `pgood check` checks the default major; `pgood check --all` checks every major in `pgood.toml`. Our own tests use `--all`. Code excluded everywhere is an error.
 
 **Editors.** Plain `blood lsp` rejects `@pg.*`, so `pgood lsp` sits in front. It holds the author's buffers, projects them for the selected major, forwards the text and rewrites only file URIs. Positions pass through unchanged. It serves diagnostics, hover, definitions and references from unsaved text. Blood 0.0.19 offers no completion (A12, RAN).
 
@@ -662,7 +662,7 @@ None is required for the plan.
 ## 10. Test strategy for the architecture
 
 - **Boundary suite** on every major and OS: error, trap, nested error, nested trap, swallowed error, two libraries. Checks SQLSTATE, `CurrentMemoryContext`, and that the same backend still answers.
-- **Assert-enabled Postgres** in CI, so leaked pins, locks and wrong resource owners fail loudly.
+- **Assert-enabled Postgres** in our tests, so leaked pins, locks and wrong resource owners fail loudly.
 - **Leak runs**: 300,000 caught errors must not grow backend memory. Trap growth is recorded, not asserted to be zero.
 - **Rejection suite**: programs that must not compile, with the expected code (section 8, rule 5).
 - **Projection properties**: for generated sources and every major, line count and line lengths are unchanged, projecting twice changes nothing, and text outside annotations and excluded units is identical. **Done**: [`projection_tests.blood`](../../tool/source/src/projection_tests.blood), with Blood's `verify`.- **Export audit**: the final library exports the list and nothing else.

@@ -80,7 +80,7 @@ Every function, struct, global, hook, callback and macro in the server headers o
 | `raw` | In `pgsys` only. The reason says why the types of section 3 cannot describe its use, for example "returns a pointer into a buffer whose pin the caller must track". Being risky is not a reason. |
 | `omit` | In neither. For things that cannot work from an extension: `*Main` functions, `va_list` variants, frontend declarations, symbols the server does not export. |
 
-`raw` and `omit` need a reason from a fixed list plus a sentence. **`raw` is a respectable answer.** A wrapper that lies is worse than none, and R4 keeps the item reachable. "Not looked at" has no spelling: an item with no verdict is reported by every build, and fails PGOOD's CI (section 7).
+`raw` and `omit` need a reason from a fixed list plus a sentence. **`raw` is a respectable answer.** A wrapper that lies is worse than none, and R4 keeps the item reachable. "Not looked at" has no spelling: an item with no verdict is reported by every build, and fails PGOOD's own tests (section 7).
 
 ### 2.2 Evidence
 
@@ -575,7 +575,7 @@ Globals follow a rule with `reads` and `writes`: most are readable through a gen
 | `redo` | normal, but an error ends recovery | page access only (05, section 9) |
 | `error_in_flight` | 02, section 8.1 | none, or `callback_safe` for `finally` |
 
-05 section 2.2 describes the same table for readers. This one is what the tool uses, and 05's is checked against it in CI.
+05 section 2.2 describes the same table for readers. This one is what the tool uses, and 05's is checked against it by a test.
 
 ## 6. What the generated types must reject
 
@@ -614,9 +614,9 @@ The limits are those of 00 section 4.3: these are catches by an incomplete check
 `pgood dev rules status`, a command of the repository and not of the shipped tool, prints for each major how many functions, structs, hooks and callback tables are inferred, wrapped by a rule, `raw`, `omit`, open and stale.
 
 - Every extension build reports unreviewed items **that the extension uses**, and `pgood info` gives the totals.
-- PGOOD's CI prints the totals on every change, forbids them to rise, and from M6 requires zero unreviewed and zero stale. No release happens before that (R14).
+- PGOOD's own tests print the totals, fail if they rise, and from M6 requires zero unreviewed and zero stale. No release happens before that (R14).
 - For a user's own headers, a fork, or a minor newer than the rules, items without a verdict exist only in `pgsys`, and the build says which. The user can add a rules file in the project through `[bindings]` in `pgood.toml` (01, section 9). Items it covers appear in `pgapi`.
-- **A stale rule does not break a user's build.** A new minor can change a function's body without changing its contract. The build notes it; CI blocks our release, not theirs.
+- **A stale rule does not break a user's build.** A new minor can change a function's body without changing its contract. The build notes it; that blocks our release, not theirs.
 
 ## 8. How the rest gets written
 

@@ -779,7 +779,7 @@ Open:
 - **Every behavior has a negative control** where one is possible, as in P2. A suite that cannot fail proves nothing.
 - **State check after each test**: nest level, `CurrentMemoryContext`, `CurrentResourceOwner`, `pgood_call == NULL`, holdoff counts, and no `pgood` contexts left.
 - **W15 is the most important test here.** It is mechanical, covers wrappers nobody thinks about, and would have found the hole in P2.
-- Runs use assert builds with `BLOOD_RT_SCRUB=1`, and one CI job uses Valgrind on Linux.
+- Runs use assert builds with `BLOOD_RT_SCRUB=1`, and one run uses Valgrind on Linux.
 
 ### Needed from other specs
 

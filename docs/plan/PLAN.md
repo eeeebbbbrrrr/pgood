@@ -14,7 +14,7 @@ Read this first. It says what gets built, in what order, what could go wrong, an
 | [03](03-types-and-calls.md) | Data types, copies, functions, sets, aggregates |
 | [04](04-codegen-and-schema.md) | Annotations, glue, SQL, upgrades |
 | [05](05-postgres-api.md) | SPI, settings, hooks, workers, shared memory, access methods |
-| [06](06-tooling-and-testing.md) | The `pgood` command, servers, tests, packaging, CI |
+| [06](06-tooling-and-testing.md) | The `pgood` command, servers, tests, packaging |
 | [07](07-rules-and-pgapi.md) | Rules and the generated API over all of Postgres |
 | [08](08-bloodstore.md) | The proving ground: `bloodstore`, an hstore equivalent |
 | [PROBES.md](PROBES.md), [90](90-review.md) | What has been tested; the adversarial review and what was done about it |
@@ -201,7 +201,7 @@ What SQL can hand to a function and take back: arrays, rows, sets, custom types 
 
 **Items:** RULES-W10, 11, 12; BINDINGS-W14.
 
-**Exit:** zero unreviewed and zero stale items in five majors (R14). Contract tests pass on assert builds. The reference documentation states what each item owns, requires and does not check. CI refuses any change that raises the count.
+**Exit:** zero unreviewed and zero stale items in five majors (R14). Contract tests pass on assert builds. The reference documentation states what each item owns, requires and does not check. A test fails if the count rises.
 
 ### M7. Complete first implementation
 
@@ -282,7 +282,7 @@ Deduplicated from the specs, in the order they should run. "Decides" names the d
 | 15 | RUNTIME-P13, P19, TYPES-P12, P19, RULES-P6 | Is parked state right in caches, after `fork`, in parallel plans, and after an extension is recreated? | accessor form; which entries may own state | M3 to M4 |
 | 16 | TYPES-P10, P18 | Is the packed format stable? (P5, flat types as designed, is answered: yes.) | our own codec | M4 |
 | 17 | TYPES-P9, P11, P15, P16 | Is the `jsonb` reader right? Arrays in place? Other encodings? | fallbacks that cost a copy or a call | M3 to M5 |
-| 18 | TOOLING-P3, P6 | Is Blood code clean in a `USE_VALGRIND` server? Can the editor proxy relay safely? (P2, ASan, is answered: yes.) | which memory tools CI trusts | M0 to M5 |
+| 18 | TOOLING-P3, P6 | Is Blood code clean in a `USE_VALGRIND` server? Can the editor proxy relay safely? (P2, ASan, is answered: yes.) | which memory tools our tests can trust | M0 to M5 |
 | 19 | API-P6, P7, P8, P9, P11, P12, P13 | Cost per row of callbacks; parallel scans; recovery; tree walking; deep hooks; shared memory | batching; raw-only features | M4 to M5 |
 | 20 | RUNTIME-P14 | Do soft errors work with `COPY ... ON_ERROR`? | soft errors, or hard ones only | M5 |
 
@@ -299,7 +299,7 @@ Deduplicated from the specs, in the order they should run. "Decides" names the d
 | R7 development environment | 06 | TOOLING-3 to TOOLING-22 | M1 to M7 |
 | R8 multiple versions | 00 §6, 01 §9, 06 §5, 07 §2 | TOOLING-3 to TOOLING-6; BINDINGS-W10, W11, W13 | M1 to M3; every exit criterion names five majors |
 | R9 command in Blood | 06 §4 | TOOLING-5, TOOLING-6, TOOLING-8, TOOLING-9 | M1, M3 |
-| R10 no Rust | 00 §2.3, 06 §21 | a CI check of the repository's languages, in TOOLING-21 | all |
+| R10 no Rust | 00 §2.3, 06 §21 | a check of the repository's languages, in TOOLING-21 | all |
 | R11 extension points | 05 §5, §11; 07 §5.4, §5.5 | API-23; RULES-W6 to W8; API-3, API-6, API-21. Safe APIs: API-13 to API-16, API-20 | M2, M3; M8 |
 | R12 schema descriptions | 04 §2 | CODEGEN-W2, W6 to W9 | M3, M4 |
 | R13 generated, not maintained | 07; 05 §0 | RULES-W1, W5 to W7, W13; BINDINGS-W6, W9; API-23 | M1 to M3 |

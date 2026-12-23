@@ -554,7 +554,7 @@ ErrorData *pgsys_PageGetItemId(uint64 a0, uint32 a1, uint64 *ret) { PGOOD_WRAP(*
 The one missing fact is parameter types. Sources, in order:
 
 1. **Borrow them from a newer major.** 283 of 15's function-like macros are functions in a later one, including the whole `VARATT` family and `TupleDescAttr`; 102 of 16's, 101 of 17's, 41 of 18's (RAN). The signature comes from the committed index, and this gives the author one name across majors.
-2. **`rules/macros.toml`**, for the rest worth having: `ItemIdGetOffset = "unsigned (ItemId itemId)"`. If clang rejects the wrapper, the entry is wrong: the wrapper holds the result in the type the rule gives, so C checks that too. CI requires each entry to compile on every major where the macro exists.
+2. **`rules/macros.toml`**, for the rest worth having: `ItemIdGetOffset = "unsigned (ItemId itemId)"`. If clang rejects the wrapper, the entry is wrong: the wrapper holds the result in the type the rule gives, so C checks that too. Our tests require each entry to compile on every major where the macro exists.
 3. **The author's own**, in `pgood.toml` under `[bindings] macros`, in the same form.
 
 Thirteen common macros and macro-like calls, including `VARSIZE_ANY`, `GETSTRUCT`, `heap_getattr` and `PG_GETARG_TEXT_PP`, compiled this way from one source on all five majors (RAN). `__auto_type v = (0, MACRO(..))` finds the result type; the comma is needed because a bitfield cannot initialize `__auto_type` directly.
@@ -581,7 +581,7 @@ The question was whether complete bindings are affordable or must be pruned. For
 | Either after an edit to the extension | 0.2 s | 195 MB | |
 | `blood check` of **all of `pgsys`**, cold | 6 to 17 s, by load | 1.2 to 1.3 GB | 200 to 215 MB |
 
-**Blood checks only what is reached.** So bind everything, and never check the whole workspace on a user's machine. `pgood check` must name the author's package and glue. Checking all of `pgsys` belongs in PGOOD's CI. The same holds with `pgapi` on top: 484 services and 7,365 operations over the real 18.6 signatures check in 2.3 to 2.8 s, and an extension that uses one of them builds in 1.4 s cold and 0.25 s after an edit (F8, RAN).
+**Blood checks only what is reached.** So bind everything, and never check the whole workspace on a user's machine. `pgood check` must name the author's package and glue. Checking all of `pgsys` belongs in PGOOD's own tests. The same holds with `pgapi` on top: 484 services and 7,365 operations over the real 18.6 signatures check in 2.3 to 2.8 s, and an extension that uses one of them builds in 1.4 s cold and 0.25 s after an edit (F8, RAN).
 
 One caution: a single generated `test` with 1,500 checks crashes the compiler with a stack overflow, on every major (RAN). Generated functions are limited to 40 statements.
 
@@ -654,7 +654,7 @@ Symbols from added headers must come from `postgres` or a library the author lin
 | The same for every field | every generation | same |
 | Full `blood check` of `pgsys` | `tool/bindgen/tests`, all majors | anything unreached by examples. RAN. |
 | Live test: fields, a null, an error, globals, records by value, bitfields, nodes | `tool/bindgen/tests`, every major, dev and release | wire errors. RAN. |
-| Nothrow audit (7.2) | CI, every major | bad policy entries |
+| Nothrow audit (7.2) | our tests, every major | bad policy entries |
 | Every kind of declaration, in a few lines of C, against the text it should become | `blood test` in `tool/` | mistakes in the generator. RAN. |
 | An invented library's headers, absent and present (3.3.1) | `blood test` in `tool/` | a guessed layout in use; too much or too little left out |
 | Two generations are byte-identical | `blood test` in `tool/` | nondeterminism. RAN. |
@@ -731,12 +731,12 @@ Open:
 | BINDINGS-W5 | Emit types, constants, fields, globals | W4 | `layout.h` compiles on five majors. Done |
 | BINDINGS-W6 | Emit services, Blood functions, C wrappers | W4, RUNTIME-W3 | live test passes on five majors; no unguarded function outside the policy |
 | BINDINGS-W7 | Nodes and casting | W5 | every tag with a struct casts; shared tags compare |
-| BINDINGS-W8 | Nothrow audit of the compiled server and wrappers | W6, RULES-W3 | CI rejects a deliberately wrong nothrow rule |
+| BINDINGS-W8 | Nothrow audit of the compiled server and wrappers | W6, RULES-W3 | a test rejects a deliberately wrong nothrow rule |
 | BINDINGS-W9 | Macro wrappers: borrowed, policy, author-supplied | W6, W10 | the `VARATT` family has one signature on all five majors |
-| BINDINGS-W10 | API index and its diff in CI | W4 | adding a minor release yields a reviewable diff |
+| BINDINGS-W10 | API index and its diff | W4 | adding a minor release yields a reviewable diff |
 | BINDINGS-W11 | Cache, fingerprint, `[bindings]` | W6, TOOLING-6 | changing one header recompiles only its wrappers; switching between assert and release servers never mixes bindings |
 | BINDINGS-W12 | Function-pointer callers, `Builtins` | W6 | P5, P6 closed |
-| BINDINGS-W13 | Linux | W6 | P1, P7 closed in CI on both architectures. x86-64 with PGDG packages passes by hand |
+| BINDINGS-W13 | Linux | W6 | P1, P7 closed on both architectures. x86-64 with PGDG packages passes by hand |
 | BINDINGS-W14 | Reference page listing unbound items and reasons | W10 | generated from the index |
 
 ## 15. Conflicts, settled
@@ -763,7 +763,7 @@ Open:
 
 | Risk | Response |
 |---|---|
-| Clang changes its JSON | Witnesses fail loudly; version matrix in CI; the `clang -E` parser as fallback |
+| Clang changes its JSON | Witnesses fail loudly; tests with several versions; the `clang -E` parser as fallback |
 | A Postgres minor breaks generation for users | A conflicting header is dropped with a warning; minors are tested as they appear |
 | Raw enums let authors mix them up | Documented; `pgood` uses real enums |
 | `MutPtr` drops `const` | Documented; writing through one is already raw code |

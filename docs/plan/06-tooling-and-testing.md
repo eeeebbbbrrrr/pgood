@@ -1,6 +1,6 @@
 # 06. Tooling and testing
 
-This document specifies the `pgood` command, the development environment it manages, the test framework, CI, packaging and the bootstrap order. It owns R7, R9 and R16, and applies R8 and R10 to tooling. It follows [00-architecture.md](00-architecture.md); where they once differed, [section 18](#18-conflicts-with-the-architecture-settled) says how it was settled.
+This document specifies the `pgood` command, the development environment it manages, the test framework, packaging and the bootstrap order. It owns R7, R9 and R16, and applies R8 and R10 to tooling. It follows [00-architecture.md](00-architecture.md); where they once differed, [section 18](#18-conflicts-with-the-architecture-settled) says how it was settled.
 
 **Evidence.** Blood 0.0.19; compiler, std and packages cited at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. Paths are relative to those repositories. **RAN** means compiled and executed on macOS arm64. **VERIFIED** means read at the symbol cited. **ASSUMED** claims have a probe in [section 16](#16-probes). Linux is untested throughout.
 
@@ -729,7 +729,7 @@ pub fn bench_label(cx: pgood.Context, mut b: pgood.testing.Bench) needs { pgood.
 
 (Illustrative.) The loop is in Blood, because a closure cannot cross into C. Warm-up, sampling and statistics follow pgrx-bench, with estimates from Blood's `std.perf.stats`, which `apps/bbench` uses. Results go to a schema in the benchmark database and to `.pgood/bench/*.json`, with Postgres version, settings, CPU, Blood version and commit. `--compare` refuses to call a difference significant when those differ.
 
-PGOOD tracks its own costs as a suite: an empty function, one guarded call, one nothrow call, text in and out by size, SPI, a set-returning function of a million rows. Each is compared with the same function in C, built in the same run. CI records these and warns; it does not fail on shared runners.
+PGOOD tracks its own costs as a suite: an empty function, one guarded call, one nothrow call, text in and out by size, SPI, a set-returning function of a million rows. Each is compared with the same function in C, built in the same run. They are measured by hand, on a quiet machine.
 
 ## 12. Shipping
 
@@ -759,7 +759,7 @@ The manifest lists PGOOD, Blood and Postgres versions, CPU level, minimum glibc,
 
 - **CPU.** Blood compiles for `x86-64-v3` by default (`docs/blood-defaults.md`, VERIFIED). A library built that way kills the backend with an illegal instruction on older machines, and the postmaster then restarts everyone. `pgood package` always passes an explicit level, `BLOOD_CPU=generic` unless told otherwise, and never relies on Blood's default. With another `--cpu`, the generated `_PG_init` checks the CPU first, in baseline C, and raises an ordinary error. Blood's precompiled std honors `generic`: a cross-built x86-64 archive had no AVX or BMI instruction, against more than a thousand by default (RAN, TOOLING-P5).
 - **glibc.** Programs link against the build machine's libc, so packages are built in the oldest supported container. The published Blood archive needs glibc 2.27 or later and does not run on musl. Alpine is unsupported.
-- **Postgres minors.** A library built against 17.4 should load in 17.11. The tool builds against the oldest supported minor headers for packages, and CI loads the result in the newest.
+- **Postgres minors.** A library built against 17.4 should load in 17.11. The tool builds against the oldest supported minor headers for packages, and our tests load the result in the newest.
 - **macOS.** arm64 only, since Blood has no Intel macOS toolchain. Libraries get an ad hoc signature from the linker. Notarizing is the distributor's step.
 
 ### 12.4 Shipping PGOOD
@@ -788,26 +788,24 @@ Each is a complete extension with tests on all majors, and each exists to prove 
 
 ### 13.3 Documentation
 
-Tutorial, guide by task, reference and a "for pgrx users" page. Every Blood block in the docs is extracted and compiled in CI for the default major. The annotation reference is generated from the same table the tool uses, so it cannot be out of date. `pgood explain CODE` prints the long form of any PGOOD diagnostic. An `AGENTS.md` in each template tells coding agents the inner loop and the rules in 00 section 3.6.
+Tutorial, guide by task, reference and a "for pgrx users" page. Every Blood block in the docs is extracted and compiled by our tests for the default major. The annotation reference is generated from the same table the tool uses, so it cannot be out of date. `pgood explain CODE` prints the long form of any PGOOD diagnostic. An `AGENTS.md` in each template tells coding agents the inner loop and the rules in 00 section 3.6.
 
-## 14. CI for PGOOD
+## 14. Where the tests run
 
-| Job | When | Matrix |
+**Nothing runs on GitHub.** Tests run on machines of our own, by hand:
+
+| What | When | Where |
 |---|---|---|
-| tool | every push | `blood check`, `lint`, `test` on `tool/`; macOS arm64, Linux x86-64 and arm64 |
-| core | every push | boundary, server and rejection suites; majors 15 to 19 on Linux x86-64; oldest and newest on macOS and Linux arm64; dev and release |
-| examples | every push | all examples on 15 and 19; all majors nightly |
-| faults | nightly | full sweep, assertion builds, all majors |
-| rules | every push | every item of every major has a verdict; evidence hashes match; index diff reviewed (07) |
-| memory | nightly | Valgrind on one major by rotation, ASan on two, `debug_discard_caches=1`, long leak runs |
-| packages | nightly, release | Debian, Ubuntu and RHEL-family containers with distribution Postgres; install, load, upgrade, remove; CPU baseline check under an emulated old CPU |
-| postgres-next | nightly | tip of each stable branch and master; failure files a report and does not block |
-| blood-next | on a Blood release | all of our tests with the new version (00 section 8) |
-| clean machine | release | fresh VM: install script, `init`, `new`, `test`, `package`, offline rebuild |
+| `blood test` in `tool/`, `pgood test all` in the runtime, the bindings and the examples | every change that touches them | macOS arm64, majors 15 to 19 |
+| `tool/linux/run`: the same in a container, with Postgres from its Debian packages | before a change to linking, builds or bindings counts as done | Linux x86-64; arm64 now and then |
+| `tool/testing/live` | a change to the test runner | macOS |
+| Faults, Valgrind, ASan, `debug_discard_caches=1`, long leak runs | before a release | Linux x86-64 |
+| A clean machine: install, `init`, `new`, `test`, `package`, offline rebuild | before a release | a fresh container |
+| Everything, with the new version | a new Blood (00 section 8), a new Postgres minor or major | both |
 
-Postgres builds are cached by version, flags and image, not rebuilt per job. A support change follows Postgres: a major is added at its first beta as experimental and removed in the first PGOOD release after its end of life.
+A support change follows Postgres: a major is added at its first beta as experimental and removed in the first PGOOD release after its end of life.
 
-For extension authors, `pgood new` writes a workflow with one job per major and one `check --all`. We publish a setup action that installs the tool and Postgres and restores caches; it is a wrapper over `pgood init` with no logic of its own.
+`pgood new` writes no workflow. An author who wants one needs a single line in it, `pgood test all`.
 
 ## 15. Debugging
 
@@ -940,7 +938,7 @@ The tool is always built with plain `blood build`, never with `pgood`.
 | TOOLING-18b | `deb`, `rpm`, PGXN, after 1.0 | TOOLING-18 | packages install, upgrade and remove with the system's own tools |
 | TOOLING-19 | `doctor`, `info`, `clean`, `vendor`, `upgrade` | TOOLING-8 | each `doctor` check has a test that breaks and detects it; a project with a vendored runtime builds offline and reports a modified file |
 | TOOLING-20 | Templates, examples, documentation tests **First template, the example `careful` and a page about callbacks done** | TOOLING-11 | all build and pass on all majors; every documentation block compiles |
-| TOOLING-21 | CI jobs in section 14 | TOOLING-11, TOOLING-12, RULES-W10 | matrix is green; the clean-machine job passes offline after `init` |
+| TOOLING-21 | The runs of section 14, each one command | TOOLING-11, TOOLING-12, RULES-W10 | all pass; the clean machine passes offline after `init` |
 | TOOLING-22 | Release pipeline and Blood mirror | TOOLING-18, TOOLING-21 | a release installs on three hosts with only documented prerequisites |
 | TOOLING-23 | `[[library]]`, after 1.0 | TOOLING-22 | two libraries that need different versions of a third are refused with both names; a library's entities and tests work in two extensions |
 
@@ -956,6 +954,6 @@ The tool is always built with plain `blood build`, never with `pgood`.
 | R7 | all sections |
 | R8 | 5.3, 6.4, 6.5, 7, 9.1, 14 |
 | R9 | 4 |
-| R14 | the `rules` CI job; unreviewed items in the build report |
+| R14 | a test of the rules; unreviewed items in the build report |
 | R16 | 3.1 and 5.5: one instance, image and port per checkout and major; 6.1: per-project store and locks; 8.4: one cluster and image per test run; TOOLING-P8 for Blood's shared cache |
-| R10 | No Rust in the tool, runtime, tests or CI. C is limited to the catch helper of 02, generated wrappers and entry points, and the test support file. None of it holds logic. |
+| R10 | No Rust in the tool, runtime or tests. C is limited to the catch helper of 02, generated wrappers and entry points, and the test support file. None of it holds logic. |

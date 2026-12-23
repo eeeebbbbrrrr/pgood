@@ -792,7 +792,7 @@ Priority orders the hand-written work; it does not limit coverage, which R14 fix
 
 ### Examples
 
-Each becomes a PGOOD example in CI unless noted.
+Each becomes a tested PGOOD example unless noted.
 
 | pgrx example | How | Pri |
 |---|---|---|
