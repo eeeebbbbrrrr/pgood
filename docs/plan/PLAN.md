@@ -305,7 +305,7 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 
 | # | Question | Recommendation |
 |---|---|---|
-| 1 | How much of the rule review do you want to do yourself? | **Answered: none of the internals.** Agents settle open questions from how Postgres's own code calls each function; the goal is that a function cannot be misused from Blood (07 §8). |
+| 1 | How much of the rule review do you want to do yourself? | **Answered: none of the internals.** Agents settle open questions from how Postgres's own code calls each function; the goal is to catch misuse at compile time, with no runtime checks (07 §8). |
 | 2 | May planning end and M0 start? | Yes. M0 is mostly probes, and its results may still change the specs. |
 
 Settled: `pgsys`, `pgapi` and `pgood` stay the working names. Nothing is filed with the Blood project for now. Feature gates, signing and Windows are out of scope.
