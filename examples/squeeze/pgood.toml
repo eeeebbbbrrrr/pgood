@@ -1,0 +1,8 @@
+[extension]
+version = "0.1.0"
+comment = "Compresses and restores bytea"
+
+[postgres]
+versions = [15, 16, 17, 18, 19]
+default = 18
+

@@ -1,0 +1,7 @@
+/// Compresses bytea with the compression that Postgres has built in.
+Package {
+    name: "squeeze"
+    src: "src"
+    ffi: Ffi {}
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}

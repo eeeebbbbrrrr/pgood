@@ -11,6 +11,7 @@ Each is a complete extension with its tests. Its README says what it does, what 
 | [`version`](version) | types of your own, with operators, casts and indexes |
 | [`careful`](careful) | a hook |
 | [`stamps`](stamps) | trigger functions, for tables and for events |
+| [`squeeze`](squeeze) | `bytea`, and a function of Postgres that wants a pointer |
 | [`survey`](survey) | queries from a function, through SPI |
 | [`attempt`](attempt) | errors that are caught, and subtransactions |
 | [`hidden`](hidden) | rewriting a query, and walking its tree |
