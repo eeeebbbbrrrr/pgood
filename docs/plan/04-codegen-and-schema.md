@@ -2,7 +2,7 @@
 
 How an author marks SQL-visible items, what the tool generates from the marks, and how that becomes a control file, an install script and upgrade scripts. Serves R2, R8 and R12, with R9 and R10 as constraints. Builds on [00-architecture.md](00-architecture.md).
 
-**Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. Paths are relative to those repositories. **RAN**: compiled and executed, macOS arm64 only. **VERIFIED**: read at the cited symbol. **ASSUMED**: has a probe in section 16. `C1` and up are short for `CODEGEN-P1` and up; the programs are in [`probes/codegen`](../../probes/codegen/), and `probes/run codegen` runs them all.
+**Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. Paths are relative to those repositories. **RAN**: compiled and executed, macOS arm64 only. **VERIFIED**: read at the cited symbol. **ASSUMED**: has a probe in section 16. `C1` and up are short for `CODEGEN-P1` and up; the programs are in [`probes/codegen`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/codegen), and `probes/run codegen` runs them all.
 
 No generator exists yet. Where this document says generated code ran, the code was written by hand in the shape the generator will emit.
 
@@ -755,7 +755,7 @@ The previous release also had `geo_old_area`.
     pgood.hand_over(pgood.Error.new(0A000, "function \"geo_old_area\" is not available: it was removed in geo 1.0")) } }
 ```
 
-`glue.All` stands for the services legal at a SQL function, and `0A000` for the packed code. In the probe these helpers sit in glue and the bodies are named `sql_geo_..`; see [`codegen/common`](../../probes/codegen/common/).
+`glue.All` stands for the services legal at a SQL function, and `0A000` for the packed code. In the probe these helpers sit in glue and the bodies are named `sql_geo_..`; see [`codegen/common`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/codegen/common).
 
 ### 14.3 Generated C
 
@@ -852,7 +852,7 @@ The step function, declared as an ordinary function and called outside an aggreg
 
 ## 16. Probes
 
-P1 to P9 are in [`probes/codegen`](../../probes/codegen/); the last column names the directory. Each has controls.
+P1 to P9 are in [`probes/codegen`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/codegen); the last column names the directory. Each has controls.
 
 | ID | Question | Result | Program |
 |---|---|---|---|

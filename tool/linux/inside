@@ -1,0 +1,13 @@
+# What tool/linux/run does in the container. The checkout is read-only, so the work happens in a copy.
+set -e
+mkdir /tmp/pgood && cd /pgood && tar cf - --exclude=.git --exclude=.dev --exclude=.blood --exclude=.pgood . | tar xf - -C /tmp/pgood
+cd /tmp/pgood/tool
+blood pkg fetch >/dev/null
+bad=0
+blood test || bad=1
+blood build pgood.main -o /tmp/pgood/.dev/bin/pgood
+PGOOD_PG_CONFIG=$(ls /usr/lib/postgresql/*/bin/pg_config | tr '\n' ':'); export PGOOD_PG_CONFIG
+for p in $(find .. -name pgood.toml); do
+  echo "== ${p%/pgood.toml}"; /tmp/pgood/.dev/bin/pgood test all -C "${p%/pgood.toml}" "$@" || bad=1
+done
+exit $bad

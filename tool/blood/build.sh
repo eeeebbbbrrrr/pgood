@@ -2,7 +2,7 @@
 # Builds the Blood that PGOOD needs, from the commit in ./pin, with a released Blood.
 #   SEED=/path/to/blood tool/blood/build.sh [DIR]
 # DIR defaults to .dev/blood-<commit> in this repository. SEED defaults to the `blood` on PATH. BLOOD_JOBS limits the
-# cores. The source stays in DIR/src, because some tooling probes build packages from it.
+# cores. The source stays in DIR/src.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); . "$here/pin"
 out=${1:-$here/../../.dev/blood-${BLOOD_COMMIT:0:7}}; seed=${SEED:-$(command -v blood || true)}
@@ -23,7 +23,7 @@ echo 'Workspace { members: ["std", "pkg/binfmt", "pkg/tar", "apps/bdev"] }' > "$
 cp "$src"/{LICENSE,UNICODE-LICENSE.txt,THIRD-PARTY-NOTICES.md} "$new"
 sh "$src/tools/stage-compiler-share.sh" --stage --root "$src" --version "$BLOOD_SEED" --bdev "$new/blood-dev" --share-out "$new/share" --readme-out "$new/README.md"
 
-# Its version number is that of the release, so probes/run looks for this.
+# Its version number is that of the release, so this file tells them apart.
 echo "$BLOOD_COMMIT $("$new/blood" --version)" > "$new/pin"
 rm -rf "$w"; mv "$new" "$out"; out=$(cd "$out" && pwd)
 echo "Built. Put it first on your PATH:"; echo "  export PATH=\"$out:\$PATH\""

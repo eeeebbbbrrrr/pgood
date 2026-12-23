@@ -2,7 +2,7 @@
 
 A probe is a temporary program: this file and the specs keep what it showed, and the program is deleted. Links to deleted ones go to the last commit that had them.
 
-What we have compiled and run, as opposed to read in source. P1 to P6 came before the specs, F1 to F10 check fixes made after the review, and the last sections collect what each spec ran. [PLAN.md](PLAN.md) lists the probes still open. Toolchain: Blood 0.0.19 on macOS arm64 (Apple clang 17); everything in `probes/` has since run on [the commit that PGOOD needs](../../probes/README.md#the-blood-they-need). Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. P7 and P8 ran on Linux from the start; the finished suites have since run on Linux x86-64 too.
+What we have compiled and run, as opposed to read in source. P1 to P6 came before the specs, F1 to F10 check fixes made after the review, and the last sections collect what each spec ran. [PLAN.md](PLAN.md) lists the probes still open. Toolchain: Blood 0.0.19 on macOS arm64 (Apple clang 17); everything in `probes/` has since run on [the commit that PGOOD needs](../../tool/blood/README.md). Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. P7 and P8 ran on Linux from the start; the finished suites have since run on Linux x86-64 too.
 
 ## P1. Errors, traps and globals across the boundary: works
 
@@ -144,9 +144,9 @@ Each spec has the details. "Kept" means that the program is in `probes/`; the ot
 | Errors, `fork` after preload, errors while saving an error, nested subtransactions, cancel, traps, stack limit, `malloc` failure (02, section 13) | works; found seven mistakes in 02, now fixed (its table C7 to C13) | 15 to 19, macOS and Linux x86-64 | [`probes/runtime`](../../probes/runtime/) |
 | A model of how errors, cancels and traps cross, tried in every state with Blood's `verify`, and the real code compared with it step by step (00: AR-12; 02, section 2.4) | works; six broken rules are caught | 15 to 19, macOS and Linux x86-64 | [`probes/runtime/model`](../../probes/runtime/model/) |
 | Text, arrays, `Pod` views, NULLs, both kinds of set-returning function, parked aggregate states, flat types, UTF-8 checks (03: P1 to P6, P13, P14, P17; 08: STORE-P1) | works; element-by-element writes are slower than planned | 15 to 19, macOS and Linux x86-64 | [`probes/types`](../../probes/types/) |
-| One source projected for each major, generated SQL in order, tombstones for removed symbols, `@derive` limits, slot layout (04) | works | 15 to 19, macOS and Linux x86-64 | [`probes/codegen`](../../probes/codegen/) |
+| One source projected for each major, generated SQL in order, tombstones for removed symbols, `@derive` limits, slot layout (04) | works | 15 to 19, macOS and Linux x86-64 | [`probes/codegen`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/codegen) |
 | Chained hook, FDW with state, LWLock guard, worker, SPI's `read_only` rule, settings; 23 wrong programs refused (05) | works | 15 to 19, macOS and Linux x86-64 | [`probes/api`](../../probes/api/) |
-| CLI in Blood, `pkg/pg` over a socket, relocated image, a server test runner, editor service, parallel builds, the Linux link, ASan, Valgrind (06: R1 to R11, P1 to P3, P5, P8) | works | 15 to 19, macOS and Linux x86-64 | [`probes/tooling`](../../probes/tooling/) |
+| CLI in Blood, `pkg/pg` over a socket, relocated image, a server test runner, editor service, parallel builds, the Linux link, ASan, Valgrind (06: R1 to R11, P1 to P3, P5, P8) | works | 15 to 19, macOS and Linux x86-64 | [`probes/tooling`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/tooling) |
 
 ## Hazards found on the way
 

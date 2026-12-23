@@ -19,9 +19,18 @@ pub fn output_of(what: str, argv: Vec<str>, cwd: str) -> str needs { std.sys.Pro
 pub fn key_of(parts: Vec<str>) -> str {
     let h = std.hash.Blake3.new()
     for p in parts { h.update(std.bytes.of_str("${p.len()}:$p")) }
+    named(h.finish()[0..12])
+}
+priv fn named(bytes: [u8]) -> str {
     let out: Vec<u8> = Vec.new()
-    for b in h.finish()[0..12] { out.push_hex(b.to_u64(), 2, .Lower) }
+    for b in bytes { out.push_hex(b.to_u64(), 2, .Lower) }
     (std.text.from_utf8_slice(out) ?? "").clone()
+}
+/// Names what is in a file.
+pub fn digest_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let h = std.hash.Blake3.new()
+    h.update(std.sys.Fs.read_os(std.path.OsPath.from_str(path))?)
+    named(h.finish()[0..12])
 }
 
 pub fn read(path: str) -> str needs { std.sys.Fs } fails { Stop } {

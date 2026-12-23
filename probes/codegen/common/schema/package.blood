@@ -1,1 +1,0 @@
-Package { name: "geo_schema", src: "src", entry: "geo_schema.main", caps: [.Stdio], deps: [Dep { name: "geo", allow_ffi: true }, Dep { name: "pgood", allow_ffi: true }] }

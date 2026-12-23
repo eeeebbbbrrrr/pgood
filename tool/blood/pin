@@ -1,4 +1,4 @@
-# The Blood that PGOOD needs, sourced by build.sh and probes/run. pgood/package.blood names the same commit for the packages it takes from Blood.
+# The Blood that PGOOD needs, sourced by build.sh. README.md says what else to change with it.
 BLOOD_REPOSITORY=https://github.com/eeeebbbbrrrr/blood
 BLOOD_COMMIT=7b58148e39f53ac95334253e60abeb238814fc03
 BLOOD_SEED=0.0.19      # the release that compiles it

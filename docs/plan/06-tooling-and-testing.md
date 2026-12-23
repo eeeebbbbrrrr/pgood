@@ -807,7 +807,7 @@ For extension authors, `pgood new` writes a workflow with one job per major and 
 
 ## 16. Probes
 
-Settled on macOS arm64 with Blood 0.0.19. The programs are in `probes/tooling/`, and `probes/run tooling` reproduces every result. R1, R2, R5, R8, R9 and R10 use Blood's source, `BLOOD_SRC`, at the version under test.
+Settled on macOS arm64 with Blood 0.0.19. The programs are deleted; [the last commit that had them](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/tooling) keeps them. R1, R2, R5, R8, R9 and R10 use Blood's source, `BLOOD_SRC`, at the version under test.
 
 | ID | Question | Result |
 |---|---|---|

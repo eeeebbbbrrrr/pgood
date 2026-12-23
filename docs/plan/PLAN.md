@@ -2,7 +2,7 @@
 
 Read this first. It says what gets built, in what order, what could go wrong, and what needs a decision from you. The details are in the specs it links to.
 
-**Evidence so far.** Everything marked RAN in these documents ran on Blood 0.0.19 or on [the commit after it that PGOOD now needs](../../probes/README.md#the-blood-they-need), on macOS arm64, against Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. The finished suites also run on Linux x86-64, against release servers from 15 to 19. On Linux arm64 only the central error-handling probe has run (P7). No PGOOD code exists: what ran were probes, and some of them were C or stubs standing in for the real thing. [PROBES.md](PROBES.md) says which.
+**Evidence so far.** Everything marked RAN in these documents ran on Blood 0.0.19 or on [the commit after it that PGOOD now needs](../../tool/blood/README.md), on macOS arm64, against Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. The finished suites also run on Linux x86-64, against release servers from 15 to 19. On Linux arm64 only the central error-handling probe has run (P7). No PGOOD code exists: what ran were probes, and some of them were C or stubs standing in for the real thing. [PROBES.md](PROBES.md) says which.
 
 | Document | Contents |
 |---|---|

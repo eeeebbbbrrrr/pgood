@@ -1,1 +1,0 @@
-Package { name: "cli_probe", src: "src", entry: "cli_probe.main", ffi: Ffi {} }

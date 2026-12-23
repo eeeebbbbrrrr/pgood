@@ -1,0 +1,14 @@
+# The Blood that PGOOD needs
+
+PGOOD needs a build of Blood that is not in a release yet. It adds `blood build --host-trap`, which calls C at the moment of a trap. In released 0.0.19 a trap returns to C through a jump buffer, and every call from Postgres pays for that: up to three times what pgrx costs ([02, section 11](../../docs/plan/02-runtime-safety.md#11-performance)). Without it no extension builds.
+
+[`build.sh`](build.sh) builds the commit that [`pin`](pin) names. You need `git`, clang and Blood 0.0.19, which compiles the new one:
+
+```sh
+SEED=/path/to/0.0.19/blood tool/blood/build.sh     # a few minutes; BLOOD_JOBS=4 limits the cores
+export PATH="$PWD/.dev/blood-<commit>:$PATH"          # the line that it prints
+```
+
+Both report version 0.0.19. [`tool/linux/run`](../linux/run) builds the same commit in its container.
+
+To move to another commit, change it in `pin` and in every `package.blood` under `tool/` that takes a package from Blood, run `blood pkg lock` in `tool/`, then run all tests.

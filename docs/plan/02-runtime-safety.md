@@ -172,7 +172,7 @@ The questions that could have forced more C, each answered by a program that ran
 - **Is a live Blood frame ever below a jump?** No. Wrappers jump only to themselves. An error is raised after Blood has returned. A trap abandons the frames of its own entry point, which are dead, and lands in the wrapper that called it or in `back`.
 - **What if `ReThrowError` runs out of memory?** Postgres keeps a reserve in `ErrorContext` for that, and no Blood frame is there to be harmed.
 
-**This needs `blood build --host-trap`**, which no release has yet ([how to get it](../../probes/README.md#the-blood-they-need)). Without it a trap returns zero to C, and every entry point pays for a jump buffer and for thread-local lookups (section 11).
+**This needs `blood build --host-trap`**, which no release has yet ([how to get it](../../tool/blood/README.md)). Without it a trap returns zero to C, and every entry point pays for a jump buffer and for thread-local lookups (section 11).
 
 ### 2.4 What Blood does
 
@@ -671,7 +671,7 @@ A hook that only calls the rest of its chain adds about 7 ns on macOS (18.6 and 
 
 **The third row is what real functions pay.** The first two are for bodies that provably call nothing outside Blood (VERIFIED, `export_is_pure_leaf`).
 
-**Against C and pgrx.** x86-64 Linux, Postgres 18.7 without assertions, one pinned core of a shared machine, through fmgr. Each number is the lower quartile of 31 sessions, with the four versions taking turns. The first three columns are [`cost`](../../probes/cost/); pgrx is a port of the same functions.
+**Against C and pgrx.** x86-64 Linux, Postgres 18.7 without assertions, one pinned core of a shared machine, through fmgr. Each number is the lower quartile of 31 sessions, with the four versions taking turns. The first three columns are [`cost`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/cost); pgrx is a port of the same functions.
 
 | ns per call | C | Blood 0.0.19 | pinned Blood, `--host-trap` | pgrx 0.20.1 |
 |---|---|---|---|---|

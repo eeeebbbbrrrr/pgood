@@ -1,0 +1,7 @@
+#!/bin/sh
+# Runs PGOOD's own tests on Linux, in a container with this machine's architecture and Postgres 15 to 19. Needs Docker.
+# Arguments go to `pgood test`. Bindings are kept in a volume between runs, so only the first run makes them.
+set -e
+cd "$(dirname "$0")/../.."
+docker build -q -t pgood-linux -f tool/linux/Dockerfile tool >/dev/null
+exec docker run --rm --init -v "$PWD:/pgood:ro" -v pgood-linux:/home/dev pgood-linux sh /pgood/tool/linux/inside "$@"

@@ -1,1 +1,0 @@
-Package { name: "runner", src: "src", entry: "runner.main", deps: [Dep { name: "pg", caps: [.Clock, .Fs, .Net, .Random] }] }

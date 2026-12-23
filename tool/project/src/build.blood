@@ -6,9 +6,7 @@ pub struct Built { pub library: str, pub functions: str, pub tests: str, pub wor
 
 /// The bindings of one install, with their C compiled. Everyone who has the same install, runtime and tool shares them.
 pub fn bindings(p: base.Paths, i: postgres.Install) -> Bindings needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { base.Stop, std.sys.IoError } {
-    let parts: Vec<str> = [i.identity()?, std.sys.Process.self_path()?]
-    let tool = std.sys.Fs.stat(parts[1])?
-    parts.push("${tool.len} ${tool.modified.ns}")
+    let parts: Vec<str> = [i.identity()?, base.digest_of(std.sys.Process.self_path()?)?]     // the same source builds the same tool
     for d in p.fixed { for f in base.files_in(d)? { parts.push(f.clone()); parts.push(base.read("$d/$f")?) } }
     parts.push(base.read(p.rules)?)
     let dir = "${p.shared}/bindings/${base.key_of(parts)}"
