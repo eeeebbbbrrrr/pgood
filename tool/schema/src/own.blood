@@ -12,13 +12,17 @@ namespace schema
     Composite { fields: Vec<Field> }
     /// The type that it refines.
     Domain { base: str }
+    /// @pg.type with a fixed length: stored as it is in memory. `align` as SQL says it.
+    Fixed { size: u64, align: str, fields: Vec<Field> }
+    /// @pg.type of any other struct: packed into bytes.
+    Packed { fields: Vec<Field> }
 }
-@derive(Eq, Show) pub struct Own { pub path: str, pub form: Form }
-/// By full name.
+@derive(Eq, Show) pub struct Own { pub path: str, pub form: Form, pub does: Vec<str> = [] }
+/// `does`: the traits that it has, by their last names. `derived`: its Ord is. By full name.
 pub struct Owns { pub all: Map<str, Own>, problems: Vec<Problem> }
 
 /// The annotation that makes a type of an item, if one does.
-pub fn type_note(i: source.Item) -> Option<source.Note> { i.notes.find { n => n.name == "enum" || n.name == "composite" || n.name == "domain" } }
+pub fn type_note(i: source.Item) -> Option<source.Note> { i.notes.find { n => n.name == "enum" || n.name == "composite" || n.name == "domain" || n.name == "type" } }
 priv fn snake(name: str) -> str {
     let out = ""
     for i in 0..name.len() {
@@ -39,20 +43,22 @@ pub fn owns(items: Vec<source.Item>) -> Owns {
     for i in items { if type_note(i) is .Some(n) {
         let form: Form = match i.kind {
             .Enum { variants, .. } => .Enum { labels: o.labels(variants) }
+            .Struct { fields, .. } if n.name == "type" => o.base_form(i, fields)
             .Struct { fields, .. } => .Composite { fields: [Field { name: f.name.clone(), typ: o.full(i.namespace_, field_type(f)), at: field_span(f) } for f in fields] }
             .Refined(t) => .Domain { base: o.full(i.namespace_, base_of(t.text)) }
             _ => continue
         }
         let generic = match i.kind { .Enum { generic, .. } => generic, .Struct { generic, .. } => generic, _ => false }
         if generic { o.wrong(i.span, source.UNFIT, "a type of SQL cannot be generic") }
-        o.all.insert(i.path.clone(), Own { path: i.path.clone(), form })
-        let _ = n
+        let does = if i.derives("Ord") { ["Ord", "derived"].to_vec() } else { [] }
+        for x in items { if x.path == i.path && x.kind is .Impl { of } { does.push(of[(try { of.rfind(".")? + 1 } catch { _ => 0u64 })..of.len()].clone()) } }
+        o.all.insert(i.path.clone(), Own { path: i.path.clone(), form, does })
     } }
     for k in o.all.keys() { let own = o.all.lookup(k) ?? Own { path: "", form: .Domain { base: "" } }
         if own.form is .Composite { fields } { for f in fields { if o.sql(f.typ) is .None { o.wrong(f.at, "PG0201", "no SQL type stands for `${f.typ}`") } } } }
     o
 }
-priv fn Owns.wrong(mut o: Owns, at: source.Span, code: str, why: str) { o.problems.push(Problem { code: code.clone(), at: at_span(at), why: why.clone() }) }
+pub fn Owns.wrong(mut o: Owns, at: source.Span, code: str, why: str) { o.problems.push(Problem { code: code.clone(), at: at_span(at), why: why.clone() }) }
 priv fn base_of(t: str) -> str { t[0..t.find(" where ") ?? t.len()].trim().clone() }
 priv fn field_type(f: source.Member) -> str { match f.kind { .Field(t) => t.text.clone(), _ => "" } }
 priv fn field_span(f: source.Member) -> source.Span { match f.kind { .Field(t) => t.span.clone(), _ => f.span.clone() } }
@@ -109,7 +115,7 @@ pub fn Owns.reads(o: Owns, typ: str, w: str) -> str {
     let lent = typ.starts_with("view ")
     if o.form(t) is .Some(f) {
         let name = joined_name(t)
-        return match f { .Enum { .. } => "${name}_in(pgood.label_in(cx_, $w)?)?", .Composite { .. } => "${name}_in(cx_, $w)?", .Domain { base } => "${name}_in(${o.reads(base, w)})?" }
+        return match f { .Fixed { .. } => "pgood.fixed_in<$t>($w)", .Packed { .. } => "pgood.packed_in<$t>(pgood.value<pgood.Bytea>(cx_, $w).as_bytes()?)?", .Enum { .. } => "${name}_in(pgood.label_in(cx_, $w)?)?", .Composite { .. } => "${name}_in(cx_, $w)?", .Domain { base } => "${name}_in(${o.reads(base, w)})?" }
     }
     if t == "str" { return "pgood.value<pgood.Text>(cx_, $w).as_str()?${if lent { "" } else { ".to_owned()" }}" }
     if t == "[u8]" || t == "Vec<u8>" { return "pgood.value<pgood.Bytea>(cx_, $w).as_bytes()?${if t == "[u8]" { "" } else { ".to_vec()" }}" }
@@ -123,7 +129,7 @@ pub fn Owns.reads(o: Owns, typ: str, w: str) -> str {
 /// Blood that makes a word of `x`, which is a `t` and not an Option. `oid`: the SQL type that it must have.
 pub fn Owns.writes(o: Owns, typ: str, x: str, oid: str) -> str {
     let t = unviewed(typ)
-    if o.form(t) is .Some(f) { return if f is .Domain { base } { o.writes(base, x, oid) } else { "${joined_name(t)}_out($x, $oid)?" } }
+    if o.form(t) is .Some(f) { return match f { .Domain { base } => o.writes(base, x, oid), .Fixed { .. } => "pgood.fixed_out($x)?", .Packed { .. } => "pgood.packed_out($x)?", _ => "${joined_name(t)}_out($x, $oid)?" } }
     if handle(t) is .Some((_, _, as_)) { return if as_.is_empty() { "$x.datum().v" } else { "$x.text().datum().v" } }
     match t {
         "str" => return "pgood.text_out($x)?", "[u8]" | "Vec<u8>" => return "pgood.bytes_out($x)?", "pgsys.Oid" => return "$x.v.to_u64()"
@@ -136,8 +142,8 @@ pub fn Owns.writes(o: Owns, typ: str, x: str, oid: str) -> str {
 /// Whether `writes` uses the SQL type's number: those of the author have a new one in each database.
 pub fn Owns.typed(o: Owns, typ: str) -> bool {
     let t = unviewed(inside(typ, "Option<", ">") ?? typ)
-    if o.form(t) is .Some(f) { return if f is .Domain { base } { o.typed(base) } else { true } }
-    match list_of(t) { .Some(e) => o.typed(e), .None => false }
+    if o.form(t) is .Some(f) { return match f { .Domain { base } => o.typed(base), .Fixed { .. } | .Packed { .. } => false, _ => true } }
+    list_of(t).is_some()
 }
 
 /// The functions that `reads` and `writes` call.
@@ -146,7 +152,7 @@ pub fn Owns.functions(o: Owns) -> str {
     let paths: Vec<str> = [k.clone() for k in o.all.keys()]
     paths.sort()
     for p in paths { if o.form(p) is .Some(f) { out.push(match f {
-        .Enum { labels } => enum_functions(p, labels), .Composite { fields } => o.composite_functions(p, fields), .Domain { base } => domain_function(p, base)
+        .Enum { labels } => enum_functions(p, labels), .Composite { fields } => o.composite_functions(p, fields), .Domain { base } => domain_function(p, base), _ => ""
     }) } }
     out
 }

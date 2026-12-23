@@ -1,0 +1,6 @@
+/// Enums, composites and domains: SQL types that are Blood types.
+Package {
+    name: "version"
+    src: "src"
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}

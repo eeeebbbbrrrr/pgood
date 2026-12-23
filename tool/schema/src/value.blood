@@ -85,6 +85,7 @@ pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool) -> Option<Taken> {
     } else {
         let .Some(sql) = o.sql(t) else { return .None }
         k = Taken { sql: .Some(sql), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: o.reads(t, "a$n"), null: "a$n == 0", fallible: true }
+        if o.form(t) is .Some(.Fixed { .. }) { k.fallible = false; if own is .None || (own ?? "").starts_with("view ") { k.value = "pgood.lend<pgood.Context, $t>(cx_, a$n)" } }
         // Without a guard, like all that C does here.
         if o.form(t) is .Some(.Enum { .. }) { k.gives = ["$unless_null(uint64) DirectFunctionCall1(enum_out, PG_GETARG_DATUM($n))"]; k.value = "${joined_name(t)}_in(pgood.label_at(cx_, a$n)?)?" }
     }

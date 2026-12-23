@@ -52,3 +52,12 @@ test "a set is what the last parameter takes" {
     let s = flat(sql_for("@pg.fn(returns_table: \"n, word\", rows: 10) pub fn f(a: i32, row: (i32, Option<view str>) -> () fails E) fails { E } { }\n@pg.fn pub fn g(row: i64 -> ()) { }"))
     assert s.contains("f(a int4) RETURNS TABLE (n int4, word text)") && s.contains("ROWS 10") && s.contains("g() RETURNS SETOF int8")
 }
+test "a custom type, its classes and its casts" {
+    let made = "@repr(C) @derive(Copy, Ord) pub struct V { a: i64, b: [i16; 3], c: u8, d: bool }\nimpl pgood.InOut for V { }"
+    let s = flat(sql_for("@pg.type(name: \"ver\", category: \"V\") @pg.ordered @pg.hashed @pg.cast(inout, from: str, implicit) $made"))
+    assert s.contains("CREATE TYPE ver ( INPUT = ver_in, OUTPUT = ver_out, INTERNALLENGTH = 16, ALIGNMENT = double, STORAGE = plain, CATEGORY = 'V' )")
+    assert s.contains("AS 'MODULE_PATHNAME', 'entry_pgood_type_geo_V_in'") && s.contains("DEFAULT FOR TYPE ver USING btree") && s.contains("DEFAULT FOR TYPE ver USING hash")
+    assert s.contains("CREATE CAST (text AS ver) WITH INOUT AS IMPLICIT;")
+    let packed = flat(sql_for("@pg.type @derive(bind.Pack) pub struct P { a: str }\nimpl pgood.InOut for P { }\nimpl pgood.Binary for P { }"))
+    assert packed.contains("RECEIVE = p_recv, SEND = p_send, INTERNALLENGTH = VARIABLE, ALIGNMENT = int4, STORAGE = extended")
+}

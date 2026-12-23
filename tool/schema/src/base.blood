@@ -1,0 +1,153 @@
+/// `@pg.type`, `@pg.ordered`, `@pg.hashed` and casts without a function (04, sections 7.1 to 7.3): how a type of the author is
+/// stored, and the C functions through which Postgres reads, writes, orders and hashes it.
+namespace schema
+
+/// The size and alignment in C of a field of plain type, which has no byte that means nothing.
+priv fn plain_size(t: str) -> Option<(u64, u64)> {
+    if inside(t, "[", "]") is .Some(x) {
+        let at = x.find(";") catch { _ => return .None }
+        let (one, align) = plain_size(x[0..at].trim().clone())?
+        return .Some((one * (try { std.num.parse_u64(x[at + 1..x.len()].trim())? } catch { _ => return .None }), align))
+    }
+    match t { "i8" | "u8" | "bool" => .Some((1, 1)), "i16" | "u16" => .Some((2, 2)), "i32" | "u32" | "f32" | "pgsys.Oid" => .Some((4, 4)), "i64" | "u64" | "f64" => .Some((8, 8)), _ => .None }
+}
+/// Blood lays out a `@repr(C)` struct as C does, so its size is known here.
+pub fn Owns.base_form(mut o: Owns, i: source.Item, members: Vec<source.Member>) -> Form {
+    let fields = [Field { name: f.name.clone(), typ: o.full(i.namespace_, field_type(f)), at: field_span(f) } for f in members]
+    if i.derives("Pack") { return .Packed { fields } }
+    if !(i.attributes.any { a => a == "repr(C)" || a.starts_with("repr(C,") }) || !i.derives("Copy") {
+        o.wrong(i.span, source.UNFIT, "`${i.name()}` needs `@repr(C) @derive(Copy)` to be stored as it is in memory, or `@derive(bind.Pack)` to be packed into bytes")
+        return .Packed { fields }
+    }
+    let (at, most): (u64, u64) = (0, 1)
+    for f in fields {
+        let .Some((size, align)) = plain_size(f.typ) else { o.wrong(f.at, source.UNFIT, "a `@repr(C)` type of SQL holds numbers, `bool` and arrays of these: `${f.typ}` needs `@derive(bind.Pack)` in place of `@repr(C)`"); continue }
+        if at % align != 0 { o.wrong(f.at, source.UNFIT, "${align - at % align} unused bytes come before `${f.name}`, and Postgres compares all bytes: put the largest fields first, or fill the gap with a field") }
+        at = (at + align - 1) / align * align + size
+        most = std.num.max(most, align)
+    }
+    if at == 0 { o.wrong(i.span, source.UNFIT, "a type of SQL needs a field") }
+    if at % most != 0 { o.wrong(i.span, source.UNFIT, "${most - at % most} unused bytes come after the last field, and Postgres compares all bytes: fill them with a field") }
+    .Fixed { size: at, align: match most { 1 => "char", 2 => "int2", 4 => "int4", _ => "double" }, fields }
+}
+/// What starts the names in C of what belongs to a type.
+priv fn type_symbol(path: str) -> str { "pgood_type_${joined_name(path)}" }
+
+/// The entity of @pg.type.
+pub fn Reader.base_type(mut r: Reader, i: source.Item, n: source.Note, own: Own) -> What {
+    if !own.does.contains("InOut") { r.wrong(i, "`${i.name()}` needs `impl pgood.InOut for ${i.name()}`: how it is read from text, and written") }
+    let b = BaseType { symbol: "entry_${type_symbol(i.path)}", binary: own.does.contains("Binary"), category: some(n.text("category")), preferred: n.has("preferred"), delimiter: some(n.text("delimiter")) }
+    if own.form is .Fixed { size, align, .. } {
+        b.length = .Some(size); b.align = align.clone(); b.storage = "plain"
+        if !n.text("align").is_empty() && n.text("align") != align { r.wrong(i, "`${i.name()}` has the alignment \"$align\" in memory") }
+    } else if !n.text("align").is_empty() { b.align = n.text("align") }
+    if !n.text("storage").is_empty() { b.storage = n.text("storage") }
+    .Base(b)
+}
+pub fn Reader.wrong(mut r: Reader, i: source.Item, why: str) { r.problems.push(Problem { code: source.UNFIT, at: at_span(i.span), why: why.clone() }) }
+/// @pg.ordered and @pg.hashed.
+pub fn Reader.class(mut r: Reader, i: source.Item, n: source.Note) {
+    let .Some(own) = r.own.all.lookup(i.path) else { r.wrong(i, "@pg.${n.name} needs @pg.type on the same struct"); return }
+    if !(own.form is .Fixed { .. } | .Packed { .. }) { r.wrong(i, "Postgres orders and hashes this type by itself: @pg.${n.name} is for @pg.type"); return }
+    let symbol = "entry_${type_symbol(i.path)}"
+    if n.name == "ordered" {
+        if !own.does.contains("Ord") { r.wrong(i, "@pg.ordered needs an order: add `Ord` and `Eq` to `@derive`, or write `impl std.Ord for ${i.name()}`") }
+    } else if !own.does.contains("HashKey") && r.own.key(own) is .None {
+        r.wrong(i, "@pg.hashed cannot tell which bytes of `${i.name()}` count: write `impl pgood.HashKey for ${i.name()}`")
+    }
+    let e = r.entity(i, if n.name == "ordered" { .Ordered { of: i.path.clone(), symbol } } else { .Hashed { of: i.path.clone(), symbol } })
+    e.at = at_span(n.span)
+    e.name = ""
+    r.out.push(e)
+}
+/// @pg.cast(inout, to: str) or (binary, from: i64) on a type: the side that is not named is the type itself.
+pub fn Reader.cast(mut r: Reader, i: source.Item, n: source.Note) {
+    let used: CastUse = if n.has("implicit") { .Implicit } else if n.has("assignment") { .Assignment } else { .Explicit }
+    let e = r.entity(i, .Cast(Cast { by: .Function { path: i.path.clone() }, used }))
+    let ways = ["inout", "binary"].to_vec().filter { w => n.has(w) }
+    let named = ["from", "to"].to_vec().filter { w => n.get(w).is_some() }
+    if i.kind is .Function(_) {
+        if !ways.is_empty() || !named.is_empty() { r.wrong(i, "a cast by a function has the types of the function: `inout`, `binary`, `from` and `to` are for a cast on a type") }
+    } else {
+        if ways.len() != 1 || named.len() != 1 { r.wrong(i, "a cast on a type is `inout` or `binary`, and has `from` or `to`: @pg.cast(inout, to: str)"); return }
+        let other = r.side(i, n, named[0])
+        let own = r.own.sql(i.path) ?? plain("text")
+        let (from, to) = if named[0] == "from" { (other, own) } else { (own, other) }
+        e.what = .Cast(Cast { by: if ways[0] == "inout" { .InOut { from, to } } else { .Binary { from, to } }, used })
+        e.at = at_span(n.span)
+    }
+    r.out.push(e)
+}
+pub fn Reader.side(mut r: Reader, i: source.Item, n: source.Note, key: str) -> Type {
+    let name = match n.get(key) { .Some(.Name(w)) => w.clone(), _ => "" }
+    match r.own.sql(r.own.full(i.namespace_, name)) { .Some(t) => t, .None => { r.problems.push(no_type(source.TypeText { text: name, span: n.span.clone() })); plain("text") } }
+}
+
+/// The bytes that stand for `x` in a hash, in Blood, if its order is derived and all that it holds is plain: `(true, ..)` if
+/// they come from the value, `(false, _)` if the stored bytes serve.
+pub fn Owns.key(o: Owns, own: Own) -> Option<(bool, str)> {
+    if !own.does.contains("derived") { return .None }
+    match own.form {
+        .Fixed { fields, .. } => {
+            let floats = false
+            let same: Vec<str> = []
+            for f in fields {
+                if f.typ.starts_with("[f") { return .None }
+                if f.typ == "f64" || f.typ == "f32" { floats = true; same.push("${f.name}: pgood.one_${f.typ}(x.${f.name})") } else { same.push("${f.name}: x.${f.name}") }
+            }
+            .Some((true, if floats { "pgood.bytes_of<${own.path}>(${own.path} { ${std.text.join(same, ", ")} })" } else { "pgood.bytes_of<${own.path}>(x)" }))
+        }
+        .Packed { fields } => {
+            for f in fields { let t = inside(f.typ, "Option<", ">") ?? f.typ
+                let one = list_of(t) ?? t
+                if !(one == "str" || (plain_size(one).is_some() && !one.starts_with("f") && !one.starts_with("["))) { return .None } }
+            .Some((false, ""))
+        }
+        _ => .None
+    }
+}
+
+/// The functions that Postgres calls for a type.
+pub fn Glue.add_type(mut g: Glue, i: source.Item) {
+    let .Some(own) = g.own.all.lookup(i.path) else { return }
+    if !(own.form is .Fixed { .. } | .Packed { .. }) { return }
+    let (t, s) = (i.path.clone(), type_symbol(i.path))
+    let read = match g.own.taken(t, 0, true) { .Some(k) => k.value, .None => return }
+    let word: Vec<str> = ["uint64"]
+    let first: Vec<str> = ["(uint64) PG_GETARG_DATUM(0)"]
+    // `parse` gets text of its own: Blood does not let a function split text that it was lent.
+    g.body("${s}_in", "a0: u64, a0_1: u64, soft_: u64", "u64", "let t_ = pgood.text_in(cx_, a0, a0_1)?.to_owned(); let x: $t = pgood.InOut.parse(t_)?; ${g.own.writes(t, "x", "")}", "pgood.hand_over_softly(e, soft_); 0u64")
+    g.entry("${s}_in", "uint64", ["uint64", "uint64", "uint64"], ["(uint64) s0", "strlen(s0)", "PGOOD_SOFT()"], "(Datum) ", "\tchar\t   *s0 = PG_GETARG_CSTRING(0);\n", "", "; fcinfo->isnull = c_.isnull")
+    g.body("${s}_out", "a0: u64", "u64", "pgood.cstring_out(pgood.InOut.print($read))?", "")
+    g.entry("${s}_out", "uint64", word, first, "(Datum) ", "", "", "")
+    if own.does.contains("Binary") {
+        g.body("${s}_recv", "a0: u64, a0_1: u64", "u64", "let x: $t = pgood.Binary.recv(pgood.bytes_in(cx_, a0, a0_1))?; ${g.own.writes(t, "x", "")}", "")
+        g.entry("${s}_recv", "uint64", ["uint64", "uint64"], ["(uint64) (b0->data + b0->cursor)", "b0->len - b0->cursor"], "(Datum) ", "\tStringInfo\tb0 = (StringInfo) PG_GETARG_POINTER(0);\n", "", "; b0->cursor = b0->len")
+        g.body("${s}_send", "a0: u64", "u64", "pgood.bytes_out(pgood.Binary.send($read))?", "")
+        g.entry("${s}_send", "uint64", word, first, "(Datum) ", "", "", "")
+    }
+    if i.note("ordered").is_some() {
+        let second = read.replace("a0", "a1")
+        let two: Vec<str> = ["uint64", "uint64"]
+        let both: Vec<str> = ["(uint64) PG_GETARG_DATUM(0)", "(uint64) PG_GETARG_DATUM(1)"]
+        for (name, is) in [("cmp", ""), ("lt", " < 0"), ("le", " <= 0"), ("eq", " == 0"), ("ne", " != 0"), ("ge", " >= 0"), ("gt", " > 0")] {
+            let (abi, c, made) = if name == "cmp" { ("i32", "int32", "Int32GetDatum") } else { ("bool", "bool", "BoolGetDatum") }
+            g.body("${s}_$name", "a0: u64, a1: u64", abi, "pgood.compare<$t>($read, $second)$is", "")
+            g.entry("${s}_$name", c, two, both, made, "", "", "")
+        }
+    }
+    if i.note("hashed").is_some() {
+        let (before, key) = if own.does.contains("HashKey") { ("", "pgood.HashKey.key($read)") } else { match g.own.key(own) { .Some((true, k)) => ("let x = $read; ", k), _ => ("", "pgood.value<pgood.Bytea>(cx_, a0).as_bytes()?") } }
+        g.body("${s}_hash", "a0: u64", "i32", "${before}pgood.hash($key)", "")
+        g.entry("${s}_hash", "int32", word, first, "Int32GetDatum", "", "", "")
+        g.body("${s}_hash_extended", "a0: u64, a1: i64", "i64", "${before}pgood.hash_seeded($key, a1)", "")
+        g.entry("${s}_hash_extended", "int64", ["uint64", "int64"], ["(uint64) PG_GETARG_DATUM(0)", "PG_GETARG_INT64(1)"], "Int64GetDatum", "", "", "")
+    }
+}
+/// An export of glue that can fail. `failed`: what it does then, if not the usual.
+pub fn Glue.body(mut g: Glue, symbol: str, params: str, abi: str, body: str, failed: str) {
+    let cx = if body.contains("cx_") { "let h_ = pgood.here(); let cx_ = h_.cx(); " } else { "" }
+    let zero = match abi { "bool" => "false", _ => "0$abi" }
+    let all = if body.contains("?") { "$cx${"try { $body } catch { e => { ${if failed.is_empty() { "pgood.hand_over(e); $zero" } else { failed }} } }"}" } else { "$cx$body" }
+    g.blood.push("@export(\"$symbol\") pub fn $symbol($params) -> $abi ${g.provided(all)}\n")
+}

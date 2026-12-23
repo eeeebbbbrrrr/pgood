@@ -15,3 +15,5 @@ nothrow GetCurrentTransactionNestLevel
 nothrow IsTransactionState
 nothrow GetDatabaseEncoding
 nothrow message_level_is_interesting
+nothrow hash_bytes
+nothrow hash_bytes_extended

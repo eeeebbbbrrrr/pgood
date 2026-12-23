@@ -1,0 +1,56 @@
+/// Types with @pg.type (03 section 9): what examples/version does not show.
+namespace runtime_tests
+
+/// Floats: `-0` equals `0`, and NaN equals NaN and comes last, as in Postgres.
+@pg.type @pg.ordered @pg.hashed @pg.cast(inout, to: str, assignment)
+@repr(C) @derive(Copy, Eq, Ord) pub struct Measure { pub value: f64, pub weight: f32, pub kind: i16, pub more: [u8; 2] }
+impl pgood.InOut for Measure {
+    fn parse(text: str) -> Measure fails { pgood.Error } { Measure { value: std.num.parse_f64(text) catch { _ => fail pgood.bad_input("measure", text) }, weight: 1.0, kind: 7, more: [1, 2] } }
+    fn print(m: Measure) -> str { "${m.value}" }
+}
+/// Compared without regard to case, so the author says what is hashed.
+@pg.type(category: "S", storage: "external") @pg.ordered @pg.hashed
+@derive(bind.Pack) pub struct Label { pub text: str }
+priv fn folded(l: Label) -> str { std.text.lower(l.text) }
+impl std.Ord for Label {
+    fn cmp(a: Label, b: Label) -> std.Ordering { std.Ord.cmp(folded(a), folded(b)) }
+    fn unordered(_l: Label) -> bool { false }
+}
+impl pgood.HashKey for Label { fn key(l: Label) -> Vec<u8> { std.bytes.of_str(folded(l)) } }
+impl pgood.InOut for Label {
+    fn parse(text: str) -> Label fails { pgood.Error } { Label { text: text.clone() } }
+    fn print(l: Label) -> str { l.text.clone() }
+}
+/// The bytes of a number, for the cast without a function.
+@pg.type @pg.cast(binary, to: Second)
+@repr(C) @derive(Copy) pub struct First { pub n: i64 }
+@pg.type
+@repr(C) @derive(Copy) pub struct Second { pub n: i64 }
+impl pgood.InOut for First { fn parse(text: str) -> First fails { pgood.Error } { First { n: text.len().to_i64() } } fn print(x: First) -> str { "${x.n}" } }
+impl pgood.InOut for Second { fn parse(text: str) -> Second fails { pgood.Error } { Second { n: -text.len().to_i64() } } fn print(x: Second) -> str { "second ${x.n}" } }
+
+@pg.fn pub fn heavier(m: Option<Measure>, all: [Measure]) -> Vec<Option<Measure>> {
+    let out: Vec<Option<Measure>> = [m]
+    for x in all { out.push(.Some(Measure { value: x.value * 2.0, ..x })) }
+    out
+}
+@pg.fn pub fn labels(ls: [Option<Label>]) -> str { std.text.join([match l { .Some(x) => x.text.clone(), .None => "-" } for l in ls], "|") }
+
+@pg.test pub fn floats_order_and_hash_as_in_postgres() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select array_agg(m order by m) from unnest('{NaN,1,-0.0,-5}'::measure[]) m")? == "{-5.0,-0.0,1.0,NaN}"
+    assert pgood.testing.Server.value("select '-0'::measure = '0' and measure_hash('-0') = measure_hash('0') and measure_hash_extended('-0', 5) = measure_hash_extended('0', 5)")? == "t"
+    assert pgood.testing.Server.value("select 'NaN'::measure = 'NaN' and measure_hash('NaN') = measure_hash('-NaN')")? == "t"
+    // The low half of the seeded hash with seed 0 is the plain one: hash partitions and indexes agree.
+    assert pgood.testing.Server.value("select bool_and((measure_hash_extended(m, 0) & 4294967295) = (measure_hash(m)::int8 & 4294967295)) from (select n::text::measure m from generate_series(1, 100) n) x")? == "t"
+}
+@pg.test pub fn an_authors_key_goes_with_an_authors_order() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select count(distinct x) || ' ' || (label_hash('Ab') = label_hash('aB')) from unnest('{Tea,TEA,milk}'::label[]) x")? == "2 true"
+    let _ = pgood.testing.Server.value("create temp table l as select (chr(65 + n % 26) || n / 52)::label as l from generate_series(0, 5199) n")?
+    let _ = pgood.testing.Server.value("set local enable_mergejoin = off")?
+    assert pgood.testing.Server.value("select count(*) from l join (values ('a7'::label), ('Z99')) v(l) using (l)")? == "4"
+}
+@pg.test pub fn everywhere_a_value_can_stand() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select heavier(null, '{1,2.5}')")? == "{NULL,2.0,5.0}"
+    assert pgood.testing.Server.value("select labels('{a,NULL,b}')")? == "a|-|b"
+    assert pgood.testing.Server.value("select '4'::measure::text || '7 letters'::first::second::text")? == "4.0second 9"
+}

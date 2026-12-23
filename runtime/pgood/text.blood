@@ -114,3 +114,8 @@ pub fn name_out(s: str) -> u64 needs { pgsys.Raw } fails { Error } {
     for i in 0..n { name.write_at(i, from.read_at(i)) }
     name.raw()
 }
+/// A C string, as the output function of a type gives.
+pub fn cstring_out(s: str) -> u64 needs { pgsys.Raw } fails { Error } {
+    let (p, n) = to_server(s)?
+    pgsys.pnstrdup(std.ffi.MutPtr.from_raw(p), n)?.raw()
+}

@@ -79,7 +79,7 @@ test "a signature is read as written" {
 }
 test "structs, enums, refined types, services and what stands alone" {
     let i = items("@pg.type(name: \"p\") @repr(C)\npub struct P { pub x: f64\n}\n@pg.enum pub enum E { @pg.label(\"one\") A\n @pg.other B(u32, str), C { n: i32 } }\n@pg.domain(check: \"value < 9\") pub type D = u64 where self < 9\n@pg.settings(prefix: \"g\")\npub service S {\n    /// Most.\n    @pg.guc(default: 1) fn most() -> i32\n    fn other() -> str;\n}\n@pg.sql(name: \"t\", \"\"\"\n    select 1;\n    \"\"\")\npub fn plain() { }")
-    assert std.text.join([shown(x) for x in i], " ") == "a.P:3 a.E:5 a.D:7 a.S:9 t:14"
+    assert std.text.join([shown(x) for x in i], " ") == "a.P:3 a.E:5 a.D:7 a.S:9 t:14 a.plain:17"
     assert i[0].kind is .Struct { fields, .. } && fields.len() == 1 && fields[0].kind is .Field(t) && t.text == "f64"
     assert i[1].kind is .Enum { variants, .. } && [v.name.clone() for v in variants] == ["A", "B", "C"] && variants[0].notes.len() == 1 && variants[1].kind is .Variant(p) && p.len() == 2
     assert i[2].kind is .Refined(b) && b.text == "u64"

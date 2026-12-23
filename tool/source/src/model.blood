@@ -18,11 +18,23 @@ namespace source
     Refined(TypeText)
     Service { operations: Vec<Member>, external: bool }
     Namespace
+    /// `impl of for path`: `path` is the type.
+    Impl { of: str }
     /// An annotation that stands alone. It is the only one in `notes`.
     Alone
 }
 /// `path` is the full name, and `namespace_` where the type texts must be resolved. `notes` has no `@pg.only`: that is `gate`.
-@derive(Eq, Show) pub struct Item { pub path: str, pub namespace_: str, pub kind: ItemKind, pub doc: str, pub gate: Gate, pub notes: Vec<Note>, pub span: Span }
+/// `attributes` are Blood's own, such as `derive(Copy, Eq)`. Functions and impls are here without annotations too, because an
+/// annotation can need them: the step of an aggregate, how a type is read.
+@derive(Eq, Show) pub struct Item { pub path: str, pub namespace_: str, pub kind: ItemKind, pub doc: str, pub gate: Gate, pub notes: Vec<Note>, pub span: Span, pub attributes: Vec<str> = [] }
+/// Whether `@derive(..)` names this trait, with or without its namespace.
+pub fn Item.derives(i: source.Item, name: str) -> bool {
+    let near = "$name"
+    let far = ".$name"
+    for a in i.attributes { if a.starts_with("derive(") { let names = a[7..a.len() - 1].clone(); for t in names.split(",") { let one = t.trim()
+        if one == near || one.ends_with(far) { return true } } } }
+    false
+}
 pub fn Item.note(i: source.Item, name: str) -> Option<Note> { i.notes.find { n => n.name == name } }
 pub fn Item.name(i: source.Item) -> str { let from = try { i.path.rfind(".")? + 1 } catch { _ => 0 }
     i.path[from..i.path.len()].clone() }
@@ -123,6 +135,7 @@ priv fn Reading.declaration(mut r: Reading, run: Run, doc: str, gate: Gate) {
         k += 1 }
     let what = r.l.word(k)
     let place = match what { "fn" => "function", "struct" | "enum" | "type" | "service" => what.clone(), _ => "" }
+    if what == "impl" { r.implementation(k, gate) }
     if place.is_empty() {
         for i in run.notes { if r.l.note(i) is .Some(n) && n.name != "only" { for p in check_note(n, if what.is_empty() { "" } else { what }) { r.problems.push(p.clone()) } } }
         let _ = r.notes(Run { notes: run.notes.filter { i => r.l.note(i) is .Some(n) && n.name == "only" }, docs: [], ..run }, "any")
@@ -135,7 +148,7 @@ priv fn Reading.declaration(mut r: Reading, run: Run, doc: str, gate: Gate) {
     if generic { at = (r.l.type_arguments(at) ?? at) + 1 }
     let notes = r.notes(run, place)
     let kind: ItemKind = match place {
-        "function" => { if notes.is_empty() && !r.noted_inside(at) { return }
+        "function" => { if notes.is_empty() && !public && !r.noted_inside(at) { return }
             .Function(r.signature(at, generic)) }
         "struct" => .Struct { fields: r.members(at, "field"), generic }
         "enum" => .Enum { variants: r.members(at, "variant"), generic }
@@ -143,9 +156,27 @@ priv fn Reading.declaration(mut r: Reading, run: Run, doc: str, gate: Gate) {
         _ => .Refined(r.type_text(at + 1, r.l.tokens.len() - 1).0)
     }
     let inside = match kind { .Function(s) => s.params.any { p => !p.notes.is_empty() }, .Struct { fields: m, .. } | .Enum { variants: m, .. } | .Service { operations: m, .. } => m.any { x => !x.notes.is_empty() }, _ => false }
-    if notes.is_empty() && !inside { return }
+    if notes.is_empty() && !inside && !(public && kind is .Function(_)) { return }
     if !public { r.wrong(k + 1, UNFIT, "`$name` must be `pub`: the code that pgood writes for it is in another package") }
-    r.items.push(Item { path: "${r.space}.$name", namespace_: r.space.clone(), kind, doc: doc.clone(), gate, notes, span: head })
+    r.items.push(Item { path: "${r.space}.$name", namespace_: r.space.clone(), kind, doc: doc.clone(), gate, notes, span: head, attributes: r.attributes(run) })
+}
+priv fn Reading.attributes(r: Reading, run: Run) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in run.first..run.unit {
+        if !r.l.is(i, "@") { continue }
+        let (name, at) = r.path(i + 1)
+        out.push(if r.l.is(at, "(") && !r.l.tokens[at].newline { "$name${r.l.text.s[r.l.tokens[at].lo..r.l.tokens[r.l.tokens[at].mate].hi]}" } else { name })
+    }
+    out
+}
+/// `impl pgood.InOut for Point`, from the token `impl`.
+priv fn Reading.implementation(mut r: Reading, i: u64, gate: Gate) {
+    let (of, at) = r.path(i + 1)
+    if r.l.is(at, "<") { at = (r.l.type_arguments(at) ?? at) + 1 }
+    if !r.l.is(at, "for") { return }
+    let (name, end) = r.path(at + 1)
+    let path = if name.contains(".") { name } else { "${r.space}.$name" }
+    r.items.push(Item { path, namespace_: r.space.clone(), kind: .Impl { of }, doc: "", gate, notes: [], span: r.l.text.span(r.l.tokens[i].lo, r.l.tokens[end - 1].hi) })
 }
 /// Whether an annotation stands in the brackets at `i`.
 priv fn Reading.noted_inside(r: Reading, i: u64) -> bool {

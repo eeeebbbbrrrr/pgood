@@ -17,8 +17,9 @@ pub fn entities(items: Vec<source.Item>, exports: Vec<source.Export>, sql: Map<s
                 r.out.push(e) }
             "fn" => if (exports.find { e => e.full_name() == i.path }) is .Some(e) { r.function(i, n, e) }
             "operator" => r.operator(i, n)
-            "cast" => r.out.push(r.entity(i, .Cast(Cast { by: .Function { path: i.path.clone() }, used: if n.has("implicit") { .Implicit } else if n.has("assignment") { .Assignment } else { .Explicit } })))
-            "enum" | "composite" | "domain" => r.own_type(i, n)
+            "cast" => r.cast(i, n)
+            "enum" | "composite" | "domain" | "type" => r.own_type(i, n)
+            "ordered" | "hashed" => r.class(i, n)
             "sql" => r.custom(i, n, value(n))
             "sql_file" => r.custom(i, n, sql.lookup(value(n)) ?? "")
             _ => {}
@@ -28,7 +29,7 @@ pub fn entities(items: Vec<source.Item>, exports: Vec<source.Export>, sql: Map<s
     if !problems.is_empty() { fail Problems { all: problems } }
     out
 }
-priv struct Reader { own: Owns, paths: Set<str>, schemas: Map<str, str>, sql: Map<str, str>, major: u32, out: Vec<Entity>, problems: Vec<Problem> }
+pub struct Reader { own: Owns, paths: Set<str>, schemas: Map<str, str>, sql: Map<str, str>, major: u32, out: Vec<Entity>, problems: Vec<Problem> }
 
 /// Custom SQL without a name has its place for one, which nobody can require.
 priv fn path_of(i: source.Item) -> str {
@@ -41,7 +42,7 @@ priv fn value(n: source.Note) -> str { n.text("") }
 priv fn some(s: str) -> Option<str> { if s.is_empty() { .None } else { .Some(s.clone()) } }
 priv fn number(n: source.Note, key: str) -> Option<str> { match n.get(key) { .Some(.Int(v)) => .Some("$v"), .Some(.Float(v)) => .Some("$v"), _ => .None } }
 
-priv fn Reader.entity(r: Reader, i: source.Item, what: What) -> Entity {
+pub fn Reader.entity(r: Reader, i: source.Item, what: What) -> Entity {
     Entity { path: path_of(i), at: at_span(i.span), doc: i.doc.clone(), schema: r.schemas.lookup(i.namespace_) ?? "", name: i.name(), after: [], what: what.clone() }
 }
 /// What a name means where it is written: something of the same namespace, else a full path.
@@ -152,6 +153,7 @@ priv fn Reader.own_type(mut r: Reader, i: source.Item, n: source.Note) {
         .Domain { base } => { let .Some(ty) = r.own.sql(base) else { if i.kind is .Refined(t) { r.problems.push(no_type(source.TypeText { text: base.clone(), span: t.span.clone() })) }
                 return }
             .Domain { base: ty, check: n.text("check"), not_null: n.has("not_null") } }
+        .Fixed { .. } | .Packed { .. } => r.base_type(i, n, own)
     }
     let e = r.entity(i, what)
     e.name = type_name(i, n)

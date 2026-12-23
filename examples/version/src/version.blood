@@ -1,0 +1,104 @@
+/// Versions of software, such as `1.10.2`. As text, 1.10.2 comes before 1.9.0. As a `version` it comes after, in `ORDER BY`,
+/// in comparisons, in indexes and in `max` of a sorted list.
+namespace version
+
+/// Three numbers: what may break, what is new, and what is fixed.
+@pg.type @pg.ordered @pg.hashed
+@pg.cast(inout, from: str)
+@repr(C) @derive(Copy, Eq, Ord, Show) pub struct Version { pub major: i32, pub minor: i32, pub patch: i32 }
+
+/// Missing parts are 0: `2.1` is `2.1.0`.
+impl pgood.InOut for Version {
+    fn parse(text: str) -> Version fails { pgood.Error } {
+        let n: Vec<i32> = []
+        for part in text.split(".") { n.push(std.num.parse_i32(part) catch { _ => fail pgood.bad_input("version", text) }) }
+        if n.len() > 3 || (n.any { x => x < 0 }) { fail pgood.bad_input("version", text) }
+        while n.len() < 3 { n.push(0) }
+        Version { major: n[0], minor: n[1], patch: n[2] }
+    }
+    fn print(v: Version) -> str { "${v.major}.${v.minor}.${v.patch}" }
+}
+impl pgood.Binary for Version {
+    fn recv(b: [u8]) -> Version fails { pgood.Error } {
+        if b.len() != 12 { fail pgood.Error.new(pgsys.ERRCODE_INVALID_BINARY_REPRESENTATION, "a version has 12 bytes, not ${b.len()}") }
+        Version { major: std.bytes.load_u32_be(b, 0).to_i32(), minor: std.bytes.load_u32_be(b, 4).to_i32(), patch: std.bytes.load_u32_be(b, 8).to_i32() }
+    }
+    fn send(v: Version) -> Vec<u8> {
+        let out: Vec<u8> = []
+        for n in [v.major, v.minor, v.patch] { for i in 0u32..4u32 { out.push(((n.to_u32() >> (24 - i * 8)) & 255).to_u8()) } }
+        out
+    }
+}
+
+/// Whether code that was written for `wanted` works with `v`: nothing that may break has changed.
+@pg.fn(immutable, parallel_safe)
+@pg.operator(name: "~>")
+pub fn fits(v: Version, wanted: Version) -> bool { v.major == wanted.major && !(v < wanted) }
+
+/// What a release is called, and what is in it.
+@pg.type
+@derive(Eq, Ord, bind.Pack) pub struct Release { pub name: str, pub changes: Vec<str> }
+
+/// `name: change, change`
+impl pgood.InOut for Release {
+    fn parse(text: str) -> Release fails { pgood.Error } {
+        let at = text.find(":") catch { _ => fail pgood.bad_input("release", text) }
+        let list = text[at + 1..text.len()].clone()
+        Release { name: text[0..at].trim().clone(), changes: [c.trim().clone() for c in list.split(",")] }
+    }
+    fn print(r: Release) -> str { "${r.name}: ${std.text.join(r.changes, ", ")}" }
+}
+
+/// The release with one more change.
+@pg.fn(immutable, parallel_safe)
+@pg.operator(name: "+")
+pub fn add_change(r: Release, change: view str) -> Release {
+    let changes = r.changes.clone()
+    changes.push(change.to_owned())
+    Release { name: r.name.clone(), changes }
+}
+
+// ---- tests
+
+test "what is printed is read again" {
+    for t in ["0.0.0", "1.10.2", "2147483647.0.1"] { assert Version.parse(t)?.print() == t }
+    assert Version.parse("2.1")?.print() == "2.1.0"
+    for t in ["", "1..2", "1.2.3.4", "-1.0", "one"] { assert (try { Version.parse(t)?.print() } catch { e => e.sqlstate() }) == "22P02" }
+}
+@pg.test pub fn order() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select array_agg(v order by v) from unnest('{1.10.2,1.9,2.0}'::version[]) v")? == "{1.9.0,1.10.2,2.0.0}"
+    assert pgood.testing.Server.value("select '1.9'::version < '1.10' and '1.9'::version = '1.9.0' and '2'::version ~> '1.9' is false")? == "t"
+}
+/// The default classes make indexes, `GROUP BY` and hash joins work.
+@pg.test pub fn indexes() needs { pgood.testing.Server } fails { pgood.Error } {
+    let _ = pgood.testing.Server.value("create temp table t as select ('1.' || n % 100 || '.' || n / 100)::version as v from generate_series(0, 9999) n")?
+    let _ = pgood.testing.Server.value("create index on t (v)")?
+    let _ = pgood.testing.Server.value("create index on t using hash (v)")?
+    let _ = pgood.testing.Server.value("select set_config('enable_seqscan', 'off', true)")?
+    assert pgood.testing.Server.value("select count(*) from t where v >= '1.99'")? == "100"
+    assert pgood.testing.Server.value("select count(*) from t where v = '1.7.3'")? == "1"
+    assert pgood.testing.Server.value("select count(distinct v) from t a join t b using (v)")? == "10000"
+    assert pgood.testing.Server.value("select bool_and(amvalidate(oid)) from pg_opclass where opcintype = 'version'::regtype")? == "t"
+}
+@pg.test pub fn binary() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select version_send('1.2.258')")? == "\\x000000010000000200000102"
+    let file = pgood.testing.Server.value("select current_setting('data_directory') || '/version.bin'")?
+    let _ = pgood.testing.Server.value("create temp table t as select '1.2.258'::version as v")?
+    let _ = pgood.testing.Server.value("copy t to '$file' (format binary)")?
+    let _ = pgood.testing.Server.value("copy t from '$file' (format binary)")?
+    assert pgood.testing.Server.value("select array_agg(v) from t")? == "{1.2.258,1.2.258}"
+}
+@pg.test pub fn bad_literals() needs { pgood.testing.Server } fails { pgood.Error } {
+    let e = pgood.testing.Server.error("select 'x.1'::version")?
+    assert e.sqlstate() == "22P02" && e.message == "invalid input syntax for type version: \"x.1\""
+}
+/// `pg_input_is_valid` asks without an error, and COPY can skip bad lines.
+@pg.only(min: 16)
+@pg.test pub fn bad_literals_without_an_error() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select pg_input_is_valid('x.1', 'version') or not pg_input_is_valid('1.1', 'version')")? == "f"
+}
+@pg.test pub fn releases() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select 'spring: faster, smaller'::release + 'nicer'")? == "spring: faster, smaller, nicer"
+    let _ = pgood.testing.Server.value("create temp table r as select ('big:' || repeat('x', 100000))::release as r")?
+    assert pgood.testing.Server.value("select length((r + 'y')::text) from r")? == "100008"
+}

@@ -10,7 +10,7 @@ pub struct Twice { pub name: str, pub first: str, pub second: str }
 pub struct Added { pub blood: str = "", pub c: str = "", pub entries: Vec<(str, Vec<str>, str)> = [], pub layers: Vec<str> = [], pub init: str = "" }
 
 /// `body` with every service that an author can need. The layers of `pgood` need the others, so they are inside.
-priv fn Glue.provided(g: Glue, body: str) -> str {
+pub fn Glue.provided(g: Glue, body: str) -> str {
     let inside = if g.layers.is_empty() { "{ $body }" } else { "{ provide { ${std.text.join(g.layers, ", ")} } { $body } }" }
     "{ provide { ${g.services} } { provide { pgood.Mem.Live, pgood.Log.Live, pgood.testing.Server.Live } $inside } }"
 }
@@ -38,6 +38,7 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
         match i.role { .Init | .Addresses => {}, .Callback | .LogHook => g.add_callback(i), .Function | .Test => g.add(i)? }
     }
     g.blood.push(g.own.functions())
+    for i in all { if i.note("type").is_some() { g.add_type(i) } }
     if testing { g.add_testing() }
     g
 }
@@ -115,15 +116,18 @@ priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
     let anchors = if args.any({ a => a.contains("cx_") }) { "let h_ = pgood.here(); let cx_ = h_.cx(); " } else { "" }
     let body = "$anchors${if fallible { "try { $checks$call } catch { e => { pgood.hand_over(e); ${out.zero} } }" } else { call }}"
     g.blood.push("@export(\"$symbol\") pub fn $symbol(${std.text.join(params, ", ")})${if out.abi == "()" { "" } else { " -> ${out.abi}" }} ${g.provided(body)}\n")
-
+    g.entry(symbol, out.c, c_types, c_args, out.made, before, then, if out.nullable { "; fcinfo->isnull = c_.isnull" } else { "" })
+    if i.role == .Test { g.tests.push("create function pgood_tests.\"${i.name}\"() returns void language c as :library, 'entry_$symbol';\n") }
+}
+/// The C function that Postgres calls, which calls the export `symbol`. `made` makes a Datum of what that returns. `before` is
+/// among the declarations, `then` ahead of the call, and `after` runs with it.
+pub fn Glue.entry(mut g: Glue, symbol: str, returns: str, types: Vec<str>, args: Vec<str>, made: str, before: str, then: str, after: str) {
     let entry = "entry_$symbol"
-    let c_call = "$symbol(${std.text.join(c_args, ", ")})"
-    if out.abi != "()" { c_call = "ret = ${out.made}${if out.made.ends_with("GetDatum") { "($c_call)" } else { c_call }}" }
-    if out.nullable { c_call.push("; fcinfo->isnull = c_.isnull") }
-    g.c.push("\nextern ${out.c} $symbol(${if c_types.is_empty() { "void" } else { std.text.join(c_types, ", ") }});\nPG_FUNCTION_INFO_V1($entry);\nDatum\n$entry(PG_FUNCTION_ARGS)\n{\n$before\tDatum\t\tret = 0;\n\n$then\tPGOOD_ENTER($c_call, pgood_raise);\n\treturn ret;\n}\n")
+    let call = "$symbol(${std.text.join(args, ", ")})"
+    if returns != "void" { call = "ret = $made${if made.ends_with("GetDatum") { "($call)" } else { call }}" }
+    g.c.push("\nextern $returns $symbol(${if types.is_empty() { "void" } else { std.text.join(types, ", ") }});\nPG_FUNCTION_INFO_V1($entry);\nDatum\n$entry(PG_FUNCTION_ARGS)\n{\n$before\tDatum\t\tret = 0;\n\n$then\tPGOOD_ENTER($call$after, pgood_raise);\n\treturn ret;\n}\n")
     g.exports.push(entry.clone())
     g.exports.push("pg_finfo_$entry")
-    if i.role == .Test { g.tests.push("create function pgood_tests.\"${i.name}\"() returns void language c as :library, '$entry';\n") }
 }
 
 /// A fault is a number that Blood sets and this C reads (runtime/testing/fault.blood).
