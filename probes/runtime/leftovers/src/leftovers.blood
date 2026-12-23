@@ -1,0 +1,28 @@
+/// Holds something, lets C code fail, and releases it in a `defer`: before the abort, or after it.
+namespace rt
+
+pub extern service C {
+    fn take(what: i32) -> i32 = "rt_take";
+    fn give(what: i32) = "rt_give";
+    fn fail_in(how: i32) -> i32 = "rt_fail";
+    fn look() = "rt_look";
+    fn caught(state: i32) = "rt_caught";
+}
+
+fn hold(what: i32, how: i32) needs { Shim, C } fails { Error } {
+    ok(C.take(what))?
+    defer C.give(what)
+    errdefer C.look()
+    ok(C.fail_in(how))?
+}
+
+@export("rt_hold_and_fail") pub fn hold_and_fail(what: i32, how: i32, place: i32) -> i32 { provide { Shim, C } {
+    if place == 0 { return try { hold(what, how)?
+            0i32 } catch { e => hand_over(e) } }
+    if place == 1 { try { subxact() { hold(what, how)? }? } catch { e => C.caught(e.state) }
+        return 0i32 }
+    try { ok(C.take(what))?
+        defer C.give(what)
+        try { subxact() { ok(C.fail_in(how))? }? } catch { e => C.caught(e.state) }
+        0i32 } catch { e => hand_over(e) }
+} }

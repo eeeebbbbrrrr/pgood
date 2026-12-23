@@ -50,6 +50,7 @@ typedef struct PgoodSub {       /* one open pgood.subxact */
     int           level;
     MemoryContext cxt;
     ResourceOwner owner;
+    bool          had_slot;     /* a replication slot was already acquired */
 } PgoodSub;
 
 typedef struct PgoodFrame {
@@ -163,23 +164,26 @@ The order matters:
 |---|---|---|---|
 | **guarded** | yes | no, it is refused (7.2) | every bound function by default |
 | **cleanup** | yes | yes | `MemoryContextDelete`, `pfree`, `table_close`, subtransaction rollback |
-| **nothrow** | no | yes | reviewed functions that cannot reach `ereport(ERROR)` |
+| **nothrow** | no | yes | reviewed functions that cannot reach `ereport(ERROR)` and read nothing that an abort repairs (2.6) |
 | **batched** | one for many operations | no | tuple deforming, array building |
 
 `MemoryContextDelete` is not nothrow. It runs reset callbacks, and those are arbitrary code (VERIFIED, `MemoryContextCallResetCallbacks`). It still has to work inside a `defer` after an error, hence the cleanup class.
 
 ```c
-#define PGOOD_TRY_(allow_aborted) \
+#define PGOOD_TRY_(allow_aborted, owner_) \
     PgoodFrame *const _f = pgood_top; \
     MemoryContext const _cxt = CurrentMemoryContext; \
+    ResourceOwner const _o = (owner_); \
     const uint32 _h = InterruptHoldoffCount, _q = QueryCancelHoldoffCount; \
     volatile int32 _rc = 0; \
     if (unlikely(_f->aborted) && !(allow_aborted)) return pgood_refuse(_f); \
     PG_TRY();
-#define PGOOD_TRY()          PGOOD_TRY_(false)
-#define PGOOD_TRY_CLEANUP()  PGOOD_TRY_(true)
+#define PGOOD_TRY()               PGOOD_TRY_(false, CurrentResourceOwner)
+#define PGOOD_TRY_CLEANUP()       PGOOD_TRY_(true, CurrentResourceOwner)
+#define PGOOD_TRY_XACT()          PGOOD_TRY_(false, NULL)   /* may end the transaction */
+#define PGOOD_TRY_XACT_CLEANUP()  PGOOD_TRY_(true, NULL)
 #define PGOOD_END() \
-    PG_CATCH(); { pgood_catch(_f, _cxt, _h, _q); _rc = 1; } PG_END_TRY(); \
+    PG_CATCH(); { pgood_catch(_f, _cxt, _o, _h, _q); _rc = 1; } PG_END_TRY(); \
     return _rc
 ```
 
@@ -198,6 +202,7 @@ pgsys_table_open(Oid relationId, LOCKMODE lockmode, uint64 *out)
 Rules for generated shims:
 
 - Arguments and results are C ABI scalars, addresses as `uint64`, or `(pointer, length)` pairs.
+- A shim that can end the transaction or subtransaction it was entered in (`SPI_commit`, a `CALL` in non-atomic mode, 5.2) uses a `_XACT` macro. The owner it would restore may be freed memory.
 - No local is modified between `PG_TRY` and `PG_CATCH` and read afterwards. Results go straight through out-parameters.
 - `out` is not written on failure. Blood initializes it.
 - The status is 0 for success, 1 for a caught or refused error, 2 for a soft failure (3.4) and 3 for "trap now" (5.1). The Blood side of every generated operation must trap on 3 before it looks at anything else.
@@ -207,7 +212,8 @@ Rules for generated shims:
 
 ```c
 pg_noinline void
-pgood_catch(PgoodFrame *f, MemoryContext cxt, uint32 holdoff, uint32 cancel_holdoff)
+pgood_catch(PgoodFrame *f, MemoryContext cxt, ResourceOwner owner,
+            uint32 holdoff, uint32 cancel_holdoff)
 {
     PgoodSaved *s = pgood_slot(f);          /* evicts the oldest; never abort_id's */
     bool        sticky;
@@ -230,6 +236,8 @@ pgood_catch(PgoodFrame *f, MemoryContext cxt, uint32 holdoff, uint32 cancel_hold
 
     FlushErrorState();                      /* clears both errors if there were two */
     MemoryContextSwitchTo(cxt);
+    if (owner)
+        CurrentResourceOwner = owner;       /* 2.6 */
     InterruptHoldoffCount = holdoff;
     QueryCancelHoldoffCount = cancel_holdoff;
     sticky = s->sqlstate == ERRCODE_QUERY_CANCELED
@@ -250,6 +258,7 @@ pgood_catch(PgoodFrame *f, MemoryContext cxt, uint32 holdoff, uint32 cancel_hold
 - **`FlushErrorState` empties the whole stack.** That is right only when no error was in flight before the frame was entered. Section 8.1 covers the entries where one is.
 - **The nested guard is required.** `CopyErrorData` calls `palloc` up to 20 times (VERIFIED, `elog.c`). P2 forced a failure there. With the nested guard the SQLSTATE survived and `defer` ran. Without it, `defer` was skipped and the SQLSTATE was replaced (RAN, both).
 - **When saving fails** the wrapper raises the original SQLSTATE with the message "error detail was lost while the error was being saved".
+- **The resource owner is restored**, to the one that was current when the shim was entered. `nextval` sets it to the top transaction's around a lock wait, without `PG_TRY`, so a lock timeout leaves it changed, and a `defer` could then not release its own pin (RAN, as a control). The frame's owner would be wrong inside `subxact` (RAN, as a control). The success path saves one pointer.
 - **The holdoff counts are restored** because `errfinish` zeroes them on `ERROR` and says a handler inside a holdoff section must save them itself (VERIFIED, `errfinish`). Otherwise a Blood `defer` that resumes interrupts would underflow the count.
 
 ### 2.5 Why four saved errors
@@ -257,6 +266,44 @@ pgood_catch(PgoodFrame *f, MemoryContext cxt, uint32 holdoff, uint32 cancel_hold
 One slot is not enough: a `defer` that runs while an error is propagating may catch another. An unbounded list leaks, because a loop that recovers from a million bad rows stays inside one frame. Four covers one error in flight, one in cleanup and two held for comparison. **Each slot has its own memory context, and eviction resets it.** `FreeErrorData` is not enough: `CopyErrorData` allocates copies of the file name, function name and two message domains that `FreeErrorData` never frees (VERIFIED, `elog.c`, all five majors). P5 recovered 20,000 errors in one frame. With a context per slot the frame held 5 kB at the end; with `FreeErrorData` it held 3.2 MB.
 
 An evicted error is raised with its SQLSTATE and the "detail was lost" message. The slot is gone by then, so `hand_over` has to pass the SQLSTATE along with the id (3.2).
+
+### 2.6 What an abort would have repaired
+
+Postgres code sets backend globals and lets the next abort repair them. We catch without aborting, so for a while those globals are wrong. The aborted frame limits who can notice: guarded calls are refused, and nothing but an abort at the right level lifts that. Only three things run in between: cleanup shims, nothrow shims, and Blood. **So an ordinary caught error needs no new refusal.** What matters is what those three read.
+
+This list is every step of `AbortTransaction`, `AbortSubTransaction` and the error path of `PostgresMain`, compared across the five majors (VERIFIED). They differ in few steps: 15 has `AbortBufferIO`, 17 adds the transaction timeout, 18 asynchronous I/O and the type cache, 19 `WaitLSNCleanup` and `AtEOXact_RI`.
+
+| State | Verdict |
+|---|---|
+| Memory context, resource owner, both holdoff counts | **Restored** by `pgood_catch`. |
+| `PG_exception_stack`, `error_context_stack` | Restored by `PG_CATCH`. |
+| `CritSectionCount` | Harmless: an error in a critical section is a `PANIC`. |
+| `ActivePortal`, `PortalContext` | Harmless: every place that sets them restores them in `PG_CATCH`. |
+| **Content lock on a page** | **Problem**, solved in the release shim, below. |
+| **Replication slot** | **Problem**, solved in `pgood_sub_rollback`: only `PostgresMain` releases it. |
+| **User ID and security context**, GUC values and nest level, active snapshot, reindex and parallel mode | **Problem for getters only.** Before the abort they report the failed code's value (RAN for the user ID). A getter of such state is guarded, never nothrow. |
+| Other LWLocks | Harmless if cleanup shims take none that failed code can hold. They stay held until the abort, with interrupts enabled. `table_close` and `UnlockRelation` take only the lock manager's own. |
+| Wait for a heavyweight lock | Harmless. Cancel and lock timeout call `LockErrorCleanup` before they raise, and a deadlock clears the wait itself. Another error raised during the wait leaves it registered, and then a second wait would go wrong. **So a cleanup shim never waits for a heavyweight lock.** |
+| SPI stack, active snapshot stack | Harmless. Our release pops the entry that failed code left on top, and the abort pops ours (RAN). `SPI_finish` also switches to the context that entry saved, so its shim restores the context. |
+| GUC nest level, when released | Harmless: `AtEOXact_GUC(false, level)` also unwinds every level above. |
+| `XLogBeginInsert` state, I/O batch mode (18 and later) | Harmless: a cleanup shim that needs them fails, is caught, and the abort releases what it held. |
+| Pin-count waiter flag, condition variable sleep, buffer I/O in progress | Harmless until the abort: others wait for us, or the next sleep cancels the last. |
+| Signal mask | Harmless. Only `SIGFPE` is thrown from a handler, and it stays blocked until the abort. Blood checks its own divisions. |
+| Timeouts, wait event, progress, process title, `debug_query_string`, `QueryCancelPending`, JIT error handlers | Harmless: cosmetic, or an early timeout in a frame that is already failing. PL/pgSQL's exception blocks leave the same ones. |
+| Triggers, portals, files, caches, combo CIDs, large objects, `NOTIFY`, parallel workers, logical decoding, dynahash scans | Harmless: used only through guarded calls, and undone at the right level. |
+
+**A page left locked.** Failed code can throw while it holds the content lock of a page that Blood has pinned. Unpinning such a page fails an assertion. Without assertions, 15 to 18 recover, because the abort calls `LWLockReleaseAll`. In 19 the lock belongs to the pin, so dropping the last pin loses it, and **no session can lock that page again** (RAN on Linux), probably until a restart (ASSUMED). Nor does a subtransaction abort in 19 unlock a page that was pinned outside it (RAN). So the shim behind every unpin starts with this:
+
+```c
+if (content_locked(buf)) {      /* 19: BufferIsLockedByMe; before: LWLockHeldByMe */
+    HOLD_INTERRUPTS();          /* the count was restored, and unlocking lowers it */
+    LockBuffer(buf, BUFFER_LOCK_UNLOCK);
+}
+```
+
+It cannot drop a lock that Blood still uses, because a page guard borrows the pin. In 19 the shim that locks a page needs the same lines, for a page that failed code locked inside a `subxact`.
+
+**A slot.** `pg_replication_slot_advance` and `pg_logical_slot_get_changes` acquire a slot and can then fail. After a PL/pgSQL exception block the slot is still active in the next statement (RAN). `pgood_sub_rollback` releases a slot that was not held when the subtransaction began.
 
 ## 3. Errors in Blood
 
@@ -452,6 +499,7 @@ pgood_sub_begin(int32 *at)
     PgoodSub *s = MemoryContextAlloc(_f->entry_cxt, sizeof *s);
     s->cxt = _cxt;
     s->owner = CurrentResourceOwner;
+    s->had_slot = MyReplicationSlot != NULL;
     BeginInternalSubTransaction(NULL);
     s->level = GetCurrentTransactionNestLevel();
     s->prev = _f->subs;
@@ -464,11 +512,17 @@ pgood_sub_begin(int32 *at)
 static int32
 pgood_sub_rollback_guarded(int32 at, bool any)
 {
-    PGOOD_TRY_CLEANUP();
+    bool had_slot = true;
+
+    PGOOD_TRY_XACT_CLEANUP();
     while (GetCurrentTransactionNestLevel() >= at)
         RollbackAndReleaseCurrentSubTransaction();
-    while (_f->subs && _f->subs->level >= at)
+    while (_f->subs && _f->subs->level >= at) {
+        had_slot = _f->subs->had_slot;
         pgood_sub_pop(_f);                  /* restores cxt and owner */
+    }
+    if (MyReplicationSlot && !had_slot)
+        ReplicationSlotRelease();           /* 2.6 */
     if (_f->aborted && _f->abort_level >= at) {
         if (_f->abort_sticky && !any)       /* any: called by subxact_any */
             _f->abort_level = at - 1;       /* now it belongs to the level outside */
@@ -922,6 +976,7 @@ Not proposed: skipping the wrapper for functions the compiler can prove trap-fre
 | H12 | Changing a catalog, GUC or static variable and then trapping leaves it changed | Use the server's transactional mechanisms (`NewGUCNestLevel`), never `defer` alone. |
 | H13 | An error swallowed in a nothrow callback may hide damage | Reported at `WARNING`. The alternative is `PANIC`. |
 | H14 | `FATAL` skips every `defer` | Inherent. Nothing outside the process may depend on `defer`. |
+| H17 | C code of an author can leave other state changed that only an abort repairs, or that nothing does | The frame stays aborted until one runs. Section 2.6 covers what Postgres itself leaves. |
 | H16 | Code that ignores a cancel a thousand times is ended by a trap, which skips `defer` and leaks | Intended (5.1). The alternative is a session that only `SIGKILL` can end. |
 | H15 | `setjmp` in a wrapper with values held in registers | Wrappers and shims keep nothing across the jump. Reviewed once, in the generator. |
 
@@ -945,6 +1000,7 @@ Done. "Five majors" is 15.19 to 19rc1 with assertions, macOS arm64, Blood 0.0.19
 | RUNTIME-P10 | Do the API shapes in sections 3, 5, 6.1, 6.2 and 7.1 type-check? | RAN without a server: yes, and seven misuses are refused with the expected code. Control: a `reset` that hands on only the address is accepted (6.1). `api` |
 | RUNTIME-P11 | Does `caps: []` block the thread pool? | RAN (checked): yes. With the cap, the same program compiles. `library` |
 | RUNTIME-P16 | Does `COMMIT` in a procedure leave the frame usable? | RAN, five majors: commit, `subxact`, trap gives the trap's error and a working session, in Blood and in the real frame. Control: `ROLLBACK` is `FATAL`. `subxact` |
+| RUNTIME-P21 | Does what failed C code leaves behind break a `defer`, or anything after it? | RAN, five majors, and on Linux x86-64 without assertions, after three fixes (2.6, C14 to C16): owner, locked page, SPI, snapshot, user ID, replication slot. `leftovers` |
 | R17 | Does a cancel end every loop that makes guarded calls? | RAN, five majors, after five fixes (5.1, 7.2, C7 to C11). `cancel` |
 
 `errors`, `subxact`, `traps`, `state` and `fork` ran in dev and release builds, the others in release only.
@@ -1012,7 +1068,7 @@ Open:
 | C5 | 3.4: nothrow shims delete contexts | `MemoryContextDelete` runs callbacks that can throw | A cleanup class (2.3) |
 | C6 | 3.5: one `ErrorData *error` per frame | A second error during cleanup would overwrite the first | Four slots with ids (2.5) |
 
-RUNTIME-W1 corrected this document in turn. The first column says what it used to claim:
+RUNTIME-W1 and a later audit corrected this document in turn. The first column says what it used to claim:
 
 | # | This document said | Problem, each shown by a control | Correction |
 |---|---|---|---|
@@ -1023,6 +1079,10 @@ RUNTIME-W1 corrected this document in turn. The first column says what it used t
 | C11 | Rolling back sets a cancel's level to 0 | `subxact_any` around a `subxact` cannot clear it | The level moves out by one (5.2) |
 | C12 | Eviction calls `FreeErrorData` | It leaks about 160 bytes per error | One context per slot (2.5) |
 | C13 | An evicted error keeps its SQLSTATE | `hand_over` passed only the id | It passes both (3.2) |
+| C14 | `pgood_catch` restores the context and the holdoff counts, and that is enough | `nextval` that hits a lock timeout leaves another resource owner, and a `defer` cannot release its pin | It restores the owner of the shim's entry (2.4) |
+| C15 | `ReleaseBuffer` after a caught error needs nothing else | If the failed code had locked the page, 19 loses the lock, and no session can take it again | The shim unlocks first (2.6) |
+| C16 | A subtransaction abort undoes all that failed code did | It keeps a replication slot | `pgood_sub_rollback` releases it (5.2) |
+| C17 | Any function that cannot throw may be nothrow | Before the abort, a getter such as `GetUserId` reports the failed code's value | Getters of state that an abort repairs are guarded (2.6) |
 
 Additions rather than conflicts:
 

@@ -35,6 +35,7 @@ typedef struct PgoodSub
 	int			level;
 	MemoryContext cxt;
 	ResourceOwner owner;
+	bool		had_slot;		/* a replication slot was already acquired */
 } PgoodSub;
 
 typedef struct PgoodFrame
@@ -59,7 +60,7 @@ typedef struct PgoodFrame
 } PgoodFrame;
 
 extern PgoodFrame *pgood_top;
-extern void pgood_catch(PgoodFrame *f, MemoryContext cxt, uint32 holdoff, uint32 cancel_holdoff);
+extern void pgood_catch(PgoodFrame *f, MemoryContext cxt, ResourceOwner owner, uint32 holdoff, uint32 cancel_holdoff);
 extern int32 pgood_refuse(PgoodFrame *f);
 extern void pgood_leave_slow(PgoodFrame *f, int32 rc, bool trapped);
 extern int32 blood_last_trap_code(void);
@@ -69,17 +70,21 @@ extern const char *blood_last_trap_msg(void);
 extern char pgood_broken[32];
 #define BROKEN(rule) unlikely(strcmp(pgood_broken, rule) == 0)
 
-#define PGOOD_TRY_(allow_aborted) \
+/* A shim that can end the transaction or subtransaction it runs in passes no owner: the old one may be freed. */
+#define PGOOD_TRY_(allow_aborted, owner_) \
 	PgoodFrame *const _f = pgood_top; \
 	MemoryContext const _cxt = CurrentMemoryContext; \
+	ResourceOwner const _o = (owner_); \
 	const uint32 _h = InterruptHoldoffCount, _q = QueryCancelHoldoffCount; \
 	volatile int32 _rc = 0; \
 	if (unlikely(_f->aborted) && !(allow_aborted)) return pgood_refuse(_f); \
 	PG_TRY();
-#define PGOOD_TRY() PGOOD_TRY_(false)
-#define PGOOD_TRY_CLEANUP() PGOOD_TRY_(true)
+#define PGOOD_TRY() PGOOD_TRY_(false, CurrentResourceOwner)
+#define PGOOD_TRY_CLEANUP() PGOOD_TRY_(true, CurrentResourceOwner)
+#define PGOOD_TRY_XACT() PGOOD_TRY_(false, NULL)
+#define PGOOD_TRY_XACT_CLEANUP() PGOOD_TRY_(true, NULL)
 #define PGOOD_END() \
-	PG_CATCH(); { pgood_catch(_f, _cxt, _h, _q); _rc = 1; } PG_END_TRY(); \
+	PG_CATCH(); { pgood_catch(_f, _cxt, _o, _h, _q); _rc = 1; } PG_END_TRY(); \
 	return _rc
 
 static inline void

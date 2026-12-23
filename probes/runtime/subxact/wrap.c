@@ -10,7 +10,7 @@ void rt_lock(void) { LWLockInitialize(&lock, LWTRANCHE_FIRST_USER_DEFINED - 1); 
 void rt_unlock(void) { LWLockRelease(&lock); }
 int32 rt_locked(void) { return LWLockHeldByMe(&lock); }
 int32 rt_leaves_one_open(void) { PGOOD_TRY(); BeginInternalSubTransaction(NULL); elog(ERROR, "C code failed"); PGOOD_END(); }
-int32 rt_commit(void) { PGOOD_TRY(); SPI_connect_ext(SPI_OPT_NONATOMIC); SPI_commit(); SPI_finish(); PGOOD_END(); }
+int32 rt_commit(void) { PGOOD_TRY_XACT(); SPI_connect_ext(SPI_OPT_NONATOMIC); SPI_commit(); SPI_finish(); PGOOD_END(); }
 
 F(nested)
 {

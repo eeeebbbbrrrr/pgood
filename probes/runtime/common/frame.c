@@ -1,4 +1,5 @@
 #include "frame.h"
+#include "replication/slot.h"
 PG_MODULE_MAGIC;
 
 PgoodFrame *pgood_top;
@@ -51,7 +52,7 @@ save(PgoodFrame *f, PgoodSaved *s)
 }
 
 pg_noinline void
-pgood_catch(PgoodFrame *f, MemoryContext cxt, uint32 holdoff, uint32 cancel_holdoff)
+pgood_catch(PgoodFrame *f, MemoryContext cxt, ResourceOwner owner, uint32 holdoff, uint32 cancel_holdoff)
 {
 	PgoodSaved *s = slot(f);
 	bool		sticky;
@@ -73,6 +74,9 @@ pgood_catch(PgoodFrame *f, MemoryContext cxt, uint32 holdoff, uint32 cancel_hold
 	PG_END_TRY();
 	FlushErrorState();
 	MemoryContextSwitchTo(cxt);
+	/* nextval and others change the owner without PG_TRY and count on an abort to repair it. */
+	if (owner && !BROKEN("restore-owner"))
+		CurrentResourceOwner = BROKEN("owner-of-shim") ? f->owner : owner;
 	if (!BROKEN("restore-holdoff"))
 	{
 		InterruptHoldoffCount = holdoff;
@@ -262,6 +266,7 @@ rt_sub_begin(int32 *at)
 		s = MemoryContextAlloc(_f->entry_cxt, sizeof *s);
 		s->cxt = _cxt;
 		s->owner = CurrentResourceOwner;
+		s->had_slot = MyReplicationSlot != NULL;
 		BeginInternalSubTransaction(NULL);
 		s->level = GetCurrentTransactionNestLevel();
 		s->prev = _f->subs;
@@ -286,7 +291,7 @@ sub_pop(PgoodFrame *f)
 int32
 rt_sub_commit(int32 at)
 {
-	PGOOD_TRY();
+	PGOOD_TRY_XACT();
 	{
 		Assert(GetCurrentTransactionNestLevel() == at);
 		ReleaseCurrentSubTransaction();
@@ -298,7 +303,9 @@ rt_sub_commit(int32 at)
 static int32
 sub_rollback_guarded(int32 at, bool any)
 {
-	PGOOD_TRY_CLEANUP();
+	PGOOD_TRY_XACT_CLEANUP();
+	bool		had_slot = true;
+
 	{
 		if (BROKEN("rollback-to-level"))
 			RollbackAndReleaseCurrentSubTransaction();
@@ -306,7 +313,13 @@ sub_rollback_guarded(int32 at, bool any)
 			while (GetCurrentTransactionNestLevel() >= at)
 				RollbackAndReleaseCurrentSubTransaction();
 		while (_f->subs && _f->subs->level >= at)
+		{
+			had_slot = _f->subs->had_slot;
 			sub_pop(_f);
+		}
+		/* Only PostgresMain releases a slot after an error; a subtransaction abort does not. */
+		if (MyReplicationSlot && !had_slot && !BROKEN("release-slot"))
+			ReplicationSlotRelease();
 		if (_f->aborted && _f->abort_level >= at)
 		{
 			if (_f->abort_sticky && !any)
