@@ -39,3 +39,7 @@ test "a failed build shows its end and what is missing" {
 test "a file's SHA-256" { provide { std.sys.MemFs } {
     assert (try { std.sys.write_text("/a", "abc")?; sha256_of("/a")? } catch { _ => "" }) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 } }
+test "a second build has the features of the first" {
+    let said = " '--prefix=/p' '--enable-debug' '--enable-cassert' 'CPPFLAGS=-DX' 'CFLAGS=-O1 -g' 'CC=clang' '--without-icu' '--with-openssl'\n"
+    assert added_flags(said) == ["--without-icu", "--with-openssl"] && added_flags("").is_empty()
+}

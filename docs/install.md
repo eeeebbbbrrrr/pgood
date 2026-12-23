@@ -22,14 +22,13 @@ curl -fsSL https://github.com/eeeebbbbrrrr/pgood/releases/latest/download/instal
 
 It checks the download, puts it in `~/.pgood/releases`, and links `~/.local/bin/pgood` to it. At the end `pgood doctor` says whether anything is missing, and how to get it.
 
-**3. Your first extension:**
+**3. Your first extension.** [The tutorial](tutorial.md) goes on from here. In short:
 
 ```sh
 pgood init 18          # builds a Postgres to develop with, about a minute
 pgood new geo
 cd geo
 pgood run              # psql, with your extension in it
-pgood test
 ```
 
 To develop against a Postgres that you have, give `init` its `pg_config`. It needs the server's headers: `postgresql-server-dev-18` on Debian and Ubuntu, `postgresql18-devel` on Red Hat.

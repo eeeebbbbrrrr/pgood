@@ -1,0 +1,39 @@
+# Documentation
+
+## To write an extension
+
+| Read | When you want to |
+|---|---|
+| [Installing PGOOD](install.md) | set up a machine, update, or remove it |
+| [Your first extension](tutorial.md) | learn it, with a function, a type, a set, a hook, tests and a package. No Blood needed before |
+| [Functions and their types](functions.md) | know which Blood type stands for which SQL type; NULL, arrays, text, `jsonb` |
+| [Hooks and callbacks](callbacks.md) | have Postgres call your code: planner, executor, index access methods, transactions |
+| [Examples](../examples/README.md) | copy something that works. One for each kind of thing, and a large one |
+| [The `pgood` command](../tool/cli/README.md) | look up a command, `pgood.toml`, or how packages work |
+
+What the documents do not say, the tool does: `pgood --help` and `pgood COMMAND --help`, `pgood expand` for the SQL and the glue made from your source, and `pgood doctor` when something is missing.
+
+**What Postgres function can I call, and how?** After the first build, look in `.pgood/pg18/ws/pgsys/src` of your project. `pgapi.blood` has Postgres's functions with their rules in the signatures, and a comment on each. `pgsys` beside it has everything, with C's own names and types.
+
+**Agents:** a new project has an `AGENTS.md` with the commands, the exit codes and the rules of the code. Every command that reports something takes `--json`.
+
+## How PGOOD is made
+
+Start with the [outline](plan/PACKAGES.md), one page on all parts, and the [plan](plan/PLAN.md), which says what is done and what is not. Then the one that you need:
+
+| Document | Answers |
+|---|---|
+| [Requirements](plan/REQUIREMENTS.md) | what the maintainer asked for |
+| [00 Architecture](plan/00-architecture.md) | what all parts share: errors, lifetimes, effects, versions |
+| [01 Bindings](plan/01-bindings.md) | how `pgsys` is made from Postgres's headers |
+| [02 Runtime and safety](plan/02-runtime-safety.md) | how errors and traps cross between C and Blood; memory contexts |
+| [03 Types and calls](plan/03-types-and-calls.md) | how values cross, and what each crossing copies |
+| [04 Code generation and schema](plan/04-codegen-and-schema.md) | the annotations, the SQL and the glue made from them |
+| [05 Postgres API](plan/05-postgres-api.md) | safe APIs for SPI, workers and more; mostly for the next version |
+| [06 Tooling and testing](plan/06-tooling-and-testing.md) | the `pgood` command, servers, tests, packages, releases |
+| [07 Rules and pgapi](plan/07-rules-and-pgapi.md) | how Postgres's rules are found in its source and put into types |
+| [08 bloodstore](plan/08-bloodstore.md) | the extension that proves it, and how fast it is |
+| [90 Review](plan/90-review.md) | what a hostile reader found in the design, and what was done about it |
+| [Probes](plan/PROBES.md) | what small programs showed about Blood and Postgres |
+
+To change something, read [`AGENTS.md`](../AGENTS.md) first.

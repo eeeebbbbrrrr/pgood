@@ -127,6 +127,8 @@ priv fn fault_in(d: str, package: str, glue: str, w: Projected) -> (Fault, bool)
         head = "calling Postgres's C API needs `needs { pgsys.Raw }` in the function's signature"
         more = []
     }
+    // A number inside Blood. The place where it was moved is told behind the line.
+    if head.contains(" (moved at expr ") { let at = head.find(" (moved at expr ") ?? 0; head = "${head[0..at]}${head[at + (head[at..head.len()].find(")") ?? 0) + 1..head.len()]}" }
     if !head.contains(" ") { head = "${code.replace("_", " ")}: $head" }
     if at.0.starts_with("$package/") {
         let file = at.0[package.len() + 1..at.0.len()].clone()

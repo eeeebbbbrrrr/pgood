@@ -1,8 +1,8 @@
 /// Downloads, checks, builds and installs Postgres into ~/.pgood/pg (06, section 5.2).
 namespace postgres
 
-/// `again` builds also when the version is there already.
-pub struct Wish { pub release: Release, pub cassert: bool = true, pub flags: Vec<str> = [], pub jobs: u64 = 0, pub offline: bool = false, pub again: bool = false }
+/// `again` builds also when the version is there already. `beside` is added to the name of its directory, for a second build of the same version.
+pub struct Wish { pub release: Release, pub cassert: bool = true, pub flags: Vec<str> = [], pub jobs: u64 = 0, pub offline: bool = false, pub again: bool = false, pub beside: str = "" }
 pub struct Obtained { pub version: str, pub pg_config: str, pub built: bool }
 
 /// Progress goes to standard error, so that standard output has results only.
@@ -20,7 +20,7 @@ pub fn obtain(p: base.Paths, w: Wish) -> Obtained needs { std.sys.Host } fails {
     std.sys.Fs.with_lock(lock, .Exclusive) {
         for e in std.sys.Fs.list(root)? { if e.name.starts_with(".") { std.sys.Fs.remove_tree("$root/${e.name}")? } }
         let version = if w.release.version.is_empty() { newest(p, w)? } else { w.release.version.clone() }
-        let home = "$root/$version"
+        let home = "$root/$version${w.beside}"
         let there = std.sys.Fs.exists("$home/bin/pg_config")?
         if !there || w.again {
             let cc = need_tools(major)?
@@ -89,6 +89,15 @@ pub fn hex_sum(bytes: Vec<u8>) -> str {
 pub fn stray_name(listing: str, top: str) -> Option<str> {
     for l in listing.split("\n") { if !l.is_empty() && (!l.starts_with("$top/") || l.contains("/../") || l.ends_with("/..")) { return .Some(l.clone()) } }
     .None
+}
+
+/// What `pg_config --configure` says that is not among our own flags, so that a second build has the same features.
+pub fn added_flags(said: str) -> Vec<str> {
+    let ours = ["--prefix=", "--enable-debug", "--enable-cassert", "CPPFLAGS=", "CFLAGS=", "CC="]
+    let out: Vec<str> = []
+    for f in said.trim().split("' '") { let f = f.replace("'", "")
+        if !f.is_empty() && !(ours.any { o => f.starts_with(o) }) { out.push(f.clone()) } }
+    out
 }
 
 /// The defaults catch what extension code gets wrong: assertions, and memory that is never zero by chance.

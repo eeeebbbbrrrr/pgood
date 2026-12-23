@@ -11,15 +11,23 @@ priv struct Packed { path: str, bytes: Vec<u8>, runs: bool = false }
 /// 2000-01-01, for every file, so that the same source gives the same archive.
 priv const FILE_TIME: i64 = 946684800
 
+/// The install to build a package with. Headers with assertions make a library that needs functions which other servers do
+/// not have. For a Postgres that pgood built with them, there is a second one without.
+priv fn for_others(p: base.Paths, i: postgres.Install) -> postgres.Install needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let flags = base.output_of("pg_config", ["${i.bin}/pg_config", "--configure"], "")?
+    if !flags.contains("--enable-cassert") { return i.clone() }
+    if !i.bin.starts_with("${p.shared}/pg/") {
+        fail base.Stop { code: 2, why: "pg${i.major}: ${i.bin} was built with assertions, for development, and a package must fit the Postgres of others.\n  Name one that was not: pgood package --pg-config /path/to/pg_config" }
+    }
+    let wish = postgres.Wish { release: postgres.Release { major: i.major, version: i.release() }, cassert: false, flags: postgres.added_flags(flags), beside: "-plain" }
+    if !std.sys.Fs.exists("${p.shared}/pg/${i.major}/${i.release()}-plain/bin/pg_config")? { note("pg${i.major}  the Postgres of others has no assertions, so this builds one without, once") }
+    postgres.installs([postgres.obtain(p, wish)?.pg_config])?[0].clone()
+}
+
 priv fn package_command(words: Vec<str>, pg_config: Option<str>, out: Option<str>, o: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
     let j = job_with(words, pg_config, o.directory)?
     no_rest(j)?
-    for i in j.installs {
-        // Such headers make a library that needs functions which other servers do not have.
-        if base.output_of("pg_config", ["${i.bin}/pg_config", "--configure"], "")?.contains("--enable-cassert") {
-            fail base.Stop { code: 2, why: "pg${i.major}: ${i.bin} was built with assertions, for development, and a package must fit the Postgres of others.\n  Use the one of your system: pgood package --pg-config /path/to/pg_config\n  Or build one without them: pgood pg rebuild ${i.major} --cassert off" }
-        }
-    }
+    j.installs = [for_others(j.paths, i)? for i in j.installs]
     let c = j.p.settings.control.clone()
     let to = out ?? "${j.p.root}/dist"
     let system = if std.os.target() is .MacOs { "macos" } else { "linux" }

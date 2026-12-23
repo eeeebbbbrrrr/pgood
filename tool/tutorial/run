@@ -1,0 +1,52 @@
+#!/bin/sh
+# Does what a page tells its reader to do, and compares what comes out with what the page shows.
+#   tool/tutorial/run PAGE [PART]          in an empty directory, with pgood on PATH
+# A block marked sh is run, and a text block behind it is its output; `...` there stands for any lines. A comment before
+# a block says where it goes: <!-- file: F --> makes the file, <!-- add: F --> adds to it, and <!-- do: COMMAND --> makes
+# a change that the page describes in words. Blocks after <!-- part: P --> belong to that part; the first is `author`.
+set -u
+page=$1; part=${2:-author}; steps=$(mktemp -d); bad=0
+case $(uname -s) in Darwin) system=macos-arm64 ;; *) system=linux-$(uname -m | sed s/aarch64/arm64/) ;; esac
+awk -v d="$steps" -v part="$part" '
+  function next_file(kind) { n++; return sprintf("%s/%03d.%s", d, n, kind) }
+  !inside && /^<!-- part: /  { now = $3; next }
+  now != "" && now != part || now == "" && part != "author" { next }
+  !inside && /^<!-- (file|add): / { how = $2; to = $3; next }
+  !inside && /^<!-- do: / { sub(/^<!-- do: /, ""); sub(/ -->$/, ""); print > next_file("do"); next }
+  !inside && /^```/ {
+    inside = 1; kind = substr($0, 4)
+    if (kind == "sh") out = next_file("sh")
+    else if (kind == "text") out = sprintf("%s/%03d.want", d, n)
+    else if (to != "") { out = next_file(how == "file:" ? "file" : "add"); print to > out; to = "" }
+    else out = "/dev/null"
+    printf "" >> out; next }
+  inside && /^```/ { inside = 0; close(out); next }
+  inside { print > out }' "$page"
+
+# What differs from one machine and one run to the next.
+same() { sed -E -e "s|$HOME|/home/you|g" -e 's/[A-Za-z0-9_]+@localhost:[0-9]+/you@localhost:1/g' -e 's/[0-9.]+ s( |,|$)/1 s\1/g' -e 's/seed [0-9]+/seed 1/' -e 's/\([0-9]+ cached/(0 cached/' \
+  -e 's/18\.[0-9]+/18.0/g' -e 's/(macos|linux)([- ])(arm64|x86_64)/SYSTEM\2CPU/g' -e 's/, glibc [0-9.]+ or later//' -e 's/[ ]+$//' "$1"; }
+compare() { awk 'function starts(a, b) { return substr(a, 1, length(b)) == b }
+  NR == FNR { want[++n] = $0; next } { got[++m] = $0 }
+  END { i = j = 1; while (n && want[n] == "") n--; while (m && got[m] == "") m--
+    while (i <= n) {
+      if (want[i] == "...") { i++; if (i > n) exit 0; while (j <= m && !starts(got[j], want[i])) j++; if (j > m) { print "missing: " want[i]; exit 1 }; continue }
+      if (j > m || !starts(got[j], want[i]) || (got[j] != want[i] && want[i+1] != "...")) { print "line " i "\n  page: " want[i] "\n  real: " (j > m ? "(nothing)" : got[j]); exit 1 }
+      i++; j++ }
+    if (j <= m) { print "more than the page shows: " got[j]; exit 1 } }' "$1" "$2"; }
+
+for f in "$steps"/*; do
+  case $f in
+    *.file) to=$(head -1 "$f"); tail -n +2 "$f" > "$to" ;;
+    *.add) to=$(head -1 "$f"); { echo; tail -n +2 "$f"; } >> "$to" ;;
+    *.do) . "$f" ;;
+    *.sh)
+      sed "s/linux-x86_64/$system/g" "$f" > "$f.real"; sed 's/^/$ /' "$f.real"
+      . "$f.real" > "$f.out" 2>&1 < /dev/null || true      # in this shell, so that cd stays
+      cat "$f.out"; want=${f%.sh}.want
+      [ -e "$want" ] || continue
+      same "$want" > "$want.same"; same "$f.out" > "$f.same"
+      compare "$want.same" "$f.same" || { echo "^^^ not what the page shows"; bad=$((bad + 1)); } ;;
+  esac
+done
+[ "$bad" = 0 ] && echo "$page: everything is as it says" || { echo "$page: $bad of its outputs differ"; exit 1; }

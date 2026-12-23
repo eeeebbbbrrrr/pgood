@@ -2,14 +2,41 @@
 
 PostgreSQL extensions written in [Blood](https://blood-lang.org). 🩸
 
+```blood
+namespace hello
+
+/// What each of `people` gets of `total`.
+@pg.fn(immutable, parallel_safe)
+pub fn share(total: i64, people: i64) -> i64 fails { pgood.Error } {
+    if people <= 0 { fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "nobody to share with") }
+    total / people
+}
+
+@pg.test(error: "nobody to share with")
+pub fn sharing_needs_people() fails { pgood.Error } { let _ = share(10, 0)? }
+```
+
+That is a whole extension. There is no SQL to write, and no control file:
+
+```sh
+pgood new hello && cd hello     # a project with this in it
+pgood run                       # builds it, creates it in a Postgres server of its own, opens psql
+pgood test                      # runs its tests, also inside a server
+```
+
+```text
+hello=# select share(10, 3);
+ share 
+-------
+     3
+```
+
+**[Start with the tutorial](docs/tutorial.md)**: from a clean machine to an extension with a type, a set and a hook that you can give to others. To look around first, see [the examples](examples/README.md) and [the documentation](docs/README.md).
+
 > [!NOTE]
-> **This is early.** `pgood new`, `run`, `test`, `install` and `package` work for functions, sets, aggregates, triggers, operators, casts, [types](docs/functions.md) of your own, SQL of your own, and [hooks and callbacks](docs/callbacks.md). There is no API for background workers and SPI yet; Postgres's own functions for them can be called. [Try it](tool/cli/README.md) by building the tool from this repository.
+> **This is early, and there is no release to download yet**: [build the tool from this repository](tool/cli/README.md). What works: functions, sets, aggregates, triggers, operators, casts, types of your own, [hooks and callbacks](docs/callbacks.md), tests, and packages, on Postgres 15 to 19. For SPI, background workers and shared memory there is no API of our own yet, but you can call Postgres's own functions for them.
 
 PGOOD aims to be for Blood what [pgrx](https://github.com/pgcentralfoundation/pgrx) is for Rust: a framework and a complete development environment for writing full-featured Postgres extensions.
-
-## Examples
-
-[`examples`](examples/) has complete extensions, from an enum to a map type like `hstore`. Each README says what the example shows and how to run it.
 
 ## The idea
 
@@ -29,7 +56,7 @@ The initial targets are Postgres 15 to 19 on macOS arm64 and Linux x86-64 and ar
 
 ## The plan
 
-Design documents are in [`docs/plan`](docs/plan/). Start with [`PLAN.md`](docs/plan/PLAN.md). They still change as experiments settle questions.
+How it is designed, and why, is in [`docs/plan`](docs/README.md#how-pgood-is-made). [`PLAN.md`](docs/plan/PLAN.md) says what is done and what comes next.
 
 Blood itself is early pre-alpha, with no backward compatibility before 1.0, so PGOOD will be experimental for as long as Blood is.
 

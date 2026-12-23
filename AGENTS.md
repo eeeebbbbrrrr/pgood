@@ -2,17 +2,17 @@
 
 A framework and toolchain for writing PostgreSQL extensions in the Blood language.
 
-**Status: the experiments are done, and the tool works.** The design is in `docs/plan/`.
+**Status: the tool works, and nothing is released yet.** What is done and what is not: `docs/plan/PLAN.md`.
 
 ## Where things are
 
-- `README.md`: what PGOOD is, for newcomers.
+- [`docs/README.md`](docs/README.md): every document, with what it answers. To write an extension, read the first part of it; to change PGOOD, the second.
+- `docs/plan/PACKAGES.md`: one-page outline of every part of the project. Start here to change PGOOD.
 - `docs/plan/REQUIREMENTS.md`: what the maintainer asked for. Only the maintainer changes it.
-- `docs/plan/PACKAGES.md`: one-page outline of every part of the project. Start here.
-- `docs/plan/PROBES.md`: what was learned by compiling and running small programs.
-- `tool/`: the command-line tools, in Blood. `tool/cli` is the command that authors use, with `test` so far ([how to run it](tool/cli/README.md)); `tool/bindgen` generates bindings; `tool/analyze` infers how Postgres functions must be used.
+- `tool/`: the command-line tools, in Blood. `tool/cli` is the command that authors use ([how to build and test it](tool/cli/README.md)); `tool/bindgen` generates bindings; `tool/analyze` infers how Postgres functions must be used.
 - `runtime/pgood`: the handwritten part of every extension. `runtime/testing` is added to test builds only, and `runtime/tests` is the project that tests the runtime.
-- `docs/plan/`: the design. `PLAN.md` is the entry point; numbered files are subsystem specs, and `90-review.md` is the review and what was done about each finding.
+- `templates/`: what `pgood new` writes, with an `AGENTS.md` for the author's project.
+- `docs/tutorial.md` is run from its text by `tool/tutorial/try`, on Linux from the archive. After a change to it or to what `pgood` prints, run `tool/tutorial/run` as well.
 
 Each decision lives in one document. Link to it instead of restating it. When a decision changes, update every document that depends on it in the same commit.
 

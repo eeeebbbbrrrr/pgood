@@ -15,4 +15,4 @@ Each is a complete extension with its tests. Its README says what it does, what 
 | [`attempt`](attempt) | errors that are caught, and subtransactions |
 | [`bloodstore`](bloodstore) | all of it together: a map type like `hstore` |
 
-To begin one of your own: `pgood new my_extension`.
+To learn how one is made, follow [the tutorial](../docs/tutorial.md). To begin one of your own: `pgood new my_extension`.

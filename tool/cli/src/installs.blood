@@ -156,5 +156,6 @@ priv fn remove_one(p: base.Paths, r: postgres.Release, json: bool) needs { std.s
         .None => InstallEvent { format: FORMAT, event: "install", major: r.major, version: r.version.clone(), origin: "built", state: "ok", did: "deleted", pg_config: "$ours" } }
     if known.is_some() { change_config(p, r.major, .None)? }
     if there { std.sys.Fs.remove_tree(ours)? }
+    if !r.version.is_empty() && std.sys.Fs.exists("$ours-plain")? { std.sys.Fs.remove_tree("$ours-plain")? }
     show_install(e, json)
 }

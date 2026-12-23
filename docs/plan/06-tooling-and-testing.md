@@ -761,7 +761,7 @@ geo-1.0.0-pg18-linux-x86_64/
   README.md
 ```
 
-It is built for one install, with that one's headers: `--pg-config`, or the registered one of that major. An install with assertions is refused with what to do, since its library would not fit anybody else's server. For Linux that means building on the distribution, or an older one, in a container.
+It is built for one install, with that one's headers: `--pg-config`, or the registered one of that major. A library made with the headers of a Postgres with assertions would not fit anybody else's server. If pgood built that Postgres, it builds the same version without them once, in `pg/18/18.7-plain`, and uses that; any other is refused. For Linux that means building on the distribution, or an older one, in a container.
 
 A package is built from an empty workspace, always for any processor of its kind, and with fixed times and owners, so two builds are identical (RAN: Mac, and Debian, Ubuntu and AlmaLinux with the Postgres of apt.postgresql.org and yum.postgresql.org). Functions keep their names in the library, so a crash report says something without the debug archive.
 

@@ -32,7 +32,7 @@ pgood check all                     # mistakes in all of the code, on every majo
 pgood test all                      # tests on every major
 pgood expand                        # the SQL script; --source, --glue and --c show the rest
 pgood install                       # a release build, into your own Postgres; --dry-run shows where
-pgood package --pg-config /usr/lib/postgresql/18/bin/pg_config      # an archive for people without pgood, in dist/
+pgood package                       # an archive for people without pgood, in dist/
 pgood clean                         # remove what was built; the next build makes it again
 ```
 
@@ -101,7 +101,7 @@ pub fn dividing_by_zero() needs { pgsys.Raw } fails { pgood.Error } { .. }
 
 ## Shipping
 
-`pgood package` builds for one Postgres install, and its archive fits the servers that have the same major, system and an equal or newer glibc. So for Linux, run it on the distribution that you ship for, with that one's Postgres packages. In the archive are the extension, `install.sh`, a manifest and the licenses of what is linked in. A second archive has the line numbers for debuggers. The library runs on every processor of its kind, holds no path of your machine, and comes out the same each time.
+`pgood package` builds for one Postgres install: the one that pgood built, in a second build without assertions, or that of `--pg-config`. Its archive fits the servers that have the same major, system and an equal or newer glibc. So for Linux, run it on the oldest distribution that you ship for. In the archive are the extension, `install.sh`, a manifest and the licenses of what is linked in. A second archive has the line numbers for debuggers. The library runs on every processor of its kind, holds no path of your machine, and comes out the same each time.
 
 ## When something is wrong
 
