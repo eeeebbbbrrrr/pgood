@@ -1,0 +1,2 @@
+/// The bindings of a real server. The generator's own tests, over a few lines of C, are in ../src.
+Package { name: "bindgen_tests", src: "src", ffi: Ffi {}, deps: [Dep { name: "pgsys", allow_ffi: true }] }

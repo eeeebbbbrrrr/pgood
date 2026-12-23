@@ -60,7 +60,7 @@ pub fn build(p: Project, w: Projected, paths: base.Paths, i: postgres.Install, b
     std.sys.Fs.make_dir_all(ws)?
     base.put("${p.root}/.pgood/.gitignore", "*\n")?
 
-    let generated: Vec<(str, str)> = [("package.blood", base.read("${b.dir}/package.blood")?)]
+    let generated: Vec<(str, str)> = [("package.blood", base.read("${b.dir}/package.blood")?), ("report.txt", base.read("${b.dir}/report.txt")?)]
     for f in base.files_in("${b.dir}/src")? { if f != "fault.blood" { generated.push(("src/$f", base.read("${b.dir}/src/$f")?)) } }
     for f in base.files_in(paths.testing)? { generated.push(("src/$f", base.read("${paths.testing}/$f")?)) }
     sync("$ws/pgsys", generated)?

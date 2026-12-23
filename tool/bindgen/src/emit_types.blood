@@ -5,9 +5,7 @@ pub struct Types {
     pub types: str
     pub fields: str
     pub tests: str
-    pub mapped: u64            // records with every member mapped
-    pub checked: u64           // of these, compared with C
-    pub field_functions: u64
+    pub checked: u64           // records compared with C
     pub left_out: Vec<(str, str)>      // field, and the type it lacks
     pub unmapped: Vec<str>     // `headers.Record: reason`; emitted as bytes of the right size
     pub notes: Vec<str>        // `headers.Record: why it is not checked`
@@ -18,7 +16,7 @@ priv struct Slot { name: str, typ: str, hidden: bool }
 
 /// Emits every record in `need`, which grows as members mention others.
 pub fn emit_types(m: headers.Model, f: headers.Facts, mut need: Needed) -> Types {
-    let o = Types { types: "namespace pgsys\n", fields: "namespace pgsys\n", tests: "namespace pgsys\n", mapped: 0, checked: 0, field_functions: 0, left_out: [], unmapped: [], notes: [] }
+    let o = Types { types: "namespace pgsys\n", fields: "namespace pgsys\n", tests: "namespace pgsys\n", checked: 0, left_out: [], unmapped: [], notes: [] }
     let i: u64 = 0
     while i < need.names.len() {
         let name = need.names[i].clone()
@@ -30,13 +28,13 @@ pub fn emit_types(m: headers.Model, f: headers.Facts, mut need: Needed) -> Types
         let align = if layout is .Some(l) { "@align(${l.align}) " } else { "" }
         let bad = ""
         let slots = record_slots(m, f, r, mut need, mut bad)
+        if layout is .Some(l) { if is_packed(m, f, r, l.align) { bad = "packed, which Blood has no form for" } }
         if !bad.is_empty() {
             o.unmapped.push("$name: $bad")
             let size = if layout is .Some(l) { l.size } else { 1 }
             o.types.push("@derive(Copy) ${align}@repr(C) pub struct $q { priv opaque_: [u8; $size] }\n")
             continue
         }
-        o.mapped += 1
         let parts: Vec<str> = []
         for s in slots { parts.push("${if s.hidden { "priv" } else { "pub" }} ${ident(s.name)}: ${s.typ}") }
         o.types.push("@derive(Copy) ${align}@repr(C${if r.is_union { ", union" } else { "" }}) pub struct $q { ${std.text.join(parts, ", ")} }\n")
@@ -78,6 +76,22 @@ priv fn record_slots(m: headers.Model, f: headers.Facts, r: headers.Record, mut 
     slots
 }
 
+/// Whether a member is aligned less than its type is.
+priv fn is_packed(m: headers.Model, f: headers.Facts, r: headers.Record, align: u64) -> bool {
+    for x in r.members { if !x.bitfield && align_of(f, m.ctype(x.typ, x.anon)) > align { return true } }
+    false
+}
+priv fn align_of(f: headers.Facts, t: headers.CType) -> u64 {
+    match t {
+        .Scalar(s) | .Newtype(s) => match s { "bool" | "u8" | "i8" => 1, "u16" | "i16" => 2, "u32" | "i32" | "f32" | "Oid" | "TransactionId" | "MultiXactId" | "CommandId" => 4, _ => 8 }
+        .Enum(_) => 4
+        .Ptr(_) => 8
+        .Array { of, .. } => align_of(f, of.view())
+        .Record(s) => if f.layouts.lookup(s) is .Some(l) { l.align } else { 1 }
+        _ => 1
+    }
+}
+
 /// First byte and end of the run of bitfields that starts at member `at`.
 priv fn bit_run(f: headers.Facts, r: headers.Record, at: u64) -> (u64, u64) {
     let first = std.u64.MAX
@@ -106,7 +120,6 @@ priv fn emit_fields(m: headers.Model, f: headers.Facts, r: headers.Record, mut n
         }
         let .Some(b) = target else { continue }
         o.fields.push("pub fn $q.${ident(x.name)}(p: std.ffi.MutPtr<$q>) -> std.ffi.MutPtr<$b> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(p.byte_add($offset).raw()) }\n")
-        o.field_functions += 1
     }
     let runs: u64 = 0
     let first: u64 = 0
@@ -135,43 +148,37 @@ priv fn emit_bitfield(q: str, name: str, slot: str, at: u64, b: headers.Bits, wo
     out.push("pub fn $q.with_$name(s: $q, v: $typ) -> $q { let w = ($write << $shift) & ${b.mask}; let b = s.$slot$store; $q { $slot: b, ..s } }\n")
 }
 
-pub fn emit_constants(m: headers.Model, f: headers.Facts, mut count: u64) -> str {
+pub fn emit_constants(m: headers.Model, f: headers.Facts) -> str {
     let s = "namespace pgsys\n"
     let seen: Set<str> = Set.new()
-    for k in f.constants { if seen.insert(k.name.clone()) { s.push("pub const ${ident(k.name)}: ${k.typ} = ${k.value}\n"); count += 1 } }
+    for k in f.constants { if seen.insert(k.name.clone()) { s.push("pub const ${ident(k.name)}: ${k.typ} = ${k.value}\n") } }
     for e in m.enums.values_view() {
         if e.header.is_empty() { continue }
         let word = enum_word(m, f, e.name)
         for i in e.items {
             if !seen.insert(i.clone()) { continue }
             s.push("pub const ${ident(i)}: $word = ${f.enumerators.lookup(i) ?? 0}\n")
-            count += 1
         }
     }
     s
 }
 
-pub struct Nodes { pub code: str, pub tags: u64, pub with_record: u64, pub depth: u64 }
-
 /// `T_Var` has the record `Var`. A node begins with its base, or with the tag itself.
-pub fn emit_nodes(m: headers.Model) -> Nodes {
-    let o = Nodes { code: "namespace pgsys\n", tags: 0, with_record: 0, depth: 0 }
+pub fn emit_nodes(m: headers.Model) -> str {
+    let o = "namespace pgsys\n"
     let .Some(tags) = m.enums.get_view("NodeTag") else { return o }
     let done: Set<str> = Set.new()
     for t in tags.items {
         if t == "T_Invalid" { continue }
-        o.tags += 1
         let name = t[2..t.len()].clone()
         let chain = bases_of(m, name)
         if chain.is_empty() { continue }
-        o.with_record += 1
-        o.depth = std.num.max(o.depth, chain.len() - 1)
-        o.code.push("impl IsNode for ${ident(name)} { fn tag() -> u32 { $t } }\n")
+        o.push("impl IsNode for ${ident(name)} { fn tag() -> u32 { $t } }\n")
         // A base is itself a node, and a value of its own type: `AnyExpr` covers `Expr` and `Var`.
         let above = chain.clone()
         let at = name.clone()
         while at != "NodeTag" {
-            if done.insert(at.clone()) { emit_bases(at, above, chain.contains(at), mut done, mut o.code) }
+            if done.insert(at.clone()) { emit_bases(at, above, chain.contains(at), mut done, mut o) }
             at = above[0].clone()
             above = above.slice(1, above.len())
         }

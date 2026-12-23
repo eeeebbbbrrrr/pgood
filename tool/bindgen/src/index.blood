@@ -1,4 +1,4 @@
-/// What the headers contain: totals for the plan, and one line per item to compare majors.
+/// What the headers contain: one line per item, for the analyzer and to compare majors.
 namespace bindgen
 
 /// A C type without the place of a type that has no name: `union (unnamed union at /a/c.h:1:2)` is
@@ -49,72 +49,4 @@ pub fn index(m: headers.Model, f: headers.Facts) -> str {
         if is_function_pointer(t) || t is .Fn { .. } { s.push("typedef\t$name\t${without_place(c)}\n") }
     }
     s
-}
-
-pub fn count_model(m: headers.Model, exports: Set<str>) -> str {
-    let (functions, sql, inline, missing, variadic, va_list, noreturn) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
-    for x in m.functions.values_view() {
-        if x.header.is_empty() { continue }
-        functions += 1
-        if x.typ == "Datum (FunctionCallInfo)" { sql += 1 }
-        if x.is_static { inline += 1 } else if !exports.contains(x.name) { missing += 1 }
-        if x.variadic { variadic += 1 }
-        if x.typ.contains("va_list") { va_list += 1 }
-        if x.noreturn { noreturn += 1 }
-    }
-    let (structs, unions, fields, flexible, nested, unnamed, with_bits, bitfields, with_pointers, pointers) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
-    let pointer_types: Set<str> = Set.new()
-    for r in m.records.values_view() {
-        if r.header.is_empty() || !r.defined { continue }
-        if r.is_union { unions += 1 } else { structs += 1 }
-        if r.nested { nested += 1 }
-        fields += r.members.len()
-        let (b, p, u) = (0u64, 0u64, false)
-        for i in 0..r.members.len() {
-            let x = r.members.get_view(i) ?? break
-            if x.bitfield { b += 1 }
-            if x.unnamed { u = true }
-            let t = m.ctype(x.typ, x.anon)
-            if is_function_pointer(t) { p += 1; pointer_types.insert(x.typ.clone()) }
-            if i + 1 == r.members.len() && t is .Array { flexible: true, .. } { flexible += 1 }
-        }
-        if b > 0 { with_bits += 1 }
-        if p > 0 { with_pointers += 1 }
-        if u { unnamed += 1 }
-        bitfields += b
-        pointers += p
-    }
-    let (enums, enumerators) = (0u64, 0u64)
-    for e in m.enums.values_view() { if !e.header.is_empty() { enums += 1; enumerators += e.items.len() } }
-    let (globals, hooks) = (0u64, 0u64)
-    for g in m.globals.values_view() {
-        if g.header.is_empty() || !exports.contains(g.name) { continue }
-        globals += 1
-        if is_function_pointer(m.ctype(g.typ, "")) { hooks += 1 }
-    }
-    """
-functions	$functions
-functions callable from SQL	$sql
-functions static inline	$inline
-functions not exported	$missing
-functions variadic	$variadic
-functions taking va_list	$va_list
-functions noreturn	$noreturn
-structs	$structs
-unions	$unions
-records without a name	$nested
-fields	$fields
-records with a flexible array	$flexible
-records with bitfields	$with_bits
-bitfields	$bitfields
-records with an unnamed member	$unnamed
-records with function pointers	$with_pointers
-function pointer fields	$pointers
-function pointer field types	${pointer_types.len()}
-enums	$enums
-enumerators	$enumerators
-globals	$globals
-globals that are function pointers	$hooks
-
-"""
 }

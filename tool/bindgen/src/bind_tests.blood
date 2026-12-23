@@ -1,0 +1,194 @@
+/// The whole generator over a few lines of C, one test for each kind of thing that headers declare.
+namespace bindgen
+
+priv const RECORDS: str = """
+#include "postgres.h"
+typedef struct ItemIdData { unsigned lp_off:15, lp_flags:2, lp_len:15; } ItemIdData;
+typedef enum Mode { MODE_A, MODE_B = 5 } Mode;
+typedef enum Sign { SIGN_LOW = -1, SIGN_HIGH = 1 } Sign;
+typedef struct Mixed { int before; Mode mode:8; bool a:1; bool b:1; int after; } Mixed;
+typedef union Value { int i; double d; struct { int16 lo, hi; } half; } Value;
+typedef struct Outer { int kind; union { int x; struct { char a; int64 b; } y; }; struct { int z; } named[2]; int64 tail[]; } Outer;
+typedef struct Table { int (*call)(Outer *o, int n); int (*log)(const char *fmt, ...); void *type; Sign sign; } Table;
+typedef struct Aligned { char c; } __attribute__((aligned(32))) Aligned;
+typedef struct Wide { char c; __int128 w; } Wide;
+typedef struct Packed { char c; int i; } __attribute__((packed)) Packed;
+typedef struct Lonely Lonely;
+typedef struct Points { Lonely *to; const char **names; } Points;
+typedef enum NodeTag { T_Invalid, T_Expr, T_Var, T_Nothing } NodeTag;
+typedef struct Expr { NodeTag type; } Expr;
+typedef struct Var { Expr xpr; int16 varattno; } Var;
+"""
+/// In the generated package: what its functions do.
+priv const USE_RECORDS: str = """
+namespace pgsys
+test "bitfields" {
+    let i = ItemIdData { bits_0: [255; 4] }.with_lp_off(8160).with_lp_flags(1).with_lp_len(42)
+    assert i.bits_0 == [224, 159, 84, 0]
+    assert i.lp_off() == 8160 && i.lp_flags() == 1 && i.lp_len() == 42
+    let m = Mixed { before: 7, bits_0: [0; 2], after: 9 }.with_mode(5).with_b(true)
+    assert m.mode() == 5 && !m.a() && m.b() && m.with_b(false).bits_0 == [5, 0] && m.before == 7 && m.after == 9
+}
+test "nodes" { assert Expr.tag() == 1 && Var.tag() == 2 }
+fn expr_of(v: std.ffi.MutPtr<Var>) -> std.ffi.MutPtr<Expr> needs { std.Unsafe } { as_Expr(v) }
+"""
+
+test "records: bitfields, unions, records without a name, function pointers, alignment, nodes" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = Small { headers: [("access/records.h", RECORDS)] }
+        assert bind_small(t.path(), s)? == []
+        assert missing(std.sys.Fs.read_text("${t.path()}/out/src/types.blood")?, """
+            @derive(Copy) @align(4) @repr(C) pub struct ItemIdData { pub bits_0: [u8; 4] }
+            @derive(Copy) @align(4) @repr(C) pub struct Mixed { pub before: i32, pub bits_0: [u8; 2], pub after: i32 }
+            @derive(Copy) @align(8) @repr(C, union) pub struct Value { pub i: i32, pub d: f64, pub half: Value__half }
+            @derive(Copy) @align(2) @repr(C) pub struct Value__half { pub lo: i16, pub hi: i16 }
+            @derive(Copy) @align(8) @repr(C) pub struct Outer { pub kind: i32, pub anon1: Outer__anon1, pub named: [Outer__named; 2] }
+            @derive(Copy) @align(8) @repr(C) pub struct Table { pub call: std.ffi.CFn<fn(std.ffi.MutPtr<Outer>, i32) -> i32>, pub log: std.ffi.MutPtr<()>, pub r#type: std.ffi.MutPtr<()>, pub sign: i32 }
+            @derive(Copy) @align(32) @repr(C) pub struct Aligned { pub c: u8 }
+            @derive(Copy) @align(16) @repr(C) pub struct Wide { priv opaque_: [u8; 32] }
+            @derive(Copy) @align(1) @repr(C) pub struct Packed { priv opaque_: [u8; 5] }
+            @derive(Copy) @repr(C) pub struct Lonely { priv opaque_: u8 }
+            @derive(Copy) @align(8) @repr(C) pub struct Points { pub to: std.ffi.MutPtr<Lonely>, pub names: std.ffi.MutPtr<std.ffi.MutPtr<u8>> }
+        """) == []
+        // The member of a union without a name, and an array without a length, are where C has them.
+        let index = std.sys.Fs.read_text("${t.path()}/out/index.txt")?
+        assert missing(index, "rec\tOuter\t32/8\nfield\tOuter.x\t8\tint\nfield\tOuter.tail\t32\tint64[]\nfield\tMixed.after\t8\tint\n") == []
+        let fields = std.sys.Fs.read_text("${t.path()}/out/src/fields.blood")?
+        assert fields.contains("pub fn Outer.x(p: std.ffi.MutPtr<Outer>) -> std.ffi.MutPtr<i32> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(p.byte_add(8).raw()) }")
+        assert fields.contains("pub fn Outer.tail(p: std.ffi.MutPtr<Outer>) -> std.ffi.MutPtr<i64> ") && fields.contains("p.byte_add(32)")
+        assert std.sys.Fs.read_text("${t.path()}/out/report.txt")?.contains("Wide: w has type __int128")
+
+        std.sys.write_text("${t.path()}/out/src/use_tests.blood", USE_RECORDS)?
+        assert check_package(t.path())? == ""
+    }
+}
+
+priv const FUNCTIONS: str = """
+#include "postgres.h"
+typedef struct Pair { int64 a, b, c; } Pair;
+typedef struct Bits { unsigned lp_off:15, lp_len:17; } Bits;
+typedef enum Color { RED = 1, BLUE } Color;
+#define LIMIT 5
+#define SHIFTED (LIMIT << 2)
+#define NEGATIVE (-3)
+#define BIG 0x100000000
+#define NAME "text"
+#define JOINED NAME "more"
+#define FLOATING 1.5
+#define COUNTER (&counter)
+#define AT_RUN_TIME (counter + 1)
+#define NOT_AN_EXPRESSION struct
+#define EMPTY
+#define TWICE(x) ((x) * 2)
+#define LENGTH(x) ((x)->lp_len)
+#define NOTHING() do { } while (0)
+extern int counter, numbers[4];
+extern volatile int pending;
+extern int (*hook)(int n);
+extern Pair *pairs;
+extern Pair by_value(Pair v, Oid o);
+extern Pair *find(const Pair *p, const char *name);
+extern void go(void);
+extern double half(float f, bool up);
+extern int print(const char *fmt, ...);
+extern int absent(int x);
+extern Datum from_sql(struct FunctionCallInfoBaseData *f);
+static inline Color small(int x) { return RED; }
+"""
+priv const SERVER: str = """
+#include "access/functions.h"
+int counter, numbers[4]; volatile int pending; int (*hook)(int n); Pair *pairs;
+Pair by_value(Pair v, Oid o) { return v; }
+Pair *find(const Pair *p, const char *n) { return NULL; }
+void go(void) { }
+double half(float f, bool up) { return f / 2; }
+int print(const char *f, ...) { return 0; }
+"""
+priv const RULES: str = "macro int TWICE(int a)\nmacro uint32 LENGTH(Bits *a)\nmacro void NOTHING()\nmacro int *COUNTER\nmacro int go()\nextern void author(Oid table)\nnothrow small\n"
+
+test "functions, macros, globals and constants" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = Small { headers: [("access/functions.h", FUNCTIONS)], server: SERVER, rules: RULES }
+        assert bind_small(t.path(), s)? == []
+        // Strings, floats, addresses and what needs code are not integers.
+        assert std.sys.Fs.read_text("${t.path()}/out/src/constants.blood")? == "namespace pgsys\npub const BIG: i64 = 4294967296\npub const LIMIT: i32 = 5\npub const NEGATIVE: i32 = -3\npub const SHIFTED: i32 = 20\npub const RED: u32 = 1\npub const BLUE: u32 = 2\n"
+        assert missing(std.sys.Fs.read_text("${t.path()}/out/shims.c")?, """
+            extern void author(Oid table);
+            ErrorData *pgsys_by_value(const Pair *a0, Oid a1, uint64 *r) { PGOOD_WRAP(static Pair v; v = by_value(*a0, a1); *r = (uint64) &v); }
+            ErrorData *pgsys_find(uint64 a0, uint64 a1, uint64 *r) { PGOOD_WRAP(*r = (uint64) find((const Pair *) a0, (const char *) a1)); }
+            ErrorData *pgsys_go(void) { PGOOD_WRAP(go()); }
+            ErrorData *pgsys_half(float a0, bool a1, double *r) { PGOOD_WRAP(*r = half((float) a0, (bool) a1)); }
+            uint32 pgsys_small(int32 a0) { return small((int) a0); }
+            int32 pgsys_pending(void) { return pending; }
+            ErrorData *pgsys_TWICE(int32 a0, int32 *r) { PGOOD_WRAP(*r = TWICE((int) a0)); }
+            ErrorData *pgsys_LENGTH(uint64 a0, uint32 *r) { PGOOD_WRAP(*r = LENGTH((Bits *) a0)); }
+            ErrorData *pgsys_NOTHING(void) { PGOOD_WRAP(NOTHING()); }
+            ErrorData *pgsys_COUNTER(uint64 *r) { PGOOD_WRAP(*r = (uint64) ({ int * v = COUNTER; v; })); }
+            ErrorData *pgsys_author(Oid a0) { PGOOD_WRAP(author(a0)); }
+        """) == []
+        assert missing(std.sys.Fs.read_text("${t.path()}/out/src/globals.blood")?, """
+            @c_symbol("counter") fn counter() -> std.ffi.MutPtr<i32>;
+            @c_symbol("numbers") fn numbers() -> std.ffi.MutPtr<i32>;
+            @c_symbol("hook") fn hook() -> std.ffi.MutPtr<std.ffi.CFn<fn(i32) -> i32>>;
+            @c_symbol("pairs") fn pairs() -> std.ffi.MutPtr<std.ffi.MutPtr<Pair>>;
+        """) == []
+        assert missing(std.sys.Fs.read_text("${t.path()}/out/report.txt")?, "print: variadic\nabsent: not in the server\n") == []
+        compile_wrappers(t.path(), s)?
+        assert check_package(t.path())? == ""
+    }
+}
+
+/// What C says about the wrapper of one rule.
+priv fn complaint(rule: str) -> str needs { std.sys.Host } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, headers.Schema, std.Malformed, std.Overflow, headers.Stuck } {
+    let t = std.r#test.TempDir.new()?
+    defer std.r#test.TempDir.close_quiet(move t)
+    let s = Small { headers: [("access/functions.h", FUNCTIONS)], server: SERVER, rules: rule.clone() }
+    let _ = bind_small(t.path(), s)?
+    try { compile_wrappers(t.path(), s)?; "" } catch { std.sys.Nonzero { output } => output.stderr, _ => ? }
+}
+test "C refuses a rule with a wrong type" {
+    provide { std.sys.Host } {
+        assert complaint("macro uint32 LENGTH(int a)")?.contains("is not a pointer")
+        assert complaint("macro Pair LENGTH(Bits *a)")?.contains("assigning to 'Pair'")
+        assert complaint("macro Pair *LENGTH(Bits *a)")?.contains("integer to pointer conversion")
+    }
+}
+
+/// Everything in the package, except where it is.
+priv fn text_of(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let s = std.sys.Fs.read_text("$dir/out/shims.c")?
+    for f in ["package.blood", "index.txt", "report.txt", "src/types.blood", "src/fields.blood", "src/layout_tests.blood", "src/services.blood", "src/calls.blood", "src/globals.blood", "src/nodes.blood", "src/constants.blood"] { s.push(std.sys.Fs.read_text("$dir/out/$f")?) }
+    s
+}
+test "bindings follow the build's options, and nothing else changes them" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let h = """
+#include "postgres.h"
+typedef struct Methods { void *a;
+#ifdef CHECKING
+void *check;
+#endif
+int b; } Methods;
+#ifdef CHECKING
+static inline int checks(void) { return 1; }
+#endif
+"""
+        let plain = Small { headers: [("access/options.h", h), ("access/records.h", RECORDS)] }
+        let _ = bind_small(t.path(), plain)?
+        let first = text_of(t.path())?
+        assert missing(first, "rec\tMethods\t16/8\nfield\tMethods.b\t8\tint\n") == [] && !first.contains("checks")
+        std.sys.Fs.remove_tree("${t.path()}/out")?
+        let _ = bind_small(t.path(), Small { flags: ["-DCHECKING"], ..plain.clone() })?
+        let checking = text_of(t.path())?
+        assert missing(checking, "rec\tMethods\t24/8\nfield\tMethods.b\t16\tint\n") == [] && checking.contains("pub fn checks()")
+        std.sys.Fs.remove_tree("${t.path()}/out")?
+        let _ = bind_small(t.path(), plain)?
+        assert text_of(t.path())? == first
+    }
+}

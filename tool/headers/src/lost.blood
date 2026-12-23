@@ -34,9 +34,7 @@ pub fn Lost.report(x: Lost, calls: Vec<(str, str)>, fields: Vec<(str, str)>) -> 
     s
 }
 
-pub fn Lost.total(x: Lost, calls: Vec<(str, str)>, fields: Vec<(str, str)>) -> u64 { x.decls.len() + calls.len() + fields.len() }
-
-/// One line per missing header. A header of Postgres can include several, and then nothing says which of them
+/// One line per header that is dropped or missing. A header of Postgres can include several, and then nothing says which of them
 /// would have declared a name. The count is a range if so.
 pub fn Lost.warnings(x: Lost, calls: Vec<(str, str)>, fields: Vec<(str, str)>) -> Vec<str> {
     let causes: Vec<str> = []
@@ -44,6 +42,7 @@ pub fn Lost.warnings(x: Lost, calls: Vec<(str, str)>, fields: Vec<(str, str)>) -
     for c in calls { causes.push(x.cause(c.1)) }
     for c in fields { causes.push(x.cause(c.1)) }
     let out: Vec<str> = []
+    for o in x.other { if o.contains(": header dropped: ") { out.push("warning: $o") } }
     for h in x.headers {
         let (sure, maybe) = (0u64, 0u64)
         for c in causes { if c == h { sure += 1; maybe += 1 } else if c.split(" or ").contains(h) { maybe += 1 } }

@@ -7,11 +7,6 @@ pub struct Calls {
     pub shims: str
     pub globals: str
     pub symbols: Vec<str>          // data symbols, for the manifest
-    pub shim_count: u64
-    pub by_value: u64              // record parameters
-    pub record_results: u64
-    pub volatiles: u64
-    pub not_exported: u64
     pub skipped: Vec<str>          // `name: reason`
     pub left_out: Vec<(str, str)>  // function or global, and the type it lacks
 }
@@ -30,11 +25,11 @@ priv fn crossing(m: headers.Model, f: headers.Facts, t: headers.CType, mut need:
 }
 
 pub fn emit_calls(m: headers.Model, f: headers.Facts, exports: Set<str>, umbrella: str, rules: Rules, mut need: Needed) -> Calls {
-    let o = Calls { services: "namespace pgsys\n", wrappers: "namespace pgsys\n", shims: "#include \"$umbrella\"\n#include \"pgood.h\"\n${rules.prototypes}", globals: "namespace pgsys\npub extern service Globals {\n", symbols: [], shim_count: 0, by_value: 0, record_results: 0, volatiles: 0, not_exported: 0, skipped: [], left_out: [] }
+    let o = Calls { services: "namespace pgsys\n", wrappers: "namespace pgsys\n", shims: "#include \"$umbrella\"\n#include \"pgood.h\"\n${rules.prototypes}", globals: "namespace pgsys\npub extern service Globals {\n", symbols: [], skipped: [], left_out: [] }
     let ops: Map<str, str> = Map.new()          // service to its operations
     for x in m.functions.values_view() {
         if x.header.is_empty() || x.name.starts_with("__") || x.typ == "Datum (FunctionCallInfo)" { continue }
-        if !x.is_static && !exports.contains(x.name) { o.not_exported += 1; o.skipped.push("${x.name}: not in the server"); continue }
+        if !x.is_static && !exports.contains(x.name) { o.skipped.push("${x.name}: not in the server"); continue }
         if x.variadic { o.skipped.push("${x.name}: variadic"); continue }
         let missing = lacks_in(m, x)
         if !missing.is_empty() { o.left_out.push((x.name.clone(), missing)); continue }
@@ -49,7 +44,7 @@ pub fn emit_calls(m: headers.Model, f: headers.Facts, exports: Set<str>, umbrell
         if is_volatile(g.typ) {
             // Blood would load it once and keep the value, so C reads it.
             let x = headers.Function { name: g.name.clone(), header: g.header.clone(), typ: "${g.typ} (void)", args: [], is_static: false, variadic: false, noreturn: false, is_data: true }
-            if emit_function(m, f, x, true, mut need, mut ops, mut o) { o.volatiles += 1 }
+            let _ = emit_function(m, f, x, true, mut need, mut ops, mut o)
             continue
         }
         let t = m.ctype(g.typ, "")
@@ -88,7 +83,6 @@ priv fn emit_function(m: headers.Model, f: headers.Facts, x: headers.Function, n
     let pass: Vec<str> = []
     let c_params: Vec<str> = []
     let c_args: Vec<str> = []
-    let records: u64 = 0
     for i in 0..x.args.len() {
         let a = x.args.get_view(i) ?? break
         let t = headers.decay(m.ctype(a.typ, ""))
@@ -97,12 +91,15 @@ priv fn emit_function(m: headers.Model, f: headers.Facts, x: headers.Function, n
         author.push("$name: ${k.author}")
         wire.push("$name: ${k.wire}")
         if t is .Ptr(_) { pass.push("$name.raw()") } else { pass.push(name.clone()) }
-        if t is .Record(_) { c_params.push("const ${a.typ} *a$i"); c_args.push("*a$i"); records += 1 }
+        if t is .Record(_) { c_params.push("const ${a.typ} *a$i"); c_args.push("*a$i") }
         else if t is .Newtype(_) { c_params.push("${k.c} a$i"); c_args.push("a$i") }
         else { c_params.push("${k.c} a$i"); c_args.push("(${a.typ}) a$i") }
     }
     let .Fn { ret, .. } = m.ctype(x.typ, "") else { return false }
+    let result = x.typ[0..x.typ.find(" (") ?? x.typ.len()].clone()
     let call = if x.is_data { x.name.clone() } else { "${x.name}(${std.text.join(c_args, ", ")})" }
+    // A cast would accept a rule that calls an integer a pointer.
+    let checked = if x.header == "macros.h" { "({ $result v = $call; v; })" } else { call.clone() }
     let service = service_of(x.header)
     let q = ident(x.name)
     let needs = if nothrow { "needs { std.Unsafe, $service }" } else { "needs { std.Unsafe, $service, pgood.Core } fails { pgood.Error }" }
@@ -115,17 +112,16 @@ priv fn emit_function(m: headers.Model, f: headers.Facts, x: headers.Function, n
     } else {
         let .Some(k) = crossing(m, f, ret.view(), mut need) else { return false }
         let (wt, zero, back, c, store) = match ret.view() {
-            .Ptr(_) => ("u64", "0", "${if is_function_pointer(ret.view()) { "std.ffi.CFn" } else { "std.ffi.MutPtr" }}.from_raw(ret_)", "uint64", "*r = (uint64) $call")
-            .Record(_) => ("u64", "0", "std.ffi.MutPtr.from_raw<${k.author}>(ret_).read()", "uint64", "static __typeof__($call) v; v = $call; *r = (uint64) &v")
+            .Ptr(_) => ("u64", "0", "${if is_function_pointer(ret.view()) { "std.ffi.CFn" } else { "std.ffi.MutPtr" }}.from_raw(ret_)", "uint64", "*r = (uint64) $checked")
+            .Record(_) => ("u64", "0", "std.ffi.MutPtr.from_raw<${k.author}>(ret_).read()", "uint64", "static $result v; v = $call; *r = (uint64) &v")
             .Newtype(_) => (k.wire.clone(), "${k.wire} { v: 0 }", "ret_", k.c.clone(), "*r = $call")
             _ => (k.wire.clone(), if k.wire == "bool" { "false" } else if k.wire.starts_with("f") { "0.0" } else { "0" }, "ret_", k.c.clone(), "*r = $call")
         }
-        if ret.view() is .Record(_) { o.record_results += 1 }
         if nothrow && !(ret.view() is .Record(_)) {
             let params = if c_params.is_empty() { "void" } else { std.text.join(c_params, ", ") }
             status = " -> $wt"
             o.wrappers.push("pub fn $q(${std.text.join(author, ", ")}) -> ${k.author} $needs { let ret_ = $service.$q(${std.text.join(pass, ", ")}); $back }\n")
-            o.shims.push("$c pgsys_${x.name}($params) { return ${if ret.view() is .Ptr(_) { "(uint64) " } else { "" }}$call; }\n")
+            o.shims.push("$c pgsys_${x.name}($params) { return ${if ret.view() is .Ptr(_) { "(uint64) $checked" } else { call.clone() }}; }\n")
         } else {
             wire.push("mut ret_: $wt")
             pass.push("mut ret_")
@@ -137,7 +133,5 @@ priv fn emit_function(m: headers.Model, f: headers.Facts, x: headers.Function, n
     let i = ops.ensure(service, "")
     ops.with_value_mut(i) { v => v.push("    fn $q(${std.text.join(wire, ", ")})$status = \"pgsys_${x.name}\";\n") }
     all.add_all(need)
-    o.shim_count += 1
-    o.by_value += records
     true
 }

@@ -1,0 +1,155 @@
+/// Headers that include a library which is not installed: what needs it is left out, and nothing else (01, section 3.3.1).
+namespace bindgen
+
+/// A library that no one has. `many` more types make far more errors than the 20 after which clang stops by default.
+priv const MANY: u64 = 120
+priv const WIDGET: str = """
+#pragma once
+#include <invented/base.h>
+typedef struct wdg_widget { int colour; struct wdg_widget *next; } wdg_widget;
+typedef struct wdg_id { long long v[2]; } __attribute__((aligned(16))) wdg_id;
+typedef enum wdg_colour { WDG_RED = 3, WDG_BLUE } wdg_colour;
+enum wdg_shape { WDG_ROUND };
+#define WDG_MAX 5
+#define WDG_WIDE 1
+#define WDG_PACKED __attribute__((packed))
+#define WDG_NOTHROW __attribute__((nothrow))
+#define WDG_VERSION(a, b) ((a) * 100 + (b))
+#define WDG_NOW WDG_VERSION(2, 1)
+/* No header of the server mentions these. */
+typedef struct wdg_unwanted { int x; } wdg_unwanted;
+static inline int wdg_unwanted_function(wdg_unwanted *u) { return u->x; }
+extern int wdg_unwanted_global;
+#define WDG_UNWANTED 9
+"""
+/// What a header of the server could do with it.
+priv const USER: str = """
+#pragma once
+#include "postgres.h"
+#include <invented/widget.h>
+#include <invented/late.h>
+
+/* Known whatever wdg_widget is, except for the fields that name it. */
+typedef struct ZzPointer { char before; wdg_widget *widget; int (*callback) (wdg_widget *w, int x); wdg_widget *(*maker) (void); wdg_base *pair[2]; int after; } ZzPointer;
+typedef struct ZzPlain { int a; } ZzPlain;
+#define ZZ_PLAIN 7
+
+/* Size or members unknown. */
+typedef struct ZzValue { char c; wdg_id id; int after; } ZzValue;
+typedef struct ZzHolder { ZzValue v; int n; } ZzHolder;
+struct ZzTagged { wdg_base b; };
+typedef struct ZzSized
+{
+#define ZZ_INSIDE 8
+	int a[WDG_MAX]; int b;
+} ZzSized;
+typedef struct ZzEnum { wdg_colour c; enum wdg_shape s; } ZzEnum;
+#define ZZ_LIMIT WDG_MAX
+typedef wdg_id ZzAlias;
+typedef struct ZzAliased { ZzAlias a; } ZzAliased;
+
+/* C accepts these three without the library, and is wrong. */
+typedef struct ZzChoice
+{
+	int a;
+#ifdef WDG_WIDE
+	int64 wide;
+#endif
+	int b;
+} ZzChoice;
+#if defined(CHECKING) || defined(WDG_WIDE)
+#define ZZ_CHOSEN 1
+#else
+#define ZZ_CHOSEN 2
+#endif
+struct ZzPacked { char a; int b; } WDG_PACKED;
+
+/* An error in the preprocessor. */
+#if WDG_VERSION(2, 0) <= WDG_NOW
+typedef struct ZzNew { int a; } ZzNew;
+#endif
+
+/* Points at records that are left out. */
+typedef struct ZzFar { ZzHolder *holder; struct ZzTagged *tagged; int n; } ZzFar;
+
+static inline int zz_plain(ZzPlain *p) { return p->a; }
+static inline int zz_far(ZzFar *f) { return f->n; }
+static inline int zz_widget(wdg_widget *w) { return w != 0; }
+static inline int zz_id(wdg_id id) { return (int) id.v[0]; }
+static inline int zz_holder(ZzHolder *h) { return h != 0; }
+static inline int zz_size(ZzPlain *p) { return p->a + sizeof(ZzValue); }
+static inline int zz_red(void) { return WDG_RED; }
+static inline int zz_calls(void) { return zz_red(); }
+static inline int zz_forward(enum wdg_shape *s) { return s != 0; }
+static inline int zz_attribute(void) WDG_NOTHROW;
+static inline int zz_attribute(void) { return 1; }
+
+/* Declared by a system header, but only later: later.h includes it. */
+static inline int zz_late(wordexp_t *w) { return w != 0; }
+"""
+priv const LATER: str = "#include <wordexp.h>\ntypedef struct ZzLater { wordexp_t w; } ZzLater;\n"
+
+priv fn library() -> Vec<(str, str)> {
+    let base = "#pragma once\ntypedef unsigned short wdg_base;\n"
+    for i in 0..MANY { base.push("typedef struct wdg_t$i { int x; } wdg_t$i;\n") }
+    [("invented/base.h", base), ("invented/late.h", "#pragma once\n#include <wordexp.h>\n"), ("invented/widget.h", WIDGET)]
+}
+priv fn server() -> Vec<(str, str)> {
+    let many = "#include <invented/widget.h>\n"
+    for i in 0..MANY { many.push("typedef struct ZzMany$i { wdg_t$i *p; int n; } ZzMany$i; typedef struct ZzNone$i { wdg_t$i v; } ZzNone$i;\n") }
+    [("utils/invented.h", USER), ("utils/later.h", LATER), ("utils/many.h", many)]
+}
+/// The names of the server, without those of many.h.
+priv fn ours(names: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for n in names { if (n.starts_with("Zz") || n.starts_with("zz_") || n.starts_with("ZZ_")) && !n.starts_with("ZzMany") && !n.starts_with("ZzNone") { out.push(n.clone()) } }
+    out.sort()
+    out.dedup()
+    std.text.join(out, " ")
+}
+
+test "what needs a library that is not installed is left out, and nothing else" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let (absent, present) = ("${t.path()}/absent", "${t.path()}/present")
+        let without = Small { headers: server() }
+        let warnings = bind_small(absent, without)?
+        std.sys.Fs.make_dir_all("$present/lib/invented")?
+        for (name, text) in library() { std.sys.write_text("$present/lib/$name", text)? }
+        let with = Small { headers: server(), flags: ["-I$present/lib"] }
+        assert bind_small(present, with)? == []
+
+        let (a, p) = (names_in(absent)?, names_in(present)?)
+        assert ours(a) == "ZZ_INSIDE ZZ_PLAIN ZzFar ZzFar.n ZzLater ZzLater.w ZzPlain ZzPlain.a ZzPointer ZzPointer.after ZzPointer.before zz_attribute zz_far zz_plain"
+        assert ours(p.filter { n => !a.contains(n) }) == "ZZ_CHOSEN ZZ_LIMIT ZzAliased ZzAliased.a ZzChoice ZzChoice.a ZzChoice.b ZzChoice.wide ZzEnum ZzEnum.c ZzEnum.s ZzFar.holder ZzFar.tagged ZzHolder ZzHolder.n ZzHolder.v ZzNew ZzNew.a ZzPacked ZzPointer.callback ZzPointer.maker ZzPointer.pair ZzPointer.widget ZzSized ZzSized.a ZzSized.b ZzTagged ZzTagged.b ZzValue ZzValue.after ZzValue.c ZzValue.id zz_calls zz_forward zz_holder zz_id zz_late zz_red zz_size zz_widget"
+        for n in a { assert p.contains(n) }
+        for i in 0..MANY { assert a.contains("ZzMany$i.n") && !a.contains("ZzNone$i") && p.contains("ZzNone$i") }
+        for n in p { assert !n.contains("unwanted") && !n.contains("UNWANTED") }
+
+        // The fields that are left are where C has them.
+        let index = std.sys.Fs.read_text("$present/out/index.txt")?
+        for l in std.sys.Fs.read_text("$absent/out/index.txt")?.lines() { if l.starts_with("field\tZz") { assert index.contains(l) } }
+
+        // One warning for each missing header; the report has the reasons.
+        assert warnings.len() == 2 && warnings[0].starts_with("warning: invented/widget.h is not installed: ") && warnings[1].starts_with("warning: invented/late.h is not installed: ")
+        let report = std.sys.Fs.read_text("$absent/out/report.txt")?
+        for l in ["ZzPointer.widget: left out, needs wdg_widget of ", "ZzValue: left out", "ZzPacked: left out", "ZZ_CHOSEN: left out", "zz_red: left out", "zz_widget: left out, needs wdg_widget of "] { assert report.contains(l) }
+
+        compile_wrappers(absent, without)?
+        compile_wrappers(present, with)?
+        assert check_package(absent)? == ""
+        assert check_package(present)? == ""
+    }
+}
+
+test "a header that conflicts with those before it is dropped, and the report says why" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let warnings = bind_small(t.path(), Small { headers: [("a/first.h", "typedef struct First { int x; } First;\n"), ("b/second.h", "typedef int First;\ntypedef struct Second { int x; } Second;\n"), ("c/third.h", "typedef struct Third { First f; } Third;\n")] })?
+        let names = names_in(t.path())?
+        assert names.contains("First") && !names.contains("Second") && names.contains("Third")
+        assert warnings.len() == 1 && warnings[0].starts_with("warning: b/second.h: header dropped: typedef redefinition with different types")
+    }
+}

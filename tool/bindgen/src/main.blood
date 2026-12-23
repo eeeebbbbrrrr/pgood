@@ -63,8 +63,7 @@ pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, co
     let calls = emit_calls(m, f, exports, umbrella, rules, mut need)
     let types = emit_types(m, f, mut need)
     let nodes = emit_nodes(m)
-    let constant_count: u64 = 0
-    let consts = emit_constants(m, f, mut constant_count)
+    let consts = emit_constants(m, f)
 
     let symbols: Vec<str> = ["\"pgsys_*\"", "\"pgood_call\"", "\"pgood_slot\"", "\"pgood_fault\""]
     for s in calls.symbols { symbols.push("\"$s\"") }
@@ -75,14 +74,11 @@ pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, co
     std.sys.write_text("$out/src/services.blood", calls.services)?
     std.sys.write_text("$out/src/calls.blood", calls.wrappers)?
     std.sys.write_text("$out/src/globals.blood", calls.globals)?
-    std.sys.write_text("$out/src/nodes.blood", nodes.code)?
+    std.sys.write_text("$out/src/nodes.blood", nodes)?
     std.sys.write_text("$out/src/constants.blood", consts)?
     std.sys.write_text("$out/shims.c", calls.shims)?
     std.sys.write_text("$out/report.txt", "${lost.report(calls.left_out, types.left_out)}${std.text.join(calls.skipped, "\n")}\n${std.text.join(types.unmapped, "\n")}\n${std.text.join(types.notes, "\n")}\n")?
     std.sys.write_text("$out/index.txt", index(m, f))?
-    let counts = count_model(m, exports)
-    counts.push("shims\t${calls.shim_count}\nrecord parameters\t${calls.by_value}\nrecord results\t${calls.record_results}\nvolatile globals\t${calls.volatiles}\nfield functions\t${types.field_functions}\nrecords mapped\t${types.mapped}\nrecords checked against C\t${types.checked}\nrecords unmapped\t${types.unmapped.len()}\nleft out for a missing header\t${lost.total(calls.left_out, types.left_out)}\nconstants\t$constant_count\nnode tags\t${nodes.tags}\nnode tags with a record\t${nodes.with_record}\nlevels below NodeTag\t${nodes.depth}\n")
-    std.sys.write_text("$out/counts.txt", counts)?
     lost.warnings(calls.left_out, types.left_out)
 }
 
