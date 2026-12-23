@@ -1,0 +1,99 @@
+# Working with the server
+
+What an extension needs besides functions and hooks: SQL of its own, code that runs when the library loads, values that stay, and errors that it goes on after.
+
+## SQL of your own
+
+Whatever has no annotation is SQL that you write, at the top level of a source:
+
+```blood
+@pg.sql(name: "tables", creates: [table: "rules"], """
+    CREATE TABLE rules (name text PRIMARY KEY);
+    SELECT pg_catalog.pg_extension_config_dump('rules', '');
+    """)
+
+@pg.sql(name: "rights", requires: ["tables", "check_rules"], """
+    REVOKE EXECUTE ON FUNCTION check_rules() FROM PUBLIC;
+    """)
+```
+
+- **`requires`** says what must be there before: functions and types of yours by their names in Blood, other blocks by their `name`. `pgood` puts the script in order.
+- **`creates`** says what the block makes, so that what uses it comes later: `[table: "rules"]`, `[function: check_rules]`, or `[type: Point, name: "point3"]`, with the names in Blood for the last two.
+- `position: "first"` or `"last"` puts one block before or after everything else.
+- `@pg.sql_file("sql/tables.sql", name: "tables")` takes it from a file.
+- `pgood expand` shows the script. A mistake in your SQL is told with its line in your source.
+
+**`@pg.fn(sql: false)`** makes the C function and no SQL. Use it if you write the `CREATE FUNCTION` yourself, or if Postgres finds the function by its name, as with a background worker. The C function is called `entry_pgood_fn_NAME`. `sql: "CREATE FUNCTION .."` replaces the statement.
+
+## When the library loads
+
+```blood
+@pg.init
+pub fn start() needs { pgsys.Raw } fails { pgood.Error } {
+    if !pgsys.Globals.process_shared_preload_libraries_in_progress().read() { return }
+    ..
+}
+```
+
+This is `_PG_init` in C: the place for settings and for registering a background worker. Each session runs it when it first loads the library, and the postmaster does if the library is in `shared_preload_libraries`. There is one in an extension. Hooks need none: `pgood` installs them. [`expire`](../examples/expire) has settings and a worker, and a crash here is told by `pgood test` with the signal.
+
+## The address of a C function
+
+Some functions of Postgres want a pointer to a function. For a callback of your own, `pgapi` has a layer ([Hooks and callbacks](callbacks.md)). For a function that exists in C already, declare a service with its name:
+
+```blood
+@pg.callback_addresses
+pub extern service Handlers {
+    @c_symbol("SignalHandlerForConfigReload") fn reload() -> std.ffi.MutPtr<()>;
+}
+```
+
+A function that `needs { Handlers }` gets the address with `Handlers.reload().raw()`. Never call it. The name must also be in `package.blood`, and `pgood check` says so: `ffi: Ffi { symbols: ["SignalHandlerForConfigReload"] }`.
+
+## Values that stay
+
+A Blood value ends with the call. To keep one, take a parameter of one of these types. It is no argument in SQL, and the type that it keeps must be `pub`:
+
+```blood
+pub struct Model { words: Vec<str> }
+
+@pg.fn pub fn known(mut model: pgood.Session<Model>, word: str) -> bool fails { pgood.Error } {
+    let m = model.get() { load()? }?
+    m.words.contains(word)
+}
+```
+
+| | Lasts | Shared by |
+|---|---|---|
+| `pgood.Cache<T>` | as long as the query runs | the calls from one place in the query |
+| `pgood.Session<T>` | until the session ends | every function that names the same `T` |
+
+- `get` makes the value if there is none. `model.value` is the `Option` itself: set it to `.None` to forget.
+- It is a normal value of Blood, with its own memory, and is dropped at the end.
+- A rollback does not undo it. After a trap it is gone, and the next `get` makes it again.
+- It is for one process. For memory that all sessions share, see the example for it in [the list](../examples/README.md).
+
+## Going on after an error
+
+`catch` gives you the error, but Postgres still counts it as raised: when your function returns, the statement ends with it. That is on purpose, because an error of Postgres can leave a transaction half done. To go on, do two things: undo what the failed call did, with a subtransaction, and say that you have dealt with the error:
+
+```blood
+let owner = pgsys.Globals.CurrentResourceOwner().read()
+let part = pgapi.Transaction.BeginInternalSubTransaction(.None)?
+let failed: Option<pgood.Error> = try { risky()?; .None } catch { e => .Some(e) }
+match failed {
+    .None => pgapi.Transaction.ReleaseCurrentSubTransaction(move part)?
+    .Some(e) => {
+        pgapi.Transaction.RollbackAndReleaseCurrentSubTransaction(move part)?
+        pgood.recover(e)?
+    }
+}
+pgsys.Globals.CurrentMemoryContext().write(cx.raw())     // Postgres leaves its own behind
+pgsys.Globals.CurrentResourceOwner().write(owner)
+```
+
+- **`pgood.recover(e)?`** drops the error, but not a cancel: Ctrl-C and `statement_timeout` come back as the failure of `recover`, so a loop over bad rows still ends.
+- **`pgood.discard(e)`** drops any error. It is for the top of a worker's loop, after `AbortCurrentTransaction`.
+- An error that you made yourself with `pgood.Error.new` needs neither: it is only raised if you `fail` with it.
+- `cx` is the function's parameter `cx: pgood.Context`. Without the last two lines the query that called you fails later. [`attempt`](../examples/attempt) has all of this in one function, to copy.
+- `e.during("while reading row $n")` adds a line of context to an error that goes on.

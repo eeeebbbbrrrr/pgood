@@ -30,6 +30,8 @@ makes for each major.
   `fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "what is wrong")`. Do not use `assert` or a trap for that.
 - SQL of your own: `@pg.sql(name: "tables", """ CREATE TABLE .. """)` or `@pg.sql_file("sql/tables.sql")` at the top level.
 - Code for some majors only: `@pg.only(min: 17)` in front of a function, a statement or a field.
+- A value that stays for the session: a parameter `mut m: pgood.Session<T>` (or `pgood.Cache<T>`, for the query) and `m.get() { .. }`.
+- Code at the start of the library: `@pg.init`. Going on after a caught error takes `pgood.recover(e)?` and a subtransaction.
 - `pgsys` has all of Postgres's C API for the major being built, with Postgres's own names. To call it, add
   `ffi: Ffi {}` to `package.blood`, and `needs { pgsys.Raw } fails { pgood.Error }` to the function.
 
@@ -38,6 +40,9 @@ makes for each major.
 - `test "what is true" { assert .. }` for code that needs no Postgres. Prefer these: they are the fastest.
 - `@pg.test pub fn what_is_true() { .. }` runs inside a server, in a transaction that is rolled back.
   `@pg.test(error: "message")` passes if an error with this text is raised.
+- `@pg.test(isolated)` is not rolled back and has a server of its own. Use it for a worker, `NOTIFY`, or what needs two sessions:
+  with `needs { pgood.testing.Sessions }`, `let s = pgood.testing.session()?` and then `s.run(..)?`, `.value`, `.until("select ..")?`.
+- `conf: "shared_preload_libraries=my_extension"` gives a test a server with that setting.
 - With `needs { pgood.testing.Server } fails { pgood.Error }` a test can use SQL as a user does:
   `pgood.testing.Server.run("create table t (n int)")?`, `.value("select f(1)")?` for one value as text, `.rows(..)?` for all,
   `.error(..)?` for the error of a statement and `.plan(..)?` for what `EXPLAIN` says.

@@ -45,3 +45,8 @@ test "the packages of package.lock" {
     assert locked_in(lock) == [Locked { name: "toml", url: "https://example.org/blood.git", commit: "7b58", hash: "ab12", path: "pkg/toml" }]
     assert locked_in("Lock { deps: [] }").is_empty()
 }
+test "C symbols that package.blood does not name" {
+    let text = "// @c_symbol(\"no\")\npub extern service H {\n    @c_symbol(\"a\") fn a();\n    fn b(x: u64) -> u64 = \"b\";\n}\nfn f() { let s = \"c\"; }\n"
+    assert unnamed(text, "Package { name: \"x\" }") == [(3, 16, "a"), (4, 28, "b")]
+    assert unnamed(text, "ffi: Ffi { symbols: [\"a*\", \"b\"] }").is_empty() && unnamed("fn f() -> str = \"x\";", "").is_empty()
+}

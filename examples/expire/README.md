@@ -45,6 +45,7 @@ About PGOOD:
 - **Rights.** The worker is a superuser, but a trigger is the code of the table's owner. So each delete runs as that owner, as `VACUUM` and `REINDEX` do it.
 - **A table that belongs to the extension.** `@pg.sql` creates `expiry`, and `pg_dump` keeps its rows.
 - **Where it is still low level.** Postgres's functions for settings, latches and signals are called as they are, through `pgsys`. The compiler cannot check those calls.
+- **A test of the worker.** `@pg.test(isolated, conf: ..)` runs in a server of its own that has the library preloaded, and `until` waits for the worker to delete.
 
 About [Blood](https://blood-lang.org):
 

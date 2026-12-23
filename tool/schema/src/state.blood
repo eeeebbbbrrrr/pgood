@@ -11,6 +11,8 @@ priv fn kept_type(t: str) -> Option<(str, str)> {
     if inside(t, "pgood.Session<", ">") is .Some(x) { return .Some(("Session", x)) }
     .None
 }
+/// A name such as `Model`, which only its own namespace knows. `Owns.full` has given the others theirs.
+priv fn is_bare(t: str) -> bool { t.len() > 0 && t.byte(0) >= 'A' && t.byte(0) <= 'Z' && !t.contains(".") && !t.contains("<") }
 /// Whether glue needs the function that drops parked values.
 priv fn parks(items: Vec<source.Export>, all: Vec<source.Item>) -> bool {
     (items.any { i => i.params.any { p => kept_type(p.ty.text).is_some() } }) || (all.any { i => (i.note("aggregate").is_some() && !i.derives("Copy")) || i.note("series").is_some() })

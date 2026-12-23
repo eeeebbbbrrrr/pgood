@@ -139,7 +139,14 @@ pub fn expire_now(row: (view str, i64) -> () fails E) needs { pgapi.Transaction,
     assert pgood.testing.Server.rows("select * from expire_now()")? == [["visit", "1"]]
     assert pgood.testing.Server.rows("select who, current_user = 'guest' from seen")? == [["guest", "f"]]
 }
-@pg.test(conf: "shared_preload_libraries=expire") pub fn the_worker_runs() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("do 'begin for i in 1..100 loop perform pg_sleep(0.05), pg_stat_clear_snapshot(); exit when exists (select from pg_stat_activity where backend_type = ''expire'' and wait_event_type = ''Extension''); end loop; end'")?
-    assert pgood.testing.Server.rows("select datname, wait_event_type from pg_stat_activity where backend_type = 'expire'")? == [["postgres", "Extension"]]
+/// One rule is of a table whose trigger refuses. The worker says so in the log, and goes on with the others.
+@pg.test(isolated, conf: "shared_preload_libraries=expire, expire.every=1") pub fn the_worker_deletes() needs { pgood.testing.Sessions } fails { pgood.Error } {
+    let s = pgood.testing.session()?
+    s.run("create table kept (at timestamptz); insert into kept values ('2020-02-02'); create table visit (at timestamptz); insert into visit values ('2020-02-02'), (now())")?
+    s.run("create function no() returns trigger language plpgsql as 'begin raise exception ''no''; end'; create trigger t before delete on kept for each row execute function no()")?
+    s.run("insert into expiry values ('kept', 'at', '1 day'), ('visit', 'at', '1 day')")?
+    s.until("select count(*) = 1 from visit")?
+    s.run("insert into visit values ('2021-01-01')")?
+    s.until("select count(*) = 1 from visit")?
+    assert s.value("select count(*) from kept")? == "1"
 }

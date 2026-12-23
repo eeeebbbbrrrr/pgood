@@ -25,6 +25,7 @@ About PGOOD:
 - **Callbacks at the end of a transaction.** `RegisterXactCallback` has a service for each event, and a layer is written only for those that matter. `Send` runs before the commit, where Postgres still takes an error and a notification. `Forget` runs during an abort. If it could fail, it would not compile.
 - **Subtransactions.** Each has its own counts. When it ends well they go to its parent, and when it is rolled back they are dropped.
 - **State between calls.** The counts are in the memory of the transaction, so nothing has to free them. Postgres keeps the address of the first under a name, with `find_rendezvous_variable`.
+- **A test with three sessions.** `@pg.test(isolated)` is not rolled back. One session listens, another commits, and the test sees what arrives.
 
 About [Blood](https://blood-lang.org):
 

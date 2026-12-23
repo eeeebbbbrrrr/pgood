@@ -43,6 +43,12 @@ pub fn merged(all: Vec<(u32, Fault)>) -> Vec<Fault> {
 /// A file with one of these does not parse.
 priv const TORN: [str; 4] = ["syntax_error", "unclosed_delimiter", "old_syntax", "unterminated_string"]
 
+@derive(std.Json) priv struct Refusal { error: str, message: str }
+/// What Blood says of the package as a whole, which has no place in a source.
+priv fn refusal(json: str) -> Option<str> {
+    for l in json.split("\n") { if l.contains("\"error\"") { let r: Refusal = std.json.decode(l) catch { _ => continue }; return .Some(r.message.clone()) } }
+    .None
+}
 /// From what `blood --json` prints. Mistakes in the glue are told only if there are none of the author's, whose
 /// consequences they usually are.
 priv fn faults_in(json: str, package: str, glue: str, w: Projected) -> Vec<Fault> {

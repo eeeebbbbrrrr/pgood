@@ -52,14 +52,38 @@ pub fn start(p: base.Paths, i: Install, image: Image, home: str, sessions: u64, 
     c.env = .Some(child_env())
     // In our process group, so that an interrupt from the terminal stops it too.
     let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: log.clone() }, stderr: .MergeStdout, own_group: false, reset_sigpipe: true, detached: false })?
-    let pid: u32 = 0
+    let s = Server { dir: home.clone(), socket, log: log.clone(), pid: child.pid() }
+    let with = if settings.is_empty() { "" } else { " with ${std.text.join(settings, ", ")}" }
+    // Only its parent can tell that it is gone, and how.
+    let began = std.sys.Clock.now()
+    let ended: Option<std.sys.Exit> = .None
+    let up = false
+    while !up && ended.is_none() && std.sys.Clock.now() - began < 30_000_000_000 {
+        up = try { let c = s.dial()?; c.close(); true } catch { _ => false }
+        if !up { ended = child.wait_within(20_000_000) catch { _ => .None } }
+    }
+    if ended is .Some(e) {
+        child.abort()
+        std.sys.Fs.remove_tree(s.socket) catch { _ => {} }
+        let what = if e is .Signal { number } { "the server crashed at start$with: ${signal(number)}${crash_report(s)}" } else { "the server did not start$with" }
+        let said = std.sys.Fs.read_text(log) catch { _ => "" }
+        fail base.Stop { code: 1, why: "$what${if said.trim().is_empty() { "" } else { "\n${last_lines(said, 5)}\nlog: $log" }}" }
+    }
     match move child.detach() {
-        .Ok(n) => pid = n
+        .Ok(_) => {}
         .Err(e) => { let std.sys.IoDetachError { child: c, error } = move e; c.abort(); fail error }
     }
-    let s = Server { dir: home.clone(), socket, log, pid }
-    if !s.ready() { s.stop(); fail base.Stop { code: 1, why: "the server did not start${if settings.is_empty() { "" } else { " with ${std.text.join(settings, ", ")}" }}; see ${s.log}" } }
+    if !up { s.stop(); fail base.Stop { code: 1, why: "the server did not start$with in 30 s; see ${s.log}" } }
     s
+}
+/// The names of those that a mistake in C or in raw Blood ends with.
+priv fn signal(n: u8) -> str { match n { 11 => "segmentation fault", 10 | 7 => "bus error", 6 => "abort, as after a failed Assert", 4 | 5 => "illegal instruction", 9 => "killed, perhaps because memory ran out", _ => "signal $n" } }
+/// Where this machine describes the crash. macOS writes its report some seconds later, and nobody should wait for that.
+priv fn crash_report(s: Server) -> str needs { std.sys.Host } {
+    if (std.sys.Fs.read_text("/proc/sys/kernel/core_pattern") catch { _ => "" }).contains("systemd-coredump") { return "\n  backtrace: coredumpctl info ${s.pid}" }
+    if std.sys.Fs.exists("/Library/Logs/DiagnosticReports") catch { _ => false } { return "\n  In a few seconds macOS has a report with the backtrace: ~/Library/Logs/DiagnosticReports/postgres-*.ips" }
+    for e in std.sys.Fs.list("${s.dir}/data") catch { _ => [] } { if e.name.starts_with("core") { return "\n  core: ${s.dir}/data/${e.name}" } }
+    ""
 }
 
 /// `pkg/pg` opens TCP only, but takes a descriptor that is already connected.

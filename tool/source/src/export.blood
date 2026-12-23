@@ -39,7 +39,7 @@ namespace source
 }
 /// What a test must end with: with no strings, it must pass. `leaks`: why it may leave something behind. `conf`: the
 /// settings of the server that it needs, sorted.
-@derive(Eq, Show) pub struct Expect { pub sqlstate: str = "", pub error: str = "", pub leaks: str = "", pub conf: Vec<str> = [] }
+@derive(Eq, Show) pub struct Expect { pub sqlstate: str = "", pub error: str = "", pub leaks: str = "", pub conf: Vec<str> = [], pub isolated: bool = false }
 pub fn Export.full_name(e: Export) -> str { "${e.namespace_}.${e.name}" }
 /// The name in both languages. Postgres has functions with short names of its own. There is one `_PG_init`, and one body
 /// for each hook.
@@ -69,7 +69,7 @@ priv const WORKS: str = """
     defaults immutable stable volatile parallel_safe parallel_restricted parallel_unsafe
     sql _ name requires creates position
     sql_file _ name requires creates position
-    test sqlstate error leaks conf
+    test sqlstate error leaks conf isolated
     init
     export name type
     callback type
@@ -170,7 +170,8 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
         _ => if !e.params.is_empty() || e.result.is_some() { fail wrong(i.span, UNFIT, "@pg.${n.name} takes nothing and returns nothing") }
     }
     if e.role == .Test {
-        e.expects = Expect { sqlstate: n.text("sqlstate"), error: n.text("error"), leaks: n.text("leaks") }
+        e.expects = Expect { sqlstate: n.text("sqlstate"), error: n.text("error"), leaks: n.text("leaks"), isolated: n.has("isolated") }
+        if !e.expects.isolated && s.needs.any({ x => x == "pgood.testing.Sessions" }) { fail wrong(i.span, UNFIT, "another session sees only what is committed, so a test with `pgood.testing.Sessions` is @pg.test(isolated)") }
         if (n.args.find { a => a.key == "conf" }) is .Some(a) {
             let .Some(c) = settings_in(n.text("conf")) else { fail wrong(a.span, UNKNOWN, "`conf` must be like \"work_mem=1MB, jit=off\"") }
             e.expects.conf = c

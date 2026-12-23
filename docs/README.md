@@ -8,6 +8,8 @@
 | [Your first extension](tutorial.md) | learn it, with a function, a type, a set, a hook, tests and a package. No Blood needed before |
 | [Functions and their types](functions.md) | know which Blood type stands for which SQL type; NULL, arrays, text, `jsonb` |
 | [Hooks and callbacks](callbacks.md) | have Postgres call your code: planner, executor, index access methods, transactions |
+| [Working with the server](server.md) | write SQL of your own, run code at start, keep values between calls, go on after an error |
+| [Tests](testing.md) | test it, also with commits, workers and more than one session |
 | [Releases and upgrades](upgrades.md) | give those who have an old version a way to the new one |
 | [Examples](../examples/README.md) | copy something that works. One for each kind of thing, and a large one |
 | [The `pgood` command](../tool/cli/README.md) | look up a command, `pgood.toml`, or how packages work |
@@ -16,7 +18,7 @@ What the documents do not say, the tool does: `pgood --help` and `pgood COMMAND 
 
 **What Postgres function can I call, and how?** After the first build, look in `.pgood/pg18/ws/pgsys/src` of your project. `pgapi.blood` has Postgres's functions with their rules in the signatures, and a comment on each. `pgsys` beside it has everything, with C's own names and types.
 
-**Agents:** a new project has an `AGENTS.md` with the commands, the exit codes and the rules of the code. Every command that reports something takes `--json`.
+**Agents:** a new project has an `AGENTS.md` with the commands, the exit codes and the rules of the code. `check`, `build`, `run`, `expand` and `install` take `--json`.
 
 ## How PGOOD is made
 

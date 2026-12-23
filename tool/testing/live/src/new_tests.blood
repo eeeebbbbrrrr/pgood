@@ -126,3 +126,35 @@ test "an upgrade gives what a new extension has, or the report says what is miss
         assert did(["test", "-C", ".try/steps"]).contains("upgrade  2 passed, from 1, 2 ")
     }
 }
+
+/// Two libraries that end a server: one when it is loaded, and one that hooks the query which asks whether a test left anything.
+test "a server that crashes at start is told at once, and a hook does not disturb the tests" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        fresh("watch")
+        let (code, manifest) = (".try/watch/src/watch.blood", ".try/watch/package.blood")
+        write(manifest, (std.sys.Fs.read_text(manifest) catch { _ => "" }).replace("src: \"src\"", "src: \"src\"\n    ffi: Ffi {}"))
+        write(code, "namespace watch\n@pg.init pub fn start() needs { pgsys.Raw } { std.ffi.MutPtr.from_raw<u64>(8).write(1) }\n@pg.test(conf: \"shared_preload_libraries=watch\") pub fn t() { assert true }\n")
+        let _ = did(["check", "-C", ".try/watch"])
+        let out = did(["test", "-C", ".try/watch"])
+        assert out.starts_with("code(1)") && out.contains("the server crashed at start with shared_preload_libraries=watch: ") && out.contains("0 passed, 1 not run")
+        write(code, "namespace watch\npub layer Watch: pgapi.ExecutorRun_hook needs { pgapi.Chain } { fn call(move h: pgapi.ExecutorRun) -> pgapi.Chained fails { pgood.Error } { h.next()? } }\n@pg.test pub fn t() { assert true }\n")
+        std.test.expect(if did(["test", "-C", ".try/watch"]).contains("server   1 passed") { "passed" } else { did(["test", "-C", ".try/watch"]) }, "passed")
+    }
+}
+/// `blood check` does not read package.blood, and pgood does not find a symbol on a line of its own. The compilation does.
+test "what check accepts can be built" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        fresh("low")
+        write(".try/low/src/low.blood", "namespace low\n@pg.callback_addresses\npub extern service Low {\n    fn pid() -> i32\n        = \"getpid\";\n}\n@pg.fn pub fn one() -> i32 needs { Low } { Low.pid() }\n")
+        let out = did(["check", "-C", ".try/low"])
+        assert out.starts_with("code(4)") && out.contains("symbols: [\"getpid\"]") && !out.contains("host_refused")
+    }
+}
+test "a C symbol that package.blood does not name is told by check" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        fresh("symbol")
+        write(".try/symbol/src/symbol.blood", "namespace symbol\n@pg.callback_addresses\npub extern service H { @c_symbol(\"SignalHandlerForConfigReload\") fn reload() -> std.ffi.MutPtr<()>; }\n")
+        let out = did(["check", "-C", ".try/symbol"])
+        assert out.starts_with("code(1)") && out.contains("src/symbol.blood:3:35: package.blood does not name the C symbol `SignalHandlerForConfigReload`: add this to `Package` in package.blood: ffi: Ffi")
+    }
+}

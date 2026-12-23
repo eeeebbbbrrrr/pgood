@@ -553,11 +553,10 @@ The runner needs these properties from an annotation. 04 owns the spelling.
 | `error`, `sqlstate`, `detail`, `hint` | The test must fail this way. Text matches as a substring, the state exactly. |
 | `skip: "reason"` | Listed as skipped, with the reason |
 | `conf: "k=v, ..."` | Needs server settings; tests with equal settings share a server |
-| `isolated` | Own database, no surrounding transaction: for DDL that cannot run in one, `CREATE INDEX CONCURRENTLY`, procedures that commit |
+| `isolated` | No surrounding transaction, and a server of its own, made from the cached empty cluster in about 0.3 s: for a commit, a background worker, `NOTIFY`, DDL that cannot run in a transaction, and more sessions (8.6). A server, not only a database, because workers and settings belong to the server |
 | `serial` | Runs alone |
 | `upgrade_from: "1.0"` | Create the extension at that version, run the test's `before` SQL, update, then run the test. **Not built** |
 | `timeout: N` | Seconds |
-| `sessions: N` | The test is a script over several connections (8.6) |
 | `leaks: "reason"` | Skip the leak check, and say why |
 
 **Tests use plain `assert`.** A failure traps, the entry point turns the trap into an `ERROR` with the file and line, the transaction rolls back, and only that test fails. The trap skips `defer` and leaks a little, which does not matter in a throwaway server. The runner skips the leak checks of 8.4 for a test that already failed. There is no `pgood.check`.
@@ -620,7 +619,7 @@ FAILED  pg17  geo.finds_places   src/geo.blood:141
 
 ### 8.6 Several sessions
 
-Locking, visibility, invalidation and background workers need more than one connection. A test with `sessions: N` is a sequence of steps, each `(session, sql, expectation)`, run by the client, with "this step must block until that one finishes" as a possible expectation. The runner detects blocking through `pg_blocking_pids`, as Postgres's `isolationtester` does. A backend cannot drive other backends safely, so these tests are data and not code that runs in the server. Files ending in `.spec` under `tests/isolation/` are given to `isolationtester` when the install has it.
+Locking, visibility, invalidation and background workers need more than one connection. In an `isolated` test, `pgood.testing.session()` opens one, over the server's socket, from the test's own backend. It speaks the protocol itself ([`sessions.blood`](../../runtime/pgood/sessions.blood)), because `libpq` must not be loaded into a backend. `start` and `finish` run a statement that blocks, `until` waits for a condition, and `notifications` and `notices` give what the server sent. Before each step the test commits what it did, so it holds no snapshot and no lock that the author does not see.
 
 ### 8.7 What exists
 
@@ -646,7 +645,7 @@ It differs from this section so far:
 - **The runner's own checks after a test** are `pgood_call`, the transaction level, the interrupt counts and saved errors. Memory growth and Postgres's leak warnings are not checked.
 - A cancel is the session's `statement_timeout`. After as long again, but at most 5 s, the backend gets `SIGQUIT`, which restarts the server's other sessions; their tests run again.
 - The keys of `pgood.toml` that work are all of `[extension]` that a control file has, `[postgres] versions` and `default`, `[run] database`, `create` and `conf`, and `[test] timeout` and `jobs`. Others are refused, with a suggestion.
-- No `--json`, `--junit`, `isolated`, `serial`, `sessions` or `skip`.
+- No `--json`, `--junit`, `serial` or `skip`.
 
 **Faults.** A test can make the runtime fail at three points, saving an error, reporting a trap and reporting a callback's error as a `WARNING`, with `pgood.inject`. Shipped code has [a function that returns false](../../runtime/pgood/fault.blood) there; a test build replaces that file. Section 10 describes the general form.
 

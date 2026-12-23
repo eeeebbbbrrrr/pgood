@@ -30,7 +30,12 @@ pub layer Server.Live: Server needs { pgsys.Raw } {
         let owner = pgsys.Globals.CurrentResourceOwner().read()
         pgsys.BeginInternalSubTransaction(std.ffi.MutPtr.null())?
         let caught: Option<pgood.Error> = .None
-        try { let _ = asked(sql, 0)? } catch { e => { caught = .Some(e.clone()); pgood.recover(move e)? } }
+        try { let _ = asked(sql, 0)? } catch { e => {
+            // A test may look at a cancel, but not at the end of its own time.
+            if e.message == "canceling statement due to statement timeout" { fail e }
+            caught = .Some(e.clone())
+            pgood.discard(move e)
+        } }
         pgsys.RollbackAndReleaseCurrentSubTransaction()?
         pgsys.Globals.CurrentMemoryContext().write(cxt)
         pgsys.Globals.CurrentResourceOwner().write(owner)

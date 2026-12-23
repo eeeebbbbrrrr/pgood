@@ -1,0 +1,58 @@
+/// Tests that commit, with more sessions than one: runtime/pgood/sessions.blood.
+namespace runtime_tests
+
+@pg.test(isolated) pub fn sessions_see_what_others_commit() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
+    pgood.testing.Server.run("create table t (n int unique, s text)")?
+    let a = pgood.testing.session()?
+    let b = pgood.testing.session()?
+    a.run("begin; insert into t values (1, null), (2, '')")?
+    assert b.value("select count(*) from t")? == "0"
+    a.run("commit")?
+    assert b.rows("select 'not this one'; select * from t order by n")? == [["1", "NULL"], ["2", ""]]
+    assert pgood.testing.Server.value("select count(*) from t")? == "2"
+    let e = b.error("insert into t values (1)")?
+    assert e.sqlstate() == "23505" && e.constraint == "t_n_key" && e.detail == "Key (n)=(1) already exists."
+    // It cannot be done in a transaction, and waits for every older snapshot: the test itself must have none.
+    b.run("create index concurrently on t (s)")?
+    assert b.value("select repeat('x', 100000)")?.len() == 100000
+    assert b.value("select")? == ""
+}
+@pg.test(isolated) pub fn one_session_waits_for_another() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
+    pgood.testing.Server.run("create table t (n int); insert into t values (1)")?
+    let a = pgood.testing.session()?
+    let b = pgood.testing.session()?
+    a.run("begin; update t set n = n + 1")?
+    b.start("update t set n = n * 10 returning n")?
+    a.until("select exists (select from pg_stat_activity where wait_event_type = 'Lock')")?
+    let early = b.error("select 1") catch { e => e }
+    assert early.message.starts_with("this session has not finished")
+    a.run("commit")?
+    assert b.finish()? == [["20"]]
+}
+@pg.test(isolated) pub fn a_session_is_notified() needs { pgood.testing.Sessions } fails { pgood.Error } {
+    let a = pgood.testing.session()?
+    let b = pgood.testing.session()?
+    a.run("listen news")?
+    b.run("begin; notify news, 'one'")?
+    assert a.notifications()?.is_empty()
+    b.run("notify news; commit")?
+    a.until("select true")?
+    assert a.notifications()? == [pgood.testing.Notification { channel: "news", payload: "one" }, pgood.testing.Notification { channel: "news", payload: "" }]
+    assert a.notifications()?.is_empty()
+    a.run("do 'begin raise notice ''one''; raise warning ''two'' using detail = ''more''; end'")?
+    let said = a.notices()
+    assert said.len() == 2 && said[0].message == "one" && said[1].sqlstate() == "01000" && said[1].detail == "more" && a.notices().is_empty()
+}
+@pg.test(isolated, sqlstate: "08006") pub fn a_session_that_is_ended_is_an_error() needs { pgood.testing.Sessions } fails { pgood.Error } {
+    let a = pgood.testing.session()?
+    let _ = a.error("select pg_terminate_backend(pg_backend_pid())") catch { e => { assert e.sqlstate() == "57P01"; e } }
+    a.run("select 1")?
+}
+/// The server of an isolated test is gone with it.
+@pg.test pub fn nothing_is_left_of_isolated_tests() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select to_regclass('t')")? == "NULL"
+}
+@pg.test pub fn a_test_can_look_at_a_cancel() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.error("select pg_cancel_backend(pg_backend_pid()), pg_sleep(9)")?.sqlstate() == "57014"
+    assert pgood.testing.Server.value("select 1")? == "1"
+}

@@ -149,3 +149,18 @@ fn tables() needs { pgood.testing.Server } fails { pgood.Error } {
     pgood.testing.Server.run("do 'begin for i in 1..5000 loop begin insert into a values (i); perform 1/(i % 2); exception when division_by_zero then null; end; end loop; end'")?
     assert pgood.testing.Server.rows("select message from unsent()")? == [["{\"table\":\"a\",\"inserted\":2500,\"updated\":0,\"deleted\":0}"]]
 }
+@pg.test(isolated) pub fn listeners_are_told_at_the_commit() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
+    tables()?
+    let listener = pgood.testing.session()?
+    let writer = pgood.testing.session()?
+    listener.run("listen changes")?
+    writer.run("begin; insert into a values (1), (2)")?
+    assert listener.notifications()?.is_empty()
+    writer.run("commit")?
+    writer.run("begin; insert into b values (1); rollback")?
+    writer.run("delete from a")?
+    assert listener.notifications()? == [
+        pgood.testing.Notification { channel: "changes", payload: "{\"table\":\"a\",\"inserted\":2,\"updated\":0,\"deleted\":0}" }
+        pgood.testing.Notification { channel: "changes", payload: "{\"table\":\"a\",\"inserted\":0,\"updated\":0,\"deleted\":2}" }
+    ]
+}

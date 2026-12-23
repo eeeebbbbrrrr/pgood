@@ -15,7 +15,9 @@ pub fn saved_errors() -> i64 needs { pgsys.Raw } { contexts_under(pgsys.Globals.
 /// Empty if all is well. Called from SQL, outside any transaction block and any other Blood.
 pub fn left_behind() -> str needs { pgsys.Raw } {
     let out: Vec<str> = []
-    if Core.current().read().read().outer != 0 { out.push("an entry point is still current") }
+    let (n, at) = (0u64, Core.current().read().read().outer)
+    while at != 0 { n += 1; at = std.ffi.Ptr.from_raw<Call>(at).read().outer }
+    if n > 0 { out.push(if n == 1 { "an entry point is still current" } else { "$n entry points are still current" }) }
     if pgsys.GetCurrentTransactionNestLevel() != 1 { out.push("transaction level ${pgsys.GetCurrentTransactionNestLevel()}") }
     let (i, q) = (pgsys.InterruptHoldoffCount(), pgsys.QueryCancelHoldoffCount())
     if i != 0 || q != 0 { out.push("interrupts held $i and $q times") }

@@ -42,6 +42,10 @@ pub fn project(p: Project) -> Projected needs { std.sys.Fs } fails { base.Stop, 
         if !f.ends_with(".blood") { continue }
         let text = base.read("${p.root}/src/$f")?
         out.files.push(("src/$f", text.clone()))
+        for (line, col, name) in unnamed(text, out.files[0].1) {
+            let how = if out.files[0].1.contains("symbols:") { "add \"$name\" to `symbols` in package.blood" } else { "add this to `Package` in package.blood: ffi: Ffi { symbols: [\"$name\"] }" }
+            bad.push(fault("src/$f", line, col, "PG0317", "package.blood does not name the C symbol `$name`: $how", text))
+        }
         try {
             let s = source.read("src/$f", text)?
             for w in s.never(majors) { bad.push(fault_of(w, text)) }
@@ -58,6 +62,27 @@ pub fn project(p: Project) -> Projected needs { std.sys.Fs } fails { base.Stop, 
         } catch { source.Problems { all } => for w in all { bad.push(fault_of(w, text)) }, _ => ? }
     }
     if !bad.is_empty() { fail Faults { all: bad } }
+    out
+}
+/// The C symbols that a source declares and `manifest` does not admit, each with its line and column. `blood check` does not
+/// look at this, and `blood build` refuses it.
+priv fn unnamed(text: str, manifest: str) -> Vec<(u64, u64, str)> {
+    let out: Vec<(u64, u64, str)> = []
+    if !text.contains("extern service") { return out }
+    let written = if manifest.contains("symbols:") { manifest.split("symbols:")[1].split("]")[0].clone() } else { "" }
+    let named = written.split("\"")
+    let lines = text.split("\n")
+    for n in 0..lines.len() {
+        let l = lines[n]
+        if l.trim().starts_with("//") { continue }
+        for mark in ["@c_symbol(\"", " = \""] {
+            let at = (l.find(mark) ?? continue) + mark.len()
+            let rest = l[at..l.len()].clone()
+            let name = rest.split("\"")[0].clone()
+            if mark.starts_with(" ") && !(l.contains("fn ") && l.trim().ends_with("\"$name\";")) { continue }
+            if !(named.any { x => x == name || x.ends_with("*") && name.starts_with(x[0..x.len() - 1]) }) { out.push((n + 1, at + 1, name)) }
+        }
+    }
     out
 }
 /// Whether Blood takes a file only for its own tests, and leaves it out of a library.
@@ -208,7 +233,7 @@ priv fn blood(p: Project, w: Projected, m: Plan, b: Bindings, ws: str, args: Vec
     if r.status is .Code { code: 0 } { return }
     let all = faults_in(r.stdout, p.name, m.glue.blood, w)
     if all.is_empty() && args[0] == "check" && r.stdout.contains("\"error\":\"empty_selection\"") { return }       // only SQL, and no Blood to look at
-    if all.is_empty() { fail base.Stop { code: 4, why: "pg${m.major}: blood ${args[0]} failed\n${r.stdout}${r.stderr}" } }
+    if all.is_empty() { fail base.Stop { code: 4, why: "pg${m.major}: blood ${args[0]} failed: ${refusal(r.stdout) ?? "${r.stdout}${r.stderr}"}" } }
     if all.any({ f => f.code == "linear_not_consumed" || f.code == "type_mismatch" }) {
         let pgapi = base.read("$ws/pgsys/src/pgapi.blood")?
         all = [with_wanted(with_ending(f, pgapi, w), pgapi, w.text(f.file)) for f in all]
@@ -224,6 +249,29 @@ pub fn check(p: Project, w: Projected, m: Plan, paths: base.Paths, b: Bindings) 
     blood(p, w, m, b, assemble(p, m, paths, b)?, ["check", p.name.clone(), "glue"], "")?
     base.put(mark, k)?
     true
+}
+
+/// The test version, ready to be compiled without its C. `blood check` neither uses a generic function with the types that it
+/// is called with, nor reads the manifest, so `pgood check` compiles too. That takes no longer than the check, and `pgood
+/// test` starts from it.
+pub struct Whole { m: Plan, b: Bindings, ws: str, out: str, key: str, pub done: bool }
+pub fn whole_of(p: Project, w: Projected, i: postgres.Install, paths: base.Paths, b: Bindings) -> Whole needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { base.Stop, Faults, std.sys.IoError } {
+    let m = plan(p, w, i, true, paths)?
+    let out = "${home(p, m.major)}/out/test-dev"
+    let k = key(p, m, b, "compiled")?
+    let is_done = done("$out/compiled", k)?
+    std.sys.Fs.make_dir_all("$out/obj")?
+    Whole { b: b.clone(), ws: if is_done { "" } else { assemble(p, m, paths, b)? }, m, out, key: k, done: is_done }
+}
+pub fn Whole.compile(x: Whole, p: Project, w: Projected) -> Result<Vec<Fault>, base.Stop> needs { std.sys.Fs, std.sys.Process } {
+    if x.done { return .Ok([]) }
+    try { compiled(p, w, x.m, x.b, x.ws, .Dev, false, "${x.out}/obj/blood.a")? } catch { Faults { all } => return .Ok(all), base.Stop { code, why } => return .Err(base.Stop { code, why }) }
+    .Ok([])
+}
+pub fn Whole.leave(x: Whole, mut w: Projected, all: Vec<Fault>) -> bool { w.leave(x.m, all) }
+pub fn Whole.keep(x: Whole) needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } { base.put("${x.out}/compiled", x.key)? }
+priv fn compiled(p: Project, w: Projected, m: Plan, b: Bindings, ws: str, how: Mode, inlines: bool, archive: str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, Faults } {
+    blood(p, w, m, b, ws, ["build", "glue", "--emit", "staticlib", "--host-trap", if how == .Dev { "--dev" } else { "--release" }, "--lto", if inlines { "full" } else { "off" }, if how == .Package { "--symbols" } else { "--json" }, "-o", archive.clone()], if how == .Package { "generic" } else { "" })?
 }
 
 /// `Package` is a release for the machines of others: for every processor of its kind, and with its line numbers in files
@@ -250,7 +298,7 @@ pub fn build(p: Project, w: Projected, m: Plan, paths: base.Paths, i: postgres.I
     let ws = assemble_in(p, m, paths, b, r.workspace)?
     std.sys.Fs.make_dir_all("$out/obj")?
     let archive = "$out/obj/blood.a"
-    blood(p, w, m, b, ws, ["build", "glue", "--emit", "staticlib", "--host-trap", if how == .Dev { "--dev" } else { "--release" }, "--lto", if inlines { "full" } else { "off" }, if how == .Package { "--symbols" } else { "--json" }, "-o", archive.clone()], if how == .Package { "generic" } else { "" })?
+    compiled(p, w, m, b, ws, how, inlines, archive)?
     if how == .Package {
         // Blood's line numbers name this directory. Another path of the same length takes its place.
         let here = std.sys.Fs.resolve(ws)?

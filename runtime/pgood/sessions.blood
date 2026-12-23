@@ -1,0 +1,178 @@
+/// More sessions for a test, each a connection of its own to the server that the test is in:
+///   @pg.test(isolated) pub fn rows_go() needs { pgood.testing.Sessions } fails { pgood.Error } {
+///       let s = pgood.testing.session()?
+///       s.run("insert into t values (1)")?
+/// What a session does is committed, as from any client. So is what the test itself has done, before a session does more.
+/// It ends with the test. It speaks Postgres's protocol, because a server has no client library.
+namespace pgood.testing
+
+/// A connection is a number, so that a session is an ordinary value: the end of the test's backend closes it.
+pub service Sessions {
+    fn open() -> i32 fails { pgood.Error };
+    fn send(fd: i32, what: std.bytes.Bytes) fails { pgood.Error };
+    /// Waits for more, as a backend should: it can be canceled.
+    fn receive(fd: i32, mut into: std.bytes.Bytes) fails { pgood.Error };
+    fn pause() fails { pgood.Error };
+}
+/// As Blood's own library declares them: another signature for the same symbol is refused.
+pub extern service Descriptors {
+    fn dup(fd: i32) -> i32 fails { std.os.Errno } = "dup";
+    fn read(fd: i32, mut buf: [u8]) -> i64 fails { std.os.Errno } = "read";
+    fn write(fd: i32, buf: [u8]) -> i64 fails { std.os.Errno } = "write";
+}
+pub layer Sessions.Live: Sessions needs { pgsys.Raw, Descriptors, std.sys.Unix, std.sys.Net } {
+    fn open() -> i32 fails { pgood.Error } {
+        let who = asked("select split_part(current_setting('unix_socket_directories'), ',', 1) || '/.s.PGSQL.' || current_setting('port'), current_user, current_database()", 1)?[0]
+        commit()?
+        let opened = std.sys.Unix.connect(who[0]) catch { e => fail lost(std.text.show(e)) }
+        // A copy of the descriptor shares this.
+        std.sys.Net.set_nonblocking(opened, true) catch { e => { std.sys.Net.close_quiet(move opened); fail lost(std.text.show(e)) } }
+        let fd = Descriptors.dup(opened.borrow().raw_fd()) catch { _ => -1 }
+        std.sys.Net.close_quiet(move opened)
+        let hello = "user\0${who[1]}\0database\0${who[2]}\0\0"
+        let b = std.bytes.Bytes.new()
+        b.push_u32_be((hello.len() + 8).to_u32())
+        b.push_u32_be(196608)
+        b.push_str_range(hello, 0, hello.len())
+        written(fd, b)?
+        fd
+    }
+    fn send(fd: i32, what: std.bytes.Bytes) fails { pgood.Error } { commit()?; written(fd, what)? }
+    fn receive(fd: i32, mut into: std.bytes.Bytes) fails { pgood.Error } { received(fd, mut into)? }
+    fn pause() fails { pgood.Error } { commit()?; nap(10)? }
+}
+/// A descriptor that has nothing now, or takes nothing now, fails with EAGAIN.
+priv fn not_now(e: std.os.Errno) -> i64 fails { pgood.Error } { if e.code == std.os.EAGAIN || e.code == std.os.EINTR { -1 } else { fail lost(std.text.show(e)) } }
+priv fn received(fd: i32, mut into: std.bytes.Bytes) needs { pgsys.Raw, Descriptors } fails { pgood.Error } {
+    let place = std.bytes.Bytes.zeroed(8192)
+    loop {
+        let n = Descriptors.read(fd, mut place.slice_mut(0, 8192)) catch { e => not_now(e)? }
+        if n == 0 { fail lost("the server closed it") }
+        if n > 0 { for i in 0..n.to_u64() { into.push_byte(place.byte(i)) }; return }
+        nap(1)?
+    }
+}
+priv fn written(fd: i32, what: std.bytes.Bytes) needs { pgsys.Raw, Descriptors } fails { pgood.Error } {
+    let done: u64 = 0
+    while done < what.len() {
+        let n = Descriptors.write(fd, what.view_range(done, what.len())) catch { e => not_now(e)? }
+        if n > 0 { done += n.to_u64() } else { nap(1)? }
+    }
+}
+priv fn lost(why: str) -> pgood.Error { pgood.Error.new(pgsys.ERRCODE_CONNECTION_FAILURE, "a session of this test is gone: $why") }
+priv fn nap(ms: i64) needs { pgsys.Raw } fails { pgood.Error } {
+    let latch = pgsys.Globals.MyLatch().read()
+    let _ = pgsys.WaitLatch(latch, pgsys.WL_LATCH_SET | pgsys.WL_TIMEOUT | pgsys.WL_EXIT_ON_PM_DEATH, ms, pgsys.PG_WAIT_EXTENSION)?
+    pgsys.ResetLatch(latch)?
+    pgsys.CHECK_FOR_INTERRUPTS()?
+}
+/// Of what the test itself did. An isolated test is a procedure, so it may, and holds no snapshot afterwards that others wait for.
+priv fn commit() needs { pgsys.Raw } fails { pgood.Error } {
+    let _ = pgsys.SPI_connect_ext(pgsys.SPI_OPT_NONATOMIC)?
+    pgsys.SPI_commit()?
+    let _ = pgsys.SPI_finish()?
+}
+
+@derive(Eq, Show) pub struct Notification { pub channel: str, pub payload: str }
+
+pub struct Session { priv fd: i32, priv got: std.bytes.Bytes, priv told: Vec<Notification>, priv warned: Vec<pgood.Error>, priv busy: bool }
+
+/// As the user, and in the database, of the test.
+pub fn session() -> Session needs { Sessions } fails { pgood.Error } {
+    let s = Session { fd: Sessions.open()?, got: std.bytes.Bytes.new(), told: [], warned: [], busy: true }
+    let _ = s.finish()?
+    s
+}
+/// Runs statements for what they do. Several in one text are one transaction, as from any client.
+pub fn Session.run(mut s: Session, sql: str) needs { Sessions } fails { pgood.Error } { let _ = s.rows(sql)? }
+/// Every row of the last statement, each with its columns as text. "NULL" for NULL.
+pub fn Session.rows(mut s: Session, sql: str) -> Vec<Vec<str>> needs { Sessions } fails { pgood.Error } { s.start(sql)?; s.finish()? }
+/// The first column of the first row, as text. "NULL" for NULL, and "" for no rows.
+pub fn Session.value(mut s: Session, sql: str) -> str needs { Sessions } fails { pgood.Error } {
+    let all = s.rows(sql)?
+    if all.is_empty() || all[0].is_empty() { "" } else { all[0][0].clone() }
+}
+/// The error that a statement ends with. No error is an error. The session goes on.
+pub fn Session.error(mut s: Session, sql: str) -> pgood.Error needs { Sessions } fails { pgood.Error } {
+    s.start(sql)?
+    let ended = s.answer()?
+    match move ended { .Err(e) => e, .Ok(_) => fail pgood.Error.new(pgood.INTERNAL_ERROR, "expected an error from: $sql") }
+}
+/// Asks again and again until the answer is `t`, for what others do in their own time. The end is the time that a test may take.
+pub fn Session.until(mut s: Session, sql: str) needs { Sessions } fails { pgood.Error } { while s.value(sql)? != "t" { Sessions.pause()? } }
+/// Starts a statement and does not wait for it: it may have to wait for another session. `finish` gives its rows.
+pub fn Session.start(mut s: Session, sql: str) needs { Sessions } fails { pgood.Error } {
+    if s.busy { fail pgood.Error.new(pgood.INTERNAL_ERROR, "this session has not finished what it does: call `finish` before: $sql") }
+    let b = std.bytes.Bytes.new()
+    b.push_byte('Q')
+    b.push_u32_be((sql.len() + 5).to_u32())
+    b.push_str_range(sql, 0, sql.len())
+    b.push_byte(0)
+    Sessions.send(s.fd, b)?
+    s.busy = true
+}
+pub fn Session.finish(mut s: Session) -> Vec<Vec<str>> needs { Sessions } fails { pgood.Error } {
+    let ended = s.answer()?
+    match move ended { .Ok(rows) => rows, .Err(e) => fail e }
+}
+/// What `LISTEN` has brought since the last time. A session is told when it has done a statement, so this does an empty one.
+pub fn Session.notifications(mut s: Session) -> Vec<Notification> needs { Sessions } fails { pgood.Error } {
+    s.run("")?
+    let out = s.told.clone()
+    s.told = []
+    out
+}
+/// The messages that the server has sent since the last time: notices, warnings and what else `client_min_messages` lets through.
+pub fn Session.notices(mut s: Session) -> Vec<pgood.Error> { let out = s.warned.clone(); s.warned = []; out }
+
+/// Reads until the server is ready for the next statement.
+priv fn Session.answer(mut s: Session) -> Result<Vec<Vec<str>>, pgood.Error> needs { Sessions } fails { pgood.Error } {
+    let rows: Vec<Vec<str>> = []
+    let error: Option<pgood.Error> = .None
+    loop {
+        while s.got.len() < 5 || s.got.len() < 1 + number(s.got, 1) { s.more()? }
+        let end = 1 + number(s.got, 1)
+        match s.got.byte(0) {
+            'T' => rows = []
+            'D' => {
+                let row: Vec<str> = []
+                let at: u64 = 7
+                while at < end {
+                    let n = number(s.got, at)
+                    at += 4
+                    if n == 4294967295 { row.push("NULL"); continue }
+                    row.push(std.text.from_utf8_lossy(s.got.view_range(at, at + n)))
+                    at += n
+                }
+                rows.push(row)
+            }
+            'E' => error = .Some(error_in(s.got.view_range(5, end)))
+            'N' => s.warned.push(error_in(s.got.view_range(5, end)))
+            'A' => { let t = std.text.from_utf8_lossy(s.got.view_range(9, end)).split("\0"); s.told.push(Notification { channel: t[0].clone(), payload: t[1].clone() }) }
+            // COPY FROM STDIN: there is nothing to copy.
+            'G' => { let no = std.bytes.Bytes.new(); no.push_byte('f'); no.push_u32_be(5); no.push_byte(0); Sessions.send(s.fd, no)? }
+            'Z' => { s.drop_first(end); s.busy = false; break }
+            _ => {}
+        }
+        s.drop_first(end)
+        // The server says goodbye after such an error.
+        if error is .Some(e) { if e.sqlstate() == "57P01" { s.busy = false; fail e.clone() } }
+    }
+    match move error { .Some(e) => .Err(e), .None => .Ok(rows) }
+}
+priv fn Session.more(mut s: Session) needs { Sessions } fails { pgood.Error } {
+    let new = std.bytes.Bytes.new()
+    Sessions.receive(s.fd, mut new)?
+    for i in 0..new.len() { s.got.push_byte(new.byte(i)) }
+}
+priv fn Session.drop_first(mut s: Session, n: u64) { let left = s.got.len() - n; s.got.copy_within(0, n, left); s.got.truncate(left) }
+priv fn number(b: std.bytes.Bytes, at: u64) -> u64 { b.byte(at).to_u64() << 24 | b.byte(at + 1).to_u64() << 16 | b.byte(at + 2).to_u64() << 8 | b.byte(at + 3).to_u64() }
+priv fn error_in(b: [u8]) -> pgood.Error {
+    let e = pgood.Error.new(pgood.INTERNAL_ERROR, "")
+    for field in std.text.from_utf8_lossy(b).split("\0") {
+        if field.is_empty() { continue }
+        let text = field[1..field.len()].clone()
+        match field.byte(0) { 'C' => e.state = pgood.sqlstate(text), 'M' => e.message = text, 'D' => e.detail = text, 'H' => e.hint = text, 'W' => e.context = text, 'n' => e.constraint = text, _ => {} }
+    }
+    e
+}

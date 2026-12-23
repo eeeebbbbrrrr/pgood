@@ -71,14 +71,14 @@ priv fn show_made(m: Made, release: bool, json: bool) needs { std.sys.Stdio } {
     else { say("pg${m.install.major}  ${wide(if m.built.fresh { "built in ${seconds(m.ms)}" } else { did }, 14)}  ${m.built.library}\n") }
 }
 
-priv fn build_command(words: Vec<str>, release: bool, o: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
+priv fn build_command(words: Vec<str>, release: bool, o: InProject) -> u8 needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, project.Faults, std.sys.IoError } {
     let j = job(words, o.directory)?
     no_rest(j)?
     for m in make(j, mode(release), .None, o.json)? { show_made(m, release, o.json) }
     0
 }
 
-priv fn check_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
+priv fn check_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, project.Faults, std.sys.IoError } {
     let j = job(words, o.directory)?
     no_rest(j)?
     let bad: Vec<(u32, project.Fault)> = []
@@ -87,13 +87,37 @@ priv fn check_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host 
             let m = project.plan(j.p, j.w, i, false, j.paths)?
             let b = project.bindings(j.paths, i)?
             let from = std.sys.Clock.now()
-            let _ = std.sys.Fs.with_lock(project.lock_for(j.p, i.major, false)?, .Exclusive) { project.check(j.p, j.w, m, j.paths, b)? }?
+            check_major(j, i, m, b)?
             let ms = (std.sys.Clock.now() - from) / 1_000_000
             if o.json { say("${std.json.encode(BuildEvent { format: FORMAT, event: "check", major: i.major, did: "ok", release: false, library: "", files: [], ms })}\n") } else { say("pg${i.major}  ok\n") }
         } catch { project.Faults { all } => for f in all { bad.push((i.major, f.clone())) }, _ => ? }
     }
     if !bad.is_empty() { fail project.Faults { all: told_of(bad, j.installs.len()) } }
     0
+}
+
+/// The check of what ships and the compilation of what is tested, side by side. The first says more, so it is told first.
+priv fn check_major(j: Job, i: postgres.Install, m: project.Plan, b: project.Bindings) needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, project.Faults, std.sys.IoError } {
+    let w = j.w.clone()
+    std.sys.Fs.with_lock(project.lock_for(j.p, i.major, false)?, .Exclusive) { std.sys.Fs.with_lock(project.lock_for(j.p, i.major, true)?, .Exclusive) {
+        let whole = project.whole_of(j.p, w, i, j.paths, b)?
+        let ended = scope {
+            let compiling = fork { whole.compile(j.p, w) }
+            let _ = project.check(j.p, j.w, m, j.paths, b) catch {
+                project.Faults { all } => { std.tasks.Task.cancel(move compiling); fail project.Faults { all } }
+                base.Stop { code, why } => { std.tasks.Task.cancel(move compiling); fail base.Stop { code, why } }
+                std.sys.IoError { kind, path } => { std.tasks.Task.cancel(move compiling); fail std.sys.IoError { kind, path } }
+            }
+            std.tasks.Task.join_ok(move compiling)
+        }
+        let all = ended?
+        while !all.is_empty() {
+            if !whole.leave(mut w, all) { fail project.Faults { all } }
+            whole = project.whole_of(j.p, w, i, j.paths, b)?
+            all = whole.compile(j.p, w)?
+        }
+        whole.keep()?
+    }? }?
 }
 
 /// Everything but psql's own output goes to standard error, so that `pgood run -c` can be used in a pipe.

@@ -25,6 +25,7 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
     g.blood = "/// Written by pgood. The exports of the library: C calls these.\nnamespace glue\n\n@export(\"pgood_trapped\") pub fn trapped(code: i32, msg: [u8]) { provide { ${g.services} } { pgood.trapped(code, msg) } }\n@export(\"pgood_report\") pub fn report() { provide { ${g.services} } { pgood.report() } }\n"
     g.c = "/* Written by pgood. */\n#include \"pgood.h\"\n#include \"funcapi.h\"\n#include \"utils/array.h\"\n#include \"utils/fmgrprotos.h\"\n#include \"utils/lsyscache.h\"\n\nPG_MODULE_MAGIC;\n"
     g.tests = "create schema pgood_tests;\n"
+    if items.any({ i => i.expects.isolated }) { g.services.push(", std.sys.Unix.Live, std.sys.Net.Live, pgood.testing.Descriptors"); g.typed.push(", pgood.testing.Sessions.Live") }
     for i in items { if i.role == .Addresses { g.services.push(", ${i.full_name()}") } }
     if parks(items, all) { g.services.push(", Parked"); g.add_dropper() }
     // The typed bindings are there for those who say that they need them.
@@ -133,7 +134,7 @@ priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
     let body = "$anchors${if fallible { "try { $setup$call } catch { e => { pgood.hand_over(e); ${out.zero} } }" } else { call }}"
     g.blood.push("@export(\"$symbol\") pub fn $symbol(${std.text.join(params, ", ")})${if out.abi == "()" { "" } else { " -> ${out.abi}" }} ${g.provided(body)}\n")
     g.entry_with(symbol, out.c, c_types, c_args, out.made, before, then, if out.nullable { "; fcinfo->isnull = c_.isnull" } else { "" }, if !left { "" } else if out.nullable { "\tif (!fcinfo->isnull)\n\t\tret = PointerGetDatum(PGOOD_TEXT());\n" } else { "\tret = PointerGetDatum(PGOOD_TEXT());\n" })
-    if i.role == .Test { g.tests.push("create function pgood_tests.\"${i.name}\"() returns void language c as :library, 'entry_$symbol';\n") }
+    if i.role == .Test { g.tests.push("create ${if i.expects.isolated { "procedure" } else { "function" }} pgood_tests.\"${i.name}\"()${if i.expects.isolated { "" } else { " returns void" }} language c as :library, 'entry_$symbol';\n") }
 }
 priv fn lent_text(t: str) -> bool { t.trim() == "view str" || (inside(t.trim(), "Option<", ">") ?? "") == "view str" }
 /// Whether what a parameter of this type lends is still there when Blood has returned: it lies in Postgres's memory.
@@ -154,6 +155,7 @@ pub fn Glue.passed(mut g: Glue, space: str, all: Vec<source.Param>, from: u64, s
     for p in all {
         let typ = g.own.full(space, p.ty.text)
         if kept_type(typ) is .Some((home, t)) {
+            if is_bare(t) { fail source.Problem { span: p.ty.span.clone(), code: source.UNFIT, why: "`$t` must be a `pub` type of this namespace, or be written with its own: the code that pgood writes for it is in another package" } }
             let i = out.args.len()
             let find = if home == "Cache" { "pgood.cached(std.ffi.MutPtr.from_raw<pgsys.FmgrInfo>(site_), " } else { "pgood.in_session(" }
             if home == "Cache" && !out.params.contains("site_: u64") { out.params.push("site_: u64"); out.types.push("uint64"); out.gives.push("(uint64) fcinfo->flinfo") }

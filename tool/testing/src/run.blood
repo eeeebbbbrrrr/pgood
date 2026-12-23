@@ -2,21 +2,23 @@
 namespace testing
 
 pub struct Plan { pub items: Vec<source.Export>, pub order: Vec<u64>, pub sessions: u64, pub limit_ms: u64, pub first_only: bool }
-priv linear struct Job { conn: pg.Conn, index: u64, name: str }
+priv linear struct Job { conn: pg.Conn, index: u64, name: str, isolated: bool }
 
-priv fn Job.drop(move j: Job) needs { std.sys.Net, std.sys.Poll } { let Job { conn, index: _, name: _ } = move j
+priv fn Job.drop(move j: Job) needs { std.sys.Net, std.sys.Poll } { let Job { conn, index: _, name: _, isolated: _ } = move j
     conn.close() }
 
 priv fn Plan.verdict(p: Plan, r: Ran) -> Verdict { judge(r, p.items[r.index].expects, p.limit_ms) }
 
 /// The tests in the order given, apart for each set of server settings. Those that need none come first. A test that
-/// this major does not have is with them, to be counted: the major may not know its settings either.
+/// this major does not have is with them, to be counted: the major may not know its settings either. What an isolated test
+/// does stays, so it has a server of its own.
 pub fn groups(items: Vec<source.Export>, order: Vec<u64>, major: u32) -> Vec<(Vec<str>, Vec<u64>)> {
     let out: Vec<(Vec<str>, Vec<u64>)> = [([], [])]
     for i in order {
         let conf: Vec<str> = if items[i].gate.has(major.to_u64()) { items[i].expects.conf.clone() } else { [] }
+        if items[i].expects.isolated { out.push((conf.clone(), [i])); continue }
         let at: u64 = 0
-        while at < out.len() && out[at].0 != conf { at += 1 }
+        while at < out.len() && (out[at].0 != conf || !out[at].1.is_empty() && items[out[at].1[0]].expects.isolated) { at += 1 }
         if at == out.len() { out.push((conf.clone(), [])) }
         out[at].1.push(i)
     }
@@ -97,7 +99,7 @@ priv fn one_round(s: postgres.Server, p: Plan, order: Vec<u64>, sessions: u64) -
             let _ = ended.drain(mut out)
             if p.first_only && (out.any { r => !(p.verdict(r) is .Passed) }) { break }
             let conn = s.dial() catch { _ => break }
-            if jobs.send(Job { conn, index: i, name: p.items[i].name.clone() }) is .Err(e) {
+            if jobs.send(Job { conn, index: i, name: p.items[i].name.clone(), isolated: p.items[i].expects.isolated }) is .Err(e) {
                 let (.Full { item } | .Closed { item }) = e
                 item.drop()
             }
@@ -112,8 +114,8 @@ priv fn one_round(s: postgres.Server, p: Plan, order: Vec<u64>, sessions: u64) -
 priv fn work(jobs: std.sync.Channel<Job>, ended: std.sync.Channel<Ran>, limit_ms: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     loop {
         let job = jobs.recv() catch { _ => return }
-        let Job { conn, index, name } = move job
-        let r = one(mut conn, index, name, limit_ms)
+        let Job { conn, index, name, isolated } = move job
+        let r = one(mut conn, index, name, isolated, limit_ms)
         conn.close()
         let _ = ended.send(r)
     }
@@ -125,16 +127,21 @@ priv fn watchdog(pid: u32, ms: u64) needs { std.sys.Process, std.tasks.Tasks } {
     std.sys.Process.kill(pid.to_u64(), postgres.SIGQUIT) catch { _ => {} }
 }
 
-priv fn one(mut c: pg.Conn, index: u64, name: str, limit_ms: u64) -> Ran needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+priv fn one(mut c: pg.Conn, index: u64, name: str, isolated: bool, limit_ms: u64) -> Ran needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     let pid = c.backend_pid()
     let from = std.sys.Clock.now()
     let left = ""
+    let first = ""
     let ending: Ending = scope {
         let dog = fork { watchdog(pid, limit_ms + grace(limit_ms)) }
         let r: Result<(), pg.Error> = try {
             let _ = c.simple_query("set application_name = '$name'; set statement_timeout = $limit_ms")?
-            let _ = c.simple_query("begin")?
-            let _ = c.simple_query("select pgood_tests.\"$name\"()")?
+            // The query that asks can itself be in a hook of the extension, so what counts is what the test adds.
+            first = cell(c.simple_query("select pgood_tests.pgood_left_behind()")?[0].rows[0], 0)
+            if isolated { let _ = c.simple_query("call pgood_tests.\"$name\"()")? } else {
+                let _ = c.simple_query("begin")?
+                let _ = c.simple_query("select pgood_tests.\"$name\"()")?
+            }
             ()
         }
         std.tasks.Task.cancel(move dog)
@@ -148,7 +155,7 @@ priv fn one(mut c: pg.Conn, index: u64, name: str, limit_ms: u64) -> Ran needs {
             cell(r[0].rows[0], 0)
         }
         match r {
-            .Ok(what) => left = what.clone()
+            .Ok(what) => left = if what == first { "" } else { what.clone() }
             .Err(e) => {
                 left = "a session that cannot go on: ${std.text.show(e)}"
                 // Another test's crash can also end the session here, after the test. That is not this test's doing.
