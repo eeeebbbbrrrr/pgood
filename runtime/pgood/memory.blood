@@ -35,6 +35,9 @@ pub service Mem {
     fn element(move v: Contents, s: Shape, i: u64) -> Elements from { v } fails { Error };
     fn extent(move v: Contents) -> Extent from { v } fails { Error };
     fn pair(d: u64) -> (u64, u64);
+    /// What jsonb.blood uses. `b` lasts as long as `at`.
+    fn text_of(at: Context, b: [u8]) -> view str from { at, b } fails { Error };
+    fn jsonb(cx: Context, text: view str) -> Contents from { cx } fails { Error };
     // What build.blood uses.
     fn growing(cx: Context, room: u64) -> Growing from { cx } fails { Error };
     fn append(mut g: Growing, b: [u8]) fails { Error };
@@ -182,6 +185,16 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
         extent_of(v)?
     }
     fn pair(d: u64) -> (u64, u64) { pair_at(d) }
+    fn text_of(at: Context, b: [u8]) -> view str fails { Error } {
+        let was = entered(at)
+        defer left(was)
+        text_in(at, address_of<u8>(b), b.len())?
+    }
+    fn jsonb(cx: Context, text: view str) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Contents { d: pgsys.OidFunctionCall1Coll(pgsys.Oid { v: pgsys.F_JSONB_IN.to_u32() }, pgsys.Oid { v: 0 }, pgsys.Datum { v: c_string(text)?.raw() })?.v, at: cx }
+    }
     fn growing(cx: Context, room: u64) -> Growing fails { Error } { new_growing(cx, room)? }
     fn append(mut g: Growing, b: [u8]) fails { Error } { append_to(mut g, b)? }
     fn overwrite(mut g: Growing, from: u64, b: [u8]) { copy_words(g.p + HEADER + from, address_of<u8>(b), b.len()); g.len = g.len }

@@ -41,6 +41,7 @@ priv fn handle(t: str) -> Option<(str, str, str)> {
         "pgood.Varchar" => .Some(("varchar", "Text", ".varchar()"))
         "pgood.BpChar" => .Some(("bpchar", "Text", ".bpchar()"))
         "pgood.Bytea" => .Some(("bytea", "Bytea", ""))
+        "pgood.Jsonb" => .Some(("jsonb", "Jsonb", ""))
         "pgood.Name" => .Some(("name", "Name", ""))
         _ => .None
     }

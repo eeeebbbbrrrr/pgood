@@ -1,0 +1,158 @@
+/// `jsonb`, read where Postgres has it: nothing is parsed, and nothing is copied (03 section 5).
+///
+///     pub fn city(doc: pgood.Jsonb) -> Option<str> needs { pgood.Mem } fails { pgood.Error } {
+///         let place = doc.read()?.get("address")?
+///         match place { .Some(p) => p.get("city")?.and_then { c => c.as_str() }.map { s => s.to_owned() }, .None => .None }
+///     }
+///
+/// The layout is that of utils/jsonb.h, which cannot change, because it is on disk.
+namespace pgood
+
+/// SQL `jsonb`, as Postgres passed it. `read` tells what is in it.
+@derive(Copy) pub struct Jsonb { priv v: Contents }
+/// One value in a `jsonb`. It lives as long as the `Jsonb`, and text in it is a view.
+@derive(Copy) pub enum Json { Null, Bool(bool), Number(JsonNumber), Text(view str), List(JsonList), Object(JsonObject) }
+/// `b` starts with the header of a container: a count, then an entry of 4 bytes for each value, then the values.
+@derive(Copy) pub struct JsonList { priv b: [u8], priv at: view Context }
+@derive(Copy) pub struct JsonObject { priv b: [u8], priv at: view Context }
+/// A number as exact as SQL's `numeric`.
+@derive(Copy) pub struct JsonNumber { priv b: [u8] }
+
+impl Shaped for Jsonb { fn shape() -> Shape { Shape { oid: pgsys.JSONBOID, len: -1, by_value: false, align: 'i' } } }
+impl Element for Jsonb { fn from_word(cx: Context, d: Word) -> Jsonb { Jsonb { v: Contents { d: d.w, at: cx } } } }
+impl IntoCell for Jsonb { fn emit(x: Jsonb, k: Cell -> ()) { k(.Word(x.v.d)) } }
+/// `d` must be a `jsonb`, and last as long as `cx`.
+pub fn Jsonb.from_datum(cx: Context, d: pgsys.Datum) -> Jsonb from { cx } needs { std.Unsafe } { Jsonb { v: Contents { d: d.v, at: cx } } }
+pub fn Jsonb.datum(j: Jsonb) -> pgsys.Datum { pgsys.Datum { v: j.v.d } }
+
+/// Makes a `jsonb` of JSON text, such as `std.json.encode` writes. Text that is not JSON is Postgres's own error.
+pub fn Context.jsonb(cx: Context, text: view str) -> Jsonb from { cx } needs { Mem } fails { Error } { Jsonb { v: Mem.jsonb(cx, text)? } }
+
+/// The value itself. If it is compressed or stored elsewhere, each call fetches it again: call it once.
+pub fn Jsonb.read(move j: Jsonb) -> Json from { j } needs { Mem } fails { Error } {
+    let l = JsonList { b: Mem.bytes_of(j.v)?, at: j.v.at }
+    let head = number_at(l.b, 0)
+    if head & OBJECT != 0 { return .Object(JsonObject { b: l.b, at: l.at }) }
+    // A value that is neither a list nor an object is kept as a list of one.
+    if head & SCALAR != 0 { value_at(l.at, l.b, 0, 1)? } else { .List(l) }
+}
+
+priv const COUNT: u32 = 0x0fffffff
+priv const SCALAR: u32 = 0x10000000
+priv const OBJECT: u32 = 0x20000000
+/// A number of 4 bytes, in the order of every machine that PGOOD runs on.
+@inline priv fn number_at(b: [u8], i: u64) -> u32 { b[i].to_u32() | (b[i + 1].to_u32() << 8) | (b[i + 2].to_u32() << 16) | (b[i + 3].to_u32() << 24) }
+@inline priv fn count(b: [u8]) -> u64 { (number_at(b, 0) & COUNT).to_u64() }
+/// Where value `i` starts and ends, counted from the first. One entry in 32 has the end, the others their length.
+priv fn place(b: [u8], i: u64) -> (u64, u64) {
+    let start: u64 = 0
+    let k = i
+    while k > 0 {
+        k -= 1
+        let e = number_at(b, 4 + 4 * k)
+        start += (e & COUNT).to_u64()
+        if e & 0x80000000 != 0 { break }
+    }
+    let e = number_at(b, 4 + 4 * i)
+    let n = (e & COUNT).to_u64()
+    (start, if e & 0x80000000 != 0 { n } else { start + n })
+}
+/// Value `i` of a container that has `n` entries.
+priv fn value_at(at: Context, b: [u8], i: u64, n: u64) -> Json from { at, b } needs { Mem } fails { Error } {
+    let (from, to) = place(b, i)
+    let first = 4 + 4 * n
+    let aligned = first + (from + 3) / 4 * 4
+    match (number_at(b, 4 + 4 * i) >> 28) & 7 {
+        0 => .Text(Mem.text_of(at, b[first + from..first + to])?)
+        1 => .Number(JsonNumber { b: b[aligned..first + to] })
+        2 => .Bool(false)
+        3 => .Bool(true)
+        4 => .Null
+        _ => { let inner = b[aligned..first + to]
+            if number_at(inner, 0) & OBJECT != 0 { .Object(JsonObject { b: inner, at }) } else { .List(JsonList { b: inner, at }) } }
+    }
+}
+
+pub fn JsonList.len(l: JsonList) -> u64 { count(l.b) }
+/// Element `i`, counted from 0, or `.None` behind the last.
+pub fn JsonList.at(move l: JsonList, i: u64) -> Option<Json> from { l } needs { Mem } fails { Error } { if i < count(l.b) { .Some(value_at(l.at, l.b, i, count(l.b))?) } else { .None } }
+pub fn JsonObject.len(o: JsonObject) -> u64 { count(o.b) }
+/// Key and value number `i`. Postgres keeps short keys before long ones, and those of one length in the order of their bytes.
+pub fn JsonObject.entry(move o: JsonObject, i: u64) -> Option<(view str, Json)> from { o } needs { Mem } fails { Error } {
+    let n = count(o.b)
+    if i >= n { return .None }
+    let (from, to) = place(o.b, i)
+    let first = 4 + 8 * n
+    .Some((Mem.text_of(o.at, o.b[first + from..first + to])?, value_at(o.at, o.b, n + i, 2 * n)?))
+}
+/// The value of a key, found by halving.
+pub fn JsonObject.get(move o: JsonObject, key: view str) -> Option<Json> from { o } needs { Mem } fails { Error } {
+    let n = count(o.b)
+    let (lo, hi): (u64, u64) = (0, n)
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        let (k, v) = match o.entry(mid)? { .Some(e) => e, .None => return .None }
+        match before(k, key) { .Equal => return .Some(v), .Less => { lo = mid + 1 }, .Greater => { hi = mid } }
+    }
+    .None
+}
+priv fn before(a: view str, b: view str) -> std.Ordering { if a.len() != b.len() { std.Ord.cmp(a.len(), b.len()) } else { std.Ord.cmp(a, b) } }
+/// The same list or object as a `jsonb` of its own: one copy.
+pub fn JsonList.jsonb(l: JsonList, cx: Context) -> Jsonb from { cx } needs { Mem } fails { Error } { Jsonb { v: Mem.bytes(cx, l.b)?.v } }
+pub fn JsonObject.jsonb(o: JsonObject, cx: Context) -> Jsonb from { cx } needs { Mem } fails { Error } { Jsonb { v: Mem.bytes(cx, o.b)?.v } }
+
+/// The value of `key`, or `.None` if this is no object or has no such key.
+pub fn Json.get(move j: Json, key: view str) -> Option<Json> from { j } needs { Mem } fails { Error } { match j { .Object(o) => o.get(key)?, _ => .None } }
+/// Element `i`, or `.None` if this is no list or a shorter one.
+pub fn Json.at(move j: Json, i: u64) -> Option<Json> from { j } needs { Mem } fails { Error } { match j { .List(l) => l.at(i)?, _ => .None } }
+pub fn Json.as_str(move j: Json) -> Option<view str> from { j } { match j { .Text(s) => .Some(s), _ => .None } }
+pub fn Json.as_bool(j: Json) -> Option<bool> { match j { .Bool(b) => .Some(b), _ => .None } }
+pub fn Json.as_i64(j: Json) -> Option<i64> { match j { .Number(n) => n.to_i64(), _ => .None } }
+pub fn Json.as_f64(j: Json) -> Option<f64> { match j { .Number(n) => .Some(n.to_f64()), _ => .None } }
+
+// ---- numbers: utils/adt/numeric.c. Digits of 4 decimals each, the first of which counts 10000 to the power of `weight`
+
+priv struct Decimal { negative: bool, scale: u64, weight: i64, first: u64 }
+priv fn half_at(b: [u8], i: u64) -> u32 { b[i].to_u32() | (b[i + 1].to_u32() << 8) }
+priv fn JsonNumber.decimal(n: JsonNumber) -> Decimal {
+    let h = half_at(n.b, 4)
+    if h & 0x8000 != 0 { return Decimal { negative: h & 0x2000 != 0, scale: ((h >> 7) & 63).to_u64(), weight: (h & 63).to_i64() - (h & 64).to_i64(), first: 6 } }
+    Decimal { negative: h & 0x4000 != 0, scale: (h & 0x3fff).to_u64(), weight: half_at(n.b, 6).to_u16().to_i16().to_i64(), first: 8 }
+}
+/// The four decimals that count 10000 to the power of `power`.
+priv fn JsonNumber.digit(n: JsonNumber, d: Decimal, power: i64) -> i64 {
+    let i = d.weight - power
+    if i < 0 || d.first.to_i64() + 2 * i + 1 >= n.b.len().to_i64() { 0 } else { half_at(n.b, d.first + 2 * i.to_u64()).to_i64() }
+}
+/// `.None` if it has a fraction, or does not fit.
+pub fn JsonNumber.to_i64(n: JsonNumber) -> Option<i64> {
+    let d = n.decimal()
+    let behind = (n.b.len() - d.first) / 2
+    if behind.to_i64() > d.weight + 1 || d.weight > 4 { return .None }        // the last digit of a numeric is never 0
+    let v: i64 = 0
+    let p = d.weight
+    while p >= 0 {
+        // Downwards, because there is one more negative number than positive ones.
+        v = std.i64.checked_sub(std.i64.checked_mul(v, 10000) catch { _ => return .None }, n.digit(d, p)) catch { _ => return .None }
+        p -= 1
+    }
+    if d.negative { .Some(v) } else { .Some(std.i64.checked_neg(v) catch { _ => return .None }) }
+}
+/// The nearest `f64`.
+pub fn JsonNumber.to_f64(n: JsonNumber) -> f64 { std.num.parse_f64(n.text()) catch { _ => 0.0 } }
+/// All its decimals, as Postgres prints it.
+pub fn JsonNumber.text(n: JsonNumber) -> str {
+    let d = n.decimal()
+    let out = if d.negative { "-" } else { "" }
+    let p = std.num.max(d.weight, 0)
+    out.push("${n.digit(d, p)}")
+    while p > 0 { p -= 1
+        out.push(four(n.digit(d, p))) }
+    if d.scale == 0 { return out }
+    let rest = ""
+    while rest.len() < d.scale { p -= 1
+        rest.push(four(n.digit(d, p))) }
+    "$out.${rest[0..d.scale]}"
+}
+priv fn four(x: i64) -> str { let s = "${10000 + x}"
+    s[1..5].clone() }

@@ -1,0 +1,41 @@
+/// jsonb, read in place (runtime/pgood/jsonb.blood).
+namespace runtime_tests
+
+@pg.fn pub fn same_jsonb(j: pgood.Jsonb) -> pgood.Jsonb from { j } { j }
+/// Writes the text of a jsonb from what `read` tells of it.
+priv fn written(j: pgood.Json) -> str needs { pgood.Mem } fails { pgood.Error } {
+    match j {
+        .Null => "null", .Bool(b) => "$b", .Number(n) => n.text(), .Text(s) => "\"$s\""
+        .List(l) => { let all: Vec<str> = []
+            for i in 0..l.len() { if l.at(i)? is .Some(x) { all.push(written(x)?) } }
+            "[${std.text.join(all, ", ")}]" }
+        .Object(o) => { let all: Vec<str> = []
+            for i in 0..o.len() { if o.entry(i)? is .Some((k, x)) { all.push("\"$k\": ${written(x)?}") } }
+            "{${std.text.join(all, ", ")}}" }
+    }
+}
+@pg.fn pub fn jsonb_text(j: pgood.Jsonb) -> str needs { pgood.Mem } fails { pgood.Error } { written(j.read()?)? }
+@pg.fn pub fn jsonb_of(cx: pgood.Context, s: view str) -> pgood.Jsonb from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.jsonb(s)? }
+@pg.fn pub fn jsonb_key(j: pgood.Jsonb, key: view str) -> Option<str> needs { pgood.Mem } fails { pgood.Error } { match j.read()?.get(key)? { .Some(x) => .Some(written(x)?), .None => .None } }
+@pg.fn pub fn jsonb_i64(j: pgood.Jsonb) -> Option<i64> needs { pgood.Mem } fails { pgood.Error } { j.read()?.as_i64() }
+@pg.fn pub fn jsonb_f64(j: pgood.Jsonb) -> Option<f64> needs { pgood.Mem } fails { pgood.Error } { j.read()?.as_f64() }
+@pg.fn pub fn jsonb_part(cx: pgood.Context, j: pgood.Jsonb, key: view str) -> Option<pgood.Jsonb> from { cx } needs { pgood.Mem } fails { pgood.Error } {
+    match j.read()?.get(key)? { .Some(.Object(o)) => .Some(o.jsonb(cx)?), .Some(.List(l)) => .Some(l.jsonb(cx)?), _ => .None }
+}
+
+@pg.test pub fn jsonb_is_read_as_postgres_writes_it() needs { pgood.testing.Server } fails { pgood.Error } {
+    for t in ["{}", "[]", "null", "true", "\"a text\"", "0", "-0.00", "1.50", "-12345678901234567890.000123", "1e30", "1e-20", "0.0001", "10000", "[[], {}, [1, [2, [3]]], \"\", false]", "{\"b\": 1, \"aa\": {\"c\": [1.5, \"x\"]}, \"a\": null}"] {
+        assert pgood.testing.Server.value("select jsonb_text('$t') = '$t'::jsonb::text and same_jsonb('$t') = '$t' and jsonb_of('$t') = '$t'")? == "t"
+    }
+    // More than 32 values, so that some entries have an end and others a length; and stored compressed, and elsewhere.
+    let _ = pgood.testing.Server.value("create table docs as select (select jsonb_object_agg('k' || i, jsonb_build_object('n', i * 1.25, 't', repeat('x', i % 7), 'l', array[i, i + 1])) from generate_series(1, n) i) as j from generate_series(1, 400, 37) n")?
+    assert pgood.testing.Server.value("select bool_and(jsonb_text(j) = j::text) from docs")? == "t"
+    assert pgood.testing.Server.value("select bool_and(jsonb_key(j, 'k' || i) is not distinct from (j -> ('k' || i))::text) from docs, generate_series(0, 401) i")? == "t"
+    assert pgood.testing.Server.value("select bool_and(jsonb_part(j, 'k1') = j -> 'k1' and jsonb_part(j -> 'k1', 'l') = j -> 'k1' -> 'l') from docs")? == "t"
+}
+@pg.test pub fn json_numbers_become_numbers() needs { pgood.testing.Server } fails { pgood.Error } {
+    for t in ["0", "7", "-10000", "123456789012", "9223372036854775807", "-9223372036854775808"] { assert pgood.testing.Server.value("select jsonb_i64('$t')")? == t }
+    for t in ["1.5", "9223372036854775808", "1e40", "\"7\"", "0.00001"] { assert pgood.testing.Server.value("select jsonb_i64('$t') is null")? == "t" }
+    for t in ["0.1", "1e300", "-2.5e-7", "123456.789", "9007199254740993"] { assert pgood.testing.Server.value("select jsonb_f64('$t') = '$t'::float8")? == "t" }
+}
+@pg.test(sqlstate: "22P02") pub fn bad_json_is_the_error_of_postgres() needs { pgood.testing.Server } fails { pgood.Error } { let _ = pgood.testing.Server.value("select jsonb_of('{a}')")? }
