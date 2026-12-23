@@ -35,3 +35,21 @@ test "a table without a required member, a second layer and a private one are mi
     assert joined("${AUTHOR}pub layer Two: pgapi.start_hook { }\n").problems[0].1.starts_with("Postgres can call only one layer")
     assert joined("namespace ext\nlayer P: pgapi.start_hook { }\n").problems[0].1.contains("must be `pub`")
 }
+
+/// Two events: at the first an error is allowed.
+priv const EVENTS: str = """
+{"callback":"At(callback)","kind":"parameter","service":"@NAME@","required":true,"transaction":false,"default":"","header":"a.h","head":"(a0: u32)","body":"","c":"C @NAME@","typed":"@NAME@ @STATE@ @WITH@;","state":1,"events":[{"name":"end","value":3,"transaction":true,"body":"@EVENT@ @STATE@","typed":"typed @EVENT@;"},{"name":"end_all","value":4,"transaction":false,"body":"@EVENT@ @STATE@","typed":"typed @EVENT@;"}],"which":"a0"}
+"""
+priv fn at_events(text: str) -> Joined { try { implement(EVENTS, layers_in("a.blood", text))? } catch { e => { assert std.text.show(e) == ""; Joined {} } } }
+
+test "the layers for the events of one callback are joined, each with what holds there" {
+    let j = at_events("namespace ext\npub layer A: callbacks.At_callback_end_all_mine { fn call(mut s: Row) { } }\npub layer B: callbacks.At_callback_end_mine { fn call(mut s: Row) { } }\n")
+    assert j.problems == []
+    assert j.entries == [("@export(\"pgood_on_At_callback_mine\") pub fn on_At_callback_mine(a0: u32)", [], "match a0 { 4 => { provide { pgapi.Backend.Live, pgapi.Fields.Live } { provide { ext.A } { At_callback_end_all_mine ext.Row } } }, 3 => { provide { pgapi.Transaction.Live, pgapi.Backend.Live, pgapi.Fields.Live } { provide { ext.B } { At_callback_end_mine ext.Row } } }, _ => {} }")]
+    assert j.callbacks.ends_with("typed At_callback_end_all_mine;typed At_callback_end_mine;At_callback_mine ext.Row At_mine;")
+}
+test "one layer for all events, and two kinds of state, are mistakes" {
+    assert at_events("namespace ext\npub layer A: callbacks.At_callback { fn call(e: u32, mut s: Row) { } }\n").problems == [(0, "Postgres calls it at several events, and each has a service: callbacks.At_callback_end, callbacks.At_callback_end_all")]
+    let two = "namespace ext\npub layer A: callbacks.At_callback_end { fn call(mut s: Row) { } }\npub layer B: callbacks.At_callback_end_all { fn call(mut s: i32) { } }\n"
+    assert at_events(two).problems == [(1, "the state of `ext.B` is i32, and that of `ext.A` is ext.Row: all events of At_callback get the same one")]
+}

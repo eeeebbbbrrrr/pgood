@@ -38,6 +38,13 @@ pub fn agree_callbacks(mut claims: Vec<rules.CallbackClaim>, others: Vec<Vec<rul
         let errors: Vec<(str, str)> = [(c.error.clone(), c.error_grade.clone()) for c in same]
         k.error = if errors.any({ x => x.0 == "must not" }) { "must not" } else { "may" }
         k.error_grade = if k.error == "must not" || with_evidence(errors, "may") * 2 > same.len() { if mine.error == k.error && mine.error_grade != "strict" { mine.error_grade.clone() } else { "shown" } } else { "strict" }
+        // By event too: one version that cannot take an error there is enough.
+        if k.error == "must not" && k.events.is_empty() { for c in same { if k.events.is_empty() { k.events = c.events.clone() } } }
+        for c in same { for e in c.events {
+            let .Some(at) = k.events.find_index({ x => x.param == e.param && x.value == e.value }) else { continue }
+            if e.error == "must not" && k.events[at].error != "must not" { k.events[at].error = "must not"; k.events[at].why = e.why.clone() }
+            if e.state == "none" { k.events[at].state = "none" }
+        } }
         if k.why == "" { for c in same { if k.why == "" { k.why = c.why.clone() } } }
         settle_open(mut k, "whether it may raise an error", k.error_grade == "strict")
         if k.needed != "" {

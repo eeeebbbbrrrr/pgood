@@ -35,10 +35,17 @@ pub fn implement(callbacks: str, layers: Vec<Layer>) -> Joined fails { std.json.
     for l in callbacks.lines() { if l != "" { pieces.push(std.json.decode<Piece>(l)?) } }
     let (addresses, tables): (str, Vec<(str, u64, str)>) = ("", [])
     let seen: Map<str, str> = Map.new()
+    let groups: Set<str> = Set.new()
     for n in 0..layers.len() {
         let l = layers[n]
+        if l.service.starts_with("callbacks.") && find_event(pieces, l.service[10..l.service.len()].clone()) is .Some((at, _, name)) {
+            // The layers of one callback go together, at the first of them.
+            if !groups.contains(name) { groups.insert(name.clone()); join_events(mut j, mut addresses, pieces[at], pieces, layers, name) }
+            continue
+        }
         let own = if l.service.starts_with("callbacks.") { find_argument(pieces, l.service[10..l.service.len()].clone()) } else if l.service.starts_with("pgapi.") { [i for i in 0..pieces.len() if pieces[i].service == l.service[6..l.service.len()]] } else { [] }
         if own.is_empty() { continue }
+        if !pieces[own[0]].events.is_empty() { j.problems.push((n, "Postgres calls it at several events, and each has a service: ${std.text.join(["${l.service}_${e.name}" for e in pieces[own[0]].events], ", ")}")); continue }
         if seen.lookup(l.service) is .Some(first) { j.problems.push((n, "Postgres can call only one layer for ${l.service}, and `$first` is one")); continue }
         seen.insert(l.service.clone(), l.name.clone())
         if !l.public { j.problems.push((n, "`${l.name}` must be `pub`: the code that pgood writes for it is in another package")); continue }
@@ -47,10 +54,7 @@ pub fn implement(callbacks: str, layers: Vec<Layer>) -> Joined fails { std.json.
             let name = if p.kind == "parameter" { l.service[10..l.service.len()].clone() } else { entry_name(p.callback) }
             let state = if p.state == 0 { "" } else { l.state(p) }
             if p.state > 0 && state == "" { j.problems.push((n, "${entry_name(p.callback)} needs one more parameter at its end, for your own state: `mut state: T`, with a type of yours. pgood takes the type from there")); continue }
-            addresses.push("    @c_symbol(\"entry_$name\") fn $name() -> std.ffi.MutPtr<()>;\n")
-            let include = "\n#include \"${p.header}\"\n"       // once: not every header has a guard
-            if p.header != "" && !j.c.contains(include) { j.c.push(include) }
-            j.c.push(p.c.replace("@NAME@", name))
+            enter(mut j, mut addresses, p, name)
             let provided: Vec<str> = []
             if p.transaction { provided.push("pgapi.Transaction.Live") }
             provided.push("pgapi.Backend.Live, pgapi.Fields.Live")
@@ -72,11 +76,7 @@ pub fn implement(callbacks: str, layers: Vec<Layer>) -> Joined fails { std.json.
                 if tables.find_index({ t => t.0 == sides[0] }) is .Some(at) { tables[at].2.push(line) } else { tables.push((sides[0].clone(), n, line)) }
             }
             if p.kind == "parameter" {
-                let function = p.callback[0..p.callback.find("(") ?? 0].clone()
-                let suffix = name[entry_name(p.callback).len()..name.len()].clone()
-                j.callbacks.push(p.typed.replace("@NAME@", name).replace("@STATE@", state).replace("@WITH@", "$function$suffix"))
-                j.blood.push("layer Given_$name: callbacks.${name}_given needs { std.Unsafe, Joined } { fn address() -> u64 { Joined.$name().raw() } }\n")
-                j.layers.push("Given_$name")
+                give(mut j, p, name, state)
             }
         }
     }
@@ -91,6 +91,66 @@ pub fn implement(callbacks: str, layers: Vec<Layer>) -> Joined fails { std.json.
     if addresses != "" { j.blood = "extern service Joined {\n$addresses}\n${j.blood}" }
     if j.callbacks != "" { j.callbacks = "/// Written by pgood: the callbacks of this extension that are arguments, with the types of its own state.\nnamespace callbacks\n\n${j.callbacks}" }
     j
+}
+
+/// The C function of a callback, and its address.
+priv fn enter(mut j: Joined, mut addresses: str, p: Piece, name: str) {
+    addresses.push("    @c_symbol(\"entry_$name\") fn $name() -> std.ffi.MutPtr<()>;\n")
+    let include = "\n#include \"${p.header}\"\n"       // once: not every header has a guard
+    if p.header != "" && !j.c.contains(include) { j.c.push(include) }
+    j.c.push(p.c.replace("@NAME@", name))
+}
+/// The function with which an author passes a callback that is an argument.
+priv fn give(mut j: Joined, p: Piece, name: str, state: str) {
+    let function = p.callback[0..p.callback.find("(") ?? 0].clone()
+    let suffix = name[entry_name(p.callback).len()..name.len()].clone()
+    j.callbacks.push(p.typed.replace("@NAME@", name).replace("@STATE@", state).replace("@WITH@", "$function$suffix"))
+    j.blood.push("layer Given_$name: callbacks.${name}_given needs { std.Unsafe, Joined } { fn address() -> u64 { Joined.$name().raw() } }\n")
+    j.layers.push("Given_$name")
+}
+
+/// The service `RegisterXactCallback_callback_pre_commit_mine`: the callback, the event, and the name of the callback without
+/// the event. The longest name of an event that fits.
+priv fn find_event(pieces: Vec<Piece>, service: str) -> Option<(u64, u64, str)> {
+    let best: Option<(u64, u64, str)> = .None
+    let length: u64 = 0
+    for i in 0..pieces.len() {
+        let name = entry_name(pieces[i].callback)
+        for e in 0..pieces[i].events.len() {
+            let whole = "${name}_${pieces[i].events[e].name}"
+            if (service == whole || service.starts_with("${whole}_")) && whole.len() > length { best = .Some((i, e, "$name${service[whole.len()..service.len()]}")); length = whole.len() }
+        }
+    }
+    best
+}
+
+/// Joins the layers for the events of one callback. An event without a layer does nothing.
+priv fn join_events(mut j: Joined, mut addresses: str, p: Piece, pieces: Vec<Piece>, layers: Vec<Layer>, name: str) {
+    let (cases, typed, state, seen, first): (str, str, str, Vec<u64>, u64) = ("", "", "", [], 0)
+    for n in 0..layers.len() {
+        let l = layers[n]
+        if !l.service.starts_with("callbacks.") { continue }
+        let service = l.service[10..l.service.len()].clone()
+        let .Some((_, e, whose)) = find_event(pieces, service) else { continue }
+        if whose != name { continue }
+        if seen.contains(e) { j.problems.push((n, "Postgres can call only one layer for ${l.service}")); continue }
+        seen.push(e)
+        if !l.public { j.problems.push((n, "`${l.name}` must be `pub`: the code that pgood writes for it is in another package")); continue }
+        if p.state > 0 {
+            let own = l.state(p)
+            if own == "" { j.problems.push((n, "$service needs one more parameter at its end, for your own state: `mut state: T`, with a type of yours. pgood takes the type from there")); continue }
+            if state != "" && own != state { j.problems.push((n, "the state of `${l.name}` is $own, and that of `${layers[first].name}` is $state: all events of $name get the same one")); continue }
+            if state == "" { state = own; first = n }
+        }
+        let event = p.events[e]
+        cases.push("${event.value} => { provide { ${if event.transaction { "pgapi.Transaction.Live, " } else { "" }}pgapi.Backend.Live, pgapi.Fields.Live } { provide { ${l.name} } { ${event.body.replace("@EVENT@", service)} } } }, ")
+        typed.push(event.typed.replace("@EVENT@", service))
+    }
+    if cases == "" { return }
+    j.callbacks.push(typed.replace("@STATE@", state))
+    enter(mut j, mut addresses, p, name)
+    j.entries.push(("@export(\"pgood_on_$name\") pub fn on_$name${p.head}", [], "match ${p.which} { ${cases}_ => {} }".replace("@STATE@", state)))
+    give(mut j, p, name, state)
 }
 
 /// `table_index_build_scan_callback`, or with a name of the author's behind it, for a second one: the longest that fits.

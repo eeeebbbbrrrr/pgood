@@ -92,6 +92,16 @@ pub struct ArgumentClaim {
     @std.Json(omit_empty: true) pub fill: str = ""
 }
 
+/// What holds for a callback when its parameter `param` is `value`, a constant at every call.
+@derive(std.Json)
+pub struct EventClaim {
+    pub param: u64
+    pub value: i64
+    pub state: str
+    pub error: str
+    @std.Json(omit_empty: true) pub why: str = ""
+}
+
 @derive(std.Json)
 pub struct CallbackClaim {
     @std.Json(omit_empty: true) pub majors: Vec<u32> = []
@@ -134,6 +144,8 @@ pub struct CallbackClaim {
     /// if something may speak against it.
     pub error: str
     @std.Json(omit_empty: true) pub error_grade: str = ""
+    /// If the answers differ by what Postgres passes, such as the event at which it calls.
+    @std.Json(omit_empty: true) pub events: Vec<EventClaim> = []
     /// Why it must not: when Postgres calls it, and through which functions.
     @std.Json(omit_empty: true) pub why: str = ""
     @std.Json(omit_empty: true) pub params: Vec<ArgumentClaim> = []

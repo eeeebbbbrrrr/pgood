@@ -1,5 +1,5 @@
-/// What Postgres calls in this extension: two hooks, the callback of an index build, and an index access method that keeps
-/// its rows in a plain list. They are layers for services of `pgapi`, and nothing else says that they exist.
+/// What Postgres calls in this extension: two hooks, the callback of an index build, an index access method that keeps
+/// its rows in a plain list, and a callback for some of its events. They are layers for services of `pgapi`, and nothing else says that they exist.
 ///
 /// The setting bindgen_tests.act says what each does besides its work: `watch`, or fail in one of three ways at a place.
 namespace bindgen_tests
@@ -249,4 +249,32 @@ pub fn a_callback_that_may_not_raise_does_not() needs { pgapi.MemoryContextCallb
     pgsys.MemoryContextRegisterResetCallback(its, cb)?
     pgsys.MemoryContextDelete(its)?
     assert called.read() == 1
+}
+
+/// Before a subtransaction ends well, Postgres takes an error and there is a transaction to work in.
+pub layer Kept: callbacks.RegisterSubXactCallback_callback_pre_commit_sub needs { pgapi.Transaction, pgsys.Raw } {
+    fn call(mine: u32, parent: u32, arg: Option<view pgapi.Pointer>) fails { pgood.Error } { tick(arg, 0); pgapi.Transaction.CommandCounterIncrement()?; fail_at("sub")? }
+}
+/// While one is aborted there is neither. The other events have no layer, and nothing happens at them.
+pub layer GivenUp: callbacks.RegisterSubXactCallback_callback_abort_sub needs { pgsys.Raw } {
+    fn call(mine: u32, parent: u32, arg: Option<view pgapi.Pointer>) { tick(arg, 1) }
+}
+fn tick(arg: Option<view pgapi.Pointer>, which: u64) needs { pgsys.Raw } {
+    let .Some(at) = arg else { return }
+    let n = std.ffi.MutPtr.from_raw<i32>(at.raw().raw()).add(which)
+    n.write(n.read() + 1)
+}
+@pg.test
+pub fn each_event_has_its_own_layer() needs { callbacks.RegisterSubXactCallback_callback_given, pgsys.Raw } fails { pgood.Error } {
+    let counts = std.ffi.MutPtr.from_raw<i32>(pgsys.MemoryContextAllocZero(pgsys.Globals.TopMemoryContext().read(), 8)?.raw())
+    let called = std.ffi.CFn.from_raw(callbacks.RegisterSubXactCallback_callback_given.address())
+    pgsys.RegisterSubXactCallback(called, std.ffi.MutPtr.from_raw(counts.raw()))?
+    defer { try { pgsys.UnregisterSubXactCallback(called, std.ffi.MutPtr.from_raw(counts.raw()))? } catch { _ => {} } }
+    let block = "do $$$$ begin perform 1; exception when division_by_zero then perform 2; end $$$$"
+    let _ = query(block)?
+    assert (counts.read_at(0), counts.read_at(1)) == (1, 0)
+    // The error comes out of the end of the subtransaction, and aborts it.
+    now("sub 1")?
+    let _ = query(block)?
+    assert (counts.read_at(0), counts.read_at(1)) == (2, 1)
 }

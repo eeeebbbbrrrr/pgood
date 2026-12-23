@@ -22,3 +22,11 @@ static inline void tree_mark(Tree *tree, int *where) { tree_put(tree, where); }
 /* Called while a transaction is aborted too, so it must not raise an error. */
 typedef void (*tidy_hook_type) (int committed);
 extern tidy_hook_type tidy_hook;
+/* Each event has its own answer: before the end an error is still allowed. */
+typedef enum { TIDY_DONE, TIDY_GIVEN_UP, TIDY_BEFORE, TIDY_BEFORE_HELPER } TidyEvent;
+typedef void (*TidyCallback) (TidyEvent event, void *arg);
+extern void register_tidy(TidyCallback callback, void *arg);
+/* Called at the end of a process, but core works in a transaction there. */
+typedef void (*LastCallback) (int code);
+extern void at_last(LastCallback function);
+extern void last_words(void);

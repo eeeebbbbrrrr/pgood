@@ -202,3 +202,7 @@ pub layer Unknown: pgapi.IndexAmRoutine_amgettuple_calls {
 pub layer Missing: pgapi.MemoryContextCallback_calls_anytime {}
 // an error where none may be raised: type_mismatch
 pub layer Raises: pgapi.MemoryContextCallback_calls_anytime { fn func(arg: Option<view pgapi.Pointer>) fails { pgood.Error } { fail pgood.Error.new(1, "no") } }
+// an error while a subtransaction is aborted: type_mismatch
+pub layer RaisesAtAbort: callbacks.RegisterSubXactCallback_callback_abort_sub { fn call(mine: u32, parent: u32, arg: Option<view pgapi.Pointer>) fails { pgood.Error } { fail pgood.Error.new(1, "no") } }
+// a transaction while one is aborted: service_wiring
+pub layer WorksAtAbort: callbacks.RegisterSubXactCallback_callback_abort_sub { fn call(mine: u32, parent: u32, arg: Option<view pgapi.Pointer>) { try { pgapi.Transaction.CommandCounterIncrement()? } catch { _ => {} } } }

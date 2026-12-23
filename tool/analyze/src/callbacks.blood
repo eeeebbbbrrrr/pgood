@@ -728,6 +728,7 @@ priv fn Graph.callback_claim(g: Graph, c: Contracts, h: Habits, v: Verdicts, sc:
     if calls.is_empty() { k.open.push("when Postgres calls it: no call was found") }
     g.claim_backend(c, h, sc, calls, implementations, x.kind == "parameter" && places.all({ p => p.starts_with("p ") }), mut k)
     g.claim_answer(c, calls, implementations, result, structs, mut k)
+    g.claim_events(sc, calls, types, mut k)
     g.claim_arguments(c, h, sc, x, calls, implementations, structs, mut k)
     k
 }
@@ -831,12 +832,87 @@ priv fn Graph.claim_backend(g: Graph, c: Contracts, h: Habits, sc: Scene, calls:
     let critical = calls.any({ s => !g.leads_everywhere(g.functions[s.0].sites[s.1].to) && g.held_at(sc, sc.levels[0], s.0, s.1) & HELD != 0 })
     k.error_grade = "shown"
     if critical { k.error = "must not"; k.why = "in a critical section" ; if k.critical == "yes" { k.error_grade = "proved" } }
-    else if ends is .Some((why, way, far)) { k.error = "must not"; k.why = "$why: $way" }
+    else if ends is .Some((why, way, far)) && !(why == "while the process ends" && g.starts_one(implementations)) { k.error = "must not"; k.why = "$why: $way" }
     else {
         k.error = "may"
         if k.critical != "not seen" { k.error_grade = "strict"; k.open.push("whether it may raise an error: it may run in a critical section") }
     }
 
+}
+
+/// Where an end begins, and what else does its work: what comes after the first call that both make is past the point of no
+/// return. One that only gives an answer, such as a name for a message,
+/// or that the start in the third column makes too, does not count.
+priv const ENDS: str = """
+CommitTransaction	AbortTransaction	StartTransaction
+PrepareTransaction	AbortTransaction	StartTransaction
+CommitSubTransaction	AbortSubTransaction	StartSubTransaction
+"""
+
+/// Whether call `i` of a function comes after its transaction has begun to end for good.
+priv fn Graph.past_return(g: Graph, id: u64, i: u64, called: u64) -> bool {
+    for line in ENDS.lines() {
+        let words = line.split("\t")
+        if words.len() != 3 || words[0] != g.functions[id].name { continue }
+        let .Some(other) = g.find(words[1]) else { continue }
+        let start = g.find(words[2]) ?? INDIRECT
+        for k in 0..i {
+            let to = g.functions[id].sites[k].to
+            if to != called && g.functions[to].shape.starts_with("void ") && !g.functions[to].is_detour() && g.functions[other].sites.any({ s => s.to == to }) && !g.functions[start].sites.any({ s => s.to == to }) && g.functions[id].sites[k].at < g.functions[id].sites[i].at { return true }
+        }
+    }
+    false
+}
+
+/// The calls that decide what parameter `p` is: the number, and the function and call that names it. None if some call passes
+/// anything else.
+priv fn Graph.events_at(g: Graph, sc: Scene, calls: Vec<(u64, u64)>, p: u64, depth: u64) -> Option<Vec<(i64, (u64, u64))>> {
+    let out: Vec<(i64, (u64, u64))> = []
+    for (id, i) in calls {
+        let s = g.functions[id].sites[i]
+        let .Some(a) = s.args.find_index({ x => x.at == p }) else { return .None }
+        if (try std.num.parse_i64(s.args[a].constant)).ok() is .Some(n) { out.push((n, (id, i))); continue }
+        if !s.args[a].numbers.is_empty() { for n in s.args[a].numbers { out.push((n, (id, i))) }; continue }
+        if depth == 0 || s.args[a].made_of.len() != 1 || s.args[a].made_of[0].reach != .Itself || sc.callers[id].is_empty() { return .None }
+        let .Param(q) = s.args[a].made_of[0].root else { return .None }
+        for x in g.events_at(sc, sc.callers[id], q, depth - 1)? { out.push(x) }
+    }
+    if out.is_empty() { .None } else { .Some(move out) }
+}
+
+/// If a parameter is a constant of the callback's own kind at every call, such as an event, each may have its own answer.
+priv fn Graph.claim_events(g: Graph, sc: Scene, calls: Vec<(u64, u64)>, types: Vec<str>, mut k: rules.CallbackClaim) {
+    if k.kind != "parameter" || k.result != "void" || k.error != "must not" { return }
+    for p in 0..types.len() {
+        // A name of its own, and no number or flag.
+        if types[p].contains("*") || types[p].contains(" ") || types[p].byte(0) < 'A' || types[p].byte(0) > 'Z' || "Datum Oid Size Buffer".split_whitespace().contains(types[p]) { continue }
+        let .Some(found) = g.events_at(sc, calls, p, NEAR) else { continue }
+        let out: Vec<rules.EventClaim> = []
+        for (n, call) in found {
+            let own = sc.states.lookup(call) ?? GIVEN
+            let e = rules.EventClaim { param: p, value: n, state: "transaction", error: "may" }
+            let to = g.functions[call.0].sites[call.1].to
+            if g.held_at(sc, sc.levels[0], call.0, call.1) & HELD != 0 { e.error = "must not"; e.why = "in a critical section" }
+            else if sc.quiet[call.0] is .Some((why, way, _)) { e.error = "must not"; e.why = "$why: $way" }
+            else if g.past_return(call.0, call.1, to) { e.error = "must not"; e.why = "after the end of the transaction has begun: ${g.functions[call.0].name}" }
+            if e.error == "must not" || own == 1 { e.state = "none" }
+            match out.find_index({ x => x.value == n }) {
+                .None => out.push(move e),
+                .Some(i) => { if e.error == "must not" { out[i].error = "must not"; out[i].why = e.why.clone() }; if e.state == "none" { out[i].state = "none" } },
+            }
+        }
+        if out.len() < 2 || !out.any({ x => x.error == "may" }) { continue }
+        out.sort_by { a, b => a.value.cmp(b.value) }
+        k.events = move out
+        return
+    }
+}
+
+/// Whether core itself starts a transaction in one of these callbacks. In that nearly everything raises errors, so they are
+/// allowed where it is called.
+priv fn Graph.starts_one(g: Graph, implementations: Vec<u64>) -> bool {
+    let .Some(start) = g.find("StartTransactionCommand") else { return false }
+    implementations.any({ id => g.functions[id].sites.any({ s => s.to == start || g.functions[s.to].sites.any({ t => t.to == start }) }) })
 }
 
 /// What becomes of the result.

@@ -656,3 +656,20 @@ pub fn Flow.nulls_at(f: Flow, value: str, at: u64) -> Vec<NullFrom> {
     for p in points { if !out.contains(p.why) { out.push(p.why) } }
     out
 }
+
+/// The constants that `value` can be, through merges and selections. False if it can be anything else.
+pub fn Flow.numbers(f: Flow, value: str, mut out: Vec<i64>, depth: u64) -> bool {
+    if (try std.num.parse_i64(value)).ok() is .Some(n) { if !out.contains(n) { out.push(n) }; return out.len() <= 8 }
+    if depth == 0 { return false }
+    let .Some(at) = f.body.definitions.lookup(value) else { return false }
+    let op = op_of(f.body.instructions[at].text).to_owned()
+    if op.starts_with("zext i1 ") { for n in [0i64, 1] { if !out.contains(n) { out.push(n) } }; return true }
+    if op.starts_with("select ") {
+        let sides = rules.split_args(op)
+        return sides.len() >= 3 && f.numbers(arg_value(sides[1]), mut out, depth - 1) && f.numbers(arg_value(sides[2]), mut out, depth - 1)
+    }
+    if !op.starts_with("phi ") { return false }
+    let left = op.split("[")
+    for i in 1..left.len() { if !f.numbers(left[i].split(",")[0].trim().clone(), mut out, depth - 1) { return false } }
+    left.len() > 1
+}

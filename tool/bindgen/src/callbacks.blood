@@ -34,6 +34,22 @@ pub struct Piece {
     pub typed: str
     /// The place of the author's state among the parameters of the operation, counted from 1. 0 if there is none.
     pub state: u64
+    /// If the author writes a layer for each event, and none for the callback as a whole. `body` is then empty.
+    @std.Json(omit_empty: true) pub events: Vec<Event> = []
+    /// The parameter that says which event it is.
+    @std.Json(omit_empty: true) pub which: str = ""
+}
+
+/// One event of a callback that Postgres calls at several, where each has its own answer about errors and transactions. It has
+/// a service of its own, because a layer has the same services in all its operations.
+@derive(std.Json)
+pub struct Event {
+    /// As in the name of the service: `pre_commit` for `XACT_EVENT_PRE_COMMIT`.
+    pub name: str
+    pub value: i64
+    pub transaction: bool
+    pub body: str
+    pub typed: str
 }
 
 /// A name for the callback that Blood accepts: `table_index_build_scan(callback)` is `table_index_build_scan_callback`.
@@ -155,6 +171,7 @@ fn Module.callback(mut m: Module, s: Install, h: headers.Model, f: headers.Facts
         c_wires.push(c_wire(wire))
         c_named.push(if types[i].contains("(") { "__typeof__(${types[i]}) a$i" } else { "${types[i]}${if types[i].ends_with("*") { "" } else { " " }}a$i" })
         c_given.push("(${c_wire(wire)}) a$i")
+        if !k.events.is_empty() && k.events[0].param == i { continue }
         let given = rules.argument_name(if a.name == "" { "argument_$i" } else { a.name.clone() })
         // A number that it has to fill in is part of the answer, so that nobody forgets it.
         if a.fill != "" && !hook && below.starts_with("std.ffi.MutPtr<") {
@@ -270,10 +287,30 @@ fn Module.callback(mut m: Module, s: Install, h: headers.Model, f: headers.Facts
     }
     for n in notes { about.push("    /// $n\n") }
     if !unseen.is_empty() { about.push("    /// OPEN: whether it is called ${std.text.join(unseen, " or ")}: the nearest callers do not.\n") }
-    if k.error == "must not" { about.push("    /// Postgres cannot take an error here: it is called ${if k.why == "" { "where an error would do more harm" } else { k.why }}.\n") }
+    if k.error == "must not" && k.events.is_empty() { about.push("    /// Postgres cannot take an error here: it is called ${if k.why == "" { "where an error would do more harm" } else { k.why }}.\n") }
     for q in k.open { about.push("    /// OPEN: $q.\n") }
     let lent = if o.gives_thing && hook { " from { cx }" } else if o.gives_thing { " from { ${std.text.join(o.lenders, ", ")} }" } else { "" }
     let line = "$about    fn $operation(${std.text.join(own, ", ")})${if answer == "" { "" } else { " -> $answer" }}$lent${if raises { " fails { pgood.Error }" } else { "" }};\n"
+    if !k.events.is_empty() {
+        let names = event_names(h, f, types[k.events[0].param], k.events)
+        if names.is_empty() { return "its ${types[k.events[0].param]} has values without a name" }
+        let events: Vec<Event> = []
+        for i in 0..names.len() {
+            let e = k.events[i]
+            let may = e.error == "may"
+            let told = "    /// Postgres calls it with ${names[i].0}.\n$about${if may { "" } else { "    /// Postgres cannot take an error here: it is called ${e.why}.\n" }}"
+            let line = "$told    fn call(${std.text.join(own, ", ")})${if may { " fails { pgood.Error }" } else { "" }};\n"
+            let run = "${before}callbacks.@EVENT@.call(${std.text.join(passed, ", ")})${if may { "?" } else { "" }}"
+            events.push(Event { name: names[i].1.clone(), value: e.value, transaction: e.state == "transaction", body: "let here_ = pgapi.here(); ${if may { "try { $run } catch { e => pgood.hand_over(e) }" } else { "{ $run }" }}", typed: "pub service @EVENT@ {\n${m.outside(line)}}\n" })
+        }
+        let raising = std.text.join(["a${k.events[0].param} == ${names[i].0}" for i in 0..names.len() if k.events[i].error == "may"], " || ")
+        all.pieces.push(Piece {
+            callback: k.callback.clone(), kind: k.kind.clone(), required: true, transaction: false, default: "", state, body: "", service, header: k.header.clone()
+            head: "(${std.text.join(wires, ", ")})", c: entry_in_c(k, table, c_result, wire, c_wires, c_named, c_given, raising), typed: m.typed_callback(k, "")
+            events, which: "a${k.events[0].param}"
+        })
+        return ""
+    }
     if k.kind != "parameter" {
         if all.services.find_index({ x => x.0 == service }) is .Some(at) { all.services[at].1.push(line) } else { all.services.push((service.clone(), line.clone())) }
     }
@@ -296,21 +333,23 @@ fn Module.callback(mut m: Module, s: Install, h: headers.Model, f: headers.Facts
         service
         header: if k.header == "" && h.records.get_view(sides[0]) is .Some(r) { r.header.clone() } else { k.header.clone() }
         head: "(${std.text.join(wires, ", ")})${if wire == "" { "" } else { " -> $wire" }}"
-        c: entry_in_c(k, table, c_result, wire, c_wires, c_named, c_given)
-        typed: if k.kind == "parameter" { m.typed_callback(k, m.outside(line)) } else { "" }
+        c: entry_in_c(k, table, c_result, wire, c_wires, c_named, c_given, "")
+        typed: if k.kind == "parameter" { m.typed_callback(k, "pub service @NAME@ {\n${m.outside(line)}}\n") } else { "" }
     })
     ""
 }
 
 priv fn or_void(v: Vec<str>) -> str { if v.is_empty() { "void" } else { std.text.join(v, ", ") } }
-/// The C function that Postgres calls. The compiler holds it against the type that the header gives the pointer.
-priv fn entry_in_c(k: rules.CallbackClaim, table: str, result: str, wire: str, types: Vec<str>, named: Vec<str>, given: Vec<str>) -> str {
+/// The C function that Postgres calls. `raising` is the condition under which Postgres takes an error, if it is not always the
+/// same. The compiler holds it against the type that the header gives the pointer.
+priv fn entry_in_c(k: rules.CallbackClaim, table: str, result: str, wire: str, types: Vec<str>, named: Vec<str>, given: Vec<str>, raising: str) -> str {
     let answer = if wire == "" { "void" } else { c_wire(wire) }
     let head = "entry_@NAME@(${or_void(named)})"
     let call = "${if wire == "" { "" } else { "ret = " }}pgood_on_@NAME@(${std.text.join(given, ", ")})"
     let out = "\nextern $answer pgood_on_@NAME@(${or_void(types)});\nextern $result $head;\n$result\n$head\n{\n"
     if wire != "" { out.push("\t$answer\t\tret = 0;\n\n") }
-    out.push("\t${if k.error == "may" { "PGOOD_ENTER($call, pgood_raise)" } else { "PGOOD_CALLBACK($call)" }};\n${if wire == "" { "" } else { "\treturn ($result) ret;\n" }}}\n")
+    if raising != "" { out.push("\tif ($raising)\n\t{\n\t\tPGOOD_ENTER($call, pgood_raise);\n\t}\n\telse\n\t{\n\t\tPGOOD_CALLBACK($call);\n\t}\n}\n") }
+    else { out.push("\t${if k.error == "may" { "PGOOD_ENTER($call, pgood_raise)" } else { "PGOOD_CALLBACK($call)" }};\n${if wire == "" { "" } else { "\treturn ($result) ret;\n" }}}\n") }
     let sides = k.callback.split(".")
     if k.kind == "hook" { out.push("uint64\t\tpgood_before_@NAME@;\n") }
     if k.kind != "parameter" { out.push("static __typeof__(${if k.kind == "hook" { k.callback.clone() } else { "(($table *) 0)->${sides[1]}" }}) const check_@NAME@ __attribute__((unused)) = entry_@NAME@;\n") }
@@ -319,8 +358,8 @@ priv fn entry_in_c(k: rules.CallbackClaim, table: str, result: str, wire: str, t
 
 /// The service for a callback that is an argument, and a function that passes it with the author's state. Both have the
 /// type of that state, so the two sides agree or do not compile.
-fn Module.typed_callback(m: Module, k: rules.CallbackClaim, line: str) -> str {
-    let out = "pub service @NAME@ {\n$line}\npub service @NAME@_given { fn address() -> u64; }\n"
+fn Module.typed_callback(m: Module, k: rules.CallbackClaim, services: str) -> str {
+    let out = "${services}pub service @NAME@_given { fn address() -> u64; }\n"
     let at = k.callback.find("(") ?? 0
     let function = k.callback[0..at].clone()
     let parameter = rules.argument_name(k.callback[at + 1..k.callback.len() - 1].clone())
@@ -345,3 +384,24 @@ fn Module.typed_callback(m: Module, k: rules.CallbackClaim, line: str) -> str {
     out
 }
 
+
+/// The constants of the C enum `t` for these events: as in C, and what is left of each in small letters without the words
+/// that all constants of the type begin with. Empty if one has no name.
+priv fn event_names(h: headers.Model, f: headers.Facts, t: str, events: Vec<rules.EventClaim>) -> Vec<(str, str)> {
+    let none: Vec<(str, str)> = []
+    let .Some(e) = h.enums.get_view(t) else { return none }
+    if e.items.len() < 2 { return none }
+    let same: u64 = 0
+    let first = e.items[0].clone()
+    for i in 0..first.len() {
+        if !e.items.all({ x => x.len() > i + 1 && x.starts_with(first[0..i + 1]) }) { break }
+        if first.byte(i) == '_' { same = i + 1 }
+    }
+    let out: Vec<(str, str)> = []
+    for v in events {
+        let .Some(name) = e.items.find({ x => f.enumerators.lookup(x) == .Some(v.value) }) else { return none }
+        let small = std.text.ascii_lower_str(name)
+        out.push((name.clone(), small[same..small.len()].clone()))
+    }
+    out
+}

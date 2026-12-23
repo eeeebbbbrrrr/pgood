@@ -66,6 +66,21 @@ pub layer EachRow: callbacks.table_index_build_scan_callback {
 
 Then `callbacks.table_index_build_scan(heap, index, info, true, false, mut rows)?` passes both the callback and your `rows`. Another type does not compile. The layer that makes the call `needs { callbacks.table_index_build_scan_callback_given }`. For a second callback of the same kind, add a name: `callbacks.table_index_build_scan_callback_count` goes with `callbacks.table_index_build_scan_count`.
 
+## A callback for several events
+
+Postgres calls the function of `RegisterXactCallback` at eight events, and says which by a constant. Before the commit it takes an error and there is a transaction to work in; during an abort there is neither. So each event has a service of its own, and you write a layer for those that you want:
+
+```blood
+pub layer Send: callbacks.RegisterXactCallback_callback_pre_commit needs { pgapi.Transaction } {
+    fn call(arg: Option<view pgapi.Pointer>) fails { pgood.Error } { .. }
+}
+pub layer Forget: callbacks.RegisterXactCallback_callback_abort {
+    fn call(arg: Option<view pgapi.Pointer>) { .. }
+}
+```
+
+At the other events nothing happens. An error in `Forget` does not compile, and neither does `needs { pgapi.Transaction }`. The names are those of the C constants, here `XACT_EVENT_PRE_COMMIT` and `XACT_EVENT_ABORT`. A name for a second callback goes behind the event. Register it with `pgsys.RegisterXactCallback`, and give it `callbacks.RegisterXactCallback_callback_given.address()` as the function.
+
 ## What the signatures tell you
 
 They come from Postgres's own source: who calls the function, with what, and what they do with the answer. To see one, look for its service in `src/pgapi.blood` of the generated `pgsys`.

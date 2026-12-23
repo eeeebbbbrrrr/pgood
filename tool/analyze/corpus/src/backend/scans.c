@@ -1,4 +1,5 @@
 #include "scans.h"
+#include "callbacks.h"
 /* Each call overwrites the row that the one before returned. */
 Row *walk_next(Walk *w) {
 	if (w->at >= w->count) return NULL;
@@ -37,3 +38,6 @@ int walk_users(Walk *w) {
 	walk_forget(w);
 	return n;
 }
+extern void StartTransactionCommand(void);
+static void drop_all(int code) { StartTransactionCommand(); }
+void last_words(void) { at_last(drop_all); }

@@ -114,3 +114,7 @@ fn	walk_forget	void (Walk *)	extern	scans.h
 fn	walk_count	void (Walk *)	extern	scans.h
 typedef	tidy_hook_type	void (*)(int)
 var	tidy_hook	tidy_hook_type	callbacks.h
+fn	register_tidy	void (TidyCallback, void *)	extern	callbacks.h
+fn	at_last	void (LastCallback)	extern	callbacks.h
+typedef	TidyCallback	void (*)(TidyEvent, void *)
+typedef	LastCallback	void (*)(int)
