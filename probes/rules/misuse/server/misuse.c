@@ -32,7 +32,7 @@ static char *show(TupleTableSlot *slot)
 	return psprintf("(%d,%s)", id, pnstrdup(TextDatumGetCString(v), 3));
 }
 
-/* Read every row, then the slot once more. With `clear`, do what the wrapper will do after false. */
+/* Read every row, then the slot once more. With `clear`, empty it first. */
 PG_FUNCTION_INFO_V1(slot_after_false);
 Datum slot_after_false(PG_FUNCTION_ARGS)
 {

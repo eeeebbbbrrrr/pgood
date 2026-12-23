@@ -736,7 +736,7 @@ Both are `@pg.fn` functions; 04 owns the annotations. Nothing special crosses th
 
 1. Resolves with `regprocedurein` once, stores `FmgrInfo` in the call site's context and drops it on a `PROCOID` or `TYPEOID` invalidation. The next call resolves the name again, so a function that was dropped and recreated is found under its new OID.
 2. Compares argument and result type OIDs with the Blood types. Mismatch is `42883` or `42804`.
-3. Checks `EXECUTE` permission by default; `.AsExtension` skips it by name. This is 05's rule 2.9 for conveniences that stand in for SQL. `FunctionCallInvoke` itself checks nothing.
+3. Checks no privileges, as `FunctionCallInvoke` does not. The documentation says so and points to `object_aclcheck`, for an author who calls a function that the user names.
 4. For a `STRICT` function with a NULL argument returns NULL without calling, as the executor does.
 5. Returns `Option<R>`: `FunctionCall1` and friends raise an internal error on NULL, so the library builds the `fcinfo` itself.
 
@@ -968,7 +968,7 @@ Open:
 | TYPES-W13 | Custom types: fixed, flat, packed, I/O, `StableHash` | TYPES-W5, CODEGEN-W5 | P10 closed; dump and restore, and binary `COPY`, round-trip |
 | TYPES-W14 | `Rows`, `@pg.series` | TYPES-W4, RUNTIME-W7, CODEGEN-W5 | early `LIMIT` drops the state; a million rows spill without memory growth |
 | TYPES-W15 | Aggregates: flat and parked state, combine, moving, ordered-set | TYPES-W3, RUNTIME-W7, RUNTIME-W9, CODEGEN-W5 | P12 closed; 1,000,000 groups with parked state |
-| TYPES-W16 | `site.function`, privilege check and its bypass | TYPES-W3, API-10 | refuses without `EXECUTE`; NULL and strictness match the executor |
+| TYPES-W16 | `site.function` | TYPES-W3, API-10 | NULL and strictness match the executor |
 | TYPES-W17 | GiST, GIN, SP-GiST, BRIN and sort-support wrappers | TYPES-W13, CODEGEN-W6 | one example index of each kind passes `amcheck` where it applies |
 | TYPES-W18 | Benchmarks for section 12 on a quiet machine, with C equivalents | TYPES-W4, TYPES-W14, TYPES-W15 | recorded per release |
 

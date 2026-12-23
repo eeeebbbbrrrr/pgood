@@ -6,7 +6,7 @@ The server API beyond data types: SPI, settings, hooks, triggers, workers, share
 
 ## 0. What is generated and what is written by hand
 
-R13 rules out hand-written Blood that tracks Postgres's internal APIs major by major. So hand-written code is limited to things the headers do not describe: PGOOD's own concepts, and operations that must combine several C calls under one guard. It lives in `pgood` and reaches Postgres through `pgsys`.
+R13 rules out hand-written Blood that tracks Postgres's internal APIs major by major. So hand-written code is limited to things the headers do not describe: PGOOD's own concepts, and operations that combine several C calls. It lives in `pgood`, is written in Blood, and reaches Postgres through `pgsys`. Section 2.10 says what that means for each operation.
 
 | Section | Generated in `pgapi` | Hand-written in `pgood` | Dropped |
 |---|---|---|---|
@@ -16,11 +16,11 @@ R13 rules out hand-written Blood that tracks Postgres's internal APIs major by m
 | 6 Workers | | all | |
 | 7 Shared memory, locks | raw lock, latch and DSM calls | `Locked`, atomics, `SpinCell`, `Ring`, `SharedMap`, `Condition` | |
 | 8 Relations, scans | open, close, scan, slot access, descriptors, statistics | `SlotWriter`, page locks and page views, writes with index maintenance | the `Storage.open` and `Storage.scan` family |
-| 9 WAL | generic WAL handles, record reading | the insert shim with its critical section | |
+| 9 WAL | generic WAL handles, record reading | record insertion with its critical section | |
 | 10 Transactions, triggers, caches | syscache getters, snapshots, XIDs | `subxact`, `transaction`, callbacks, `Session`, `Trigger` | |
 | 11 FDW, custom scan, index and table AM | wrappers and companions for **every** callback table, table access methods included | plan-data packing, `build` driver | friendlier companion names (`begin`, `next`, `estimate`); they become example code |
 | 12 Decoding | as 11 | `PluginOut` | |
-| 13 Trees | node views, the `Expr` enum, constructors | `walk` and rewrite over one C helper | |
+| 13 Trees | node views, the `Expr` enum, constructors | `walk` and rewrite | |
 
 Snippets below that call a generated operation use its C name. Where an older friendly name appears in a table of behavior, the C function beside it is what exists.
 
@@ -32,12 +32,12 @@ Snippets below that call a generated operation use its C name. Where an older fr
 | 2 | Callback tables (FDW, index AM, table AM, custom scan, decoder) are **companion functions on an annotated state struct**, named after the C members. | Trait methods cannot declare `needs` (API-P4). An absent function becomes a NULL slot, which Postgres gives meaning to. |
 | 3 | State that lives across callbacks is a Blood value parked as 02's `Held<T>`, freed by a memory context callback. | Owns `Vec` and `str`; survives errors and traps; no limit on how many (TYPES-P2). |
 | 4 | **Each entry point provides only the services valid there.** A decoder cannot run SPI; an abort callback cannot touch relations. This binds safe code. Code that holds `pgsys.Raw` bypasses it. | A compile error instead of a crash. pgrx has no equivalent. |
-| 5 | Hooks default to `before` or `after`. The C wrapper calls the rest of the chain with no Blood frame live. | No `PG_TRY` around a whole query, no missed chain call. |
+| 5 | Hooks default to `before` or `after`. The generated wrapper calls the rest of the chain with no Blood frame live. | No `PG_TRY` around a whole query, no missed chain call. |
 | 6 | Postgres handles are `linear`; what they lend is anchored. | Use after close, a stale slot row and a forgotten release do not compile (API-P3). |
 | 7 | Generated `_PG_init` runs no Blood unless the author asks. | Less to go wrong in the postmaster. 02 closed 00's A14 for macOS only. |
 | 8 | Shared memory is read and written by value, or in place through a named function. | A slice minted from an address is read-only (API-P5). |
 | 9 | Table access methods use the same generator as every other callback table. Their signatures follow each major. | R11 and R13. 44 or 45 callbacks, some of which change in every major, so authors gate with `@pg.only`. |
-| 10 | Generated operations do what the C function does, and check no privileges. Hand-written conveniences that stand in for SQL check them by default. | One policy, stated in each operation's documentation (2.9). |
+| 10 | Operations do what the C functions under them do. PGOOD adds no privilege checks and no checks for misuse: a type refuses it, or the documentation names it. | [REQUIREMENTS.md](REQUIREMENTS.md); 2.9 and 07, section 8 |
 
 ## 1. Findings that shape the design
 
@@ -94,9 +94,9 @@ Two more exist only at some roots:
 | Worker main | yes | in `transaction` | in `transaction` | yes | `TopXact` |
 | WAL redo | yes | no | no | no | `Redo` |
 
-**Releases are not offered in callbacks.** Commit, abort, invalidation, reset and exit callbacks cannot release a pin, a page lock, a relation or anything else that a resource owner holds. Postgres releases those itself, some before the callback and some after it. In an abort callback, releasing a query's pin raises an ERROR, and on 19 unlocking a page corrupts the interrupt counter (RAN). Releases belong in `defer`.
+**Releases are not offered in callbacks.** Commit, abort, invalidation, reset and exit callbacks cannot release a pin, a page lock, a relation or anything else that a resource owner holds. Postgres releases those itself, some before the callback and some after it. In an abort callback, releasing a query's pin raises an ERROR, and on 19 unlocking a page corrupts the interrupt counter (RAN). Those services are missing there, so it does not compile. Releases belong in `defer`.
 
-`Spi` and the transaction services are provided to a worker's root, since the closure passed to `transaction` runs in that frame. Using them outside a transaction is therefore a runtime error from the shim ("no transaction in progress"), not a compile error. The author's own services (2.3) are provided everywhere. A package holding `pgsys.Raw` bypasses the whole table.
+`Spi` and the transaction services are provided to a worker's root, since the closure passed to `transaction` runs in that frame. So using them outside a transaction compiles. PGOOD does not check it; the documentation of `@pg.worker` says so. The author's own services (2.3) are provided everywhere. A package holding `pgsys.Raw` bypasses the whole table.
 
 ### 2.3 C statics as author services
 
@@ -127,7 +127,7 @@ Lifecycle, as run in API-P2 with a `std.hot` box in the place `Held` now has:
 
 1. The C wrapper allocates the block in the context that defines the lifetime.
 2. Normal end, error, trap and `LIMIT` all end in that context's reset, which drops the value. After 35,000 traps mid-scan the live count was 0.
-3. After a trap the state is empty. Another callback gets SQLSTATE `XX000`, "state lost after an earlier failure".
+3. After a trap the state is empty: there is no value to lend. Another callback gets SQLSTATE `XX000`, "state lost after an earlier failure".
 4. Re-entering the same state is refused, not undefined.
 
 A trap leaks what the taken value owned.
@@ -160,25 +160,11 @@ Rules for the generator (04):
 | A service and layer per provider | Works, but every operation is written twice and state becomes a parameter anyway. |
 | One annotation per function | Same power, noisier. |
 
-### 2.6 Release in an aborted frame
+### 2.6 Releases and locks
 
-00 makes guarded shims fail at once in an aborted frame. Releases run in `defer`, so each needs a stated behavior, using 02's shim classes:
+Release operations cannot fail in Blood's type system, so they can be used in `defer`. What they do after a caught error is 02's.
 
-| Release | Class | In an aborted frame |
-|---|---|---|
-| Relation, snapshot, syscache tuple, buffer lock and pin | cleanup | Released. If failed code left the page locked, the pin stays for the abort to release (02, section 2.6) |
-| SPI connection, cursor, scan, `IndexInfo` | guarded | Skipped. The failed call may have left the executor half-way; transaction abort cleans up. |
-| LWLock, page lock | cleanup | Released, if still held. Needs the restored holdoff count. |
-| Memory context | cleanup | Deleted |
-| Blood values | none | Freed by scope |
-
-Release operations are infallible in Blood's type system, so they can be used in `defer`. If one fails in a healthy frame, the shim marks the frame aborted and the wrapper raises it.
-
-**LWLocks and `subxact` do not mix.** Subtransaction abort calls `LWLockReleaseAll` (VERIFIED, `AbortSubTransaction` in `xact.c`), which releases locks taken *before* the subtransaction too. A guard held outside would then protect nothing. SPI has the same effect when a query runs a PL/pgSQL exception block.
-
-So `subxact` and every SPI call fail with `55000` while `InterruptHoldoffCount` is not zero (02, section 5.2). It is raised by every LWLock and by page content locks in all five majors, including 19, where those are no longer LWLocks (F6). An earlier design counted guards in PGOOD's shims; a trap would have left that count wrong for the rest of the backend's life.
-
-A guarded call can still abort a subtransaction in ways no check foresees. So `ExclusiveGuard.set`, `update` and page writes confirm that the lock is held in the right mode before they write (`LWLockHeldByMeInMode`; `BufferIsLockedByMeInMode` in 19), and page reads do so in assert builds. A lost lock is `XX000`, not a silent race.
+**LWLocks and `subxact` do not mix.** Subtransaction abort calls `LWLockReleaseAll` (VERIFIED, `AbortSubTransaction` in `xact.c`), which releases locks taken *before* the subtransaction too. A guard held outside then protects nothing. SPI has the same effect when a query runs a PL/pgSQL exception block. No type can refuse this, because a closure may use every service of the function around it. So the documentation of both guards says it: **take what you need, release, then call.** `Locked.update` holds the lock for one closure and is the form shown first.
 
 ### 2.7 Callbacks that must not throw
 
@@ -186,19 +172,36 @@ Commit, abort, invalidation, exit and setting-check callbacks use 02's no-throw 
 
 ### 2.8 Generated `_PG_init`
 
-02 owns the template and its stage bits, since `_PG_init` can run twice. The stages, in order: preload check; settings, then `MarkGUCPrefixReserved`; the author's `@pg.init` function, if any; shared memory requests; resource managers; custom scan registration; static workers; transaction and invalidation callbacks; hooks last.
+02 owns the template and its stage bits, since `_PG_init` can run twice. The stages, in order: settings, then `MarkGUCPrefixReserved`; the author's `@pg.init` function, if any; shared memory requests; resource managers; custom scan registration; static workers; transaction and invalidation callbacks; hooks last.
 
-`@pg.extension(preload: "required")` makes loading outside `shared_preload_libraries` an `ERROR` with a hint. It is implied by static workers, resource managers and, on 15 and 16, shared memory. `@pg.init` runs through the standard wrapper and may run in the postmaster, so on Linux its use there waits for RUNTIME-P12.
+`@pg.extension(preload: "required")` declares that the library must be in `shared_preload_libraries`. It is implied by static workers, resource managers and, on 15 and 16, shared memory. PGOOD does not check it. Postgres raises an ERROR for resource managers and logs a message for workers. Shared memory that was never set up is a null pointer, and its handle returns an error instead of reading through it. `@pg.init` runs through the standard wrapper and may run in the postmaster, so on Linux its use there waits for RUNTIME-P12.
 
-One library registers one relcache callback, one syscache callback per cache and one transaction callback, and fans out in C. Postgres allows only 10 relcache callbacks per backend (`MAX_RELCACHE_CALLBACKS` in `inval.c`) and has no way to unregister them.
+One library registers one relcache callback, one syscache callback per cache and one transaction callback, and calls the declared functions from Blood. Postgres allows only 10 relcache callbacks per backend (`MAX_RELCACHE_CALLBACKS` in `inval.c`) and has no way to unregister them.
 
 ### 2.9 Privileges
 
-C functions such as `table_open` and `FunctionCallInvoke` check nothing; the parser and executor do. One rule covers both kinds of API:
+**Nothing in PGOOD checks privileges, except where Postgres does.** `table_open`, `FunctionCallInvoke` and the executor's `ExecSimpleRelation*` functions check none, and neither do the operations built on them, row writes in section 8 included. SPI checks everything, because it runs SQL.
 
-- **Generated operations mirror C.** They check no privileges and no row security. The rule for each says so, and its documentation line repeats it: "Does not check privileges."
-- **Hand-written conveniences that do what SQL would do check by default**: row writes in section 8 and `site.function` (03, section 10.7). They check as the current user, and refuse a table whose row security applies to that user. The bypass is a named argument, `.AsExtension`, so it can be searched for.
-- SPI checks everything already, because it runs SQL.
+The documentation line of each operation says "Checks no privileges". An author who acts for the current user calls `pg_class_aclcheck` and its relatives, which are generated from `utils/acl.h`, or uses SPI.
+
+### 2.10 What is Blood and what is C
+
+C is generated: wrappers that pass a call on, and entry points through which Postgres calls Blood. One helper catches errors (02). Earlier drafts did more in C. Each of those can be Blood over thin wrappers. That is a judgment from reading; none has been rebuilt and run in that form yet.
+
+| Operation | In Blood | Left in C |
+|---|---|---|
+| Row writes, `bulk_insert` | the whole sequence: make the `EState` and `ResultRelInfo`, open indexes, fill the slot, insert, clean up | nothing |
+| `SlotWriter` | clear, store cells, `ExecStoreVirtualTuple` | nothing |
+| WAL record insertion | enter the critical section, apply the edits, mark dirty, insert, set LSNs, leave. Only `pgood`'s own code runs there, never the author's. A Blood trap in it must become a PANIC (ASSUMED) | wrappers for the macros `START_CRIT_SECTION`, `END_CRIT_SECTION` and `PageSetLSN` |
+| Index build | `ambuild` parks the state, calls `table_index_build_scan`, takes the state back and finishes | the entry point for `row` |
+| `DeadTids.filter` | the loop | one wrapper that calls the function pointer Postgres passed |
+| `walk` and rewriting | collecting children, recursion, substitution | the entry point that `expression_tree_walker` and `expression_tree_mutator` call for each child. One entry into Blood per node; not measured |
+| Read streams | the list of blocks and the function that hands out the next one | the entry point that the stream calls |
+| Cache invalidation, setting assignment | bump a counter; decide who is affected | one entry point each |
+| `Condition.wait_until`, `SharedMap`, `SpinCell` | the sequence of calls. Under a spinlock only `pgood`'s load and store run | wrappers, among them the macros `SpinLockAcquire` and `SpinLockRelease` |
+| `@pg.in_place` | the author's function | a wrapper that passes the address back in, because Blood cannot make a mutable view from one (API-P5) |
+| `pgood.transaction`, worker start-up | the sequence, the abort included | nothing |
+| Hook modes, `depth()` | `around` and the counter | the entry point, which calls the chain before or after Blood |
 
 ## 3. SPI
 
@@ -324,10 +327,10 @@ pub fn plan(h: pgapi.planner, move prev: pgapi.plannerPrev) -> pgood.Ref<pgsys.P
 | `finally` | as `after`, and also on error. The original error is saved first and always wins; the body gets `CallbackSafe` only and cannot fail (02, section 8.1). | a `sigsetjmp` | timers |
 | `around` | Blood calls `prev.call` | a guard around the rest of the chain | replacement, retries |
 
-- `prev` is moved into `call`, so calling it twice is `use_after_move` (API-P3). It is not `linear`: raising an error or replacing `planner` outright is legitimate. Returning success without calling it is a `WARNING` in assert builds for hooks where that breaks the server: all four executor hooks, `ProcessUtility`, `object_access`.
+- `prev` is moved into `call`, so calling it twice is `use_after_move` (API-P3). It is not `linear`: raising an error or replacing `planner` outright is legitimate. Returning success without calling it breaks the server for all four executor hooks, `ProcessUtility` and `object_access`; the documentation of those hooks says so.
 - "The chain" is the previous hook, else the `standard_` function. `Prev` is one type per hook, not `Prev<T>`: argument and result types differ, and Blood has no associated types to express that.
 - `around` in `ExecutorRun` puts a Blood frame under the whole query. Traps and errors still work, but `before` and `after` are cheaper and are what the documentation shows first.
-- **Nesting counters.** A `defer` that decrements a depth counter is skipped by a trap. `h.depth()` reads a counter kept by the C wrapper instead. An error in the chain jumps over that wrapper too, so when an author's hook calls `depth()`, C runs the chain inside `PG_TRY` and `PG_FINALLY` with only the decrement in the cleanup. That costs a `sigsetjmp`, and only those hooks pay it. F10 ran three nested failing queries on five majors: this counter was right afterwards, and a plain one was 3 too high.
+- **Nesting counters.** `h.depth()` is a counter in Blood. A hook that uses it runs as `around`: `prev.call` returns a Postgres error as a failure, so the `defer` that lowers the counter runs. F10 ran the hazard on five majors: after three nested failing queries, a counter that an error jumps over was 3 too high. The Blood form has not run. A trap skips the `defer`.
 
 **Versions.** The argument is one struct per hook with a field per C parameter, so an added parameter does not break a hook that ignores it. Code that names a parameter some majors lack is gated with `@pg.only`. The table shows what changed; it is information, not something PGOOD maintains by hand.
 
@@ -410,7 +413,7 @@ pub service Shared {
 
 Glue picks one per major behind the same service. `preload: "auto"` uses DSM where possible; `"required"` always uses the main segment.
 
-- Element types must be `@repr(C)`, `Copy`, pointer-free (the generator rejects `Ptr`, `MutPtr` and `CFn` fields) and valid when all bytes are zero. Memory starts zeroed, in C, with no Blood in the postmaster. `init: "name"` runs a Blood function under the init lock on first attach instead.
+- Element types must be `@repr(C)`, `Copy`, pointer-free (the generator rejects `Ptr`, `MutPtr` and `CFn` fields) and valid when all bytes are zero. Memory starts zeroed, with no Blood in the postmaster. `init: "name"` runs a Blood function under the init lock on first attach instead.
 - The block starts with a hash of the generated layout. A mismatch, such as a new library against an old segment, is an `ERROR` instead of corruption.
 
 ### 7.2 Locks
@@ -431,26 +434,26 @@ Guards are `linear`, so a lock that is not released does not compile. `LockedArr
 **Data moves by value.** Reading or writing a `T` copies it. `update` is one load, the closure, one store. (The checked stub also took a starting value, because it had no memory to load from.) For large structs there are two ways to avoid the copy:
 
 - `LockedArray`, so each access copies one element.
-- `@pg.in_place pub fn bump(mut s: Big, by: u64)`. Glue exports it, and a C shim calls it with the real address while holding the lock. Blood allows `mut` `@repr(C)` structs and slices as export parameters (RAN). The function is reached through a generated service operation.
+- `@pg.in_place pub fn bump(mut s: Big, by: u64)`. Glue exports it, and a C wrapper calls it with the real address while holding the lock. Blood allows `mut` `@repr(C)` structs and slices as export parameters (RAN). The function is reached through a generated service operation.
 
 An upstream `MutPtr.view_mut(len)` would remove the need for the second (see section 16).
 
 **Errors and traps under a lock** (RAN, 15,000 each way through PL/pgSQL handlers, holdoff count 0 afterwards): a failure runs `defer` and releases. A trap skips it, and `LWLockReleaseAll` during (sub)transaction abort releases. In a worker outside a transaction the process exits, and its exit callback releases. A trap can still leave a multi-step update half done. `update` stores only on success, so prefer it.
 
-Rules, stated in the documentation and checked in assert builds: do not wait on a latch or condition while holding an LWLock; take locks in declaration order. An `@pg.shared` service has an order, so the shim can check it.
+Rules for the author, stated in the documentation: do not wait on a latch or condition while holding an LWLock; take locks in declaration order.
 
 ### 7.3 The rest
 
 | Primitive | API | Notes |
 |---|---|---|
-| Spinlocks | **No guard.** `pgood.SpinCell<T>` with `get`, `set`, `add` and `swap`, each one C function, `T` at most 64 bytes | A trap or error while holding one hangs the server until `PANIC`. No Blood code runs under a spinlock. pgrx lets arbitrary Rust run there. |
+| Spinlocks | **No guard.** `pgood.SpinCell<T>` with `get`, `set`, `add` and `swap`, `T` at most 64 bytes | A trap or error while holding one hangs the server until `PANIC`. No code of the author runs under a spinlock. pgrx lets arbitrary Rust run there. |
 | Atomics | `AtomicU32`, `AtomicU64`, `AtomicBool`: `load`, `store`, `fetch_add`, `fetch_or`, `compare_exchange` | Nothrow shims over `pg_atomic_*`. Blood's address-based atomics are closed to packages (RAN), so each is a C call. |
 | Latches | `w.wait(ms)`, `pgood.wait_latch(ms, event)?`, `pgood.set_latch(pid)?` | Own wait-event name through `WaitEventExtensionNew` from 17, the generic one before. |
 | Condition variables | `Condition.wait_until(ms) { ready() }?`, `signal`, `broadcast` | The predicate is a closure called from Blood; prepare, sleep and cancel are separate shims, with cancel in `defer`. |
 | Advisory and heavyweight locks | `pgood.advisory_lock(key, .Transaction)?`, `rel.lock(mode)?` | |
 | DSM | `DsmSegment` (linear), `pin`, `attach(handle)`, `ShmToc` | For custom parallel work. |
 | DSA | `Dsa.alloc<T>()? -> DsaPtr<T>`; `area.get(p)?`, `area.set(p, v)?`, `area.free(p)?` | `DsaPtr` is a `Copy` offset that may live in shared memory. Lifetime across processes cannot be checked. |
-| dshash | `SharedMap<K, V>`: `get`, `update`, `insert`, `remove`, `scan` | Each operation holds the partition lock inside one shim or a guard. pgrx has none. |
+| dshash | `SharedMap<K, V>`: `get`, `update`, `insert`, `remove`, `scan` | Each operation takes and releases the partition lock itself, or lends a guard. pgrx has none. |
 | `shm_mq` | `MqSender`, `MqReceiver`, linear | Receives lend bytes until the next receive. |
 
 pgrx keeps `heapless` vectors, deques and maps under one lock. `LockedArray`, `pgood.Ring<T>` (a deque over an array) and `SharedMap` replace them.
@@ -459,32 +462,35 @@ pgrx keeps `heapless` vectors, deques and maps under one lock. `LockedArray`, `p
 
 **Most of this section is now generated.** `pgapi.access_table.table_open` returns a `linear` `pgapi.Relation`, `table_beginscan` a scan that borrows it, and so on, from rules that state ownership, lender and what each call invalidates (07, section 3.3). The listing is kept because it is the behavior those rules must produce and the shape API-P3 checked. The hand-written part is `SlotWriter`, page locks and views, and row writes.
 
-```blood
-pub linear struct Rel { .. }
-pub struct TupleDesc { .., priv rel: view Rel }
-pub linear struct TableScan { .., priv rel: view Rel }
-pub linear struct Slot { .., priv rel: view Rel }
-pub struct SlotRow { .., priv slot: view Slot }
+Handles carry what the author has established: how a relation was locked, whether a snapshot is an MVCC snapshot, how a page is locked. Operations ask for the type they need (07, section 3.3). Nothing is tested at run time.
 
-Storage.open(oid, .AccessShare)? -> Rel              Storage.try_open(oid, mode)? -> Option<Rel>
-Storage.open_name("public.places", mode)? -> Rel     // RangeVarGetRelidExtended: safe against renames
-Storage.close(move r)                                // keeps the lock until the transaction ends
-Storage.close_unlock(move r, mode)
+```blood
+pub linear struct Rel<L> { .. }                      // L is the lock mode, a type
+pub struct TupleDesc { .., priv rel: view Anchor }
+pub linear struct TableScan { .., priv rel: view Anchor }
+pub linear struct Slot { .., priv rel: view Anchor }
+pub struct SlotRow { .., priv slot: view Anchor }
+
+pgood.open(oid, AccessShare {})? -> Rel<AccessShare> pgood.try_open(oid, mode)? -> Option<Rel<L>>
+pgood.open_name("public.places", mode)? -> Rel<L>    // RangeVarGetRelidExtended: safe against renames
+pgood.close(move r)                                  // keeps the lock until the transaction ends
+pgood.close_unlock(move r)                           // the type knows the mode
 r.oid()  r.name()  r.namespace()  r.kind()  r.desc() -> TupleDesc from { r }  r.indexes()? -> Vec<Oid>
 Storage.scan(r, snapshot, keys)? -> TableScan from { r }
 Storage.index_scan(r, index, snapshot, keys)? -> TableScan from { r }
 Storage.slot(r)? -> Slot from { r }                                   // table_slot_create
-Storage.next(mut s, mut slot)? -> Option<SlotRow> from { slot }
+Storage.next(mut s, mut slot)? -> Option<SlotRow> from { slot }        // an index scan: Option<Found>
 Storage.bitmap_scan(index, snapshot: MvccSnapshot, keys)? -> BitmapScan from { index, snapshot }
 Storage.fill(mut b: BitmapScan, mut bitmap)? -> i64                   // index_getbitmap
 ```
 
-API-P3 checked this with the scan as the lender. The slot as lender, the bitmap scan and `IndexInfo` were checked as signatures in [`probes/rules/misuse`](../../probes/rules/misuse/), which also shows the damage in C that each prevents.
+API-P3 checked this with the scan as the lender. The slot as lender, lock modes as types, the bitmap scan and `IndexInfo` were checked as signatures in [`probes/rules/misuse`](../../probes/rules/misuse/), which also shows the damage in C that four of them prevent.
 
-- **The slot lends the row, not the scan.** The slot has its own pin, so a row that was found stays readable after the scan has ended. When there is no row, the wrapper clears the slot and returns `None`: Postgres leaves a mixture of two rows in it.
-- **A scan is advanced only at the nest level where it was opened**, else `55000`: not inside a `subxact` that began later. Postgres already refuses this when a table scan moves to another page. No shim enforces it yet (02, section 2.6).
-- **A bitmap scan takes only an `MvccSnapshot`** (section 10) and is a type of its own, so no rows can be fetched from it. With another kind of snapshot, a row found by the index may have been replaced by a different one before it is fetched.
-- **`IndexInfo` is a linear handle** that borrows its open index. `BuildIndexInfo(cx, index)?` makes it, `index_insert(mut info, ..)?` takes the index from it, and `index_insert_cleanup(move info)` ends it. On 15 and 16, where C has no cleanup, that does nothing. Most authors want `Storage.insert`, which maintains all indexes.
+- **The slot lends the row, not the scan.** The slot has its own pin, so a row that was found stays readable after the scan has ended. When there is no row the result is `None`, and nothing leads to the mixture of two rows that Postgres leaves in the slot.
+- **An index scan's row is `.Exact(row)` or `.Recheck(row)`.** In the second case the author must test the condition again.
+- **Do not advance a scan inside a `subxact` that began after it.** This compiles. Postgres raises an ERROR if the scan has to move to another page.
+- **A bitmap scan takes only an `MvccSnapshot`**, which only operations that yield one return (section 10). It is a type of its own, so no rows can be fetched from it. With another kind of snapshot, a row found by the index may have been replaced by a different one before it is fetched.
+- **`IndexInfo` is a linear handle** that borrows its open index. Inserting needs an index opened with `RowExclusive` or stronger. A step that evaluates index expressions makes it borrow the `EState` as well. `BuildIndexInfo(cx, index)?` makes it, `index_insert(mut info, ..)?` takes the index from it, and `index_insert_cleanup(move info)` ends it. On 15 and 16, where C has no cleanup, that does nothing. Most authors want `Storage.insert`, which maintains all indexes.
 - **New flag arguments do not appear.** 19 added `flags` to slot and scan functions; the wrapper passes the value that means "as before".
 
 The checker rejects reading a row after the next `next`, collecting rows in a `Vec`, closing a relation before its scan, and using a descriptor after close (API-P3). In C and in pgrx each of those is a silent use of freed or overwritten memory.
@@ -492,7 +498,7 @@ The checker rejects reading a row after the next `next`, collecting rows in a `V
 - **`close` keeps the lock**, as Postgres itself does for user tables. pgrx's `PgRelation::with_lock` releases it on drop. Both forms are named here so the choice is visible.
 - **Rows** read columns through 03's cell reader. `slot.row(..)` deforms once for all requested columns. By-reference columns borrow from the slot: no copy while the row is alive.
 - **`TupleDesc`** iterates `Attr { name, type, typmod, not_null, dropped, .. }`. The attribute array moved in 18; 01 supplies `tuple_desc_attr`.
-- **Writing**: `Storage.insert(r, values)?`, `update(r, tid, values)?`, `delete(r, tid)?` go through the executor's `ExecSimpleRelation*` functions with an index-aware state, so indexes and constraints are maintained. `Storage.bulk_insert(r)?` is a linear handle over multi-insert. They take a `pgood.Ref<pgsys.RelationData>`, which a generated `Relation` lends, and they check privileges (2.9). Raw `heap_insert` stays in `pgsys`. pgrx has none of these.
+- **Writing**: `Storage.insert(r, values)?`, `update(r, tid, values)?`, `delete(r, tid)?` go through the executor's `ExecSimpleRelation*` functions with an index-aware state, so indexes and constraints are maintained. `Storage.bulk_insert(r)?` is a linear handle over multi-insert. They take a `pgood.Ref<pgsys.RelationData>`, which a generated `Relation` lends, and check no privileges (2.9). Raw `heap_insert` stays in `pgsys`. pgrx has none of these.
 - **`Tid`** is a `Copy` struct with `block()`, `offset()`, `to_u64()`, `from_u64()`.
 - Statistics counters: `r.count_scan()` and friends, as pgrx.
 
@@ -501,7 +507,7 @@ The checker rejects reading a row after the next `next`, collecting rows in a `V
 ```blood
 Storage.read_buffer(r, fork, blockno, strategy)? -> Buffer from { r }     // linear pin, never locked
 Storage.extend(r, fork)? -> Buffer from { r }
-b.share()? -> SharedPage from { b }        b.exclusive()? -> LockedPage from { b }      // linear content locks
+b.share()? -> SharedPage from { b }        b.exclusive()? -> LockedPage from { b }      // linear content locks; both take `mut b`
 p.bytes() -> [u8] from { p }               p.item(offset)? -> [u8] from { p }           // zero copy
 p.special() -> [u8] from { p }             p.free_space() -> u64          p.lsn() -> u64
 p.unlock()                                 b.release()                    // two steps, both for `defer`
@@ -509,15 +515,13 @@ Storage.read_stream(r, fork, blocks)? -> ReadStream from { r }                  
 ```
 
 - Page reads borrow shared buffers with no copy, and the borrow cannot outlive the content lock.
-- **`LockedPage` has no write methods.** Changes go through WAL (section 9), so an unlogged change is not expressible without `pgsys.Raw`. For the same reason there is no "mark dirty": `MarkBufferDirty` and `MarkBufferDirtyHint` are raw, and `Storage` calls them from C.
-- **`read_buffer` has no mode.** It reads an existing block and returns a pin. C's other modes return a locked, zeroed page or add a block: one call under `AccessShareLock` emptied a page of a table (RAN). `P_NEW` is an ERROR; new pages come from `extend`.
+- **`LockedPage` has no write methods.** Changes go through WAL (section 9). `MarkBufferDirty` and `MarkBufferDirtyHint` are generated and take a `LockedPage`; the bytes are changed through `pgsys.Raw`.
+- **`read_buffer` has no mode.** C's other modes return a locked, zeroed page: one call under `AccessShareLock` emptied a page of a table (RAN). They are raw. New pages come from `extend`; the block number `InvalidBlockNumber` also adds one, and the documentation says so.
 - **`lsn()` belongs to the page guards.** With a pin alone, a reader can see half of an old value and half of a new one. An author may keep the LSN, unlock, lock again and compare, as B-tree and GiST do.
-- **No exclusive lock on a system catalog's pages.** `exclusive()` raises `0A000`. While such a lock is held, any catalog lookup can wait for this backend itself (07, section 3.5). The check compares the relation's OID and is not built yet.
-- **`FlushRelationBuffers` needs `AccessExclusiveLock`**, and the wrapper raises an ERROR without it. It takes the relation `mut`, so no buffer of it can be pinned.
-- Dropping a pin with a lock held does not compile, since the page borrows the buffer. For the same reason `UnlockReleaseBuffer` is not offered: one call cannot take both (`live_view`).
-- **Locking a page this backend has already locked raises `55000`.** Two pins of one page are fine; two locks would make the backend wait for itself (02, section 2.6).
-- **One open case**: scanning a table while holding an exclusive lock on one of its pages (07, section 8.2).
-- `ReadStream` takes a **list** of blocks per batch, not a callback: the C callback pops from an array the Blood side refills. No Blood frame is entered from the I/O path. On 15 and 16 the same API uses `PrefetchBuffer` and `ReadBuffer`.
+- **`FlushRelationBuffers` takes `mut Rel<AccessExclusive>`.** A weaker lock does not compile, nor does a call while a buffer of the relation is pinned.
+- Releasing a pin while its page is locked does not compile, nor does locking a page twice through one pin. `UnlockReleaseBuffer` is not offered, since one call cannot take both the guard and the pin (`live_view`).
+- **Three deadlocks compile**: locking one page through two pins, scanning a table while holding an exclusive lock on one of its pages, and reading a catalog while holding one on a catalog's page. The backend waits for itself. The documentation of `exclusive` lists them (07, section 8.2).
+- `ReadStream` takes a **list** of blocks per batch, not a callback. A function of `pgood` hands the stream the next one. On 15 and 16 the same API uses `PrefetchBuffer` and `ReadBuffer`.
 - `Smgr` and `bulk_write` are raw only.
 
 ## 9. WAL
@@ -532,7 +536,7 @@ p.init(special)  p.add_item(bytes)?  p.overwrite(offset, bytes)?  p.put_special(
 x.commit()?                              // GenericXLogFinish
 ```
 
-*Illustrative; the exact linear shape of `abandon` and `commit` is settled in API-8.* The page image is private memory, so a trap or error before `commit` changes nothing. The critical section is entirely inside `GenericXLogFinish`, in C. **No Blood runs in a critical section**, where any error is a `PANIC`. At most `MAX_GENERIC_XLOG_PAGES` pages; the next `page` call is an error.
+*Illustrative; the exact linear shape of `abandon` and `commit` is settled in API-8.* The page image is private memory, so a trap or error before `commit` changes nothing. The critical section is entirely inside `GenericXLogFinish`. **No code of the author runs in a critical section**, where any error is a `PANIC`. At most `MAX_GENERIC_XLOG_PAGES` pages; Postgres raises an ERROR for the next.
 
 **Custom resource managers** (15 and later, preload only):
 
@@ -545,7 +549,7 @@ pub fn GeoRmgr.identify(info: u8) -> Option<str> { .. }
 ```
 
 - `redo` runs in the startup process and in every standby. Any error there stops recovery, and a trap is the same. The documentation says so in bold, and `Redo` provides only record access and buffer replay.
-- Emitting: `pgood.WalRecord.build(info).data(bytes).buffer(b, .Standard, bytes).insert_with(changes)?`. `changes` is a list of page edits applied by the shim, so the critical section is again pure C.
+- Emitting: `pgood.WalRecord.build(info).data(bytes).buffer(b, .Standard, bytes).insert_with(changes)?`. `changes` is a list of page edits that `pgood` applies inside the critical section (2.10).
 - `decode` is available for logical decoding. IDs other than 128 must be reserved with the Postgres community; the generator reminds the author.
 - pgrx has bindings only.
 
@@ -554,7 +558,7 @@ pub fn GeoRmgr.identify(info: u8) -> Option<str> { .. }
 ## 10. Transactions, triggers, snapshots and caches
 
 - **`pgood.subxact`**, from 00. **`pgood.transaction`**, section 6.
-- **Snapshots**: `Xact.active_snapshot()? -> Snapshot`, `Xact.push_latest()? -> SnapshotGuard` (linear). `Xact.register(s)?` returns a linear handle that may be held across `CommandCounterIncrement`. `s.mvcc()? -> MvccSnapshot from { s }` checks the kind and raises an ERROR for any other, historic snapshots included. The executor's snapshot passes. Reading the active snapshot is guarded, because after a caught error it can be the failed code's (02, section 2.6).
+- **Snapshots**: `Xact.active_snapshot()? -> MvccSnapshot`, `Xact.push_latest()? -> SnapshotGuard` (linear). `Xact.register(s)?` returns a linear handle that may be held across `CommandCounterIncrement`. `active_snapshot` and `push_latest` give an `MvccSnapshot`, which every scan accepts: core never makes another kind active outside logical decoding, where these operations do not exist. `Xact.self_snapshot()` and other special kinds give a plain `Snapshot`, which a bitmap scan refuses. After a caught error and before its abort, the active snapshot can be the failed code's.
 - **XIDs**: `Xact.current_xid()?`, `current_xid_if_any()`, and `FullXid` as `u64`. pgrx's `xid_to_64bit` computes the epoch itself; use `FullTransactionId` functions.
 
 **Transaction callbacks.** pgrx registers one-shot closures at run time. Blood cannot store a closure, so callbacks are declared, and the data they need lives in per-transaction state:
@@ -580,7 +584,7 @@ Cache.regions().update(rebuild) { mut r => .. }?
 ```
 
 - `rebuild` is a named function run when the state is absent or invalid.
-- `@pg.session(invalidate: "relcache", "syscache:PROCOID", "setting:max_rows")` marks it stale from the C fan-out. **The invalidation callback never touches the value.** It can fire inside any `table_open`, including one made while the value is borrowed; it only bumps a counter, checked at the next access.
+- `@pg.session(invalidate: "relcache", "syscache:PROCOID", "setting:max_rows")` marks it stale. **The invalidation callback never touches the value.** It can fire inside any `table_open`, including one made while the value is borrowed; it only bumps a counter, checked at the next access.
 - Lifetimes: `backend`, `transaction`, `portal`.
 - Re-entry returns an error (section 2.4).
 
@@ -665,20 +669,20 @@ One annotation covers the three custom-scan tables: Glue registers `CustomScanMe
 | `scan: "GeoScan"` | `begin`, `rescan(mut s, keys)`, `next(mut s) -> Option<Tid>`, `bitmap(mut s, mut out)`, `mark`, `restore` |
 | `vacuum: "GeoVacuum"` | `start`, `delete(mut v, dead: DeadTids)`, `finish` |
 
-- **C drives the build.** Glue's `ambuild` calls `start`, runs `table_index_build_scan` with a C callback that calls `row`, then `finish`. If Blood ran the heap scan while holding the state, `row` would find it busy.
-- `row` is entered once per tuple without a guard of its own. If that is still too slow (API-P6), rows are batched in C and delivered as `[IndexRow]`.
-- `DeadTids.filter(tids)` sends an array to C, which calls Postgres's callback for each.
+- **Postgres drives the build.** `ambuild` calls `start`, parks the state, runs `table_index_build_scan`, which calls `row` for each tuple, then takes the state back for `finish`. While the scan runs, only `row` holds the state.
+- `row` is entered once per tuple without a guard of its own. If that is too slow (API-P6), 02 and 03 decide how calls are batched.
+- `DeadTids.filter(tids)` asks Postgres's callback about each TID.
 - **Handler lifetime differs.** Before 19 Postgres `pfree`s the returned routine; in 19 it keeps the pointer (`InitIndexAmRoutine` in `relcache.c`). Glue returns a palloc'd copy on 15 to 18 and a static struct on 19.
 - New in 18: `amcanhash`, `amconsistentequality`, `amconsistentordering`, `amgettreeheight`, strategy translation.
 - Every page change goes through section 9.
 - `insert` receives a borrowed `IndexInfo` and cannot pass it to another index.
-- **A pin kept between calls** is stored apart from the parked state. `endscan` releases it. After an error Postgres has released it already, so the reset callback only forgets it.
+- **A pin kept between calls** is stored apart from the parked state. `endscan` releases it. After an error Postgres releases it, and the reset callback, which has no release operation, only forgets it.
 
 ### 11.5 Table access methods
 
 `@pg.callbacks(TableAmRoutine, name: "..")` works like the other tables: companions named after the members, guarded wrappers, parked state, the handler function, and the same rules for ownership and lenders. Signatures changed in every major (17 of them in 19), so authors use `@pg.only`. Members whose contract involves critical sections or buffer locks held across callbacks have rules that say so, and lend raw pointers where nothing safer is true.
 
-A member that fills a slot and finds no row returns `None`; glue then clears the slot before it returns false. Core's callers do not read it, but Postgres's own heap leaves data there. `relation_copy_data` may flush its relation, because its callers hold `AccessExclusiveLock`.
+A member that fills a slot and finds no row returns `None`, and glue returns false. Core's callers do not read the slot then. `relation_copy_data` gets its relation as `Rel<AccessExclusive>`, because its callers hold that lock, so it may flush it.
 
 ## 12. Parallelism and logical decoding
 
@@ -729,9 +733,9 @@ Decoding uses a historic snapshot in which only catalogs can be read. The entry 
    ```blood
    pub enum Expr { Var { .. }, Const { .. }, Param { .. }, OpExpr { .. }, FuncExpr { .. }, BoolExpr { .. }, .., Other { tag: u32 } }
    ```
-3. Walking: `pgood.walk(node) { e => .. }?`. The closure stays in Blood. A shim, `pgood_children(node)`, runs Postgres's `expression_tree_walker` with a C callback that collects the immediate children into an array; Blood recurses and checks the stack at each level. One C function covers every node type on every major, with no generated walker to maintain. A recursive function that forwards such a closure compiles (RAN, checked).
+3. Walking: `pgood.walk(node) { e => .. }?`. The closure stays in Blood. `pgood` runs Postgres's `expression_tree_walker` with a Blood function as its callback, which collects the immediate children; then it recurses and checks the stack at each level. That covers every node type on every major, with no generated walker to maintain. A recursive function that forwards such a closure compiles (RAN, checked).
 
-Rewriting works the same way: collect children, transform in Blood, then run `expression_tree_mutator` with a C callback that substitutes the results in order (API-P9). Building nodes uses the generated functions of `nodes/makefuncs.h`. `nodeToString` and the `rewriteManip` functions are generated too.
+Rewriting works the same way: collect children, transform in Blood, then run `expression_tree_mutator` with a callback that substitutes the results in order (API-P9). Building nodes uses the generated functions of `nodes/makefuncs.h`. `nodeToString` and the `rewriteManip` functions are generated too.
 
 Planner support functions are ordinary `@pg.fn` with `support: "name"` (04) and `@pg.support pub fn f(req: pgood.SupportRequest) -> Option<..>` here: `Simplify`, `Selectivity`, `Cost`, `Rows`, `IndexCondition`, `WFuncMonotonic`, `OptimizeWindowClause`, `ModifyInPlace` (each where the headers have it), and `InlineInFrom` from 19.
 
@@ -839,7 +843,7 @@ pgrx reaches these only through raw bindings. A search of `pgrx/src` and the exa
 | ID | From | Need |
 |---|---|---|
 | N1 | 02 | Restored holdoff counts in the catch path. **Already there** (`pgood_catch`). |
-| N2 | 02 | A top-level counterpart of `pgood_sub_rollback`: `AbortCurrentTransaction`, restore context, clear the aborted mark. The held-lock check is in `pgood_sub_begin`. |
+| N2 | 02 | A top-level counterpart of `pgood_sub_rollback`: `AbortCurrentTransaction`, restore context, clear the aborted mark. |
 | N3 | 02 | `Kept<T>` (02, 6.7); `Error.log()`; an error level for `FATAL`; `CallbackSafe` extended with atomics and `set_latch`. |
 | N4 | 03 | A cell reader that detoasts in a service operation and hands a **pure** conversion trait the borrowed bytes. A trait method cannot detoast. `SlotWriter`, `Rows` and row deforming use the same trait. |
 | N5 | 04, 07 | Companion lookup, author services backed by C statics, hook wrappers, `_PG_init` ordering, vtable emission from 01's struct table, and error mapping for `service_wiring` in glue. |
@@ -912,7 +916,7 @@ The generated parts are RULES items in 07. IDs that covered them keep their numb
 | API-5 | Settings | CODEGEN-W5 | all types, contexts, check functions and `with_settings`; survives parallel worker startup |
 | API-6 | Hooks: four modes, `depth()`, aliases | RULES-W6, RUNTIME-W9 | `hooks` example builds from one source for five majors; chaining suite passes; F1 and F10 through generated code |
 | API-7 | Triggers first; then workers, `transaction`, latches | CODEGEN-W5, RUNTIME-W6, TYPES-W7 | a worker recovers from 10,000 failed transactions without growth; restart after a trap; `triggers` example passes |
-| API-8 | `SlotWriter`, page locks and views, row writes with privilege checks, WAL insert shim | RULES-W5, TYPES-W7 | a page-writing example passes the recovery suite; a row write without privilege is refused |
+| API-8 | `SlotWriter`, page locks and views, row writes, WAL record insertion | RULES-W5, TYPES-W7 | a page-writing example passes the recovery suite; row writes keep indexes and constraints right |
 | API-9 | Shared memory, LWLocks, atomics, `SpinCell`, `Ring` | RUNTIME-W6, CODEGEN-W5 | exact totals under `pgbench`; works without preload on 17 and later |
 | API-10 | Transaction callbacks, `Session` lifetimes, invalidation fan-out | API-2, RUNTIME-W9 | a cache is rebuilt after `ALTER TABLE` in another session; invalidation during a borrow is safe |
 | API-11 | Syscache rules and typed getters | RULES-W5 | every syscache-backed catalog readable on every major |

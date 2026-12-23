@@ -47,8 +47,7 @@ verdict  = "wrapped"
 returns  = { owned = "table_close", with = ["lockmode"] }
 requires = "transaction"
 wrapper  = "guarded"
-locks    = "relation, held until transaction end unless closed with the mode"
-checks   = "none"
+documents = ["Checks no privileges.", "The lock is held until the transaction ends, unless the relation is closed with its mode."]
 evidence = [
   { source = "src/backend/access/table/table.c", symbol = "table_open", note = "errors if missing or not a table; never NULL" },
 ]
@@ -75,7 +74,7 @@ Every function, struct, global, hook, callback and macro in the server headers o
 | Verdict | Meaning |
 |---|---|
 | `wrapped` | Appears in `pgapi` with the shape its rule describes. It is always in `pgsys` too. |
-| `raw` | In `pgsys` only. The reason says why no safe shape is honest, for example "returns a pointer into a buffer whose pin the caller must track". |
+| `raw` | In `pgsys` only. The reason says why the types of section 3 cannot describe its use, for example "returns a pointer into a buffer whose pin the caller must track". Being risky is not a reason. |
 | `omit` | In neither. For things that cannot work from an extension: `*Main` functions, `va_list` variants, frontend declarations, symbols the server does not export. |
 
 `raw` and `omit` need a reason from a fixed list plus a sentence. **`raw` is a respectable answer.** A wrapper that lies is worse than none, and R4 keeps the item reachable. "Not looked at" has no spelling: an item with no verdict is reported by every build, and fails PGOOD's CI (section 7).
@@ -97,7 +96,7 @@ A class rule cites evidence for its pattern, and names three or more members tha
 
 ## 3. Vocabulary
 
-A rule can say only these things. A fact that does not fit goes in the note and usually means `raw`.
+A rule can say only these things. **A misuse is met in one of two ways: a type or signature that makes it fail to compile, or a sentence of documentation.** PGOOD adds no check at run time that Postgres does not make itself ([REQUIREMENTS.md](REQUIREMENTS.md)).
 
 ### 3.1 Results
 
@@ -115,7 +114,8 @@ A rule can say only these things. A fact that does not fit goes in the note and 
 
 A nullable result that no rule or fact has marked is the most likely wrong wrapper, so the analyzer looks for it (4) and an unmarked pointer result is never silently treated as non-null: without evidence the generated type is `Option`.
 
-- **After false or NULL there is nothing to read.** Outputs are inside the `Option`. If the result is lent by a slot, the wrapper also clears the slot: after `index_getnext_slot` returns false, the C slot holds a row that never existed (RAN, [`probes/rules/misuse`](../../probes/rules/misuse/)).
+- **After false or NULL there is nothing to read.** Outputs, and a row lent by a slot, exist only inside the `Option`. After `index_getnext_slot` returns false, the C slot holds a row that never existed (RAN, [`probes/rules/misuse`](../../probes/rules/misuse/)); no Blood value leads to it.
+- **A flag that says how to read the result becomes part of its type.** `index_getnext_slot` returns `.Exact(row)` or `.Recheck(row)`, from `status = "scan->xs_recheck"`, so an author has to say what happens in the second case.
 - **An owned object may arrive through an output parameter.** A parameter with `out = true` takes the keys of this table.
 - **Ownership that depends on another output**, such as `shouldFree` of `ExecFetchSlotHeapTuple`, is `raw`. So is a function that returns a pin and a lock together. `pgood` offers the pin and the lock as two handles, and the second borrows the first (05, section 8).
 
@@ -126,17 +126,10 @@ A nullable result that no rule or fact has marked is the most likely wrong wrapp
 | `wrapper` | Use | Needs |
 |---|---|---|
 | `guarded` | the default | nothing |
-| `nothrow` | cannot reach an error on any path, allocation included, and reads nothing that an abort would repair | an analyzer proof in every major, or a stated argument and a second reviewer |
-| `cleanup` | releases something and must run in `defer`; its own error is reported as a warning and the frame is marked aborted | the release function of some `owned` result |
-| `batched` | called once per element from hand-written C in `pgood`; not in `pgapi` | a named batch shim |
+| `nothrow` | cannot reach an error on any path, allocation included | an analyzer proof in every major, or a stated argument and a second reviewer |
+| `cleanup` | releases something and may run in `defer`; 02 says what it does after a caught error | the release function of some `owned` result |
 
 `table_close` and `ReleaseSysCache` are `cleanup`. "Can it raise an error" is never left to intuition: `bms_is_member` can (F9).
-
-**A cleanup shim runs while failed code's leftovers are still in place** (02, section 2.6). So a release may be `cleanup` only if it never waits for a heavyweight lock and takes no LWLock that failed code can hold. Every shim that unpins a buffer first releases a content lock that failed code left on it. A release that works on a half-finished C structure is `guarded`, and is skipped in an aborted frame: `index_endscan`, `index_insert_cleanup`.
-
-**A getter of state that an abort would repair is `guarded`, whatever the analyzer proves.** Between a caught error and the abort it reports the failed code's value (RAN for the user ID, 02). The guard sees the abort mark and refuses. This covers the user ID and security context, setting values, the active snapshot, and reindex and parallel mode, whether read by a function or as a global (5.6).
-
-`pgsys = "guarded"` gives the raw binding another class than the wrapper. It is needed when only the handle rules an error out: `MarkBufferDirty` raises one for buffer 0, which a locked page cannot hold but a raw caller can pass.
 
 ### 3.3 Parameters
 
@@ -147,7 +140,7 @@ A nullable result that no rule or fact has marked is the most likely wrong wrapp
 | `kept = "context"` | stored in memory that lives as long as that context | the argument must be anchored to that context |
 | `kept = "result"` | the result points at it, or caches something made from it | the result borrows it |
 | `fixed = ".."` | the author does not choose it. A C constant, or a value that a handle remembers, such as `"indexInfo.index"` | no parameter; the shim passes the value |
-| `type = ".."` | a narrower type than C's (3.8). Also allowed in `returns` | that type |
+| `type = ".."` | a narrower type than C's, here or in `returns`: see below | that type |
 | `nullable = true` | NULL is allowed and means something | `Option<Ref<T>>` |
 | `out = true` | written by the callee | becomes part of the result tuple |
 | `len = "param"` | pointer and length pair | `[T]` or `[u8]` |
@@ -157,6 +150,18 @@ A nullable result that no rule or fact has marked is the most likely wrong wrapp
 `majors` limits one parameter too, for those that only some majors have: `flags = { fixed = "0", majors = "19" }`.
 
 `mutates` is how scans work: `heap_getnext` takes `mut` scan and lends a tuple from it, so holding the previous row across the call is a borrow error.
+
+**Narrower types carry a condition from the call that establishes it to the call that needs it.** They come only from operations that yield one, so nothing is tested when they are used. All were checked with `blood check` ([`probes/rules/misuse/types`](../../probes/rules/misuse/types/)).
+
+| Type | Comes from | Needed by |
+|---|---|---|
+| `Relation<L>`, with the lock mode as a type | `table_open(oid, AccessExclusive {})` | `FlushRelationBuffers` takes `Relation<AccessExclusive>`; `index_insert` needs a mode that is marked `Writes` |
+| `MvccSnapshot` | `GetActiveSnapshot`, `GetTransactionSnapshot`, `GetLatestSnapshot`. Every `PushActiveSnapshot` in core passes one of these, a query's snapshot or one handed down from them. `SnapshotSelf`, `SnapshotAny` and dirty snapshots are plain `Snapshot` | `index_beginscan_bitmap` |
+| `BitmapScan` | `index_beginscan_bitmap` | `index_getbitmap`; no row can be fetched from it |
+| `NextTid`, used once | `index_getnext_tid` | `index_fetch_heap` |
+| `LockedPage` | an exclusive content lock | `MarkBufferDirty`, `MarkBufferDirtyHint` |
+
+A lock mode known only at run time gives `Relation<AnyLock>`, which has no `Writes`. Blood's service operations cannot be generic, so those over a lock mode are plain functions that call one.
 
 ### 3.4 Callback tables
 
@@ -180,15 +185,13 @@ C does not mark required members. The evidence is a caller that tests for NULL o
 |---|---|---|
 | `anytime` | in any normal entry, with no transaction | `anytime` |
 | `session` | when attached to a database; may read the syscache in a transaction only | `session` |
-| `transaction` | in a live transaction, **and not while this backend holds an exclusive content lock on a buffer of a system catalog** | `transaction` |
-| `snapshot` | with an active snapshot too | `transaction`, plus an assertion in the shim |
+| `transaction` | in a live transaction | `transaction` |
+| `snapshot` | with an active snapshot too | `transaction`; the need is documented |
 | `callback_safe` | also while committing, aborting or handling an error | `CallbackSafe`; must be `nothrow` |
-
-The condition on catalog buffers is Postgres's own: `AssertCouldGetRelation` (`src/backend/utils/cache/relcache.c`) checks both halves together, in assert builds only. A release build would wait for itself. So the wrapper checks it where it is cheap and cannot be missed: taking an exclusive or cleanup lock on a catalog's buffer is an ERROR (05, section 8). User tables and indexes may be locked while catalogs are read; B-tree inserts depend on it.
 
 One header can hold functions of different groups. Its service is then split by group: `pgapi.miscadmin` and `pgapi.miscadmin_tx`. Most headers need one. Otherwise the unit is the header, which answers R11: neither one catch-all service nor a division by reading and writing.
 
-Two more keys become documentation and a debug assertion, not types: `locks` (what it takes and when it is released) and `checks` (which privileges it checks, usually "none"). Policy on privileges is 05 section 2.9.
+**What no type can say is documented.** `documents` is a list of sentences, each with its own `majors` if needed: locks taken and when they are released, privileges that are not checked, and conditions the author must meet. An empty list means "none found", never "none". A missing list is an error.
 
 ### 3.6 Class rules
 
@@ -213,43 +216,17 @@ returns  = { allocated = "current", nullable = true }
 
 Other classes expected to pay: list functions, `make*` node constructors, `*_internal` functions, I/O functions, `Assert*` helpers, `*ShmemSize` and `*ShmemInit`, resource owner internals, and each header that belongs to one subsystem extensions cannot use.
 
-### 3.7 Preconditions
-
-What must be true before the call and is in no other key: a lock held, a relation kind, a row type. Most wrong drafts were wrong here (9.1).
+### 3.7 A whole rule
 
 ```toml
 [index_insert]
-verdict  = "wrapped"
-returns  = { status = "false means recheck later, for UNIQUE_CHECK_PARTIAL only" }
-requires = "transaction"
-wrapper  = "guarded"
-params   = { indexRelation = { fixed = "indexInfo.index" } }
-preconditions = [
-  { is = "the index is locked with RowExclusiveLock or stronger", by = "error", test = "CheckRelationLockedByMe(indexRelation, RowExclusiveLock, true)" },
-  { is = "the values and the TID belong to the same row", by = "nobody" },
-]
+verdict   = "wrapped"
+returns   = { status = "false means recheck later, for UNIQUE_CHECK_PARTIAL only" }
+requires  = "transaction"
+wrapper   = "guarded"
+params    = { indexInfo = { type = "IndexInfo<L: Writes>" }, indexRelation = { fixed = "indexInfo.index" } }
+documents = ["The values and the TID must belong to the same row.", "Checks no privileges."]
 ```
-
-| `by` | Who makes sure |
-|---|---|
-| `type` | the generated types. The rule names the handle or narrower type that does it |
-| `error` | the shim evaluates `test` in every build and raises an ERROR |
-| `assert` | the shim evaluates `test` in debug builds |
-| `nobody` | the author. The sentence goes into the documentation |
-
-Each entry can have its own `majors`. **An empty list means "none found", never "none".** A missing list is an error.
-
-### 3.8 Narrower types
-
-A type that carries a precondition is declared once, with the check that makes it:
-
-```toml
-[type.MvccSnapshot]
-base = "Snapshot"
-test = "snapshot->snapshot_type == SNAPSHOT_MVCC"     # otherwise an ERROR
-```
-
-`Snapshot` itself comes from a guarded getter (3.2). The generated conversion returns a value that borrows the original. A type without a `test` can only come from a call whose rule names it in `returns`, such as `BitmapScan` from `index_beginscan_bitmap`.
 
 ## 4. What the analyzer derives
 
@@ -324,6 +301,7 @@ fn natts(rel: pgsys.Oid) -> i32 needs { pgapi.access_table, pgood.Peek } fails {
 ```
 
 - `table_close` takes no lock mode: `with = ["lockmode"]` made the handle remember it. Closing while keeping the lock is `table_close_keep_lock`, generated because the rule lists `0` as a meaningful value.
+- Opening functions for relations are generic over the lock mode (3.3). The listing shows the shape that F7 ran, before that was added.
 - **Header moves.** A service is named after the header that declares the function in the newest supported major. 96 functions have moved at least once (P5). In an older major the function still appears under the newest name, so author code does not change.
 - **A function missing in some majors** is missing from that major's service. Author code gates it with `@pg.only`, and the build error in the other majors names the range from the index.
 - **A signature that changed** follows each major by default. A rule may give one shape for all, where an added argument has a value that means "as before", with evidence.
@@ -386,7 +364,7 @@ A row-producing member has a parameter that C does not: `SlotWriter`, from the r
 
 ### 5.6 Globals, constants, macros
 
-Globals follow a rule with `reads` and `writes`: most are readable through a generated function in the header's service, volatile ones through a C accessor (01). Globals that an abort repairs, such as setting values, need a guarded accessor (3.2). Writing any global is raw. Constants need no verdict of their own: they have no contract, and a class rule covers them. Macros with a signature in `macros.toml` are functions of their header's service.
+Globals follow a rule with `reads` and `writes`: most are readable through a generated function in the header's service, volatile ones through a C accessor (01). Writing any global is raw. Constants need no verdict of their own: they have no contract, and a class rule covers them. Macros with a signature in `macros.toml` are functions of their header's service.
 
 ### 5.7 The entry table
 
@@ -426,14 +404,18 @@ The rules of section 8 add these. The programs are checked against signatures on
 
 | # | Wrong program | Rejected with |
 |---|---|---|
-| 9 | Use the row of `index_getnext_slot` without testing that there is one | `type_mismatch` |
+| 9 | Use the row of `index_getnext_slot` without testing that there is one, or without asking whether it needs a recheck | `type_mismatch` |
 | 10 | Use the previous row after the next call | `live_view` |
-| 11 | Begin a bitmap scan with an unchecked snapshot, or fetch rows from one | `type_mismatch` |
-| 12 | Close an index before its `IndexInfo`, or forget the cleanup | `live_view`, `linear_not_consumed` |
-| 13 | Read the LSN of a page that is only pinned | `type_mismatch` |
-| 14 | Release a pin while its page is locked, or flush a relation while one of its buffers is pinned | `live_view` |
+| 11 | Call `index_fetch_heap` without a TID, with an earlier one, or twice for one | `type_mismatch`, `live_view`, `use_after_move` |
+| 12 | Begin a bitmap scan with `SnapshotSelf`, or fetch rows from one | `type_mismatch` |
+| 13 | Insert into an index opened with `AccessShare` | `trait_impl` |
+| 14 | Close an index before its `IndexInfo`, or forget the cleanup | `live_view`, `linear_not_consumed` |
+| 15 | Free an `EState` before the `IndexInfo` that caches expressions in it | `live_view` |
+| 16 | Flush a relation under a weaker lock than `AccessExclusive`, or while one of its buffers is pinned | `type_mismatch`, `live_view` |
+| 17 | Read the LSN of a page that is only pinned, or mark a page dirty under a share lock | `type_mismatch` |
+| 18 | Lock a page twice through one pin, or release a pin while its page is locked | `live_view` |
 
-The limits are those of 00 section 4.3: these are catches by an incomplete checker, not proofs. A trap also skips `table_close`; the abort that follows releases the relation.
+The limits are those of 00 section 4.3: these are catches by an incomplete checker, not proofs. Section 8.2 lists what they miss.
 
 ## 7. Coverage and reports
 
@@ -461,7 +443,7 @@ Nobody writes 10,000 rules by hand, and nobody should trust 10,000 rules that no
 2. **Class rules** are written first. They should cover most of the surface.
 3. **AI agents draft the remaining items**, a header at a time, with the function's source, its callers and its facts at hand. A draft must cite evidence, and may answer `raw`.
 4. **The tool checks** every draft: the cited symbol exists in every major in range; no fact contradicts it; the release function takes the right type; the generated code compiles in all five majors. **A parameter that only some majors have needs its own claim**, or the draft is rejected.
-5. **A second agent, given the rule and the source but not the first one's reasoning**, tries to refute it. It also gets the differences between the function's bodies in the five majors, and works through a list: relation kinds without a table access method, row type against descriptor, new parameters, lock modes, and the state left after a "false" or NULL result. Headers that handle scans, slots, buffers or pages get **two refuters who do not see each other's work**. A rule with one confirmed error is read again as a whole, by someone who did not refute it. **A disagreement, or a question the function's source does not settle, goes to an agent that studies every caller in core and contrib** and decides from how Postgres uses the function. In doubt it picks the stricter rule, or `raw`. Each batch has planted errors, and is redone if one is missed; finding them all proves little (9.1).
+5. **A second agent, given the rule and the source but not the first one's reasoning**, tries to refute it. It also gets the differences between the function's bodies in the five majors, and works through a list: relation kinds without a table access method, row type against descriptor, new parameters, lock modes, and the state left after a "false" or NULL result. Headers that handle scans, slots, buffers or pages get **two refuters who do not see each other's work**. A rule with one confirmed error is read again as a whole, by someone who did not refute it. **A disagreement, or a question the function's source does not settle, goes to an agent that studies every caller in core and contrib** and decides from how Postgres uses the function. In doubt it picks the narrower type, or documents the condition. Each batch has planted errors, and is redone if one is missed; finding them all proves little (9.1).
 6. **A reviewing agent that took no part in the batch** checks class rules, all `nothrow` rules without a proof, all rules that overrule a fact, and a random sample of each batch. The maintainer is asked about goals and trade-offs, not about Postgres internals that can be looked up. If the sample shows more than one error in fifty, the batch is redone. The sample is drawn from rules nobody disputed, because drafters share mistakes.
 7. **Generated tests** exercise what can be exercised: call with a missing object, call inside a failing transaction, leak checks after success and failure, on assert builds.
 
@@ -469,40 +451,39 @@ Nobody writes 10,000 rules by hand, and nobody should trust 10,000 rules that no
 
 ### 8.1 Rules for drafters
 
-Rules 14 and 15 come from the audit in 02, section 2.6. The others were decided by reading every caller in core and contrib of five majors, and by C tests. A refuter checks a draft against the same list.
+Decided by reading every caller in core and contrib of five majors, and by C tests. A refuter checks a draft against the same list. None of them asks for a check at run time.
 
 | # | Rule | Learned from |
 |---|---|---|
-| 1 | If no caller in five majors does it, the wrapper does not offer it, even if a comment seems to allow it. | `ReadBufferExtended` with `P_NEW` or a zeroing mode; `ReleaseBuffer` in an abort callback |
-| 2 | A function that core calls only inside assertions is `raw`. | `BufferIsExclusiveLocked` |
-| 3 | An output can be read only when the status says so. | `index_getnext_slot` |
-| 4 | If two arguments must belong together, take one; the handle remembers the other. | `index_insert`: one `IndexInfo` used for two indexes put the entry into the wrong one |
-| 5 | A struct that caches something borrows whatever filled the cache. Look for members named `*Cache` or `*State` and for `void *`. | `BuildIndexInfo` |
-| 6 | An argument that changes who owns or locks the result is fixed, or the function is split. | `ReadBufferExtended` with `RBM_ZERO_AND_LOCK` |
-| 7 | A new flags argument is fixed at the value that means "as before". If a flag is wanted later, it becomes a named `bool`. | `MakeTupleTableSlot` in 19 |
-| 8 | "The caller holds lock X" makes the function a method of the guard for X. | `BufferGetLSNAtomic` |
-| 9 | Without such a guard, a condition that every caller meets and that is cheap to test is an ERROR, also where Postgres only asserts it or a comment says "should". | `FlushRelationBuffers`; the snapshot of `index_getbitmap` |
-| 10 | Put that test at the rarest step: at the lock, not at each lookup. | catalog reads under a buffer lock |
-| 11 | What a resource owner releases is never released in a transaction, reset or exit callback. | `ReleaseBuffer`, `UnlockReleaseBuffer` |
-| 12 | `callback_safe` needs a caller in core that calls it from such a callback, or a function that touches no resource owner, lock, catalog or memory allocation. | `ReleaseBuffer` |
-| 13 | `nothrow` needs every path to be FATAL, PANIC, an assertion, or ruled out by the handle. In the last case `pgsys` stays guarded. | `MarkBufferDirty` |
-| 14 | A getter of state that an abort would repair is guarded, even if it cannot raise an error. | `GetUserId` after a caught error (02, section 2.6) |
-| 15 | A cleanup shim never waits for a heavyweight lock, and takes no LWLock that failed code can hold. In an aborted frame it leaves a pin whose page is locked to the abort, and so any scan or slot that may hold one. | `ReleaseBuffer` and `table_endscan` after an error with the page locked (02, section 2.6) |
-| 16 | If majors differ, the strictest contract holds for all. | `UnlockReleaseBuffer`, whose misuse is an ERROR before 19 and corrupts a counter in 19 |
+| 1 | The signature follows what Postgres's callers do. If none of them does something, it is not in the wrapper, even if a comment seems to allow it. | `ReadBufferExtended` with a zeroing mode; `ReleaseBuffer` in an abort callback |
+| 2 | An output can be read only when the status says so, and a flag that qualifies it is part of its type. | `index_getnext_slot` and `xs_recheck` |
+| 3 | If two arguments must belong together, take one; the handle remembers the other. | `index_insert`: one `IndexInfo` used for two indexes put the entry into the wrong one |
+| 4 | A struct that caches something borrows whatever filled the cache. Look for members named `*Cache` or `*State` and for `void *`. | `BuildIndexInfo`; `FormIndexDatum` and its `EState` |
+| 5 | An argument that changes who owns or locks the result is fixed, or the function is split. | `ReadBufferExtended` with `RBM_ZERO_AND_LOCK` |
+| 6 | A new flags argument is fixed at the value that means "as before". If a flag is wanted later, it becomes a named `bool`. | `MakeTupleTableSlot` in 19 |
+| 7 | "The caller holds lock X" is the type of an argument: the guard of X, or a relation opened in that mode. | `BufferGetLSNAtomic`, `FlushRelationBuffers` |
+| 8 | A result that only some calls yield gets its own type, returned by those calls. | the snapshot of `index_beginscan_bitmap` |
+| 9 | A condition that no type carries is one sentence in `documents`. Look for it in each `Assert` and each "should" or "must" of a comment. | catalog reads under a buffer lock |
+| 10 | `callback_safe` needs a caller in core that calls it from such a callback, or a function that touches no resource owner, lock, catalog or memory allocation. So nothing that a resource owner releases is offered there. | `ReleaseBuffer`, `UnlockReleaseBuffer` |
+| 11 | `nothrow` needs every path to be FATAL, PANIC or an assertion, whatever arguments a caller passes. | `MarkBufferDirty`: an ERROR for buffer 0, so it is guarded |
+| 12 | If majors differ, one signature is right for all of them: the one the strictest needs. | `MarkBufferDirtyHint`: a share lock is enough before 19 |
 
 FATAL and PANIC never jump, so no guard would catch them (RAN on five majors, with an ERROR raised while each was reported).
 
-### 8.2 Rules still to be written
+### 8.2 What the types do not catch
 
-Misuses that the decisions above do not stop. "RAN" means on 15.19 to 19rc1 with assertions, on macOS, each beside a correct use. The programs are in scratch space.
+These compile. Each is a sentence in the documentation of the functions it names. "RAN" means that a C program showed it on 15.19 to 19rc1 with assertions, on macOS.
 
-| Misuse | What happens | Proposed rule | Owner |
-|---|---|---|---|
-| Ignoring `xs_recheck` after `index_getnext_slot` | RAN: a GiST scan for overlapping polygons returned a row that SQL does not | By rule 3: the row comes as `.Exact(row)` or `.Recheck(row)`, so the author has to say what happens in the second case | RULES-W10 |
-| `index_fetch_heap` after `index_getnext_tid` returned NULL | RAN: the last row again, on every call | By rule 9: the shim of `index_getnext_tid` marks `xs_heaptid` invalid when it returns NULL, and `index_fetch_heap` raises an ERROR for an invalid TID. To check first: that no index method reads the field afterwards | RULES-W10 |
-| `FormIndexDatum` with an `IndexInfo` whose earlier `EState` was freed | RAN, index on an expression: the backend crashed. Core resets two fields by hand (`heapam_index_validate_scan`), and with that reset it worked | By rules 4 and 5: `raw`. `Storage.insert` covers the need. If it is wanted, one hand-written linear handle that borrows the `IndexInfo` and the `EState` and resets the fields on release | API-8 |
-| Locking a page of a user table exclusively, then scanning that table | RAN: 15 to 18 hang, and `statement_timeout` does not end it. 19rc1 fails an assertion; its release build has not run | By rules 9 and 10: starting or advancing a scan is `55000` while `InterruptHoldoffCount` is not zero, as SPI already is (05, section 2.6). To check first: that no caller in core scans with a content lock held. B-tree's unique check fetches heap rows by TID under one, so fetching must stay allowed | API-8 |
-| Two pins of one page: lock it through the first, then release the second | RAN: a shim that unlocks whatever is locked takes the first guard's lock away, because Postgres records a content lock for the buffer and not for the pin | **Settled**, 02 section 2.6, RAN on five majors: a lock is certainly a leftover if this is the backend's only pin of the page. In an aborted frame the shim leaves pin and lock to the abort, without having to know. Locking a page that this backend has locked already is `55000` | RUNTIME-W3 |
+| Misuse | What happens | Why no type |
+|---|---|---|
+| Lock a page of a table exclusively, then scan the table | RAN: 15 to 18 hang, and `statement_timeout` does not end it. 19rc1 fails an assertion | The scan and the page both borrow the relation, and neither knows the other |
+| Lock one page through two pins | the backend waits for itself. In C, an unlock through either pin releases the only lock | Blood sees two pins, not one page (checked: it compiles) |
+| Lock a system catalog's page exclusively, then do anything that reads a catalog | RAN: assertion. Without assertions the backend waits for itself (`AssertBufferLocksPermitCatalogRead` in `bufmgr.c`) | Which relation it is is known only at run time |
+| Hold an LWLock or page lock across `subxact` or SPI | an aborted subtransaction releases every LWLock, so the guard protects nothing (VERIFIED, `AbortSubTransaction`) | A closure may use every service of the function around it, so "no SPI in here" cannot be said |
+| Advance a scan inside a `subxact` that began after it | Postgres raises an ERROR if the scan has to move to another page | The closure may use outer values |
+| Pass `InvalidBlockNumber` to `ReadBufferExtended` | RAN: it adds a block to the relation. `Storage.extend` is the operation for that | A block number is any `u32` |
+| Read the active snapshot, user ID or a setting between a caught error and its abort | the failed code's value (02) | State of the backend, not of a value |
+| Values, TID and row type that do not match the relation | wrong index entries or misread columns | Known only at run time |
 
 ### 8.3 A new major
 
@@ -510,7 +491,7 @@ Adding a major: run 01 and the analyzer over it, extend ranges for everything un
 
 ## 9. Probes
 
-Done: F7 (shape), F8 (scale), F9 (analysis), and P2 on 18.6: about 190 sampled functions, judged by hand from their `return` and allocation lines; kept "allocates always" and "may return NULL", with the limits in section 4. P3 is answered in 9.1: the target was not met. **P7: do these misuses do damage without an error? Yes.** Four C programs in [`probes/rules/misuse`](../../probes/rules/misuse/) return a row that never existed, fetch `k=99` for `k=10`, put an index entry into the wrong index, and empty a page of a table under `AccessShareLock`. Each has the correct use as its control. RAN on 15 to 19, on macOS with assertions and on Linux x86-64 without. Open, with P3 kept for its repeat in RULES-W9:
+Done: F7 (shape), F8 (scale), F9 (analysis), and P2 on 18.6: about 190 sampled functions, judged by hand from their `return` and allocation lines; kept "allocates always" and "may return NULL", with the limits in section 4. P3 is answered in 9.1: the target was not met. **P7: do these misuses do damage without an error, and can types refuse them? Yes, and mostly (section 6, rows 9 to 18).** Four C programs in [`probes/rules/misuse`](../../probes/rules/misuse/) return a row that never existed, fetch `k=99` for `k=10`, put an index entry into the wrong index, and empty a page of a table under `AccessShareLock`. Each has the correct use as its control. The C programs RAN on 15 to 19, on macOS with assertions and on Linux x86-64 without. Open, with P3 kept for its repeat in RULES-W9:
 
 | ID | Question | Smallest program | Expected | Fallback |
 |---|---|---|---|---|
@@ -553,17 +534,17 @@ Each draft of a function counts once, so 319 is 156 plus 163 wrapped rules, not 
 
 **Cost.** 1.5 million tokens for both drafts and four refuters, or about 3,300 tokens for each item drafted and refuted once. For 10,000 items that is about 33 million tokens and 14 hours of agent time, before class rules reduce it and before a second refuter and people add to it. This is a straight-line estimate from one run.
 
-**What it changed.** The run showed what section 3 could not say: preconditions, the state after a false result, "none" values, ownership through outputs, and locks held on return. Section 3 now has keys for these or says that they are `raw`. The questions the refuters left open were settled from Postgres's callers, which gave the rules in 8.1.
+**What it changed.** The run showed what section 3 could not say: preconditions, the state after a false result, "none" values, ownership through outputs, and locks held on return. Section 3 now has types or keys for these, says that they are `raw`, or has them documented. The questions the refuters left open were settled from Postgres's callers, which gave the rules in 8.1.
 
 ## 10. Work items
 
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
-| RULES-W1 | Rule format, loader, precedence, error messages | BINDINGS-W4 | the examples here load; each documented mistake has a test; each `by` of 3.7 and a narrower type (3.8) are generated and tested |
+| RULES-W1 | Rule format, loader, precedence, error messages | BINDINGS-W4 | the examples here load; each documented mistake has a test; each narrower type of 3.3 is generated |
 | RULES-W2 | Verdict accounting, evidence hashes, stale detection, `status` | RULES-W1, BINDINGS-W10 | every item of five majors is listed once; editing a cited function in a copy of the source reopens its rule |
 | RULES-W3 | Analyzer: call graph and "can throw", then the other facts. **Done on macOS**; Linux has not run | none | F9 corrected and repeated for five majors with every skipped file explained; a planted throw is found |
 | RULES-W4 | Class rules, and `builtin` through `pg_proc.dat` | RULES-W1, RULES-W3, TYPES-W3 | P1 measured; ten built-in functions of different types agree with SQL |
-| RULES-W5 | Emit services, owned handles, `Ref` accessors | RULES-W1, BINDINGS-W6, RUNTIME-W5 | P4's function part; section 6 rows 1 to 3 and 6 to 8 |
+| RULES-W5 | Emit services, owned handles, `Ref` accessors | RULES-W1, BINDINGS-W6, RUNTIME-W5 | P4's function part; section 6 rows 1 to 3, 6 to 8 and 9 to 18 |
 | RULES-W6 | Emit hooks and chain | RULES-W5, CODEGEN-W5 | P4's hook part; every hook of five majors compiles; section 6 row 4 |
 | RULES-W7 | Emit callback tables, configs, state placement | RULES-W5, RUNTIME-W7 | P4's FDW part, P6; a missing required member is reported at the author's struct |
 | RULES-W8 | Entry table and its check against 05 | RULES-W1 | section 6 row 5 for every entry kind |
@@ -590,7 +571,7 @@ Struct accessors, callback tables and documentation comments were not in that me
 
 | Risk | Response |
 |---|---|
-| A wrong rule makes a wrapper that lies | Measured: 3.1% of rules after one refuter, nearly all missing preconditions (9.1). Facts veto; careful defaults; two refuters for scans, slots and buffers; sampling; contract tests. The documentation shows the evidence and says that preconditions may be incomplete |
+| A wrong rule makes a wrapper that lies | Measured: 3.1% of rules after one refuter, nearly all missing preconditions (9.1), which now become types or documentation. Facts veto; careful defaults; two refuters for scans, slots and buffers; sampling; contract tests. The documentation shows the evidence and says that its list of conditions may be incomplete |
 | R14 is a large amount of review | Class rules first, P1 measured early, `raw` always available. P3 puts drafting at tens of millions of tokens; the reading by people is the larger cost and is not measured |
 | Agents produce plausible but wrong evidence | The tool checks that each symbol exists; a second agent works without the first one's argument. Two agents can share a mistake, so agreement is also sampled |
 | The service list in a signature grows long | Authors declare bundles; helpers in one file usually share a header |
