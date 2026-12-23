@@ -97,6 +97,8 @@ pub fn Reader.add_function(mut r: Reader, i: source.Item, n: source.Note, name: 
 /// The SQL type that the author chose for a value that would be an `sql`.
 priv fn Reader.chosen(mut r: Reader, sql: Type, wanted: str, blood: str, at: source.Span) -> Type {
     if stored_alike(sql, wanted) { return plain(wanted) }
+    // The bytes of a packed type of the author, for a function that needs only some of them.
+    if sql is .Sql { text } && text == "bytea" { for k in r.own.all.keys() { if r.own.all.lookup(k) is .Some(own) && own.form is .Packed { .. } && own.sql == wanted { return .Owned { path: own.path.clone(), dims: 0 } } } }
     r.problems.push(Problem { code: source.CONTRADICTION, at: at_span(at), why: "Postgres does not store a value of `$wanted` the way Blood reads and writes ${if blood.starts_with("O") { "an" } else { "a" }} `$blood`. With a `pgsys.Datum` there you decide what is in it" })
     sql.clone()
 }

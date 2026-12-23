@@ -28,15 +28,15 @@ select step, number from way_to_one(6) where step < 4;
 
 About PGOOD:
 
-- **Sets on demand.** `@pg.series` goes on a struct with `start` and `next`. In the list of a `SELECT`, `LIMIT 8` makes eight rows and no more. For the simpler form, which makes all rows at once, see [`words`](../words).
-- **State between rows** is the struct. PGOOD keeps it in memory that Postgres frees when the query ends.
+- **Sets on demand.** `@pg.series` goes on a struct with `start` and `next`. In the list of a `SELECT`, `LIMIT 8` makes eight rows and no more. In `FROM`, Postgres collects the whole set first, as it does for any function. For the simpler form, which makes all rows at once, see [`words`](../words).
+- **State between rows** is the struct. PGOOD keeps it from call to call, and drops it after the last row or when the query stops early.
 - **Default arguments.** `@pg.arg(default: "''")` gives `prefix` one in SQL.
 
 About [Blood](https://blood-lang.org):
 
 - **`mut`.** `next` changes the struct, and its signature says so.
 - **`?` on an `Option`** leaves the function with `.None`, which ends the set.
-- **Overflow is not silent.** `checked_add` fails when the sum no longer fits, and `catch` makes that the end of the set.
+- **Overflow is not silent.** `checked_add` fails when the sum no longer fits, and `catch` turns that into `.None`: there is no number after the last one that fits.
 
 ## Before you start
 

@@ -20,10 +20,10 @@ select '1.10.2'::version ~> '1.9' as fits, 'spring: faster, smaller'::release + 
 
 About PGOOD:
 
-- **Types of your own.** `@pg.type` with `parse` and `print` is a type that can be stored in tables. `Version` has a fixed size, and `Release` can be of any length.
-- **Indexes.** `@pg.ordered` and `@pg.hashed` make the comparison operators and the classes for btree and hash, so `ORDER BY`, `GROUP BY` and joins work.
+- **Types of your own.** `@pg.type` with `parse` and `print` is a type that can be stored in tables. `Version` has a fixed size and is read where it is stored. `Release` can be of any length: it is stored as packed bytes, and unpacked for each use.
+- **Indexes.** `@pg.ordered` and `@pg.hashed` make the comparison operators and the classes for btree and hash, so `ORDER BY`, `GROUP BY` and joins work. `Version` has both. `Release` has neither, so it cannot be sorted.
 - **Operators and casts:** `@pg.operator(name: "~>")` on a function, and `@pg.cast` on the type.
-- **The binary protocol,** with `send` and `recv`.
+- **The binary protocol,** for `Version`, with `send` and `recv`.
 
 About [Blood](https://blood-lang.org):
 

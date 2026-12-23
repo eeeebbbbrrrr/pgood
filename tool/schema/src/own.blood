@@ -17,7 +17,7 @@ namespace schema
     /// @pg.type of any other struct: packed into bytes.
     Packed { fields: Vec<Field> }
 }
-@derive(Eq, Show) pub struct Own { pub path: str, pub form: Form, pub does: Vec<str> = [] }
+@derive(Eq, Show) pub struct Own { pub path: str, pub sql: str = "", pub form: Form, pub does: Vec<str> = [] }
 /// `does`: the traits that it has, by their last names. `derived`: its Ord is. By full name.
 /// `names`: of all types of the author. `functions`: what the author wrote as `pub fn`, by full name. An aggregate finds its step there.
 pub struct Owns { pub all: Map<str, Own>, names: Set<str>, pub functions: Map<str, source.Item>, problems: Vec<Problem> }
@@ -54,7 +54,7 @@ pub fn owns(items: Vec<source.Item>) -> Owns {
         if generic { o.wrong(i.span, source.UNFIT, "a type of SQL cannot be generic") }
         let does = if i.derives("Ord") { ["Ord", "derived"].to_vec() } else { [] }
         for x in items { if x.path == i.path && x.kind is .Impl { of } { does.push(of[(try { of.rfind(".")? + 1 } catch { _ => 0u64 })..of.len()].clone()) } }
-        o.all.insert(i.path.clone(), Own { path: i.path.clone(), form, does })
+        o.all.insert(i.path.clone(), Own { path: i.path.clone(), sql: type_name(i, n), form, does })
     } }
     for k in o.all.keys() { let own = o.all.lookup(k) ?? Own { path: "", form: .Domain { base: "" } }
         if own.form is .Composite { fields } { for f in fields { if o.sql(f.typ) is .None { o.wrong(f.at, "PG0201", "no SQL type stands for `${f.typ}`") } } } }

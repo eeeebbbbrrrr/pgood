@@ -20,8 +20,8 @@ select most_common(w) from unnest('{milk,tea,tea}'::text[]) w;
 About PGOOD:
 
 - **Aggregates.** `@pg.aggregate` goes on a struct, the state. `step` takes a row, and `finish` gives the result.
-- **Parallel workers.** `combine` puts two states together. PGOOD carries the state from one process to the other.
-- **Moving windows.** `inverse` takes a row out again.
+- **Parallel workers.** `combine` puts two states together. PGOOD carries the state from one process to the other, as bytes.
+- **Moving windows.** `inverse` takes a row out again, so `geometric_mean` does not start over for each row of a window.
 - **`WITHIN GROUP`.** What `finish` takes besides the state comes before it: `percentile(0.5)`.
 
 About [Blood](https://blood-lang.org):

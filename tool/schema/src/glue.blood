@@ -142,7 +142,7 @@ pub fn Glue.passed(mut g: Glue, space: str, all: Vec<source.Param>, from: u64, s
         for c in k.c { out.types.push(c.clone()) }
         for c in k.gives { out.gives.push(c.clone()) }
         out.before.push(k.before)
-        out.args.push(if keeps && typ == "str" { "${k.value}.to_owned()" } else { k.value.clone() })
+        out.args.push(if keeps && typ == "str" && !p.viewed { "${k.value}.to_owned()" } else { k.value.clone() })
         if k.fallible { out.fallible = true }
         if k.sql is .None { continue }
         n += 1

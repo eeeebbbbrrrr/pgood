@@ -22,14 +22,14 @@ ERROR:  value for domain percent violates check constraint "percent_check"
 About PGOOD:
 
 - **SQL types from Blood types.** `@pg.enum`, `@pg.composite` and `@pg.domain` make the SQL type and convert values in both directions, also in arrays.
-- **NULL is `Option`.** `next_state` returns `Option<OrderState>`, and `.None` is NULL. A NULL where the type has no `Option` is an error before the function runs.
+- **NULL is `Option`.** `next_state` returns `Option<OrderState>`, and `.None` is NULL. Where no parameter is an `Option`, Postgres does not call the function for a NULL, and the result is NULL. A NULL in an array or a field that has no `Option` is an error.
 - **Types may grow.** Fields are found by name, so `ALTER TYPE .. ADD ATTRIBUTE` does not break the functions.
 
 About [Blood](https://blood-lang.org):
 
 - **`match` covers every case.** Add a state to the enum, and the compiler shows each place that has to handle it.
-- **Types with a condition.** `Percent` is `i32 where self >= 0 && self <= 100`. The compiler keeps to it in Blood, and the domain does in SQL.
-- **Borrowed arguments.** `view str` reads a text where it is, without a copy.
+- **Types with a condition.** `Percent` is `i32 where self >= 0 && self <= 100`. A plain `i32` is not accepted as one: `Percent(n)` checks it first. In SQL, the domain does.
+- **Borrowed arguments.** `note: view str` is the text where Postgres has it, not a copy. Arrays and composites are different: `total` gets a list of `OrderLine` values that are made for the call.
 
 ## Before you start
 

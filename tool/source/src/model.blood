@@ -4,7 +4,8 @@ namespace source
 /// A type as written, without the word that says how it is passed.
 @derive(Eq, Show) pub struct TypeText { pub text: str, pub span: Span }
 @derive(Copy, Eq, Show) pub enum Mode { View, Mut, Move }
-@derive(Eq, Show) pub struct Param { pub name: str, pub ty: TypeText, pub mode: Mode, pub notes: Vec<Note>, pub span: Span }
+/// `viewed`: its type begins with `view`, which `ty` leaves out.
+@derive(Eq, Show) pub struct Param { pub name: str, pub ty: TypeText, pub mode: Mode, pub notes: Vec<Note>, pub span: Span, pub viewed: bool = false }
 /// `result` is `.None` for a function that returns nothing. `origin` is what follows `from`.
 @derive(Eq, Show) pub struct Signature { pub params: Vec<Param>, pub result: Option<TypeText>, pub origin: str = "", pub needs: Vec<str> = [], pub fails: Vec<str> = [], pub generic: bool = false }
 /// A field, a variant with its fields, or an operation of a service.
@@ -213,9 +214,10 @@ priv fn Reading.signature(mut r: Reading, open: u64, generic: bool) -> Signature
         let mode: Mode = .View
         if r.l.is(at + 1, ":") {} else if r.l.is(at, "mut") { mode = .Mut; at += 1 } else if r.l.is(at, "move") { mode = .Move; at += 1 }
         let name = r.l.word(at)
-        let from = if r.l.is(at + 2, "view") { at + 3 } else { at + 2 }
+        let viewed = r.l.is(at + 2, "view")
+        let from = if viewed { at + 3 } else { at + 2 }
         let span = r.l.text.span(r.l.tokens[run.unit].lo, r.l.tokens[at].hi)
-        s.params.push(Param { name, mode, ty: r.type_text(from, close).0, notes: r.notes(run, "parameter"), span })
+        s.params.push(Param { name, mode, ty: r.type_text(from, close).0, notes: r.notes(run, "parameter"), span, viewed })
         i = std.num.max(r.l.unit_end(run.unit, close), i + 1)
     }
     let at = close + 1

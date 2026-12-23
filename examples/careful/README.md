@@ -1,6 +1,6 @@
 # careful
 
-Refuses `UPDATE` and `DELETE` without `WHERE`, which are usually a mistake. Someone who means it writes `WHERE true`. It has no SQL functions: it looks at each statement before Postgres plans it.
+Refuses `UPDATE` and `DELETE` without `WHERE`, which are usually a mistake. Someone who means it writes `WHERE true`. It has no SQL functions: it looks at each statement before Postgres plans it. An `UPDATE` or `DELETE` inside `WITH` gets through.
 
 ```text
 create table t as select n from generate_series(1, 3) n;
@@ -20,7 +20,7 @@ UPDATE 2
 About PGOOD:
 
 - **Hooks.** `pub layer Careful: pgapi.planner_hook` is all it takes. PGOOD writes the C function that Postgres calls and installs it. [More about hooks](../../docs/callbacks.md).
-- **A hook cannot forget the others.** `h.next(cx)?` runs the hook that was there before, or Postgres's own planner. Leaving it out, or calling it twice, does not compile.
+- **A hook cannot forget the others.** `h.next(cx)?` runs the hook that was there before, or Postgres's own planner. Calling it twice does not compile. The hook must return a plan, and this is where one comes from, so it cannot be left out by mistake.
 - **Loading a library in every session.** Nothing in SQL would load this one, so `pgood.toml` sets `session_preload_libraries` for the development server. On a server of your own, set it in `postgresql.conf`.
 
 About [Blood](https://blood-lang.org):
