@@ -569,7 +569,7 @@ binding cache ── link ──────> .pgood/pg17/ws/{pgsys,pgapi}/    g
 7. **Link.** macOS: `-bundle -bundle_loader postgres`, so an unknown symbol fails the link. Linux: `-shared`, with undefined symbols checked against `postgres` by the tool, since the linker will not (ASSUMED, A11). Both export an explicit list only: module magic, `pg_finfo_*`, `_PG_init`, the SQL-callable functions, and tombstones for released functions that no longer exist (04 section 6).
 8. **Install** atomically, into the scratch image that `run` and `test` use, never into the developer's real Postgres unless `pgood install` asks for it (06 section 5.4).
 
-The export list matters because Postgres loads libraries with `RTLD_GLOBAL`, and every Blood static library exposes the same few names, among them `blood_last_trap_code` and `blood_last_trap_msg`. The rest of its runtime (`__blood_rt_*`) is already hidden in the archive (A4, RAN). With an export list, two PGOOD libraries run nested errors and traps in one backend on every major (A4). Without one, a library on Linux would read the *other* library's trap record (ASSUMED; `probes/runtime/two-libraries` has the control for Linux). macOS binds each library to itself either way.
+The export list matters because Postgres loads libraries with `RTLD_GLOBAL`, and every Blood static library exposes the same few names, among them `blood_last_trap_code` and `blood_last_trap_msg`. The rest of its runtime (`__blood_rt_*`) is already hidden in the archive (A4, RAN). With an export list, two PGOOD libraries run nested errors and traps in one backend on every major (A4). Without one, a library on Linux would read the *other* library's trap record (ASSUMED; [`two-libraries`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/two-libraries) has the control for Linux). macOS binds each library to itself either way.
 
 **Caching.** Rewrite a projected file only when its bytes change, and keep each major's Blood store in its own workspace. Editing one version's branch then does not disturb the others.
 
@@ -676,7 +676,7 @@ Done, on macOS arm64, in dev and release where the mode can matter, on all five 
 |---|---|---|---|
 | A1 | Do the four packages, layers over `std.Unsafe`, borrowed text arguments (inline and compressed), palloc results, child contexts, subtransactions and nested SPI work in a server? | RAN: yes. 20,000 caught errors left no stray contexts. | `workspace`, `boundary` |
 | A2 | Who may hold `std.Unsafe`? | RAN (checked): `pgood`, if one unbroken chain of `allow_ffi` edges reaches it from the root. An author package without `ffi` is refused `pgsys.Raw` and accepted for a service without `std.Unsafe`. | `arch/authority` |
-| A3 | Does an error that waits work? | RAN: yes. An error that Blood swallows is still raised. AR-12 checks it in every state. | `workspace`, [`traps`](https://github.com/eeeebbbbrrrr/pgood/tree/7059b96316ba5693135105c230ae15ccf6b9c20c/probes/runtime/traps), `runtime/model` |
+| A3 | Does an error that waits work? | RAN: yes. An error that Blood swallows is still raised. AR-12 checks it in every state. | `workspace`, [`traps`](https://github.com/eeeebbbbrrrr/pgood/tree/7059b96316ba5693135105c230ae15ccf6b9c20c/probes/runtime/traps), the model in [`runtime/tests`](../../runtime/tests/) |
 | A4 | Can two libraries share a backend? | RAN on macOS and Linux x86-64: yes, with errors and traps nested three deep, both ways, 4,000 times. On Linux without an export list the second library calls into the first. | `runtime/two-libraries` |
 | A5 | What does a trap in a callback do? | RAN: a closure passed to C exits the process with 101. A named `@c_fn` is contained. | `arch/callback-traps` |
 | A5b | Can a borrowed slice be made from an address? | RAN: yes, through `Ptr<Lent>`. | `arch/borrowed-slice` |
@@ -687,7 +687,7 @@ Done, on macOS arm64, in dev and release where the mode can matter, on all five 
 | A10 | Are layer calls inlined in release builds? | RAN, by disassembly of F7: direct calls to the C wrappers. Dev builds do not inline them. | `pgapi-shape` |
 | A12 | Does `blood lsp` serve a generated workspace from unsaved text? | RAN: yes, at identical positions. No completion (06). | `tooling/lsp` |
 | A13 | Can an external package depend on a workspace member? | RAN: no. It can use one it does not list, which section 7 does not rely on. | `arch/authority` |
-| A14 | Does Blood's runtime survive `fork` from a preloading postmaster? | RAN: yes (02, 05). Linux belongs to AR-2. | `runtime/fork` |
+| A14 | Does Blood's runtime survive `fork` from a preloading postmaster? | RAN: yes (02, 05). Linux belongs to AR-2. | [`runtime/tests`](../../runtime/tests/) |
 | A15 | Are anchors sound through `Map` and enum payloads? | RAN: yes for the holders. No through some generic functions and bulk copies: 4.3 lists the holes and adopts a lint. | `arch/lifetimes` |
 | A16 | Can a layer in the glue package implement the author's `Settings` and be replaced in a test? | RAN: yes, from a test in either package. | `arch/example` |
 
@@ -715,12 +715,12 @@ Open:
 
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
-| AR-1 | Move A1 to A9 into `probes/` with one runner | none | **Done.** `probes/run` reproduces every RAN claim in section 11, with its controls |
+| AR-1 | Move A1 to A9 into `probes/` with one runner | none | **Done.** `probes/run` reproduced every RAN claim in section 11, with its controls. Most of those probes are deleted since; section 11 links to them |
 | AR-2 | Run P1, P2 and A1 to A9 on Linux x86-64 and arm64, majors 15 to 19 | AR-1 | results recorded; A11 closed |
 | AR-3 | Close A13, A15 and A16 | AR-1 | **Done.** A13 and A16 have results; A15 adopted the lint in 4.3 |
 | AR-11 | The lint of 4.3 in `pgood check` | TOOLING-5 | the five hole programs in `probes/arch/lifetimes` are refused, and their fixed forms accepted |
 | AR-9 | Rejection suite | RUNTIME-W5 | every row of the 4.3 table, and every rejection in 07 section 6, is a test |
 | AR-10 | File the wanted changes of section 8 in the maintainer's fork of Blood, never with the Blood project, each with a reproduction | AR-1 | issues in the fork linked from section 8 |
-| AR-12 | Models with Blood's `verify` package for what PGOOD itself introduces: crossing between C and Blood with nested calls, errors and traps; server instances, ports and shared builds in the tool | RUNTIME-W2 | every reachable state is explored; each model has a broken variant that is caught; the real code is checked against the model where that is possible. **Crossing: done** (02 section 2.4, `probes/runtime/model`). The tool's models are open |
+| AR-12 | Models with Blood's `verify` package for what PGOOD itself introduces: crossing between C and Blood with nested calls, errors and traps; server instances, ports and shared builds in the tool | RUNTIME-W2 | every reachable state is explored; each model has a broken variant that is caught; the real code is checked against the model where that is possible. **Crossing: done** (02 section 2.4, [`runtime/tests`](../../runtime/tests/)). The tool's models are open |
 
 Four items moved to the spec that owns the work, so that each has one owner: AR-4 is RUNTIME-W2, AR-5 is TOOLING-5, AR-6 is RUNTIME-W4 to W6, AR-7 is TOOLING-6 and AR-8 is TOOLING-7.

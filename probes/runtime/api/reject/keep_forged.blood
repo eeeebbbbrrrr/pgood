@@ -1,2 +1,0 @@
-namespace other
-fn wrong(cx: pgood.Context) -> pgood.Keep from { cx } { pgood.Keep { block: 0, at: cx } }

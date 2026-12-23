@@ -1,5 +1,0 @@
-extern void probe_cancel()
-extern void probe_call()
-extern void probe_callback()
-extern void probe_log()
-extern void probe_watch()

@@ -36,6 +36,7 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
 - **Test the code we write, and only that.** Blood, Linux and macOS are trusted. Do not test Blood itself.
 - The command-line tool, the bindings generator and the analyzer have ordinary Blood tests: `test "..." { }` in `*_tests.blood` beside the code, run with `blood test` in `tool/`. Prefer small inputs and in-memory services to real files and servers.
 - What needs a real server is tested with `pgood test`: the runtime in `runtime/tests`, the bindings of each major in `tool/bindgen/tests`. PGOOD is its own first user.
+- `tool/testing/live` runs a built `pgood` on a project that goes wrong. Run it after a change to the runner.
 - Setup is shared. No test compiles the generator, generates bindings or starts a server for itself unless that is what it tests.
 
 ## Probes

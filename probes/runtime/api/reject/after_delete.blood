@@ -1,7 +1,0 @@
-namespace pgood
-pub fn after_delete(cx: Context) -> u64 needs { Mem } fails { Error } {
-    let scratch = Mem.child(cx)?
-    let label = Mem.text(scratch, "abc")?
-    scratch.delete()
-    Mem.as_str(label)?.len
-}

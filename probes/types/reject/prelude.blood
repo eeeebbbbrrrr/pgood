@@ -1,6 +1,0 @@
-namespace ext
-fn text(cx: pg.Context) -> pg.Text from { cx } needs { pg.Mem } fails { pg.Error } { pg.Mem.finish(pg.Mem.text_builder(cx, 1)?) }
-fn len(t: pg.Text) -> u64 needs { pg.Mem } fails { pg.Error } { t.as_str()?.len() }
-pub enum Kept { Nothing, One { t: pg.Text } }
-@derive(Copy) @repr(C) pub struct Head { pub n: u32 }
-impl pg.Flat<u32> for Head { fn items(h: Head) -> u64 { h.n.to_u64() } }

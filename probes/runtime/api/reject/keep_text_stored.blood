@@ -1,2 +1,0 @@
-namespace pgood
-fn wrong(last: Keep) -> u64 needs { Keeping } { match Keeping.get(last) { .Some(t) => parked(move t), .None => 0 } }

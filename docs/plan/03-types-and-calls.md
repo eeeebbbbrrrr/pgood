@@ -4,7 +4,7 @@ How values cross between Postgres and Blood, what each crossing copies, and how 
 
 **What is written by hand is conversion**: reading a value, and building one. What Postgres can do with a value, such as adding two `numeric`s or comparing two texts, is a function of Postgres's own and comes from the generator (`pgapi`, 07).
 
-**Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. Paths are relative to those repositories. **RAN**: compiled and executed on macOS arm64 and Linux x86-64. **CHECKED**: accepted or rejected by `blood check`, not executed. **VERIFIED**: read at the cited symbol. **ASSUMED**: has a probe in section 14. The programs are in [`probes/types/`](../../probes/types/), and `probes/run types` runs them. Statements about Postgres internals without a mark come from its headers and documented behavior.
+**Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. Paths are relative to those repositories. **RAN**: compiled and executed on macOS arm64 and Linux x86-64. **CHECKED**: accepted or rejected by `blood check`, not executed. **VERIFIED**: read at the cited symbol. **ASSUMED**: has a probe in section 14. The programs are deleted; [the last commit that had them](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/types) keeps them, with a stand-in for `pgood` in `common/` (views, handles, builders, flat types, copy counts) that TYPES-W2 to W6 and W13 can start from. Statements about Postgres internals without a mark come from its headers and documented behavior.
 
 No PGOOD library exists. "RAN" refers to probes with the shapes described here, over generated bindings and entry points.
 
@@ -868,7 +868,7 @@ Author code sees none of these except `oid8`.
 
 ## 14. Probes
 
-`probes/run types` reproduces this section. Each probe has a control: a copy that must be recognized as one, a drop callback left out, a read past the end, or an accepted weak form.
+[The deleted probes](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/types) produced this section. Each had a control: a copy that must be recognized as one, a drop callback left out, a read past the end, or an accepted weak form.
 
 Done, on 15.19, 16.15, 17.11, 18.6 and 19rc1, dev and release, unless no server is needed:
 
@@ -915,7 +915,7 @@ Open:
 
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
-| TYPES-W1 | Move the probes to `probes/types/` with negative controls | AR-1 | one command reproduces section 14's results |
+| TYPES-W1 | Move the probes to `probes/types/` with negative controls | AR-1 | **done**, and deleted since (14) |
 | TYPES-W2 | `mint.blood` for views and addresses | RUNTIME-W5, BINDINGS-W6 | rules 1 to 5 of 13.1 each have a test |
 | TYPES-W3 | `cell.blood`, `args.blood`, by-value and `Fixed` types | TYPES-W2, CODEGEN-W4 | round trips for every `Bits` and `Fixed` row |
 | TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | copy-count tests; P15 closed |

@@ -1,1 +1,0 @@
-Package { name: "lifetimes", src: "src", ffi: Ffi { symbols: ["none_*"] } }

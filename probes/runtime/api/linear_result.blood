@@ -1,6 +1,0 @@
-namespace pgood
-/// 02 section 3.4: the alternative with a linear error, which was not chosen.
-pub linear struct PgError { priv p: u64 }
-pub service Db { fn call(n: i32) -> Result<i32, PgError>; }
-pub fn linear_result(n: i32) -> Result<i32, PgError> needs { Db } { let a = Db.call(n)?
-    .Ok(a + 1) }

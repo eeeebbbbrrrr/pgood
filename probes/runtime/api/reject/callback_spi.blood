@@ -1,3 +1,0 @@
-namespace pgood
-/// A callback has `CallbackSafe` and nothing else, so a binding that runs SQL does not compile in one.
-pub fn on_abort() needs { CallbackSafe } fails { Error } { Raw.work(1)? }

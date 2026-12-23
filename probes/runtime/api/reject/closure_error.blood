@@ -1,4 +1,0 @@
-namespace pgood
-pub fn context<T>(line: () -> str, body: () -> T fails Error) -> T fails { Error } {
-    try { body()? } catch { e => fail Error.context(move e, line()) }
-}

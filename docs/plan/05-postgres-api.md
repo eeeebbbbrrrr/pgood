@@ -47,7 +47,7 @@ Snippets below that call a generated operation use its C name. Where an older fr
 |---|---|---|
 | Traits are "strictly pure": a method cannot declare `needs`. No associated types. No generic service operations. | RAN; `compiler/resolve/items.blood` | Decision 2. Generic helpers are free functions over plain operations. |
 | `std.hot` keeps an owned value behind a `u64` handle, but its table has 65,535 usable slots, and a trap leaves a box *taken* until an empty value is put back. | RAN: 200,000 trap-and-drop cycles | `Held<T>` instead (02, section 6.4). The probes below ran with boxes; the callback protocol is the same. |
-| The checker ends the borrows of a `mut` argument only if the callee writes to it. It reads a function's body, across packages too, and not the word `mut`. A service operation has no visible body, so its `mut` always counts. | RAN (`probes/api/lifetimes`), checked; VERIFIED `check_deferred_mut_acquire` in `compiler/own/check/calls.blood` | A hand-written method that makes earlier results stale must write a field of the handle or pass it `mut` to a service operation. Otherwise stale rows compile. |
+| The checker ends the borrows of a `mut` argument only if the callee writes to it. It reads a function's body, across packages too, and not the word `mut`. A service operation has no visible body, so its `mut` always counts. | RAN ([`lifetimes`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api/lifetimes)), checked; VERIFIED `check_deferred_mut_acquire` in `compiler/own/check/calls.blood` | A hand-written method that makes earlier results stale must write a field of the handle or pass it `mut` to a service operation. Otherwise stale rows compile. |
 | A stored value may not hold views, slices or closures, nor `linear` fields. | RAN, checked | State keeps raw or kept handles, not `Text` or `Relation`. |
 | A boxed value made before `fork` works in the child and is private to it. | RAN on macOS | Agrees with 02, section 10.1. |
 | `ereport(ERROR)` zeroes `InterruptHoldoffCount` before the jump. `LWLockRelease` then asserts, or in a release build underflows and blocks interrupts. | VERIFIED `errfinish` in `elog.c`; RAN: an assert-enabled backend aborts in `lwlock.c` without a fix. The release-build half has not run | A release does nothing while an error waits (02, section 2.5). pgrx does the same (`release_unless_elog_unwinding`). |
@@ -262,7 +262,7 @@ pub fn names(cx: pgood.Context, min_id: i64) -> Vec<pgood.Text> from { cx } need
 
 Decisions:
 
-- **SPI's `read_only` flag is chosen as pgrx chooses it**: read-only until the transaction writes. `run` always passes false. Otherwise SPI's own rules apply, unchanged. `query_as_of_start` asks for the read-only form by name. The generator warns when a function declared `stable` or `immutable` calls `run` in its own body. RAN on five majors (`probes/api/spi`): a function that inserts a row and counts with `query` gets 1; the same count with `query_as_of_start` gets 0. Three consequences:
+- **SPI's `read_only` flag is chosen as pgrx chooses it**: read-only until the transaction writes. `run` always passes false. Otherwise SPI's own rules apply, unchanged. `query_as_of_start` asks for the read-only form by name. The generator warns when a function declared `stable` or `immutable` calls `run` in its own body. RAN on five majors ([`spi`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api/spi)): a function that inserts a row and counts with `query` gets 1; the same count with `query_as_of_start` gets 0. Three consequences:
   - **`query` can refuse a write.** `query("insert ..")` fails with `0A000` while the transaction has not written, and works once it has. Authors must use `run` for anything that writes.
   - **`run` always assigns an XID**, even for a statement that writes nothing, because that is how pgrx marks the transaction. pgrx's `get_one` family goes the same way (`Spi::get_one` in `pgrx/src/spi.rs`, read, not run). `query_one` here uses `query`, so a plain read needs no XID, which a standby could not assign.
   - **The test is `GetTopTransactionIdIfAny`.** pgrx asks `GetCurrentTransactionIdIfAny`, which looks only at the current subtransaction, so a function that inserts a row and then counts inside a subtransaction gets 0 (RAN, five majors). The top transaction's XID gives 1, which is what pgrx's own comment on `is_xact_still_immutable` describes.
@@ -297,7 +297,7 @@ priv fn check_dir(v: str) -> Result<(), pgood.GucReject> {
 }
 ```
 
-- Check functions are pure: they run in the postmaster, in parallel worker startup and outside transactions. They become `GUC_check_errmsg` and friends. A trap is written as a `WARNING`, and the value is refused. RAN in a session, in the postmaster and in a starting parallel worker (`probes/api/settings`). A bad value in the configuration file is logged, and the default is used.
+- Check functions are pure: they run in the postmaster, in parallel worker startup and outside transactions. They become `GUC_check_errmsg` and friends. A trap is written as a `WARNING`, and the value is refused. RAN in a session, in the postmaster and in a starting parallel worker ([`settings`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api/settings)). A bad value in the configuration file is logged, and the default is used.
 - **No assign hooks.** They must not fail and run during abort. Instead a generated Blood callback bumps a counter, and `pgood.Session` state declared with `depends: "max_rows"` is rebuilt on next use. Authors who need the hook use `@pg.callback` (section 13).
 - **Scoped changes**: `pgood.with_settings([("work_mem", "64MB")]) { .. }?` uses `NewGUCNestLevel` and `AtEOXact_GUC`. `pgood.set_setting(name, value, .Transaction)?` is a guarded `set_config_option`. pgrx has neither. RAN: the old values are back after success, a Postgres error, a trap and an author failure.
 
@@ -334,7 +334,7 @@ In all four, generated Blood calls the chain through a wrapper. C makes no choic
 - `prev` is moved into `call`, so calling it twice is `use_after_move` (API-P3). It is not `linear`: raising an error or replacing `planner` outright is legitimate. Returning success without calling it breaks the server for all four executor hooks, `ProcessUtility` and `object_access`; the documentation of those hooks says so.
 - "The chain" is the previous hook, else the `standard_` function. `Prev` is one type per hook, not `Prev<T>`: argument and result types differ, and Blood has no associated types to express that.
 - `around` in `ExecutorRun` puts a Blood frame under the whole query. Traps and errors still work, but `before` and `after` are simpler and are what the documentation shows first.
-- **Nesting counters.** `h.depth()` is a counter in Blood. `prev.call` returns a Postgres error as a failure, so the `defer` that lowers the counter runs. RAN (F10, `probes/runtime/hooks`): after three nested failing queries it was right, and a counter without `defer` was 3 too high. A trap skips the `defer`.
+- **Nesting counters.** `h.depth()` is a counter in Blood. `prev.call` returns a Postgres error as a failure, so the `defer` that lowers the counter runs. RAN (F10, [`hooks`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/hooks)): after three nested failing queries it was right, and a counter without `defer` was 3 too high. A trap skips the `defer`.
 
 **Versions.** The argument is one struct per hook with a field per C parameter, so an added parameter does not break a hook that ignores it. Code that names a parameter some majors lack is gated with `@pg.only`. The table shows what changed; it is information, not something PGOOD maintains by hand.
 
@@ -847,7 +847,7 @@ pgrx reaches these only through raw bindings. A search of `pgrx/src` and the exa
 | ID | From | Need |
 |---|---|---|
 | N1 | 02 | Releases that do nothing after an error. **There** (2.5). |
-| N2 | 02 | For a worker's loop: the generated `AbortCurrentTransaction`, restore the context, `Errors.discard`. **Ran** in `probes/api/callbacks`. |
+| N2 | 02 | For a worker's loop: the generated `AbortCurrentTransaction`, restore the context, `Errors.discard`. **Ran** in [`callbacks`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api/callbacks). |
 | N3 | 02 | `Keep` (02, 6.6); `Error.log()`; an error level for `FATAL`; `CallbackSafe` extended with atomics and `set_latch`. |
 | N4 | 03 | A cell reader that detoasts in a service operation and hands a **pure** conversion trait the borrowed bytes. A trait method cannot detoast. `SlotWriter`, `Rows` and row deforming use the same trait. |
 | N5 | 04, 07 | Companion lookup, author services backed by C statics, hook wrappers, `_PG_init` ordering, vtable emission from 01's struct table, and error mapping for `service_wiring` in glue. |
@@ -871,7 +871,7 @@ A15 is answered: anchors hold through `let .Some(x) = .. else`, `Vec`, `Map`, en
 
 ## 17. Probes
 
-Programs are in [`probes/api`](../../probes/api/); `probes/run api` reproduces P1 to P5 with their controls.
+The programs tried designs for the next version (M8) and are deleted. [The last commit that had them](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api) keeps them, with their controls.
 
 Done, Blood 0.0.19, macOS arm64:
 

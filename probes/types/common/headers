@@ -1,5 +1,0 @@
-funcapi.h
-utils/array.h
-utils/expandeddatum.h
-utils/tuplestore.h
-varatt.h

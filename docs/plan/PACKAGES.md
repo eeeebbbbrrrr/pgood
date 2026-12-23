@@ -48,7 +48,7 @@ docs/
 | `tool/postgres` | Downloads and builds installs; runs test servers, and development servers with private images ([06](06-tooling-and-testing.md), section 5) |
 | `tool/base`, `cli`, `project`, `link`, `testing` | What `pgood test` needs ([06](06-tooling-and-testing.md), section 8.7), and the commands of `tool/postgres` |
 | `tool/schema` | The install script and the control file, from plain values (04, section 8). `glue.blood` is still a stand-in |
-| `tool/source`, `schema/src/glue.blood` | Small stand-ins: two annotations, four types, no version gates |
+| `tool/source`, `schema/src/glue.blood` | Small stand-ins: six annotations, four types, no version gates |
 | `tool/headers`, `bindgen` | Complete `pgsys` for five majors, and `pgapi` for all functions with a full contract. No callbacks in it yet |
 | `tool/analyze` | A library, and a program that writes `rules/contracts.jsonl` for five majors. `pgood` does not call it |
 | `tool/rules` | Contracts. No hand-written rules yet |

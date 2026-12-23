@@ -1,8 +1,0 @@
-namespace quiet
-pub fn w() -> u64 needs { api.Spi } fails { api.Error } {
-    let c = api.Spi.connect()?
-    defer api.Spi.finish(move c)
-    let rows = c.query("select 1", [])?
-    let id = c.quiet()
-    id + rows.len()
-}

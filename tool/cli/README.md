@@ -14,6 +14,9 @@ blood build pgood.main -o ../.dev/bin/pgood        # anywhere below the reposito
 cd ../runtime/tests                                # the first project that uses it: the tests of the runtime
 ../../.dev/bin/pgood test                          # the default major
 ../../.dev/bin/pgood test all trap --release       # every major, tests with "trap" in their name
+
+cd ../../tool/testing/live                         # the runner itself, on a project that goes wrong
+PGOOD=$PWD/../../../.dev/bin/pgood blood test
 ```
 
 [`tool/linux/run`](../linux/run) runs all of PGOOD's tests on Linux, in a container with Postgres 15 to 19. It needs only Docker. `PGOOD_LIVE=1 tool/linux/run` also builds a Postgres and runs development servers; without Docker: `PGOOD_LIVE=/an/empty/directory blood test --tag live`.

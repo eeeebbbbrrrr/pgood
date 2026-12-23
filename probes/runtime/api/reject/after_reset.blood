@@ -1,8 +1,0 @@
-namespace pgood
-pub fn after_reset(cx: Context) -> u64 needs { Mem } fails { Error } {
-    let scratch = Mem.child(cx)?
-    defer Mem.delete(move scratch)
-    let label = Mem.text(scratch, "abc")?
-    Mem.reset(mut scratch)
-    Mem.as_str(label)?.len
-}

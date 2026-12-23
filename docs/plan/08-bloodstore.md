@@ -135,7 +135,7 @@ Subscripting is the awkward one. `SubscriptRoutines` has two function pointers, 
 
 | ID | Question | Expected | If not |
 |---|---|---|---|
-| STORE-P1 | Can 03's flat types describe a head, two arrays and bytes, read in place? | **RAN: yes**, once `FlatRef` gained `rest` (`probes/types/flat`) | a hand-written view over `[u8]`, with no `Raw` |
+| STORE-P1 | Can 03's flat types describe a head, two arrays and bytes, read in place? | **RAN: yes**, once `FlatRef` gained `rest` ([`flat`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/types/flat)) | a hand-written view over `[u8]`, with no `Raw` |
 | STORE-P2 | Does the sliced lookup keep its advantage once parsing is included, for `EXTERNAL`, `pglz` and `lz4`? | clearly for the first two | detoast fully under `lz4` |
 | STORE-P3 | How large is the pair index, and where should the hash limit be? | up to twice hstore's | make `bloodstore_pair_ops` the recommendation for `@>` |
 | STORE-P4 | Can the rules express `SubscriptRoutines`? | yes, with one addition | raw, as in section 6 |

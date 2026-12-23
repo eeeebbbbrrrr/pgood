@@ -1,5 +1,0 @@
-u64 lines
-i32 mode
-i32 plain
-i32 depth
-i32 inside

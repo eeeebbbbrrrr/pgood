@@ -1,4 +1,0 @@
-namespace pgood
-fn wrong(cx: Context) -> Option<Text> needs { Mem, Keeping } fails { Error } {
-    with_child(cx) { c => Keeping.get(glue_keep(c, 0)) }?
-}

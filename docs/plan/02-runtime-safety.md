@@ -167,7 +167,7 @@ The questions that could have forced more C, each answered by a program that ran
 
 - **After a trap, can C call Blood again?** Yes. Blood has unwound its own records up to the entry point before it calls C (VERIFIED, `__blood_export_unwind`). `pgood_trapped` is ordinary Blood: it chooses the SQLSTATE, builds the text and leaves an error.
 - **What if that traps too?** Blood calls `blood_host_trap` again, which finds `trapped` set and takes a fixed error (RAN, forced, in a function and in a callback).
-- **What if the entry must not raise?** `PGOOD_CALLBACK` and `PGOOD_LOG` set `back`, and the trap jumps there. A callback then reports the error at `WARNING`. If that report traps as well, the callback ends. The log hook reports nothing (RAN, all of them; `state`, `hooks`).
+- **What if the entry must not raise?** `PGOOD_CALLBACK` and `PGOOD_LOG` set `back`, and the trap jumps there. A callback then reports the error at `WARNING`. If that report traps as well, the callback ends. The log hook reports nothing (RAN, all of them; [`hooks.blood`](../../runtime/tests/src/hooks.blood)).
 - **Can Blood do the work of `pgood_raise` before it returns?** No. The context must move under `ErrorContext` last, because any flush in between would free it. An error that the body swallowed reaches no Blood code at the end.
 - **Is a live Blood frame ever below a jump?** No. Wrappers jump only to themselves. An error is raised after Blood has returned. A trap abandons the frames of its own entry point, which are dead, and lands in the wrapper that called it or in `back`.
 - **What if `ReThrowError` runs out of memory?** Postgres keeps a reserve in `ErrorContext` for that, and no Blood frame is there to be harmed.
@@ -176,7 +176,7 @@ The questions that could have forced more C, each answered by a program that ran
 
 ### 2.4 What Blood does
 
-Everything else is about 150 lines of Blood, [`error.blood`](../../runtime/pgood/error.blood), which generated wrappers use, and [`rt.blood`](../../probes/runtime/common/src/rt.blood), over the same generated bindings that anyone can call.
+Everything else is about 150 lines of Blood, [`error.blood`](../../runtime/pgood/error.blood), which generated wrappers use, and [`raise.blood`](../../runtime/pgood/raise.blood), over the same generated bindings that anyone can call.
 
 - `ok(e)` turns a wrapper's result into `fail Error`, and leaves the `ErrorData` waiting.
 - **The first error waits, and only a cancel replaces it.** A `defer` can fail while an error is on its way out. If the newer error took over, the reason for the cleanup would be lost. A cancel must win, or a translated cancel would be swallowed by a caller's `WHEN OTHERS` (RAN, both, as controls).
@@ -186,7 +186,7 @@ Everything else is about 150 lines of Blood, [`error.blood`](../../runtime/pgood
 
 **Later calls are not refused.** They run on whatever the failure left, as C code after a bare `PG_CATCH` does.
 
-**These rules are checked in every state (AR-12).** [`model`](../../probes/runtime/model/) is a model of them for Blood's `verify` package. In up to three nested calls the program may do anything in any order: call a function that fails or is canceled, call Blood again through C as a function, a callback or the log hook, make an error of its own, recover, discard, ignore, return, fail, trap, and trap again while the trap is reported. All 33,160 states keep four promises:
+**These rules are checked in every state (AR-12).** [`crossing.blood`](../../runtime/tests/src/crossing.blood) is a model of them for Blood's `verify` package. In up to three nested calls the program may do anything in any order: call a function that fails or is canceled, call Blood again through C as a function, a callback or the log hook, make an error of its own, recover, discard, ignore, return, fail, trap, and trap again while the trap is reported. All 33,160 states keep four promises:
 
 1. A cancel is raised in the end, unless it was discarded by name.
 2. Any other error is raised in the end, unless someone recovered.
@@ -210,7 +210,7 @@ fn unpin(b: Buffer) needs { std.Unsafe, pgsys.Headers, pgood.Core } { if !failed
 
 **This is for releases only.** A function that is itself an abort, such as `RollbackAndReleaseCurrentSubTransaction` or `AbortCurrentTransaction`, must run while an error waits. The generator has to tell the two apart (07).
 
-[`leftovers`](../../probes/runtime/leftovers/) checks that nothing leaks, for 11 kinds of handle: buffer pin, page lock, relation, syscache tuple, table scan, active and registered snapshot, row type, file, SPI connection and LWLock. Each was held in a failing statement, in a subtransaction that failed, and outside one that failed, also after errors that leave another resource owner current or a page locked. A background worker with no transaction did the same, where the exit releases. There were no leak warnings.
+[`leftovers`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/leftovers) checked that nothing leaks, for 11 kinds of handle: buffer pin, page lock, relation, syscache tuple, table scan, active and registered snapshot, row type, file, SPI connection and LWLock. Each was held in a failing statement, in a subtransaction that failed, and outside one that failed, also after errors that leave another resource owner current or a page locked. A background worker with no transaction did the same, where the exit releases. There were no leak warnings.
 
 **What still runs after an error:** all Blood code, `MemoryContextDelete` and `pfree`, and any release that no abort does. The last kind is few: kept SPI plans, session-level advisory locks, and wait event sets on 15 and 16.
 
@@ -381,7 +381,7 @@ This is all that error handling itself needs. It says only that the author has d
 
 A loop that skips bad rows must not skip Ctrl-C or `statement_timeout`, and Postgres has already cleared its flag when it raises the cancel. That is why `recover` treats `57014` differently from other errors. It is the only SQLSTATE the runtime knows.
 
-- Nine kinds of loop ended 1 to 3 ms after the timeout (RAN, [`cancel`](../../probes/runtime/cancel/)).
+- Nine kinds of loop ended 1 to 3 ms after the timeout (RAN, [`cancel`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/cancel); [`cancels.blood`](../../runtime/tests/src/cancels.blood) keeps the loops that differ).
 - **A loop that drops every error with `_`** runs to its own end, and then the cancel is raised. That is the programmer's decision. It can still be terminated if it checks for interrupts.
 
 ### 5.3 Rolling back
@@ -545,7 +545,7 @@ pub fn largest(mut last: Keep, t: Text) -> bool needs { Mem, Keeping } fails { E
 
 - `get` lends the value from the handle, and `set` is a service operation that takes the handle `mut`. So a value read before a `set` cannot be used after it, although the `set` freed it.
 - Only glue makes a `Keep`, once per call, anchored to the context that the block lives in. It cannot be stored, returned or made by the author.
-- Nothing is checked at run time. These are compile errors: using a value from `get` after a `set`, storing one, storing the `Keep`, returning it, and making one (`runtime/api`: CHECKED, not run in a server; RUNTIME-P22).
+- Nothing is checked at run time. These are compile errors: using a value from `get` after a `set`, storing one, storing the `Keep`, returning it, and making one ([`api`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/api): CHECKED, not run in a server; RUNTIME-P22).
 - An author with a different need copies the value into Blood memory, or keeps a raw pointer through `pgsys` and is responsible for it.
 
 ## 7. Interrupts, stack and signals
@@ -592,7 +592,7 @@ The reason for the split: an `ERROR` raised after the commit record is written b
 
 ### 8.1 While an error is in flight
 
-**`finally` hooks need no C.** The rest of the hook chain is called through a wrapper, so its error reaches Blood as a value and waits. The body then runs with `CallbackSafe` only. An error of its own does not replace the first (2.4). Running such a body inside `PG_FINALLY` would lose the original error, because `pgood_catch` empties the error stack (V1). RAN (F1, `hooks`).
+**`finally` hooks need no C.** The rest of the hook chain is called through a wrapper, so its error reaches Blood as a value and waits. The body then runs with `CallbackSafe` only. An error of its own does not replace the first (2.4). Running such a body inside `PG_FINALLY` would lose the original error, because `pgood_catch` empties the error stack (V1). RAN (F1, [`hooks`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/hooks)).
 
 **`emit_log_hook`** runs inside `EmitErrorReport` with the message still on the stack, so nothing may be flushed there, and it may be called with no memory left. The body gets no Postgres service at all: it is pure Blood over a borrowed `LogEvent` and writes to a fixed buffer. No guarded wrapper is reachable, so `FlushErrorState` cannot run. Its entry point, `PGOOD_LOG`, touches nothing of Postgres's. A trap in it jumps back there and is not reported. The rest of the chain is called after Blood has returned, because a later hook may raise. RAN (P20). A hook that calls Postgres through a guard loses messages or crashes the backend (RAN, as the control).
 
@@ -728,30 +728,30 @@ A guard costs four to five times a plain call. So:
 
 ## 13. Probes
 
-`probes/run runtime` reproduces everything in the first table. Each program has controls that turn one rule off and show the failure it prevents.
+The programs are gone. What they checked about our own code is in [`runtime/tests`](../../runtime/tests/), run by `pgood test`; the links go to the last commit that had the rest. Each had controls that turned one rule off and showed the failure it prevents. The kept tests were tried the same way: seven rules of the runtime were broken, one at a time, and the tests caught each (RAN, macOS).
 
 Done, on five majors, macOS arm64 with assertions and Linux x86-64 without, with the pinned Blood:
 
-| ID | Question | Result, and program in `probes/runtime/` |
+| ID | Question | Result, and program |
 |---|---|---|
-| RUNTIME-P1 | Does the runtime survive preload and `fork`, including a trap in the postmaster? | RAN: yes, and in 20 backends at once. `fork` |
+| RUNTIME-P1 | Does the runtime survive preload and `fork`, including a trap in the postmaster? | RAN: yes, and in 20 backends at once. [`fork`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/fork), now in [`runtime/tests`](../../runtime/tests/) |
 | RUNTIME-P2 | What happens if saving an error fails? | RAN: contained with the nested guard. Control: without it, `defer` is skipped and the SQLSTATE is lost. [`errors`](https://github.com/eeeebbbbrrrr/pgood/tree/7059b96316ba5693135105c230ae15ccf6b9c20c/probes/runtime/errors), now in [`runtime/tests`](../../runtime/tests/) |
 | RUNTIME-P3 | Do nested subtransactions through bindings alone keep data, owner and context right? | RAN: yes. Three ways to leave one open or end it twice do not compile. `subtransactions` |
 | RUNTIME-P4 | What does a trap in an open subtransaction leave? | RAN: the same as an `ereport` there in C (4.3). `subtransactions` |
 | RUNTIME-P5 | Do recovered errors leak? | RAN: no stray contexts, in one call or in many. [`runtime/tests`](../../runtime/tests/) |
 | RUNTIME-P6 | Do Blood-raised detail and hint survive, with no format injection? | RAN: yes. [`runtime/tests`](../../runtime/tests/) |
-| RUNTIME-P7 | Can Blood state live across calls and be freed by a context? | RAN: yes, also after an error or a cancel. A trap inside strands the box. `state` |
+| RUNTIME-P7 | Can Blood state live across calls and be freed by a context? | RAN: yes, also after an error or a cancel. A trap inside strands the box. [`state`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/state) |
 | RUNTIME-P8 | Can `malloc` be interposed at the final link? | RAN: yes. Slab blocks bypass it through `mmap`. `malloc` |
-| RUNTIME-P9 | Cancel, stack limit, impossible allocation, call costs | RAN: `57014`, `54001`, `53200`; costs in section 11. Controls: unchecked recursion, and a 4 MiB local under `max_stack_depth = 7MB` (H4), kill the backend. `cancel`, `stack`, [`traps`](https://github.com/eeeebbbbrrrr/pgood/tree/7059b96316ba5693135105c230ae15ccf6b9c20c/probes/runtime/traps), `cost` |
-| RUNTIME-P10 | Do the API shapes type-check, and is misuse refused? | RAN without a server: yes, with the expected codes, also for 3.4 and 5.1. Control: a `reset` that hands on only the address is accepted (6.1). `api` |
+| RUNTIME-P9 | Cancel, stack limit, impossible allocation, call costs | RAN: `57014`, `54001`, `53200`; costs in section 11. Controls: unchecked recursion, and a 4 MiB local under `max_stack_depth = 7MB` (H4), kill the backend. [`cancel`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/cancel), `stack`, [`traps`](https://github.com/eeeebbbbrrrr/pgood/tree/7059b96316ba5693135105c230ae15ccf6b9c20c/probes/runtime/traps), `cost` |
+| RUNTIME-P10 | Do the API shapes type-check, and is misuse refused? | RAN without a server: yes, with the expected codes, also for 3.4 and 5.1. Control: a `reset` that hands on only the address is accepted (6.1). [`api`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/api) |
 | RUNTIME-P11 | Does `caps: []` block the thread pool? | RAN (checked): yes. With the cap, the same program compiles. `library` |
-| RUNTIME-P15 | Is a no-throw callback safe during abort, including a trap in it? | RAN: yes, a `WARNING` each. It found that the interrupt counts must be put back (8). `state` |
+| RUNTIME-P15 | Is a no-throw callback safe during abort, including a trap in it? | RAN: yes, a `WARNING` each. It found that the interrupt counts must be put back (8). [`runtime/tests`](../../runtime/tests/) |
 | RUNTIME-P16 | Does `COMMIT` in a procedure leave the call usable? | RAN: a trap after it gives the trap's error and a working session. `subtransactions` |
-| RUNTIME-P20 | Can a Blood body serve `emit_log_hook` safely? | RAN: yes, with a trap in it as well, also while another trap is reported. Control: a guarded call in the hook loses messages or crashes. `hooks` |
-| F1, F10 | Does the first error survive a cleanup that fails, and a nesting counter an error? | RAN: yes, with a `defer` around the call of the chain. `hooks` |
-| RUNTIME-P21 | If releases do nothing after an error, does the abort release everything? | RAN: yes, 11 kinds of handle in three situations, and in a worker without a transaction. Controls: calling through crashes, or loses a page on 19. `leftovers` |
-| R17 | Does a cancel end loops that recover from errors? | RAN: within 3 ms on macOS, unless `_` drops it. `cancel` |
-| AR-12 | Is any error lost, invented, or hidden from a cancel, in any state? | RAN: no, in all states of the model, and the real code agrees with it at every step of two nested calls, callbacks and the log hook included. `model` |
+| RUNTIME-P20 | Can a Blood body serve `emit_log_hook` safely? | RAN: yes, with a trap in it as well, also while another trap is reported. Control: a guarded call in the hook loses messages or crashes. [`runtime/tests`](../../runtime/tests/) |
+| F1, F10 | Does the first error survive a cleanup that fails, and a nesting counter an error? | RAN: yes, with a `defer` around the call of the chain. [`hooks`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/hooks) |
+| RUNTIME-P21 | If releases do nothing after an error, does the abort release everything? | RAN: yes, 11 kinds of handle in three situations, and in a worker without a transaction. Controls: calling through crashes, or loses a page on 19. [`leftovers`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/leftovers) |
+| R17 | Does a cancel end loops that recover from errors? | RAN: within 3 ms on macOS, unless `_` drops it. [`cancel`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/cancel), now in [`runtime/tests`](../../runtime/tests/) |
+| AR-12 | Is any error lost, invented, or hidden from a cancel, in any state? | RAN: no, in all states of the model, and the real code agrees with it at every step of two nested calls, callbacks and the log hook included. [`runtime/tests`](../../runtime/tests/) |
 
 Open:
 
@@ -769,12 +769,12 @@ Open:
 
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
-| RUNTIME-W1 | Clean up P1 to P11 and move them to `probes/runtime/` with negative controls | AR-1 | **done**: `probes/run runtime` |
+| RUNTIME-W1 | Clean up P1 to P11 and move them to `probes/runtime/` with negative controls | AR-1 | **done**; the probes have since become [`runtime/tests`](../../runtime/tests/) or were deleted (13) |
 | RUNTIME-W2 | `pgood.h`, `pgood.c`: wrap, enter, catch, raise. In the generator's prototype already | W1 | P1 to P6 pass on assert builds of five majors (replaces AR-4) |
 | RUNTIME-W3 | `pgood_trapped` in Blood: message parser and SQLSTATE map | W2 | every trap kind has a test with the expected text |
 | RUNTIME-W4 | `Error`, `Report`, `SqlState`, `hand_over`, `recover`, `discard`, `Log`, encoding rules | W2, BINDINGS-W5 | every field round-trips in UTF-8, LATIN1 and SQL_ASCII databases; the model of AR-12 still agrees |
 | RUNTIME-W5 | The `pgood` skeleton: `Mem`, context kinds, `with_child`, `keep_in`, anchors (replaces AR-6) | W2, BINDINGS-W6 | the architecture 4.3 rejection table is a test; leaked contexts are counted after every test |
-| RUNTIME-W6 | Take subtransactions out of the runtime | W1 | **done** in the probes: no file of the runtime names them, and `subtransactions` and `cancel` pass. The generator still has to emit the three signatures of 5.3 |
+| RUNTIME-W6 | Take subtransactions out of the runtime | W1 | **done** in the probes: no file of the runtime names them, and `subtransactions` and `cancel` passed. The generator still has to emit the three signatures of 5.3 |
 | RUNTIME-W7 | `Held`, `CallSite`, `Session`, `Bound`, `Keep` | W5, CODEGEN-W5 | P13; P22; 100,000 queries show no growth; no value is dropped twice or reused under a second type |
 | RUNTIME-W8 | Stack lints: large local arrays, recursion without a check | W2 | each lint has a program it refuses |
 | RUNTIME-W9 | No-throw entry point, `CallbackSafe` | W2 | P15 and P20 through the real API; a callback that runs SQL fails to compile |

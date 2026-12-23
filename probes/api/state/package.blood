@@ -1,1 +1,0 @@
-Package { name: "state", src: "src", ffi: Ffi { symbols: ["st_*"] } }

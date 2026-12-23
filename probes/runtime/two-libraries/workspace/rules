@@ -1,2 +1,0 @@
-macro void SET_VARSIZE(void *p, Size n)
-nothrow SET_VARSIZE

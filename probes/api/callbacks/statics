@@ -1,6 +1,0 @@
-i32 mode
-bool drop_at_end
-bool found
-u64 counters
-u64 lock
-i64 live

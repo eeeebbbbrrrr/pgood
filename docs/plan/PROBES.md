@@ -6,7 +6,7 @@ What we have compiled and run, as opposed to read in source. P1 to P6 came befor
 
 ## P1. Errors, traps and globals across the boundary: works
 
-Source: [`probes/boundary`](../../probes/boundary/). Identical output on all five Postgres versions, in dev and release builds.
+Source: [`probes/boundary`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/boundary). Identical output on all five Postgres versions, in dev and release builds.
 
 - Blood reads Postgres data globals (`work_mem`, `CurrentMemoryContext`) through `@c_symbol` and `std.Unsafe`.
 - A Postgres `ERROR` caught in a C wrapper travels through Blood as a `fails` value, runs `defer`, and is raised again by the C entry point after Blood has returned. The original SQLSTATE and source location survive.
@@ -58,7 +58,7 @@ Counted with regular expressions over the installed server headers (`port`, `com
 
 ## P7. The boundary on Linux, arm64 and x86-64: works
 
-Source: [`probes/boundary`](../../probes/boundary/). Debian 13, clang 19, glibc 2.41, in containers: arm64 in a VM, x86-64 on a Zen 2 desktop. Postgres 15.20, 16.16, 17.12 and 18.7 from the PGDG packages, which are release builds.
+Source: [`probes/boundary`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/boundary). Debian 13, clang 19, glibc 2.41, in containers: arm64 in a VM, x86-64 on a Zen 2 desktop. Postgres 15.20, 16.16, 17.12 and 18.7 from the PGDG packages, which are release builds.
 
 - **P1's checks pass on all four majors, dev and release,** with identical output on both architectures and on macOS: errors keep their SQLSTATE and location, `defer` runs, a trap becomes an `ERROR`, the backend survives, and 20,000 of each in a loop cause no crash.
 - **A version script hides everything else** (arm64). Only the magic function, the SQL functions and their `pg_finfo_*` symbols are exported. GNU ld and lld both do it. Without one, 19 symbols are exported.
@@ -84,7 +84,7 @@ They first ran as a hand-written C extension, now removed. The last column says 
 | F2 | Can a log hook run without touching the message in flight? | Yes, with a fixed buffer and no guarded call. | `runtime/hooks` |
 | F3 | Can a loop of recovered errors be canceled? | Yes (02 section 5.2). Control: the cancel was swallowed. | `runtime/cancel` |
 | F4 | Is a session usable after commit and a trap in a procedure? | Yes. | `runtime/subtransactions` |
-| F5 | Does a generation detect a dead kept value? | Dropped: it was a run-time check. Types refuse the wrong uses instead (02 section 6.6). | `runtime/api`, checked only |
+| F5 | Does a generation detect a dead kept value? | Dropped: it was a run-time check. Types refuse the wrong uses instead (02 section 6.6). | [`api`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/api), checked only |
 | F6 | Does `InterruptHoldoffCount` see page locks and LWLocks? | It did, on every major. The design no longer asks. | removed |
 | F10 | Does a nesting counter survive errors? | Yes, with `defer`. A plain counter was 3 too high after three nested failures. | `runtime/hooks` |
 
@@ -141,11 +141,11 @@ Each spec has the details. "Kept" means that the program is in `probes/`; the ot
 | Binding generator in Blood, with 7,000 or so C wrappers: layouts match C, a test extension runs, what depends on a library that is not installed is left out, with no list of libraries (01) | works; now tested in `tool/bindgen` | 15 to 19, macOS and Linux x86-64 | [`probes/bindings`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings) |
 | Callbacks as the analyzer writes them, joined with generated bindings and C, in real servers: two chained hooks with another extension inside and around them, the callback of an index build, an index access method; an error, a trap and a Postgres error in each, and one callback that may not raise (05: API-23; 07: RULES-W6, W7) | works; the types for results and some arguments still need changes | 15 to 19, macOS and Linux x86-64 | [`probes/bindings/callbacks`](../../probes/bindings/callbacks/) |
 | Misusing Postgres functions: four misuses in C that do damage, each beside the correct use, and type checks that refuse such code or show that no type can (07, RULES-P7) | works | 15 to 19, macOS and Linux x86-64 | [`probes/rules/misuse`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse) |
-| Errors, `fork` after preload, errors while saving an error, nested subtransactions, cancel, traps, stack limit, `malloc` failure (02, section 13) | works; found seven mistakes in 02, now fixed (its table C7 to C13) | 15 to 19, macOS and Linux x86-64 | [`probes/runtime`](../../probes/runtime/) |
-| A model of how errors, cancels and traps cross, tried in every state with Blood's `verify`, and the real code compared with it step by step (00: AR-12; 02, section 2.4) | works; six broken rules are caught | 15 to 19, macOS and Linux x86-64 | [`probes/runtime/model`](../../probes/runtime/model/) |
-| Text, arrays, `Pod` views, NULLs, both kinds of set-returning function, parked aggregate states, flat types, UTF-8 checks (03: P1 to P6, P13, P14, P17; 08: STORE-P1) | works; element-by-element writes are slower than planned | 15 to 19, macOS and Linux x86-64 | [`probes/types`](../../probes/types/) |
+| Errors, `fork` after preload, errors while saving an error, nested subtransactions, cancel, traps, stack limit, `malloc` failure (02, section 13) | works; found seven mistakes in 02, now fixed (its table C7 to C13) | 15 to 19, macOS and Linux x86-64 | [`probes/runtime`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime); our own code: [`runtime/tests`](../../runtime/tests/) |
+| A model of how errors, cancels and traps cross, tried in every state with Blood's `verify`, and the real code compared with it step by step (00: AR-12; 02, section 2.4) | works; six broken rules are caught | 15 to 19, macOS and Linux x86-64 | [`runtime/tests`](../../runtime/tests/) |
+| Text, arrays, `Pod` views, NULLs, both kinds of set-returning function, parked aggregate states, flat types, UTF-8 checks (03: P1 to P6, P13, P14, P17; 08: STORE-P1) | works; element-by-element writes are slower than planned | 15 to 19, macOS and Linux x86-64 | [`probes/types`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/types) |
 | One source projected for each major, generated SQL in order, tombstones for removed symbols, `@derive` limits, slot layout (04) | works | 15 to 19, macOS and Linux x86-64 | [`probes/codegen`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/codegen) |
-| Chained hook, FDW with state, LWLock guard, worker, SPI's `read_only` rule, settings; 23 wrong programs refused (05) | works | 15 to 19, macOS and Linux x86-64 | [`probes/api`](../../probes/api/) |
+| Chained hook, FDW with state, LWLock guard, worker, SPI's `read_only` rule, settings; 23 wrong programs refused (05) | works | 15 to 19, macOS and Linux x86-64 | [`probes/api`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api) |
 | CLI in Blood, `pkg/pg` over a socket, relocated image, a server test runner, editor service, parallel builds, the Linux link, ASan, Valgrind (06: R1 to R11, P1 to P3, P5, P8) | works | 15 to 19, macOS and Linux x86-64 | [`probes/tooling`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/tooling) |
 
 ## Hazards found on the way

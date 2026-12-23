@@ -1,2 +1,0 @@
-namespace pgood
-fn wrong(cx: Context) -> u64 { parked(glue_keep(cx, 0)) }

@@ -545,7 +545,7 @@ The runner needs these properties from an annotation. 04 owns the spelling.
 | `upgrade_from: "1.0"` | Create the extension at that version, run the test's `before` SQL, update, then run the test (04 section 11.5) |
 | `timeout: N` | Seconds |
 | `sessions: N` | The test is a script over several connections (8.6) |
-| `leaks: allow` | Skip the leak check, with a reason |
+| `leaks: "reason"` | Skip the leak check, and say why |
 
 **Tests use plain `assert`.** A failure traps, the entry point turns the trap into an `ERROR` with the file and line, the transaction rolls back, and only that test fails. The trap skips `defer` and leaks a little, which does not matter in a throwaway server. The runner skips the leak checks of 8.4 for a test that already failed. There is no `pgood.check`.
 
@@ -607,7 +607,7 @@ Locking, visibility, invalidation and background workers need more than one conn
 
 ### 8.7 What exists
 
-[`tool/cli`](../../tool/cli/) runs the tests of the runtime ([`runtime/tests`](../../runtime/tests/)): 22 in a server and one pure, on five majors, dev and release (RAN, macOS arm64 and Linux x86-64). It has `[SEL...] [FILTER...]`, `--list`, `-j`, `-x`, `--seed`, `--timeout`, `--release` and `--keep`, plus `--pg-config` and `-C`. A crash, a hang, a hang that ignores its cancel, a wrong SQLSTATE and interrupts left held were each reported for the right test, also with two tests crashing among eight sessions (RAN on macOS, by hand, on a project made to fail; no kept test covers that yet).
+[`tool/cli`](../../tool/cli/) runs the tests of the runtime ([`runtime/tests`](../../runtime/tests/)): 38 in a server and four pure, on five majors, dev and release (RAN, macOS arm64 and Linux x86-64). It has `[SEL...] [FILTER...]`, `--list`, `-j`, `-x`, `--seed`, `--timeout`, `--release` and `--keep`, plus `--pg-config` and `-C`. [`tool/testing/live`](../../tool/testing/live/) runs it on a project made to fail: a trap, a wrong SQLSTATE, an error that did not come, interrupts left held, two crashes, a hang, a hang that ignores its cancel, and a server that does not start, each reported for the right test (RAN on both).
 
 | | Time on an M4 Pro, Postgres 18.6 |
 |---|---|
@@ -618,13 +618,15 @@ Locking, visibility, invalidation and background workers need more than one conn
 
 It differs from this section so far:
 
-- **Annotations are read by a stand-in for `tool/source`** (4.4, TOOLING-5): [`scan.blood`](../../tool/source/src/scan.blood), a small reader that knows Blood's strings, comments and brackets. It finds `@pg.test`, with `sqlstate` and `error`, and `@pg.fn`, on a `pub fn` whose parameters and result are `i32`, `i64`, `bool` or `str`. Any other `@pg.` annotation is an error, so nothing is ignored in silence. There are no gates: the same source must build on every major.
+- **Annotations are read by a stand-in for `tool/source`** (4.4, TOOLING-5): [`scan.blood`](../../tool/source/src/scan.blood), a small reader that knows Blood's strings, comments and brackets. It finds `@pg.test`, with `sqlstate`, `error`, `conf` and `leaks`, and `@pg.fn`, on a `pub fn` whose parameters and result are `i32`, `i64`, `bool` or `str`; `@pg.init`; and one form each of two others: `@pg.callback` for a memory context's reset callback and `@pg.hook(emit_log, before)`, which take the raw address as a `u64`. `@pg.callback_addresses` marks an `extern service` that names C entry points, so that glue provides it. Any other `@pg.` annotation is an error, so nothing is ignored in silence. There are no gates: the same source must build on every major.
 - **`@pg.fn` gives a plain function, not a member of an extension.** There is no `CREATE EXTENSION` until 04 generates one, so 8.3 does not hold yet.
+- **Settings.** Tests with equal `conf` share a server, and the servers run one after the other. The library is found by the project's name, so `conf: "shared_preload_libraries=NAME"` preloads it. Tests whose server does not start are reported as not run.
+- **Dependencies.** The project's `package.lock` names the Blood packages that it uses. The runner writes the file if there is none.
 - **Installs come from `--pg-config`, `PGOOD_PG_CONFIG` or `pgood init`.** No image is made for tests yet: the library is loaded by its path.
 - **The runner's own checks after a test** are `pgood_call`, the transaction level, the interrupt counts and saved errors. Memory growth and Postgres's leak warnings are not checked.
-- A cancel is the session's `statement_timeout`. After 5 s more the backend gets `SIGQUIT`, which restarts the server's other sessions; their tests run again.
+- A cancel is the session's `statement_timeout`. After as long again, but at most 5 s, the backend gets `SIGQUIT`, which restarts the server's other sessions; their tests run again.
 - The keys of `pgood.toml` are `[postgres] versions` and `default`, and `[test] timeout` and `jobs`. Others are refused.
-- No `--json`, `--junit`, `conf`, `isolated`, `serial`, `sessions` or `skip`.
+- No `--json`, `--junit`, `isolated`, `serial`, `sessions` or `skip`.
 
 **Faults.** A test can make the runtime fail at two points, saving an error and reporting a trap, with `pgood.inject`. Shipped code has [a function that returns false](../../runtime/pgood/fault.blood) there; a test build replaces that file. Section 10 describes the general form.
 
