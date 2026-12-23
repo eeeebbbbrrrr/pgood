@@ -4,7 +4,7 @@ This document settles what the subsystem specs share: package boundaries, the er
 
 **Evidence.** Blood 0.0.19; compiler and std source cited at commit `ffbc467`; pgrx 0.20.1. Paths are relative to those repositories.
 
-- **RAN**: compiled, and executed unless the text says "checked". macOS arm64, and mostly Linux x86-64.
+- **RAN**: compiled, and executed unless the text says "checked". macOS arm64, and mostly Linux x86-64. The suites that took over from the probes also ran on Linux arm64.
 - **VERIFIED**: read in source, at the symbol cited.
 - **ASSUMED**: neither. Each has a probe in [section 11](#11-probes).
 
@@ -715,7 +715,7 @@ Open:
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
 | AR-1 | Move A1 to A9 into `probes/` with one runner | none | **Done.** `probes/run` reproduced every RAN claim in section 11, with its controls. Most of those probes are deleted since; section 11 links to them |
-| AR-2 | Run P1, P2 and A1 to A9 on Linux x86-64 and arm64, majors 15 to 19 | AR-1 | results recorded; A11 closed |
+| AR-2 | Run P1, P2 and A1 to A9 on Linux x86-64 and arm64, majors 15 to 19 | AR-1 | results recorded; A11 closed. **Done**: all suites pass on both, on 15 to 19 |
 | AR-3 | Close A13, A15 and A16 | AR-1 | **Done.** A13 and A16 have results; A15 adopted the lint in 4.3 |
 | AR-11 | The lint of 4.3 in `pgood check` | TOOLING-5 | the five programs of 4.3 are refused, and their fixed forms accepted |
 | AR-9 | Rejection suite | RUNTIME-W5 | every row of the 4.3 table, and every rejection in 07 section 6, is a test . The 4.3 table is ([`misuse`](../../tool/testing/live/misuse/)); 07's rows are open |

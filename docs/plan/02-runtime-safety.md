@@ -749,7 +749,7 @@ Open:
 
 | ID | Question | Smallest program | Expected | Fallback |
 |---|---|---|---|---|
-| RUNTIME-P12 | Do they hold on Linux arm64? | The same suite | same results | none needed so far |
+| RUNTIME-P12 | Do they hold on Linux arm64? **Yes** (RAN, `runtime/tests`) | The same suite | same results | none needed so far |
 | RUNTIME-P13 | Can `CallSite.state<T>` be generic over `Held` with a fallible closure? | The section 6.4 example | compiles, runs | glue generates one accessor per `@pg.state` type |
 | RUNTIME-P14 | Does `errsave` through a wrapper work with `pg_input_is_valid` and `COPY ... ON_ERROR ignore`? | A type whose `parse` fails | soft failure on 16 and later | errors stay hard; documented |
 | RUNTIME-P17 | Does a failed `_PG_init` recover on the next load? | Fail once, then succeed | one set of GUCs and hooks | refuse to load again in that backend |

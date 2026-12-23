@@ -678,7 +678,7 @@ C does not say whether a callback is required. For 05's "missing required member
 
 | | macOS arm64 | Linux |
 |---|---|---|
-| Status | RAN | RAN on x86-64 with PGDG's packages; ASSUMED on arm64 |
+| Status | RAN | RAN on x86-64 and arm64 with PGDG's packages |
 | `char` | signed | unsigned on arm64; both map to `u8` |
 | Reading exports | Mach-O | ELF `.dynsym` |
 | Discarding wrappers | `-dead_strip` | `--gc-sections` |
@@ -712,7 +712,7 @@ Open:
 
 | ID | Question | Smallest program | Expected | If not |
 |---|---|---|---|---|
-| BINDINGS-P1 | Does all of this hold on Linux arm64? (x86-64: yes, RAN) | The generator and live test with distribution packages | same results | per-platform fixes in passes 1 and 7; `nm`; one wrapper object per function |
+| BINDINGS-P1 | Does all of this hold on Linux arm64? **Yes**, as on x86-64 (RAN, `tool/linux/run`) | The generator and live test with distribution packages | same results | per-platform fixes in passes 1 and 7; `nm`; one wrapper object per function |
 | BINDINGS-P2 | Is the JSON usable from clang 16 to the newest release? | Pass 3 and the witnesses under each version | witnesses pass | per-version readers, or the parser over `clang -E` |
 | BINDINGS-P3 | Do type witnesses hold for all functions and fields? | Generate them for five majors | no failures | list exceptions; each is a parser bug or a documented C quirk |
 | BINDINGS-P5 | Can one service hold about 3,000 `@c_symbol` functions? | `Builtins` for 18.6; call `int4pl` | builds; unreached names not linked | C table from name to address |

@@ -998,7 +998,7 @@ Open:
 
 | ID | Question | Smallest program | Expected | Fallback |
 |---|---|---|---|---|
-| TYPES-P7 | Do P1 to P4 hold on Linux arm64? On x86-64 they do. | the same suite | same results | per-platform layout self-test; positional writes only |
+| TYPES-P7 | Do P1 to P4 hold on Linux arm64? **Yes**, as on x86-64 (RAN, `runtime/tests`) | the same suite | same results | per-platform layout self-test; positional writes only |
 | TYPES-P9 | Is a pure Blood `jsonb` reader equal to `JsonbIterator`? | walk 100,000 generated documents both ways, on 15 and 19 | same event streams | one generated call per node |
 | TYPES-P10 | Is `bind.Pack` output the same in dev and release, across OSes and Blood versions? | golden files | identical bytes | our own codec for stored types |
 | TYPES-P11 | Does `Expanded<f64>` pass a read-write array through Blood? Reading through `[f64]` and PL/pgSQL's side of it are settled (8.3, `arrays`). | PL/pgSQL loop with 10,000 appends, on 18 | at most one copy | flatten once per call, documented |

@@ -814,7 +814,7 @@ Tutorial, guide by task, reference and a "for pgrx users" page. Every Blood bloc
 |---|---|---|
 | `blood test` in `tool/`, `pgood test all` in the runtime, the bindings and the examples | every change that touches them | macOS arm64, majors 15 to 19 |
 | `tool/linux/run`: the same in a container, with Postgres from its Debian packages | before a change to linking, builds or bindings counts as done | Linux x86-64; arm64 now and then |
-| `tool/testing/live` | a change to the test runner | macOS |
+| `tool/testing/live` | a change to the test runner, or to upgrades | macOS, and Linux with `PGOOD_LIVE=1`. One build can take 2 GB and ten run at once, so a machine with 12 GB is too small for them together |
 | Faults, Valgrind, ASan, `debug_discard_caches=1`, long leak runs | before a release | Linux x86-64 |
 | A clean machine: install, `init`, `new`, `test`, `package`, offline rebuild | before a release | a fresh container |
 | Everything, with the new version | a new Blood (00 section 8), a new Postgres minor or major | both |
