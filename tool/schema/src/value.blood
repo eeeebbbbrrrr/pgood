@@ -34,11 +34,11 @@ priv fn handle(t: str) -> Option<(str, str, str)> {
 /// `T` of `open`T`close`.
 priv fn inside(t: str, open: str, close: str) -> Option<str> { if t.starts_with(open) && t.ends_with(close) { .Some(t[open.len()..t.len() - close.len()].trim().clone()) } else { .None } }
 priv fn unviewed(t: str) -> str { if t.starts_with("view ") { t[5..t.len()].trim().clone() } else { t.clone() } }
-/// The SQL type of an array's elements.
-priv fn element(t: str) -> Option<str> {
+/// The SQL type of an array's elements. `made`: of an array that Blood makes, whose elements can be Blood's own values.
+priv fn element(t: str, made: bool) -> Option<str> {
     if t == "i8" { return .None }
     if by_value(t) is .Some(v) { return .Some(v.sql.clone()) }
-    match t { "pgood.Text" | "str" => .Some("text"), "pgood.Bytea" => .Some("bytea"), _ => .None }
+    match t { "pgood.Text" => .Some("text"), "pgood.Bytea" => .Some("bytea"), "str" if made => .Some("text"), "Vec<u8>" if made => .Some("bytea"), _ => .None }
 }
 
 /// One parameter. `c` and `gives` are the types and the values of what C passes, `abi` the types that Blood sees.
@@ -68,11 +68,11 @@ pub fn taken(typ: str, n: u64, strict: bool) -> Option<Taken> {
     } else if handle(t) is .Some((sql, name, as_)) {
         k = Taken { sql, abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: "pgood.$name.from_datum(cx_, pgsys.Datum { v: a$n })$as_", null: "a$n == 0" }
     } else if inside(t, "pgood.Array<", ">") is .Some(e) {
-        let .Some(sql) = element(e) else { return .None }
+        let .Some(sql) = element(e, false) else { return .None }
         k = Taken { sql: "$sql[]", abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: "pgood.array_in<$e>(cx_, a$n)", null: "a$n == 0" }
     } else if inside(t, "[", "]") is .Some(e) {
         if by_value(e) is .None { return .None }
-        let .Some(sql) = element(e) else { return .None }
+        let .Some(sql) = element(e, false) else { return .None }
         k = Taken { sql: "$sql[]", abi: ["u64", "i32", "bool"], c: ["uint64", "int", "bool"], before: "\tArrayType  *v$n = ${unless_null}PG_GETARG_ARRAYTYPE_P($n);\n", value: "pgood.elements_in<$e>(cx_, a$n, a${n}_1, a${n}_2)?", null: "a$n == 0", fallible: true }
         let gives: Vec<str> = ["(uint64) ARR_DATA_PTR(v$n)", "ArrayGetNItems(ARR_NDIM(v$n), ARR_DIMS(v$n))", "array_contains_nulls(v$n)"]
         k.gives = if strict { move gives } else { ["v$n ? $g : 0" for g in gives] }
@@ -99,8 +99,8 @@ pub fn given(typ: str) -> Option<Given> {
     if handle(t) is .Some((sql, _, as_)) { return .Some(word(sql, if as_.is_empty() { "x.datum().v" } else { "x.text().datum().v" }, false)) }
     if t == "str" { return .Some(word("text", "pgood.text_out(x)?", true)) }
     if t == "[u8]" || t == "Vec<u8>" { return .Some(word("bytea", "pgood.bytes_out(x)?", true)) }
-    if inside(t, "pgood.Array<", ">") is .Some(e) { return .Some(word("${element(e)?}[]", "x.datum().v", false)) }
+    if inside(t, "pgood.Array<", ">") is .Some(e) { return .Some(word("${element(e, false)?}[]", "x.datum().v", false)) }
     let e = inside(t, "Vec<", ">") ?? inside(t, "[", "]") ?? ""
     let one = inside(e, "Option<", ">") ?? e
-    .Some(word("${element(one)?}[]", "pgood.array_out<$e, $one>(x)?", true))
+    .Some(word("${element(one, true)?}[]", "pgood.array_out<$e, $one>(x)?", true))
 }

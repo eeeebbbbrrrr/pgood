@@ -45,6 +45,8 @@ impl IntoCell for Text { fn emit(x: Text, k: Cell -> ()) { k(.Word(x.v.d)) } }
 impl IntoCell for Bytea { fn emit(x: Bytea, k: Cell -> ()) { k(.Word(x.v.d)) } }
 impl Shaped for str { fn shape() -> Shape { shape_of<Text>() } }
 impl IntoCell for str { fn emit(x: str, k: Cell -> ()) { k(.Text(x)) } }
+impl Shaped for Vec<u8> { fn shape() -> Shape { shape_of<Bytea>() } }
+impl IntoCell for Vec<u8> { fn emit(x: Vec<u8>, k: Cell -> ()) { k(.Bytes(x)) } }
 impl<T: IntoCell> IntoCell for Option<T> { fn emit(x: Option<T>, k: Cell -> ()) { match x { .Some(v) => IntoCell.emit(v, k), .None => k(.Null) } } }
 
 /// An array as Postgres passed it.
@@ -63,8 +65,8 @@ pub fn Array.to_vec<T: Element + Shaped + Copy>(move a: Array<T>) -> Vec<Option<
 }
 /// The length of each dimension. An empty array has none.
 pub fn Array.dims<T: Shaped>(move a: Array<T>) -> [i32] from { a } needs { Mem } fails { Error } { Mem.elements(a.v, shape_of<T>())?.dims }
+/// `d` must be the datum of such an array, and last as long as `cx`.
 pub fn array_in<T>(cx: Context, d: u64) -> Array<T> from { cx } needs { std.Unsafe } { Array { v: Contents { d, at: cx } } }
-pub fn Array.from_datum<T>(cx: Context, d: pgsys.Datum) -> Array<T> from { cx } needs { std.Unsafe } { Array { v: Contents { d: d.v, at: cx } } }
 pub fn Array.datum<T>(a: Array<T>) -> pgsys.Datum { pgsys.Datum { v: a.v.d } }
 
 /// Out parameters of one call.

@@ -11,6 +11,8 @@ namespace runtime_tests
 @pg.fn pub fn same_float4s(xs: [f32]) -> [f32] { xs }
 @pg.fn pub fn same_oids(xs: [pgsys.Oid]) -> [pgsys.Oid] { xs }
 @pg.fn pub fn words(s: str) -> Vec<str> { [w.to_owned() for w in std.text.split_views(s, " ")] }
+@pg.fn pub fn halves(b: [u8]) -> Vec<Vec<u8>> { let m = b.len() / 2
+    [b[0..m].to_vec(), b[m..b.len()].to_vec()] }
 @pg.fn pub fn without_empty(xs: pgood.Array<pgood.Text>) -> Vec<Option<pgood.Text>> needs { pgood.Mem } fails { pgood.Error } {
     let out: Vec<Option<pgood.Text>> = []
     for x in xs.to_vec()? { if x is .Some(t) && t.size()? == 0 { out.push(.None) } else { out.push(x.clone()) } }
@@ -33,6 +35,7 @@ pub fn elements_are_read_in_place_and_written() needs { pgsys.Raw } fails { pgoo
 @pg.test
 pub fn elements_of_any_length_and_null() needs { pgsys.Raw } fails { pgood.Error } {
     assert query("select words('one twö three')")? == "{one,twö,three}"
+    assert query("select halves('abcd') = array['ab', 'cd']::bytea[]")? == "t"
     assert query("select without_empty('{a,\"\",NULL,bcd}')")? == "{a,NULL,NULL,bcd}"
     assert query("select without_empty(array[repeat('x', 100000), '']) = array[repeat('x', 100000), null]")? == "t"
     assert query("select format('%s %s', count_nulls('{1,NULL,3,NULL}'), count_nulls('{}'))")? == "2 0"
