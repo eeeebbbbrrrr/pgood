@@ -8,7 +8,9 @@ PGOOD_LIVE= blood test || bad=1
 [ -z "$PGOOD_LIVE" ] || blood test --tag live --timeout 900 || bad=1
 blood build pgood.main -o /tmp/pgood/.dev/bin/pgood
 /tmp/pgood/.dev/bin/pgood init
-for p in $(find .. -name pgood.toml); do
+for p in $(find .. -name pgood.toml -not -path "*/testing/live/*"); do      # that one is made to fail; its own test runs it
   echo "== ${p%/pgood.toml}"; /tmp/pgood/.dev/bin/pgood test all -C "${p%/pgood.toml}" "$@" || bad=1
 done
+# After the others, which made the bindings: Blood gives each test only so long.
+(cd testing/live && PGOOD=/tmp/pgood/.dev/bin/pgood blood test --timeout 120) || bad=1
 exit $bad

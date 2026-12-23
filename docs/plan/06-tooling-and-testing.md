@@ -612,9 +612,10 @@ Locking, visibility, invalidation and background workers need more than one conn
 | | Time on an M4 Pro, Postgres 18.6 |
 |---|---|
 | First run: bindings, wrappers, build, cluster | 12 s |
-| Nothing changed | 1.0 s |
-| One test edited | 1.5 s |
-| Five majors, nothing changed | 5 s |
+| Nothing changed | 3.7 s, of which 1.1 s in two servers |
+| One test edited, and only its file's tests run | 1.4 s |
+| Five majors, nothing changed | 12 s |
+| [`tool/testing/live`](../../tool/testing/live/) | 9 s, mostly waiting for the hangs |
 
 It differs from this section so far:
 
@@ -628,7 +629,7 @@ It differs from this section so far:
 - The keys of `pgood.toml` are `[postgres] versions` and `default`, and `[test] timeout` and `jobs`. Others are refused.
 - No `--json`, `--junit`, `isolated`, `serial`, `sessions` or `skip`.
 
-**Faults.** A test can make the runtime fail at two points, saving an error and reporting a trap, with `pgood.inject`. Shipped code has [a function that returns false](../../runtime/pgood/fault.blood) there; a test build replaces that file. Section 10 describes the general form.
+**Faults.** A test can make the runtime fail at three points, saving an error, reporting a trap and reporting a callback's error as a `WARNING`, with `pgood.inject`. Shipped code has [a function that returns false](../../runtime/pgood/fault.blood) there; a test build replaces that file. Section 10 describes the general form.
 
 ## 9. Other suites
 

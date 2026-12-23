@@ -1,6 +1,6 @@
 # Probes
 
-**This directory is being emptied.** What is left checks code that PGOOD keeps: the generator and the analyzer. `runtime/common` is shared setup for the callbacks, codegen and cost probes. Each check moves to `blood test` or `pgood test`, and its directory is then deleted. Add nothing here. Probes that only answered a question are already gone; [PROBES.md](../docs/plan/PROBES.md) and the specs have the answers.
+**This directory is being emptied.** What is left checks code that PGOOD keeps: the generator and the analyzer. `runtime/common` is shared setup for the callbacks probe. Each check moves to `blood test` or `pgood test`, and its directory is then deleted. Add nothing here. Probes that only answered a question are already gone; [PROBES.md](../docs/plan/PROBES.md) and the specs have the answers.
 
 ## Running them
 
