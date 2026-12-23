@@ -43,16 +43,30 @@ priv fn upgrade_command(only: Option<str>, force: bool, o: InProject) -> u8 need
     let j = job(["all"], o.directory)?
     let c = j.p.settings.control.clone()
     let all: Vec<Drafted> = []
+    let (there, open): (Vec<str>, Option<str>) = ([], .None)
     for i in j.installs {
         let m = project.plan(j.p, j.w, i, true, j.paths)?
         if m.past.released.is_empty() { fail base.Stop { code: 1, why: "no version of ${c.name} is recorded yet. Do that when you publish one: pgood release" } }
         if m.past.standing(c.version, m.script) is .Other { fail base.Stop { code: 1, why: "pg${i.major}: ${c.version} has been released with other SQL. Raise `version` in pgood.toml first" } }
         let from = begins(m.past, c, only, force)?
-        if from.is_empty() { continue }
+        if from.is_empty() {
+            for s in m.past.steps { if s.to == c.version && !there.contains(s.file) { there.push(s.file.clone()) } }
+            if open is .None { open = unfinished(m.past, c.version) }
+            continue
+        }
         if !o.json { note("pg${i.major}  comparing ${std.text.join(from, ", ")} with ${c.version}") }
         for d in drafts_for(j, m, i, from)? { all.push(d.clone()) }
     }
-    if all.is_empty() { if !o.json { note("Every released version has a way to ${c.version} already.") }; return 0 }
+    if all.is_empty() {
+        if there.is_empty() { if !o.json { note("There is no version before ${c.version} to upgrade from.") }; return 0 }
+        // It has not been run now, so nothing is said about whether it is right.
+        if !o.json {
+            note("${std.text.join(there, ", ")} ${if there.len() == 1 { "is" } else { "are" }} there already, and nothing was written.")
+            if open is .Some(why) { note("Not finished: $why") }
+            note("`pgood test` runs ${if there.len() == 1 { "it" } else { "them" }} and says whether anything is missing. `pgood upgrade --force` writes anew, and loses what you changed.")
+        }
+        return if open.is_some() { 1 } else { 0 }
+    }
     let from: Vec<str> = []
     for d in all { if !from.contains(d.from) { from.push(d.from.clone()) } }
     let bad: u8 = 0

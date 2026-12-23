@@ -23,7 +23,7 @@ test "everything that Postgres can change is changed, on every major, and users 
         assert did(["test", "-C", dir.clone()]).contains("`pgood upgrade` writes it")
         let out = did(["upgrade", "-C", dir.clone()])
         std.test.expect(if out.contains("written. An upgrade from 1 with it equals a new 2 on ") && !out.contains("DECIDE") && !out.contains("not finished") { "written" } else { out.clone() }, "written")
-        assert did(["upgrade", "-C", dir.clone()]).contains("has a way to 2 already")
+        assert did(["upgrade", "-C", dir.clone()]).contains("there already, and nothing was written.\n`pgood test` runs ")
         assert did(["upgrade", "1", "-C", dir.clone()]).contains("is there already")
         assert did(["test", "all", "-C", dir.clone()]).split("upgrade  1 passed, from 1 ").len() > 1
 
@@ -54,6 +54,8 @@ test "what could lose data is asked, and never written as a statement" {
             std.test.expect(if out.contains(about) { about.clone() } else { out.clone() }, about)
         }
         for l in text_of("$dir/sql/asked--1--2.sql").split("\n") { assert !l.starts_with("DROP TABLE") && !l.contains("DROP COLUMN") || l.starts_with("--") }
+        let again = did(["upgrade", "-C", dir.clone()])
+        assert again.starts_with("code(1)") && again.contains("is there already") && again.contains("Not finished: sql/asked--1--2.sql:")
         assert did(["test", "-C", dir.clone()]).contains("has to be decided") && did(["release", "-C", dir.clone()]).contains("has to be decided")
     }
 }
