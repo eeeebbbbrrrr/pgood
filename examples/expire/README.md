@@ -32,7 +32,7 @@ expire.database = 'shop'
 expire.every = '10min'
 ```
 
-`pgood.toml` has such settings for the server of `pgood run`, where the worker looks every five seconds. If the database or the extension is made after the start of the server, the worker finds it at its next try, ten seconds later at most.
+`pgood.toml` has such settings for the server of `pgood run`, where the worker looks every five seconds. If the database is made after the start of the server, the worker finds it ten seconds later at most.
 
 ## What it shows
 

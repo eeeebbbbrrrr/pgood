@@ -1,0 +1,7 @@
+/// One notification for each table that a transaction changed.
+Package {
+    name: "announce"
+    src: "src"
+    ffi: Ffi {}
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}

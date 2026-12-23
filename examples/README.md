@@ -13,6 +13,7 @@ Each is a complete extension with its tests. Its README says what it does, what 
 | [`stamps`](stamps) | trigger functions, for tables and for events |
 | [`survey`](survey) | queries from a function, through SPI |
 | [`attempt`](attempt) | errors that are caught, and subtransactions |
+| [`announce`](announce) | what happens when a transaction ends, and `NOTIFY` |
 | [`expire`](expire) | a background worker, with settings and a table of its own |
 | [`bloodstore`](bloodstore) | all of it together: a map type like `hstore` |
 

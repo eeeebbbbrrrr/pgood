@@ -1,0 +1,151 @@
+/// Tells listeners what a transaction changed: one notification for each table, sent when it commits.
+///
+/// `NOTIFY` in a trigger sends one for each row. Here a trigger only counts, and the commit sends. What a subtransaction did is
+/// counted apart until it ends, because it can be rolled back alone.
+namespace announce
+
+/// What one subtransaction did to one table. It is in the memory of the transaction, and gone with it.
+@derive(Copy) @repr(C) priv struct Change { next: std.ffi.MutPtr<Change>, channel: std.ffi.MutPtr<u8>, table: pgsys.Oid, part: u32, inserted: i64, updated: i64, deleted: i64 }
+/// Where the address of the latest change is. The ones of the innermost subtransaction come first.
+@derive(Copy) priv struct Changes { first: std.ffi.MutPtr<std.ffi.MutPtr<Change>> }
+
+/// A variable of the session, which Postgres keeps under a name. The trigger and the callbacks find the same one.
+@pg.init
+pub fn start() needs { pgsys.Raw, callbacks.RegisterXactCallback_callback_given, callbacks.RegisterSubXactCallback_callback_given } fails { pgood.Error } {
+    let first = std.ffi.MutPtr.from_raw<()>(changes()?.first.raw())
+    pgsys.RegisterXactCallback(std.ffi.CFn.from_raw(callbacks.RegisterXactCallback_callback_given.address()), first)?
+    pgsys.RegisterSubXactCallback(std.ffi.CFn.from_raw(callbacks.RegisterSubXactCallback_callback_given.address()), first)?
+}
+fn changes() -> Changes needs { pgsys.Raw } fails { pgood.Error } { Changes { first: std.ffi.MutPtr.from_raw(pgsys.find_rendezvous_variable(std.ffi.MutPtr.from_raw(c"announce changes".as_ptr()))?.raw()) } }
+
+/// `create trigger .. after insert or update or delete on t for each row execute function announce('channel')`.
+@pg.trigger
+pub fn announce(t: pgapi.TriggerData) -> pgood.TriggerResult needs { pgapi.Backend, pgapi.Fields, pgsys.Raw } fails { pgood.Error } {
+    let d = t.get()
+    let g = d.tg_trigger.read()
+    if g.tgnargs != 1 { fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "announce takes the name of a channel") }
+    let what = d.tg_event & pgsys.TRIGGER_EVENT_OPMASK.to_u32()
+    let cx = pgsys.Globals.TopTransactionContext().read()
+    let c: std.ffi.MutPtr<Change> = std.ffi.MutPtr.from_raw(pgsys.MemoryContextAlloc(cx, std.mem.size_of<Change>())?.raw())
+    c.write(Change {
+        next: std.ffi.MutPtr.null(), channel: pgsys.MemoryContextStrdup(cx, g.tgargs.read())?
+        table: d.tg_relation.read().rd_id, part: pgapi.Backend.GetCurrentSubTransactionId()
+        inserted: one(what == pgsys.TRIGGER_EVENT_INSERT.to_u32()), updated: one(what == pgsys.TRIGGER_EVENT_UPDATE.to_u32()), deleted: one(what == pgsys.TRIGGER_EVENT_DELETE.to_u32())
+    })
+    changes()?.put(c)
+    .Keep
+}
+fn one(yes: bool) -> i64 { if yes { 1 } else { 0 } }
+
+/// Adds it to the same table's of the same subtransaction, or puts it in front.
+fn Changes.put(all: Changes, new: std.ffi.MutPtr<Change>) needs { pgsys.Raw } {
+    let n = new.read()
+    let at = all.first.read()
+    while !at.is_null() && at.read().part == n.part {
+        let c = at.read()
+        if c.table == n.table && pgood.c_text(c.channel.raw()) == pgood.c_text(n.channel.raw()) {
+            at.write(Change { inserted: c.inserted + n.inserted, updated: c.updated + n.updated, deleted: c.deleted + n.deleted, ..c })
+            return
+        }
+        at = c.next
+    }
+    new.write(Change { next: all.first.read(), ..n })
+    all.first.write(new)
+}
+/// Takes out those of a subtransaction that ended.
+fn Changes.ended(all: Changes, part: u32) -> Vec<std.ffi.MutPtr<Change>> needs { pgsys.Raw } {
+    let out: Vec<std.ffi.MutPtr<Change>> = []
+    loop {
+        let at = all.first.read()
+        if at.is_null() || at.read().part != part { return out }
+        out.push(at)
+        all.first.write(at.read().next)
+    }
+}
+
+// ---- the ends of transactions and subtransactions
+
+pub layer Kept: callbacks.RegisterSubXactCallback_callback_commit_sub needs { pgsys.Raw } {
+    fn call(mine: u32, parent: u32, first: Option<view pgapi.Pointer>) {
+        let all = given(first)
+        for c in all.ended(mine) { c.write(Change { part: parent, ..c.read() }); all.put(c) }
+    }
+}
+pub layer GivenUp: callbacks.RegisterSubXactCallback_callback_abort_sub needs { pgsys.Raw } {
+    fn call(mine: u32, parent: u32, first: Option<view pgapi.Pointer>) { let _ = given(first).ended(mine) }
+}
+/// Postgres still takes an error here, and a notification.
+pub layer Send: callbacks.RegisterXactCallback_callback_pre_commit needs { pgapi.Transaction, pgsys.Raw } {
+    fn call(first: Option<view pgapi.Pointer>) fails { pgood.Error } {
+        let all = given(first)
+        let here = pgood.here()
+        for (channel, message) in messages(all)? {
+            pgapi.Transaction.Async_Notify(.Some(pgapi.CString.lent(here, pgood.c_string(channel)?)), .Some(pgapi.CString.lent(here, pgood.c_string(message)?)))?
+        }
+        all.first.write(std.ffi.MutPtr.null())
+    }
+}
+pub layer Forget: callbacks.RegisterXactCallback_callback_abort needs { pgsys.Raw } {
+    fn call(first: Option<view pgapi.Pointer>) { given(first).first.write(std.ffi.MutPtr.null()) }
+}
+/// Another session may commit it, and would know nothing of the changes. Postgres refuses `NOTIFY` here too.
+pub layer Prepare: callbacks.RegisterXactCallback_callback_pre_prepare needs { pgsys.Raw } {
+    fn call(first: Option<view pgapi.Pointer>) fails { pgood.Error } {
+        if !given(first).first.read().is_null() { fail pgood.Error.new(pgsys.ERRCODE_FEATURE_NOT_SUPPORTED, "a transaction whose changes are announced cannot be prepared") }
+    }
+}
+/// The address that `start` registered, so it is always there.
+fn given(first: Option<view pgapi.Pointer>) -> Changes needs { pgsys.Raw } { Changes { first: std.ffi.MutPtr.from_raw(match first { .Some(p) => p.raw().raw(), .None => 0 }) } }
+
+// ---- messages
+
+@derive(std.Json) struct Message { table: str, inserted: i64, updated: i64, deleted: i64 }
+
+/// The oldest first.
+fn messages(all: Changes) -> Vec<(str, str)> needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error } {
+    let out: Vec<(str, str)> = []
+    let here = pgood.here()
+    let at = all.first.read()
+    while !at.is_null() {
+        let c = at.read()
+        at = c.next
+        // A table that was dropped since has no name.
+        let .Some(name) = pgapi.Transaction.get_rel_name(c.table, pgapi.MemoryContext.lent(here, here.cx().raw()))? else { continue }
+        out.push((pgood.c_text(c.channel.raw()), std.json.encode(Message { table: pgood.c_text(name.raw().raw()), inserted: c.inserted, updated: c.updated, deleted: c.deleted })))
+    }
+    out.reverse()
+    out
+}
+/// What a commit would send now.
+@pg.fn(returns_table: "channel, message")
+pub fn unsent(row: (view str, view str) -> () fails E) needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error, E } {
+    for (channel, message) in messages(changes()?)? { row(channel, message)? }
+}
+
+// ---- tests
+
+fn tables() needs { pgood.testing.Server } fails { pgood.Error } {
+    for t in ["a", "b"] { pgood.testing.Server.run("create table $t (n int); create trigger s after insert or update or delete on $t for each row execute function announce('changes')")? }
+}
+@pg.test pub fn one_message_for_each_table() needs { pgood.testing.Server } fails { pgood.Error } {
+    tables()?
+    assert pgood.testing.Server.rows("select * from unsent()")?.is_empty()
+    pgood.testing.Server.run("insert into b select generate_series(1, 1000); insert into a values (1), (2); update b set n = 0 where n <= 10; delete from a where n = 1; truncate a")?
+    assert pgood.testing.Server.rows("select * from unsent()")? == [["changes", "{\"table\":\"b\",\"inserted\":1000,\"updated\":10,\"deleted\":0}"], ["changes", "{\"table\":\"a\",\"inserted\":2,\"updated\":0,\"deleted\":1}"]]
+    pgood.testing.Server.run("drop table b")?
+    assert pgood.testing.Server.value("select count(*) from unsent()")? == "1"
+}
+@pg.test pub fn what_is_rolled_back_is_not_announced() needs { pgood.testing.Server } fails { pgood.Error } {
+    tables()?
+    pgood.testing.Server.run("insert into a values (1)")?
+    // An inner block that is kept, in one that is given up, and the other way round.
+    pgood.testing.Server.run("do 'begin insert into a values (2); begin insert into a values (3); insert into b values (3); exception when others then null; end; perform 1/0; exception when division_by_zero then null; end'")?
+    assert pgood.testing.Server.rows("select message from unsent()")? == [["{\"table\":\"a\",\"inserted\":1,\"updated\":0,\"deleted\":0}"]]
+    pgood.testing.Server.run("do 'begin insert into a values (2); begin insert into b values (3); perform 1/0; exception when division_by_zero then null; end; delete from a; exception when others then null; end'")?
+    assert pgood.testing.Server.rows("select message from unsent()")? == [["{\"table\":\"a\",\"inserted\":2,\"updated\":0,\"deleted\":2}"]]
+}
+@pg.test pub fn thousands_of_subtransactions() needs { pgood.testing.Server } fails { pgood.Error } {
+    tables()?
+    pgood.testing.Server.run("do 'begin for i in 1..5000 loop begin insert into a values (i); perform 1/(i % 2); exception when division_by_zero then null; end; end loop; end'")?
+    assert pgood.testing.Server.rows("select message from unsent()")? == [["{\"table\":\"a\",\"inserted\":2500,\"updated\":0,\"deleted\":0}"]]
+}

@@ -1,0 +1,8 @@
+[extension]
+version = "0.1.0"
+comment = "Tells listeners which tables a transaction changed"
+
+[postgres]
+versions = [15, 16, 17, 18, 19]
+default = 18
+
