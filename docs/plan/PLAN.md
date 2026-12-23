@@ -130,7 +130,7 @@ Turn scratch programs into a conformance suite and settle Linux. Nothing that de
 
 The frame, the shim macros and the server tooling, tested without any of the later layers.
 
-**Items:** RUNTIME-W2, 3, 8, 14; BINDINGS-W2, 3; TOOLING-3, 4, 5, 7.
+**Items:** RUNTIME-W2, 3, 8, 14; BINDINGS-W2, 3; TOOLING-3, 4, 5, 7; AR-11.
 
 **Exit:** P1 to P6 and F1 to F6 pass with the real `frame.c` on assert builds of five majors and three platforms. `pgood pg install`, start and stop work, and two worktrees run at once without sharing anything. The projector keeps every position on its corpus.
 
@@ -224,7 +224,7 @@ In order of how much they would hurt.
 | 7 | **Build time or memory grows too large** with every struct and accessor | `pgapi` signatures: under 3 s and about 1 GB to check. Rebuild after an edit: 0.25 s. | TOOLING-P9 in M2; generate only the headers a project uses. |
 | 8 | **C on the wrong side of the boundary**: something throws that was listed as safe | The analyzer found that harmless-looking functions can throw. | Proof required for every such entry; an assertion in debug builds. |
 | 9 | **x86-64 libraries crash on older CPUs** | Blood targets AVX2 by default. | Packages always set the baseline; TOOLING-P5 checks it. |
-| 10 | **Scope** | 136 work items. | M4 is useful alone. M5's tracks are independent. M8 holds what the first implementation does not need. |
+| 10 | **Scope** | 137 work items. | M4 is useful alone. M5's tracks are independent. M8 holds what the first implementation does not need. |
 
 ## 6. Open probes
 
