@@ -3,13 +3,17 @@
 PostgreSQL extensions written in [Blood](https://blood-lang.org). 🩸
 
 > [!NOTE]
-> **PGOOD is being planned. There is no code to install or run yet.**
+> **There is nothing to install or run yet.** The design is written, and the experiments behind it are being turned into a [test suite](probes/).
 
 PGOOD aims to be for Blood what [pgrx](https://github.com/pgcentralfoundation/pgrx) is for Rust: a framework and a complete development environment for writing full-featured Postgres extensions.
 
+## The idea
+
+Postgres's internal C functions come with rules that C cannot express: this result must be closed, that pointer dies with its memory context, this call needs a transaction. PGOOD reads Postgres's own source to learn those rules, then generates Blood code that states them in its types. **Breaking a rule becomes a compile error**, as far as Blood's types can express it. There are no runtime checks for misuse, and no logic hidden in C.
+
 ## Goals
 
-- **Bindings:** our own generator for the Postgres headers.
+- **Bindings:** our own generator, which learns from Postgres's headers and source.
 - **Direct access:** use Postgres pointers and call Postgres functions from your own Blood code.
 - **Error handling:** Postgres errors and Blood failures cross the boundary safely in both directions.
 - **Memory contexts:** allocate in, switch between and tie values to Postgres memory contexts.
@@ -21,7 +25,7 @@ The initial targets are Postgres 15 to 19 on macOS arm64 and Linux x86-64 and ar
 
 ## The plan
 
-Design documents are in [`docs/plan`](docs/plan/). They are drafts and will change.
+Design documents are in [`docs/plan`](docs/plan/). Start with [`PLAN.md`](docs/plan/PLAN.md). They still change as experiments settle questions.
 
 Blood itself is early pre-alpha, with no backward compatibility before 1.0, so PGOOD will be experimental for as long as Blood is.
 

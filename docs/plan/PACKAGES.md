@@ -9,22 +9,22 @@ Blood's unit of code is a **package** (a crate, in Rust terms). A **workspace** 
 ```text
 runtime/                 linked into every extension
   pgood/                 the core: errors, memory contexts, datums, varlena, TOAST, SPI
-  c/                     the few hundred lines of C that catch Postgres errors
+  c/                     one small C helper that catches a Postgres error; no logic
 
 (generated on the developer's machine, never committed)
   pgsys/                 raw Postgres: structs, constants, globals, functions
   pgapi/                 services, hooks and callback tables for all of Postgres
 
-rules/                   data        what the headers do not say, with evidence
+rules/                   data        what cannot be inferred, with evidence
 
 tool/                    the `pgood` command
   cli/                   commands, arguments, output
   project/               pgood.toml, build plan, generated workspace, caching
   postgres/              install, run and stop several Postgres versions
   headers/               read Postgres headers into a model
-  analyze/               read Postgres C source: what can raise an error, what calls what
+  analyze/               infer from Postgres's source how each function must be used: what it owns, borrows, needs and raises
   rules/                 load, check and report on the rules
-  bindgen/               model + rules -> pgsys, pgapi and C shims; `base/` holds pgsys's few hand-written types
+  bindgen/               model + inferred contracts + rules -> pgsys, pgapi and C wrappers; `base/` holds pgsys's few hand-written types
   source/                read the author's Blood source and its @pg annotations
   schema/                annotations -> SQL, upgrade scripts, glue code
   link/                  compile and link the extension library
@@ -48,7 +48,7 @@ docs/
 | Package | An author uses it for | Typical extension |
 |---|---|---|
 | `pgood` | SQL functions, types, errors, memory contexts, SPI, zero-copy data | always |
-| `pgapi` | calling Postgres internals with errors handled; hooks; access methods; foreign data wrappers | often |
+| `pgapi` | calling Postgres internals through types that refuse misuse; hooks; access methods; foreign data wrappers | often |
 | `pgsys` | raw pointers and structs, when nothing else will do | rarely |
 
 `pgapi` sits above `pgood` because its generated signatures use `pgood`'s errors and memory contexts. `pgood` calls the few Postgres functions it needs through `pgsys`.
@@ -93,7 +93,9 @@ We do not write a C preprocessor or parser. `clang` reads the headers and `bindg
 
 ## Not proven yet
 
-- Anything on Linux.
+- Anything beyond the error boundary on Linux arm64. The finished suites pass on Linux x86-64.
+- How much of each function's contract can be inferred, and how reliably (07, RULES-P8).
+- The runtime with no logic in C (02).
 - Build time with all structs, accessors and shims. `pgapi` alone, with 18.6's real signatures, checks in under 3 seconds and is cached when only the extension changes ([PROBES.md](PROBES.md), F8).
 - That the stricter drafting workflow brings errors under 2%. The first trial reached 3.1% (07, RULES-P3).
 - `pgapi` generated from real rules against a real server. Its shape ran with stand-ins (F7). The source analysis ran over all of 18.6's backend with clang (F9).

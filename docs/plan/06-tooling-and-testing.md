@@ -430,7 +430,7 @@ The test profile regenerates the glue package in place instead of using a second
 
 ### 6.3 C
 
-Inputs: `frame.c`, generated shims (01), wrappers (04), the author's own C. The allocator interposer of 02 section 6.6 is deferred. If it is added, its object goes first on the link line, and sanitizer and Valgrind builds leave it out.
+Inputs: the runtime's C helper, generated shims (01), wrappers (04), the author's own C. The allocator interposer of 02 section 6.6 is deferred. If it is added, its object goes first on the link line, and sanitizer and Valgrind builds leave it out.
 
 - Include path: `pg_config --includedir-server`, plus `--cppflags`. PGOOD does not reuse `--cflags`: a distribution builds with GCC-only flags or sanitizers that do not apply.
 - Shims are compiled one object per small group with `-ffunction-sections` and archived in `~/.pgood/cache/shims/<key>`, where the key is header identity, PGOOD release, compiler and profile. The linker takes only what is used.
@@ -920,4 +920,4 @@ The tool is always built with plain `blood build`, never with `pgood`.
 | R9 | 4 |
 | R14 | the `rules` CI job; unreviewed items in the build report |
 | R16 | 3.1 and 5.5: one instance, image and port per checkout and major; 6.1: per-project store and locks; 8.4: one cluster and image per test run; TOOLING-P8 for Blood's shared cache |
-| R10 | No Rust in the tool, runtime, tests or CI. C is limited to `frame.c`, generated shims and wrappers, and the test support file. |
+| R10 | No Rust in the tool, runtime, tests or CI. C is limited to the catch helper of 02, generated wrappers and entry points, and the test support file. None of it holds logic. |

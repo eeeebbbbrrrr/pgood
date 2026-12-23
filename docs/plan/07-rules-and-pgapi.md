@@ -1,6 +1,6 @@
 # 07. Rules and pgapi
 
-How PGOOD covers all of Postgres's internal API with generated Blood instead of hand-written wrappers. It owns R11, R13 and R14, and serves R4 and R8. It defines the rule files, the vocabulary they use, what a tool derives and what a person decides, and the shape of the generated `pgapi`.
+How PGOOD learns the contracts of Postgres's internal API and generates Blood that states them, so that the compiler refuses misuse. It owns R11, R13 and R14, and serves R4 and R8. It defines the rule files, the vocabulary they use, what a tool derives and what a person decides, and the shape of the generated `pgapi`.
 
 [01-bindings.md](01-bindings.md) reads headers and emits `pgsys`. This document takes the same model, adds the rules, and emits `pgapi`. [02](02-runtime-safety.md) owns the wrappers and `Held`; [05](05-postgres-api.md) owns the hand-written parts of the server API.
 
@@ -10,7 +10,9 @@ How PGOOD covers all of Postgres's internal API with generated Blood instead of 
 
 A C prototype says `Relation table_open(Oid relationId, LOCKMODE lockmode)`. It does not say that the result must be closed with `table_close` and the same lock mode, that it is never null, that the call needs a transaction, that it can raise an error, or that it checks no privileges. A good wrapper needs all five.
 
-There are about 9,900 functions in the server headers of 18.6. Writing wrappers by hand for five majors is what R13 forbids. Deriving everything from the headers is not possible, because the facts are not there. So the missing facts are **data**, kept once for all majors, and the code is generated from headers plus data.
+There are about 9,900 functions in the server headers of 18.6. Writing wrappers by hand for five majors is what R13 forbids. Deriving everything from the headers is not possible, because the facts are not there. Most of them are in the **source**: in the function, in its assertions, and in what every caller in core and contrib does with the result. So PGOOD infers them by program (section 4). What cannot be inferred is **data**, a rule written once for all majors. The code is generated from headers, inferred contracts and rules.
+
+**Being measured (RULES-P8).** Until now this document had agents draft the rules and used the analyzer to check them. The order is reversed: infer first, draft what is left. Sections 4 and 8 describe what exists today, and change with the result.
 
 The surface is large but not uniform, which is what makes this tractable. Counted by regular expression over 18.6's headers, approximate:
 
@@ -435,7 +437,9 @@ pg18   functions 9,884   wrapped 0   raw 0   omit 0   unreviewed 9,884   stale 0
 - For a user's own headers, a fork, or a minor newer than the rules, items without a verdict exist only in `pgsys`, and the build says which. The user can add a rules file in the project through `[bindings]` in `pgood.toml` (01, section 9). Items it covers appear in `pgapi`.
 - **A stale rule does not break a user's build.** A new minor can change a function's body without changing its contract. The build notes it; CI blocks our release, not theirs.
 
-## 8. How the rules get written
+## 8. How the rest gets written
+
+For what inference leaves open.
 
 Nobody writes 10,000 rules by hand, and nobody should trust 10,000 rules that no one checked. The work is divided by who is good at what:
 
@@ -497,6 +501,7 @@ Done: F7 (shape), F8 (scale), F9 (analysis), and P2 on 18.6: about 190 sampled f
 |---|---|---|---|---|
 | RULES-P1 | How much of 18.6 do class rules and facts cover before anyone writes an item rule? | 20 class rules over the 18.6 model | over 70% of functions | more drafting by agents; the finish line stays |
 | RULES-P3 | How often is an agent's draft wrong? | 5 headers of different kinds, about 200 functions, drafted twice, refuted, and judged from the source | under 2% wrong after refutation. **RAN: 11.3% before, 3.1% after** (9.1) | taken: a stricter workflow (section 8) and more `raw` for scans, slots and buffers |
+| RULES-P8 | How much of each function's contract can be inferred, and how often is it right? | extend the analyzer; compare with the settled rules, the judged drafts of P3 and a fresh sample | precision for each kind of fact; the share of functions with nothing left open | rules and agents for that kind of fact |
 | RULES-P4 | Does the shape hold against the real server? | `access_table`, `lsyscache`, `ExecutorStart` and a five-member FDW, generated from rules, on five majors with assertions | F7's results, no leak warnings | fix the shape before writing more rules |
 | RULES-P5 | How many cited definitions change between two minors and between two majors? | hash every function body in 18.x and 19 | under 15% per major | hash the control-flow facts instead of the text |
 | RULES-P6 | Does a callback table with every member present compile, and how large is it? | `TableAmRoutine` with stub companions on 15 and 19 | builds; only used wrappers are linked | emit wrappers only for companions that exist |
@@ -542,7 +547,7 @@ Each draft of a function counts once, so 319 is 156 plus 163 wrapped rules, not 
 |---|---|---|---|
 | RULES-W1 | Rule format, loader, precedence, error messages | BINDINGS-W4 | the examples here load; each documented mistake has a test; each narrower type of 3.3 is generated |
 | RULES-W2 | Verdict accounting, evidence hashes, stale detection, `status` | RULES-W1, BINDINGS-W10 | every item of five majors is listed once; editing a cited function in a copy of the source reopens its rule |
-| RULES-W3 | Analyzer: call graph and "can throw", then the other facts. **Done on macOS**; Linux has not run | none | F9 corrected and repeated for five majors with every skipped file explained; a planted throw is found |
+| RULES-W3 | Analyzer: call graph and "can throw", then the other facts. **Done on macOS**; on Linux x86-64, 18 and 19 pass, and 15 to 17 miss files that need their own compiler flags | none | F9 corrected and repeated for five majors with every skipped file explained; a planted throw is found |
 | RULES-W4 | Class rules, and `builtin` through `pg_proc.dat` | RULES-W1, RULES-W3, TYPES-W3 | P1 measured; ten built-in functions of different types agree with SQL |
 | RULES-W5 | Emit services, owned handles, `Ref` accessors | RULES-W1, BINDINGS-W6, RUNTIME-W5 | P4's function part; section 6 rows 1 to 3, 6 to 8 and 9 to 18 |
 | RULES-W6 | Emit hooks and chain | RULES-W5, CODEGEN-W5 | P4's hook part; every hook of five majors compiles; section 6 row 4 |
@@ -551,6 +556,7 @@ Each draft of a function counts once, so 319 is 156 plus 163 wrapped rules, not 
 | RULES-W9 | Drafting and refutation workflow, sampling | RULES-W2, RULES-W3 | P3, first measured by hand in M0, repeated through the tools with the same or better result |
 | RULES-W10 | The rules themselves, all majors | RULES-W4, RULES-W7, RULES-W8, RULES-W9 | zero unreviewed, zero stale |
 | RULES-W11 | Generated contract tests | RULES-W5, TOOLING-11 | runs for each `wrapped` function whose arguments can be made; the leak check is clean |
+| RULES-W13 | Infer contracts: ownership pairs, borrows, NULL results, required context, held locks. Proved facts and habits of callers are kept apart, each with a measured precision | RULES-W3 | P8 repeated on five majors; a header generated from inferred facts alone compiles and refuses the misuses of section 6 that it covers |
 | RULES-W12 | Reference documentation from rules, with evidence links | RULES-W10 | every `pgapi` item says what it owns, needs and does not check |
 
 ## 11. Costs measured

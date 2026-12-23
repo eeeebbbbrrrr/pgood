@@ -37,7 +37,12 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
 
 ## Design rules
 
-- No Rust, anywhere. The command-line tool and generators are written in Blood. C only where Postgres needs a C frame or macro, generated where possible.
+- **The main work is teaching Blood's compiler Postgres's rules.** The generator infers how each Postgres function must be used from its source and callers, and states it with services, linear types, borrows, `Option` and `fails`. Write a rule by hand only for what cannot be inferred.
+- **Catch misuse at compile time. Add no runtime checks for it**, in C or in Blood. What the types cannot catch gets one sentence of documentation; it is the programmer's decision.
+- **No logic in C.** Only generated wrappers, generated entry points, and one small helper that catches a Postgres error. If a fix seems to need special-case C, the design is wrong.
+- **Cleanup after an error belongs to Postgres.** Do not repair Postgres's state.
+- Bind only what Postgres's headers declare or refer to. No lists of external libraries.
+- No Rust, anywhere. The command-line tool and generators are written in Blood.
 - One extension source tree supports several Postgres majors.
 - No Postgres `ERROR` may `longjmp` across a live Blood frame.
 - A Blood trap skips `defer`, so it is a last resort, never ordinary error handling.

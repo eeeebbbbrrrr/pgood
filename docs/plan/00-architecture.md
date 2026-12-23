@@ -4,7 +4,7 @@ This document settles what the subsystem specs share: package boundaries, the er
 
 **Evidence.** Blood 0.0.19; compiler and std source cited at commit `ffbc467`; pgrx 0.20.1. Paths are relative to those repositories.
 
-- **RAN**: compiled, and executed unless the text says "checked". macOS arm64 only. Linux is untested throughout.
+- **RAN**: compiled, and executed unless the text says "checked". macOS arm64, and Linux x86-64 where a probe in `probes/` covers it.
 - **VERIFIED**: read in source, at the symbol cited.
 - **ASSUMED**: neither. Each has a probe in [section 11](#11-probes).
 
@@ -18,6 +18,7 @@ This document settles what the subsystem specs share: package boundaries, the er
 | D2 | The build runs in a generated workspace, one per Postgres major. Blood never compiles the author's tree directly. | 6 |
 | D3 | `@pg.*` annotations are PGOOD's, not Blood's. A position-preserving projection removes them, so diagnostics need only a path change. | 6 |
 | D4 | Every C-to-Blood entry has a C wrapper with a `PgoodFrame`. Every Blood-to-Postgres call that can throw goes through a guarded C shim. | 3 |
+| D14 | No logic in C, no runtime checks for misuse, and no repair of Postgres's state after an error ([REQUIREMENTS.md](REQUIREMENTS.md)). D4 to D6 and D13 predate this. | 2.3, 3 |
 | D5 | A Postgres error caught outside a subtransaction **aborts the frame**: later calls fail with the same error, and swallowing it does not work. | 3.4 |
 | D6 | The wrapper, not Blood, rolls back subtransactions left open by a trap. | 3.5 |
 | D7 | No Blood closure is ever passed to C. A trap inside one ends the backend. | 3.6 |
@@ -214,13 +215,15 @@ Rules:
 
 ### 2.3 C budget
 
-R10 allows C where Postgres needs a C frame or macro. That is:
+C holds no logic. It is:
 
-- `frame.c`, hand-written, a few hundred lines: `PgoodFrame`, enter, leave, catch, and the wrapper for an error in flight. 02 section 13 counts it.
-- Generated shims: one per guarded Postgres function or macro.
-- Generated wrappers: `PG_FUNCTION_INFO_V1` and the fmgr function, hook and callback entries, GUC variables, module magic, `_PG_init`.
+- One small helper, tens of lines: copy a caught error out, clear it, restore the memory context and holdoff counts, return a status.
+- Generated wrappers for calls out: one per guarded Postgres function or macro, all the same.
+- Generated entry points: `PG_FUNCTION_INFO_V1` and the fmgr function, hook and callback entries, GUC variables, module magic, `_PG_init`.
 
 ## 3. Errors and control flow
+
+> **Being redesigned.** This section still puts frames, the abort mark, saved errors and subtransaction rollback in C. They move to Blood or go away, and nothing is released between a caught error and Postgres's abort. **What does not change:** no jump crosses a Blood frame, a trap becomes an `ERROR`, a caught error is raised again unless a subtransaction rolled it back, and a cancel is never swallowed. The new form is written here once its probes pass (02).
 
 ### 3.1 The two hazards
 
