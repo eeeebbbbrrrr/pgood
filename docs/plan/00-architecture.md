@@ -399,7 +399,7 @@ The lint does not see types it cannot name, such as an inferred element type, an
 Two more limits:
 
 - Raw pointers have no anchor, and an unrelated Postgres call can free memory behind a live view (`SPI_finish`, a tuple slot being cleared). Each such API follows rule 3.
-- `build` refuses some correct programs that `check` accepts, with `BIR ownership rule`: an anchored value moved out by `Map.remove`, in a `Map` of `Vec`, or in a `Box` inside an enum. This is an inconvenience, not a hazard. `pgood check` therefore cannot promise that a build succeeds.
+- `build` refuses some correct programs that `check` accepts, with `BIR ownership rule`: an anchored value moved out by `Map.remove`, in a `Map` of `Vec`, or in a `Box` inside an enum. This is an inconvenience, not a hazard. `pgood check` therefore also compiles the test version, so that what it accepts can be built.
 
 ### 4.4 Turning an address into a view
 

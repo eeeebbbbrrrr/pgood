@@ -12,7 +12,7 @@ makes for each major.
     pgood run -c "select greet('you')"    # build, create the extension, run SQL, leave
     pgood expand                    # the SQL script made from the source
 
-- Add `--json` to `check`, `build`, `run`, `expand` or `install` for one JSON object per line. Mistakes have the event `fault`.
+- Add `--json` to `check`, `build`, `run`, `expand`, `install` or `upgrade` for one JSON object per line. Mistakes have the event `fault`.
 - Exit codes: 0 done, 1 your code or a test failed, 2 wrong usage or pgood.toml, 3 something is not installed, 4 a bug in pgood.
 - `pgood build` and `pgood run` look only at code that SQL can reach. `pgood check` looks at all of it.
 - `pgood run` keeps tables and data as long as the SQL script stays the same. `--fresh` empties the database.

@@ -409,7 +409,7 @@ The key covers the bindings, the projected sources, glue, C, export list, script
 
 An added function takes about 4 s, because Blood then looks at the whole workspace again.
 
-**What is checked when.** `build` and `run` compile what SQL can reach, which is what makes them fast. A mistake in a function that nothing calls yet shows up in `check`.
+**What is checked when.** `build` and `run` compile what SQL can reach, which is what makes them fast. A mistake in a function that nothing calls yet shows up in `check`, which then compiles the test version too: `blood check` accepts some code that `blood build` refuses.
 
 **Keeping data.** `run` compares the script with the one that made the extension. If only the library is new, nothing is dropped: new sessions load it, and tables stay. If the script changed, the extension is dropped and created in one transaction. If objects of the author's depend on it, Postgres refuses, and `run` names them and suggests `--fresh`. The server starts again if `[run] conf` changed, or if it preloads the library and that is new. A setting that leaves `pgood.toml` leaves the server; those given with `pgood restart --conf` stay. Extensions in `[run] create` are created whenever they are missing.
 

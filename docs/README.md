@@ -18,7 +18,7 @@ What the documents do not say, the tool does: `pgood --help` and `pgood COMMAND 
 
 **What Postgres function can I call, and how?** After the first build, look in `.pgood/pg18/ws/pgsys/src` of your project. `pgapi.blood` has Postgres's functions with their rules in the signatures, and a comment on each. `pgsys` beside it has everything, with C's own names and types.
 
-**Agents:** a new project has an `AGENTS.md` with the commands, the exit codes and the rules of the code. `check`, `build`, `run`, `expand` and `install` take `--json`.
+**Agents:** a new project has an `AGENTS.md` with the commands, the exit codes and the rules of the code. `check`, `build`, `run`, `expand`, `install` and `upgrade` take `--json`.
 
 ## How PGOOD is made
 
