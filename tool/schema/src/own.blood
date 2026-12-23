@@ -57,7 +57,7 @@ pub fn owns(items: Vec<source.Item>) -> Owns {
         o.all.insert(i.path.clone(), Own { path: i.path.clone(), sql: type_name(i, n), form, does })
     } }
     for k in o.all.keys() { let own = o.all.lookup(k) ?? Own { path: "", form: .Domain { base: "" } }
-        if own.form is .Composite { fields } { for f in fields { if o.sql(f.typ) is .None { o.wrong(f.at, "PG0201", "no SQL type stands for `${f.typ}`") } } } }
+        if own.form is .Composite { fields } { for f in fields { if o.sql(f.typ) is .None { o.wrong(f.at, "PG0201", "no SQL type stands for `${f.typ}`${instead(f.typ)}") } } } }
     o
 }
 pub fn Owns.wrong(mut o: Owns, at: source.Span, code: str, why: str) { o.problems.push(Problem { code: code.clone(), at: at_span(at), why: why.clone() }) }
@@ -141,8 +141,22 @@ pub fn Owns.writes(o: Owns, typ: str, x: str, oid: str) -> str {
         "bool" => return "(if $x { 1u64 } else { 0u64 })", "f64" => return "$x.to_bits()", "f32" => return "$x.to_bits().to_u64()", "i64" => return "$x.to_u64()", "i16" | "i32" => return "$x.to_i64().to_u64()", _ => {}
     }
     let e = list_of(t) ?? ""
-    let one = match inside(e, "Option<", ">") { .Some(y) => "match y { .Some(y) => a_.push(${o.writes(y, "y", "a_.oid")}), .None => a_.push_null() }", .None => "a_.push(${o.writes(e, "y", "a_.oid")})" }
-    "{ let a_ = pgood.items_of($oid)?; for y in $x { $one }; a_.done()? }"
+    "{ let a_ = pgood.items_of($oid)?; for y in $x { ${o.pushes(e)} }; a_.done()? }"
+}
+/// Blood that adds the element `y`, which is an `e`, to `a_`.
+priv fn Owns.pushes(o: Owns, e: str) -> str {
+    match inside(e, "Option<", ">") { .Some(y) => "match y { .Some(y) => a_.push(${o.writes(y, "y", "a_.oid")}), .None => a_.push_null() }", .None => "a_.push(${o.writes(e, "y", "a_.oid")})" }
+}
+/// A list of rows, which all have the length that their type says: an array of two dimensions. Only as a result, because an
+/// array that comes from SQL can have any shape: `pgood.Array` tells it.
+pub fn Owns.table(o: Owns, t: str) -> Option<Given> {
+    let row = inside(list_of(t)?, "[", "]")?
+    let at = row.find(";") catch { _ => return .None }
+    let (e, n) = (row[0..at].trim().clone(), row[at + 1..row.len()].trim().clone())
+    let g = word("", "{ let a_ = pgood.items_of(oid_)?; for y in x { for y in y { ${o.pushes(e)} } }; a_.table($n)? }", true)
+    g.sql = o.sql("Vec<$e>")?
+    g.typed = true
+    .Some(g)
 }
 /// Whether `writes` uses the SQL type's number: those of the author have a new one in each database.
 pub fn Owns.typed(o: Owns, typ: str) -> bool {

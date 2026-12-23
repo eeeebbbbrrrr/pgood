@@ -23,6 +23,13 @@ namespace runtime_tests
 @pg.test pub fn a_file_says_what_its_functions_are() needs { pgood.testing.Server } fails { pgood.Error } {
     assert pgood.testing.Server.value("select string_agg(concat(proname, provolatile, proparallel), ' ' order by proname) from pg_proc where proname in ('same_uuid', 'days')")? == "daysss same_uuidis"
 }
+@pg.fn pub fn pairs(n: i32) -> Vec<[Option<str>; 2]> { [[.Some("$i"), if i % 2 == 0 { .None } else { .Some("odd") }] for i in 0i32..n] }
+@pg.fn pub fn board(n: i32) -> Option<Vec<[pgood.Date; 3]>> { .Some([[pgood.Date { days: i }, pgood.Date { days: i + 1 }, pgood.Date { days: i + 2 }] for i in 0i32..n]) }
+@pg.test pub fn rows_of_one_length_are_an_array_of_two_dimensions() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select pairs(3)")? == "{{0,NULL},{1,odd},{2,NULL}}"
+    assert pgood.testing.Server.value("select pairs(0)")? == "{}"
+    assert pgood.testing.Server.value("select board(2)")? == "{{2000-01-01,2000-01-02,2000-01-03},{2000-01-02,2000-01-03,2000-01-04}}"
+}
 @pg.test pub fn moments_cross() needs { pgood.testing.Server } fails { pgood.Error } {
     let _ = pgood.testing.Server.value("set local timezone = 'UTC'")?
     for (f, x) in [("uuid", "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"), ("date", "2000-01-01"), ("date", "infinity"), ("date", "0044-03-15 BC"), ("time", "24:00:00"), ("timestamp", "-infinity"), ("timestamp", "2026-12-23 01:02:03.000004"), ("interval", "-1 mons +2 days -00:00:01")] {

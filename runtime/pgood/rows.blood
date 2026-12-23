@@ -110,6 +110,13 @@ pub fn items_of(array: u32) -> Items needs { pgsys.Raw } fails { Error } { Items
 pub fn Items.push(mut a: Items, w: u64) { a.words.push(w); a.nulls.push(false) }
 pub fn Items.push_null(mut a: Items) { a.words.push(0); a.nulls.push(true) }
 pub fn Items.done(a: Items) -> u64 needs { pgsys.Raw } fails { Error } { construct(a.words, a.nulls, stored(a.oid)?)? }
+/// Rows of `columns` elements each.
+pub fn Items.table(a: Items, columns: u64) -> u64 needs { pgsys.Raw } fails { Error } {
+    if a.words.is_empty() { return a.done()? }
+    let (s, sizes, from) = (stored(a.oid)?, [(a.words.len() / columns).to_i32(), columns.to_i32()], [1i32, 1])
+    let (w, n, d, f) = (address_of<u64>(a.words), address_of<bool>(a.nulls), address_of<i32>(sizes), address_of<i32>(from))
+    pgsys.construct_md_array(std.ffi.MutPtr.from_raw(w), std.ffi.MutPtr.from_raw(n), 2, std.ffi.MutPtr.from_raw(d), std.ffi.MutPtr.from_raw(f), pgsys.Oid { v: a.oid }, s.len, s.by_value, s.align)?.raw()
+}
 @derive(Copy) @repr(C) priv struct Storage { len: i16, by_value: bool, align: u8 }
 priv fn stored(oid: u32) -> Shape needs { pgsys.Raw } fails { Error } {
     let p = pgsys.palloc(4)?.raw()

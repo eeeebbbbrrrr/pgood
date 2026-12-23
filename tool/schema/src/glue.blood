@@ -77,15 +77,8 @@ priv fn Glue.add_callback(mut g: Glue, i: source.Export) {
 }
 
 priv fn no_such(t: source.TypeText) -> source.Problem {
-    let hint: str = match t.text {
-        "u16" | "u32" | "u64" | "usize" => ". SQL's integers are i16, i32 and i64"
-        "int" | "integer" | "int4" => ". Write `i32`"
-        "bigint" | "int8" => ". Write `i64`"
-        "String" | "string" | "text" | "varchar" => ". Write `str`"
-        "float" | "double" | "float8" => ". Write `f64`"
-        "boolean" => ". Write `bool`"
-        _ => if yours(t.text) { ". Give it one with @pg.composite, @pg.enum or @pg.type" } else { "" }
-    }
+    let hint = instead(t.text)
+    if hint.is_empty() && yours(t.text) { hint = ". Give it one with @pg.composite, @pg.enum or @pg.type" }
     source.Problem { span: t.span.clone(), code: "PG0201", why: "no SQL type stands for `${t.text}`$hint" }
 }
 /// Whether it looks like a type of the author.

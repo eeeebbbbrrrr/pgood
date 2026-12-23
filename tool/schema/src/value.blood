@@ -146,7 +146,25 @@ pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool) -> Option<Taken> {
 /// The result. `made` is what C does with the word that Blood gives it.
 /// `typed`: `value` needs `oid_`, the number of the SQL type.
 pub struct Given { pub sql: Type, pub abi: str, pub c: str, pub made: str, pub zero: str, pub value: str, pub fallible: bool = true, pub nullable: bool = false, pub typed: bool = false }
-priv fn word(sql: str, value: str, fallible: bool) -> Given { Given { sql: plain(sql), abi: "u64", c: "uint64", made: "(Datum) ", zero: "0u64", value: value.clone(), fallible } }
+/// What to write in place of a type that SQL does not have.
+pub fn instead(typ: str) -> str {
+    let t = unviewed(inside(typ, "Option<", ">") ?? typ)
+    let row = inside(t, "Vec<", ">") ?? inside(t, "[", "]") ?? ""
+    match t {
+        "u16" | "u32" | "u64" | "usize" => return ". SQL's integers are i16, i32 and i64"
+        "int" | "integer" | "int4" => return ". Write `i32`"
+        "bigint" | "int8" => return ". Write `i64`"
+        "String" | "string" | "text" | "varchar" => return ". Write `str`"
+        "float" | "double" | "float8" => return ". Write `f64`"
+        "boolean" => return ". Write `bool`"
+        _ => {}
+    }
+    if !t.starts_with("Vec<") && !t.starts_with("[") { return "" }
+    if row.contains(";") { return ". `Vec<[T; 2]>` can only be a result: take a `pgood.Array<T>`, which tells its dimensions" }
+    if row.starts_with("Vec<") || row.starts_with("[") { return ". Rows must have one length, as in `Vec<[T; 2]>`" }
+    ""
+}
+pub fn word(sql: str, value: str, fallible: bool) -> Given { Given { sql: plain(sql), abi: "u64", c: "uint64", made: "(Datum) ", zero: "0u64", value: value.clone(), fallible } }
 /// `value` turns `x` into that word.
 pub fn Owns.given(o: Owns, typ: str) -> Option<Given> {
     if typ == "()" { return .Some(Given { sql: plain("void"), abi: "()", c: "void", made: "", zero: "()", value: "x", fallible: false }) }
@@ -164,6 +182,7 @@ pub fn Owns.given(o: Owns, typ: str) -> Option<Given> {
     if t == "str" { return .Some(word("text", "pgood.text_out(x)?", true)) }
     if t == "[u8]" || t == "Vec<u8>" { return .Some(word("bytea", "pgood.bytes_out(x)?", true)) }
     if inside(t, "pgood.Array<", ">") is .Some(e) { return .Some(word("${element(e, false)?}[]", "x.datum().v", false)) }
+    if o.table(t) is .Some(g) { return .Some(g) }
     let e = inside(t, "Vec<", ">") ?? inside(t, "[", "]") ?? ""
     let one = inside(e, "Option<", ">") ?? e
     if element(one, true) is .Some(sql) { return .Some(word("$sql[]", "pgood.array_out<$e, $one>(x)?", true)) }
