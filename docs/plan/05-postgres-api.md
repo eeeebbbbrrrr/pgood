@@ -4,7 +4,7 @@ The server API beyond data types: SPI, settings, hooks, triggers, workers, share
 
 > **Mostly for the next version.** The handwritten APIs designed here (SPI, settings, workers, shared memory, WAL, triggers, access methods) are not part of the first version, which reaches all of them through generated bindings ([REQUIREMENTS.md](REQUIREMENTS.md)). Hooks and callbacks are in the first version, but generated. What this document found out about Postgres's behavior still holds, and is input for the generator.
 
-**Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1, all assert-enabled, macOS arm64. Linux untested. RAN, VERIFIED and ASSUMED mean what they mean in 00. RAN results marked "checked" were type-checked only. Probe IDs are in [section 17](#17-probes). Snippets marked *illustrative* have not been compiled.
+**Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1, all assert-enabled, macOS arm64. The suites that took over from the probes also pass on Linux x86-64 and arm64. RAN, VERIFIED and ASSUMED mean what they mean in 00. RAN results marked "checked" were type-checked only. Probe IDs are in [section 17](#17-probes). Snippets marked *illustrative* have not been compiled.
 
 ## 0. What is generated and what is written by hand
 
@@ -893,7 +893,7 @@ Open:
 | API-P7 | Does parked state work in parallel workers and with DSM shutdown? | The FDW with `shared`, four workers, `LIMIT` | correct counts, no access after shutdown | parallel support raw only |
 | API-P8 | Can Blood run in the startup process and in every standby? | A resource manager whose `redo` counts; crash and recover | same count | redo in C only |
 | API-P9 | Do walker and mutator visit children in the same order for all node types? | Collect, replace with copies, compare with `equal()` over the regression suite's queries | always equal | generate a mutator per node type |
-| API-P10 | Do all P2 results hold on Linux x86-64 and arm64? | API-P1 to P3 there | same | as 00's A11 |
+| API-P10 | Do all P2 results hold on Linux x86-64 and arm64? **Yes** (RAN, the examples and `tool/bindgen/tests`) | API-P1 to P3 there | same | as 00's A11 |
 | API-P11 | Does an `around` hook on `ExecutorRun` survive deep nesting and cancel? | Recursive PL/pgSQL with `statement_timeout` | clean cancel, no crash | remove `around` for `ExecutorRun` |
 | API-P12 | Does a struct passed `mut` from C to an export see concurrent changes correctly under a lock? | Two backends, 10 million increments each | exact total | value copies only |
 | API-P13 | Does parked state behave when a library is loaded by two extensions' backends with nested scans? | Two libraries, one scan inside the other | independent | document one library |

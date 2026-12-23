@@ -203,11 +203,11 @@ What SQL can hand to a function and take back: arrays, rows, sets, custom types 
 
 ### M5. bloodstore and the remaining types
 
-**Items:** STORE-W1 to STORE-W7; TYPES-W8, 9, 10, 11, 16, 18; RUNTIME-W11, 13, 15; TOOLING-14, 15, 16, 17.
+**Items:** STORE-W1 to STORE-W7; TYPES-W8, 9, 10, 11, 16, 18; RUNTIME-W11, 13, 15; TOOLING-16, 17.
 
 **Exit:** `bloodstore`, the hstore equivalent of [08](08-bloodstore.md), agrees with contrib `hstore` on every shared operation and beats it in the two measured cases. Its index support uses generated bindings only. `pgood lsp` and `bench` work.
 
-**State: `bloodstore` and the types are done**: it agrees with `hstore` on generated input, with btree, hash, GIN and GiST. [08](08-bloodstore.md) has the measurements so far; index build time and size are missing. Not done: `pgood lsp` (TOOLING-16), `bench` (TOOLING-17), Valgrind and sanitizer modes (TOOLING-15), helpers for properties (TOOLING-14).
+**State: `bloodstore` and the types are done**: it agrees with `hstore` on generated input, with btree, hash, GIN and GiST. [08](08-bloodstore.md) has the measurements so far; index build time and size are missing. Not done: `pgood lsp` (TOOLING-16), `bench` (TOOLING-17). For the next version: Valgrind and sanitizer modes (TOOLING-15), helpers for properties (TOOLING-14).
 
 **Parallel:** wide. Types and tooling are mostly independent.
 
@@ -215,7 +215,7 @@ What SQL can hand to a function and take back: arrays, rows, sets, custom types 
 
 **Items:** RULES-W10, 11, 12; BINDINGS-W14.
 
-**Exit:** zero unreviewed and zero stale items in five majors (R14). Contract tests pass on assert builds. The reference documentation states what each item owns, requires and does not check. A test fails if the count rises.
+**Exit:** every function that `contrib`, `src/pl` and `src/test/modules` use has a contract that was read from the C source, in five majors. Every other one says that its contract is inferred, or is only in `pgsys` (R14). Contract tests pass on assert builds. The reference documentation states what each item owns, requires and does not check. Dropped: "zero unreviewed". Reading thousands of functions that no extension calls would hold back those that all of them call.
 
 **State: not begun.** [`rules/reviewed.jsonl`](../../rules/) is empty. What inference leaves open is marked `OPEN` in the comments of `pgapi`, and what it cannot give is raw in `pgsys`.
 
@@ -223,11 +223,11 @@ What SQL can hand to a function and take back: arrays, rows, sets, custom types 
 
 Upgrades, packaging and proof on machines that are not ours.
 
-**Items:** CODEGEN-W10, 11, 12, 13, 14, 15; TOOLING-13, 18, 19, 20, 21, 22; API-22.
+**Items:** CODEGEN-W11, 12, 13, 14, 15; TOOLING-13, 18, 19, 20, 21, 22; API-22.
 
 **Exit:** the pgrx examples listed in 05 pass on every major. A tar package built in Debian, Ubuntu and RHEL-family containers installs, loads, upgrades and is removed. `ALTER EXTENSION UPDATE` from each earlier version equals a fresh install. A clean machine follows the tutorial with only the documented prerequisites.
 
-**State: upgrades, archives, `package`, the tutorial and `doctor` are done.** `pgood upgrade` writes the script from one version to the next and proves it (R20, CODEGEN-W13; it was planned for M8). An upgrade from each released version is compared with a new extension, and archives were tried in bare Debian, Ubuntu and AlmaLinux on x86-64 and arm64. Not done: some of the pgrx examples (API-22), upgrade scripts for libraries with a version in their name (CODEGEN-W10), comparing the SQL of majors (CODEGEN-W11), regress and isolation files (TOOLING-13), and compiling every block of the documentation (TOOLING-20). There is no release: making one is the maintainer's decision. 
+**State: upgrades, archives, `package`, the tutorial and `doctor` are done.** `pgood upgrade` writes the script from one version to the next and proves it (R20, CODEGEN-W13; it was planned for M8). An upgrade from each released version is compared with a new extension, and archives were tried in bare Debian, Ubuntu and AlmaLinux on x86-64 and arm64. Not done: some of the pgrx examples (API-22), comparing the SQL of majors (CODEGEN-W11), regress and isolation files (TOOLING-13), and compiling every block of the documentation (TOOLING-20). There is no release: making one is the maintainer's decision. 
 
 The checklists are [06, section 2.1](06-tooling-and-testing.md#21-coming-from-cargo-pgrx) and the parts of [05, section 14](05-postgres-api.md#14-parity-with-pgrx) that need no safe API.
 

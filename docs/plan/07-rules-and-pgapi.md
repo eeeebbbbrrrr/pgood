@@ -659,7 +659,7 @@ The limits are those of 00 section 4.3: these are catches by an incomplete check
 `pgood dev rules status`, a command of the repository and not of the shipped tool, prints for each major how many functions, structs, hooks and callback tables are inferred, wrapped by a rule, `raw`, `omit`, open and stale.
 
 - Every extension build reports unreviewed items **that the extension uses**, and `pgood info` gives the totals.
-- PGOOD's own tests print the totals, fail if they rise, and from M6 requires zero unreviewed and zero stale. No release happens before that (R14).
+- PGOOD's own tests print the totals. From M6 on, every function that `contrib`, `src/pl` and `src/test/modules` use must have a contract that was read from C. Every other one says that it is inferred, or is only in `pgsys` (R14).
 - For a user's own headers, a fork, or a minor newer than the rules, items without a verdict exist only in `pgsys`, and the build says which. The user can add a rules file in the project through `[bindings]` in `pgood.toml` (01, section 9). Items it covers appear in `pgapi`.
 - **A stale rule does not break a user's build.** A new minor can change a function's body without changing its contract. The build notes it; that blocks our release, not theirs.
 
@@ -786,7 +786,7 @@ P4 comes next.
 | RULES-W7 | Emit callback tables, configs, state placement | RULES-W5, RUNTIME-W7 | P4's FDW part, P6; a missing required member is reported at the author's struct |
 | RULES-W8 | Entry table and its check against 05 | RULES-W1 | section 6 row 5 for every entry kind |
 | RULES-W9 | Drafting and refutation workflow, sampling | RULES-W2, RULES-W3 | P3, first measured by hand in M0, repeated through the tools with the same or better result |
-| RULES-W10 | The rules themselves, all majors | RULES-W4, RULES-W7, RULES-W8, RULES-W9 | zero unreviewed, zero stale |
+| RULES-W10 | The rules themselves, all majors | RULES-W4, RULES-W7, RULES-W8, RULES-W9 | those that `contrib`, `src/pl` and `src/test/modules` use were read from C; the others say that they are inferred |
 | RULES-W11 | Generated contract tests | RULES-W5, TOOLING-11 | runs for each `wrapped` function whose arguments can be made; the leak check is clean |
 | RULES-W13 | Infer contracts, with proved facts, habits of callers and guesses kept apart. **Done** for signatures on five majors, macOS and Linux x86-64. Callback contracts are in 4.4, and layers fulfill them (5.4), and what begins and must end is in 4.5. Left: page lock assertions, joining platforms as majors are joined | RULES-W3 | [`refused.blood`](../../tool/bindgen/tests/programs/refused.blood) passes: a module generated from source alone compiles in five majors and refuses the misuses of section 6 that it covers |
 | RULES-W12 | Reference documentation from rules, with evidence links | RULES-W10 | every `pgapi` item says what it owns, needs and does not check |

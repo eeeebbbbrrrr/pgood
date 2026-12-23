@@ -945,8 +945,8 @@ The tool is always built with plain `blood build`, never with `pgood`.
 | TOOLING-11 | Server test runner. **First version works** (8.7) | TOOLING-9 | pass, fail, wrong SQLSTATE, crash, hang, trap and leak are each reported correctly, with the right test blamed when 8 run at once |
 | TOOLING-12 | Fault points, sweep, nothrow audit, controls | TOOLING-11, RUNTIME-W2 | every control is caught; the sweep passes on `runtime/pgood` for all majors |
 | TOOLING-13 | Upgrade, regress and isolation suites | TOOLING-11, CODEGEN-W14 | Upgrades **done** (04 section 11): a missing script, a wrong one, a removed function and one that takes something else are each told. Regress and isolation files are not built |
-| TOOLING-14 | Property helpers | TOOLING-11, TYPES-W3 | a planted conversion bug is found and shrunk; the token replays it |
-| TOOLING-15 | Sanitizer and Valgrind modes | TOOLING-2, TOOLING-11 | planted bugs are reported |
+| TOOLING-14 | Property helpers. **Next version**: `verify.property` does it for logic, with shrinking and replay, and in a server `random()` after `setseed` makes the input, as in `bloodstore`'s comparison with `hstore` | TOOLING-11, TYPES-W3 | a planted conversion bug is found and shrunk; the token replays it |
+| TOOLING-15 | Sanitizer and Valgrind modes. **Next version**: they need a Postgres that is built for them, and assert builds with `CLOBBER_FREED_MEMORY` and the leak check find the common mistakes | TOOLING-2, TOOLING-11 | planted bugs are reported |
 | TOOLING-16 | `pgood lsp` | TOOLING-6, TOOLING-P6 | recorded sessions pass; switching majors changes diagnostics; excluded code is marked |
 | TOOLING-16b | Editor extensions, after 1.0 | TOOLING-16 | each starts the server in a new project |
 | TOOLING-17 | Bench | TOOLING-11 | reports overhead against C with intervals |
