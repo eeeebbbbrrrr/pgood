@@ -5,6 +5,7 @@ Package {
     ffi: Ffi {}
     deps: [
         Dep { name: "base" }
+        Dep { name: "toml", source: .Git { url: "https://github.com/eeeebbbbrrrr/blood.git", rev: "7b58148e39f53ac95334253e60abeb238814fc03", path: "pkg/toml" } }
         Dep { name: "pg", source: .Git { url: "https://github.com/eeeebbbbrrrr/blood.git", rev: "7b58148e39f53ac95334253e60abeb238814fc03", path: "pkg/pg" }, caps: [.Clock, .Fs, .Net, .Random] }
     ]
 }

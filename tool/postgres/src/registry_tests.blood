@@ -1,0 +1,18 @@
+namespace postgres
+
+priv fn told(text: str) -> str { try { let out = ""; for r in registered(text)? { out.push("${r.major}=${r.pg_config} ") }; out } catch { base.Stop { why, .. } => why } }
+priv fn after(text: str, major: u32, path: str) -> str { try { register(text, Registered { major, pg_config: path.clone() })? } catch { base.Stop { why, .. } => why } }
+
+test "installs are read in the order of their majors" { assert told("[pg.18]\npg_config = \"/b\"\n[pg.17]\npg_config = \"/a\"\n") == "17=/a 18=/b " }
+test "no file and other settings mean no installs" { assert told("") == ""; assert told("[cache]\nmax = 1\n") == "" }
+test "a mistake is named" {
+    assert told("[pg.new]\npg_config = \"/a\"\n") == "config.toml: [pg.new] does not name a major version"
+    assert told("[pg.17]\nversion = \"17.1\"\n") == "config.toml: [pg.17] has no `pg_config`"
+}
+test "an install is added" { assert after("", 17, "/a") == "[pg.17]\npg_config = \"/a\"\n" }
+test "an install replaces the one of its major, and all else stays" {
+    let text = "# mine\n[pg.17]\npg_config = \"/a\"   # built by hand\n\n[cache]\nmax = 1\n"
+    assert after(text, 17, "/b") == text.replace("\"/a\"", "\"/b\"")
+    assert told(after(text, 18, "/c")) == "17=/a 18=/c "
+}
+test "a path with quotes and spaces survives" { assert told(after("", 17, "/a \"b\"/pg_config")) == "17=/a \"b\"/pg_config " }

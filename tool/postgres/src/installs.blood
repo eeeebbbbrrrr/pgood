@@ -1,4 +1,4 @@
-/// The Postgres installs. `pgood init` will register them in ~/.pgood; until then a flag or PGOOD_PG_CONFIG names them.
+/// What a pg_config says about its install.
 namespace postgres
 
 pub struct Install { pub bin: str, pub version: str, pub major: u32, pub include_dir: str, pub cppflags: Vec<str> }

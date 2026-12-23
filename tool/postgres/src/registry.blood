@@ -1,0 +1,41 @@
+/// Which installs this machine has: `[pg.17]` and so on in ~/.pgood/config.toml (06, section 5.1). `pgood init` writes it.
+namespace postgres
+
+@derive(Eq, Show) pub struct Registered { pub major: u32, pub pg_config: str }
+
+priv fn wrong(why: str) -> base.Stop { base.Stop { code: 2, why: "config.toml: $why" } }
+
+/// In the order of their majors.
+pub fn registered(text: str) -> Vec<Registered> fails { base.Stop } {
+    let doc = toml.parse(text) catch { e => fail wrong("line ${e.line}, column ${e.col}: ${std.text.show(e)}") }
+    let out: Vec<Registered> = []
+    let .Some(all) = doc.get("pg") else { return out }
+    let .Table { entries } = all else { fail wrong("`pg` is not a table") }
+    for e in entries {
+        let major = std.num.parse_u64(e.key) catch { _ => fail wrong("[pg.${e.key}] does not name a major version") }
+        let .Some(path) = e.value.get_str("pg_config") else { fail wrong("[pg.$major] has no `pg_config`") }
+        out.push(Registered { major: major.to_u32(), pg_config: path })
+    }
+    out.sort_by_key { r => r.major }
+    out
+}
+
+/// The file with this install in it. What else the file holds stays as it was.
+pub fn register(text: str, r: Registered) -> str fails { base.Stop } {
+    let at = "pg.${r.major}"
+    let quoted = toml.encode_json(toml.Value.Str { v: r.pg_config.clone() }, false)
+    let there = (registered(text)?).any { o => o.major == r.major }
+    if there { return toml.set_value(text, "$at.pg_config", quoted) catch { e => fail wrong(std.text.show(e)) } }
+    let gap = if text.is_empty() || text.ends_with("\n\n") { "" } else if text.ends_with("\n") { "\n" } else { "\n\n" }
+    "$text$gap[$at]\npg_config = $quoted\n"
+}
+
+/// pg_config programs in the places where packages put them, for `pgood init` without arguments.
+pub fn usual_places() -> Vec<str> needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    if std.sys.Fs.exists("/usr/lib/postgresql")? { for e in std.sys.Fs.list("/usr/lib/postgresql")? { out.push("/usr/lib/postgresql/${e.name}/bin/pg_config") } }
+    for d in (std.sys.Env.var("PATH") ?? "").split(":") { if !d.is_empty() { out.push("$d/pg_config") } }
+    let found: Vec<str> = []
+    for p in out { if std.sys.Fs.exists(p)? && !found.contains(p) { found.push(p.clone()) } }
+    found
+}

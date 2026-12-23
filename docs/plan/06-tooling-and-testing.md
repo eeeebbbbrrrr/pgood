@@ -313,6 +313,8 @@ pg_config = "/usr/lib/postgresql/18/bin/pg_config"
 origin = "registered"
 ```
 
+**Exists so far:** `pgood init [PG_CONFIG...]` registers installs, with `pg_config` as the only key. The program says its own version, so the planned `--pgNN` flags are not needed for that. Downloading and building (5.2), `origin`, `cassert`, `identity` and `PGOOD_PGNN_CONFIG` are still to come.
+
 `identity` hashes the full `pg_config` output, the `postgres` binary and `pg_config.h`. It is part of every cache key, so a minor upgrade under a registered path is noticed on the next command. `PGOOD_PG17_CONFIG` overrides the entry for one command, for CI.
 
 ### 5.2 Obtaining Postgres
