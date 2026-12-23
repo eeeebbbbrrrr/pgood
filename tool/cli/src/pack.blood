@@ -37,7 +37,8 @@ priv fn package_command(words: Vec<str>, pg_config: Option<str>, out: Option<str
         let name = "${c.name}-${c.version}-pg$major-$system-$machine"
         let past = m.plan.past.clone()
         let missing = past.missing(c)
-        if !missing.is_empty() { fail base.Stop { code: 1, why: "pg$major: people who have an earlier version cannot update to ${c.version}: ${missing[0]} is missing. `pgood test` says what it has to do" } }
+        if !missing.is_empty() { fail base.Stop { code: 1, why: "pg$major: people who have an earlier version cannot update to ${c.version}: ${missing[0]} is missing. `pgood upgrade` writes it" } }
+        if unfinished(past, c.version) is .Some(why) { fail base.Stop { code: 1, why } }
         if past.standing(c.version, m.plan.script) is .Other { fail base.Stop { code: 1, why: "pg$major: ${other_sql(c)}" } }
         let glibc = link.oldest_glibc(m.built.library)?
         let libraries = link.needed(m.built.library)?

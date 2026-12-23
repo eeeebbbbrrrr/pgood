@@ -105,6 +105,8 @@ pub struct BaseType {
     pub delimiter: Option<str> = .None
     /// Whether it takes a modifier, as in `vec(3)`.
     pub modified: bool = false
+    /// The fields of what is stored. The script says it, so that a later version sees when old values would be misread.
+    pub stored: str = ""
     /// Paths of functions.
     pub analyze: Option<str> = .None
     pub subscript: Option<str> = .None

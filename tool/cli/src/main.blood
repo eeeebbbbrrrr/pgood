@@ -167,6 +167,14 @@ pub enum Cmd {
         /// The project, in place of the current directory.
         @cli.Command(short: "C") directory: Option<str>
     }
+    /// Write the upgrade scripts that are missing, and prove them in a server. What only you can decide becomes a comment.
+    Upgrade {
+        /// The version to begin at. The default is every released version that has no way to this one, usually the last.
+        @cli.Command(positional: true) from: Option<str>
+        /// Write also what is there already, and lose what you have changed in it.
+        force: bool
+        project: InProject
+    }
     /// Look at what pgood needs from this machine, and say how to get what is missing. Its output belongs in bug reports.
     Doctor {
         /// One JSON object for each finding, on standard output.
@@ -209,6 +217,7 @@ priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.task
         .Install { majors, pg_config, sudo, dev, dry_run, project: j } => install_command(majors, InstallOptions { pg_config: pg_config.clone(), sudo, dev, dry_run }, j)?
         .Package { majors, pg_config, out, project: j } => package_command(majors, pg_config, out, j)?
         .Release { directory, json } => release_command(directory, json)?
+        .Upgrade { from, force, project: j } => upgrade_command(from, force, j)?
         .Init { what, build } => init_command(what, build)?
         .Pg { what } => pg_command(what)?
         .Start { majors, conf, at } => start_command(majors, conf, at)?

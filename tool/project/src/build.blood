@@ -205,16 +205,16 @@ priv fn assemble_in(p: Project, m: Plan, paths: base.Paths, b: Bindings, ws: str
     dependencies(p, paths, ws)?
     ws.clone()
 }
-/// The scripts beside the install script. Tests also create the released versions.
-priv fn Plan.extra(m: Plan, c: schema.Control) -> Vec<(str, str)> {
+/// The scripts beside the install script. For tests, and to try an upgrade by hand, the released versions are there too.
+priv fn Plan.extra(m: Plan, c: schema.Control, how: Mode) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = [("${c.name}--${s.from}--${s.to}.sql", s.text.clone()) for s in m.past.steps]
-    if m.testing { for (v, text) in m.past.released { if v != c.version { out.push(("${c.name}--$v.sql", text.clone())) } } }
+    if m.testing || how == .Dev { for (v, text) in m.past.released { if v != c.version { out.push(("${c.name}--$v.sql", text.clone())) } } }
     out
 }
 /// Names all that a stage reads. The bindings' own name covers the install, the runtime and pgood itself.
 priv fn key(p: Project, m: Plan, b: Bindings, what: str) -> str needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
     let parts: Vec<str> = [what.clone(), b.dir.clone(), m.glue.blood.clone(), m.glue.c.clone(), m.glue.tests.clone(), std.text.join(m.glue.exports, " "), m.script.clone(), m.control.clone()]
-    for (name, text) in m.extra(p.settings.control) { parts.push(name.clone()); parts.push(text.clone()) }
+    for (name, text) in m.extra(p.settings.control, .Dev) { parts.push(name.clone()); parts.push(text.clone()) }
     for (name, text) in m.sources { parts.push(name.clone()); parts.push(text.clone()) }
     parts.push(if std.sys.Fs.exists("${p.root}/package.lock")? { base.read("${p.root}/package.lock")? } else { "" })
     base.key_of(parts)
@@ -293,7 +293,7 @@ pub fn build(p: Project, w: Projected, m: Plan, paths: base.Paths, i: postgres.I
     // Postgres adds this ending to a name without one, as in MODULE_PATHNAME.
     let library = "$out/${c.library_file()}${if std.os.target() is .MacOs && i.major >= 16 { ".dylib" } else { ".so" }}"
     let r = Built { library: library.clone(), files: ["$out/${c.script_file()}", "$out/${c.name}.control"], tests: m.glue.tests.clone(), workspace: "${home(p, m.major)}/${if how == .Package { "package-ws" } else if m.testing { "test-ws" } else { "ws" }}", fresh: false, debug: "$out/debug" }
-    for (name, _) in m.extra(c) { r.files.push("$out/$name") }
+    for (name, _) in m.extra(c, how) { r.files.push("$out/$name") }
     // Blood compiles each function apart, so in a release the linker inlines. The guards of the wrappers are C, which it leaves alone.
     let inlines = how != .Dev && link.can_inline(b.flags[0])
     let k = key(p, m, b, "$mode ${if inlines { "inlined" } else { "" }}")?
@@ -319,7 +319,7 @@ pub fn build(p: Project, w: Projected, m: Plan, paths: base.Paths, i: postgres.I
     for e in std.sys.Fs.list(out)? { if e.name.ends_with(".sql") || e.name.ends_with(".control") { std.sys.Fs.remove("$out/${e.name}")? } }
     base.put(r.files[0], m.script)?
     base.put(r.files[1], m.control)?
-    for (name, text) in m.extra(c) { base.put("$out/$name", text)? }
+    for (name, text) in m.extra(c, how) { base.put("$out/$name", text)? }
     base.put("$out/built", k)?
     r.fresh = true
     r

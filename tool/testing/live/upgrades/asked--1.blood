@@ -1,0 +1,37 @@
+/// Version 1 of an extension in which everything changes in a way that only its author can decide about.
+namespace asked
+
+@pg.enum @derive(Copy) pub enum Lost { A, B, C }
+@pg.enum @derive(Copy) pub enum Renamed { A, B }
+@pg.enum @derive(Copy) pub enum Order { A, B }
+@pg.composite pub struct Piece { product: str, quantity: i32 }
+@pg.domain(check: "VALUE > 0") pub type Share = i32 where self > 0
+@pg.type @derive(Copy) @repr(C) pub struct Same_size { a: i32, b: i32 }
+impl pgood.InOut for Same_size {
+    fn parse(_s: str) -> Same_size fails { pgood.Error } { Same_size { a: 1, b: 2 } }
+    fn print(x: Same_size) -> str { "${x.a},${x.b}" }
+}
+@derive(bind.Pack) pub struct Inner { n: i32 }
+@pg.type @derive(bind.Pack) pub struct Packed { all: Vec<Inner> }
+impl pgood.InOut for Packed {
+    fn parse(_s: str) -> Packed fails { pgood.Error } { Packed { all: [] } }
+    fn print(x: Packed) -> str { "${x.all.len()}" }
+}
+@pg.type @derive(Copy) @repr(C) pub struct Grows { a: i32 }
+impl pgood.InOut for Grows {
+    fn parse(_s: str) -> Grows fails { pgood.Error } { Grows { a: 1 } }
+    fn print(x: Grows) -> str { "${x.a}" }
+}
+@pg.type @derive(Copy) @repr(C) pub struct Old_name { a: i64 }
+impl pgood.InOut for Old_name {
+    fn parse(_s: str) -> Old_name fails { pgood.Error } { Old_name { a: 1 } }
+    fn print(x: Old_name) -> str { "${x.a}" }
+}
+@pg.fn(immutable) pub fn needed(n: i32) -> i32 { n }
+@pg.sql(name: "tables", """
+create table kept (id serial, note text, gone int, size int, by_function int default needed(1));
+create table old_table (id int, what text);
+create table lost_table (id serial, x text);
+create sequence numbers;
+""")
+const TABLES: i32 = 1

@@ -348,7 +348,7 @@ pgood release
 ```
 ```text
 sql/released/contacts--0.1.0.sql
-Commit this. For the next release, raise `version` in pgood.toml; `pgood test` then says what the upgrade script has to do.
+Commit this. For the next release, raise `version` in pgood.toml; `pgood upgrade` then writes the upgrade script.
 ```
 
 Then add a function, and raise the version in `pgood.toml` to 0.2.0:
@@ -369,13 +369,24 @@ pg18  contacts  dev  seed 73583
   server   2 passed   0.6 s
   FAIL  no upgrade from 0.1.0 to 0.2.0: write sql/contacts--0.1.0--0.2.0.sql. It has to
         create    function neighbors(email,email)
-        pgood expand NAME shows the SQL that creates one.
+        `pgood upgrade` writes it for you.
 ```
 
-So do that. `pgood expand neighbors` prints the statement, and here it is the whole script:
+So let it:
 
 ```sh
-pgood expand neighbors > sql/contacts--0.1.0--0.2.0.sql
+pgood upgrade
+```
+```text
+pg18  comparing 0.1.0 with 0.2.0
+sql/contacts--0.1.0--0.2.0.sql
+  written. An upgrade from 0.1.0 with it equals a new 0.2.0 on pg18
+Read it, and commit it. `pgood test` runs it from now on.
+```
+
+The script creates `neighbors`. It is yours to read and change, and `pgood test` runs it like the rest of your code:
+
+```sh
 pgood test
 ```
 ```text
@@ -400,7 +411,7 @@ pg18  stopped
 
 - [Functions and their types](functions.md): every type that you can write, NULL, arrays, `jsonb`.
 - [Hooks and callbacks](callbacks.md): the planner, the executor, index access methods.
-- [Releases and upgrades](upgrades.md): what an upgrade script must do, and what can go wrong between two versions.
+- [Releases and upgrades](upgrades.md): what is written for you, what you decide, and what can go wrong between two versions.
 - [The examples](../examples/README.md): aggregates, triggers, operators, enums, and one large extension.
 - [All commands](../tool/cli/README.md), or `pgood --help`.
 

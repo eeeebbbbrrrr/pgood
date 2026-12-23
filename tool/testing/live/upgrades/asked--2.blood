@@ -1,0 +1,38 @@
+/// Version 2. What `pgood upgrade` asks about it is in the test.
+namespace asked
+
+@pg.enum @derive(Copy) pub enum Lost { A, C }
+@pg.enum @derive(Copy) pub enum Renamed { A, Z }
+@pg.enum @derive(Copy) pub enum Order { B, A }
+@pg.composite pub struct Piece { quantity: i64, product: str }
+@pg.domain(check: "VALUE > 0") pub type Share = i64 where self > 0
+@pg.type @derive(Copy) @repr(C) pub struct Same_size { a: f32, b: i32 }
+impl pgood.InOut for Same_size {
+    fn parse(_s: str) -> Same_size fails { pgood.Error } { Same_size { a: 1.0, b: 2 } }
+    fn print(x: Same_size) -> str { "${x.a},${x.b}" }
+}
+@derive(bind.Pack) pub struct Inner { n: i32, m: i32 }
+@pg.type @derive(bind.Pack) pub struct Packed { all: Vec<Inner> }
+impl pgood.InOut for Packed {
+    fn parse(_s: str) -> Packed fails { pgood.Error } { Packed { all: [] } }
+    fn print(x: Packed) -> str { "${x.all.len()}" }
+}
+@pg.type @derive(Copy) @repr(C) pub struct Grows { a: i32, b: i32 }
+impl pgood.InOut for Grows {
+    fn parse(_s: str) -> Grows fails { pgood.Error } { Grows { a: 1, b: 2 } }
+    fn print(x: Grows) -> str { "${x.a}" }
+}
+@pg.type @derive(Copy) @repr(C) pub struct New_name { a: i64 }
+impl pgood.InOut for New_name {
+    fn parse(_s: str) -> New_name fails { pgood.Error } { New_name { a: 1 } }
+    fn print(x: New_name) -> str { "${x.a}" }
+}
+@pg.fn(immutable) pub fn needed(number: i32) -> i32 { number }
+@pg.sql(name: "tables", """
+create table kept (id serial, extra int, note text not null, size bigint, by_function int default needed(1));
+create table new_table (id int, what text);
+create sequence numbers increment 5;
+insert into new_table values (1, 'one');
+insert into kept (note) values ('a row of 2');
+""")
+const TABLES: i32 = 1

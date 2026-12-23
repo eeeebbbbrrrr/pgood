@@ -1,0 +1,61 @@
+/// Version 2: the pgood.toml of the test, `pgood upgrade`, and nothing for the author to decide.
+namespace changed
+
+@pg.enum @derive(Copy) pub enum Mood { Awful, Bad, Fine, Good, Great }
+@pg.composite pub struct Piece { product: str, quantity: i32, note: Option<str> }
+/// In percent.
+@pg.domain(check: "VALUE BETWEEN 0 AND 200") pub type Share = i32 where self >= 0 && self <= 200
+/// It has an order now.
+@pg.type @pg.ordered @pg.hashed @derive(Copy, Eq, Ord) @repr(C) pub struct Code { n: i64 }
+impl pgood.InOut for Code {
+    fn parse(s: str) -> Code fails { pgood.Error } { Code { n: std.num.parse_i64(s) catch { _ => fail pgood.Error.new(pgsys.ERRCODE_INVALID_TEXT_REPRESENTATION, "no code: $s") } } }
+    fn print(x: Code) -> str { "${x.n}" }
+}
+@pg.type @derive(Copy) @repr(C) pub struct Fresh { a: i32, b: i32 }
+impl pgood.InOut for Fresh {
+    fn parse(_s: str) -> Fresh fails { pgood.Error } { Fresh { a: 1, b: 2 } }
+    fn print(x: Fresh) -> str { "${x.a},${x.b}" }
+}
+@pg.fn pub fn of_fresh(f: Fresh, m: Mood) -> i32 { if m is .Great { f.a } else { f.b } }
+
+/// It is one.
+@pg.fn(immutable, parallel_safe, cost: 10) pub fn properties(n: i32) -> i32 { n }
+@pg.fn pub fn body(n: i32) -> i32 { n + 1 }
+/// The old SQL calls the old function until it is updated, so this has another name in the library.
+@pg.fn(name: "result") pub fn result_2(n: i32) -> i64 { n.to_i64() }
+@pg.fn pub fn argument(number: i32) -> i32 { number }
+@pg.fn pub fn more_defaults(a: i32, @pg.arg(default: "7") b: i32) -> i32 { a + b }
+@pg.fn pub fn fewer_defaults(a: i32, b: i32) -> i32 { a + b }
+@pg.fn(name: "columns", returns_table: "a, b, c") pub fn columns_2(row: (i32, i32, i32) -> () fails E) fails { E } { row(1, 2, 3)? }
+@pg.fn pub fn new_name(n: i32, m: i32) -> i32 { n + m }
+
+@pg.fn(immutable) @pg.operator(name: "#+", commutator: "#+") pub fn plus(a: i32, b: i32) -> i32 { a + b }
+@pg.fn(immutable) @pg.operator(name: "#=") pub fn alike(a: i32, b: i32) -> bool { a == b }
+@pg.fn(immutable) @pg.operator(name: "#*") pub fn times(a: i32, b: i32) -> i32 { a * b }
+@pg.fn(immutable) @pg.cast(assignment) pub fn code_of(n: i64) -> Code { Code { n } }
+
+/// With a start that can be told.
+@pg.aggregate(name: "total", parallel_safe) @derive(Copy) pub struct Total { n: i64 }
+pub fn Total.step(mut s: Total, x: i64) { s.n += x }
+pub fn Total.finish(s: Total) -> i64 { s.n }
+
+@pg.sql(name: "tables", """
+create schema changed_more;
+create function touched() returns trigger language plpgsql as $$ begin new.note := coalesce(new.note, 'nothing'); return new; end $$;
+create table kept (id int primary key, note text, share int default 2, at timestamptz default now());
+create index kept_note on kept (note);
+create trigger kept_seen before insert or update on kept for each row execute function touched();
+alter table kept add constraint small check (share < 2000);
+comment on table kept is 'What is kept.';
+comment on column kept.at is 'Since when.';
+select pg_extension_config_dump('kept', 'where id > 0');
+create table changed_more.made (id serial primary key, "Odd name" text);
+insert into changed_more.made ("Odd name") values ('one');
+create view seen as select id, note from kept;
+create view other as select note, id from kept;
+create function written(n int) returns int language sql immutable as 'select n * 2';
+create or replace function in_sql(n int) returns int language sql as 'select n + 2';
+create sequence numbers;
+grant select on kept to public;
+""")
+const TABLES: i32 = 1

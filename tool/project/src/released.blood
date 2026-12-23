@@ -37,8 +37,8 @@ pub fn by_number(a: str, b: str) -> std.Ordering {
     std.Ord.cmp(x.len(), y.len())
 }
 
-/// The script without what changes when only the source is moved about.
-priv fn settled(script: str) -> str { std.text.join(script.split("\n").filter { l => !l.starts_with("--") && !l.trim().is_empty() }, "\n") }
+/// The script without what changes when only the source is moved about. How a value is stored is in a comment, and counts.
+priv fn settled(script: str) -> str { std.text.join(script.split("\n").filter { l => (!l.starts_with("--") || l.starts_with(schema.STORED)) && !l.trim().is_empty() }, "\n") }
 /// Whether this version has been released, and with the same SQL.
 pub enum Standing { New, Same, Other }
 pub fn History.standing(h: History, version: str, script: str) -> Standing {

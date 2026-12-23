@@ -1,0 +1,416 @@
+/// `pgood upgrade`: the script from one version to the next (04, section 11.4). What each version has comes from a server.
+/// Nothing that could lose a user's data or objects is written as a statement: it becomes a comment, with DECIDE in it.
+namespace testing
+
+pub const DECIDE: str = "-- DECIDE: "
+/// The lines of a script that wait for its author.
+pub fn undecided(script: str) -> Vec<(u64, str)> {
+    let lines = script.split("\n")
+    [(n + 1, lines[n][DECIDE.len()..lines[n].len()].clone()) for n in 0..lines.len() if lines[n].starts_with(DECIDE)]
+}
+
+/// `earlier`: all scripts of versions before, whose statements have run. `script`: the install script of the new version, and
+/// `was` that of the old one, if it is known.
+pub struct Versions { pub major: u32, pub name: str, pub from: str, pub to: str, pub old: State, pub new: State, pub script: str, pub was: str = "", pub earlier: Vec<str> }
+struct Draft {
+    v: Versions, old: Map<str, Thing>, new: Map<str, Thing>
+    /// Created, dropped, and dropped to be created again.
+    fresh: Set<str>, gone: Set<str>, again: Set<str>
+    changes: Vec<Difference>, all: Vec<str>, out: str, dropped: Set<str>
+    /// What a type or a table needs as it is.
+    stays: Set<str>
+}
+
+/// `again`: what must be replaced although it seemed to be changeable, because a run of the last draft left a difference.
+pub fn draft(v: Versions, again: Vec<str>) -> str {
+    let d = Draft { v: v.clone(), old: Map.new(), new: Map.new(), fresh: Set.new(), gone: Set.new(), again: Set.new(), changes: [], all: schema.statements(v.script), out: "", dropped: Set.new(), stays: Set.new() }
+    for t in v.old.things { d.old.insert(t.what.clone(), t.clone()) }
+    for t in v.new.things { d.new.insert(t.what.clone(), t.clone()) }
+    for x in compare(v.old.traits, v.new.traits) { match x {
+        .Missing { what } => { let _ = d.fresh.insert(what.clone()) }
+        .Left { what } => { let _ = d.gone.insert(what.clone()) }
+        .Other { .. } => d.changes.push(x.clone())
+    } }
+    d.out = "\\echo Use \"ALTER EXTENSION ${schema.ident(v.name)} UPDATE TO '${v.to.replace("'", "''")}'\" to load this file. \\quit\n\n-- From ${v.from} to ${v.to}. pgood upgrade wrote this; from here on it is yours.\n"
+    let stuck: Vec<(str, str)> = []
+    for what in again { d.replace(what, mut stuck) }
+    for x in d.changes.clone() { if x is .Other { what, aspect, updated, .. } { if d.must_go(what, aspect, updated) { d.replace(what, mut stuck) } } }
+    d.first_drops()
+    for (what, by) in stuck { let _ = d.stays.insert(what.clone()); d.ask("$what cannot be changed in place, and $by needs it, so it cannot be replaced either.", ["Keep it as it was, and add the new form under another name."]) }
+    d.renames()
+    d.stored()
+    d.creations()
+    d.late_changes()
+    d.last_drops()
+    d.out
+}
+
+/// A statement, with a blank line before it unless it goes with the one above.
+priv fn Draft.put(mut d: Draft, sql: str, goes_with: bool) { d.out.push("${if goes_with { "" } else { "\n" }}$sql\n") }
+priv fn Draft.note(mut d: Draft, text: str) { d.out.push("\n-- $text\n") }
+/// What only the author can decide, and statements that they may want.
+priv fn Draft.ask(mut d: Draft, text: str, more: Vec<str>) {
+    d.out.push("\n$DECIDE${text.replace("\n", " ")}\n")
+    for m in more { for l in m.split("\n") { d.out.push(if l.is_empty() { "--\n" } else { "--   $l\n" }) } }
+}
+priv fn Draft.kind(d: Draft, what: str) -> str { match d.old.lookup(what) { .Some(t) => t.kind.clone(), .None => match d.new.lookup(what) { .Some(t) => t.kind.clone(), .None => "" } } }
+/// It holds data of users, or columns of theirs have it.
+priv fn holds(kind: str) -> bool { match kind { "TYPE" | "DOMAIN" | "TABLE" | "FOREIGN TABLE" | "SEQUENCE" | "SCHEMA" => true, _ => false } }
+priv fn routine(kind: str) -> bool { kind == "FUNCTION" || kind == "PROCEDURE" || kind == "AGGREGATE" }
+
+/// Whether Postgres has no way to change this in place.
+priv fn Draft.must_go(d: Draft, what: str, aspect: str, updated: str) -> bool {
+    let .Some(a) = d.old.lookup(what) else { return false }
+    let .Some(b) = d.new.lookup(what) else { return false }
+    match b.kind {
+        "FUNCTION" | "PROCEDURE" | "AGGREGATE" => aspect == "definition" && !replaceable(a.shape, b.shape)
+        "VIEW" => aspect == "definition" && !begins_with(b.shape, a.shape)
+        "MATERIALIZED VIEW" | "CAST" | "EVENT TRIGGER" | "OPERATOR CLASS" => aspect == "definition"
+        "OPERATOR" => aspect == "function" || aspect == "result"
+        "OPERATOR FAMILY" => (aspect.starts_with("operator ") || aspect.starts_with("function ")) && !updated.is_empty()
+        _ => false
+    }
+}
+/// `CREATE OR REPLACE FUNCTION` keeps the kind, the result and the names of arguments, and drops no default.
+pub fn replaceable(old: str, new: str) -> bool {
+    let (a, b) = (lines_of(old), lines_of(new))
+    if a.len() < 4 || b.len() < 4 || a[0] != b[0] || a[1] != b[1] || (std.num.parse_u64(a[2]) ?? 0) > (std.num.parse_u64(b[2]) ?? 0) { return false }
+    let (x, y) = (a[3].split(","), b[3].split(","))
+    for i in 0..x.len() { if !x[i].is_empty() && (i >= y.len() || x[i] != y[i]) { return false } }
+    true
+}
+/// Whether the columns of a view begin with those of the old one.
+priv fn begins_with(whole: str, part: str) -> bool { part.is_empty() || whole == part || whole.starts_with("$part$NEXT") }
+
+/// Marks `what` and all that needs it. If a type or a table is among these, it can only stay.
+priv fn Draft.replace(mut d: Draft, what: str, mut stuck: Vec<(str, str)>) {
+    if d.again.contains(what) || (stuck.any { s => s.0 == what }) { return }
+    let all: Vec<str> = [what.clone()]
+    let at: u64 = 0
+    while at < all.len() {
+        for (a, b) in d.v.old.needs { if b == all[at] && !all.contains(a) {
+            if holds(d.kind(a)) { stuck.push((what.clone(), a.clone())); return }
+            all.push(a.clone())
+        } }
+        at += 1
+    }
+    for a in all { let _ = d.again.insert(a.clone()) }
+}
+/// What a run of the draft has left different and can be replaced.
+pub fn to_replace(u: Upgrade, old: State) -> Vec<str> {
+    let out: Vec<str> = []
+    for x in u.differences { if x is .Other { what, aspect, .. } {
+        if aspect.starts_with("comment") || aspect == "privileges" || out.contains(what) { continue }
+        if (old.things.find { t => t.what == what }) is .Some(t) { if !holds(t.kind) { out.push(what.clone()) } }
+    } }
+    out
+}
+priv fn dropping(t: Thing) -> str { "DROP ${t.kind} ${t.name};" }
+/// What is replaced goes first, the latest of it before what it needs.
+priv fn Draft.first_drops(mut d: Draft) {
+    let all: Vec<Thing> = [t.clone() for t in d.v.old.things if d.again.contains(t.what)]
+    if all.is_empty() { return }
+    d.note("Postgres cannot change these in place. If a view or an index of a user needs one, it refuses the upgrade and says so.")
+    all.reverse()
+    for t in all { d.put(dropping(t), true); let _ = d.dropped.insert(t.what.clone()) }
+}
+
+/// A thing that is gone and one that is new, which could be the same under another name.
+priv fn Draft.renames(mut d: Draft) {
+    let (olds, news) = (d.v.old.things.clone(), d.v.new.things.clone())
+    for t in news {
+        if !d.fresh.contains(t.what) { continue }
+        for o in olds {
+            if !d.gone.contains(o.what) || o.kind != t.kind { continue }
+            if routine(t.kind) {
+                let (x, a) = parted(o.name)
+                let (y, b) = parted(t.name)
+                if a != b || x == y || !replaceable(o.shape, t.shape) || source.nearest(y, [x.clone()]).is_empty() { continue }
+                d.note("${t.name} looks like ${o.name} under a new name. If views of users\n-- should follow it, write this in place of the DROP below, and CREATE OR REPLACE in place of CREATE:\n--   ALTER ${o.kind} ${o.name} RENAME TO $y;")
+            } else if holds(t.kind) && (if t.shape.is_empty() { !source.nearest(t.name, [o.name.clone()]).is_empty() } else { t.shape == o.shape }) {
+                d.ask("${t.what} looks like ${o.what} under a new name. If it is, this keeps the data; write it in place of what creates the one and drops the other. If not, remove this comment.", ["ALTER ${o.kind} ${o.name} RENAME TO ${last_name(t.name)};"])
+            }
+        }
+    }
+}
+/// A value of the old version that the new one would misread. Postgres sees no difference.
+priv fn Draft.stored(mut d: Draft) {
+    let old = schema.stored_in(d.v.was)
+    for (name, fields) in schema.stored_in(d.v.script) { for (other, had) in old { if name == other && fields != had {
+        // Of another length it is asked about as a whole.
+        if (d.changes.any { x => x is .Other { what, aspect, .. } && what == "type $name" && aspect == "length" }) { continue }
+        d.ask("values of type $name were stored as $had, and are $fields now. Those that users have are not converted. If the new version reads them all the same, remove this comment. If not, put the fields back, and give the new form a type of its own.", [])
+    } } }
+}
+priv fn last_name(name: str) -> str { let all = name.split("."); all[all.len() - 1].clone() }
+/// The name of a function, and its arguments.
+priv fn parted(name: str) -> (str, str) { let at = name.find("(") ?? name.len(); (name[0..at].clone(), name[at..name.len()].clone()) }
+
+/// The statements of the new version in their order: those that make something new, and in place of the others what changes
+/// the old thing into the new one.
+priv fn Draft.creations(mut d: Draft) {
+    let known: Set<str> = Set.new()
+    for script in d.v.earlier { for s in schema.statements(script) { let _ = known.insert(settled(s)) } }
+    // Whether the last statement that made something is in the draft, and whether that is a table.
+    let (with_it, table) = (false, false)
+    for n in 0..d.all.len() {
+        let sql = d.all[n].clone()
+        // An array type comes with its element, and only with the second statement of a type like ours.
+        let made: Vec<str> = [w.clone() for (at, w) in d.v.new.made if at == n && d.new.contains(w)]
+        if !made.is_empty() {
+            with_it = made.any { w => d.fresh.contains(w) || d.again.contains(w) }
+            table = made.any { w => d.fresh.contains(w) && d.kind(w) == "TABLE" }
+            if with_it { d.put(sql, false) }
+            for w in made { if !d.fresh.contains(w) && !d.again.contains(w) { d.change(w, sql) } }
+            continue
+        }
+        let config = schema.opening(sql, 1) == "select" && sql.contains("pg_extension_config_dump")
+        match schema.opening(sql, 1) {
+            // These are about an object, and catalogs show what they do.
+            "comment" | "alter" | "create" | "security" | "drop" => if with_it { d.put(sql, true) }
+            "grant" | "revoke" => if with_it || !known.contains(settled(sql)) { d.put(sql, with_it) }
+            _ => if !known.contains(settled(sql)) {
+                if config || with_it && table { d.put(sql, with_it) } else { d.ask("${d.v.to} has this SQL of yours, and ${d.v.from} had not. Does a database that has ${d.v.from} need it too?", [sql]) }
+            }
+        }
+    }
+}
+/// Spaces do not count.
+priv fn settled(sql: str) -> str {
+    let out: Vec<str> = []
+    for w in sql.replace("\n", " ").replace("\t", " ").split(" ") { if !w.is_empty() { out.push(w.clone()) } }
+    std.text.join(out, " ")
+}
+
+/// All differences of one thing that both versions have. `sql` is what makes it in the new one.
+priv fn Draft.change(mut d: Draft, what: str, sql: str) {
+    let (mine, others): (Vec<Difference>, Vec<Difference>) = ([], [])
+    for x in d.changes { if x is .Other { what: w, .. } && w == what { mine.push(x.clone()) } else { others.push(x.clone()) } }
+    if mine.is_empty() || d.stays.contains(what) { return }
+    let .Some(t) = d.new.lookup(what) else { return }
+    let .Some(old) = d.old.lookup(what) else { return }
+    let base = t.kind == "TYPE" && t.shape.is_empty()
+    // The functions of a type and the partner of an operator are there only when everything is.
+    if (base || t.kind == "OPERATOR") && !sql.is_empty() { return }
+    d.changes = others
+    let begun = false
+    for x in mine { if x is .Other { aspect, updated, fresh, .. } { if d.alter(old, t, aspect, updated, fresh, sql, begun) { begun = true } } }
+    if base { d.base_type(t, mine) }
+}
+priv fn Draft.late_changes(mut d: Draft) {
+    let all = d.v.new.things.clone()
+    for t in all { if !d.again.contains(t.what) { d.change(t.what, "") } }
+}
+
+/// One difference. Gives whether it wrote something. What it leaves out is seen when the draft has run.
+priv fn Draft.alter(mut d: Draft, old: Thing, t: Thing, aspect: str, updated: str, fresh: str, sql: str, begun: bool) -> bool {
+    let started = begun
+    let table = "ALTER ${t.kind} ${t.name}"
+    let here = fresh.replace("${d.v.new.schema}.", "")
+    let space = aspect.find(" ") ?? aspect.len()
+    let part = aspect[0..space].clone()
+    let named = aspect[space..aspect.len()].trim().clone()
+    if part == "comment" {
+        let on = if aspect == "comment" { "${t.kind} ${t.name}" } else { "COLUMN ${t.name}.${schema.ident(aspect["comment of column ".len()..aspect.len()].clone())}" }
+        d.put("COMMENT ON $on IS ${if fresh.is_empty() { "NULL" } else { schema.literal(fresh) }};", begun)
+        return true
+    }
+    match t.kind {
+        "FUNCTION" | "PROCEDURE" | "AGGREGATE" | "VIEW" => {
+            if aspect != "definition" || sql.is_empty() { return false }
+            let first = schema.opening(sql, 3)
+            if first == "create or replace" { d.put(sql, begun); return true }
+            if !first.starts_with("create ${std.text.ascii_lower_str(t.kind)}") { return false }
+            d.put("${if sql.starts_with("create") { "create or replace" } else { "CREATE OR REPLACE" }}${sql[6..sql.len()]}", begun)
+        }
+        "TYPE" => {
+            if aspect == "labels" { d.labels(t, lines_of(old.shape), lines_of(t.shape)); return true }
+            if aspect != "columns" { return false }
+            d.columns(t, old, begun)
+        }
+        "DOMAIN" | "TABLE" | "FOREIGN TABLE" => match part {
+            "columns" => d.columns(t, old, begun)
+            "constraint" => {
+                // Postgres makes these with the column, or with the domain.
+                if updated.starts_with("NOT NULL") || fresh.starts_with("NOT NULL") { return false }
+                if !updated.is_empty() { d.put("$table DROP CONSTRAINT ${schema.ident(named)};", started); started = true }
+                if !fresh.is_empty() { d.put("$table ADD CONSTRAINT ${schema.ident(named)} $here;", started) }
+            }
+            "index" => {
+                // One that a constraint made comes and goes with it.
+                let plain = named.replace("${d.v.new.schema}.", "")
+                let same = "constraint ${plain.replace("\"", "")}"
+                if (d.v.new.traits.any { x => x.what == t.what && x.aspect == same }) || (d.v.old.traits.any { x => x.what == t.what && x.aspect == same }) { return false }
+                if !updated.is_empty() { d.put("DROP INDEX $plain;", started); started = true }
+                if !fresh.is_empty() { d.put("$here;", started) }
+            }
+            "trigger" => {
+                if !updated.is_empty() { d.put("DROP TRIGGER ${schema.ident(named)} ON ${t.name};", started); started = true }
+                if !fresh.is_empty() { d.put("$here;", started) }
+            }
+            "not" => d.put("$table ${if fresh.is_empty() { "DROP" } else { "SET" }} NOT NULL;", begun)
+            "default" => d.put("$table ${if fresh.is_empty() { "DROP DEFAULT" } else { "SET DEFAULT $here" }};", begun)
+            "base" => d.ask("${t.what} was based on $updated, and is on $fresh now. Postgres cannot change that. If users have columns of it, give the new one another name.", [])
+            "definition" => d.ask("${t.what} has other options than before: $updated, and now $fresh. ALTER TABLE changes them.", [])
+            _ => return false
+        }
+        "SEQUENCE" => {
+            if aspect != "definition" { return false }
+            d.ask("${t.what} has other options than before: $updated, and now $fresh. ALTER SEQUENCE changes them.", [])
+        }
+        "OPERATOR" => {
+            let value = match aspect {
+                "restrict" | "join" => if fresh.is_empty() { "NONE" } else { fresh.clone() }
+                // Since 17, and only where there was none. Else the operator is replaced after the first run.
+                "commutator" | "negator" if d.v.major >= 17 && updated.is_empty() => { let o = parted(fresh).0; if o.contains(".") { "OPERATOR($o)" } else { o.clone() } }
+                "merges" | "hashes" if d.v.major >= 17 && updated.is_empty() => "true"
+                _ => return false
+            }
+            d.put("ALTER OPERATOR ${t.name} SET (${std.text.upper(aspect)} = $value);", begun)
+        }
+        "OPERATOR FAMILY" => {
+            // A class that is created brings its own.
+            if !updated.is_empty() || (d.v.new.needs.any { n => n.1 == t.what && (d.fresh.contains(n.0) || d.again.contains(n.0)) }) { return false }
+            if part == "operator" && fresh.starts_with("(s,") { d.put("ALTER OPERATOR FAMILY ${t.name} ADD OPERATOR $named;", begun) }
+            else if part == "function" { d.put("ALTER OPERATOR FAMILY ${t.name} ADD FUNCTION $named $fresh;", begun) }
+            else { return false }
+        }
+        _ => return false
+    }
+    true
+}
+/// What ends a part of a shape, and a field in it.
+pub const NEXT: str = "\u{1e}"
+pub const FIELD: str = "\u{1f}"
+priv fn lines_of(shape: str) -> Vec<str> { if shape.is_empty() { [] } else { shape.split(NEXT) } }
+
+priv fn Draft.labels(mut d: Draft, t: Thing, old: Vec<str>, new: Vec<str>) {
+    let lost: Vec<str> = [l.clone() for l in old if !new.contains(l)]
+    let kept: Vec<str> = [l.clone() for l in new if old.contains(l)]
+    if !lost.is_empty() {
+        let more: Vec<str> = []
+        if old.len() == new.len() { for i in 0..old.len() { if lost.contains(old[i]) && !old.contains(new[i]) { more.push("ALTER TYPE ${t.name} RENAME VALUE ${schema.literal(old[i])} TO ${schema.literal(new[i])};") } } }
+        if more.is_empty() { d.ask("${t.what} has lost ${quoted(lost)}. Postgres cannot remove a label, because rows can have it. Put it back into the source, or make a new type and say what becomes of these rows.", []) }
+        else { d.ask("${t.what} has ${quoted([l.clone() for l in new if !old.contains(l)])} in place of ${quoted(lost)}. If only the name has changed, write:", more) }
+        return
+    }
+    if kept != old { d.ask("${t.what} has its labels in another order: ${quoted(old)}, and now ${quoted(new)}. Postgres cannot change that, and indexes rely on it. Put them back into the old order; new ones can go where you like.", []); return }
+    let begun = false
+    for i in 0..new.len() { if !old.contains(new[i]) {
+        // Without a place it goes to the end.
+        let rest = new[i..new.len()].to_vec()
+        let place = if old.is_empty() || !(rest.any { l => old.contains(l) }) { "" } else if i == 0 { " BEFORE ${schema.literal(old[0])}" } else { " AFTER ${schema.literal(new[i - 1])}" }
+        d.put("ALTER TYPE ${t.name} ADD VALUE ${schema.literal(new[i])}$place;", begun)
+        begun = true
+    } }
+}
+priv fn quoted(labels: Vec<str>) -> str { std.text.join([schema.literal(l) for l in labels], ", ") }
+
+/// A column of a table or an attribute of a composite. `made` says how, if it is not simply stored.
+@derive(Eq) struct Column { name: str, typ: str, made: str, value: str, full: bool }
+priv fn columns_of(t: Thing) -> Vec<Column> { [{ let f = l.split(FIELD); Column { name: f[0].clone(), typ: f[1].clone(), made: f[2].clone(), value: f[3].clone(), full: !f[4].is_empty() } } for l in lines_of(t.shape)] }
+priv fn Column.sql(c: Column) -> str { "${c.name} ${c.typ}${if c.made.is_empty() { "" } else { " ${c.made}" }}${if c.value.is_empty() { "" } else { " default ${c.value}" }}${if c.full { " not null" } else { "" }}" }
+/// New columns and defaults are written. What could fail with the rows that users have, or loses some of them, is asked.
+priv fn Draft.columns(mut d: Draft, t: Thing, old: Thing, begun: bool) {
+    let (a, b) = (columns_of(old), columns_of(t))
+    let word = if t.kind == "TYPE" { "ATTRIBUTE" } else { "COLUMN" }
+    let head = "ALTER ${t.kind} ${t.name}"
+    let (sure, risky): (Vec<str>, Vec<str>) = ([], [])
+    for c in a { if !(b.any { x => x.name == c.name }) { risky.push("$head DROP $word ${c.name};    -- and what is in it") } }
+    for c in b { match (a.find { x => x.name == c.name }) {
+        .None => if c.full && c.value.is_empty() && c.made.is_empty() { risky.push("$head ADD $word ${c.sql()};    -- fails if there are rows") } else { sure.push("$head ADD $word ${c.sql()};") }
+        .Some(x) => {
+            let one = "$head ALTER $word ${c.name}"
+            if x.typ != c.typ { risky.push("$one TYPE ${c.typ};    -- it was ${x.typ}, which not every value may fit") }
+            if x.made != c.made { risky.push("$one ..;    -- it was ${x.sql()}, and is ${c.sql()}") }
+            if x.value != c.value { sure.push("$one ${if c.value.is_empty() { "DROP DEFAULT" } else { "SET DEFAULT ${c.value}" }};") }
+            if x.full && !c.full { sure.push("$one DROP NOT NULL;") }
+            if c.full && !x.full { risky.push("$one SET NOT NULL;    -- fails if a row has a null") }
+        }
+    } }
+    let started = begun
+    for s in sure { d.put(s, started); started = true }
+    if !risky.is_empty() { d.ask("${t.what} has other ${std.text.ascii_lower_str(word)}s, and users can have rows of it. If they lose nothing that they need, and each of these can be done, write:", risky) }
+    let order: Vec<str> = [c.name.clone() for c in a if b.any({ x => x.name == c.name })]
+    for c in b { if !order.contains(c.name) { order.push(c.name.clone()) } }
+    let wanted: Vec<str> = [c.name.clone() for c in b]
+    if order != wanted { d.ask("${t.what} has its ${std.text.ascii_lower_str(word)}s in the order ${std.text.join(wanted, ", ")}. Postgres puts new ones last and moves none: write them in the order ${std.text.join(order, ", ")} in the source too.", []) }
+}
+
+/// A type with functions of its own. Postgres can give it others for some tasks. All else is how its values are stored and read.
+priv fn Draft.base_type(mut d: Draft, t: Thing, mine: Vec<Difference>) {
+    let (set, not): (Vec<str>, Vec<str>) = ([], [])
+    for x in mine { if x is .Other { aspect, updated, fresh, .. } {
+        let option = match aspect { "receive function" => "RECEIVE", "send function" => "SEND", "modifier input function" => "TYPMOD_IN", "modifier output function" => "TYPMOD_OUT", "analyze function" => "ANALYZE", "subscript function" => "SUBSCRIPT", "storage" => "STORAGE", _ => "" }
+        if aspect == "comment" || aspect == "privileges" { continue }
+        if option.is_empty() || aspect == "storage" && fresh == "p" { not.push("$aspect ${if updated.is_empty() { "nothing" } else { updated.clone() }}, now ${if fresh.is_empty() { "nothing" } else { fresh.clone() }}") }
+        else { set.push("$option = ${if aspect == "storage" { match fresh { "e" => "external", "m" => "main", _ => "extended" } } else if fresh.is_empty() { "NONE" } else { parted(fresh).0 }}") }
+    } }
+    if !not.is_empty() { d.ask("${t.what} is another type than before (${std.text.join(not, "; ")}), and Postgres cannot change that. Users have values of the old one in their tables: give the new one another name, and keep the old one.", []) }
+    else if !set.is_empty() { d.put("ALTER TYPE ${t.name} SET (${std.text.join(set, ", ")});", false) }
+}
+
+/// What the new version no longer has, the latest first. Without CASCADE: Postgres refuses if a user needs it.
+priv fn Draft.last_drops(mut d: Draft) {
+    let left: Vec<Thing> = [t.clone() for t in d.v.old.things if d.gone.contains(t.what) && !d.dropped.contains(t.what)]
+    left.reverse()
+    // A table keeps what it needs, until its author lets it go. What is a part of it goes with it.
+    let kept: Vec<Thing> = [t.clone() for t in left if t.kind == "TABLE" || t.kind == "FOREIGN TABLE" || t.kind == "SEQUENCE"]
+    let tables: Vec<str> = [t.what.clone() for t in kept if t.kind != "SEQUENCE"]
+    let own: Vec<str> = []
+    for (a, b) in d.v.old.needs { if d.kind(a) == "SEQUENCE" && tables.contains(b) { own.push(a.clone()) } }
+    let i: u64 = 0
+    while i < kept.len() {
+        for (a, b) in d.v.old.needs { if a == kept[i].what && !(kept.any { k => k.what == b }) { if (left.find { t => t.what == b }) is .Some(t) { kept.push(t.clone()) } } }
+        i += 1
+    }
+    // What a type is read and written with goes with the type, or stays with it.
+    let parts: Vec<(str, str)> = []
+    for (a, b) in d.v.old.needs { if routine(d.kind(a)) && d.kind(b) == "TYPE" && d.v.old.needs.contains((b.clone(), a.clone())) { parts.push((a.clone(), b.clone())) } }
+    let begun = false
+    let (types, spaces): (Vec<Thing>, Vec<Thing>) = ([], [])
+    for t in left {
+        if kept.any({ k => k.what == t.what }) { continue }
+        if t.kind == "SCHEMA" { spaces.push(t.clone()); continue }
+        if t.kind == "TYPE" || t.kind == "DOMAIN" { types.push(t.clone()); continue }
+        if (parts.any { p => p.0 == t.what && (d.gone.contains(p.1) || d.reads(p.1, t.name)) }) { continue }
+        d.put(dropping(t), begun)
+        begun = true
+    }
+    for t in types {
+        let names: Vec<str> = []
+        for (f, of) in parts { if of == t.what { if d.old.lookup(f) is .Some(x) { names.push(x.name.clone()) } } }
+        if names.is_empty() { d.put(dropping(t), begun) } else { d.put(guarded(t, names, d.v.name), false) }
+        begun = names.is_empty()
+    }
+    for t in spaces { d.put(dropping(t), begun); begun = true }
+    if kept.is_empty() { return }
+    let lost: Vec<str> = [t.what.clone() for t in kept if tables.contains(t.what) || t.kind == "SEQUENCE" && !own.contains(t.what)]
+    d.ask("${d.v.to} has no ${std.text.join(lost, ", ")} any more, and dropping it loses what is in it. If that is meant, write:", [dropping(t) for t in kept if !own.contains(t.what)])
+}
+/// Only what reads and writes a type can never be taken from it.
+priv fn Draft.reads(d: Draft, of: str, function: str) -> bool { d.v.old.traits.any { x => x.what == of && (x.aspect == "input function" || x.aspect == "output function") && x.value == function } }
+/// A type and the functions that read and write it need each other, so only CASCADE drops them, and that must not take more.
+priv fn guarded(t: Thing, functions: Vec<str>, name: str) -> str {
+    let all = std.text.join(["${schema.literal(f)}::regprocedure" for f in functions], ", ")
+    let (one, many) = (schema.literal(t.name), schema.literal("${t.name}[]"))
+    let text = """
+-- Only CASCADE drops a type together with the functions that read and write it, so first see that no user needs them.
+DO $$$$
+DECLARE
+    other text;
+BEGIN
+    SELECT pg_describe_object(classid, objid, objsubid) INTO other FROM pg_depend d
+    WHERE (refclassid = 'pg_type'::regclass AND refobjid IN ($one::regtype, $many::regtype)
+        OR refclassid = 'pg_proc'::regclass AND refobjid IN ($all))
+        AND deptype IN ('n', 'a') AND NOT EXISTS (SELECT FROM pg_depend e WHERE e.classid = d.classid AND e.objid = d.objid AND e.deptype = 'e'
+            AND e.refclassid = 'pg_extension'::regclass AND e.refobjid = (SELECT oid FROM pg_extension WHERE extname = ${schema.literal(name)}))
+    LIMIT 1;
+    IF FOUND THEN
+        RAISE EXCEPTION '% needs type ${t.name.replace("'", "''").replace("%", "%%")}, which is no longer there', other;
+    END IF;
+END $$$$;
+DROP TYPE ${t.name} CASCADE;
+"""
+    text.trim().clone()
+}

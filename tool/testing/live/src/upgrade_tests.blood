@@ -1,0 +1,77 @@
+/// `pgood upgrade` with whole versions: those in upgrades/, and an example of ours from before some of its parts.
+namespace live
+
+fn text_of(file: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(file) catch { _ => "" } }
+/// Version 1 released, and 2 in its place. For the majors that this pgood has.
+fn second(name: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    fresh(name)
+    let (dir, about) = (".try/$name", text_of(".try/$name/pgood.toml"))
+    write("$dir/src/$name.blood", text_of("upgrades/$name--1.blood"))
+    write("$dir/pgood.toml", about.replace("version = \"0.1.0\"", "version = \"1\""))
+    assert did(["release", "-C", dir.clone()]).contains("sql/released/$name--1.sql")
+    write("$dir/src/$name.blood", text_of("upgrades/$name--2.blood"))
+    write("$dir/pgood.toml", about.replace("version = \"0.1.0\"", "version = \"2\""))
+    dir
+}
+/// The columns of what psql prints, one row to a line.
+fn asked(dir: str, sql: str) -> str needs { std.sys.Process, std.sys.Env } { did(["connect", "-C", dir.clone(), "--", "-qAtc", sql.clone()]).trim().clone() }
+
+test "everything that Postgres can change is changed, on every major, and users keep what they have" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = second("changed")
+        defer { let _ = did(["stop", "-C", dir.clone()]) }
+        assert did(["test", "-C", dir.clone()]).contains("`pgood upgrade` writes it")
+        let out = did(["upgrade", "-C", dir.clone()])
+        std.test.expect(if out.contains("written. An upgrade from 1 with it equals a new 2 on ") && !out.contains("DECIDE") && !out.contains("not finished") { "written" } else { out.clone() }, "written")
+        assert did(["upgrade", "-C", dir.clone()]).contains("has a way to 2 already")
+        assert did(["upgrade", "1", "-C", dir.clone()]).contains("is there already")
+        assert did(["test", "all", "-C", dir.clone()]).split("upgrade  1 passed, from 1 ").len() > 1
+
+        let _ = did(["run", "--no-psql", "-C", dir.clone()])
+        let first = "set client_min_messages = warning; drop table if exists mine, theirs cascade; drop extension changed cascade; create extension changed version '1';"
+        let had = asked(dir, "$first create table mine (id int primary key, m mood, p piece, s share, c code); insert into mine select n, case n % 2 when 0 then 'bad'::mood else 'good' end, row('thing ' || n, n)::piece, n, n::text::code from generate_series(1, 100) n; create index mine_m on mine (m); create index mine_alike on mine ((id #= 1)); create view on_view as select id from seen; create view on_functions as select body(id) as b, id #= 1 as e, total(id) as t from mine group by id; insert into kept (id) values (1), (2)")
+        std.test.expect(had, "")
+        std.test.expect(asked(dir, "alter extension changed update"), "")
+        std.test.expect(asked(dir, "select count(*), min(m), max(m), sum((p).quantity), count((p).note), sum(s) from mine"), "100|bad|good|5050|0|5050")
+        std.test.expect(asked(dir, "insert into mine values (101, 'awful', row('x', 1, 'note'), 150, '7'); select m from mine order by m limit 1; select sum(b), sum(t) from on_functions; select count(*) from on_view; select string_agg(concat_ws(' ', id, note, share, at is not null), ', ' order by id) from kept"), "awful\n5252|5151\n2\n1 none 1 t, 2 none 1 t")
+
+        // What a user needs is refused, by name, and all stays as it was.
+        let made = asked(dir, "drop table mine cascade; $first create table theirs (d dead); insert into theirs values (null)")
+        assert !made.contains("ERROR")
+        assert asked(dir, "alter extension changed update").contains("column d of table theirs needs type dead")
+        assert !asked(dir, "drop table theirs; create view uses as select removed(1)").contains("ERROR")
+        assert asked(dir, "alter extension changed update").contains("view uses depends on function removed(integer)")
+        std.test.expect(asked(dir, "select extversion from pg_extension where extname = 'changed'"), "1")
+    }
+}
+test "what could lose data is asked, and never written as a statement" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        let dir = second("asked")
+        let out = did(["upgrade", "-C", dir.clone()])
+        assert out.starts_with("code(1)") && out.contains("written, but not finished")
+        for about in ["function needed(integer) cannot be changed", "new_name looks like type old_name", "new_table looks like table old_table", "type packed were stored as", "type same_size were stored as", "type lost has lost 'b'", "has its labels in another order"
+            "type piece has other attributes", "'z' in place of 'b'", "type share was based on integer", "table kept has other columns", "table kept has its columns in the order", "2 has this SQL of yours", "type grows is another type", "no table lost_table, table old_table any more"] {
+            std.test.expect(if out.contains(about) { about.clone() } else { out.clone() }, about)
+        }
+        for l in text_of("$dir/sql/asked--1--2.sql").split("\n") { assert !l.starts_with("DROP TABLE") && !l.contains("DROP COLUMN") || l.starts_with("--") }
+        assert did(["test", "-C", dir.clone()]).contains("has to be decided") && did(["release", "-C", dir.clone()]).contains("has to be decided")
+    }
+}
+test "bloodstore from a version without GiST and records" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        let (from, dir) = ("../../../examples/bloodstore", ".try/bloodstore")
+        std.sys.Fs.remove_tree(dir) catch { _ => {} }
+        std.sys.Fs.make_dir_all("$dir/src") catch { _ => {} }
+        let about = text_of("$from/pgood.toml").replace("[extension]", "[extension]\nversion = \"0.9\"")
+        write("$dir/package.blood", text_of("$from/package.blood"))
+        write("$dir/pgood.toml", about)
+        let later: Vec<str> = ["gist.blood", "record.blood", "in_server.blood"]
+        let all = [e.name.clone() for e in (std.sys.Fs.list("$from/src") catch { _ => [] })]
+        for f in all { if !later.contains(f) { write("$dir/src/$f", text_of("$from/src/$f").replace("@pg.fn(immutable, parallel_safe, rows: 100)", "@pg.fn(immutable, parallel_safe)")) } }
+        assert did(["release", "-C", dir.clone()]).contains("sql/released/bloodstore--0.9.sql")
+        for f in all { write("$dir/src/$f", text_of("$from/src/$f")) }
+        write("$dir/pgood.toml", about.replace("\"0.9\"", "\"1.0\""))
+        let out = did(["upgrade", "-C", dir.clone()])
+        std.test.expect(if out.contains("written. An upgrade from 0.9 with it equals a new 1.0 on ") { "written" } else { out.clone() }, "written")
+    }
+}

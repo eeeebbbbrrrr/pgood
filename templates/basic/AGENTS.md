@@ -52,7 +52,8 @@ makes for each major.
 
 - `pgood release` records the version in `sql/released/`. Never edit what is there.
 - After that, a change to the SQL needs a higher `version` in `pgood.toml` and an upgrade script, `sql/my_extension--OLD--NEW.sql`.
-  `pgood test` lists what the script has to do, and then checks that the result equals a new extension.
+  `pgood upgrade` writes it and proves it in a server. Lines with `-- DECIDE:` are for a person: they are about users' data.
+  Never remove one without an answer. `pgood test` runs the script from then on.
 
 ## Done
 

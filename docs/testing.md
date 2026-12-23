@@ -63,4 +63,4 @@ An isolated test is not rolled back. `pgood.testing.session()` opens another con
 
 ## Upgrades
 
-When there is an earlier version, `pgood test` also checks that updating from it gives what a new extension has: [Releases and upgrades](upgrades.md).
+When there is an earlier version, `pgood test` also checks that updating from it gives what a new extension has. `pgood upgrade` writes the script for that: [Releases and upgrades](upgrades.md).

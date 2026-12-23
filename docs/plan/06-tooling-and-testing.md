@@ -36,7 +36,7 @@ This document specifies the `pgood` command, the development environment it mana
 | `schema` | `schema` | Never loads or inspects a library. |
 | `install`, `sudo-install` | `install`, `install --sudo` | |
 | `package` | `package` | A tar with a script that installs it. |
-| `upgrade` | none | Change `pgood = ".."` in `pgood.toml`; the next command says how to get that release. |
+| `upgrade` | none | Change `pgood = ".."` in `pgood.toml`; the next command says how to get that release. `pgood upgrade` is about the extension's own versions. |
 | `get`, `info` | `doctor` | | Section 5.6. |
 | features `pg15` to `pg19` | none | The major is an argument. `@pg.only` selects code. |
 | rust-analyzer | `lsp` | PGOOD needs its own proxy (section 7). |
@@ -65,6 +65,7 @@ Common flags: `-C DIR` (project directory), `--member NAME` (workspace member), 
 | `bench [SEL] [FILTER...]` | `--group NAME`, `--compare NAME`, `--report`, `--wait SEC`, `--list`, `--dev` | Section 11. |
 | `schema [SEL] [ITEM...]` | `-o FILE`, `--dot FILE`, `--from VERSION`, `--check`, `--no-alter-extension` | Prints SQL. Items select a slice with its dependencies. `--check` fails if a committed copy is stale. Content belongs to 04. |
 | `release` | `--json` | Record the install script of this version in `sql/released/`. `pgood test` then proves upgrades from it (04 section 11). |
+| `upgrade [FROM]` | `--force`, `--json` | Write the missing upgrade scripts, `sql/NAME--OLD--NEW.sql`, for every major, and run each (04 section 11.5). 0: written, and equal to a new extension. 1: written, but something is for the author to decide, or differs. Nothing is written over without `--force`. |
 | `install [SEL...]` | `--pg-config PATH`, `--sudo`, `--dev`, `--dry-run` | Release build by default. Writes to the real install. |
 | `package [SEL...]` | `--pg-config PATH`, `-o DIR` | Section 12.2. |
 | `doctor` | `--fix` | Section 5.6. |
@@ -72,7 +73,7 @@ Common flags: `-C DIR` (project directory), `--member NAME` (workspace member), 
 | `clean` | `--shared`, `--dry-run` | Removes the project's `.pgood`. `--shared`: section 5.5. |
 | `--completions SHELL` | | For bash, zsh or fish, from `std.cli`. |
 
-**Left out, because nobody would miss them:** `info` and `get` (`doctor`, `env` and `--json` say the same), `vendor` (each release stays in `~/.pgood/releases`, so a project builds as it did), `upgrade` (one line in `pgood.toml`), `doctor --fix` (it prints the command, and most need root).
+**Left out, because nobody would miss them:** `info` and `get` (`doctor`, `env` and `--json` say the same), `vendor` (each release stays in `~/.pgood/releases`, so a project builds as it did), cargo-pgrx's `upgrade` (one line in `pgood.toml`), `doctor --fix` (it prints the command, and most need root).
 
 Exit status: 0 success; 1 the command ran and found failures; 2 bad usage or configuration; 3 a required tool or install is missing; 4 internal error. `--json` writes one object per event to stdout, each with a format version and an `event` name; human text goes to stderr.
 
@@ -663,7 +664,7 @@ Layout: `tests/regress/sql/*.sql`, `expected/*.out`, and `setup.sql`. Behavior f
 
 ### 9.2 Upgrades
 
-`pgood test` proves that an upgraded extension equals a new one (04 section 11.4), from each version in `sql/released/`, on every selected major, unless a name filter was given. It uses a server of its own with the image of the tests, says `upgrade  1 passed, from 1.0`, and exits with 1 on a difference. Migrated data is not tested: `@pg.test(upgrade_from: "1.0")` is **not built**. `pg_upgrade` is not tested; it is Postgres's business (REQUIREMENTS).
+`pgood test` proves that an upgraded extension equals a new one (04 section 11.4), from each version in `sql/released/`, on every selected major, unless a name filter was given. It uses a server of its own with the image of the tests, says `upgrade  1 passed, from 1.0`, and exits with 1 on a difference, or on a line in a script that waits for the author. `pgood upgrade` writes the scripts (04 section 11.5); its own tests are pairs of versions with one of every change (`tool/testing/live/upgrades`). Migrated data is not tested: `@pg.test(upgrade_from: "1.0")` is **not built**. `pg_upgrade` is not tested; it is Postgres's business (REQUIREMENTS).
 
 ### 9.3 Property tests
 

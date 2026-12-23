@@ -1,0 +1,80 @@
+/// The statements of a script, whoever wrote it.
+namespace schema
+
+/// The end of the comment or quoted text that starts at `i`, or `i` if none does. What is not closed goes to the end.
+priv fn past(s: str, i: u64) -> u64 {
+    let c = s.byte(i)
+    let next: u8 = if i + 1 < s.len() { s.byte(i + 1) } else { 0 }
+    if c == '-' && next == '-' { return std.text.find_from(s, "\n", i) catch { _ => s.len() } }
+    if c == '/' && next == '*' {
+        let (deep, at): (u64, u64) = (1, i + 2)
+        while deep > 0 && at < s.len() {
+            let two = at + 1 < s.len()
+            if two && s.byte(at) == '/' && s.byte(at + 1) == '*' { deep += 1; at += 2 }
+            else if two && s.byte(at) == '*' && s.byte(at + 1) == '/' { deep -= 1; at += 2 }
+            else { at += 1 }
+        }
+        return at
+    }
+    if c == '\'' || c == '"' {
+        let escapes = c == '\'' && i > 0 && (s.byte(i - 1) | 32) == 'e' && (i == 1 || !is_word(s.byte(i - 2)))
+        let at = i + 1
+        while at < s.len() {
+            if escapes && s.byte(at) == '\\' { at += 2; continue }
+            // A doubled quote ends one text and begins the next, which comes to the same.
+            if s.byte(at) == c { return at + 1 }
+            at += 1
+        }
+        return s.len()
+    }
+    if c == '$' { if dollar(s, i) is .Some(end) { return (std.text.find_from(s, s[i..end].clone(), end) catch { _ => return s.len() }) + end - i } }
+    i
+}
+priv fn is_comment(s: str, i: u64) -> bool { i + 1 < s.len() && (s.byte(i) == '-' && s.byte(i + 1) == '-' || s.byte(i) == '/' && s.byte(i + 1) == '*') }
+priv fn is_blank(c: u8) -> bool { c == ' ' || c == '\n' || c == '\t' || c == '\r' }
+
+/// Each with its `;`, and without the comments before it. Lines for psql are left out.
+pub fn statements(script: str) -> Vec<str> {
+    let s = std.text.join([if l.starts_with("\\") { "" } else { l.clone() } for l in script.split("\n")], "\n")
+    let out: Vec<str> = []
+    let (i, start, depth, blocks): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    let begun = false
+    while i < s.len() {
+        if is_blank(s.byte(i)) { i += 1; continue }
+        let end = past(s, i)
+        if is_comment(s, i) { i = end; continue }
+        if !begun { begun = true; start = i; depth = 0; blocks = 0 }
+        if end > i { i = end; continue }
+        let c = s.byte(i)
+        if is_word(c) {
+            let to = i
+            while to < s.len() && is_word(s.byte(to)) { to += 1 }
+            // Only the body of a function in standard SQL has `;` between BEGIN ATOMIC and END.
+            match std.text.ascii_lower_str(s[i..to].clone()) { "atomic" => blocks += 1, "case" => if blocks > 0 { blocks += 1 }, "end" => if blocks > 0 { blocks -= 1 }, _ => {} }
+            i = to
+            continue
+        }
+        if c == '(' { depth += 1 }
+        if c == ')' && depth > 0 { depth -= 1 }
+        i += 1
+        if c == ';' && depth == 0 && blocks == 0 { if i - start > 1 { out.push(s[start..i].clone()) }; begun = false }
+    }
+    if begun { out.push("${s[start..s.len()].trim()};") }
+    out
+}
+
+/// The first `n` words in lower case, such as `create or replace`.
+pub fn opening(statement: str, n: u64) -> str {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < statement.len() && out.len() < n {
+        if is_blank(statement.byte(i)) { i += 1; continue }
+        if is_comment(statement, i) { i = past(statement, i); continue }
+        let to = i
+        while to < statement.len() && is_word(statement.byte(to)) { to += 1 }
+        if to == i { break }
+        out.push(std.text.ascii_lower_str(statement[i..to].clone()))
+        i = to
+    }
+    std.text.join(out, " ")
+}

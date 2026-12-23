@@ -1,0 +1,11 @@
+namespace schema
+
+test "statements end where Postgres ends them" {
+    let s = "\\echo no \\quit\n-- a; b\ncreate function f() returns text as $$x$$ a; $$$$; $$x$$ language sql;\n/* c; /* d; */ */ select ';', e'\\';', \"a;\"\"b\" ; ;\ncreate rule r as on insert to t do also (select 1; select 2);\ncreate function g() returns int begin atomic select case when true then 1 end; select 2; end;\nselect 3"
+    assert statements(s) == ["create function f() returns text as $$x$$ a; $$$$; $$x$$ language sql;", "select ';', e'\\';', \"a;\"\"b\" ;", "create rule r as on insert to t do also (select 1; select 2);", "create function g() returns int begin atomic select case when true then 1 end; select 2; end;", "select 3;"]
+    assert statements("-- nothing\n").is_empty() && statements("select 'open").len() == 1
+}
+test "the first words of a statement" {
+    assert opening("CREATE /* x */ OR\n  Replace function f()", 3) == "create or replace"
+    assert opening("COMMENT ON", 5) == "comment on"
+}

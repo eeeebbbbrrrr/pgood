@@ -1,0 +1,58 @@
+/// Version 1 of an extension in which one of everything changes in a way that Postgres can follow.
+namespace changed
+
+@pg.enum @derive(Copy) pub enum Mood { Bad, Good }
+@pg.composite pub struct Piece { product: str, quantity: i32 }
+@pg.domain(check: "VALUE BETWEEN 0 AND 100") pub type Share = i32 where self >= 0 && self <= 100
+@pg.type @derive(Copy, Eq, Ord) @repr(C) pub struct Code { n: i64 }
+impl pgood.InOut for Code {
+    fn parse(s: str) -> Code fails { pgood.Error } { Code { n: std.num.parse_i64(s) catch { _ => fail pgood.Error.new(pgsys.ERRCODE_INVALID_TEXT_REPRESENTATION, "no code: $s") } } }
+    fn print(x: Code) -> str { "${x.n}" }
+}
+@pg.type @derive(Copy) @repr(C) pub struct Dead { n: i64 }
+impl pgood.InOut for Dead {
+    fn parse(_s: str) -> Dead fails { pgood.Error } { Dead { n: 1 } }
+    fn print(x: Dead) -> str { "${x.n}" }
+}
+@pg.fn pub fn of_dead(d: Dead) -> i64 { d.n }
+
+/// One.
+@pg.fn pub fn properties(n: i32) -> i32 { n }
+/// This comment goes.
+@pg.fn pub fn body(n: i32) -> i32 { n }
+@pg.fn pub fn result(n: i32) -> i32 { n }
+@pg.fn pub fn argument(n: i32) -> i32 { n }
+@pg.fn pub fn more_defaults(a: i32, b: i32) -> i32 { a + b }
+@pg.fn pub fn fewer_defaults(a: i32, @pg.arg(default: "5") b: i32) -> i32 { a + b }
+@pg.fn(returns_table: "a, b") pub fn columns(row: (i32, i32) -> () fails E) fails { E } { row(1, 2)? }
+@pg.fn pub fn removed(n: i32) -> i32 { n }
+@pg.fn pub fn old_name(n: i32, m: i32) -> i32 { n + m }
+
+@pg.fn(immutable) @pg.operator(name: "#+") pub fn plus(a: i32, b: i32) -> i32 { a + b }
+@pg.fn(immutable) @pg.operator(name: "#=", restrict: "eqsel", join: "eqjoinsel") pub fn alike(a: i32, b: i32) -> bool { a == b }
+@pg.fn(immutable) @pg.operator(name: "#-") pub fn minus(a: i32, b: i32) -> i32 { a - b }
+@pg.fn(immutable) @pg.cast pub fn code_of(n: i64) -> Code { Code { n } }
+@pg.fn(immutable) @pg.cast pub fn number_of(c: Code) -> i64 { c.n }
+
+@pg.aggregate(name: "total") @derive(Copy) pub struct Total { n: i64 }
+pub fn Total.step(mut s: Total, x: i64) { s.n += x }
+pub fn Total.finish(s: Total) -> i64 { s.n }
+@pg.aggregate(name: "gone_total") @derive(Copy) pub struct Gone { n: i64 }
+pub fn Gone.step(mut s: Gone, x: i64) { s.n += x }
+pub fn Gone.finish(s: Gone) -> i64 { s.n }
+
+@pg.sql(name: "tables", """
+create function touched() returns trigger language plpgsql as $$ begin new.note := coalesce(new.note, 'none'); return new; end $$;
+create table kept (id int primary key, note text, share int default 1);
+create index kept_old on kept (share);
+create trigger kept_touched before insert on kept for each row execute function touched();
+alter table kept add constraint small check (share < 1000);
+select pg_extension_config_dump('kept', '');
+create view seen as select id from kept;
+create view other as select id, note from kept;
+create view gone_view as select 1 as one;
+create function written(n int) returns int language sql as 'select n';
+create function in_sql(n int) returns int language sql as 'select n + 1';
+create sequence numbers;
+""")
+const TABLES: i32 = 1

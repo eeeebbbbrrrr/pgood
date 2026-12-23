@@ -3,7 +3,7 @@ namespace pgood
 
 @derive(std.Json) priv struct ReleaseEvent { format: u32, event: str, version: str, did: str, file: str }
 
-priv fn other_sql(c: schema.Control) -> str { "${c.version} has been released with other SQL. Raise `version` in pgood.toml, and write sql/${c.name}--${c.version}--NEW.sql for those who have ${c.version}" }
+priv fn other_sql(c: schema.Control) -> str { "${c.version} has been released with other SQL. Raise `version` in pgood.toml, and `pgood upgrade` writes the script for those who have ${c.version}" }
 
 /// The install scripts of this version, one for all majors if they are the same.
 priv fn release_command(directory: Option<str>, json: bool) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
@@ -15,7 +15,8 @@ priv fn release_command(directory: Option<str>, json: bool) -> u8 needs { std.sy
         let m = project.plan(j.p, j.w, i, false, j.paths)?
         match m.past.standing(c.version, m.script) { .Same => {}, .New => known = false, .Other => fail base.Stop { code: 1, why: "pg${i.major}: ${other_sql(c)}" } }
         let missing = m.past.missing(c)
-        if !missing.is_empty() { fail base.Stop { code: 1, why: "${missing[0]} is missing. `pgood test` says what it has to do" } }
+        if !missing.is_empty() { fail base.Stop { code: 1, why: "${missing[0]} is missing. `pgood upgrade` writes it" } }
+        if unfinished(m.past, c.version) is .Some(why) { fail base.Stop { code: 1, why } }
         scripts.push((i.major, m.script.clone()))
     }
     if known { if !json { note("${c.version} is recorded already") }; return 0 }
@@ -28,8 +29,133 @@ priv fn release_command(directory: Option<str>, json: bool) -> u8 needs { std.sy
         base.put("$dir/$file", text)?
         say(if json { "${std.json.encode(ReleaseEvent { format: FORMAT, event: "release", version: c.version.clone(), did: "recorded", file: "sql/released/$file" })}\n" } else { "sql/released/$file\n" })
     }
-    if !json { note("Commit this. For the next release, raise `version` in pgood.toml; `pgood test` then says what the upgrade script has to do.") }
+    if !json { note("Commit this. For the next release, raise `version` in pgood.toml; `pgood upgrade` then writes the upgrade script.") }
     0
+}
+
+@derive(std.Json) priv struct Decision { line: u64, what: str }
+@derive(std.Json) priv struct UpgradeEvent { format: u32, event: str, from: str, version: str, did: str, file: str, decide: Vec<Decision> }
+/// A script that was drafted for one major, and what a run of it left.
+priv struct Drafted { major: u32, from: str, text: str, ran: testing.Upgrade }
+
+/// Writes the scripts that are missing between the released versions and this one, and runs each before it is kept.
+priv fn upgrade_command(only: Option<str>, force: bool, o: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
+    let j = job(["all"], o.directory)?
+    let c = j.p.settings.control.clone()
+    let all: Vec<Drafted> = []
+    for i in j.installs {
+        let m = project.plan(j.p, j.w, i, true, j.paths)?
+        if m.past.released.is_empty() { fail base.Stop { code: 1, why: "no version of ${c.name} is recorded yet. Do that when you publish one: pgood release" } }
+        if m.past.standing(c.version, m.script) is .Other { fail base.Stop { code: 1, why: "pg${i.major}: ${c.version} has been released with other SQL. Raise `version` in pgood.toml first" } }
+        let from = begins(m.past, c, only, force)?
+        if from.is_empty() { continue }
+        if !o.json { note("pg${i.major}  comparing ${std.text.join(from, ", ")} with ${c.version}") }
+        for d in drafts_for(j, m, i, from)? { all.push(d.clone()) }
+    }
+    if all.is_empty() { if !o.json { note("Every released version has a way to ${c.version} already.") }; return 0 }
+    let from: Vec<str> = []
+    for d in all { if !from.contains(d.from) { from.push(d.from.clone()) } }
+    let bad: u8 = 0
+    std.sys.Fs.make_dir_all("${j.p.root}/sql")?
+    for f in from {
+        let these = all.clone().filter { d => d.from == f }
+        // The file without a major is for the newest one and all that agree with it.
+        let plain = these[these.len() - 1].text.clone()
+        let texts: Vec<Drafted> = [these[these.len() - 1].clone()]
+        for d in these { if d.text != plain { texts.push(d.clone()) } }
+        for d in texts {
+            let file = "sql/${c.name}--$f--${c.version}${if d.text == plain { "" } else { ".pg${d.major}" }}.sql"
+            let on_these: Vec<Drafted> = if d.text == plain { [x.clone() for x in these if x.text == plain] } else { [d.clone()] }
+            base.put("${j.p.root}/$file", d.text)?
+            // One of its own from before, which --force replaces, would come first.
+            if d.text == plain { for x in on_these { std.sys.Fs.remove("${j.p.root}/sql/${c.name}--$f--${c.version}.pg${x.major}.sql") catch { _ => {} } } }
+            let open = testing.undecided(d.text)
+            let wrong: Vec<Drafted> = [x.clone() for x in on_these if !x.ran.good()]
+            let good = open.is_empty() && wrong.is_empty()
+            if !good { bad = 1 }
+            let on = std.text.join(["pg${x.major}" for x in on_these], ", ")
+            if o.json { say("${std.json.encode(UpgradeEvent { format: FORMAT, event: "upgrade", from: f.clone(), version: c.version.clone(), did: if good { "written" } else { "unfinished" }, file, decide: [Decision { line, what: what.clone() } for (line, what) in open] })}\n"); continue }
+            if good { say("$file\n  written. An upgrade from $f with it equals a new ${c.version} on $on\n"); continue }
+            say("$file\n  written, but not finished. ${if open.is_empty() { "What is left:" } else { "Decide, and remove the comment:" }}\n")
+            for (line, what) in open { say("  $file:$line  ${if what.ends_with(", write:") { "${what[0..what.len() - 8]}, use what is written there." } else { what.clone() }}\n") }
+            for x in wrong { if !x.ran.good() { say("pg${x.major}\n${testing.told(x.ran, c.version, .None)}") } }
+        }
+    }
+    if !o.json { note(if bad == 0 { "Read it, and commit it. `pgood test` runs it from now on." } else { "Then run `pgood test`, which says what is still different." }) }
+    bad
+}
+/// The versions that a script to this one is to begin at.
+priv fn begins(past: project.History, c: schema.Control, only: Option<str>, force: bool) -> Vec<str> fails { base.Stop } {
+    let there: Vec<str> = [s.from.clone() for s in past.steps if s.to == c.version]
+    if only is .Some(v) {
+        let known = v != c.version && ((past.released.any { r => r.0 == v }) || (past.steps.any { s => s.to == v }))
+        if !known { fail base.Stop { code: 2, why: "$v is no released version. There is: ${std.text.join([r.0.clone() for r in past.released if r.0 != c.version], ", ")}" } }
+        if there.contains(v) && !force { fail base.Stop { code: 1, why: "sql/${c.name}--$v--${c.version}.sql is there already. To write it anew, and lose what is in it: pgood upgrade $v --force" } }
+        return [v.clone()]
+    }
+    let out: Vec<str> = []
+    for file in past.missing(c) { out.push(schema.versions_in(c.name, file[4..file.len()].clone()).0[0].clone()) }
+    if force { for v in there { if !out.contains(v) { out.push(v.clone()) } } }
+    out
+}
+/// Reads both versions in a server, and drafts until nothing more can be done without the author.
+priv fn drafts_for(j: Job, m: project.Plan, i: postgres.Install, from: Vec<str>) -> Vec<Drafted> needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
+    let (p, c) = (j.p.clone(), j.p.settings.control.clone())
+    let home = "${p.root}/.pgood/pg${i.major}"
+    let b = project.bindings(j.paths, i)?
+    std.sys.Fs.with_lock(project.lock_for(p, i.major, true)?, .Exclusive) {
+        let built = project.build(p, j.w, m, j.paths, i, b, .Dev)?
+        let image = postgres.image_of(i, "$home/test-image")
+        let _ = image.prepare(i)?
+        image.add(built.library, built.files)?
+        let dir = "${image.share}/extension"
+        let step = "$dir/${c.name}--${c.version}.traced.sql"
+        base.put(step, testing.traced(m.script, c.name))?
+        defer { std.sys.Fs.remove(step) catch { _ => {} } }
+        // Some extensions cannot be created without a setting. Their first tests have it.
+        let tests: Vec<u64> = [n for n in 0..j.w.items.len() if j.w.items[n].role == .Test]
+        let groups = testing.groups(j.w.items, tests, i.major)
+        std.sys.Fs.make_dir_all("$home/test")?
+        postgres.clear("$home/test")?
+        let server = postgres.start(j.paths, i, image, "$home/test/upgrade", 1, if groups.is_empty() { [] } else { groups[0].0.clone() })?
+        defer server.stop()
+        let new = testing.state_of(server, c.name, p.settings.create, "${c.version}.traced")?
+        let earlier: Vec<str> = []
+        for (v, text) in m.past.released { if v != c.version { earlier.push(text.clone()) } }
+        for s in m.past.steps { if s.to != c.version { earlier.push(s.text.clone()) } }
+        let out: Vec<Drafted> = []
+        for f in from {
+            let v = testing.Versions { major: i.major, name: c.name.clone(), from: f.clone(), to: c.version.clone(), old: testing.state_of(server, c.name, p.settings.create, f)?, new: new.clone(), script: m.script.clone(), was: (m.past.released.find { r => r.0 == f } ?? ("", "")).1.clone(), earlier: earlier.clone() }
+            let file = "$dir/${c.name}--$f--${c.version}.sql"
+            let again: Vec<str> = []
+            loop {
+                let text = testing.draft(v, again)
+                base.put(file, text)?
+                let ran = testing.upgrades(server, c.name, p.settings.create, [(f.clone(), true)])?[0].clone()
+                let more: Vec<str> = [w.clone() for w in testing.to_replace(ran, v.old) if !again.contains(w)]
+                if ran.error.is_empty() && !more.is_empty() { for w in more { again.push(w.clone()) }; continue }
+                if !ran.error.is_empty() { ran.error = "${ran.error}${place_in(server, ran.error, c.name, text, "sql/${c.name}--$f--${c.version}.sql")}" }
+                // What a question of the draft is about needs no second report, and neither does what is a part of that.
+                let open = testing.undecided(text)
+                ran.differences = [x.clone() for x in ran.differences if !asked(open, x.of()) && !(v.old.needs.any { n => n.0 == x.of() && asked(open, n.1) })]
+                out.push(Drafted { major: i.major, from: f.clone(), text, ran })
+                break
+            }
+            std.sys.Fs.remove(file) catch { _ => {} }
+        }
+        out
+    }?
+}
+priv fn asked(open: Vec<(u64, str)>, what: str) -> bool { open.any { q => q.1.contains(what) } }
+/// Where a script stopped, on a line of its own.
+priv fn place_in(server: postgres.Server, error: str, name: str, text: str, file: str) -> str needs { std.sys.Fs } {
+    let line = postgres.stopped_at(std.sys.Fs.read_text(server.log) catch { _ => "" }, error, postgres.Wanted { name: name.clone(), script: text.clone(), control: "", library: "", first: [] })
+    "\n        $file${if line == 0 { "" } else { ":$line" }}"
+}
+/// The first place in the scripts to this version that waits for the author.
+priv fn unfinished(past: project.History, version: str) -> Option<str> {
+    for s in past.steps { if s.to == version { for (line, what) in testing.undecided(s.text) { return .Some("${s.file}:$line has to be decided: $what") } } }
+    .None
 }
 
 /// `ALTER EXTENSION UPDATE` from every released version, compared with a new one. Says nothing if there are none.
@@ -56,14 +182,14 @@ priv fn upgraded_well(p: project.Project, m: project.Plan, paths: base.Paths, i:
         let u = all[n].clone()
         // With one script on the way, the mistake has a place.
         if !u.error.is_empty() { for s in m.past.steps { if s.from == u.from && s.to == c.version {
-            let line = postgres.stopped_at(std.sys.Fs.read_text(server.log) catch { _ => "" }, u.error, postgres.Wanted { name: c.name.clone(), script: s.text.clone(), control: "", library: "", first: [] })
-            u.error = "${u.error}\n        ${s.file}${if line == 0 { "" } else { ":$line" }}"
+            u.error = "${u.error}${place_in(server, u.error, c.name, s.text, s.file)}"
         } } }
         say(testing.told(u, c.version, want))
     }
     // The way of a release can end at a version that is none.
     for f in missing { if !(from.any { x => f == "sql/${c.name}--${x.0}--${c.version}.sql" }) { bad += 1; say("  FAIL  no upgrade to ${c.version}: write $f\n") } }
     if all.len() > bad { say("  upgrade  ${all.len() - bad} passed, from ${std.text.join([from[n].0.clone() for n in 0..all.len() if from[n].1 && all[n].good()], ", ")}   ${seconds((std.sys.Clock.now() - began) / 1_000_000)}\n") }
-    if missing.len() > 0 { say("        pgood expand NAME shows the SQL that creates one.\n") }
+    if missing.len() > 0 { say("        `pgood upgrade` writes it for you.\n") }
+    if unfinished(m.past, c.version) is .Some(why) { bad += 1; say("  FAIL  $why\n        Then remove the comment.\n") }
     bad == 0
 }

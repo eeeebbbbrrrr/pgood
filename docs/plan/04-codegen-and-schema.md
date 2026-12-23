@@ -16,7 +16,7 @@ No generator exists yet. Where this document says generated code ran, the code w
 | G6 | C is a generated entry point with one conversion per SQL type. Every check and every other conversion is in Blood. | 5 |
 | G7 | A symbol that any supported SQL may name always exists in the library. If there is no code for it, it is a **tombstone** that raises an error. | 6 |
 | G8 | A type is two graph nodes, shell and definition. The graph is then acyclic, and a cycle is an author error. | 8 |
-| G9 | Each release commits its install script. The author writes upgrade scripts; pgood says what they have to do and proves them by comparing catalogs. | 11 |
+| G9 | Each release commits its install script. pgood writes the upgrade scripts and proves them by comparing catalogs. The author decides what could lose data. | 11 |
 | G10 | Test functions never appear in the install script. | 12 |
 
 ## 1. Can a Blood derive do what `#[pg_extern]` does?
@@ -484,13 +484,13 @@ Overlapping gates on one identity are an error, found from the whole model witho
 
 [docs/upgrades.md](../upgrades.md) is what an author reads. pgrx generates install SQL but, as its own guide says, not upgrade scripts, because it does not know what the last release looked like (`docs/src/upgrades.md`). The missing input is a record of each release, so an author's project keeps one.
 
-**The author writes the upgrade script. pgood says what it has to do, and proves it.** Drafting it from a difference was the earlier plan (CODEGEN-W13). The difference that a server reports, with `pgood expand NAME` for the SQL of a new object, does most of that work, without a model of every `ALTER`. It can still be built on top.
+**pgood writes the upgrade script and proves it (R20). The author decides what could lose data, and owns the script from then on.**
 
 ### 11.1 The record
 
 `pgood release` writes the install script itself to `sql/released/geo--1.0.sql`, or one for each major if they differ (`geo--1.0.pg17.sql`). An earlier design had a JSON file with an entry for each object. The script is all that the rest needs: the C symbols are read from it, and a server knows its objects better than we do.
 
-A version that is recorded keeps its SQL. If the source gives other SQL for it, comments and blank lines aside, `pgood test` says so, and `pgood release` and `pgood package` refuse.
+A version that is recorded keeps its SQL. If the source gives other SQL for it, or stores a type in another way, `pgood test` says so, and `pgood release` and `pgood package` refuse. Other comments and blank lines do not count.
 
 ### 11.2 What is told
 
@@ -510,7 +510,24 @@ If a C function keeps its symbol but takes or returns something else, then betwe
 
 Compared are the extension's members in `pg_depend`, and the properties of each with names in place of OIDs: functions, aggregates, types with their labels and columns, tables and views with their indexes, constraints and triggers, operators, operator classes and families, casts, event triggers, comments, privileges and dump settings. A new kind of member is compared by its presence until a line for it is added to that query. An answer without any member is an error, since two empty lists are equal.
 
-**Not covered.** What the scripts do to rows, and whether stored values of a type can still be read: neither is in the catalogs. `@pg.test(upgrade_from: "1.0")` (06) would let an author test the first; it is not built. `supported_from` is not built either: an author who gives up on a version deletes its record.
+**Not covered.** What the scripts do to rows. `@pg.test(upgrade_from: "1.0")` (06) would let an author test that; it is not built. `supported_from` is not built either: an author who gives up on a version deletes its record.
+
+### 11.5 Writing the script
+
+`pgood upgrade` (`tool/testing/src/draft.blood`), on each major:
+
+1. **What there is.** Both versions are created in a server, the new one from a script that notes after each statement which members it made. So every statement of the new install script is known by the objects it makes, also in SQL of the author's own. The server also says what needs what, and gives the names to write.
+2. **What differs** is the comparison of 11.4. Each difference is one of four: a statement of the new script as it is, the same with `OR REPLACE`, an `ALTER`, or a question.
+3. **The order.** First, what has to be replaced is dropped, with all that needs it. If a type or a table is among these, it stays, and the author is asked. Then come the statements of the new script in their order, with each `ALTER` where the object is made. Then what needs everything else, such as the functions of a type and the partner of an operator. Last, what is gone.
+4. **The proof.** The script runs, and the catalogs are compared. What Postgres did not change with `OR REPLACE` or has no `ALTER` for on this major is replaced in the next draft. That way there is no table of what each major can do, with one exception: since 17 an operator gets a commutator, a negator, `HASHES` and `MERGES` in place. Without that, a view on it would stop the upgrade.
+
+**Questions** are lines that begin with `-- DECIDE:`. A script with one is not finished: `pgood test` fails, `release` and `package` refuse. Asked is what loses rows or can fail with those that are there, a rename that looks like a drop and a create, the stored form of a type, and SQL that makes no object and that no earlier script had.
+
+**A type with its own functions** can only be dropped with `CASCADE`, since it and its functions need each other. The script first looks whether anything outside the extension needs one of them, and raises an error with its name.
+
+**The stored form** is not in the catalogs. The install script has it in a comment before `CREATE TYPE`, with the fields of the struct and of the structs in it: `-- stored: point (x: f64, y: f64)`. An enum inside such a struct is there by name only.
+
+Tried with pairs of versions that have one of every change (`tool/testing/live/upgrades`): one that needs no answer and ends equal on 15 to 19, one in which all is asked, a table with values, indexes and views of a user's own that goes through the upgrade, and `bloodstore` from a version without GiST.
 
 ## 12. Tests
 
@@ -528,6 +545,7 @@ The script under test is then byte for byte the script that ships. In pgrx, test
 | `pgood schema --all` | Compare majors (section 10) |
 | `pgood expand [--pg V] ITEM` | Projected source, glue, C and SQL of one item |
 | `pgood release` | Record the install script of this version (11.1). `pgood test` then proves upgrades (11.4) |
+| `pgood upgrade [FROM]` | Write the upgrade script to this version, and prove it (11.5) |
 
 ```text
 .pgood/pg17/
@@ -636,7 +654,7 @@ Open:
 | CODEGEN-W10 | Control file, versioned libraries | W6, TOOLING-6 | Control file, library name and refusals **done** (`control.blood`). Upgrade scripts for versioned libraries, and the refusal together with settings or hooks, are to come. P7 with generated files; each refused combination has a test |
 | CODEGEN-W11 | Tombstones and surface comparison | W5, W12 | Tombstones **done** (`released.blood`). Comparing majors is not |
 | CODEGEN-W12 | The record of a release, and `pgood release` | W6 | **done** (11.1) |
-| CODEGEN-W13 | Diff and drafted scripts, fragments | W14 | diff properties hold |
+| CODEGEN-W13 | Upgrade scripts written from version to version (11.5) | W14 | **done**: equal to a new extension on 15 to 19 for every kind of change that needs no answer; the others are asked |
 | CODEGEN-W14 | Proving upgrades, and what is told (11.2 to 11.4) | W12, TOOLING-4, TYPES-W13 | **done**: an upgrade equals a new extension in every example on 15 to 19; a missing comment, function or script is told |
 | CODEGEN-W15 | `schema`, `expand`, item slices, `--dot` | W6 | a slice replays into a live database |
 | CODEGEN-W16 | Separate test SQL | W6, TOOLING-11 | install script is identical in test and release builds |

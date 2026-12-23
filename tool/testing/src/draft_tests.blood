@@ -1,0 +1,65 @@
+/// What `pgood upgrade` writes for one change. That whole versions become equal is tested in a server (testing/live).
+namespace testing
+
+/// One statement that made a thing of this kind, in both versions, with other properties.
+fn changed(kind: str, name: str, old: str, new: str, aspects: Vec<(str, str, str)>, sql: str = "create ..;") -> str {
+    let what = "${std.text.ascii_lower_str(kind)} $name"
+    let (a, b) = (state(kind, name, what, old), state(kind, name, what, new))
+    for (aspect, x, y) in aspects { a.traits.push(Trait { what: what.clone(), aspect: aspect.clone(), value: x.clone() }); b.traits.push(Trait { what: what.clone(), aspect: aspect.clone(), value: y.clone() }) }
+    body(draft(Versions { major: 18, name: "geo", from: "1", to: "2", old: a, new: b, script: sql.clone(), earlier: [] }, []))
+}
+fn state(kind: str, name: str, what: str, shape: str) -> State {
+    State { things: [Thing { what: what.clone(), kind: kind.clone(), name: name.clone(), shape: shape.clone() }], traits: [Trait { what: what.clone(), aspect: "", value: "" }], made: [(0, what.clone())], schema: "public" }
+}
+/// Without the head.
+fn body(script: str) -> str { let at = script.find("from here on it is yours.\n") ?? 0; script[at + 26..script.len()].trim().clone() }
+fn shape(all: Vec<Vec<str>>) -> str { std.text.join([std.text.join(c, FIELD) for c in all], NEXT) }
+fn labels(old: Vec<str>, new: Vec<str>) -> str { changed("TYPE", "mood", std.text.join(old, NEXT), std.text.join(new, NEXT), [("labels", std.text.join(old, ", "), std.text.join(new, ", "))]) }
+fn table(old: Vec<Vec<str>>, new: Vec<Vec<str>>) -> str { changed("TABLE", "kept", shape(old), shape(new), [("columns", "x", "y")]) }
+fn function(result: str, defaults: str, names: str) -> str { std.text.join(["f", result.clone(), defaults.clone(), names.clone()], NEXT) }
+fn replaced(old: str, new: str) -> str { changed("FUNCTION", "f(integer)", old, new, [("definition", "x", "y")], "create function f(a int) ..;") }
+fn stored(was: str, now: str) -> str {
+    let a = state("TYPE", "point", "type point", "")
+    draft(Versions { major: 18, name: "geo", from: "1", to: "2", old: a.clone(), new: a, script: now.clone(), was: was.clone(), earlier: [] }, [])
+}
+fn gone(kind: str, name: str) -> str { body(draft(Versions { major: 18, name: "geo", from: "1", to: "2", old: state(kind, name, "it", ""), new: State {}, script: "", earlier: [] }, [])) }
+
+test "labels go to their places, and none is taken away" {
+    assert labels(["b", "d"], ["a", "b", "c", "d", "e"]) == "ALTER TYPE mood ADD VALUE 'a' BEFORE 'b';\nALTER TYPE mood ADD VALUE 'c' AFTER 'b';\nALTER TYPE mood ADD VALUE 'e';"
+    let renamed = labels(["a", "b"], ["a", "it's"])
+    assert undecided(renamed).len() == 1 && renamed.contains("--   ALTER TYPE mood RENAME VALUE 'b' TO 'it''s';")
+    assert undecided(labels(["a", "b"], ["a"])).len() == 1 && undecided(labels(["a", "b"], ["b", "a"])).len() == 1
+}
+test "columns: what is safe is written, and what is not is asked" {
+    let id = ["id", "integer", "", "", ""].to_vec()
+    assert table([id.clone()], [["id", "integer", "", "7", ""], ["at", "date", "", "now()", "not null"]]) == "ALTER TABLE kept ALTER COLUMN id SET DEFAULT 7;\nALTER TABLE kept ADD COLUMN at date default now() not null;"
+    assert table([["id", "integer", "", "7", "not null"]], [id.clone()]) == "ALTER TABLE kept ALTER COLUMN id DROP DEFAULT;\nALTER TABLE kept ALTER COLUMN id DROP NOT NULL;"
+    for new in [[["id", "bigint", "", "", ""].to_vec()].to_vec(), [["id", "integer", "", "", "not null"].to_vec()].to_vec(), [["other", "integer", "", "", ""].to_vec()].to_vec(), [id.clone(), ["n", "integer", "", "", "not null"].to_vec()].to_vec()] {
+        let out = table([id.clone()], new.clone())
+        assert undecided(out).len() == 1 && !out.contains("\nALTER TABLE kept DROP") && !out.contains("\nALTER TABLE kept ALTER")
+    }
+    // Postgres can only put it last.
+    let first = table([id.clone()], [["n", "integer", "", "", ""], id.clone()])
+    assert first.starts_with("ALTER TABLE kept ADD COLUMN n integer;") && undecided(first)[0].1.contains("in the order id, n in the source")
+}
+test "a function is replaced in place if Postgres can do that" {
+    assert replaceable(function("integer", "0", "a,b"), function("integer", "1", "a,b")) && replaceable(function("integer", "0", ""), function("integer", "0", "a"))
+    assert !replaceable(function("integer", "0", "a"), function("bigint", "0", "a")) && !replaceable(function("integer", "1", "a"), function("integer", "0", "a")) && !replaceable(function("integer", "0", "a"), function("integer", "0", "b"))
+    assert replaced(function("integer", "0", "a"), function("integer", "0", "a")) == "create or replace function f(a int) ..;"
+    let out = replaced(function("integer", "0", "a"), function("bigint", "0", "a"))
+    assert out.contains("DROP FUNCTION f(integer);\n") && (out.find("DROP") ?? 9999) < (out.find("create function") ?? 0)
+}
+test "a value that is stored in another way is asked about" {
+    let (x, y) = ("-- stored: point (x: f32)\ncreate type point (..);", "-- stored: point (x: i32)\ncreate type point (..);")
+    assert undecided(stored(x, x)).is_empty() && undecided(stored("create type point (..);", x)).is_empty()
+    assert undecided(stored(x, y)).len() == 1
+}
+test "a table that is gone stays until its author says so, and what else is gone is dropped" {
+    assert gone("FUNCTION", "f(integer)") == "DROP FUNCTION f(integer);" && gone("DOMAIN", "share") == "DROP DOMAIN share;"
+    for kind in ["TABLE", "SEQUENCE", "FOREIGN TABLE"] { let out = gone(kind, "kept"); assert undecided(out).len() == 1 && out.ends_with("\n--   DROP $kind kept;") }
+}
+test "SQL of the author's own runs again only if they say so" {
+    let s = state("TABLE", "kept", "table kept", "")
+    let out = body(draft(Versions { major: 18, name: "geo", from: "1", to: "2", old: s.clone(), new: s, script: "create table kept ();\ninsert into kept  values (1);\ninsert into kept values (2);", earlier: ["insert into kept values (1);"] }, []))
+    assert undecided(out).len() == 1 && out.ends_with("--   insert into kept values (2);")
+}
