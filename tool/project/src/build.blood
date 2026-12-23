@@ -239,7 +239,7 @@ priv fn blood(p: Project, w: Projected, m: Plan, b: Bindings, ws: str, args: Vec
     if r.status is .Code { code: 0 } { return }
     let all = faults_in(r.stdout, p.name, m.glue.blood, w)
     if all.is_empty() && args[0] == "check" && r.stdout.contains("\"error\":\"empty_selection\"") { return }       // only SQL, and no Blood to look at
-    if all.is_empty() { fail base.Stop { code: 4, why: "pg${m.major}: blood ${args[0]} failed: ${refusal(r.stdout) ?? "${r.stdout}${r.stderr}"}" } }
+    if all.is_empty() { fail base.Stop { code: 4, why: "pg${m.major}: blood ${args[0]} ${no_result(r.status, r.stdout, r.stderr)}" } }
     if all.any({ f => f.code == "linear_not_consumed" || f.code == "type_mismatch" }) {
         let pgapi = base.read("$ws/pgsys/src/pgapi.blood")?
         all = [with_wanted(with_ending(f, pgapi, w), pgapi, w.text(f.file)) for f in all]

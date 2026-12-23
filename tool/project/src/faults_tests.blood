@@ -52,3 +52,7 @@ test "only the mistake that the others follow from is told" {
     assert [f.why.clone() for f in faults_in(torn_at("q/src/q.blood"), "q", "", w)] == ["expected a name"]
     assert faults_in(torn_at("pgsys/src/a.blood"), "q", "", w)[0].why.contains("pgsys/src/a.blood: expected a name")
 }
+test "a Blood that the system killed is told, and else what it said" {
+    assert no_result(.Signal { number: 9 }, "", "").contains("too little memory")
+    assert no_result(.Code { code: 1 }, "", "no such file") == "failed: no such file"
+}

@@ -49,6 +49,11 @@ priv fn refusal(json: str) -> Option<str> {
     for l in json.split("\n") { if l.contains("\"error\"") { let r: Refusal = std.json.decode(l) catch { _ => continue }; return .Some(r.message.clone()) } }
     .None
 }
+/// Why Blood gave no result. When the system runs out of memory it kills a program, which then says nothing itself.
+priv fn no_result(status: std.sys.Exit, out: str, err: str) -> str {
+    if status is .Signal { number: 9 } { return "was killed. The usual cause is too little memory: one build can take 2 GB, so run fewer at once" }
+    "failed: ${refusal(out) ?? "$out$err"}"
+}
 /// From what `blood --json` prints. Mistakes in the glue are told only if there are none of the author's, whose
 /// consequences they usually are.
 priv fn faults_in(json: str, package: str, glue: str, w: Projected) -> Vec<Fault> {
