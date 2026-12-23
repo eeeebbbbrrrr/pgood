@@ -1,0 +1,79 @@
+/// Two pins of one page, and a page guard through the first. Pins and guards are released in reverse order.
+namespace rt
+
+pub extern service P {
+    fn pin(i: i32) -> i32 = "rt_pin";
+    fn unpin(i: i32) -> i32 = "rt_unpin";
+    fn lock(i: i32) -> i32 = "rt_lock";
+    fn unlock(i: i32) -> i32 = "rt_unlock";
+    fn fail_page(how: i32) -> i32 = "rt_fail_page";
+    fn scan_open() -> i32 = "rt_scan_open";
+    fn scan_fail() -> i32 = "rt_scan_fail";
+    fn scan_walk() -> i32 = "rt_scan_walk";
+    fn scan_end() -> i32 = "rt_scan_end";
+}
+
+/// 1 to 5: a live guard through pin 0 while pin 1 comes and goes, then C code that does `n - 1`.
+fn guarded(n: i32) needs { Shim, P } fails { Error } {
+    ok(P.pin(0))?
+    defer { let _ = P.unpin(0) }
+    ok(P.lock(0))?
+    defer { let _ = P.unlock(0) }
+    ok(P.pin(1))?
+    defer { let _ = P.unpin(1) }
+    if n > 0 { ok(P.fail_page(n - 1))? }
+}
+/// The failed code locked the page inside a subtransaction. The pins are outside it.
+fn after_subxact(pins: i32, relock: bool) needs { Shim, P } fails { Error } {
+    ok(P.pin(0))?
+    defer { let _ = P.unpin(0) }
+    if pins == 2 { ok(P.pin(1))? }
+    defer { if pins == 2 { let _ = P.unpin(1) } }
+    try { subxact() { ok(P.fail_page(1))? }? } catch { _ => {} }
+    if relock {
+        ok(P.lock(0))?
+        let _ = P.unlock(0)
+    }
+}
+fn twice() needs { Shim, P } fails { Error } {
+    ok(P.pin(0))?
+    defer { let _ = P.unpin(0) }
+    ok(P.pin(1))?
+    defer { let _ = P.unpin(1) }
+    ok(P.lock(0))?
+    defer { let _ = P.unlock(0) }
+    ok(P.lock(1))?
+}
+fn scanning() needs { Shim, P } fails { Error } {
+    ok(P.scan_open())?
+    defer { let _ = P.scan_end() }
+    ok(P.scan_fail())?
+}
+/// A scan opened outside a subtransaction and moved inside it, where another owner is current.
+fn walking() needs { Shim, P } fails { Error } {
+    ok(P.scan_open())?
+    defer { let _ = P.scan_end() }
+    subxact() { ok(P.scan_walk())? }?
+}
+
+@export("rt_pages") pub fn pages(n: i32) -> i32 { provide { Shim, P } {
+    try {
+        if n < 10 { guarded(n)? }
+        if n == 10 { after_subxact(1, false)? }
+        if n == 11 { after_subxact(2, false)? }
+        if n == 12 { after_subxact(1, true)? }
+        if n == 13 { after_subxact(2, true)? }
+        if n == 14 { twice()? }
+        if n == 15 { scanning()? }
+        if n == 16 { try { subxact() { scanning()? }? } catch { _ => {} } }
+        if n == 17 { walking()? }
+        0i32
+    } catch { e => hand_over(e) }
+} }
+
+/// Called while someone else has the page locked: takes a pin of its own and gives it back.
+@export("rt_borrower") pub fn borrower() -> i32 { provide { Shim, P } {
+    try { ok(P.pin(1))?
+        let _ = P.unpin(1)
+        0i32 } catch { e => hand_over(e) }
+} }

@@ -279,7 +279,7 @@ This list is every step of `AbortTransaction`, `AbortSubTransaction` and the err
 | `PG_exception_stack`, `error_context_stack` | Restored by `PG_CATCH`. |
 | `CritSectionCount` | Harmless: an error in a critical section is a `PANIC`. |
 | `ActivePortal`, `PortalContext` | Harmless: every place that sets them restores them in `PG_CATCH`. |
-| **Content lock on a page** | **Problem**, solved in the release shim, below. |
+| **Content lock on a page** | **Problem**, solved in the shims that unpin, lock and end a scan, below. |
 | **Replication slot** | **Problem**, solved in `pgood_sub_rollback`: only `PostgresMain` releases it. |
 | **User ID and security context**, GUC values and nest level, active snapshot, reindex and parallel mode | **Problem for getters only.** Before the abort they report the failed code's value (RAN for the user ID). A getter of such state is guarded, never nothrow. |
 | Other LWLocks | Harmless if cleanup shims take none that failed code can hold. They stay held until the abort, with interrupts enabled. `table_close` and `UnlockRelation` take only the lock manager's own. |
@@ -292,16 +292,31 @@ This list is every step of `AbortTransaction`, `AbortSubTransaction` and the err
 | Timeouts, wait event, progress, process title, `debug_query_string`, `QueryCancelPending`, JIT error handlers | Harmless: cosmetic, or an early timeout in a frame that is already failing. PL/pgSQL's exception blocks leave the same ones. |
 | Triggers, portals, files, caches, combo CIDs, large objects, `NOTIFY`, parallel workers, logical decoding, dynahash scans | Harmless: used only through guarded calls, and undone at the right level. |
 
-**A page left locked.** Failed code can throw while it holds the content lock of a page that Blood has pinned. Unpinning such a page fails an assertion. Without assertions, 15 to 18 recover, because the abort calls `LWLockReleaseAll`. In 19 the lock belongs to the pin, so dropping the last pin loses it, and **no session can lock that page again** (RAN on Linux), probably until a restart (ASSUMED). Nor does a subtransaction abort in 19 unlock a page that was pinned outside it (RAN). So the shim behind every unpin starts with this:
+**A page left locked.** Failed code can throw while it holds the content lock of a page that Blood has pinned. Unpinning such a page fails an assertion. Without assertions, 15 to 18 recover, because the abort calls `LWLockReleaseAll`. In 19 the lock belongs to the pin, so dropping the last pin loses it, and **no session can lock that page again** (RAN on Linux), probably until a restart (ASSUMED). Nor does a subtransaction abort in 19 unlock a page that was pinned outside it (RAN). The shim must not take the lock of a live guard for a leftover. Postgres records the lock for the page, not for the pin, so with two pins of one page the unpin of the second sees the first guard's lock. An earlier version unlocked whatever was locked, and took it away (RAN, as a control).
+
+**A page is only ever locked through a pin that outlives the lock. So if this is the backend's only pin of the page, no live code has it locked**, whoever wrote that code. And only dropping the last pin can lose a lock. The shim therefore needs no record of its own:
 
 ```c
 if (content_locked(buf)) {      /* 19: BufferIsLockedByMe; before: LWLockHeldByMe */
-    HOLD_INTERRUPTS();          /* the count was restored, and unlocking lowers it */
-    LockBuffer(buf, BUFFER_LOCK_UNLOCK);
+    if (_f->aborted)
+        return 0;               /* the abort releases the lock, then the pin */
+#if PG_VERSION_NUM >= 190000
+    if (only_pin(buf)) {        /* left by a failed subxact */
+        HOLD_INTERRUPTS();      /* the count was restored, and unlocking lowers it */
+        LockBuffer(buf, BUFFER_LOCK_UNLOCK);
+    }
+#endif
 }
+ReleaseBuffer(buf);
 ```
 
-It cannot drop a lock that Blood still uses, because a page guard borrows the pin. In 19 the shim that locks a page needs the same lines, for a page that failed code locked inside a `subxact`.
+- **`only_pin`** calls `CheckBufferIsPinnedOnce` (16 and later) and catches its error. 15 has no such function and needs none: before 19 every abort unlocks all pages, so outside an aborted frame a locked page has a live owner. The call is made only when the page is locked.
+- **Locking** a page that this backend has locked already would wait for itself, and no timeout ends that (RAN on Linux). The lock shim makes the same test. A leftover under the only pin is unlocked first. Anything else is an ERROR, `55000`. In 19 that also refuses a leftover on a page with two pins, because there the lock could be live.
+- **Unlocking** runs for a live guard only. If failed code has already unlocked the page, the shim calls `RESUME_INTERRUPTS` instead, because `pgood_catch` restored the count (RAN).
+- **Ending a scan, or clearing a slot, can drop a pin that PGOOD does not see.** A serialization failure is raised while the scan's page is locked (VERIFIED, `heap_prepare_pagescan`). In an aborted frame these shims do nothing and leave it to the abort (RAN for a table scan; the control loses the page in 19).
+- **A scan is advanced only at the nest level it was opened at**, else `55000`. Postgres already refuses to move a table scan to another page there, because another owner is current (RAN). An index scan that stays on its page would get through, and could leave it locked in 19 (ASSUMED).
+
+Checked against callers that hold a lock PGOOD did not take: C code or a second PGOOD library that has the page locked and calls in has a pin of its own, so the lock survives (RAN with C). A record of locked buffers was considered. It would miss exactly those locks, and a trap or an abort would leave stale entries.
 
 **A slot.** `pg_replication_slot_advance` and `pg_logical_slot_get_changes` acquire a slot and can then fail. After a PL/pgSQL exception block the slot is still active in the next statement (RAN). `pgood_sub_rollback` releases a slot that was not held when the subtransaction began.
 
@@ -1000,7 +1015,7 @@ Done. "Five majors" is 15.19 to 19rc1 with assertions, macOS arm64, Blood 0.0.19
 | RUNTIME-P10 | Do the API shapes in sections 3, 5, 6.1, 6.2 and 7.1 type-check? | RAN without a server: yes, and seven misuses are refused with the expected code. Control: a `reset` that hands on only the address is accepted (6.1). `api` |
 | RUNTIME-P11 | Does `caps: []` block the thread pool? | RAN (checked): yes. With the cap, the same program compiles. `library` |
 | RUNTIME-P16 | Does `COMMIT` in a procedure leave the frame usable? | RAN, five majors: commit, `subxact`, trap gives the trap's error and a working session, in Blood and in the real frame. Control: `ROLLBACK` is `FATAL`. `subxact` |
-| RUNTIME-P21 | Does what failed C code leaves behind break a `defer`, or anything after it? | RAN, five majors, and on Linux x86-64 without assertions, after three fixes (2.6, C14 to C16): owner, locked page, SPI, snapshot, user ID, replication slot. `leftovers` |
+| RUNTIME-P21 | Does what failed C code leaves behind break a `defer`, or anything after it? | RAN, five majors, and on Linux x86-64 without assertions, after three fixes (2.6, C14 to C16): owner, locked page with one pin and with two, scan, SPI, snapshot, user ID, replication slot. `leftovers` |
 | R17 | Does a cancel end every loop that makes guarded calls? | RAN, five majors, after five fixes (5.1, 7.2, C7 to C11). `cancel` |
 
 `errors`, `subxact`, `traps`, `state` and `fork` ran in dev and release builds, the others in release only.
@@ -1080,7 +1095,7 @@ RUNTIME-W1 and a later audit corrected this document in turn. The first column s
 | C12 | Eviction calls `FreeErrorData` | It leaks about 160 bytes per error | One context per slot (2.5) |
 | C13 | An evicted error keeps its SQLSTATE | `hand_over` passed only the id | It passes both (3.2) |
 | C14 | `pgood_catch` restores the context and the holdoff counts, and that is enough | `nextval` that hits a lock timeout leaves another resource owner, and a `defer` cannot release its pin | It restores the owner of the shim's entry (2.4) |
-| C15 | `ReleaseBuffer` after a caught error needs nothing else | If the failed code had locked the page, 19 loses the lock, and no session can take it again | The shim unlocks first (2.6) |
+| C15 | `ReleaseBuffer` after a caught error needs nothing else | If the failed code had locked the page, 19 loses the lock, and no session can take it again. Unlocking whatever is locked is wrong too: with two pins of the page it takes a live guard's lock | It leaves both to the abort; in 19, after a failed `subxact`, it unlocks if this is the only pin (2.6) |
 | C16 | A subtransaction abort undoes all that failed code did | It keeps a replication slot | `pgood_sub_rollback` releases it (5.2) |
 | C17 | Any function that cannot throw may be nothrow | Before the abort, a getter such as `GetUserId` reports the failed code's value | Getters of state that an abort repairs are guarded (2.6) |
 

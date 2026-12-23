@@ -166,7 +166,7 @@ Rules for the generator (04):
 
 | Release | Class | In an aborted frame |
 |---|---|---|
-| Relation, snapshot, syscache tuple, buffer lock and pin | cleanup | Released. An unpin first releases a content lock that failed code left (02, section 2.6) |
+| Relation, snapshot, syscache tuple, buffer lock and pin | cleanup | Released. If failed code left the page locked, the pin stays for the abort to release (02, section 2.6) |
 | SPI connection, cursor, scan, `IndexInfo` | guarded | Skipped. The failed call may have left the executor half-way; transaction abort cleans up. |
 | LWLock, page lock | cleanup | Released, if still held. Needs the restored holdoff count. |
 | Memory context | cleanup | Deleted |
@@ -482,6 +482,7 @@ Storage.fill(mut b: BitmapScan, mut bitmap)? -> i64                   // index_g
 API-P3 checked this with the scan as the lender. The slot as lender, the bitmap scan and `IndexInfo` were checked as signatures in [`probes/rules/misuse`](../../probes/rules/misuse/), which also shows the damage in C that each prevents.
 
 - **The slot lends the row, not the scan.** The slot has its own pin, so a row that was found stays readable after the scan has ended. When there is no row, the wrapper clears the slot and returns `None`: Postgres leaves a mixture of two rows in it.
+- **A scan is advanced only at the nest level where it was opened**, else `55000`: not inside a `subxact` that began later. Postgres already refuses this when a table scan moves to another page. No shim enforces it yet (02, section 2.6).
 - **A bitmap scan takes only an `MvccSnapshot`** (section 10) and is a type of its own, so no rows can be fetched from it. With another kind of snapshot, a row found by the index may have been replaced by a different one before it is fetched.
 - **`IndexInfo` is a linear handle** that borrows its open index. `BuildIndexInfo(cx, index)?` makes it, `index_insert(mut info, ..)?` takes the index from it, and `index_insert_cleanup(move info)` ends it. On 15 and 16, where C has no cleanup, that does nothing. Most authors want `Storage.insert`, which maintains all indexes.
 - **New flag arguments do not appear.** 19 added `flags` to slot and scan functions; the wrapper passes the value that means "as before".
@@ -514,7 +515,8 @@ Storage.read_stream(r, fork, blocks)? -> ReadStream from { r }                  
 - **No exclusive lock on a system catalog's pages.** `exclusive()` raises `0A000`. While such a lock is held, any catalog lookup can wait for this backend itself (07, section 3.5). The check compares the relation's OID and is not built yet.
 - **`FlushRelationBuffers` needs `AccessExclusiveLock`**, and the wrapper raises an ERROR without it. It takes the relation `mut`, so no buffer of it can be pinned.
 - Dropping a pin with a lock held does not compile, since the page borrows the buffer. For the same reason `UnlockReleaseBuffer` is not offered: one call cannot take both (`live_view`).
-- **Two open cases**: scanning a table while holding an exclusive lock on one of its pages, and two pins of one page (07, section 8.2).
+- **Locking a page this backend has already locked raises `55000`.** Two pins of one page are fine; two locks would make the backend wait for itself (02, section 2.6).
+- **One open case**: scanning a table while holding an exclusive lock on one of its pages (07, section 8.2).
 - `ReadStream` takes a **list** of blocks per batch, not a callback: the C callback pops from an array the Blood side refills. No Blood frame is entered from the I/O path. On 15 and 16 the same API uses `PrefetchBuffer` and `ReadBuffer`.
 - `Smgr` and `bulk_write` are raw only.
 

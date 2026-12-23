@@ -7,3 +7,9 @@ create function hold_and_fail(what int, how int, "where" int, regclass default '
 create function gave() returns text language c as :'so';
 create function user_seen_early() returns boolean language c as :'so';
 create function page_is_free(regclass) returns boolean language c as :'so';
+create function pages(int, regclass default 't') returns text language c as :'so';
+create function traced() returns text language c as :'so';
+create function foreign_lock(regclass default 't') returns text language c as :'so';
+create table v as table t;
+create table big as select g i, repeat('x', 100) from generate_series(1, 1000) g;
+create table w as table t;

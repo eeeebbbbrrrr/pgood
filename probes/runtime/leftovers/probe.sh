@@ -23,7 +23,7 @@ free_sequence
 
 # The page is still locked by code that no longer runs.
 for w in 1 2; do
-  is "a page left locked is unlocked and unpinned (place $w)" "$(good XX000) t" "$(echo $(q "$(call $page $locked $w)" 'select page_is_free($$t$$)'))"
+  is "a page left locked is unlocked before it is unpinned (place $w)" "$(good XX000) t" "$(echo $(q "$(call $page $locked $w)" 'select page_is_free($$t$$)'))"
   is "  and other sessions can lock it" t "$(q 'select page_is_free($$t$$)')"
 done
 OUT=$(q "$(call $page $locked 0)" 'select gave()' 'select frame_state()'); is "the same when the statement fails" "released $CLEAN" "$(echo $(echo "$OUT" | tail -2))"
@@ -42,18 +42,43 @@ is "a slot that failed code acquired is released with the subtransaction" "$(goo
 is "control: without that it stays acquired" "$(good 55000) t" "$(echo $(q "select break_rule('release-slot')" "$(call $page $slot 1)" "$active" | tail -2))"
 is "control: as it does after a PL/pgSQL exception block" t "$(q "do \$\$ begin perform pg_replication_slot_advance('unused', pg_current_wal_lsn()); exception when others then null; end \$\$" "$active")"
 
+# Two pins of one page. Postgres records the lock for the page, so the shim must not take a live guard's lock for a leftover.
+free() { is "  and other sessions can lock it" t "$(q "select page_is_free('t')")"; }
+P() { q "select pages($1)" 'select traced()' 'select frame_state()' | grep -v '^CONTEXT\|^LOCATION' | uniq; }    # result or error, trace, state
+live="lock0 unpin1(locked) unlock0:0 unpin0"
+[ "$PG_MAJOR" -ge 19 ] && kept="(locked)" || kept=
+is "a second pin comes and goes, and the guard keeps its lock" "$live $CLEAN" "$(echo $(P 0))"
+is "the same if C code unlocks and relocks the page in between" "$live $CLEAN" "$(echo $(P 5))"
+is "the same after an error" "ERROR: XX000: C code failed $live $CLEAN" "$(echo $(P 1))"
+is "the same if that code had relocked the page" "ERROR: XX000: C code failed $live $CLEAN" "$(echo $(P 4))"
+is "if it had only unlocked it, the guard still lowers the interrupt count" "ERROR: XX000: C code failed lock0 unpin1 lost unlock0:0 unpin0 $CLEAN" "$(echo $(P 3))"; free
+is "a lock held by whoever called us survives" "unpin1(locked) kept" "$(q 'select foreign_lock()')"
+is "left locked by a failed subtransaction, one pin" "unpin0 $CLEAN" "$(echo $(P 10))"; free
+is "  two pins: the last one unlocks it" "unpin1$kept unpin0 $CLEAN" "$(echo $(P 11))"; free
+is "  one pin, and locked again" "lock0 unlock0:0 unpin0 $CLEAN" "$(echo $(P 12))"; free
+twice="ERROR: 55000: this session has the page locked already"
+if [ "$PG_MAJOR" -ge 19 ]; then is "  two pins, and locked again: refused, because the lock could be live" "$twice unpin1(locked) unpin0 $CLEAN" "$(echo $(P 13))"
+else is "  two pins, and locked again" "lock0 unlock0:0 unpin1 unpin0 $CLEAN" "$(echo $(P 13))"; fi; free
+is "a page locked twice through two pins is refused" "$twice lock0 unlock0:0 unpin1 unpin0 $CLEAN" "$(echo $(P 14))"; free
+is "a scan whose page was left locked is left to the abort" "ERROR: XX000: could not serialize access $CLEAN" "$(echo $(P 15))"; free
+is "  also in a subtransaction" "$CLEAN" "$(echo $(P 16))"; free
+is "a scan opened outside a subtransaction cannot move to another page inside it: Postgres refuses" 1 "$(q "select pages(17, 'big')" | grep -c 'is not owned by resource owner')"
+is "control: unlocking whatever is locked takes the guard's lock" "lock0 unpin1 lost unlock0:0 unpin0" "$(echo $(q "select break_rule('unlock-any')" 'select pages(0)'))"
+is "control: and the caller's" "unpin1 lost" "$(echo $(q "select break_rule('unlock-any')" 'select foreign_lock()' | tail -1))"
+
 lacks "no resource leaked in any statement that succeeded" 'WARNING:.*(leak|not closed|not released|still active)' "$WORK/pg.log"
 no_crash
 
 # Last, because a server with assertions dies. From 19 a content lock belongs to the pin, not to the LWLock list that every abort releases.
-# unpin WHERE TABLE: without the rule; sets R to what became of the page
-unpin() { local n=$(crashes); q "select break_rule('unlock-first')" "select hold_and_fail($page, $locked, $1, '$2')" > /dev/null; settle
+# lost RULE TABLE SQL: without the rule; sets R to what became of the page
+lost() { local n=$(crashes); q "select break_rule('$1')" "$3" > /dev/null; settle
   if [ "$(crashes)" -gt "$n" ]; then R=crash; else R=$(q "select page_is_free('$2')"); fi; }
-unpin 0 t
-if [ "$ASSERTS" = on ]; then is "control: unpinning a locked page fails an assertion" crash "$R"
-elif [ "$PG_MAJOR" -ge 19 ]; then is "control: unpinning a locked page locks it for every session, for good" f "$R"
-else is "control: before 19 the abort still releases that lock" t "$R"; fi
-unpin 2 u
-if [ "$PG_MAJOR" -lt 19 ]; then is "control: before 19 a subtransaction abort releases it before the unpin" t "$R"
-elif [ "$ASSERTS" = on ]; then is "control: from 19 not even a subtransaction abort unlocks a page pinned outside it" crash "$R"
-else is "control: from 19 not even a subtransaction abort unlocks a page pinned outside it" f "$R"; fi
+if [ "$ASSERTS" = on ]; then WANT=crash WHY="fails an assertion"; elif [ "$PG_MAJOR" -ge 19 ]; then WANT=f WHY="locks it for every session, for good"; else WANT=t WHY="is repaired by the abort before 19"; fi
+lost unpin-locked t "select hold_and_fail($page, $locked, 0, 't')"; is "control: unpinning a locked page $WHY" $WANT "$R"
+lost end-scan v "select pages(15, 'v')"; is "control: ending a scan with its page locked $WHY" $WANT "$R"
+[ "$PG_MAJOR" -lt 19 ] && WANT=t WHY="is unlocked by the subtransaction's abort before 19"
+lost unpin-locked u "select hold_and_fail($page, $locked, 2, 'u')"; is "control: a page pinned outside a failed subtransaction $WHY" $WANT "$R"
+n=$(crashes); sql -c "set statement_timeout = 200" -c "select break_rule('lock-twice')" -c "select pages(14, 'w')" > /dev/null 2>&1 &
+sleep 2
+if [ "$(crashes)" -gt "$n" ]; then ok "control: locking a page twice fails an assertion"
+else is "control: locking a page twice waits forever, and no timeout ends it" 1 "$(q "select count(*) from pg_stat_activity where query like '%pages(14%' and state = 'active' and pid <> pg_backend_pid()")"; fi
