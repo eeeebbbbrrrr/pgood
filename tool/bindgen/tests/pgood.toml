@@ -1,3 +1,6 @@
 [postgres]
 versions = [15, 16, 17, 18, 19]
 default = 18
+
+[test]
+timeout = 300      # Blood checks the whole of pgsys here, which takes a slow machine a minute

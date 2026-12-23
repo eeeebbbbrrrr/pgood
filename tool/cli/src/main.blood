@@ -218,8 +218,8 @@ priv fn test_command(p: project.Project, s: project.Selection, o: Options, confi
     bad
 }
 
-priv fn ordinary_tests(blood: str, ws: str, files: Vec<(str, str)>, filters: Vec<str>, release: bool) -> Result<testing.Pure, base.Stop> needs { std.sys.Process } {
-    try { testing.run_pure(blood, ws, files, filters, release)? }
+priv fn ordinary_tests(blood: str, ws: str, files: Vec<(str, str)>, filters: Vec<str>, release: bool, timeout: u64) -> Result<testing.Pure, base.Stop> needs { std.sys.Process } {
+    try { testing.run_pure(blood, ws, files, filters, release, timeout)? }
 }
 
 priv fn one_major(p: project.Project, w: project.Projected, chosen: Vec<u64>, s: project.Selection, o: Options, paths: base.Paths, i: postgres.Install) -> bool needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, project.Faults, std.sys.IoError } {
@@ -230,7 +230,7 @@ priv fn one_major(p: project.Project, w: project.Projected, chosen: Vec<u64>, s:
         let ws = project.assemble(p, m, paths, bindings)?
         // Blood shares no work between the two, so they run side by side.
         let (b, ran) = scope {
-            let ordinary = fork { ordinary_tests(paths.blood, ws, w.files, s.filters, o.release) }
+            let ordinary = fork { ordinary_tests(paths.blood, ws, w.files, s.filters, o.release, o.timeout) }
             let b = project.build(p, w, m, paths, i, bindings, o.release) catch {
                 project.Faults { all } => { std.tasks.Task.cancel(move ordinary); fail project.Faults { all } }
                 base.Stop { code, why } => { std.tasks.Task.cancel(move ordinary); fail base.Stop { code, why } }
