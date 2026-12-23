@@ -19,6 +19,12 @@ select bloodstore_agg(k, v)::json from (values ('color', 'red'), ('size', '10'))
 --------------------------------
  {"size": "10", "color": "red"}
 
+create type car as (color text, doors int);
+select row('red', 4)::car #= 'doors=>2' as car, bloodstore(row('red', 4)::car) as map;
+   car   |             map              
+---------+------------------------------
+ (red,2) | "color"=>"red", "doors"=>"4"
+
 create table paint (m bloodstore);
 insert into paint select bloodstore('n', n::text) || 'color=>red' from generate_series(1, 1000) n;
 create index on paint using gin (m);
@@ -35,6 +41,7 @@ About PGOOD:
 - **A whole extension.** A type, operators, casts, sets, an aggregate, and classes for btree, hash, GIN and GiST, in a few files.
 - **SQL of your own.** `@pg.sql` adds statements to the script, in the right place.
 - **Index classes of your own.** `gin.blood` and `gist.blood` have the functions that GIN and GiST call. They take and give addresses, which are `internal` in SQL. What the indexes store and what follows from it are in `entries.blood` and `signature.blood`, which have no addresses. The GiST class has an option, `siglen`.
+- **Rows of any type.** `bloodstore(record)` and `#=` in `record.blood` take a `pgsys.Datum` and ask Postgres for its columns.
 - **Reading a part of a value.** Postgres stores a large map outside its row. `->`, `?` and `defined` take it as `pgood.Bytea` and fetch the lengths, the keys and one value, not the rest (`lookup.blood`).
 
 About [Blood](https://blood-lang.org):

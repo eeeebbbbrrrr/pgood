@@ -1,0 +1,86 @@
+/// Between maps and rows, whatever their type: each column is a key, and its value is what the column prints and reads.
+namespace bloodstore
+
+/// The columns of a row, opened. Without a row, all are NULL.
+struct Opened { columns: std.ffi.MutPtr<pgsys.TupleDescData>, values: std.ffi.MutPtr<pgsys.Datum>, nulls: std.ffi.MutPtr<bool> }
+
+/// `call` knows the type of a row that is NULL. The row is its first argument.
+fn opened(call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>, row: Option<pgsys.Datum>) -> Opened needs { pgsys.Raw } fails { pgood.Error } {
+    let .Some(d) = row else {
+        let columns = pgsys.lookup_rowtype_tupdesc_copy(pgsys.getBaseType(declared(call)?)?, -1)?
+        let (values, nulls) = room(columns)?
+        for i in 0..columns.read().natts.to_u64() { nulls.write_at(i, true) }
+        return Opened { columns, values, nulls }
+    }
+    let head = std.ffi.MutPtr.from_raw<pgsys.HeapTupleHeaderData>(pgsys.pg_detoast_datum(std.ffi.MutPtr.from_raw(d.v))?.raw())
+    let t = head.read().t_choice.t_datum
+    let columns = pgsys.lookup_rowtype_tupdesc_copy(t.datum_typeid, t.datum_typmod)?
+    let (values, nulls) = room(columns)?
+    let tuple = std.ffi.MutPtr.from_raw<pgsys.HeapTupleData>(pgsys.palloc0(std.mem.size_of<pgsys.HeapTupleData>())?.raw())
+    tuple.write(pgsys.HeapTupleData { t_len: pgsys.VARSIZE_ANY_EXHDR(std.ffi.MutPtr.from_raw(head.raw())).to_u32() + 4, t_data: head, ..tuple.read() })
+    pgsys.heap_deform_tuple(tuple, columns, values, nulls)?
+    Opened { columns, values, nulls }
+}
+/// The type of the first argument, as the statement has it.
+fn declared(call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>) -> pgsys.Oid needs { pgsys.Raw } fails { pgood.Error } { pgsys.get_fn_expr_argtype(call.read().flinfo, 0)? }
+fn room(columns: std.ffi.MutPtr<pgsys.TupleDescData>) -> (std.ffi.MutPtr<pgsys.Datum>, std.ffi.MutPtr<bool>) needs { pgsys.Raw } fails { pgood.Error } {
+    let n = columns.read().natts.to_u64()
+    (std.ffi.MutPtr.from_raw(pgsys.palloc0(8 * n)?.raw()), std.ffi.MutPtr.from_raw(pgsys.palloc0(n)?.raw()))
+}
+/// Calls `f` with each column, its place and its name.
+fn Opened.each(o: Opened, cx: pgood.Context, f: (u64, pgsys.FormData_pg_attribute, view str) -> () fails E) needs { pgsys.Raw } fails { pgood.Error, E } {
+    for i in 0..o.columns.read().natts.to_u64() {
+        let a = pgsys.TupleDescAttr(o.columns, i.to_i32())
+        if !a.read().attisdropped { f(i, a.read(), pgood.label_at(cx, pgsys.FormData_pg_attribute.attname(a).raw())?)? }
+    }
+}
+
+/// The columns of a row and what is in them.
+@pg.fn(name: "bloodstore", stable, parallel_safe)
+pub fn of_record(cx: pgood.Context, call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>, @pg.arg(type: "record") row: Option<pgsys.Datum>) -> Store needs { pgsys.Raw } fails { pgood.Error } {
+    let o = opened(call, row)?
+    let pairs: Vec<(str, Option<str>)> = []
+    let numbers = std.ffi.MutPtr.from_raw<pgsys.Oid>(pgsys.palloc(8)?.raw())
+    o.each(cx) { i, column, name =>
+        let value: Option<str> = .None
+        if !o.nulls.read_at(i) {
+            pgsys.getTypeOutputInfo(column.atttypid, numbers, std.ffi.MutPtr.from_raw(numbers.raw() + 4))?
+            value = .Some(pgood.label_at(cx, pgsys.OidOutputFunctionCall(numbers.read(), o.values.read_at(i))?.raw())?.to_owned())
+        }
+        pairs.push((name.to_owned(), value))
+    }?
+    Store.of(move pairs)
+}
+/// The row, with the values of the map in the columns of the same names. Keys that are no column are left out.
+@pg.fn(name: "populate_record", returns: "anyelement", stable, parallel_safe) @pg.operator(name: "#=")
+pub fn populated(cx: pgood.Context, call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>, @pg.arg(type: "anyelement") base: Option<pgsys.Datum>, m: Option<Store>) -> Option<pgsys.Datum> needs { pgsys.Raw } fails { pgood.Error } {
+    let .Some(m) = m else { return base }
+    let o = opened(call, base)?
+    let numbers = std.ffi.MutPtr.from_raw<pgsys.Oid>(pgsys.palloc(8)?.raw())
+    o.each(cx) { i, column, name =>
+        let at = m.find(name)
+        // A column of a row that is NULL is read as NULL, because a domain can refuse that.
+        if at.is_some() || base.is_none() {
+            let text: Option<view str> = if at is .Some(k) { m.value(k) } else { .None }
+            pgsys.getTypeInputInfo(column.atttypid, numbers, std.ffi.MutPtr.from_raw(numbers.raw() + 4))?
+            let given: std.ffi.MutPtr<u8> = if text is .Some(t) { std.ffi.MutPtr.from_raw(pgood.cstring_out(t)?) } else { std.ffi.MutPtr.null() }
+            o.values.write_at(i, pgsys.OidInputFunctionCall(numbers.read_at(0), given, numbers.read_at(1), column.atttypmod)?)
+            o.nulls.write_at(i, text.is_none())
+        }
+    }?
+    let row = pgsys.HeapTupleHeaderGetDatum(pgsys.heap_form_tuple(o.columns, o.values, o.nulls)?.read().t_data)?
+    // The row can be of a domain.
+    let typ = declared(call)?
+    if typ.v != o.columns.read().tdtypeid.v { pgsys.domain_check(row, false, typ, std.ffi.MutPtr.null(), std.ffi.MutPtr.null())? }
+    .Some(row)
+}
+
+@pg.test pub fn rows_that_cannot_be() needs { pgood.testing.Server } fails { pgood.Error } {
+    let _ = ask("create domain small as int not null check (value < 9)")?
+    let _ = ask("create type crate as (n small, gone int, t text)")?
+    let _ = ask("alter type crate drop attribute gone")?
+    assert ask("select (null::crate #= 'n=>1, gone=>2, t=>3')::text || bloodstore(row(4, 5)::crate)")? == "(1,3)\"n\"=>\"4\", \"t\"=>\"5\""
+    assert error("select null::crate #= 't=>1'")? == "23502 domain small does not allow null values"
+    assert error("select null::crate #= 'n=>10'")? == "23514 value for domain small violates check constraint \"small_check\""
+    assert error("select null::crate #= 'n=>x'")? == "22P02 invalid input syntax for type integer: \"x\""
+}

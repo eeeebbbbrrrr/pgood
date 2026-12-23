@@ -24,7 +24,7 @@ fn error(query: str) -> str needs { pgood.testing.Server } fails { pgood.Error }
     for (query, want) in [
         ("%# 'a=>1, b=>NULL'::bloodstore", "{{a,1},{b,NULL}}"), ("%# ''::bloodstore", "{}"),
         ("'a=>1, b=>t'::bloodstore::jsonb", "{\"a\": \"1\", \"b\": \"t\"}"), ("bloodstore_to_jsonb_loose('a=>1, b=>t')", "{\"a\": 1, \"b\": true}"),
-        ("row(1, 'x')::pair #= 'a=>2, c=>3'", "(2,x)"), ("null::pair #= 'b=>\"y z\"'", "(,\"y z\")"), ("row(1, 'x')::pair #= null::bloodstore", "(1,x)")
+        ("row(1, 'x')::pair #= 'a=>2, c=>3'", "(2,x)"), ("null::pair #= 'b=>\"y z\"'", "(,\"y z\")"), ("row(1, 'x')::pair #= null::bloodstore", "(1,x)"), ("bloodstore(row(1, null)::pair)", "\"a\"=>\"1\", \"b\"=>NULL")
     ] { assert "$query = ${ask("select $query")?}" == "$query = $want" }
 }
 
@@ -33,6 +33,8 @@ fn error(query: str) -> str needs { pgood.testing.Server } fails { pgood.Error }
     if ask("select count(*) from pg_available_extensions where name = 'hstore'")? == "0" { return }
     let _ = ask("create extension hstore")?
     let _ = ask("create type three as (a text, b text, aa text)")?
+    let _ = ask("create type many as (a text, n numeric(8, 2), yes bool, d date, j json, l int[], r three)")?
+    let _ = ask("create domain named as three check ((value).a is not null)")?
     let _ = ask("select setseed(0.5)")?
     let _ = ask("create temp table word as select n, w from unnest(array['', 'a', 'b', 'é', 'aa', 'ab', '\"', 'null', 'a b', '\\', '=>', ',', '1', '-0.5e3', 't', repeat('long', 100)]) with ordinality u(w, n)")?
     // Six keys of sixteen, each once, with values that are NULL now and then.
@@ -46,7 +48,9 @@ fn error(query: str) -> str needs { pgood.testing.Server } fails { pgood.Error }
         "x::text", "x::text::T", "T_send(x)", "%% x", "%# x", "T(%% x)", "T(%# x)", "akeys(x)", "avals(x)", "array(select skeys(x))", "array(select svals(x))",
         "array(select e from each(x) e)", "x -> one", "x -> 'a'", "x -> k", "slice(x, k)", "x ? one", "x ? 'a'", "x ?| k", "x ?& k", "x ?& '{NULL}'", "defined(x, one)",
         "x || y", "x - one", "x - k", "x - y", "x @> y", "x @> slice(x, k)", "x <@ y", "x <@ (x || y)", "x = y", "x <> y", "x = (x || '')",
-        "x::json", "x::jsonb", "T_to_json_loose(x)", "T_to_jsonb_loose(x)", "slice_array(x, k || null)", "row(1, 'x', 'y')::three #= x"
+        "x::json", "x::jsonb", "T_to_json_loose(x)", "T_to_jsonb_loose(x)", "slice_array(x, k || null)", "row(1, 'x', 'y')::three #= x",
+        "T(row(i, 'x', null, 1.50))", "T(row('é', 1.5, true, '2026-12-23', '[1, 2]', array[1, null], row('a b', null, ''))::many)", "T(null::many)", "T(row(i, null, 1)::named)",
+        "row(1, 2, true, null, null, null, null)::many #= T(array['a', 'n', 'yes', 'j', 'l', 'r', 'none'], array[null, i || '.555', 'off', '[1, 2]', '{3,NULL}', '(c,\"d e\",)', 'x'])", "null::many #= x", "row(1, 2, 3)::three #= null::T", "row(i, 2, 3)::named #= x - 'a'::text"
     ] {
         let same = ask("select bool_and(a.r is not distinct from b.r) and count(*) > 2000 from (${of("hstore", e)}) a full join (${of("bloodstore", e)}) b using (i)")?
         assert "$e: $same" == "$e: t"

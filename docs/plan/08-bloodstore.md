@@ -78,7 +78,7 @@ Names follow hstore with `bloodstore` in place of `hstore`, so a query moves ove
 
 Left out: hstore's deprecated `@` and `~`, its second names (`isexists`, `isdefined`, `tconvert`), and `hstore_version_diag`.
 
-Not there yet, because PGOOD cannot express it: a map from a record. `jsonb`, `%#` and `populate_record` go through SQL functions, since PGOOD has no `jsonb`, no result of two dimensions and no `anyelement`. By that way a `json` column of `populate_record` gets a JSON string, where hstore reads the text as JSON. `slice_array` gives a plain list, where hstore keeps the shape of a two-dimensional list of keys. The order has the usual names `<` to `>=`, where hstore has `#<#` to `#>=#`. `populate_record` is STABLE, not IMMUTABLE as in hstore: the input functions it calls can be.
+`jsonb` and `%#` go through SQL functions, since PGOOD has no `jsonb` and no result of two dimensions. A map from a record and `populate_record` are STABLE, not IMMUTABLE as in hstore: the output and input functions of the columns can be. `slice_array` gives a plain list, where hstore keeps the shape of a two-dimensional list of keys. The order has the usual names `<` to `>=`, where hstore has `#<#` to `#>=#`.
 
 One addition: `bloodstore_agg(text, text)`, an aggregate with a combine function, so it runs in parallel. hstore has none (VERIFIED, its install script). Of a key that a group has twice, the first that was read counts, so in a parallel plan that can be either.
 
@@ -124,7 +124,7 @@ Subscripting is the awkward one. `SubscriptRoutines` has two function pointers, 
 ## 7. Testing
 
 1. **hstore is the oracle.** A test server has both types. Generated maps, including empty ones, nulls, empty strings, quotes, multibyte text and long keys, go through both. Every shared function and operator must agree. This finds more than any hand-written list.
-2. **hstore's own regression file**, with names changed. Postgres's license is the one PGOOD uses. Differences are listed with a reason. **RAN by hand on 18.7**, without the parts on GIN and GiST: apart from maps of records, subscripts, `#>#` and the shape of `slice_array`, the output is the same.
+2. **hstore's own regression file**, with names changed. Postgres's license is the one PGOOD uses. Differences are listed with a reason. **RAN by hand on 18.7**, without the parts on GIN and GiST: apart from subscripts, maps of records, which came later, `#>#` and the shape of `slice_array`, the output is the same.
 3. **Index against sequential scan.** For each operator and index, the same rows come back with `enable_seqscan` on and off.
 4. **Malformed binary input** through `bloodstore_recv`, mutated at random: an ERROR or a valid value, never a crash.
 5. **Pure tests** for the parser and search, with Blood's property testing.
@@ -144,7 +144,7 @@ Subscripting is the awkward one. `SubscriptRoutines` has two function pointers, 
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
 | STORE-W1 | Format, parser, search and merge as pure Blood | STORE-P1 | done: pure tests pass; malformed input never traps |
-| STORE-W2 | Type, I/O, functions, operators, casts | STORE-W1, TYPES-W13, CODEGEN-W7 | done, but for maps of records: agrees with hstore on generated input, five majors |
+| STORE-W2 | Type, I/O, functions, operators, casts | STORE-W1, TYPES-W13, CODEGEN-W7 | done: agrees with hstore on generated input, five majors |
 | STORE-W3 | btree and hash classes, `bloodstore_agg` | STORE-W2, CODEGEN-W8 | done: `amcheck` is clean; parallel and serial aggregates agree |
 | STORE-W4 | GIN and GiST classes, on generated bindings | STORE-W2, API-21 | done: index and sequential scans agree; no recheck for short pairs |
 | STORE-W5 | Sliced lookups | STORE-W2, TYPES-W4 | done; `lz4` is not measured: STORE-P2's gain holds |
