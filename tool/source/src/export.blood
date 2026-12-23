@@ -2,6 +2,9 @@
 /// something ignored in silence.
 namespace source
 
+/// For a `mut` parameter that is an argument of SQL.
+pub const OWN_COPY: str = "an argument belongs to Postgres: write `move`, which gives the function a copy of its own, and change that"
+
 /// What a function is for.
 @derive(Copy, Eq, Show) pub enum Role {
     /// @pg.fn
@@ -151,7 +154,7 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
             .LogHook }
     }
     for p in s.params {
-        if p.mode != .View && !(p.mode == .Mut && (p.ty.text.starts_with("pgood.Cache<") || p.ty.text.starts_with("pgood.Session<"))) { fail wrong(p.span, NOT_YET, "`mut` and `move` parameters are not implemented yet") }
+        if p.mode == .Mut && !p.ty.text.starts_with("pgood.Cache<") && !p.ty.text.starts_with("pgood.Session<") { fail wrong(p.span, UNFIT, OWN_COPY) }
         e.params.push(p.clone())
     }
     e.result = s.result.clone()

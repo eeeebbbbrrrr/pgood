@@ -93,17 +93,16 @@ priv fn readable(p: u64, n: u64) -> (u64, u64) needs { pgsys.Raw } fails { Error
 priv fn is_ascii(p: u64, n: u64) -> bool needs { std.Unsafe, Core } { std.bytes.find_non_ascii(lend_slice<u64, u8>(p, p, n), 0, n) == n }
 @inline pub fn bytes_in(cx: Context, p: u64, n: u64) -> [u8] from { cx } needs { std.Unsafe, Core } { lend_slice<Context, u8>(cx, p, n) }
 /// Most texts are short, and for those a call costs more than the search.
-@inline priv fn has_zero(p: u64, n: u64) -> bool needs { std.Unsafe, Core } {
-    let s = lend_slice<u64, u8>(p, p, n)
-    if n > 32 { return std.bytes.find_byte(s, 0, n, 0) != n }
+@inline(always) priv fn has_zero(p: u64, n: u64) -> bool needs { std.Unsafe, Core } {
+    if n > 32 { return std.bytes.find_byte(lend_slice<u64, u8>(p, p, n), 0, n, 0) != n }
     if n >= 8 {
-        let found = zero_in(std.bytes.load_u64_le(s, n - 8))
-        for i in 0..n / 8 { found = found | zero_in(std.bytes.load_u64_le(s, 8 * i)) }
+        let found = zero_in(std.ffi.Ptr.from_raw<u64>(p + n - 8).read())
+        for i in 0..n / 8 { found = found | zero_in(std.ffi.Ptr.from_raw<u64>(p + 8 * i).read()) }
         return found != 0
     }
-    if n >= 4 { return zero_in(std.bytes.load_u32_le(s, 0).to_u64() | (std.bytes.load_u32_le(s, n - 4).to_u64() << 32)) != 0 }
+    if n >= 4 { return zero_in(std.ffi.Ptr.from_raw<u32>(p).read().to_u64() | std.ffi.Ptr.from_raw<u32>(p + n - 4).read().to_u64() << 32) != 0 }
     let zero = false
-    for i in 0..n { zero = zero || s[i] == 0 }
+    for i in 0..n { zero = zero || low_byte(p + i) == 0 }
     zero
 }
 /// Not 0 if one of the 8 bytes is.

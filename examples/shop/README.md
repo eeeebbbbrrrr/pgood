@@ -29,7 +29,7 @@ About [Blood](https://blood-lang.org):
 
 - **`match` covers every case.** Add a state to the enum, and the compiler shows each place that has to handle it.
 - **Types with a condition.** `Percent` is `i32 where self >= 0 && self <= 100`. A plain `i32` is not accepted as one: `Percent(n)` checks it first. In SQL, the domain does.
-- **Borrowed arguments.** `note: view str` is the text where Postgres has it, not a copy. Arrays and composites are different: `total` gets a list of `OrderLine` values that are made for the call.
+- **Borrowed arguments.** `note: view str` is the text where Postgres has it, not a copy. `total` gets a list of `OrderLine` values that is made for the call, but the texts in them stay where they are, too.
 
 ## Before you start
 

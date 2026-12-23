@@ -98,14 +98,15 @@ pub struct Taken {
     pub value: str = "", pub null: str = ""
     pub fallible: bool = false
 }
-/// `.None` if there is no such SQL type. `typ` has full names. `strict`: Postgres does not call the function if an argument is NULL.
 /// `[f64; 3]`: the type of an element, and how many.
 priv fn fixed_length(t: str) -> Option<(str, i32)> {
     let x = inside(t, "[", "]")?
     let at = x.find(";") catch { _ => return .None }
     .Some((x[0..at].trim().clone(), try { std.num.parse_i32(x[at + 1..x.len()].trim())? } catch { _ => return .None }))
 }
-pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool) -> Option<Taken> {
+/// `.None` if there is no such SQL type. `typ` has full names. `strict`: Postgres does not call the function if an argument is NULL.
+/// `keep`: the function can change the value or keep it, so its texts are copies. Otherwise they stay where Postgres has them.
+pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool, keep: bool) -> Option<Taken> {
     if typ == "pgood.Context" { return .Some(Taken { value: "cx_" }) }
     if typ == "pgapi.MemoryContext" { return .Some(Taken { value: "pgapi.MemoryContext.lent(cx_, cx_.raw())" }) }
     if kept_type(typ).is_some() || typ == CALL { return .Some(Taken {}) }          // Glue.passed knows more
@@ -144,7 +145,7 @@ pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool) -> Option<Taken> {
         let .Some(sql) = element(e, false) else { return .None }
         k = Taken { sql: .Some(plain("$sql[]")), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: "pgood.array_in<$e>(cx_, a$n)", null: "a$n == 0" }
     } else if fixed_length(t) is .Some((e, count)) && numbers(e) {
-        k = o.taken("[$e]", n, strict)?
+        k = o.taken("[$e]", n, strict, keep)?
         k.value = if own.is_some() { "pgood.held<$t>(a$n, a${n}_1, a${n}_2, $count)?" } else { "pgood.exactly<$t>(cx_, a$n, a${n}_1, a${n}_2, $count)?" }
     } else if inside(t, "[", "]") is .Some(e) && numbers(e) {
         let .Some(sql) = element(e, false) else { return .None }
@@ -161,19 +162,18 @@ pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool) -> Option<Taken> {
     } else if o.made.contains(t) {
         return .None
     } else if o.form(t) is .Some(.Domain { base }) {
-        k = o.taken(base, n, strict)?
+        k = o.taken(base, n, strict, keep)?
         k.sql = o.sql(t)
         k.value = "${joined_name(t)}_in(${k.value})?"
         k.fallible = true
     } else {
         let .Some(sql) = o.sql(t) else { return .None }
-        k = Taken { sql: .Some(sql), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: o.reads(t, "a$n"), null: "a$n == 0", fallible: true }
+        k = Taken { sql: .Some(sql), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: o.reads(t, "a$n", "$keep"), null: "a$n == 0", fallible: true }
         if o.form(t) is .Some(.Fixed { .. }) { k.fallible = false; if own is .None || (own ?? "").starts_with("view ") { k.value = "pgood.lend<pgood.Context, $t>(cx_, a$n)" } }
         // Without a guard, like all that C does here.
         if o.form(t) is .Some(.Enum { .. }) { k.gives = ["$unless_null(uint64) DirectFunctionCall1(enum_out, PG_GETARG_DATUM($n))"]; k.value = "${joined_name(t)}_in(pgood.label_at(cx_, a$n)?)?" }
     }
-    // An `Option<str>` owns its text, so that is a copy. `Option<view str>` is not.
-    if own is .Some(o) && o == "str" { k.value.push(".to_owned()") }
+    if (own ?? "") == "str" || (keep && typ == "str") { k.value = owned(k.value, "$keep") }
     if own.is_some() { k.value = "(if ${k.null} { .None } else { .Some(${k.value}) })" }
     .Some(k)
 }

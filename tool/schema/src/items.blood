@@ -103,7 +103,7 @@ priv fn Reader.chosen(mut r: Reader, sql: Type, wanted: str, blood: str, at: sou
 pub fn Reader.args(mut r: Reader, space: str, params: Vec<source.Param>) -> Vec<Arg> {
     let args: Vec<Arg> = []
     for p in params {
-        let .Some(k) = r.own.taken(r.own.full(space, p.ty.text), 0, true) else { r.problems.push(problem(r.own.not_taken(r.own.full(space, p.ty.text), p.ty))); continue }
+        let .Some(k) = r.own.taken(r.own.full(space, p.ty.text), 0, true, false) else { r.problems.push(problem(r.own.not_taken(r.own.full(space, p.ty.text), p.ty))); continue }
         let .Some(ty) = k.sql else { continue }       // a pgood.Context
         let a = Arg { name: p.name.clone(), ty, variadic: p.ty.text.contains("[pgood.Any]") }
         for m in p.notes { if m.name == "arg" {

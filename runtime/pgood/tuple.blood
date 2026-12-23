@@ -17,7 +17,7 @@ pub fn Tuple.open(cx: Context, row: pgsys.Datum) -> Tuple from { cx } needs { pg
     let p = pgsys.pg_detoast_datum(varlena(row.v))?.raw()
     let t = std.ffi.MutPtr.from_raw<pgsys.HeapTupleHeaderData>(p).read().t_choice.t_datum
     let out = nothing(cx, pgsys.lookup_rowtype_tupdesc_copy(t.datum_typeid, t.datum_typmod)?)?
-    deform(p, out.desc, out.words.raw(), out.nulls.raw())?
+    deform(pgsys.palloc0(std.mem.size_of<pgsys.HeapTupleData>())?.raw(), p, out.desc, out.words.raw(), out.nulls.raw())?
     out
 }
 /// A row of the type `typ` in which every column is NULL. `typ` can be a domain over a composite.

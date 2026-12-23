@@ -26,7 +26,7 @@ pub fn label_out(oid: u32, label: str) -> u64 needs { pgsys.Raw } fails { Error 
 
 // ---- composites
 
-/// The fields that were asked for, in that order.
+/// The fields that were asked for, in that order. Texts stay where they are, in the composite.
 pub struct Row { words: [u64], nulls: [bool] }
 /// Opens a composite. Fields are found by name, so that `ALTER TYPE ... ADD ATTRIBUTE` does not shift them.
 pub fn row_in(cx: Context, d: u64, names: [view str]) -> Row from { cx } needs { pgsys.Raw } fails { Error } {
@@ -35,9 +35,10 @@ pub fn row_in(cx: Context, d: u64, names: [view str]) -> Row from { cx } needs {
     let desc = pgsys.lookup_rowtype_tupdesc(t.datum_typeid, t.datum_typmod)?
     let n = desc.read().natts.to_u64()
     let m = names.len()
-    let space = pgsys.palloc((n + m) * 9)?.raw()
+    let tuple = pgsys.palloc0(std.mem.size_of<pgsys.HeapTupleData>() + (n + m) * 9)?.raw()
+    let space = tuple + std.mem.size_of<pgsys.HeapTupleData>()
     let (all, all_nulls, words, nulls) = (space, space + (n + m) * 8, space + n * 8, space + (n + m) * 8 + n)
-    deform(p, desc, all, all_nulls)?
+    deform(tuple, p, desc, all, all_nulls)?
     for i in 0..m {
         let k = column(desc, n, names[i])?
         std.ffi.MutPtr.from_raw<u64>(words).write_at(i, std.ffi.MutPtr.from_raw<u64>(all).read_at(k))
@@ -46,9 +47,9 @@ pub fn row_in(cx: Context, d: u64, names: [view str]) -> Row from { cx } needs {
     unpin(desc)?
     Row { words: lend_slice<Context, u64>(cx, words, m), nulls: lend_slice<Context, bool>(cx, nulls, m) }
 }
-/// Takes the row at `p` apart: each value goes to `words`, and whether it is NULL to `nulls`.
-priv fn deform(p: u64, desc: std.ffi.MutPtr<pgsys.TupleDescData>, words: u64, nulls: u64) needs { pgsys.Raw } fails { Error } {
-    let tuple = std.ffi.MutPtr.from_raw<pgsys.HeapTupleData>(pgsys.palloc0(std.mem.size_of<pgsys.HeapTupleData>())?.raw())
+/// Takes the row at `p` apart: each value goes to `words`, and whether it is NULL to `nulls`. `tuple` has room for a header.
+priv fn deform(tuple: u64, p: u64, desc: std.ffi.MutPtr<pgsys.TupleDescData>, words: u64, nulls: u64) needs { pgsys.Raw } fails { Error } {
+    let tuple = std.ffi.MutPtr.from_raw<pgsys.HeapTupleData>(tuple)
     tuple.write(pgsys.HeapTupleData { t_len: varsize(p), t_data: std.ffi.MutPtr.from_raw(p), ..tuple.read() })
     pgsys.heap_deform_tuple(tuple, desc, std.ffi.MutPtr.from_raw(words), std.ffi.MutPtr.from_raw(nulls))?
 }
@@ -101,10 +102,32 @@ pub fn Record.done(r: Record) -> u64 needs { pgsys.Raw } fails { Error } {
 
 // ---- arrays
 
-/// The elements of an array of any type.
-pub fn items_in(cx: Context, d: u64) -> Elements from { cx } needs { pgsys.Raw } fails { Error } {
-    let a = std.ffi.MutPtr.from_raw<pgsys.ArrayType>(pgsys.pg_detoast_datum(varlena(d))?.raw())
-    elements_of(Contents { d: a.raw(), at: cx }, stored(a.read().elemtype.v)?)?
+/// The elements of an array of any type, one after another, where they lie. `next` is one of `len`; NULL has the word 0.
+pub struct Walk { pub len: u64, base: u64, at: u64, nulls: u64, i: u64, s: Shape }
+/// An array of texts is read under a header of one byte too. Others need the address that a copy gives them.
+pub fn walk_in(d: u64) -> Walk needs { pgsys.Raw } fails { Error } {
+    let (p, _) = opened(d)?
+    let elem = number<u32>(p + 8)
+    let is_text = elem == pgsys.TEXTOID.to_u32()
+    let base = if is_text { p - HEADER } else { flat(d)?.raw() }
+    let (dims, nulls_to) = (number<i32>(base + 4).to_u64(), number<i32>(base + 8).to_u64())
+    let len: u64 = if dims == 0 { 0 } else { 1 }
+    for i in 0..dims { len *= number<i32>(base + ARRAY + 4 * i).to_u64() }
+    let head = ARRAY + 8 * dims
+    Walk { len, base, at: if nulls_to != 0 { nulls_to } else { (head + 7) / 8 * 8 }, nulls: if nulls_to != 0 { base + head } else { 0 }, i: 0, s: if is_text { shape_of<Text>() } else { stored(elem)? } }
+}
+const ARRAY: u64 = 16
+pub fn Walk.next(mut a: Walk) -> Option<u64> needs { pgsys.Raw } {
+    let i = a.i
+    a.i += 1
+    if a.nulls != 0 && (low_byte(a.nulls + i / 8) >> (i % 8).to_u8()) & 1 == 0 { return .None }
+    let to: u64 = match a.s.align { 'c' => 1, 's' => 2, 'i' => 4, _ => 8 }
+    // A header of one byte needs no alignment. What fills a gap is 0, which no such header is.
+    if a.s.len > 0 || low_byte(a.base + a.at) == 0 { a.at = (a.at + to - 1) / to * to }
+    let p = a.base + a.at
+    a.at += if a.s.len > 0 { a.s.len.to_u64() } else if a.s.len == -2 { length_at(p) + 1 } else { let b = low_byte(p)
+        if b & 1 == 1 { (b >> 1).to_u64() } else { (number<u32>(p) >> 2).to_u64() } }
+    .Some(if !a.s.by_value { p } else { match a.s.len { 1 => low_byte(p).to_u64(), 2 => number<u16>(p).to_u64(), 4 => number<u32>(p).to_u64(), _ => number<u64>(p) } })
 }
 /// An array that is being made: of one dimension, in the current context.
 pub struct Items { pub oid: u32, words: Vec<u64>, nulls: Vec<bool> }

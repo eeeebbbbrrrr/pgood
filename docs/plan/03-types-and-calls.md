@@ -128,12 +128,13 @@ There is no way to read a NULL as a zero datum in the safe API.
 | a type with `@pg.enum`, `@pg.composite`, `@pg.domain` or `@pg.type` | the datum | the author's enum or struct (7.6, 7.8, 9) |
 | `pgsys.Datum` with `@pg.arg(type: ..)` | the datum | the word itself |
 | `std.ffi.MutPtr<T>` | the address: `internal` | the pointer (7.9) |
-| `[str]`, `[Option<T>]`, `Vec<Option<T>>`, lists of the author's types | the datum | a list made for the call |
+| `[str]`, `[Option<T>]`, `Vec<Option<T>>`, lists of the author's types | the datum | a list made for the call, whose texts are lent |
 
 A result can also be `Vec<[T; 2]>`, an array of two dimensions: the length of a row is in the type, so rows cannot differ. As an argument that is a mistake, because SQL decides the shape there: `pgood.Array` tells it.
 
 - **C applies Postgres's own argument macros before any Blood frame of this call exists.** So a compressed argument is fetched without a guard, exactly as in a function written in C. Where that error goes is Postgres's business and not ours.
-- **`Option<str>` owns its text, which is a copy. `Option<view str>` does not.** A plain `str` parameter is never copied.
+- **No text of an argument is copied**: not a `str`, not one in an `Option`, a list or a composite. Where a type of the author's has a `str`, the glue puts a *lent* one (`pgood.lent`): an address and a length with Blood's own mark for bytes that belong to another. Blood never frees those, and `clone` copies them. That is what it makes itself when a `view str` is passed as a `str`. A parameter of a function is borrowed, so the author cannot change or keep it without a `clone`.
+- **`move` gives the function a copy** of all texts in the argument. `mut` is a mistake that says so: a change would be lost.
 - An argument beside an `Option` is checked in Blood, and the error names it: `argument "b" must not be null`.
 - A NULL result is a flag in `PgoodCall`, which C copies to `fcinfo->isnull`.
 - There is no `Cell` for reading: a handle's `to_vec` makes elements with the pure trait `Element`. For writing there is `IntoCell`, the `IntoDatum` of 3.3.
@@ -512,7 +513,7 @@ match doc.read()?.get("city")? { .Some(.Text(name)) => .Some(name.to_owned()), _
 - **Fields are matched to columns by name.** So `ALTER TYPE .. ADD ATTRIBUTE` and `DROP ATTRIBUTE` do not shift them. A column that the struct does not know is ignored in an argument and NULL in a result. A field without a column is an error that names it.
 - A NULL column for a field that is no `Option` is error `22004`, and names the field.
 - The glue has one function for each direction and type, `Order_in` and `Order_out`, which are read with `pgood expand`. They use `pgood.row_in` and `pgood.record_of` ([`rows.blood`](../../runtime/pgood/rows.blood)): `heap_deform_tuple` once for a row, `heap_form_tuple` once for a result.
-- Text in a field is copied today. The glue that lends it instead is in work.
+- Texts in fields are lent (3.5). A list of numbers in a field, such as `Vec<f64>`, is copied: Blood has no lent `Vec`.
 
 **A row whose type is not known when compiling**, `record`, is a `pgsys.Datum` with `@pg.arg(type: "record")`, for the functions of Postgres. `pgood.Tuple` opens it: `columns`, `get`, `set`, `text`, `parse`, and `datum` for the way back ([`tuple.blood`](../../runtime/pgood/tuple.blood)). A value of a column is a `pgsys.Datum`; reading it as a Blood type by name belongs to the next version, with safe SPI.
 
@@ -558,7 +559,7 @@ Blood generics do not become SQL polymorphism. A generic Blood function needs on
 
 Given when the array has no nulls and `T` is `Bits` or `Pod`. Multidimensional arrays arrive flattened in storage order; take `Array<T>` to see dimensions. A `[bool]` is one byte per element, as in Postgres. The null bitmap is only consulted if present, so an array with a bitmap and no actual nulls passes.
 
-For `T` by reference and variable in length, such as `text[]`, `[str]` is impossible without a copy, since elements are packed with headers. `[pgood.Text]` is offered instead: the elements stay in place and the slice of handles is an allocation of 16 bytes each.
+For `T` by reference and variable in length, such as `text[]`, `[str]` and `[Option<str>]` are lists of lent texts: one allocation of 24 bytes for each element, and the texts stay in the array. `pgood.Walk` finds them, and needs no aligned address for it, so a short array in a row is not copied either. `Array<Text>` with `each` is there for more than one dimension.
 
 ### 8.2 `Array<T>`
 
@@ -690,7 +691,7 @@ pub trait Binary {
 - Both are pure, so both can be tested without a server.
 - An error of `parse` is what a user sees for a bad literal: `fail pgood.bad_input("version", text)` has the words of Postgres. It is a soft error on 16 and later (02, section 3.2), so `pg_input_is_valid` works.
 - A type with `impl pgood.Binary` gets `RECEIVE` and `SEND`. No word in the annotation is needed. By custom, integers are big-endian.
-- `parse` takes a `str`, which is lent. It can be split. Blood refuses a call only if the function gives a clone of a lent text back (`view_escapes`), although a clone copies the bytes.
+- `parse` takes a `str`, which is lent.
 - **A modifier**, as in `vec(3)`, is `impl pgood.Modified`, for a struct of views on the struct that owns its fields. No word in the annotation is needed. `modifier` makes a number of the words in the parentheses, `words` writes them again, and `fit` makes a value fit or fails. pgood writes `vec_typmod_in`, `vec_typmod_out`, and `vec_fit` with the cast from `vec` to `vec` that Postgres applies when a column has a modifier. Input functions call `fit` too. A value without a modifier costs one comparison. `fit` gets a value of its own, so a cast copies: `runtime/tests/src/modifiers.blood`.
 - **Subscripts and statistics.** `@pg.type(subscript: f, analyze: g)` name functions with an `internal` argument (7.9). `f` returns a `pgsys.SubscriptRoutines` that `pgapi.SubscriptRoutines_table.fill` has filled with the author's layers: `runtime/tests/src/subscripts.blood` is a complete one, with its errors.
 
@@ -853,7 +854,7 @@ pub fn Words.finish(s: Words) -> Option<str> { .. }
 | Method | |
 |---|---|
 | `start() -> T` | The state before the first row. A `Copy` struct of plain fields can leave it out: all fields are then 0. |
-| `step(mut s: T, ..)` | One row. The parameters after `s` are the arguments of the aggregate. A NULL for one that is no `Option` skips the row. |
+| `step(mut s: T, ..)` | One row. The parameters after `s` are the arguments of the aggregate. They are lent; one that the state keeps is `move w: str`, or a `clone` of it. A NULL for one that is no `Option` skips the row. |
 | `finish(s: T, ..) -> R` | The result. With no rows it gets the state of `start`. `mut s` or `move s` makes the final function `read_write`, so that Postgres does not call it twice for one state. |
 | `combine(mut s: T, other: T)` | For parallel plans. |
 | `inverse(mut s: T, ..)` | Takes a row out, for the frame of a window. It may return a `bool`: `false` says that it cannot, and Postgres starts the frame again. |

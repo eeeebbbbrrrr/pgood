@@ -1,0 +1,4 @@
+namespace wrong
+
+@pg.fn pub fn louder(mut s: str) -> str { s.push("!"); s.clone() }
+// check src/wrong.blood:3:22: an argument belongs to Postgres: write `move`, which gives the function a copy of its own, and change that [PG0105]

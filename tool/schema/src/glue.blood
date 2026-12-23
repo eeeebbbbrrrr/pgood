@@ -136,7 +136,7 @@ priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
     let next: u64 = 0
     if left || layout.is_some() { for p in given {
         let typ = g.own.full(i.namespace_, p.ty.text)
-        if (g.own.taken(typ, 0, strict) ?? Taken {}).sql is .None { continue }          // a Context has no number
+        if (g.own.taken(typ, 0, strict, false) ?? Taken {}).sql is .None { continue }          // a Context has no number
         let n = next
         next += 1
         if unviewed(inside(p.ty.text, "Option<", ">") ?? p.ty.text) != made { continue }
@@ -164,9 +164,9 @@ priv fn Owns.outlasts(o: Owns, typ: str) -> bool {
 /// NULL, and when they are.
 pub struct Passed { pub params: Vec<str> = [], pub types: Vec<str> = [], pub gives: Vec<str> = [], pub before: str = "", pub setup: str = "", pub args: Vec<str> = [], pub nulls: Vec<(str, str)> = [], pub fallible: bool = false }
 /// `from`: the place in SQL of the first one. `strict`: Postgres does not call the function if an argument is NULL.
-/// `keeps`: it can put its arguments where they outlast the call, so a `str` is a copy that it may take apart. A `view str` is
-/// lent, as anywhere.
-pub fn Glue.passed(mut g: Glue, space: str, all: Vec<source.Param>, from: u64, strict: bool, keeps: bool) -> Passed fails { source.Problem } {
+/// A parameter is lent, unless it is `move`: then its texts are copies. `beside`: something that can keep a value is
+/// passed too, such as a state. Blood then refuses a view where the function takes a `str`, but not a lent `str`.
+pub fn Glue.passed(mut g: Glue, space: str, all: Vec<source.Param>, from: u64, strict: bool, beside: bool) -> Passed fails { source.Problem } {
     let out = Passed {}
     let n = from
     for p in all {
@@ -185,13 +185,14 @@ pub fn Glue.passed(mut g: Glue, space: str, all: Vec<source.Param>, from: u64, s
             out.args.push("std.ffi.MutPtr.from_raw(f_)")
             continue
         }
-        let .Some(k) = g.own.taken(typ, n, strict) else {
+        if p.mode == .Mut { fail unfit(p.span, source.OWN_COPY) }
+        let .Some(k) = g.own.taken(typ, n, strict, p.mode == .Move) else {
 fail g.own.not_taken(typ, p.ty) }
         for w in 0..k.abi.len() { out.params.push("a$n${if w == 0 { "" } else { "_$w" }}: ${k.abi[w]}") }
         for c in k.c { out.types.push(c.clone()) }
         for c in k.gives { out.gives.push(c.clone()) }
         out.before.push(k.before)
-        out.args.push(if keeps && typ == "str" && !p.viewed { "${k.value}.to_owned()" } else { k.value.clone() })
+        out.args.push(if beside && typ == "str" && p.mode == .View && !p.viewed { owned(k.value, "false") } else { k.value.clone() })
         if k.fallible { out.fallible = true }
         if k.sql is .None { continue }
         n += 1

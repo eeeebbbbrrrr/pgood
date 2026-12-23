@@ -28,7 +28,7 @@ namespace geo
 | SQL | As an argument | As a result |
 |---|---|---|
 | `bool`, `int2`, `int4`, `int8`, `float4`, `float8` | `bool`, `i16`, `i32`, `i64`, `f32`, `f64` | the same |
-| `text` | `view str` to read it, `str` to split it or keep parts | `str` |
+| `text` | `view str` to read it or return a part of it, `str` to split it | `str` |
 | `bytea` | `[u8]` | `Vec<u8>` |
 | `date`, `time`, `timestamp`, `timestamptz`, `interval` | `pgood.Date`, `pgood.Time`, `pgood.Timestamp`, `pgood.TimestampTz`, `pgood.Interval` | the same |
 | `uuid` | `std.Uuid` | the same |
@@ -40,6 +40,20 @@ namespace geo
 | your own type | the struct or enum with `@pg.type`, `@pg.composite`, `@pg.enum` or `@pg.domain` | the same |
 | nothing | | leave it out: `void` |
 | rows | | a last parameter `row: T -> () fails E`, or a tuple `(A, B) -> ..` with `returns_table: "a, b"` |
+
+**Arguments are lent.** A text, a list or a row stays where Postgres has it, and its texts too, also in an `Option`, an array, a composite or a type of your own. Reading one copies no text. (A value that Postgres keeps outside its row is fetched, once.) You write nothing for that, and Blood refuses to change or keep what is lent. To do that, make a copy, in one of two ways:
+
+- `s.clone()`, where it is needed.
+- `move` before the parameter, if the function always needs it: `move s: str`, `move words: Vec<str>`.
+
+```blood
+@pg.fn(immutable, parallel_safe)
+pub fn with_first(words: [str], move first: str) -> Vec<str> {
+    let all = [move first]
+    for w in words { if w != "" { all.push(w.clone()) } }
+    all
+}
+```
 
 SQL has no numbers without a sign. A type that is not here is a mistake, which `pgood check` tells at your line.
 

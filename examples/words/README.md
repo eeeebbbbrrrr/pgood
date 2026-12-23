@@ -32,7 +32,7 @@ About [Blood](https://blood-lang.org):
 
 - **Functions as arguments.** `row` can be called and passed on, but not kept: it ends with the call. The test without a server gives it a block that collects rows in a list.
 - **`fails E`** passes on whatever error `row` has, without naming it.
-- **Views.** A word is a `view str` into the text, so splitting copies no words. The text itself is copied once, because `text: str` in a function that makes a set belongs to the function.
+- **Views.** A word is a `view str` into the text, so splitting copies no words. The text itself is not copied either: `text: str` is lent.
 
 ## Before you start
 
