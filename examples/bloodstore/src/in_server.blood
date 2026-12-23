@@ -1,0 +1,68 @@
+namespace bloodstore
+
+fn ask(query: str) -> str needs { pgood.testing.Server } fails { pgood.Error } { pgood.testing.Server.value(query)? }
+fn error(query: str) -> str needs { pgood.testing.Server } fails { pgood.Error } { let e = pgood.testing.Server.error(query)?
+    "${e.sqlstate()} ${e.message}" }
+
+@pg.test pub fn made_from_arrays() needs { pgood.testing.Server } fails { pgood.Error } {
+    for (query, want) in [
+        ("bloodstore('a', 'b')", "\"a\"=>\"b\""), ("bloodstore('a', null)", "\"a\"=>NULL"), ("bloodstore(null, 'b')", "NULL"),
+        ("bloodstore('{a,b}'::text[], '{1,NULL}')", "\"a\"=>\"1\", \"b\"=>NULL"), ("bloodstore('{a}'::text[], null)", "\"a\"=>NULL"),
+        ("bloodstore(null::text[], '{a}')", "NULL"), ("bloodstore('{}'::text[], '{}')", ""),
+        ("'{a,1,b,NULL}'::text[]::bloodstore", "\"a\"=>\"1\", \"b\"=>NULL"), ("bloodstore('{{a,1},{b,2}}'::text[])", "\"a\"=>\"1\", \"b\"=>\"2\"")
+    ] { assert "$query = ${ask("select $query")?}" == "$query = $want" }
+    for (query, want) in [
+        ("bloodstore('{a,NULL}'::text[], '{1,2}')", "22004 null value not allowed for bloodstore key"),
+        ("bloodstore('{a}'::text[], '{1,2}')", "2202E arrays must have same bounds"), ("bloodstore('{a}'::text[], '[2:2]={1}')", "2202E arrays must have same bounds"),
+        ("bloodstore('{{a}}'::text[], '{{1}}')", "2202E wrong number of array subscripts"), ("bloodstore('{a}'::text[])", "2202E array must have even number of elements"),
+        ("bloodstore('{{a,b,c}}'::text[])", "2202E array must have two columns"), ("bloodstore('{{{a,b}}}'::text[])", "2202E wrong number of array subscripts"),
+        ("'a'::bloodstore", "42601 syntax error in bloodstore: unexpected end of string")
+    ] { assert "$query = ${error("select $query")?}" == "$query = $want" }
+}
+@pg.test pub fn turned_into_rows_and_records() needs { pgood.testing.Server } fails { pgood.Error } {
+    let _ = ask("create type pair as (a int, b text)")?
+    for (query, want) in [
+        ("%# 'a=>1, b=>NULL'::bloodstore", "{{a,1},{b,NULL}}"), ("%# ''::bloodstore", "{}"),
+        ("'a=>1, b=>t'::bloodstore::jsonb", "{\"a\": \"1\", \"b\": \"t\"}"), ("bloodstore_to_jsonb_loose('a=>1, b=>t')", "{\"a\": 1, \"b\": true}"),
+        ("row(1, 'x')::pair #= 'a=>2, c=>3'", "(2,x)"), ("null::pair #= 'b=>\"y z\"'", "(,\"y z\")"), ("row(1, 'x')::pair #= null::bloodstore", "(1,x)")
+    ] { assert "$query = ${ask("select $query")?}" == "$query = $want" }
+}
+
+/// Every function and operator that both have, on the same maps and in the same words. `T` stands for the type's name.
+@pg.test pub fn like_hstore() needs { pgood.testing.Server } fails { pgood.Error } {
+    if ask("select count(*) from pg_available_extensions where name = 'hstore'")? == "0" { return }
+    let _ = ask("create extension hstore")?
+    let _ = ask("create type three as (a text, b text, aa text)")?
+    let _ = ask("select setseed(0.5)")?
+    let _ = ask("create temp table word as select n, w from unnest(array['', 'a', 'b', 'é', 'aa', 'ab', '\"', 'null', 'a b', '\\', '=>', ',', '1', '-0.5e3', 't', repeat('long', 100)]) with ordinality u(w, n)")?
+    // Six keys of sixteen, each once, with values that are NULL now and then.
+    let _ = ask("create temp table pairs as select i, array_agg(w) keys, array_agg((select w from word where n = v)) vals
+        from (select i, w, 1 + floor(random() * 20) v, row_number() over (partition by i order by random()) place from generate_series(1, 3000) i, word) x
+        where place <= i % 7 group by i")?
+    for name in ["hstore", "bloodstore"] {
+        let _ = ask("create temp table t_$name as select a.i, $name(a.keys, a.vals) x, $name(b.keys, b.vals) y, b.keys k, a.keys[1] one from pairs a join pairs b on b.i = a.i % 2900 + 7")?
+    }
+    for e in [
+        "x::text", "x::text::T", "T_send(x)", "%% x", "%# x", "T(%% x)", "T(%# x)", "akeys(x)", "avals(x)", "array(select skeys(x))", "array(select svals(x))",
+        "array(select e from each(x) e)", "x -> one", "x -> 'a'", "x -> k", "slice(x, k)", "x ? one", "x ? 'a'", "x ?| k", "x ?& k", "x ?& '{NULL}'", "defined(x, one)",
+        "x || y", "x - one", "x - k", "x - y", "x @> y", "x @> slice(x, k)", "x <@ y", "x <@ (x || y)", "x = y", "x <> y", "x = (x || '')",
+        "x::json", "x::jsonb", "T_to_json_loose(x)", "T_to_jsonb_loose(x)", "slice_array(x, k || null)", "row(1, 'x', 'y')::three #= x"
+    ] {
+        let same = ask("select bool_and(a.r is not distinct from b.r) and count(*) > 2000 from (${of("hstore", e)}) a full join (${of("bloodstore", e)}) b using (i)")?
+        assert "$e: $same" == "$e: t"
+    }
+}
+fn of(name: str, e: str) -> str { "select i, (${e.replace("T", name)})::text r from t_$name" }
+/// Text made of what the syntax is made of: both read it, or both refuse it in the same words.
+@pg.only(min: 16)
+@pg.test pub fn reads_like_hstore() needs { pgood.testing.Server } fails { pgood.Error } {
+    if ask("select count(*) from pg_available_extensions where name = 'hstore'")? == "0" { return }
+    let _ = ask("create extension hstore")?
+    let _ = ask("select setseed(0.5)")?
+    let _ = ask("create temp table input as select string_agg(c, '' order by n) s from (
+        select i, n, (array['a', 'b', '\"', '\\', '=', '>', '=>', ',', ' ', 'é', 'null', e'\\t', '1'])[1 + floor(random() * 13)] c
+        from generate_series(1, 20000) i, generate_series(1, 9) n where n <= i % 10) x group by i")?
+    let _ = ask("create function told(s text, type text) returns text begin atomic select replace(message, type, 'T') from pg_input_error_info(s, type); end")?
+    assert ask("select count(*) from input where told(s, 'hstore') is distinct from told(s, 'bloodstore')")? == "0"
+    assert ask("select bool_and(s::hstore::text = s::bloodstore::text) and count(*) > 1000 from input where told(s, 'hstore') is null")? == "t"
+}

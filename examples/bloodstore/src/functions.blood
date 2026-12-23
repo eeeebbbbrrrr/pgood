@@ -1,0 +1,155 @@
+/// What SQL can do with a map. Names are those of hstore, so a query moves over with its type.
+namespace bloodstore
+
+// ---- make one
+
+/// One pair.
+@pg.fn(name: "bloodstore", immutable, parallel_safe)
+pub fn of_pair(key: Option<str>, value: Option<str>) -> Option<Store> { if key is .Some(k) { .Some(Store.of([(k.clone(), value.clone())])) } else { .None } }
+
+/// Pairs from a list of keys and a list of their values. Without the second, all values are NULL.
+@pg.fn(name: "bloodstore", immutable, parallel_safe)
+pub fn of_lists(keys: Option<pgood.Array<pgood.Text>>, values: Option<pgood.Array<pgood.Text>>) -> Option<Store> needs { pgood.Mem } fails { pgood.Error } {
+    let .Some(keys) = keys else { return .None }
+    let names = listed(keys)?
+    let given: Vec<Option<str>> = []
+    if values is .Some(v) {
+        given = listed(v)?
+        if given.len() != names.len() || keys.lower_bounds()? != v.lower_bounds()? { fail wrong_array("arrays must have same bounds") }
+    } else { given = [.None for _ in names] }
+    let pairs: Vec<(str, Option<str>)> = []
+    for i in 0..names.len() { pairs.push((key_of(names[i])?, given[i].clone())) }
+    .Some(Store.of(move pairs))
+}
+
+/// Pairs from a list with keys and values in turn, or from an array of two columns.
+@pg.fn(name: "bloodstore", immutable, parallel_safe) @pg.cast
+pub fn of_array(items: pgood.Array<pgood.Text>) -> Store needs { pgood.Mem } fails { pgood.Error } {
+    let dims = items.dims()?
+    if dims.len() > 2 { fail wrong_array("wrong number of array subscripts") }
+    if dims.len() == 2 && dims[1] != 2 { fail wrong_array("array must have two columns") }
+    if dims.len() == 1 && dims[0] % 2 != 0 { fail wrong_array("array must have even number of elements") }
+    let all = owned(items)?
+    let pairs: Vec<(str, Option<str>)> = []
+    for i in 0..all.len() / 2 { pairs.push((key_of(all[2 * i])?, all[2 * i + 1].clone())) }
+    Store.of(move pairs)
+}
+fn owned(a: pgood.Array<pgood.Text>) -> Vec<Option<str>> needs { pgood.Mem } fails { pgood.Error } {
+    let out: Vec<Option<str>> = []
+    for x in a.to_vec()? { out.push(if x is .Some(t) { .Some(t.as_str()?.to_owned()) } else { .None }) }
+    out
+}
+fn listed(a: pgood.Array<pgood.Text>) -> Vec<Option<str>> needs { pgood.Mem } fails { pgood.Error } {
+    if a.dims()?.len() > 1 { fail wrong_array("wrong number of array subscripts") }
+    owned(a)?
+}
+fn key_of(key: Option<str>) -> str fails { pgood.Error } {
+    match key { .Some(k) => k.clone(), .None => fail pgood.Error.new(pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, "null value not allowed for bloodstore key") }
+}
+fn wrong_array(message: str) -> pgood.Error { pgood.Error.new(pgsys.ERRCODE_ARRAY_SUBSCRIPT_ERROR, message.clone()) }
+
+/// The keys that are not NULL, as a map.
+fn key_set(keys: [Option<str>]) -> Store {
+    let pairs: Vec<(str, Option<str>)> = []
+    for k in keys { if k is .Some(k) { pairs.push((k.clone(), .None)) } }
+    Store.of(move pairs)
+}
+
+// ---- read it
+
+/// The value of a key.
+@pg.fn(name: "fetchval", immutable, parallel_safe) @pg.operator(name: "->")
+pub fn value_of(m: Store, key: view str) -> Option<view str> from { m } { m.get(key) }
+
+/// The values of some keys, in their order.
+@pg.fn(immutable, parallel_safe) @pg.operator(name: "->")
+pub fn slice_array(m: Store, keys: [Option<str>]) -> Vec<Option<str>> {
+    [match k { .Some(k) => m.get(k).map { move v => v.to_owned() }, .None => .None } for k in keys]
+}
+
+/// The pairs of some keys.
+@pg.fn(name: "slice", immutable, parallel_safe)
+pub fn slice_of(m: Store, keys: [Option<str>]) -> Store { m.slice(key_set(keys)) }
+
+/// Whether it has the key.
+@pg.fn(immutable, parallel_safe) @pg.operator(name: "?", restrict: "contsel", join: "contjoinsel")
+pub fn exist(m: Store, key: view str) -> bool { m.find(key).is_some() }
+
+/// Whether it has one of the keys.
+@pg.fn(immutable, parallel_safe) @pg.operator(name: "?|", restrict: "contsel", join: "contjoinsel")
+pub fn exists_any(m: Store, keys: [Option<str>]) -> bool { keys.any { k => k is .Some(k) && m.find(k).is_some() } }
+
+/// Whether it has all of the keys.
+@pg.fn(immutable, parallel_safe) @pg.operator(name: "?&", restrict: "contsel", join: "contjoinsel")
+pub fn exists_all(m: Store, keys: [Option<str>]) -> bool { keys.all { k => k is .None || k is .Some(k) && m.find(k).is_some() } }
+
+/// Whether it has the key, with a value that is not NULL.
+@pg.fn(immutable, parallel_safe)
+pub fn defined(m: Store, key: view str) -> bool { m.get(key).is_some() }
+
+@pg.fn(immutable, parallel_safe)
+pub fn akeys(m: Store) -> Vec<str> { [m.key(i).to_owned() for i in 0..m.len()] }
+@pg.fn(immutable, parallel_safe)
+pub fn avals(m: Store) -> Vec<Option<str>> { [m.value(i).map { move v => v.to_owned() } for i in 0..m.len()] }
+
+/// Keys and values in turn.
+@pg.fn(name: "bloodstore_to_array", immutable, parallel_safe) @pg.operator(name: "%%")
+pub fn to_array(m: Store) -> Vec<Option<str>> {
+    let out: Vec<Option<str>> = []
+    for i in 0..m.len() { out.push(.Some(m.key(i).to_owned())); out.push(m.value(i).map { move v => v.to_owned() }) }
+    out
+}
+
+@pg.fn(immutable, parallel_safe, rows: 100)
+pub fn skeys(m: Store, row: view str -> () fails E) fails { E } { for i in 0..m.len() { row(m.key(i))? } }
+@pg.fn(immutable, parallel_safe, rows: 100)
+pub fn svals(m: Store, row: Option<view str> -> () fails E) fails { E } { for i in 0..m.len() { row(m.value(i))? } }
+@pg.fn(immutable, parallel_safe, rows: 100, returns_table: "key, value")
+pub fn each(m: Store, row: (view str, Option<view str>) -> () fails E) fails { E } { for i in 0..m.len() { row(m.key(i), m.value(i))? } }
+
+// ---- change it
+
+/// The pairs of both. If both have a key, the right one has the value.
+@pg.fn(name: "hs_concat", immutable, parallel_safe) @pg.operator(name: "||")
+pub fn concat(a: Store, b: Store) -> Store { a.with(b) }
+
+@pg.fn(name: "delete", immutable, parallel_safe) @pg.operator(name: "-")
+pub fn delete_key(m: Store, key: view str) -> Store { m.without(Store.of([(key.to_owned(), .None)])) }
+@pg.fn(name: "delete", immutable, parallel_safe) @pg.operator(name: "-")
+pub fn delete_keys(m: Store, keys: [Option<str>]) -> Store { m.without(key_set(keys)) }
+/// The pairs that the other does not have, or not with this value.
+@pg.fn(name: "delete", immutable, parallel_safe) @pg.operator(name: "-")
+pub fn delete_pairs(m: Store, pairs: Store) -> Store { m.minus(pairs) }
+
+// ---- compare it
+
+/// Whether the left has every pair of the right.
+@pg.fn(name: "hs_contains", immutable, parallel_safe) @pg.operator(name: "@>", commutator: "<@", restrict: "contsel", join: "contjoinsel")
+pub fn contains(a: Store, b: Store) -> bool { a.contains(b) }
+@pg.fn(name: "hs_contained", immutable, parallel_safe) @pg.operator(name: "<@", commutator: "@>", restrict: "contsel", join: "contjoinsel")
+pub fn contained(a: Store, b: Store) -> bool { b.contains(a) }
+
+// ---- turn it into something else
+
+@pg.fn(name: "bloodstore_to_json", returns: "json", immutable, parallel_safe) @pg.cast
+pub fn to_json(m: Store) -> str { m.json(false) }
+/// Numbers and booleans are not strings.
+@pg.fn(name: "bloodstore_to_json_loose", returns: "json", immutable, parallel_safe)
+pub fn to_json_loose(m: Store) -> str { m.json(true) }
+
+// PGOOD has no jsonb, no record and no array of two dimensions yet. SQL has.
+@pg.sql(name: "more", requires: [to_json, each], """
+CREATE FUNCTION bloodstore_to_jsonb(m bloodstore) RETURNS jsonb LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+    RETURN bloodstore_to_json(m)::jsonb;
+CREATE FUNCTION bloodstore_to_jsonb_loose(m bloodstore) RETURNS jsonb LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+    RETURN bloodstore_to_json_loose(m)::jsonb;
+CREATE CAST (bloodstore AS jsonb) WITH FUNCTION bloodstore_to_jsonb(bloodstore);
+
+CREATE FUNCTION bloodstore_to_matrix(m bloodstore) RETURNS text[] LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
+    RETURN coalesce((SELECT array_agg(ARRAY[key, value] ORDER BY n) FROM each(m) WITH ORDINALITY e(key, value, n)), '{}');
+CREATE OPERATOR %# (RIGHTARG = bloodstore, FUNCTION = bloodstore_to_matrix);
+
+CREATE FUNCTION populate_record(base anyelement, m bloodstore) RETURNS anyelement LANGUAGE sql STABLE PARALLEL SAFE
+    AS 'SELECT pg_catalog.jsonb_populate_record(base, m::pg_catalog.jsonb)';
+CREATE OPERATOR #= (LEFTARG = anyelement, RIGHTARG = bloodstore, FUNCTION = populate_record);
+""")

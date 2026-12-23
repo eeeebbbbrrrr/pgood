@@ -48,29 +48,23 @@ This is what `@derive(bind.Pack)` makes of a struct with the two fields `ends` a
 
 ## 3. What it looks like
 
-*Illustrative; not compiled.*
-
 ```blood
-namespace bloodstore
+@pg.type(name: "bloodstore", storage: "extended") @pg.ordered @pg.hashed
+@derive(Eq, Ord, bind.Pack)
+pub struct Store { ends: Vec<u8>, text: str }
 
-@pg.type(name: "bloodstore", flat, storage: "extended", binary, subscript: subscripts)
-pub struct Store { .. }
+@pg.fn(name: "fetchval", immutable, parallel_safe) @pg.operator(name: "->")
+pub fn value_of(m: Store, key: view str) -> Option<view str> from { m } { m.get(key) }
 
-/// Borrows from the argument: no copy of the map, one copy of the value into the result.
-@pg.fn(name: "bloodstore_get", immutable, strict, parallel_safe)
-@pg.operator(name: "->")
-pub fn get(cx: pgood.Context, m: pgood.FlatRef<StoreHead, u32>, key: str) -> Option<pgood.Text> from { cx } fails { pgood.Error } { .. }
-
-@pg.fn(name: "bloodstore_contains", immutable, strict, parallel_safe)
-@pg.operator(name: "@>", commutator: "<@", restrict: "contsel", join: "contjoinsel")
-pub fn contains(a: Store, b: Store) -> bool { .. }
+@pg.fn(name: "hs_contains", immutable, parallel_safe) @pg.operator(name: "@>", commutator: "<@", restrict: "contsel", join: "contjoinsel")
+pub fn contains(a: Store, b: Store) -> bool { a.contains(b) }
 ```
 
-The parsing, search, merge and comparison code works on byte slices and needs no services. It is tested with plain `blood test`, without a server.
+The parsing, search, merge and comparison code works on byte slices and needs no services. Its tests are ordinary ones and need no server.
 
 ## 4. SQL surface
 
-Names follow hstore with `bloodstore` in place of `hstore`, so a query moves over by changing the type.
+Names follow hstore with `bloodstore` in place of `hstore`, so a query moves over by changing the type. That includes `fetchval`, `exist` and `hs_concat`; the types of their arguments keep them apart from hstore's.
 
 | Group | Contents |
 |---|---|
@@ -82,7 +76,9 @@ Names follow hstore with `bloodstore` in place of `hstore`, so a query moves ove
 | Convert | to `json` and `jsonb`, strict and loose; casts; `populate_record` and `#=` |
 | Subscripts | `m['key']`, reading and assigning |
 
-Left out: hstore's deprecated `@` and `~`, its `exist`/`isexists` style aliases, and `hstore_version_diag`.
+Left out: hstore's deprecated `@` and `~`, its second names (`isexists`, `isdefined`, `tconvert`), and `hstore_version_diag`.
+
+Not there yet, because PGOOD cannot express it: a map from a record. `jsonb`, `%#` and `populate_record` go through SQL functions, since PGOOD has no `jsonb`, no result of two dimensions and no `anyelement`. By that way a `json` column of `populate_record` gets a JSON string, where hstore reads the text as JSON. `populate_record` is STABLE, not IMMUTABLE as in hstore: the input functions it calls can be.
 
 One addition: `bloodstore_agg(text, text)`, an aggregate with a combine function, so it runs in parallel. hstore has none (VERIFIED, its install script), and it exercises the aggregate support.
 

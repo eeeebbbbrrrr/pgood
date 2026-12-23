@@ -84,3 +84,12 @@ test "text and binary go there and back" {
         read(shown(s)) == s && received_as(pgood.Binary.send(s)) == shown(s)
     }
 }
+test "damaged binary input is refused, or a map" {
+    verify.property(seed: 83, trials: 5000) { mut t =>
+        let bytes = pgood.Binary.send(Store.of(pairs(mut t)))
+        for _ in 0..t.pick(4) { let at = t.pick(bytes.len()); bytes[at] = t.draw<u8>() }
+        bytes.truncate(t.pick(bytes.len() * 4))
+        let s = pgood.Binary.recv<Store>(bytes) catch { _ => return true }
+        read(shown(s)) == s
+    }
+}

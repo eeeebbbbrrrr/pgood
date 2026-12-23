@@ -1,8 +1,10 @@
 /// A map from text to text in one piece of memory: how it is laid out, searched, built and merged. Nothing here needs a server.
 namespace bloodstore
 
-/// Keys are unique, and sorted by length and then by bytes, so most steps of a search compare two numbers and read no key.
-/// The order of maps, which `Ord` derives, means nothing. An index needs one.
+/// A map from text keys to text values: `a=>1, "b c"=>NULL`.
+@pg.type(name: "bloodstore", storage: "extended") @pg.ordered @pg.hashed
+// Keys are unique, and sorted by length and then by bytes, so most steps of a search compare two numbers and read no key.
+// The order of maps, which `Ord` derives, means nothing. An index needs one.
 @derive(Eq, Ord, bind.Pack)
 pub struct Store {
     /// Where each key ends in `text`, then where each value ends after the last key: u32, little-endian.
