@@ -362,7 +362,7 @@ Alternatives: `extension_control_path` with `dynamic_library_path` needs no imag
 | Data directory | `~/.pgood/instances/<name>-<id>/<major>/data` |
 | Listen addresses | `localhost`, plus the Unix socket. `tcp = false` under `[servers]` in `config.toml` turns TCP off. |
 | Port | Chosen automatically, for TCP and the socket name. See below. |
-| Evidence | RAN on all five majors, in shell: two checkouts of one extension built, started, rebuilt and tested at the same time and never saw each other (`probes/tooling/two-checkouts`). With one shared install, the second build replaced the first one's code. |
+| Evidence | RAN on all five majors, in shell: two checkouts of one extension built, started, rebuilt and tested at the same time and never saw each other. With one shared install, the second build replaced the first one's code. |
 | Socket directory | `~/.pgood/run` if the full path fits 103 bytes, else `/tmp/pgood-<uid>`, mode 0700, owner checked |
 | Authentication | `trust`. Over TCP, any program or user on the machine can connect as superuser. `init` and the documentation say so, and recommend `tcp = false` on shared machines. |
 | Superuser | the OS user, plus a `postgres` role |
@@ -802,7 +802,7 @@ Tutorial, guide by task, reference and a "for pgrx users" page. Every Blood bloc
 | memory | nightly | Valgrind on one major by rotation, ASan on two, `debug_discard_caches=1`, long leak runs |
 | packages | nightly, release | Debian, Ubuntu and RHEL-family containers with distribution Postgres; install, load, upgrade, remove; CPU baseline check under an emulated old CPU |
 | postgres-next | nightly | tip of each stable branch and master; failure files a report and does not block |
-| blood-next | on a Blood release | `probes/` against the new version (00 section 8) |
+| blood-next | on a Blood release | all of our tests with the new version (00 section 8) |
 | clean machine | release | fresh VM: install script, `init`, `new`, `test`, `package`, offline rebuild |
 
 Postgres builds are cached by version, flags and image, not rebuilt per job. A support change follows Postgres: a major is added at its first beta as experimental and removed in the first PGOOD release after its end of life.
@@ -874,7 +874,7 @@ PGOOD's tests need PGOOD's tool, which needs PGOOD's libraries. The cycle is bro
 
 | Stage | Exists | Tested by |
 |---|---|---|
-| B0 | `probes/` and a POSIX shell runner | itself; this is also the conformance suite for a new Blood |
+| B0 | the probes and a POSIX shell runner, deleted since | itself |
 | B1 | `tool/source`, `tool/postgres`, `tool/link` as plain Blood packages | `blood test`; no PGOOD needed |
 | B2 | `pgood pg install`, `start`, `stop`; images | integration tests written in Blood with `pkg/pg` |
 | B3 | `pgood.c`, the prototype generator's wrappers and entry points, hand-written glue | boundary suite from B0, run by B2 |

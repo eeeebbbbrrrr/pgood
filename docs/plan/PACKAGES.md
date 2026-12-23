@@ -38,7 +38,6 @@ tool/                    the `pgood` command; package.lock pins the Blood packag
 
 templates/               what `pgood new` copies; each is a project that is tested like any other
 examples/                complete extensions, tested on every major
-probes/                  being emptied (AGENTS.md); nothing new goes here
 docs/
 ```
 

@@ -1,4 +1,0 @@
-#!/bin/sh
-# memory PID: the process's own memory in kB, also what is compressed or swapped out, which resident size leaves out
-if [ -r "/proc/$1/status" ]; then awk '/^(RssAnon|VmSwap):/ { n += $2 } END { print n }' "/proc/$1/status"
-else footprint -f bytes -p "$1" | awk 'match($0, /Footprint: [0-9]+/) { print int(substr($0, RSTART + 11, RLENGTH - 11) / 1024); exit }'; fi

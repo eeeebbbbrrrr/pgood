@@ -2,7 +2,7 @@
 
 A framework and toolchain for writing PostgreSQL extensions in the Blood language.
 
-**Status: the experiments are done.** The design is in `docs/plan/`. Product code and its checks have moved out of `probes/`.
+**Status: the experiments are done, and the tool works.** The design is in `docs/plan/`.
 
 ## Where things are
 
@@ -44,7 +44,7 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
 - A probe is a throwaway program that answers a question about how something works. Write one whenever reading is not enough.
 - Record the answer in the document that needs it, with the Blood version, then delete the probe. Never collect probes or rerun them.
 - If a probe contradicts the plan, fix the plan in the same commit. When a change to Blood is merged, update what the plan says about Blood.
-- Product code never lives with probes. `probes/` is being emptied: what is left moves to product folders or is deleted.
+- Product code never lives with probes. A probe lives in a scratch directory, never in the repository; its finding goes into a spec.
 
 ## Design rules
 

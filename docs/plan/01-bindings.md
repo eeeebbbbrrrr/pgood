@@ -4,7 +4,7 @@ This spec covers R1, R4, R8 (the `pgsys` part), R9 (the generator), R11 (raw hoo
 
 **Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1, all built with assertions, ICU on in 16 to 19. macOS arm64, Apple clang 17. The same probes ran on Linux x86-64 (Debian 13, clang 19) against PGDG's 15.20, 16.16, 17.12, 18.7 and 19.0: packaged release builds, stripped, made with GCC. A RAN claim that a probe of [section 13](#13-probes) covers holds on both, unless it names a platform; other RAN claims are from macOS only. **Nothing here has run on Linux arm64.** Tables give the macOS numbers.
 
-- **RAN**: compiled and executed. `probes/run bindings` repeats every such claim, except the few marked with where they came from.
+- **RAN**: compiled and executed. The checks worth keeping are tests in `tool/headers` and `tool/bindgen`.
 - **VERIFIED**: read in source, at the symbol cited.
 - **ASSUMED**: neither. Each has a probe in [section 13](#13-probes).
 

@@ -132,7 +132,7 @@ The programs were C extensions on 15.19 and 18.6; [90-review.md, section 5](90-r
 
 ## Results from the specs
 
-Each spec has the details. "Kept" means that the program is in `probes/`; the others are in local scratch space until the work item named moves them, and nobody has reproduced them from a clean checkout.
+Each spec has the details. "Kept" means that the program was in [`probes/`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes), which is deleted: what is worth checking again is a test now.
 
 | Area | What ran | Majors | Program |
 |---|---|---|---|

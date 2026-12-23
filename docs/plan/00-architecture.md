@@ -4,7 +4,7 @@ This document settles what the subsystem specs share: package boundaries, the er
 
 **Evidence.** Blood 0.0.19; compiler and std source cited at commit `ffbc467`; pgrx 0.20.1. Paths are relative to those repositories.
 
-- **RAN**: compiled, and executed unless the text says "checked". macOS arm64, and Linux x86-64 where a probe in `probes/` covers it.
+- **RAN**: compiled, and executed unless the text says "checked". macOS arm64, and mostly Linux x86-64.
 - **VERIFIED**: read in source, at the symbol cited.
 - **ASSUMED**: neither. Each has a probe in [section 11](#11-probes).
 
@@ -392,7 +392,7 @@ The holders asked about are sound, so the fallback is a narrow lint, not a ban o
 1. refuse a generic function in the author's package or in `pgood` whose result mentions a type parameter that two or more of its parameters also mention, callbacks included, unless it has a `from` row that names them all;
 2. refuse `fold`, `update_or_insert`, the result of `get_or_insert_with`, `append_copy` and `copy_from_slice` when the element is an anchored type or a view.
 
-`probes/arch/lifetimes` keeps five such programs and expects each to be accepted and to read freed memory. When Blood fixes one (U12), that check fails, and its part of the lint can go.
+Five such programs [were accepted and read freed memory](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/arch/lifetimes). When Blood fixes one (U12), its part of the lint can go.
 
 The lint does not see types it cannot name, such as an inferred element type, and other holes may exist. So the documentation says that the checker *catches* use after free. It does not say that it rules it out.
 
@@ -611,7 +611,7 @@ Blood promises no compatibility before 1.0, and PGOOD relies on details it does 
 
 1. **One PGOOD release, one Blood version.** No ranges. The generated `workspace.blood` sets `toolchain: "0.0.19"`, a field Blood already supports (`pkg_toolchain_field` in `compiler/drive_core/workspace/manifest/parse.blood`). The tool installs that toolchain in its own directory and never uses whatever `blood` is on `PATH`.
 2. **Extensions do not choose the Blood version.** They choose a PGOOD version.
-3. **`probes/` is the conformance suite.** Every behavior marked RAN here has a program there. An upgrade is a pull request that changes the pin and passes every probe on each supported OS and major, in dev and release, before any framework code is touched.
+3. **Our own tests are the conformance suite**: `blood test` in `tool/`, and `pgood test` for the runtime, the bindings and the examples. An upgrade is a pull request that changes the pin and passes them on each supported OS and major, in dev and release, before any framework code is touched.
    Until a release has `--host-trap` (02 section 2.3), the pin is a commit of a fork, in [`tool/blood/pin`](../../tool/blood/pin). [How to build it](../../tool/blood/README.md).
 4. **Undocumented dependencies are listed**, each with a probe and a fallback:
 
@@ -669,7 +669,7 @@ None is required for the plan.
 
 ## 11. Probes
 
-Done, on macOS arm64, in dev and release where the mode can matter, on all five majors where a server is involved. Each links to a program in [`probes/`](../../probes/).
+Done, on macOS arm64, in dev and release where the mode can matter, on all five majors where a server is involved. Each links to its program, in the last commit that had it.
 
 | ID | Question | Result | Probe |
 |---|---|---|---|
@@ -717,7 +717,7 @@ Open:
 | AR-1 | Move A1 to A9 into `probes/` with one runner | none | **Done.** `probes/run` reproduced every RAN claim in section 11, with its controls. Most of those probes are deleted since; section 11 links to them |
 | AR-2 | Run P1, P2 and A1 to A9 on Linux x86-64 and arm64, majors 15 to 19 | AR-1 | results recorded; A11 closed |
 | AR-3 | Close A13, A15 and A16 | AR-1 | **Done.** A13 and A16 have results; A15 adopted the lint in 4.3 |
-| AR-11 | The lint of 4.3 in `pgood check` | TOOLING-5 | the five hole programs in `probes/arch/lifetimes` are refused, and their fixed forms accepted |
+| AR-11 | The lint of 4.3 in `pgood check` | TOOLING-5 | the five programs of 4.3 are refused, and their fixed forms accepted |
 | AR-9 | Rejection suite | RUNTIME-W5 | every row of the 4.3 table, and every rejection in 07 section 6, is a test . The 4.3 table is ([`misuse`](../../tool/testing/live/misuse/)); 07's rows are open |
 | AR-10 | File the wanted changes of section 8 in the maintainer's fork of Blood, never with the Blood project, each with a reproduction | AR-1 | issues in the fork linked from section 8 |
 | AR-12 | Models with Blood's `verify` package for what PGOOD itself introduces: crossing between C and Blood with nested calls, errors and traps; server instances, ports and shared builds in the tool | RUNTIME-W2 | every reachable state is explored; each model has a broken variant that is caught; the real code is checked against the model where that is possible. **Crossing: done** (02 section 2.4, [`runtime/tests`](../../runtime/tests/)). The tool's models are open |
