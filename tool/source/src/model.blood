@@ -31,7 +31,7 @@ pub fn Item.name(i: source.Item) -> str { let from = try { i.path.rfind(".")? + 
 pub struct Cut { pub gate: Gate, pub lo: u64, pub hi: u64, pub docs: Vec<u64>, pub note: Span, pub whole: bool }
 
 pub struct Reading { l: Lexed, cuts: Vec<Cut>, used: Set<u64>, space: str, items: Vec<Item>, problems: Vec<Problem> }
-priv fn Reading.wrong(mut r: Reading, i: u64, why: str) { r.problems.push(r.l.text.problem(r.l.tokens[i].lo, r.l.tokens[i].hi, why)) }
+priv fn Reading.wrong(mut r: Reading, i: u64, code: str, why: str) { r.problems.push(Problem { code: code.clone(), ..r.l.text.problem(r.l.tokens[i].lo, r.l.tokens[i].hi, why) }) }
 
 /// The gates of a file.
 pub fn Reading.cut(mut r: Reading, runs: Vec<Run>) {
@@ -43,9 +43,9 @@ pub fn Reading.cut(mut r: Reading, runs: Vec<Run>) {
         let place = r.l.tokens[run.outer]
         let end = run.unit
         let whole = r.l.is(run.unit, "namespace")
-        if !(place.kind is .End) && !r.l.is(run.outer, "}") { r.wrong(run.notes[0], "@pg.only cannot stand here: put it on the whole item or statement"); continue }
-        if !r.l.may_start(run.first) { r.wrong(run.notes[0], "@pg.only cannot stand inside an expression: put it before the whole statement"); continue }
-        if run.unit == run.outer { r.wrong(run.notes[0], "nothing follows this annotation"); continue }
+        if !(place.kind is .End) && !r.l.is(run.outer, "}") { r.wrong(run.notes[0], NEVER, "@pg.only cannot stand here: put it on the whole item or statement"); continue }
+        if !r.l.may_start(run.first) { r.wrong(run.notes[0], NEVER, "@pg.only cannot stand inside an expression: put it before the whole statement"); continue }
+        if run.unit == run.outer { r.wrong(run.notes[0], MISPLACED, "nothing follows this annotation"); continue }
         end = if whole { r.l.tokens.len() - 1 } else { r.l.unit_end(run.unit, run.outer) }
         r.cuts.push(Cut { gate, lo: r.l.tokens[run.first].lo, hi: r.l.tokens[end - 1].hi, docs: [r.l.tokens[d].lo for d in run.docs], note: n.span.clone(), whole })
     }
@@ -71,10 +71,10 @@ priv fn Reading.notes(mut r: Reading, run: Run, place: str) -> Vec<Note> {
         r.used.insert(i)
         for p in check_note(n, place) { r.problems.push(p.clone()) }
         if n.name == "only" { continue }
-        if n.name != "operator" && n.name != "cast" && (out.any { x => x.name == n.name }) { r.wrong(i, "@pg.${n.name} is there twice") }
+        if n.name != "operator" && n.name != "cast" && (out.any { x => x.name == n.name }) { r.wrong(i, CONTRADICTION, "@pg.${n.name} is there twice") }
         out.push(n)
     }
-    if place == "function" && !(out.any { x => x.name == "fn" }) { for n in out { if n.name == "operator" { r.problems.push(Problem { span: n.span.clone(), why: "@pg.operator needs @pg.fn on the same function" }) } } }
+    if place == "function" && !(out.any { x => x.name == "fn" }) { for n in out { if n.name == "operator" { r.problems.push(Problem { span: n.span.clone(), code: MISPLACED, why: "@pg.operator needs @pg.fn on the same function" }) } } }
     out
 }
 
@@ -144,7 +144,7 @@ priv fn Reading.declaration(mut r: Reading, run: Run, doc: str, gate: Gate) {
     }
     let inside = match kind { .Function(s) => s.params.any { p => !p.notes.is_empty() }, .Struct { fields: m, .. } | .Enum { variants: m, .. } | .Service { operations: m, .. } => m.any { x => !x.notes.is_empty() }, _ => false }
     if notes.is_empty() && !inside { return }
-    if !public { r.wrong(k + 1, "`$name` must be `pub`: the code that pgood writes for it is in another package") }
+    if !public { r.wrong(k + 1, UNFIT, "`$name` must be `pub`: the code that pgood writes for it is in another package") }
     r.items.push(Item { path: "${r.space}.$name", namespace_: r.space.clone(), kind, doc: doc.clone(), gate, notes, span: head })
 }
 /// Whether an annotation stands in the brackets at `i`.
@@ -262,7 +262,7 @@ priv fn Reading.payload(mut r: Reading, open: u64) -> Vec<TypeText> {
     out
 }
 /// Annotations with nothing after them.
-priv fn Reading.leave(mut r: Reading, run: Run) { for i in run.notes { r.used.insert(i); r.wrong(i, "nothing follows this annotation") } }
+priv fn Reading.leave(mut r: Reading, run: Run) { for i in run.notes { r.used.insert(i); r.wrong(i, MISPLACED, "nothing follows this annotation") } }
 
 /// Annotations that no item took, such as `@pg.fn` on a statement.
 pub fn Reading.leftovers(mut r: Reading) {

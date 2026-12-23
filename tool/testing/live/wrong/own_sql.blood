@@ -1,0 +1,9 @@
+namespace wrong
+
+@pg.fn pub fn a() -> i32 { 1 }
+@pg.sql(name: "tables", """
+    CREATE TABLE t (i int);
+    SELCT 1;
+    """)
+
+// run src/wrong.blood:6:5: Postgres refused this: syntax error at or near "SELCT" [42601]

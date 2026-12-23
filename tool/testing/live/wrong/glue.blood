@@ -1,0 +1,7 @@
+namespace wrong
+
+@pg.fn pub fn a() fails { std.sys.IoError } { }
+@pg.fn pub fn b() needs { std.sys.Fs } { }
+
+// check src/wrong.blood:3:1: `a` fails with `std.sys.IoError`, but Postgres can only be told a `pgood.Error`: catch the other one and make one of it [type_mismatch]
+// check src/wrong.blood:4:1: `b` needs `std.sys.Fs`, which functions that Postgres calls do not have [service_wiring]

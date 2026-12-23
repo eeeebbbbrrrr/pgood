@@ -1,0 +1,11 @@
+namespace wrong
+
+@pg.fn pub fn a(n: i32) -> str { n }
+/// Nothing calls it, so only `check` looks at it.
+fn b(x: Option<i32>) -> i32 { match x { .Some(v) => v } }
+struct P { x: i32 }
+@pg.fn pub fn c() -> i32 { let p = P { y: 1 }; 1 }
+
+// check src/wrong.blood:3:34: expected `str`, found `i32` [type_mismatch]
+// check src/wrong.blood:5:31: no arm matches `None`; add an arm for each, or a `_ =>` arm [non_exhaustive_match]
+// check src/wrong.blood:7:43: extra struct field: y [extra_struct_field]

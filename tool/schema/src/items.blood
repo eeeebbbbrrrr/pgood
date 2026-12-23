@@ -91,7 +91,7 @@ priv fn Reader.function(mut r: Reader, i: source.Item, n: source.Note, e: source
 }
 
 priv fn no_type(t: source.TypeText) -> Problem { let p = no_such(t)
-    Problem { code: "PG0201", at: at_span(p.span), why: p.why } }
+    Problem { code: p.code, at: at_span(p.span), why: p.why } }
 
 priv fn Reader.operator(mut r: Reader, i: source.Item, n: source.Note) {
     let e = r.entity(i, .Operator(Operator { function: i.path.clone(), commutator: some(n.text("commutator")), negator: some(n.text("negator")), restrict: some(n.text("restrict")), join: some(n.text("join")), hashes: n.has("hashes"), merges: n.has("merges") }))

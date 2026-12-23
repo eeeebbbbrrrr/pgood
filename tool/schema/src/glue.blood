@@ -57,7 +57,7 @@ priv fn Glue.add_callback(mut g: Glue, i: source.Export) {
     g.c.push("}\n")
 }
 
-priv fn no_such(t: source.TypeText) -> source.Problem { source.Problem { span: t.span.clone(), why: "no SQL type stands for `${t.text}`" } }
+priv fn no_such(t: source.TypeText) -> source.Problem { source.Problem { span: t.span.clone(), code: "PG0201", why: "no SQL type stands for `${t.text}`" } }
 
 priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
     let symbol = i.symbol()

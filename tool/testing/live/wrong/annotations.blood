@@ -1,0 +1,11 @@
+namespace wrong
+
+@pg.fn(imutable) pub fn a() { }
+@pg.fnn pub fn b() { }
+@pg.fn fn c() { }
+@pg.type struct T { x: i32 }
+
+// check src/wrong.blood:3:8: @pg.fn has no `imutable`. Did you mean `immutable`? [PG0102]
+// check src/wrong.blood:4:1: there is no @pg.fnn. Did you mean `fn`? [PG0102]
+// check src/wrong.blood:5:11: `c` must be `pub`: the code that pgood writes for it is in another package [PG0105]
+// check src/wrong.blood:6:17: `T` must be `pub`: the code that pgood writes for it is in another package [PG0105]

@@ -1,0 +1,8 @@
+namespace wrong
+
+@pg.fn pub fn a(relation: pgsys.Oid) needs { pgapi.Transaction } fails { pgood.Error } {
+    let t = pgapi.table_open(relation, pgapi.AccessShareLock {})?
+}
+
+// check src/wrong.blood:4:13: linear value `t` must be consumed before scope exit; a `linear` value must be consumed exactly once: pass it on to the function that consumes it (`close(move x)`, `send(move x)`), or return it [linear_not_consumed]
+// also a pgapi.Table is ended by pgapi.table_close(move t, lockmode)

@@ -1,0 +1,7 @@
+namespace wrong
+
+@pg.fn pub fn a() needs { pgsys.Raw } { let _ = pgsys.SPI_connect()? }
+@pg.fn pub fn b() { let _ = pgsys.SPI_connect() catch { _ => return } }
+
+// check src/wrong.blood:3:41: reaching Postgres's C API needs `ffi: Ffi {}` in package.blood [service_wiring]
+// check src/wrong.blood:4:29: calling Postgres's C API needs `needs { pgsys.Raw }` in the function's signature [service_wiring]

@@ -30,7 +30,7 @@ pub fn File.never(f: source.File, majors: Vec<u64>) -> Vec<Problem> {
     let out: Vec<Problem> = []
     for c in f.cuts {
         let g = gate_at(f.cuts, c.lo)
-        if !(majors.any { m => g.has(m) }) { out.push(Problem { span: c.note.clone(), why: "no Postgres version of this project includes this: it builds for ${std.text.join(["$m" for m in majors], ", ")}" }) }
+        if !(majors.any { m => g.has(m) }) { out.push(Problem { span: c.note.clone(), code: NEVER, why: "no Postgres version of this project includes this: it builds for ${std.text.join(["$m" for m in majors], ", ")}" }) }
     }
     out
 }

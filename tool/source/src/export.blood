@@ -61,11 +61,11 @@ priv fn unready(n: Note) -> Option<Problem> {
         if words[0] != n.name { continue }
         for a in n.args {
             let key: str = match a.value { .Name(w) if a.key.is_empty() && !words.contains("_") => w.clone(), _ => a.key.clone() }
-            if !key.is_empty() && !words.contains(key) { return .Some(Problem { span: a.span.clone(), why: "`$key` of @pg.${n.name} is not implemented yet" }) }
+            if !key.is_empty() && !words.contains(key) { return .Some(Problem { span: a.span.clone(), code: NOT_YET, why: "`$key` of @pg.${n.name} is not implemented yet" }) }
         }
         return .None
     }
-    .Some(Problem { span: n.span.clone(), why: "@pg.${n.name} is not implemented yet: pgood understands it, but cannot build it" })
+    .Some(Problem { span: n.span.clone(), code: NOT_YET, why: "@pg.${n.name} is not implemented yet: pgood understands it, but cannot build it" })
 }
 
 pub fn exports(f: source.File) -> Vec<Export> fails { Problems } {
@@ -86,48 +86,65 @@ pub fn exports(f: source.File) -> Vec<Export> fails { Problems } {
     if !bad.is_empty() { fail Problems { all: bad } }
     out
 }
-priv fn wrong(span: Span, why: str) -> Problem { Problem { span: span.clone(), why: why.clone() } }
+priv fn wrong(span: Span, code: str, why: str) -> Problem { Problem { span: span.clone(), code: code.clone(), why: why.clone() } }
 priv fn export_of(i: source.Item) -> Export fails { Problem } {
     let roles = i.notes.filter { n => n.name != "operator" && n.name != "cast" }
-    if roles.is_empty() { fail wrong(i.notes[0].span, "@pg.${i.notes[0].name} needs @pg.fn on the same function") }
+    if roles.is_empty() { fail wrong(i.notes[0].span, MISPLACED, "@pg.${i.notes[0].name} needs @pg.fn on the same function") }
     let n = roles[0]
-    if roles.len() > 1 { fail wrong(roles[1].span, "@pg.${n.name} and @pg.${roles[1].name} cannot be on one function") }
+    if roles.len() > 1 { fail wrong(roles[1].span, CONTRADICTION, "@pg.${n.name} and @pg.${roles[1].name} cannot be on one function") }
     let own = i.path[i.namespace_.len() + 1..i.path.len()].clone()
     let e = Export { role: .Addresses, name: own.clone(), namespace_: i.namespace_.clone(), file: i.span.file.clone(), line: i.span.line, params: [], result: .None, fallible: false, expects: Expect {}, gate: i.gate }
     let .Function(s) = i.kind else {
-        if i.kind is .Service { external: false, .. } { fail wrong(i.span, "@pg.callback_addresses goes on an `extern` service") }
+        if i.kind is .Service { external: false, .. } { fail wrong(i.span, MISPLACED, "@pg.callback_addresses goes on an `extern` service") }
         return e
     }
-    if s.generic || own.contains(".") { fail wrong(i.span, "a function that Postgres calls cannot be generic or a method") }
+    if s.generic || own.contains(".") { fail wrong(i.span, UNFIT, "a function that Postgres calls cannot be generic or a method") }
     e.role = match n.name {
         "fn" => .Function
         "test" => .Test
         "init" => .Init
-        "callback" => { if n.text("type") != "MemoryContextCallbackFunction" { fail wrong(n.span, "only @pg.callback(type: \"MemoryContextCallbackFunction\") is implemented so far") }
+        "callback" => { if n.text("type") != "MemoryContextCallbackFunction" { fail wrong(n.span, NOT_YET, "only @pg.callback(type: \"MemoryContextCallbackFunction\") is implemented so far") }
             .Callback }
-        _ => { if [a.value.clone() for a in n.args] != [.Name("emit_log"), .Name("before")] { fail wrong(n.span, "only @pg.hook(emit_log, before) is implemented so far") }
+        _ => { if [a.value.clone() for a in n.args] != [.Name("emit_log"), .Name("before")] { fail wrong(n.span, NOT_YET, "only @pg.hook(emit_log, before) is implemented so far") }
             .LogHook }
     }
     for p in s.params {
-        if p.mode != .View { fail wrong(p.span, "`mut` and `move` parameters are not implemented yet") }
+        if p.mode != .View { fail wrong(p.span, NOT_YET, "`mut` and `move` parameters are not implemented yet") }
         e.params.push(p.clone())
     }
     e.result = s.result.clone()
+    if e.role == .Function { agree(n, s)? }
     e.fallible = !s.fails.is_empty()
     match e.role {
         .Function => {}
-        .Callback | .LogHook => if e.params.len() != 1 || e.params[0].ty.text != "u64" || e.result.is_some() { fail wrong(i.span, "this callback takes one `u64` and returns nothing") }
-        .Test => if e.params.any({ p => p.ty.text != "pgood.Context" }) || e.result.is_some() { fail wrong(i.span, "@pg.test takes nothing but a `pgood.Context`, and returns nothing") }
-        _ => if !e.params.is_empty() || e.result.is_some() { fail wrong(i.span, "@pg.${n.name} takes nothing and returns nothing") }
+        .Callback | .LogHook => if e.params.len() != 1 || e.params[0].ty.text != "u64" || e.result.is_some() { fail wrong(i.span, UNFIT, "this callback takes one `u64` and returns nothing") }
+        .Test => if e.params.any({ p => p.ty.text != "pgood.Context" }) || e.result.is_some() { fail wrong(i.span, UNFIT, "@pg.test takes nothing but a `pgood.Context`, and returns nothing") }
+        _ => if !e.params.is_empty() || e.result.is_some() { fail wrong(i.span, UNFIT, "@pg.${n.name} takes nothing and returns nothing") }
     }
     if e.role == .Test {
         e.expects = Expect { sqlstate: n.text("sqlstate"), error: n.text("error"), leaks: n.text("leaks") }
         if (n.args.find { a => a.key == "conf" }) is .Some(a) {
-            let .Some(c) = settings_in(n.text("conf")) else { fail wrong(a.span, "`conf` must be like \"work_mem=1MB, jit=off\"") }
+            let .Some(c) = settings_in(n.text("conf")) else { fail wrong(a.span, UNKNOWN, "`conf` must be like \"work_mem=1MB, jit=off\"") }
             e.expects.conf = c
         }
     }
     e
+}
+
+/// Options of @pg.fn that exclude each other, or do not fit the function (04, section 2.3). The rest needs all of the
+/// extension, or what an SQL type is, so tool/schema looks at it.
+priv fn agree(n: Note, s: Signature) fails { Problem } {
+    for group in ["immutable stable volatile", "parallel_safe parallel_restricted parallel_unsafe"] {
+        let these = n.args.filter { a => a.key.is_empty() && (a.value is .Name(w) && group.split(" ").contains(w)) }
+        if these.len() > 1 { fail wrong(these[1].span, CONTRADICTION, "a function is only one of ${std.text.join(group.split(" "), ", ")}") }
+    }
+    for a in n.args {
+        let .Name(option) = a.value else { continue }
+        if !a.key.is_empty() { continue }
+        if option == "strict" && (s.params.find { p => p.ty.text.starts_with("Option<") }) is .Some(p) { fail wrong(a.span, CONTRADICTION, "Postgres never gives NULL to a `strict` function, but `${p.name}` is an Option") }
+        if option == "procedure" && s.result.is_some() { fail wrong(a.span, CONTRADICTION, "a procedure returns nothing") }
+        if option == "security_definer" && n.text("search_path").is_empty() { fail wrong(a.span, CONTRADICTION, "`security_definer` needs a `search_path`, such as \"@extschema@, pg_temp\": without one, a caller chooses what the names in it mean") }
+    }
 }
 
 /// `a=1, b=x,y` is two settings: a part without `=` belongs to the value before it.

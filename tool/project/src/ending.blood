@@ -1,0 +1,86 @@
+/// How something begun with `pgapi` is ended, for the mistake of not ending it. The bindings of the major know both
+/// halves: what an operation returns, and which operations take that with `move`. So there is no list here.
+namespace project
+
+/// One operation: `path` as an author writes it, such as pgapi.table_close or pgapi.Transaction.ReleaseSysCache.
+priv struct Op { path: str, name: str, params: str, result: str }
+
+/// `line` is where the value was bound, as in `let t = pgapi.table_open(id, lock)?`.
+pub fn ended_by(pgapi: str, line: str) -> Option<str> {
+    let calls = line.split("pgapi.")
+    if calls.len() < 2 { return .None }
+    // Only the first call of the line gives the value.
+    let called = "pgapi.${calls[1][0..calls[1].find("(") ?? return .None]}"
+    let all = operations(pgapi)
+    let .Some(op) = all.find { o => o.path == called } else { return .None }
+    let binding = line[(line.find("let ") ?? return .None) + 4..line.find("=") ?? return .None].clone()
+    let bound = [w.clone() for w in names_in(binding) if w != "mut" && w != "_" && w != "Some"]
+    for typ in names_in(op.result) {
+        let enders: Vec<str> = []
+        for o in all {
+            for p in split_params(o.params) {
+                let colon = p.find(": ") ?? continue
+                let (name, of) = (p[0..colon].clone(), p[colon + 2..p.len()].clone())
+                if !name.starts_with("move ") || (inner(of) != typ) { continue }
+                let args = [if q == p { "move ${if bound.len() == 1 { bound[0].clone() } else { name[5..name.len()].clone() }}" } else { q[0..q.find(":") ?? q.len()].clone() } for q in split_params(o.params)]
+                enders.push("${o.path}(${std.text.join(args, ", ")})")
+            }
+        }
+        // `table_close_any` is what `table_close` is made of.
+        let shown = enders.filter { e => !e.contains("_any(") || enders.len() == 1 }
+        if !shown.is_empty() { return .Some("a pgapi.$typ is ended by ${std.text.join(shown[0..std.num.min(shown.len(), 3)].to_vec(), " or ")}") }
+    }
+    .None
+}
+
+/// The declarations. A service has its operations twice, and those with a body are the second time.
+priv fn operations(pgapi: str) -> Vec<Op> {
+    let out: Vec<Op> = []
+    let service = ""
+    for l in pgapi.lines() {
+        if l.starts_with("pub service ") { service = "${names_in(l[12..l.len()].clone())[0]}."; continue }
+        let inside = l.starts_with("    fn ") && !l.ends_with("{") && !service.is_empty()
+        if !inside && !l.starts_with("pub fn ") { continue }
+        let rest = l[7..l.len()].clone()
+        let open = rest.find("(") ?? continue
+        let close = closing(rest, open)
+        let name = rest[0..std.num.min(rest.find("<") ?? open, open)].clone()
+        let after = rest[close + 1..rest.len()].clone()
+        let result = if after.starts_with(" -> ") { after[4..std.num.min(after.find(" from ") ?? after.len(), std.num.min(after.find(" needs ") ?? after.len(), after.find(" fails ") ?? after.len()))].clone() } else { "" }
+        out.push(Op { path: "pgapi.${if inside { service.clone() } else { "" }}$name", name, params: rest[open + 1..close].clone(), result })
+    }
+    out
+}
+priv fn closing(s: str, open: u64) -> u64 {
+    let depth: u64 = 0
+    for i in open..s.len() {
+        if s.byte(i) == '(' { depth += 1 }
+        if s.byte(i) == ')' { depth -= 1; if depth == 0 { return i } }
+    }
+    s.len() - 1
+}
+/// At the commas that are in no bracket.
+priv fn split_params(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let (depth, from): (u64, u64) = (0, 0)
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '(' || c == '<' || c == '[' { depth += 1 }
+        if (c == ')' || c == '>' || c == ']') && depth > 0 { depth -= 1 }
+        if c == ',' && depth == 0 { out.push(s[from..i].trim().clone()); from = i + 1 }
+    }
+    if from < s.len() { out.push(s[from..s.len()].trim().clone()) }
+    out
+}
+/// `Table` of `Table<L>` and of `Option<Table<L>>`.
+priv fn inner(typ: str) -> str { let w = names_in(typ)
+    if w.is_empty() { "" } else if w[0] == "Option" && w.len() > 1 { w[1].clone() } else { w[0].clone() } }
+priv fn names_in(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let w: Vec<u8> = []
+    for c in std.bytes.of_str("$s ") {
+        if base.digit(c) || c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') { w.push(c); continue }
+        if !w.is_empty() { out.push((std.text.from_utf8_slice(w) ?? "").clone()); w = [] }
+    }
+    out
+}

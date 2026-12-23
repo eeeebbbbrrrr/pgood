@@ -1,0 +1,5 @@
+namespace wrong
+
+@pg.fn pub fn a(@pg.arg(default: "'x'") n: i32) -> i32 { n }
+
+// run src/wrong.blood:3:1: Postgres refused this: invalid input syntax for type integer: "x" [22P02]

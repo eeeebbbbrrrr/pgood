@@ -18,17 +18,11 @@ pub fn pure_of(json: str) -> Pure fails { std.json.Bad } {
     out
 }
 
-/// Naming a file without tests costs Blood a look at it.
-priv fn has_tests(text: str) -> bool {
-    for l in text.lines() { if l.starts_with("test \"") { return true } }
-    false
-}
-
-/// `-k` gives Blood the filters. Blood looks only at the author's files: the other packages have tests of their own.
-pub fn run_pure(blood: str, workspace: str, package: str, files: Vec<(str, str)>, filters: Vec<str>, release: bool) -> Pure needs { std.sys.Process } fails { base.Stop } {
+/// `-k` gives Blood the filters. No file is named, although only the author's have tests: for a file, Blood first looks
+/// through all of the bindings for tests that reach it, which takes ten seconds after every edit.
+pub fn run_pure(blood: str, workspace: str, files: Vec<(str, str)>, filters: Vec<str>, release: bool) -> Pure needs { std.sys.Process } fails { base.Stop } {
+    if !files.any({ f => "\n${f.1}".contains("\ntest \"") }) { return Pure { passed: 0, cached: 0, skipped: 0, failed: [] } }
     let argv: Vec<str> = [blood.clone(), "test"]
-    for (f, text) in files { if f.ends_with(".blood") && has_tests(text) { argv.push("$package/$f") } }
-    if argv.len() == 2 { return Pure { passed: 0, cached: 0, skipped: 0, failed: [] } }
     argv.push("--json")
     argv.push(if release { "--release" } else { "--dev" })
     for f in filters { argv.push("-k"); argv.push(f.clone()) }

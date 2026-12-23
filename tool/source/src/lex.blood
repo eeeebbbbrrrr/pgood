@@ -5,7 +5,15 @@ namespace source
 
 /// A place in an author's file. The line and the column count from 1, and the column counts characters, as Blood's do.
 @derive(Eq, Show) pub struct Span { pub file: str, pub line: u64, pub col: u64, pub len: u64 }
-@derive(Eq, Show) pub struct Problem { pub span: Span, pub why: str }
+@derive(Eq, Show) pub struct Problem { pub span: Span, pub code: str, pub why: str }
+/// The codes of mistakes in annotated source (04, section 2.5). They never change their meaning.
+pub const UNREADABLE: str = "PG0101"        // a string, a bracket or an annotation that does not end or parse
+pub const UNKNOWN: str = "PG0102"           // no such annotation, argument or value
+pub const MISPLACED: str = "PG0103"         // not where this annotation can stand
+pub const NEVER: str = "PG0104"             // @pg.only that is wrong, or leaves code in no version
+pub const UNFIT: str = "PG0105"             // the item cannot be what its annotation says
+pub const CONTRADICTION: str = "PG0106"     // options or annotations that exclude each other
+pub const NOT_YET: str = "PG0107"           // pgood understands it but cannot build it
 pub fn Problem.text(p: Problem) -> str { "${p.span.file}:${p.span.line}:${p.span.col}: ${p.why}" }
 
 @derive(Copy, Eq, Show) pub enum Form { Word, Text, Doc, Note(u64), Open, Close, Mark, End }
@@ -32,7 +40,7 @@ pub fn Text.span(t: Text, lo: u64, hi: u64) -> Span {
     let line = t.line(lo)
     Span { file: t.file.clone(), line: line + 1, col: characters(t.s, t.starts[line], lo) + 1, len: characters(t.s, lo, hi) }
 }
-pub fn Text.problem(t: Text, lo: u64, hi: u64, why: str) -> Problem { Problem { span: t.span(lo, hi), why: why.clone() } }
+pub fn Text.problem(t: Text, lo: u64, hi: u64, why: str) -> Problem { Problem { span: t.span(lo, hi), code: UNREADABLE, why: why.clone() } }
 priv fn characters(s: str, lo: u64, hi: u64) -> u64 {
     let n: u64 = 0
     for i in lo..hi { if s.byte(i) & 0xC0 != 0x80 { n += 1 } }

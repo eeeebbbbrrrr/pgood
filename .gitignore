@@ -3,3 +3,4 @@
 /target/
 .blood/
 .DS_Store
+/tool/testing/live/.try/

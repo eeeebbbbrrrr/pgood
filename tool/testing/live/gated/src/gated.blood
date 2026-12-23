@@ -50,3 +50,7 @@ pub fn runs_before_17() needs { pgsys.Raw } fails { pgood.Error } { server_is(15
 @pg.test(conf: "jit=off")
 @pg.only(min: 18)
 pub fn runs_from_18() needs { pgsys.Raw } fails { pgood.Error } { server_is(18, 99)? }
+// Before 18 there is no such setting, so a server for this test would not start there.
+@pg.test(conf: "io_method=sync")
+@pg.only(min: 18)
+pub fn runs_with_a_setting_of_18() needs { pgsys.Raw } fails { pgood.Error } { server_is(18, 99)? }

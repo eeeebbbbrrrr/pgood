@@ -1,0 +1,6 @@
+namespace wrong
+
+@pg.fn(immutable)
+pub fn a(count: i32) -> i32 { cuont + 1 }
+
+// check src/wrong.blood:4:31: cuont is not bound; did you mean pgsys.GinEntryAccumulator.count or pgsys.LimitState.count or pgsys.SortItem.count? [unbound_name]

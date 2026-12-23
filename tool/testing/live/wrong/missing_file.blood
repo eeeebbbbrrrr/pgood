@@ -1,0 +1,5 @@
+namespace wrong
+
+@pg.sql_file("sql/none.sql")
+
+// check src/wrong.blood:3:1: there is no file sql/none.sql in the project [PG0316]

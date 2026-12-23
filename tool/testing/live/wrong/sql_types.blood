@@ -1,0 +1,5 @@
+namespace wrong
+
+@pg.fn pub fn a(n: u64) { }
+
+// check src/wrong.blood:3:20: no SQL type stands for `u64` [PG0201]

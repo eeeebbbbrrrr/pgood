@@ -1,0 +1,27 @@
+namespace project
+
+priv const PGAPI: str = """
+    pub service Transaction {
+        fn SPI_connect() -> (i32, Spi) from {} fails { pgood.Error };
+        fn SPI_finish(move spi: Spi) -> i32 fails { pgood.Error };
+        fn SearchSysCache1(id: i32, key: pgsys.Datum) -> Option<SysCache> fails { pgood.Error };
+        fn ReleaseSysCache(move tuple: SysCache);
+        fn table_close_any(move relation: Table<AnyLock>, lockmode: i32);
+    }
+    pub layer Transaction.Live for Transaction {
+        fn SPI_finish(move spi: Spi) -> i32 fails { pgood.Error } {
+        }
+    }
+    pub fn table_open<L: LockMode + std.Copy>(relationId: pgsys.Oid, lockmode: L) -> Table<L> from {} needs { Transaction } fails { pgood.Error } {
+    pub fn table_close<L: std.Copy, M: LockMode + std.Copy>(move relation: Table<L>, lockmode: M) needs { Transaction } {
+    pub fn count(a: i32) -> i64 {
+    """
+priv fn ended(line: str) -> str { ended_by(PGAPI, line) ?? "" }
+
+test "what ends a value is what takes it with move" {
+    std.test.expect(ended("    let t = pgapi.table_open(relation, pgapi.AccessShareLock {})?"), "a pgapi.Table is ended by pgapi.table_close(move t, lockmode)")
+    std.test.expect(ended("    let .Some(c) = pgapi.Transaction.SearchSysCache1(1, k)? else { return }"), "a pgapi.SysCache is ended by pgapi.Transaction.ReleaseSysCache(move c)")
+    std.test.expect(ended("    let (rc, s) = pgapi.Transaction.SPI_connect()?"), "a pgapi.Spi is ended by pgapi.Transaction.SPI_finish(move spi)")
+    std.test.expect(ended("    let _ = pgapi.table_open(r, l)?"), "a pgapi.Table is ended by pgapi.table_close(move relation, lockmode)")
+}
+test "nothing is said when that is not known" { for l in ["let n = pgapi.count(1)", "let t = mine()", "let t = pgapi.nothing()", "", "pgapi."] { assert ended(l) == "" } }

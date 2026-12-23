@@ -1,0 +1,9 @@
+namespace wrong
+
+@pg.fn(immutable, stable) pub fn a() { }
+@pg.fn(security_definer) pub fn b() { }
+@pg.fn(strict) pub fn c(n: Option<i32>) { }
+
+// check src/wrong.blood:3:19: a function is only one of immutable, stable, volatile [PG0106]
+// check src/wrong.blood:4:8: `security_definer` needs a `search_path`, such as "@extschema@, pg_temp": without one, a caller chooses what the names in it mean [PG0106]
+// check src/wrong.blood:5:8: Postgres never gives NULL to a `strict` function, but `n` is an Option [PG0106]

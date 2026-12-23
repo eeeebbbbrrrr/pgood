@@ -11,5 +11,6 @@ for p in $(find .. -name pgood.toml -not -path "*/testing/live/*"); do      # th
   echo "== ${p%/pgood.toml}"; /tmp/pgood/.dev/bin/pgood test all -C "${p%/pgood.toml}" "$@" || bad=1
 done
 # After the others, which made the bindings: Blood gives each test only so long.
-(cd testing/live && PGOOD=/tmp/pgood/.dev/bin/pgood blood test --timeout 120) || bad=1
+# Apart, because one of the first gives its tests only a second.
+for t in live new; do (cd testing/live && PGOOD=/tmp/pgood/.dev/bin/pgood blood test src/${t}_tests.blood --timeout 300) || bad=1; done
 exit $bad

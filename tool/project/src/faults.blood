@@ -9,7 +9,7 @@ pub fn fault(file: str, line: u64, col: u64, code: str, why: str, text: str) -> 
     let lines = text.split("\n")
     Fault { file: file.clone(), line, col, code: code.clone(), why: why.clone(), text: if line > 0 && line <= lines.len() { lines[line - 1].clone() } else { "" } }
 }
-priv fn fault_of(p: source.Problem, text: str) -> Fault { fault(p.span.file, p.span.line, p.span.col, "", p.why, text) }
+priv fn fault_of(p: source.Problem, text: str) -> Fault { fault(p.span.file, p.span.line, p.span.col, p.code, p.why, text) }
 
 /// `src/geo.blood:12:5: what is wrong`, the line, and hints. `of` is how many majors were tried.
 pub fn Fault.show(f: Fault, of: u64) -> str {
@@ -54,6 +54,19 @@ priv fn faults_in(json: str, package: str, glue: str, w: Projected) -> Vec<Fault
     if own.is_empty() { ours } else { own }
 }
 
+/// Blood says that a value must be ended, but not by what. `pgapi` is the text of the bindings.
+priv fn with_ending(f: Fault, pgapi: str, w: Projected) -> Fault {
+    if f.code != "linear_not_consumed" { return f.clone() }
+    let line = f.text.clone()
+    // If one path ends it and another does not, the fault is where they part, and another place is the binding.
+    for m in f.more { if m.contains(" bound here") { if place(m) is .Some((file, n, _)) { let lines = w.text(file).split("\n")
+        if n > 0 && n <= lines.len() { line = lines[n - 1].clone() } } } }
+    let .Some(how) = ended_by(pgapi, line) else { return f.clone() }
+    let more = [m.clone() for m in f.more if !m.starts_with("hint: ")]
+    more.push(how)
+    Fault { more, ..f.clone() }
+}
+
 /// `path:12:5` in three parts.
 priv fn place(s: str) -> Option<(str, u64, u64)> {
     let parts = s.split(":")
@@ -90,6 +103,15 @@ priv fn fault_in(d: str, package: str, glue: str, w: Projected) -> (Fault, bool)
     }
     if !at.0.is_empty() { head = head[0..head.rfind(" at ${at.0}:${at.1}:${at.2}") ?? head.len()].clone() }
     if head.ends_with(")") { head = head[0..head.rfind(" (") ?? head.len()].clone() }
+    if code == "service_wiring" && head.contains("declares no `ffi`") {
+        // Blood explains its rule. The author needs to know what to write.
+        head = "reaching Postgres's C API needs `ffi: Ffi {}` in package.blood"
+        more = []
+    }
+    if code == "service_wiring" && (["`pgood.Core`", "`std.Unsafe`", "`pgsys.Headers`", "`pgsys.Globals`"].any { s => head.starts_with("this call needs $s") }) {
+        head = "calling Postgres's C API needs `needs { pgsys.Raw }` in the function's signature"
+        more = []
+    }
     if !head.contains(" ") { head = "${code.replace("_", " ")}: $head" }
     if at.0.starts_with("$package/") {
         let file = at.0[package.len() + 1..at.0.len()].clone()

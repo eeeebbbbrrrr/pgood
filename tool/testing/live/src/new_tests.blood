@@ -1,0 +1,76 @@
+/// From `pgood new` to a query, and what someone gets who makes a mistake.
+namespace live
+
+fn did(args: Vec<str>) -> str needs { std.sys.Process, std.sys.Env } {
+    let (status, out) = command(args)
+    if status == "code(0)" { out } else { "$status: $out" }
+}
+fn write(file: str, text: str) needs { std.sys.Fs } { std.sys.write_text(file, text) catch { _ => { assert false } } }
+/// A new project in .try, in place of the one from before.
+fn fresh(name: str) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let _ = did(["stop", "-C", ".try/$name"])
+    std.sys.Fs.remove_tree(".try/$name") catch { _ => {} }
+    std.sys.Fs.make_dir_all(".try") catch { _ => {} }
+    let out = did(["new", name.clone(), "-C", ".try"])
+    assert out.contains("src/$name.blood") && out.contains("Next: cd .try/$name && pgood run")
+}
+
+test "from new to a query on every major, and through three edits" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        fresh("geo")
+        defer { let _ = did(["stop", "-C", ".try/geo"]) }
+        let all = did(["run", "all", "--no-psql", "--fresh", "-C", ".try/geo"])
+        let n: u64 = 0
+        for m in ["15", "16", "17", "18", "19"] {
+            if !all.contains("pg$m  built in") { continue }
+            n += 1
+            assert did(["run", m.clone(), "-C", ".try/geo", "-c", "select greet('you') || share(7, 2)"]).contains("Hello, you!3")
+            assert did(["run", m.clone(), "-C", ".try/geo", "-c", "create table kept (t text)"]).contains("geo unchanged")
+        }
+        assert n > 0 && all.split("geo created").len() == n + 1
+
+        let file = ".try/geo/src/geo.blood"
+        let text = std.sys.Fs.read_text(file) catch { _ => "" }
+        let run: Vec<str> = ["run", "-C", ".try/geo", "-c", "select greet('you'), count(*) from kept"]
+        write(file, text.replace("Hello, $$name", "Good day, $$name"))
+        let said = did(run)
+        assert said.contains("geo updated") && said.contains("Good day, you! |     0")
+        write(file, "$text\n@pg.fn pub fn twice(n: i32) -> i32 { n * 2 }\n")
+        assert did(["run", "-C", ".try/geo", "-c", "select twice(21) from (select count(*) from kept) k"]).contains("42")
+        // The view stands in the way of the third.
+        assert did(["connect", "-C", ".try/geo", "-c", "create view v as select twice(1)"]).contains("CREATE VIEW")
+        write(file, text)
+        let blocked = did(run)
+        assert blocked.starts_with("code(1)") && blocked.contains("view v depends on function twice(integer)") && blocked.contains("--fresh")
+        assert did(["run", "--fresh", "-C", ".try/geo", "-c", "select greet('you')"]).contains("Hello, you!")
+    }
+}
+
+/// The places and messages of a report, or what a program in wrong/ says at its end that they must be.
+fn places(text: str, before: str) -> str {
+    let out: Vec<str> = []
+    for l in text.split("\n") { if l.starts_with("${before}src/") { out.push(l[before.len()..l.len()].clone()) } }
+    std.text.join(out, "\n")
+}
+/// Each program of wrong/ that ends with lines `// COMMAND src/wrong.blood:LINE:COLUMN: message`. A line `// also TEXT` is
+/// for what is told besides.
+fn all_wrong(command_: str, more: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.test.Asserts } {
+    let project = "wrong_$command_"
+    fresh(project)
+    defer { let _ = did(["stop", "-C", ".try/$project"]) }
+    let n: u64 = 0
+    for e in std.sys.Fs.list("wrong") catch { _ => [] } {
+        let text = std.sys.Fs.read_text("wrong/${e.name}") catch { _ => "" }
+        let want = places(text, "// $command_ ")
+        if want.is_empty() { continue }
+        n += 1
+        write(".try/$project/src/$project.blood", text.replace("namespace wrong", "namespace $project"))
+        let (status, out) = command([command_.clone(), more.clone(), "-C", ".try/$project"])
+        assert status == "code(1)" && !out.contains("glue.blood")
+        for l in text.split("\n") { if l.starts_with("// also ") { assert out.contains(l[8..l.len()]) } }
+        std.test.expect("${e.name}\n${places(out, "").replace(project, "wrong")}", "${e.name}\n$want")
+    }
+    assert n > 0
+}
+test "a mistake is told at the author's own line and column" { provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } { all_wrong("check", "18") } }
+test "so is one that only Postgres finds" { provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } { all_wrong("run", "--no-psql") } }

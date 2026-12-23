@@ -1,0 +1,8 @@
+namespace wrong
+
+@pg.fn pub fn a() { }
+@pg.fn(name: "a") pub fn b() { }
+@pg.fn(requires: [nothing]) pub fn c() { }
+
+// check src/wrong.blood:4:19: two items make function a() [PG0302]
+// check src/wrong.blood:5:29: nothing is called `nothing` [PG0303]

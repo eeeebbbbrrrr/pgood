@@ -87,17 +87,17 @@ pub fn check_note(n: Note, place: str) -> Vec<Problem> {
     let out: Vec<Problem> = []
     let .Some(words) = known(n.name) else {
         let all = [line.split(" ")[0].clone() for line in KNOWN.split("\n")]
-        return [Problem { span: n.span.clone(), why: "there is no @pg.${n.name}${nearest(n.name, all)}" }]
+        return [Problem { span: n.span.clone(), code: UNKNOWN, why: "there is no @pg.${n.name}${nearest(n.name, all)}" }]
     }
-    if words[1] != "any" && !(words[1].split("/").any { p => p == place }) { out.push(Problem { span: n.span.clone(), why: "@pg.${n.name} goes on ${places(words[1])}, not on ${a_place(place)}" }) }
+    if words[1] != "any" && !(words[1].split("/").any { p => p == place }) { out.push(Problem { span: n.span.clone(), code: MISPLACED, why: "@pg.${n.name} goes on ${places(words[1])}, not on ${a_place(place)}" }) }
     let keys: Vec<str> = []
     for w in words[2..words.len()] { keys.push(w.clone()) }
     let seen: Set<str> = Set.new()
-    for a in n.args { if check_arg(n, a, keys, mut seen) is .Some(why) { out.push(Problem { span: a.span.clone(), why }) } }
+    for a in n.args { if check_arg(n, a, keys, mut seen) is .Some(why) { out.push(Problem { span: a.span.clone(), code: UNKNOWN, why }) } }
     if n.name == "only" && out.is_empty() {
-        if n.args.is_empty() { out.push(Problem { span: n.span.clone(), why: "@pg.only needs `min`, `max` or both, as in @pg.only(min: 17)" }) }
+        if n.args.is_empty() { out.push(Problem { span: n.span.clone(), code: NEVER, why: "@pg.only needs `min`, `max` or both, as in @pg.only(min: 17)" }) }
         let g = gate_of(n)
-        if g.min > g.max { out.push(Problem { span: n.span.clone(), why: "no version is both at least ${g.min} and at most ${g.max}" }) }
+        if g.min > g.max { out.push(Problem { span: n.span.clone(), code: NEVER, why: "no version is both at least ${g.min} and at most ${g.max}" }) }
     }
     out
 }

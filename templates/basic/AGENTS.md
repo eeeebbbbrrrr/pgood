@@ -25,7 +25,8 @@ A PostgreSQL extension in Blood. `pgood` does everything: never call `blood`, a 
   `fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "what is wrong")`. Do not use `assert` or a trap for that.
 - SQL of your own: `@pg.sql(name: "tables", """ CREATE TABLE .. """)` or `@pg.sql_file("sql/tables.sql")` at the top level.
 - Code for some majors only: `@pg.only(min: 17)` in front of a function, a statement or a field.
-- `pgsys` has all of Postgres's C API for the major being built, with Postgres's own names.
+- `pgsys` has all of Postgres's C API for the major being built, with Postgres's own names. To call it, add
+  `ffi: Ffi {}` to `package.blood`, and `needs { pgsys.Raw } fails { pgood.Error }` to the function.
 
 ## Tests
 

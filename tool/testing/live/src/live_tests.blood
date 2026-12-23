@@ -1,8 +1,14 @@
 namespace live
 
-/// Runs `pgood test` on a project with these arguments: its exit status and what it said. PGOOD names the program.
+/// Runs `pgood test` on a project with these arguments: its exit status and what it said.
 fn pgood(project: str, args: Vec<str>) -> (str, str) needs { std.sys.Process, std.sys.Env } {
-    let argv: Vec<str> = [std.sys.Env.var("PGOOD") ?? "pgood", "test", "-C", project.clone()]
+    let all: Vec<str> = ["test", "-C", project.clone()]
+    for a in args { all.push(a.clone()) }
+    command(all)
+}
+/// PGOOD names the program.
+fn command(args: Vec<str>) -> (str, str) needs { std.sys.Process, std.sys.Env } {
+    let argv: Vec<str> = [std.sys.Env.var("PGOOD") ?? "pgood"]
     for a in args { argv.push(a.clone()) }
     let c = std.sys.argv_command(argv)
     c.stdout = .Capture
@@ -40,7 +46,7 @@ test "tests that pass alone give 0, and what stops at the first failure says so"
 }
 test "each major has the code that its gates give it" {
     provide { std.sys.SystemProcess, std.sys.SystemEnv } {
-        for (major, says) in [("16", "server   2 passed, 2 not for pg16"), ("17", "server   2 passed, 2 not for pg17"), ("18", "server   2 passed, 2 not for pg18")] {
+        for (major, says) in [("16", "server   2 passed, 3 not for pg16"), ("17", "server   2 passed, 3 not for pg17"), ("18", "server   3 passed, 2 not for pg18")] {
             let (status, out) = pgood("gated", [major.clone()])
             assert status == "code(0)" && out.contains(says)
             assert out.contains(if major == "17" { "pure     1 passed" } else { "pure     0 passed" })
