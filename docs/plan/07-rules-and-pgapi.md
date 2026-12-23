@@ -393,9 +393,9 @@ Nobody writes 10,000 rules by hand, and nobody should trust 10,000 rules that no
 1. **The analyzer** produces facts for every item.
 2. **Class rules** are written first. They should cover most of the surface.
 3. **AI agents draft the remaining items**, a header at a time, with the function's source, its callers and its facts at hand. A draft must cite evidence, and may answer `raw`.
-4. **The tool checks** every draft: the cited symbol exists in every major in range; no fact contradicts it; the release function takes the right type; the generated code compiles in all five majors.
-5. **A second agent, given the rule and the source but not the first one's reasoning**, tries to refute it. A disagreement goes to a person.
-6. **The maintainer reviews** class rules, all `nothrow` rules without a proof, all rules that overrule a fact, disagreements, and a random sample of each batch. If the sample shows more than one error in fifty, the batch is redone.
+4. **The tool checks** every draft: the cited symbol exists in every major in range; no fact contradicts it; the release function takes the right type; the generated code compiles in all five majors. **A parameter that only some majors have needs its own claim**, or the draft is rejected.
+5. **A second agent, given the rule and the source but not the first one's reasoning**, tries to refute it. It also gets the differences between the function's bodies in the five majors, and works through a list: relation kinds without a table access method, row type against descriptor, new parameters, lock modes, and the state left after a "false" or NULL result. Headers that handle scans, slots, buffers or pages get **two refuters who do not see each other's work**. A rule with one confirmed error is read again as a whole, by someone who did not refute it. A disagreement goes to a person. Each batch has planted errors, and is redone if one is missed; finding them all proves little (9.1).
+6. **The maintainer reviews** class rules, all `nothrow` rules without a proof, all rules that overrule a fact, disagreements, and a random sample of each batch. If the sample shows more than one error in fifty, the batch is redone. The sample is drawn from rules nobody disputed, because drafters share mistakes.
 7. **Generated tests** exercise what can be exercised: call with a missing object, call inside a failing transaction, leak checks after success and failure, on assert builds.
 
 `reviewed` records who did which of these. The order of work follows value: what `pgood` itself uses, then hooks and callback tables, then the headers pgrx extensions include most, then the rest. The order does not change the finish line.
@@ -404,17 +404,57 @@ Adding a major: run 01 and the analyzer over it, extend ranges for everything un
 
 ## 9. Probes
 
-Done: F7 (shape), F8 (scale), F9 (analysis), and P2 on 18.6: about 190 sampled functions, judged by hand from their `return` and allocation lines; kept "allocates always" and "may return NULL", with the limits in section 4. Open:
+Done: F7 (shape), F8 (scale), F9 (analysis), and P2 on 18.6: about 190 sampled functions, judged by hand from their `return` and allocation lines; kept "allocates always" and "may return NULL", with the limits in section 4. P3 is answered in 9.1: the target was not met. Open, with P3 kept for its repeat in RULES-W9:
 
 | ID | Question | Smallest program | Expected | Fallback |
 |---|---|---|---|---|
 | RULES-P1 | How much of 18.6 do class rules and facts cover before anyone writes an item rule? | 20 class rules over the 18.6 model | over 70% of functions | more drafting by agents; the finish line stays |
-| RULES-P3 | How often is an agent's draft wrong? | 5 headers of different kinds, about 200 functions, drafted twice and checked by the maintainer | under 2% wrong after refutation | narrower vocabulary, more `raw`, larger samples |
+| RULES-P3 | How often is an agent's draft wrong? | 5 headers of different kinds, about 200 functions, drafted twice, refuted, and judged from the source | under 2% wrong after refutation. **RAN: 11.3% before, 3.1% after** (9.1) | taken: a stricter workflow (section 8) and more `raw` for scans, slots and buffers |
 | RULES-P4 | Does the shape hold against the real server? | `access_table`, `lsyscache`, `ExecutorStart` and a five-member FDW, generated from rules, on five majors with assertions | F7's results, no leak warnings | fix the shape before writing more rules |
 | RULES-P5 | How many cited definitions change between two minors and between two majors? | hash every function body in 18.x and 19 | under 15% per major | hash the control-flow facts instead of the text |
 | RULES-P6 | Does a callback table with every member present compile, and how large is it? | `TableAmRoutine` with stub companions on 15 and 19 | builds; only used wrappers are linked | emit wrappers only for companions that exist |
 
-RULES-P3 and P4 come first. If P3 fails badly, R14 becomes much more expensive, and the maintainer should know that before M2 ends.
+P4 comes next. P3 missed its target by a little overall and by a lot for one kind of claim, so R14 stays possible but needs more checking than planned.
+
+### 9.1 RULES-P3: how often a drafted rule is wrong
+
+**RAN once, by hand, in M0.** The tools of RULES-W1 and W2 do not exist yet. One AI agent judged the truth, not the maintainer.
+
+**Method.** `access/genam.h` (40 functions), `executor/tuptable.h` (32), `utils/resowner.h` (17), `storage/bufmgr.h` (68) and every second function of `utils/lsyscache.h` (62) in 18.6: 219 functions, chosen before drafting, plus 14 structs, callback tables and hooks. Two agents drafted all of them separately, with the analyzer's facts for five majors and the source of 15.19, 16.15, 17.11, 18.6 and 19rc1. Four other agents each tried to refute half of one draft, without its reasoning; five errors were planted in each half. The judge then read the 18.6 body of every wrapped function and compared the bodies in the other majors. "After" counts a rule as wrong if at least one of its errors was not reported, and assumes that every reported error is then fixed correctly.
+
+The drafters used section 3 plus trial keys for preconditions and for by-value results that mean "none".
+
+| Claim | Wrong before | After refutation (95% interval) |
+|---|---|---|
+| Ownership and release | 0 of 227 | 0 (0 to 1.6%) |
+| Nullability, including "none" values and outputs | 4 of 295, 1.4% | 0 (0 to 1.2%) |
+| Lifetime and borrowing | 5 of 227, 2.2% | 2, 0.9% (0.1 to 3.1%) |
+| Can throw, `nothrow` | 0 of 319 | 0 (0 to 1.1%) |
+| `requires` | 0 of 319 | 0 (0 to 1.1%) |
+| Preconditions: locks, flags, relation kind, row type | 31 of 319, 9.7% | 8, 2.5% (1.1 to 4.9%) |
+| **Rules with any error** | **36 of 319, 11.3%** (8.0 to 15.3%) | **10, 3.1%** (1.5 to 5.7%) |
+| Of those, could corrupt or crash memory | 23, 7.2% | 7, 2.2% (0.9 to 4.5%) |
+
+Each draft of a function counts once, so 319 is 156 plus 163 wrapped rules, not 319 independent functions; the true intervals are wider. The drafts differ: 9.6% and 12.9% wrong before, 5.8% and 0.6% after. `raw` was the answer for 27% and 23% of functions.
+
+- **The mechanical checks changed no number after refutation.** Comparing parameter lists found the missing `flags` of 19 in 7 rules, all of which the refuters had also reported. Comparing `nothrow` with "can throw" gave 9 alarms, all false. Whether generated code compiles could not be checked.
+- **Agreement is not truth.** 12 errors were in both drafts. The drafters said "high confidence" for 25 of the 36 wrong rules.
+- **Refuters vary more than drafters.** On the scan and slot headers one reported 6 of 13 errors, another 16 of 17. Both found all their planted errors, 20 of 20 over the four, so planted errors measure attention and not skill. No refutation was clearly false.
+- **The kind of header decides.** `lsyscache.h`: 2 of 123 rules wrong. `genam.h`, `tuptable.h` and `bufmgr.h`: 34 of 192.
+- **Typical errors:** a slot that must not be read after `index_getnext_slot` returns false; a view or partitioned table where the code needs a table access method; a tuple whose row type does not match the slot; what 19 newly demands (`TupleDescFinalize`, `flags`, share-exclusive locks).
+
+**Limits.** All agents and the judge are the same family of model, so a mistake they all make is invisible here. The judge had seen the refuters' summaries, and did not read every function called at depth. The rates after refutation are therefore lower bounds. The five headers are harder than the average header.
+
+**Cost.** 1.5 million tokens for both drafts and four refuters, or about 3,300 tokens for each item drafted and refuted once. For 10,000 items that is about 33 million tokens and 14 hours of agent time, before class rules reduce it and before a second refuter and people add to it. This is a straight-line estimate from one run.
+
+**What the vocabulary lacks**, for RULES-W1 to decide:
+
+1. `preconditions`, per major, each with a debug assertion where one can be written. It had most of the errors, and section 3 has no key for it. An empty list must mean "none found", never "none".
+2. The state after a "false" or NULL result, such as a slot that is no longer readable.
+3. The value of a by-value result that means "none", such as `InvalidOid`.
+4. Ownership that depends on a result (`shouldFree`, `ConditionalLockBuffer`), or that arrives through an output parameter.
+5. A lock held on return, and tied to a pin.
+6. `requires = "transaction"` should also say: not while holding an exclusive content lock on a catalog's buffer.
 
 ## 10. Work items
 
@@ -451,9 +491,9 @@ Struct accessors, callback tables and documentation comments were not in that me
 
 | Risk | Response |
 |---|---|
-| A wrong rule makes a wrapper that lies | Facts veto; careful defaults; refutation; sampling; contract tests; and the documentation shows the evidence |
-| R14 is a large amount of review | Class rules first, P1 and P3 measured early, `raw` always available |
-| Agents produce plausible but wrong evidence | The tool checks that each symbol exists; a second agent works without the first one's argument |
+| A wrong rule makes a wrapper that lies | Measured: 3.1% of rules after one refuter, nearly all missing preconditions (9.1). Facts veto; careful defaults; two refuters for scans, slots and buffers; sampling; contract tests. The documentation shows the evidence and says that preconditions may be incomplete |
+| R14 is a large amount of review | Class rules first, P1 measured early, `raw` always available. P3 puts drafting at tens of millions of tokens; the reading by people is the larger cost and is not measured |
+| Agents produce plausible but wrong evidence | The tool checks that each symbol exists; a second agent works without the first one's argument. Two agents can share a mistake, so agreement is also sampled |
 | The service list in a signature grows long | Authors declare bundles; helpers in one file usually share a header |
 | Postgres's contracts live in comments that are wrong or missing | Source beats comments; when neither settles it, `raw` |
 | 975 MB to check `pgapi` is too much for small CI machines | Emit only the headers a project uses, found by `tool/source` from the author's code (TOOLING-P9's fallback) |

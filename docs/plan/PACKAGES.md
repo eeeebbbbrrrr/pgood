@@ -95,5 +95,5 @@ We do not write a C preprocessor or parser. `clang` reads the headers and `bindg
 
 - Anything on Linux.
 - Build time with all structs, accessors and shims. `pgapi` alone, with 18.6's real signatures, checks in under 3 seconds and is cached when only the extension changes ([PROBES.md](PROBES.md), F8).
-- That rules can be drafted by agents with few enough errors (07, RULES-P3).
+- That the stricter drafting workflow brings errors under 2%. The first trial reached 3.1% (07, RULES-P3).
 - `pgapi` generated from real rules against a real server. Its shape ran with stand-ins (F7). The source analysis ran over all of 18.6's backend with clang (F9).

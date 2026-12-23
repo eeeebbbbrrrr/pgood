@@ -207,7 +207,7 @@ AR-1 → RUNTIME-W1 → W2 → W3 → BINDINGS-W6 → RUNTIME-W5 → TYPES-W2 �
       → ... → RULES-W10 (M6) → TOOLING-21 → TOOLING-22 (M7)
 ```
 
-`frame.c`, the shim macros and CODEGEN-W5 hold up the most work. **RULES-W10 is the largest item by volume** and can become the real critical path, which is why RULES-P3 measures it in M0 and drafting starts in M2. The item graph was checked by script: no cycles, and no item depends on a later milestone.
+`frame.c`, the shim macros and CODEGEN-W5 hold up the most work. **RULES-W10 is the largest item by volume** and can become the real critical path, so RULES-P3 measured it in M0 (11.3% of drafts wrong, 3.1% after one refuter; 07 §9.1) and drafting starts in M2. The item graph was checked by script: no cycles, and no item depends on a later milestone.
 
 ## 5. Risks
 
@@ -235,7 +235,7 @@ Deduplicated from the specs, in the order they should run. "Decides" names the d
 | 1 | **Linux link** | **Answered on x86-64.** The export list hides everything else, and comparing undefined symbols finds what the linker accepts | arm64 still to run | M0 |
 | 2 | **Linux behavior**: RUNTIME-P12, TYPES-P7, API-P10, BINDINGS-P1, CODEGEN-P10 | Do all results repeat on x86-64 and arm64, with distribution servers? | per-platform code, or none | M0 to M2 |
 | 3 | TOOLING-P5 | Does a `BLOOD_CPU=generic` library run on a baseline CPU? (It contains no AVX2, std included: answered.) | require v3 and check at load | M0 |
-| 4 | RULES-P3 | How often is a drafted rule wrong? | agents draft with sampling, or much narrower rules and more `raw` | M0 |
+| 4 | RULES-P3 | How often is a drafted rule wrong? | **Answered: 3.1% after refutation, above the 2% target**, nearly all missing preconditions. Agents draft, with a stricter workflow and more `raw` | done; repeated in M2 with the tools |
 | 5 | RULES-P5 | How much do derived facts change between versions? (P2, whether they are right, is answered in 07.) | what to hash | M2 |
 | 6 | A15, A16, A13 | **Answered.** Anchors hold through every holder, but not through some generic functions; settings can be faked in tests; an external package cannot depend on `pgood` | the lint of 00 section 4.3 (AR-11); `[[library]]` | done |
 | 7 | BINDINGS-P2, P3, P4, P7, P8, P9 | Does the clang route hold for every version, type, layout and compiler flag? | per-version readers; field access only through pointers | M1 to M2 |
@@ -305,7 +305,7 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 
 | # | Question | Recommendation |
 |---|---|---|
-| 1 | How much of the rule review do you want to do yourself? | Agents draft, tools and a second agent check, and you review class rules, exceptions, disagreements and a random sample (07 §8). Decide after RULES-P3 shows the error rate. |
+| 1 | How much of the rule review do you want to do yourself? | Agents draft, tools and a second agent check, and you review class rules, exceptions, disagreements and a random sample (07 §8). RULES-P3 says that people's time belongs on preconditions for scans, slots and buffers. |
 | 2 | May planning end and M0 start? | Yes. M0 is mostly probes, and its results may still change the specs. |
 
 Settled: `pgsys`, `pgapi` and `pgood` stay the working names. Nothing is filed with the Blood project for now. Feature gates, signing and Windows are out of scope.
