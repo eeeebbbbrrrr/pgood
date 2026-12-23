@@ -235,7 +235,7 @@ The checklists are [06, section 2.1](06-tooling-and-testing.md#21-coming-from-ca
 
 Designed by hand on top of a boundary that works. Until then, extensions reach all of this through generated bindings.
 
-**Items:** API-4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20; TOOLING-8b, 16b, 18b, 23.
+**Items:** API-4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20; CODEGEN-W10; TOOLING-8b, 14, 15, 16b, 18b, 23.
 
 **State: not begun as safe APIs.** Triggers came early, as `@pg.trigger`. The others are used through `pgapi` and `pgsys`, and the examples show how: SPI, subtransactions, a worker with settings, shared memory, transaction callbacks, logical decoding, planner trees.
 
