@@ -1,0 +1,17 @@
+namespace wrong
+
+@pg.enum pub enum Size { Small, Big(i32), @pg.label("small") Tiny }
+@pg.composite pub struct Case { size: Size, of: Map<str, i32> }
+pub struct Hidden { a: i32 }
+@pg.fn pub fn a(x: Hidden) { }
+@pg.fn pub fn b(row: (i32, str) -> () fails E) { }
+@pg.fn(returns_table: "a, b, c") pub fn c(row: (i32, str) -> () fails E) { }
+@pg.fn(returns_table: "a") pub fn d() -> i32 { 1 }
+
+// check src/wrong.blood:3:33: a label of SQL holds no value: only a variant with @pg.other can hold one `str`, the label [PG0105]
+// check src/wrong.blood:3:62: `Small` and `Tiny` are both "small" in SQL: give one of them another @pg.label [PG0302]
+// check src/wrong.blood:4:49: no SQL type stands for `Map<str, i32>` [PG0201]
+// check src/wrong.blood:6:20: no SQL type stands for `Hidden`. Give it one with @pg.composite, @pg.enum or @pg.type [PG0201]
+// check src/wrong.blood:7:22: a row has 2 columns, and nothing names them: write @pg.fn(returns_table: "a1, a2") with names of yours [PG0106]
+// check src/wrong.blood:8:48: a row has 2 columns, and `returns_table` names 3: write @pg.fn(returns_table: "a1, a2") with names of yours [PG0106]
+// check src/wrong.blood:9:1: `returns_table` names the columns of a set: let the last parameter take the rows, as in `row: (i32, str) -> () fails E` [PG0106]

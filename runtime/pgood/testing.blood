@@ -1,0 +1,44 @@
+/// SQL for tests, so that a test can use an extension as its users do:
+///
+///     @pg.test pub fn an_order_moves_on() needs { pgood.testing.Server } fails { pgood.Error } {
+///         assert pgood.testing.Server.value("select next_state('open')")? == "paid"
+///     }
+///
+/// It is no way to run queries in an extension: it knows only text, and plans each statement again.
+namespace pgood.testing
+
+pub service Server {
+    /// The first column of the first row, as text. "NULL" for NULL, and "" for no rows.
+    fn value(sql: str) -> str fails { pgood.Error };
+    /// The error that a statement ends with. What the statement did is undone. No error is an error.
+    fn error(sql: str) -> pgood.Error fails { pgood.Error };
+}
+
+pub layer Server.Live: Server needs { pgsys.Raw } {
+    fn value(sql: str) -> str fails { pgood.Error } { first_value(sql)? }
+    fn error(sql: str) -> pgood.Error fails { pgood.Error } {
+        let cxt = pgsys.Globals.CurrentMemoryContext().read()
+        let owner = pgsys.Globals.CurrentResourceOwner().read()
+        pgsys.BeginInternalSubTransaction(std.ffi.MutPtr.null())?
+        let caught: Option<pgood.Error> = .None
+        try { let _ = first_value(sql)? } catch { e => { caught = .Some(e.clone()); pgood.recover(move e)? } }
+        pgsys.RollbackAndReleaseCurrentSubTransaction()?
+        pgsys.Globals.CurrentMemoryContext().write(cxt)
+        pgsys.Globals.CurrentResourceOwner().write(owner)
+        match move caught { .Some(e) => e, .None => fail pgood.Error.new(pgood.INTERNAL_ERROR, "expected an error from: $sql") }
+    }
+}
+/// An error leaves the SPI stack to the abort, so there is nothing to defer.
+priv fn first_value(sql: str) -> str needs { pgsys.Raw } fails { pgood.Error } {
+    let v = ""
+    let _ = pgsys.SPI_connect()?
+    let rc = pgsys.SPI_execute(pgood.c_string(sql)?, false, 0)?
+    if rc < 0 { fail pgood.Error.new(pgood.INTERNAL_ERROR, "SPI cannot run this: $sql") }
+    if pgsys.Globals.SPI_processed().read() > 0 && !pgsys.Globals.SPI_tuptable().read().is_null() {
+        let t = pgsys.Globals.SPI_tuptable().read().read()
+        let p = pgsys.SPI_getvalue(t.vals.read(), t.tupdesc, 1)?
+        v = if p.is_null() { "NULL" } else { pgood.c_text(p.raw()) }
+    }
+    let _ = pgsys.SPI_finish()?
+    v
+}

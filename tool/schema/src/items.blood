@@ -4,7 +4,8 @@ namespace schema
 /// Everything of the package that ends up in SQL. `sql`: the files that @pg.sql_file names, by their path in the project.
 pub fn entities(items: Vec<source.Item>, exports: Vec<source.Export>, sql: Map<str, str>, major: u32) -> Vec<Entity> fails { Problems } {
     let all = items.filter { i => i.gate.has(major.to_u64()) }
-    let r = Reader { paths: Set.new(), schemas: Map.new(), sql: sql.clone(), major, out: [], problems: [] }
+    let r = Reader { own: owns(all), paths: Set.new(), schemas: Map.new(), sql: sql.clone(), major, out: [], problems: [] }
+    for p in r.own.problems { r.problems.push(p.clone()) }
     for i in all {
         r.paths.insert(path_of(i))
         if i.kind is .Namespace && i.note("schema") is .Some(n) { r.schemas.insert(i.namespace_.clone(), value(n)) }
@@ -17,6 +18,7 @@ pub fn entities(items: Vec<source.Item>, exports: Vec<source.Export>, sql: Map<s
             "fn" => if (exports.find { e => e.full_name() == i.path }) is .Some(e) { r.function(i, n, e) }
             "operator" => r.operator(i, n)
             "cast" => r.out.push(r.entity(i, .Cast(Cast { by: .Function { path: i.path.clone() }, used: if n.has("implicit") { .Implicit } else if n.has("assignment") { .Assignment } else { .Explicit } })))
+            "enum" | "composite" | "domain" => r.own_type(i, n)
             "sql" => r.custom(i, n, value(n))
             "sql_file" => r.custom(i, n, sql.lookup(value(n)) ?? "")
             _ => {}
@@ -26,7 +28,7 @@ pub fn entities(items: Vec<source.Item>, exports: Vec<source.Export>, sql: Map<s
     if !problems.is_empty() { fail Problems { all: problems } }
     out
 }
-priv struct Reader { paths: Set<str>, schemas: Map<str, str>, sql: Map<str, str>, major: u32, out: Vec<Entity>, problems: Vec<Problem> }
+priv struct Reader { own: Owns, paths: Set<str>, schemas: Map<str, str>, sql: Map<str, str>, major: u32, out: Vec<Entity>, problems: Vec<Problem> }
 
 /// Custom SQL without a name has its place for one, which nobody can require.
 priv fn path_of(i: source.Item) -> str {
@@ -57,10 +59,12 @@ priv fn Reader.function(mut r: Reader, i: source.Item, n: source.Note, e: source
     let .Function(s) = i.kind else { return }
     let args: Vec<Arg> = []
     let strict = !s.params.any({ p => p.ty.text.starts_with("Option<") })
+    let rows: Option<Returns> = .None
     for p in s.params {
-        let .Some(k) = taken(p.ty.text, 0, strict) else { r.problems.push(no_type(p.ty)); continue }
-        if k.sql.is_empty() { continue }       // a pgood.Context
-        let a = Arg { name: p.name.clone(), ty: .Sql { text: k.sql } }
+        if r.own.columns(i.namespace_, p.ty) is .Some(columns) { rows = .Some(r.rows(n, p, columns)); continue }
+        let .Some(k) = r.own.taken(r.own.full(i.namespace_, p.ty.text), 0, strict) else { r.problems.push(no_type(p.ty)); continue }
+        let .Some(ty) = k.sql else { continue }       // a pgood.Context
+        let a = Arg { name: p.name.clone(), ty }
         for m in p.notes { if m.name == "arg" {
             if !m.text("name").is_empty() { a.name = m.text("name") }
             if !m.text("type").is_empty() { a.ty = .Sql { text: m.text("type") } }
@@ -69,18 +73,18 @@ priv fn Reader.function(mut r: Reader, i: source.Item, n: source.Note, e: source
         } }
         args.push(a)
     }
-    let result = "void"
-    if s.result is .Some(t) { match given(t.text) { .Some(g) => result = g.sql, .None => r.problems.push(no_type(t)) } }
-    let nothing = result == "void"
-    if !n.text("returns").is_empty() { result = n.text("returns") }
+    let returns: Returns = .Nothing
+    if s.result is .Some(t) { match r.own.given(r.own.full(i.namespace_, t.text)) { .Some(g) => returns = .One { ty: g.sql }, .None => r.problems.push(no_type(t)) } }
+    if !n.text("returns").is_empty() && !(returns is .Nothing) { returns = .One { ty: plain(n.text("returns")) } }
+    if rows is .Some(x) { returns = x } else if !n.text("returns_table").is_empty() { r.problems.push(Problem { code: source.CONTRADICTION, at: at_span(n.span), why: "`returns_table` names the columns of a set: let the last parameter take the rows, as in `row: (i32, str) -> () fails E`" }) }
     let f = Function {
         symbol: "entry_${e.symbol()}", args: args.clone()
-        returns: if nothing { .Nothing } else { .One { ty: .Sql { text: result } } }
+        returns
         volatility: if n.has("immutable") { .Immutable } else if n.has("stable") { .Stable } else { .Volatile }
         parallel: if n.has("parallel_safe") { .Safe } else if n.has("parallel_restricted") { .Restricted } else { .Unsafe }
         strict: strict && !args.is_empty()
         leakproof: n.has("leakproof"), procedure: n.has("procedure"), security_definer: n.has("security_definer")
-        cost: number(n, "cost"), search_path: some(n.text("search_path"))
+        cost: number(n, "cost"), rows: number(n, "rows"), search_path: some(n.text("search_path"))
         statement: match n.get("sql") { .Some(.Text(t)) => .Written { text: t.clone() }, .Some(.Bool(false)) => .Omitted, _ => .Made }
     }
     let out = r.entity(i, .Function(f))
@@ -122,6 +126,36 @@ priv fn Reader.custom(mut r: Reader, i: source.Item, n: source.Note, text: str) 
     } }
     let e = r.entity(i, .Custom(Custom { text: dedent(body), creates, position }))
     e.name = ""
+    e.after = r.names(i, n, "requires")
+    r.out.push(e)
+}
+
+/// What a set-returning function returns in SQL.
+priv fn Reader.rows(mut r: Reader, n: source.Note, p: source.Param, columns: Vec<str>) -> Returns {
+    let types: Vec<Type> = []
+    for c in columns { match r.own.sql(c) { .Some(t) => types.push(t), .None => { r.problems.push(no_type(source.TypeText { text: c.clone(), span: p.ty.span.clone() })); return .Nothing } } }
+    let text = n.text("returns_table")
+    if text.is_empty() && types.len() == 1 { return .SetOf { ty: types[0].clone() } }
+    let names = [w.trim().clone() for w in text.split(",")]
+    if text.is_empty() || names.len() != types.len() {
+        r.problems.push(Problem { code: source.CONTRADICTION, at: at_span(p.ty.span), why: "a row has ${types.len()} columns, and ${if text.is_empty() { "nothing names them" } else { "`returns_table` names ${names.len()}" }}: write @pg.fn(returns_table: \"${std.text.join(["a$i" for i in 1..types.len() + 1], ", ")}\") with names of yours" })
+        return .Nothing
+    }
+    .Table { columns: [Column { name: names[i].clone(), ty: types[i].clone() } for i in 0..types.len()] }
+}
+
+priv fn Reader.own_type(mut r: Reader, i: source.Item, n: source.Note) {
+    let Some(own) = r.own.all.lookup(i.path) else { return }
+    let what: What = match own.form {
+        .Enum { labels } => .Enum { labels: [l.sql.clone() for l in labels.filter { l => !l.other }] }
+        .Composite { fields } => .Composite { fields: [Column { name: f.name.clone(), ty: r.own.sql(f.typ) ?? plain("text") } for f in fields] }
+        .Domain { base } => { let .Some(ty) = r.own.sql(base) else { if i.kind is .Refined(t) { r.problems.push(no_type(source.TypeText { text: base.clone(), span: t.span.clone() })) }
+                return }
+            .Domain { base: ty, check: n.text("check"), not_null: n.has("not_null") } }
+    }
+    let e = r.entity(i, what)
+    e.name = type_name(i, n)
+    if !n.text("schema").is_empty() { e.schema = n.text("schema") }
     e.after = r.names(i, n, "requires")
     r.out.push(e)
 }

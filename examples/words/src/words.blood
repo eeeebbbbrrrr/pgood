@@ -1,0 +1,59 @@
+/// A function that returns a set has a last parameter that takes its rows, one call for each.
+namespace words
+
+/// Each word of a text.
+@pg.fn(immutable, parallel_safe, rows: 100)
+pub fn words(text: view str, row: view str -> () fails E) fails { E } {
+    let own = text.to_owned()              // Blood splits what it owns
+    for w in std.text.split_views(own, " ") { if !w.is_empty() { row(w)? } }
+}
+
+/// Each word with its place, and the word before it.
+@pg.fn(returns_table: "place, word, before", immutable, parallel_safe, rows: 100)
+pub fn numbered_words(text: view str, row: (i32, view str, Option<view str>) -> () fails E) fails { E } {
+    let own = text.to_owned()
+    let (n, before): (i32, Option<view str>) = (0, .None)
+    for w in std.text.split_views(own, " ") {
+        if w.is_empty() { continue }
+        n += 1
+        row(n, w, before)?
+        before = .Some(w)
+    }
+}
+
+@pg.composite
+pub struct WordCount { word: str, times: i64 }
+
+/// How often each word is there. The rows are those of a composite type.
+@pg.fn(immutable, parallel_safe)
+pub fn count_words(texts: [str], row: WordCount -> () fails E) fails { E } {
+    let seen: Map<str, i64> = Map.new()
+    for t in texts { for w in std.text.split_views(t, " ") { if !w.is_empty() { seen.insert(w.to_owned(), (seen.lookup(w) ?? 0) + 1) } } }
+    let all = [k.clone() for k in seen.keys()]
+    all.sort()
+    for w in all { row(WordCount { word: w.clone(), times: seen.lookup(w) ?? 0 })? }
+}
+
+// ---- tests
+
+test "rows can be looked at without a server" {
+    let got: Vec<str> = []
+    numbered_words("to be  or") { n, w, before => got.push("$n $w ${before ?? "-"}") }
+    assert got == ["1 to -", "2 be to", "3 or be"]
+}
+@pg.test pub fn sets() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select array_agg(w) from words('to be  or not') w")? == "{to,be,or,not}"
+    assert pgood.testing.Server.value("select string_agg(place || word || coalesce(before, '-'), ' ') from numbered_words('to be')")? == "1to- 2beto"
+    assert pgood.testing.Server.value("select string_agg(c::text, ' ') from count_words('{to be, or not to be}') c")? == "(be,2) (not,1) (or,1) (to,2)"
+    assert pgood.testing.Server.value("select count(*) from words(null)")? == "0"
+    // In the list of a SELECT, where Postgres asks for the set in the same way.
+    assert pgood.testing.Server.value("select array_agg(w) from (select words(t) from (values ('a b'), ('c')) v(t)) s(w)")? == "{a,b,c}"
+}
+/// More rows than fit in work_mem. What each row needs is freed.
+@pg.test(conf: "work_mem=64kB") pub fn many_rows() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select count(*) || ' ' || sum(length(w)) from words(repeat('0123456789 ', 200000)) w")? == "200000 2000000"
+}
+@pg.test pub fn a_set_where_there_can_be_none() needs { pgood.testing.Server } fails { pgood.Error } {
+    let e = pgood.testing.Server.error("select * from generate_series(1, 2) i where i = words('a')::int")?
+    assert e.sqlstate() == "0A000"
+}

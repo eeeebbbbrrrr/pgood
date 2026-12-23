@@ -85,21 +85,23 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
     if j.callbacks != "" { sources.push(("src/pgood_callbacks.blood", j.callbacks.clone())) }
     let more = schema.Added { blood: j.blood.clone(), c: j.c.clone(), entries: j.entries.clone(), layers: j.layers.clone(), init: j.init.clone() }
     let here = w.items.filter { e => e.gate.has(i.major.to_u64()) && (testing || e.role != .Test) }
-    let glue = schema.glue(here, testing, more) catch { schema.Twice { name, first, second } => {
+    let items: Vec<source.Item> = []
+    for (_, s) in w.sources { for x in s.items { if x.gate.has(i.major.to_u64()) { items.push(x.clone()) } } }
+    let entities = schema.entities(items, here, w.sql, i.major) catch { schema.Problems { all } => fail faults_of(all, w) }
+    let glue = schema.glue(here, items, testing, more) catch { schema.Twice { name, first, second } => {
         let at = second.split(":")
         let file = at[0].clone()
         fail Faults { all: [fault(file, std.num.parse_u64(at[at.len() - 1]) ?? 1, 1, "PG0302", "a second function called `$name`: two of one name cannot be in one extension. The first is at $first", w.text(file))] }
     }, source.Problem { span, code, why } => fail Faults { all: [fault(span.file, span.line, span.col, code, why, w.text(span.file))] } }
     let c = p.settings.control.clone()
-    let items: Vec<source.Item> = []
-    for (_, s) in w.sources { for x in s.items { items.push(x.clone()) } }
     let builtins: Vec<schema.Builtin> = []
     schema.add_builtins(mut builtins, i.major, base.read("${i.share}/postgres.bki")?)
     let ext = schema.Extension { name: c.name.clone(), major: i.major, relocatable: c.relocatable, extensions: c.extensions.clone(), library: c.library() }
-    let script = try { schema.script(ext, schema.entities(items, here, w.sql, i.major)?, builtins)? } catch { schema.Problems { all } =>
-        fail Faults { all: [Fault { more: f.more.clone(), ..fault(f.at.file, f.at.line.to_u64(), f.at.col.to_u64(), f.code, f.why, w.text(f.at.file)) } for f in all] } }
+    let script = schema.script(ext, entities, builtins) catch { schema.Problems { all } => fail faults_of(all, w) }
     Plan { major: i.major, testing, sources, glue, symbols: j.symbols.clone(), script, control: c.text(i.major) }
 }
+
+priv fn faults_of(all: Vec<schema.Problem>, w: Projected) -> Faults { Faults { all: [Fault { more: f.more.clone(), ..fault(f.at.file, f.at.line.to_u64(), f.at.col.to_u64(), f.code, f.why, w.text(f.at.file)) } for f in all] } }
 
 /// `library` and `files`, the control file and the script, are what Postgres needs to create the extension.
 pub struct Built { pub library: str, pub files: Vec<str>, pub tests: str, pub workspace: str, pub fresh: bool }

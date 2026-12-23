@@ -4,11 +4,13 @@ macro void HOLD_INTERRUPTS()
 macro void RESUME_INTERRUPTS()
 macro char *VARDATA_ANY(struct varlena *a)
 macro size_t VARSIZE_ANY_EXHDR(struct varlena *a)
+macro Form_pg_attribute TupleDescAttr(TupleDesc desc, int i)
 nothrow INTERRUPTS_PENDING_CONDITION
 nothrow HOLD_INTERRUPTS
 nothrow RESUME_INTERRUPTS
 nothrow VARDATA_ANY
 nothrow VARSIZE_ANY_EXHDR
+nothrow TupleDescAttr
 nothrow GetCurrentTransactionNestLevel
 nothrow IsTransactionState
 nothrow GetDatabaseEncoding

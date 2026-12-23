@@ -1,0 +1,215 @@
+/// The types that an author makes for SQL: `@pg.enum`, `@pg.composite`, `@pg.domain` and `@pg.type` (04, section 7).
+/// Glue has one function that reads each of them and one that writes it, so that they work wherever a value can stand: as an
+/// argument, in an array, in a field of another, in a row of a set.
+namespace schema
+
+/// A variant with what SQL calls it. `text`: it holds the label itself, `inside` as Blood builds it.
+@derive(Eq, Show) pub struct Label { pub variant: str, pub sql: str, pub other: bool = false, pub field: str = "" }
+/// `typ` has the full names of the author's types.
+@derive(Eq, Show) pub struct Field { pub name: str, pub typ: str, pub at: source.Span }
+@derive(Eq, Show) pub enum Form {
+    Enum { labels: Vec<Label> }
+    Composite { fields: Vec<Field> }
+    /// The type that it refines.
+    Domain { base: str }
+}
+@derive(Eq, Show) pub struct Own { pub path: str, pub form: Form }
+/// By full name.
+pub struct Owns { pub all: Map<str, Own>, problems: Vec<Problem> }
+
+/// The annotation that makes a type of an item, if one does.
+pub fn type_note(i: source.Item) -> Option<source.Note> { i.notes.find { n => n.name == "enum" || n.name == "composite" || n.name == "domain" } }
+priv fn snake(name: str) -> str {
+    let out = ""
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        let upper = c >= 'A' && c <= 'Z'
+        if upper && i > 0 && !(name.byte(i - 1) >= 'A' && name.byte(i - 1) <= 'Z') { out.push("_") }
+        out.push(std.text.lower(name[i..i + 1]))
+    }
+    out
+}
+/// The SQL name: what `name:` says, else the item's in snake case.
+pub fn type_name(i: source.Item, n: source.Note) -> str { if n.text("name").is_empty() { snake(i.name()) } else { n.text("name") } }
+
+pub fn owns(items: Vec<source.Item>) -> Owns {
+    let o = Owns { all: Map.new(), problems: [] }
+    // Names first: a type can use one that comes later.
+    for i in items { if type_note(i) is .Some(_) { o.all.insert(i.path.clone(), Own { path: i.path.clone(), form: .Domain { base: "" } }) } }
+    for i in items { if type_note(i) is .Some(n) {
+        let form: Form = match i.kind {
+            .Enum { variants, .. } => .Enum { labels: o.labels(variants) }
+            .Struct { fields, .. } => .Composite { fields: [Field { name: f.name.clone(), typ: o.full(i.namespace_, field_type(f)), at: field_span(f) } for f in fields] }
+            .Refined(t) => .Domain { base: o.full(i.namespace_, base_of(t.text)) }
+            _ => continue
+        }
+        let generic = match i.kind { .Enum { generic, .. } => generic, .Struct { generic, .. } => generic, _ => false }
+        if generic { o.wrong(i.span, source.UNFIT, "a type of SQL cannot be generic") }
+        o.all.insert(i.path.clone(), Own { path: i.path.clone(), form })
+        let _ = n
+    } }
+    for k in o.all.keys() { let own = o.all.lookup(k) ?? Own { path: "", form: .Domain { base: "" } }
+        if own.form is .Composite { fields } { for f in fields { if o.sql(f.typ) is .None { o.wrong(f.at, "PG0201", "no SQL type stands for `${f.typ}`") } } } }
+    o
+}
+priv fn Owns.wrong(mut o: Owns, at: source.Span, code: str, why: str) { o.problems.push(Problem { code: code.clone(), at: at_span(at), why: why.clone() }) }
+priv fn base_of(t: str) -> str { t[0..t.find(" where ") ?? t.len()].trim().clone() }
+priv fn field_type(f: source.Member) -> str { match f.kind { .Field(t) => t.text.clone(), _ => "" } }
+priv fn field_span(f: source.Member) -> source.Span { match f.kind { .Field(t) => t.span.clone(), _ => f.span.clone() } }
+
+priv fn Owns.labels(mut o: Owns, variants: Vec<source.Member>) -> Vec<Label> {
+    let out: Vec<Label> = []
+    for v in variants {
+        let l = Label { variant: v.name.clone(), sql: snake(v.name) }
+        let types: Vec<str> = match v.kind { .Variant(all) => [t.text.clone() for t in all], _ => [] }
+        for n in v.notes { if n.name == "label" { l.sql = n.text("") } else if n.name == "other" { l.other = true } }
+        if l.other && types == ["str"] { l.field = "str" }
+        else if !types.is_empty() { o.wrong(v.span, source.UNFIT, "a label of SQL holds no value: only a variant with @pg.other can hold one `str`, the label") }
+        if !l.other { for x in out { if x.sql == l.sql && !x.other { o.wrong(v.span, "PG0302", "`${x.variant}` and `${l.variant}` are both \"${l.sql}\" in SQL: give one of them another @pg.label") } } }
+        out.push(l)
+    }
+    out
+}
+
+/// A type with the full names of the author's own types, and one spelling of the spaces in it.
+pub fn Owns.full(o: Owns, space: str, text: str) -> str {
+    let out = ""
+    let word = ""
+    for i in 0..text.len() + 1 {
+        let c = if i < text.len() { text.byte(i) } else { ' ' }
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' { word.push(text[i..i + 1]); continue }
+        if !word.is_empty() { out.push(if o.all.contains("$space.$word") { "$space.$word" } else { word.clone() }) }
+        word = ""
+        if i < text.len() && (c != ' ' || out.ends_with("view")) { out.push(text[i..i + 1]) }
+        if c == ',' { out.push(" ") }
+    }
+    out
+}
+pub fn Owns.form(o: Owns, t: str) -> Option<Form> { match o.all.lookup(t) { .Some(w) => .Some(w.form.clone()), .None => .None } }
+/// What starts the names of a type's functions in glue: `geo.Color` has `geo_Color_in` and `geo_Color_out`.
+priv fn joined_name(path: str) -> str { path.replace(".", "_") }
+
+/// The SQL type of `t`, a full name, where Blood makes it or gets it from a word of Postgres.
+pub fn Owns.sql(o: Owns, t: str) -> Option<Type> {
+    if inside(t, "Option<", ">") is .Some(x) { return if x.starts_with("Option<") { .None } else { o.sql(x) } }
+    let t = unviewed(t)
+    if o.all.contains(t) { return .Some(.Owned { path: t.clone(), dims: 0 }) }
+    if t == "str" { return .Some(plain("text")) }
+    if t == "[u8]" || t == "Vec<u8>" { return .Some(plain("bytea")) }
+    if by_value(t) is .Some(v) { return if t == "i8" { .None } else { .Some(plain(v.sql)) } }
+    if handle(t) is .Some((sql, _, _)) { return .Some(plain(sql)) }
+    let .Some(e) = list_of(t) else { return .None }
+    // Postgres has arrays of any depth, but in one type. A list of lists would be another thing.
+    match o.sql(e)? { .Sql { text } if !text.ends_with("[]") => .Some(plain("$text[]")), .Owned { path, dims } if dims == 0 => .Some(.Owned { path, dims: 1 }), _ => .None }
+}
+
+/// Blood that makes a `t` of the word `w`, which is not NULL.
+pub fn Owns.reads(o: Owns, typ: str, w: str) -> str {
+    let t = unviewed(typ)
+    let lent = typ.starts_with("view ")
+    if o.form(t) is .Some(f) {
+        let name = joined_name(t)
+        return match f { .Enum { .. } => "${name}_in(pgood.label_in(cx_, $w)?)?", .Composite { .. } => "${name}_in(cx_, $w)?", .Domain { base } => "${name}_in(${o.reads(base, w)})?" }
+    }
+    if t == "str" { return "pgood.value<pgood.Text>(cx_, $w).as_str()?${if lent { "" } else { ".to_owned()" }}" }
+    if t == "[u8]" || t == "Vec<u8>" { return "pgood.value<pgood.Bytea>(cx_, $w).as_bytes()?${if t == "[u8]" { "" } else { ".to_vec()" }}" }
+    if t == "pgood.Name" { return "pgood.Name.from_datum(cx_, pgsys.Datum { v: $w })" }
+    if handle(t) is .Some((_, name, as_)) { return "pgood.value<pgood.$name>(cx_, $w)$as_" }
+    if by_value(t) is .Some(_) { return "pgood.value<$t>(cx_, $w)" }
+    let e = list_of(t) ?? ""
+    let (one, null) = match inside(e, "Option<", ">") { .Some(x) => (".Some(${o.reads(x, "w")})", ".None"), .None => (o.reads(e, "w"), "fail pgood.null_element()") }
+    "{ let a_ = pgood.items_in(cx_, $w)?; let l_: Vec<$e> = []; for i_ in 0..a_.words.len() { let w = a_.words[i_]; l_.push(if a_.nulls[i_] { $null } else { $one }) }; l_ }"
+}
+/// Blood that makes a word of `x`, which is a `t` and not an Option. `oid`: the SQL type that it must have.
+pub fn Owns.writes(o: Owns, typ: str, x: str, oid: str) -> str {
+    let t = unviewed(typ)
+    if o.form(t) is .Some(f) { return if f is .Domain { base } { o.writes(base, x, oid) } else { "${joined_name(t)}_out($x, $oid)?" } }
+    if handle(t) is .Some((_, _, as_)) { return if as_.is_empty() { "$x.datum().v" } else { "$x.text().datum().v" } }
+    match t {
+        "str" => return "pgood.text_out($x)?", "[u8]" | "Vec<u8>" => return "pgood.bytes_out($x)?", "pgsys.Oid" => return "$x.v.to_u64()"
+        "bool" => return "(if $x { 1u64 } else { 0u64 })", "f64" => return "$x.to_bits()", "f32" => return "$x.to_bits().to_u64()", "i64" => return "$x.to_u64()", "i16" | "i32" => return "$x.to_i64().to_u64()", _ => {}
+    }
+    let e = list_of(t) ?? ""
+    let one = match inside(e, "Option<", ">") { .Some(y) => "match y { .Some(y) => a_.push(${o.writes(y, "y", "a_.oid")}), .None => a_.push_null() }", .None => "a_.push(${o.writes(e, "y", "a_.oid")})" }
+    "{ let a_ = pgood.items_of($oid)?; for y in $x { $one }; a_.done()? }"
+}
+/// Whether `writes` uses the SQL type's number: those of the author have a new one in each database.
+pub fn Owns.typed(o: Owns, typ: str) -> bool {
+    let t = unviewed(inside(typ, "Option<", ">") ?? typ)
+    if o.form(t) is .Some(f) { return if f is .Domain { base } { o.typed(base) } else { true } }
+    match list_of(t) { .Some(e) => o.typed(e), .None => false }
+}
+
+/// The functions that `reads` and `writes` call.
+pub fn Owns.functions(o: Owns) -> str {
+    let out = ""
+    let paths: Vec<str> = [k.clone() for k in o.all.keys()]
+    paths.sort()
+    for p in paths { if o.form(p) is .Some(f) { out.push(match f {
+        .Enum { labels } => enum_functions(p, labels), .Composite { fields } => o.composite_functions(p, fields), .Domain { base } => domain_function(p, base)
+    }) } }
+    out
+}
+const MAY: str = "needs { pgsys.Raw, pgood.Mem } fails { pgood.Error }"
+priv fn enum_functions(p: str, labels: Vec<Label>) -> str {
+    let name = joined_name(p)
+    let (reads, writes) = ("", "")
+    let rest = "_ => fail pgood.Error.new(pgsys.ERRCODE_INVALID_TEXT_REPRESENTATION, \"`$p` has no variant for the label \\\"$$label\\\"\")"
+    for l in labels {
+        if l.other { rest = "_ => .${l.variant}${if l.field.is_empty() { "" } else { "(label.to_owned())" }}" } else { reads.push("        \"${escaped(l.sql)}\" => .${l.variant}\n") }
+        writes.push("        .${l.variant}${if l.field.is_empty() { "" } else { "(label)" }} => ${if l.field.is_empty() { "\"${escaped(l.sql)}\"" } else { "label" }}\n")
+    }
+    "\nfn ${name}_in(label: str) -> $p $MAY {\n    match label {\n$reads        $rest\n    }\n}\nfn ${name}_out(x: $p, oid: u32) -> u64 $MAY {\n    pgood.label_out(oid, match x {\n$writes    })?\n}\n"
+}
+priv fn escaped(s: str) -> str { s.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "$$$$") }
+priv fn Owns.composite_functions(o: Owns, p: str, fields: Vec<Field>) -> str {
+    let name = joined_name(p)
+    let names = "[${std.text.join(["\"${f.name}\"" for f in fields], ", ")}]"
+    let (reads, puts) = ("", "")
+    for i in 0..fields.len() {
+        let f = fields[i]
+        let read = match inside(f.typ, "Option<", ">") { .Some(t) => "match r.at($i) { .Some(w) => .Some(${o.reads(t, "w")}), .None => .None }", .None => "{ let w = r.get($i, \"${f.name}\")?; ${o.reads(f.typ, "w")} }" }
+        reads.push("        ${f.name}: $read\n")
+        puts.push("    ${o.puts(f.typ, "x.${f.name}", "r", i)}\n")
+    }
+    "\nfn ${name}_in(cx_: pgood.Context, w: u64) -> $p $MAY {\n    let r = pgood.row_in(cx_, w, $names)?\n    $p {\n$reads    }\n}\nfn ${name}_put(x: $p, mut r: pgood.Record) $MAY {\n$puts}\nfn ${name}_out(x: $p, oid: u32) -> u64 $MAY {\n    let r = pgood.record_of(oid, $names)?\n    ${name}_put(x, mut r)?\n    r.done()?\n}\n"
+}
+/// Blood that puts `x`, which can be an Option, into column `i` of the record `r`. A column that gets nothing is NULL.
+pub fn Owns.puts(o: Owns, typ: str, x: str, r: str, i: u64) -> str {
+    match inside(typ, "Option<", ">") { .Some(t) => "if $x is .Some(v) { $r.put($i, ${o.writes(t, "v", "$r.oid($i)")}) }", .None => "$r.put($i, ${o.writes(typ, x, "$r.oid($i)")})" }
+}
+priv fn domain_function(p: str, base: str) -> str {
+    "\nfn ${joined_name(p)}_in(x: $base) -> $p fails { pgood.Error } {\n    match $p.check(x) { .Some(x) => x, .None => fail pgood.outside(\"$p\") }\n}\n"
+}
+
+/// The rows that a function gives through its last parameter, `row: (i32, Option<str>) -> () fails E`: the types of
+/// the columns, in full. `.None` for any other parameter.
+pub fn Owns.columns(o: Owns, space: str, t: source.TypeText) -> Option<Vec<str>> {
+    let full = o.full(space, t.text)
+    if !full.ends_with("->()") { return .None }
+    let row = full[0..full.len() - 4].clone()
+    if !row.starts_with("(") { return .Some([row]) }
+    let out: Vec<str> = []
+    let (depth, from): (u64, u64) = (0, 1)
+    for i in 1..row.len() {
+        let c = row.byte(i)
+        if c == '(' || c == '<' || c == '[' { depth += 1 }
+        if (c == ',' && depth == 0) || i == row.len() - 1 { if i > from { out.push(row[from..i].trim().clone()) }; from = i + 1 }
+        else if c == ')' || c == '>' || c == ']' { depth -= 1 }
+    }
+    .Some(out)
+}
+/// The fields of a composite whose rows are a set's.
+pub fn Owns.fields(o: Owns, columns: Vec<str>) -> Option<Vec<Field>> { if columns.len() == 1 && o.form(columns[0]) is .Some(.Composite { fields }) { .Some(fields.clone()) } else { .None } }
+/// The set that is made of those rows: before the call, and the closure that takes a row.
+pub fn Owns.set(o: Owns, columns: Vec<str>) -> (str, str) {
+    if o.fields(columns) is .Some(all) {
+        let names = std.text.join(["\"${f.name}\"" for f in all], ", ")
+        return ("let s_ = pgood.set_of(set_, [$names], true)?; ", "{ x0 => s_.row(); ${joined_name(columns[0])}_put(x0, mut s_.r)?; s_.push()? }")
+    }
+    let heavy = columns.any { c => by_value(inside(c, "Option<", ">") ?? c).is_none() }
+    let puts = [o.puts(columns[i], "x$i", "s_.r", i) for i in 0..columns.len()]
+    ("let s_ = pgood.set_of(set_, [], $heavy)?; ", "{ ${std.text.join(["x$i" for i in 0..columns.len()], ", ")} => s_.row(); ${std.text.join(puts, "; ")}; s_.push()? }")
+}
+/// `T` of `Vec<T>` or `[T]`.
+priv fn list_of(t: str) -> Option<str> { if inside(t, "Vec<", ">") is .Some(e) { .Some(e) } else { inside(t, "[", "]") } }

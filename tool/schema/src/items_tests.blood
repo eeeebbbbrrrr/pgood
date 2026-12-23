@@ -43,3 +43,12 @@ test "types, contexts and NULL" {
     assert s.contains("f(a float8[], b text[]) RETURNS text[]") && s.contains("STRICT")
     assert s.contains("g(a int4, b int4) RETURNS void") && s.split("STRICT").len() == 2
 }
+test "enums, composites and domains, and what uses them" {
+    let s = flat(sql_for("@pg.fn pub fn f(a: Box, b: [Kind], c: Part) -> Option<Kind> { .None }\n@pg.composite(name: \"box\") pub struct Box { kind: Kind, more: Vec<Kind>, w: Option<f64> }\n@pg.enum pub enum Kind { Flat, @pg.label(\"it's\") TallOne, @pg.other More(str) }\n@pg.domain(check: \"VALUE < 5\", not_null) pub type Part = i32 where self < 5"))
+    assert s.contains("CREATE TYPE kind AS ENUM ('flat', 'it''s')") && s.contains("CREATE DOMAIN part AS int4 NOT NULL CHECK (VALUE < 5)")
+    assert s.contains("(kind kind, more kind[], w float8)") && s.contains("f(a box, b kind[], c part) RETURNS kind")
+}
+test "a set is what the last parameter takes" {
+    let s = flat(sql_for("@pg.fn(returns_table: \"n, word\", rows: 10) pub fn f(a: i32, row: (i32, Option<view str>) -> () fails E) fails { E } { }\n@pg.fn pub fn g(row: i64 -> ()) { }"))
+    assert s.contains("f(a int4) RETURNS TABLE (n int4, word text)") && s.contains("ROWS 10") && s.contains("g() RETURNS SETOF int8")
+}

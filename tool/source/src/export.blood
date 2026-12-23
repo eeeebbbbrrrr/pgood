@@ -42,7 +42,12 @@ pub fn Export.symbol(e: Export) -> str {
 
 /// The annotations that work, each with the arguments that do.
 priv const WORKS: str = """
-    fn name schema immutable stable volatile strict parallel_safe parallel_restricted parallel_unsafe leakproof procedure cost security_definer search_path returns requires sql
+    enum name schema requires
+    label _
+    other
+    composite name schema requires
+    domain name schema check not_null requires
+    fn returns_table rows name schema immutable stable volatile strict parallel_safe parallel_restricted parallel_unsafe leakproof procedure cost security_definer search_path returns requires sql
     arg name type default variadic
     operator name commutator negator restrict join hashes merges
     cast implicit assignment explicit
@@ -81,6 +86,7 @@ pub fn exports(f: source.File) -> Vec<Export> fails { Problems } {
         }
         for n in notes { if unready(n) is .Some(p) { bad.push(p) } }
         if bad.len() > from || i.kind is .Namespace || i.kind is .Alone { continue }
+        if i.notes.any({ n => n.name == "enum" || n.name == "composite" || n.name == "domain" }) { continue }        // a type: tool/schema reads the item
         out.push(export_of(i) catch { p => { bad.push(move p); continue } })
     }
     if !bad.is_empty() { fail Problems { all: bad } }

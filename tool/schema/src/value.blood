@@ -42,41 +42,52 @@ priv fn element(t: str, made: bool) -> Option<str> {
 }
 
 /// One parameter. `c` and `gives` are the types and the values of what C passes, `abi` the types that Blood sees.
+/// `sql` is `.None` for a context, which is no argument in SQL.
 pub struct Taken {
-    pub sql: str = "", pub abi: Vec<str> = [], pub c: Vec<str> = [], pub gives: Vec<str> = []
+    pub sql: Option<Type> = .None, pub abi: Vec<str> = [], pub c: Vec<str> = [], pub gives: Vec<str> = []
     /// C that comes first.
     pub before: str = ""
     /// The value, in Blood, and when it is NULL.
     pub value: str = "", pub null: str = ""
     pub fallible: bool = false
 }
-/// `.None` if there is no such SQL type. `strict`: Postgres does not call the function if an argument is NULL.
-pub fn taken(typ: str, n: u64, strict: bool) -> Option<Taken> {
+/// `.None` if there is no such SQL type. `typ` has full names. `strict`: Postgres does not call the function if an argument is NULL.
+pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool) -> Option<Taken> {
     if typ == "pgood.Context" { return .Some(Taken { value: "cx_" }) }
     let own = inside(typ, "Option<", ">")
     let t = unviewed(own ?? typ)
+    if t.starts_with("Option<") { return .None }
     let k: Taken = Taken {}
     // C evaluates what follows unless the argument is NULL.
     let unless_null = "${if strict { "" } else { "PG_ARGISNULL($n) ? 0 : " }}"
     if by_value(t) is .Some(v) {
-        k = Taken { sql: v.sql.clone(), abi: [v.abi.clone()], c: [v.c.clone()], gives: ["PG_GETARG_${v.get}($n)"], value: if t == "pgsys.Oid" { "pgsys.Oid { v: a$n }" } else { "a$n" } }
+        k = Taken { sql: .Some(plain(v.sql)), abi: [v.abi.clone()], c: [v.c.clone()], gives: ["PG_GETARG_${v.get}($n)"], value: if t == "pgsys.Oid" { "pgsys.Oid { v: a$n }" } else { "a$n" } }
         if !strict { k.abi.push("bool"); k.c.push("bool"); k.gives.push("PG_ARGISNULL($n)"); k.null = "a${n}_1" }
     } else if t == "str" || t == "[u8]" {
         let (sql, read) = if t == "str" { ("text", "pgood.text_in(cx_, a$n, a${n}_1)?") } else { ("bytea", "pgood.bytes_in(cx_, a$n, a${n}_1)") }
-        k = Taken { sql, abi: ["u64", "u64"], c: ["uint64", "uint64"], before: "\tstruct varlena *v$n = ${unless_null}PG_GETARG_VARLENA_PP($n);\n", value: read, null: "a$n == 0", fallible: t == "str" }
+        k = Taken { sql: .Some(plain(sql)), abi: ["u64", "u64"], c: ["uint64", "uint64"], before: "\tstruct varlena *v$n = ${unless_null}PG_GETARG_VARLENA_PP($n);\n", value: read, null: "a$n == 0", fallible: t == "str" }
         k.gives = if strict { ["(uint64) VARDATA_ANY(v$n)", "VARSIZE_ANY_EXHDR(v$n)"] } else { ["v$n ? (uint64) VARDATA_ANY(v$n) : 0", "v$n ? VARSIZE_ANY_EXHDR(v$n) : 0"] }
     } else if handle(t) is .Some((sql, name, as_)) {
-        k = Taken { sql, abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: "pgood.$name.from_datum(cx_, pgsys.Datum { v: a$n })$as_", null: "a$n == 0" }
+        k = Taken { sql: .Some(plain(sql)), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: "pgood.$name.from_datum(cx_, pgsys.Datum { v: a$n })$as_", null: "a$n == 0" }
     } else if inside(t, "pgood.Array<", ">") is .Some(e) {
         let .Some(sql) = element(e, false) else { return .None }
-        k = Taken { sql: "$sql[]", abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: "pgood.array_in<$e>(cx_, a$n)", null: "a$n == 0" }
-    } else if inside(t, "[", "]") is .Some(e) {
-        if by_value(e) is .None { return .None }
+        k = Taken { sql: .Some(plain("$sql[]")), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: "pgood.array_in<$e>(cx_, a$n)", null: "a$n == 0" }
+    } else if inside(t, "[", "]") is .Some(e) && by_value(e).is_some() {
         let .Some(sql) = element(e, false) else { return .None }
-        k = Taken { sql: "$sql[]", abi: ["u64", "i32", "bool"], c: ["uint64", "int", "bool"], before: "\tArrayType  *v$n = ${unless_null}PG_GETARG_ARRAYTYPE_P($n);\n", value: "pgood.elements_in<$e>(cx_, a$n, a${n}_1, a${n}_2)?", null: "a$n == 0", fallible: true }
+        k = Taken { sql: .Some(plain("$sql[]")), abi: ["u64", "i32", "bool"], c: ["uint64", "int", "bool"], before: "\tArrayType  *v$n = ${unless_null}PG_GETARG_ARRAYTYPE_P($n);\n", value: "pgood.elements_in<$e>(cx_, a$n, a${n}_1, a${n}_2)?", null: "a$n == 0", fallible: true }
         let gives: Vec<str> = ["(uint64) ARR_DATA_PTR(v$n)", "ArrayGetNItems(ARR_NDIM(v$n), ARR_DIMS(v$n))", "array_contains_nulls(v$n)"]
         k.gives = if strict { move gives } else { ["v$n ? $g : 0" for g in gives] }
-    } else { return .None }
+    } else if o.form(t) is .Some(.Domain { base }) {
+        k = o.taken(base, n, strict)?
+        k.sql = o.sql(t)
+        k.value = "${joined_name(t)}_in(${k.value})?"
+        k.fallible = true
+    } else {
+        let .Some(sql) = o.sql(t) else { return .None }
+        k = Taken { sql: .Some(sql), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: o.reads(t, "a$n"), null: "a$n == 0", fallible: true }
+        // Without a guard, like all that C does here.
+        if o.form(t) is .Some(.Enum { .. }) { k.gives = ["$unless_null(uint64) DirectFunctionCall1(enum_out, PG_GETARG_DATUM($n))"]; k.value = "${joined_name(t)}_in(pgood.label_at(cx_, a$n)?)?" }
+    }
     // An `Option<str>` owns its text, so that is a copy. `Option<view str>` is not.
     if own is .Some(o) && o == "str" { k.value.push(".to_owned()") }
     if own.is_some() { k.value = "(if ${k.null} { .None } else { .Some(${k.value}) })" }
@@ -84,23 +95,28 @@ pub fn taken(typ: str, n: u64, strict: bool) -> Option<Taken> {
 }
 
 /// The result. `made` is what C does with the word that Blood gives it.
-pub struct Given { pub sql: str, pub abi: str, pub c: str, pub made: str, pub zero: str, pub value: str, pub fallible: bool = true, pub nullable: bool = false }
-priv fn word(sql: str, value: str, fallible: bool) -> Given { Given { sql: sql.clone(), abi: "u64", c: "uint64", made: "(Datum) ", zero: "0u64", value: value.clone(), fallible } }
+/// `typed`: `value` needs `oid_`, the number of the SQL type.
+pub struct Given { pub sql: Type, pub abi: str, pub c: str, pub made: str, pub zero: str, pub value: str, pub fallible: bool = true, pub nullable: bool = false, pub typed: bool = false }
+priv fn word(sql: str, value: str, fallible: bool) -> Given { Given { sql: plain(sql), abi: "u64", c: "uint64", made: "(Datum) ", zero: "0u64", value: value.clone(), fallible } }
 /// `value` turns `x` into that word.
-pub fn given(typ: str) -> Option<Given> {
-    if typ == "()" { return .Some(Given { sql: "void", abi: "()", c: "void", made: "", zero: "()", value: "x", fallible: false }) }
+pub fn Owns.given(o: Owns, typ: str) -> Option<Given> {
+    if typ == "()" { return .Some(Given { sql: plain("void"), abi: "()", c: "void", made: "", zero: "()", value: "x", fallible: false }) }
     if inside(typ, "Option<", ">") is .Some(t) {
         if t.starts_with("Option<") || t == "()" { return .None }
-        let .Some(g) = given(t) else { return .None }
+        let .Some(g) = o.given(t) else { return .None }
         return .Some(Given { value: "match x { .Some(x) => ${g.value}, .None => { pgood.set_null(); ${g.zero} } }", nullable: true, ..g })
     }
     let t = unviewed(typ)
-    if by_value(t) is .Some(v) { return .Some(Given { sql: v.sql.clone(), abi: v.abi.clone(), c: v.c.clone(), made: "${v.made}GetDatum", zero: v.zero.clone(), value: if t == "pgsys.Oid" { "x.v" } else { "x" }, fallible: false }) }
+    if by_value(t) is .Some(v) { return .Some(Given { sql: plain(v.sql), abi: v.abi.clone(), c: v.c.clone(), made: "${v.made}GetDatum", zero: v.zero.clone(), value: if t == "pgsys.Oid" { "x.v" } else { "x" }, fallible: false }) }
     if handle(t) is .Some((sql, _, as_)) { return .Some(word(sql, if as_.is_empty() { "x.datum().v" } else { "x.text().datum().v" }, false)) }
     if t == "str" { return .Some(word("text", "pgood.text_out(x)?", true)) }
     if t == "[u8]" || t == "Vec<u8>" { return .Some(word("bytea", "pgood.bytes_out(x)?", true)) }
     if inside(t, "pgood.Array<", ">") is .Some(e) { return .Some(word("${element(e, false)?}[]", "x.datum().v", false)) }
     let e = inside(t, "Vec<", ">") ?? inside(t, "[", "]") ?? ""
     let one = inside(e, "Option<", ">") ?? e
-    .Some(word("${element(one, true)?}[]", "pgood.array_out<$e, $one>(x)?", true))
+    if element(one, true) is .Some(sql) { return .Some(word("$sql[]", "pgood.array_out<$e, $one>(x)?", true)) }
+    let own = word("", o.writes(t, "x", "oid_"), true)
+    own.sql = o.sql(t)?
+    own.typed = o.typed(t)
+    .Some(own)
 }

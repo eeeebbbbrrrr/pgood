@@ -1,0 +1,6 @@
+/// Functions that return sets.
+Package {
+    name: "words"
+    src: "src"
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}

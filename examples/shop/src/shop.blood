@@ -1,0 +1,79 @@
+/// An order goes through a few states, has lines, and can get a discount. SQL and Blood share all of these types.
+namespace shop
+
+/// Where an order is.
+@pg.enum
+@derive(Copy, Eq, Show) pub enum OrderState { Open, Paid, @pg.label("on its way") Sent, Delivered }
+
+/// One line of an order.
+@pg.composite
+pub struct OrderLine { product: str, quantity: i32, price: f64, note: Option<str> }
+
+/// A part of a price, in percent.
+@pg.domain(check: "VALUE BETWEEN 0 AND 100")
+pub type Percent = i32 where self >= 0 && self <= 100
+
+/// The state that comes after this one. NULL after the last.
+@pg.fn(immutable, parallel_safe)
+pub fn next_state(s: OrderState) -> Option<OrderState> {
+    match s { .Open => .Some(.Paid), .Paid => .Some(.Sent), .Sent => .Some(.Delivered), .Delivered => .None }
+}
+
+/// The states in which an order can still be changed.
+@pg.fn(immutable, parallel_safe)
+pub fn open_states() -> Vec<OrderState> { [.Open, .Paid] }
+
+/// An order line of one piece.
+@pg.fn(immutable, parallel_safe)
+pub fn one(product: view str, price: f64) -> OrderLine { OrderLine { product: product.to_owned(), quantity: 1, price, note: .None } }
+
+/// What the lines cost together, less the discount.
+@pg.fn(immutable, parallel_safe)
+pub fn total(lines: [OrderLine], discount: Percent) -> f64 {
+    let sum = 0.0
+    for l in lines { sum += l.price * l.quantity.to_f64() }
+    sum * (100 - discount).to_f64() / 100.0
+}
+
+/// The same line with a note. A note that is there already stays, before the new one.
+@pg.fn(immutable, parallel_safe)
+pub fn with_note(line: OrderLine, note: view str) -> OrderLine {
+    let all = match line.note { .Some(n) => "$n; $note", .None => note.to_owned() }
+    OrderLine { product: line.product.clone(), quantity: line.quantity, price: line.price, note: .Some(all) }
+}
+
+// ---- tests
+
+test "an order goes through every state" {
+    let s: Option<OrderState> = .Some(.Open)
+    let n: u64 = 0
+    while s is .Some(x) { s = next_state(x); n += 1 }
+    assert n == 4
+}
+@pg.test pub fn states() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select next_state('paid')")? == "on its way"
+    assert pgood.testing.Server.value("select next_state('delivered')")? == "NULL"
+    assert pgood.testing.Server.value("select open_states()")? == "{open,paid}"
+}
+@pg.test pub fn lines() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select total(array[one('tea', 2.5), ('cup', 4, 1.0, null)::order_line], 10)")? == "5.85"
+    assert pgood.testing.Server.value("select total('{}', 0)")? == "0"
+    assert pgood.testing.Server.value("select with_note(one('tea', 2.5), 'fragile')")? == "(tea,1,2.5,fragile)"
+    assert pgood.testing.Server.value("select (with_note(with_note(one('tea', 2.5), 'a'), 'b')).note")? == "a; b"
+    // Stored in a table, and long enough to be compressed.
+    let _ = pgood.testing.Server.value("create temp table t as select one(repeat('tea', 10000), 1) as line")?
+    assert pgood.testing.Server.value("select length((with_note(line, 'long')).product) from t")? == "30000"
+}
+@pg.test pub fn what_is_not_there() needs { pgood.testing.Server } fails { pgood.Error } {
+    let e = pgood.testing.Server.error("select total(array[one('tea', 2.5), null], 10)")?
+    assert e.sqlstate() == "22004" && e.message == "array must not contain nulls"
+    e = pgood.testing.Server.error("select total(array[('tea', null, 1, null)::order_line], 10)")?
+    assert e.sqlstate() == "22004" && e.message == "field \"quantity\" must not be null"
+    assert pgood.testing.Server.error("select total('{}', 101)")?.sqlstate() == "23514"
+}
+/// Types change after they are made: a new label, and a new field before one that Blood knows.
+@pg.test pub fn types_that_have_grown() needs { pgood.testing.Server } fails { pgood.Error } {
+    let _ = pgood.testing.Server.value("alter type order_line drop attribute note")?
+    let _ = pgood.testing.Server.value("alter type order_line add attribute weight int, add attribute note text")?
+    assert pgood.testing.Server.value("select with_note(('tea', 1, 2.5, 7, null), 'x')")? == "(tea,1,2.5,,x)"
+}

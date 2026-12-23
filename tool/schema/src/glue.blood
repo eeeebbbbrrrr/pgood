@@ -3,7 +3,7 @@
 namespace schema
 
 /// `services`: what the author's functions may need, besides those that `provided` adds.
-pub struct Glue { pub services: str, pub layers: Vec<str> = [], pub blood: str, pub c: str, pub tests: str, pub exports: Vec<str> }
+pub struct Glue { pub services: str, own: Owns, pub layers: Vec<str> = [], pub blood: str, pub c: str, pub tests: str, pub exports: Vec<str> }
 pub struct Twice { pub name: str, pub first: str, pub second: str }
 /// What the layers of the author add for callbacks, as bindgen.implement writes it. `entries`: a function up to its body, what is
 /// provided around the body in this order, and the body.
@@ -12,15 +12,15 @@ pub struct Added { pub blood: str = "", pub c: str = "", pub entries: Vec<(str, 
 /// `body` with every service that an author can need. The layers of `pgood` need the others, so they are inside.
 priv fn Glue.provided(g: Glue, body: str) -> str {
     let inside = if g.layers.is_empty() { "{ $body }" } else { "{ provide { ${std.text.join(g.layers, ", ")} } { $body } }" }
-    "{ provide { ${g.services} } { provide { pgood.Mem.Live, pgood.Log.Live } $inside } }"
+    "{ provide { ${g.services} } { provide { pgood.Mem.Live, pgood.Log.Live, pgood.testing.Server.Live } $inside } }"
 }
 
-/// `testing`: also what `pgood test` asks for: faults, and what a test left behind.
-pub fn glue(items: Vec<source.Export>, testing: bool, more: Added = Added {}) -> Glue fails { Twice, source.Problem } {
+/// `all`: the items that make types. `testing`: also what `pgood test` asks for: faults, and what a test left behind.
+pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, more: Added = Added {}) -> Glue fails { Twice, source.Problem } {
     let seen: Map<str, str> = Map.new()
-    let g = Glue { services: "std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core", blood: "", c: "", tests: "", exports: ["Pg_magic_func"] }
+    let g = Glue { own: owns(all), services: "std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core", blood: "", c: "", tests: "", exports: ["Pg_magic_func"] }
     g.blood = "/// Written by pgood. The exports of the library: C calls these.\nnamespace glue\n\n@export(\"pgood_trapped\") pub fn trapped(code: i32, msg: [u8]) { provide { ${g.services} } { pgood.trapped(code, msg) } }\n@export(\"pgood_report\") pub fn report() { provide { ${g.services} } { pgood.report() } }\n"
-    g.c = "/* Written by pgood. */\n#include \"pgood.h\"\n#include \"utils/array.h\"\n\nPG_MODULE_MAGIC;\n"
+    g.c = "/* Written by pgood. */\n#include \"pgood.h\"\n#include \"funcapi.h\"\n#include \"utils/array.h\"\n#include \"utils/fmgrprotos.h\"\n#include \"utils/lsyscache.h\"\n\nPG_MODULE_MAGIC;\n"
     g.tests = "create schema pgood_tests;\n"
     for i in items { if i.role == .Addresses { g.services.push(", ${i.full_name()}") } }
     let hook = items.any { i => i.role == .LogHook }
@@ -37,6 +37,7 @@ pub fn glue(items: Vec<source.Export>, testing: bool, more: Added = Added {}) ->
         seen.insert(symbol, "${i.file}:${i.line}")
         match i.role { .Init | .Addresses => {}, .Callback | .LogHook => g.add_callback(i), .Function | .Test => g.add(i)? }
     }
+    g.blood.push(g.own.functions())
     if testing { g.add_testing() }
     g
 }
@@ -70,42 +71,56 @@ priv fn Glue.add_callback(mut g: Glue, i: source.Export) {
     g.c.push("}\n")
 }
 
-priv fn no_such(t: source.TypeText) -> source.Problem { source.Problem { span: t.span.clone(), code: "PG0201", why: "no SQL type stands for `${t.text}`" } }
+priv fn no_such(t: source.TypeText) -> source.Problem { source.Problem { span: t.span.clone(), code: "PG0201", why: "no SQL type stands for `${t.text}`${if yours(t.text) { ". Give it one with @pg.composite, @pg.enum or @pg.type" } else { "" }}" } }
+/// Whether it looks like a type of the author.
+priv fn yours(t: str) -> bool { let name = t[(t.rfind(".") catch { _ => { return !t.is_empty() && t.byte(0) >= 'A' && t.byte(0) <= 'Z' && !t.contains("<") } }) + 1..t.len()]
+    !t.starts_with("pg") && !t.starts_with("std.") && !name.contains("<") }
 
 priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
     let symbol = i.symbol()
     let strict = !i.params.any({ p => p.ty.text.starts_with("Option<") })
     let (params, args): (Vec<str>, Vec<str>) = ([], [])
     let (c_types, c_args): (Vec<str>, Vec<str>) = ([], [])
-    let (before, checks) = ("", "")
+    let (before, checks, then, rows) = ("", "", "", "")
     let nothing = source.TypeText { text: "()", span: source.Span { file: i.file.clone(), line: i.line, col: 0, len: 0 } }
     let result = i.result.clone() ?? nothing
-    let .Some(out) = given(result.text) else { fail no_such(result) }
+    let .Some(out) = g.own.given(g.own.full(i.namespace_, result.text)) else { fail no_such(result) }
     let fallible = i.fallible || out.fallible
     let n: u64 = 0
     for p in i.params {
-        let .Some(k) = taken(p.ty.text, n, strict) else { fail no_such(p.ty) }
+        if g.own.columns(i.namespace_, p.ty) is .Some(columns) {
+            for c in columns { if g.own.sql(c) is .None { fail no_such(p.ty) } }
+            let (first, closure) = g.own.set(columns)
+            checks.push(first)
+            rows = " $closure"
+            fallible = true
+            params.push("set_: u64"); c_types.push("uint64"); c_args.push("(uint64) fcinfo->resultinfo")
+            then = "\tInitMaterializedSRF(fcinfo, ${if columns.len() == 1 && g.own.fields(columns).is_none() { "MAT_SRF_USE_EXPECTED_DESC" } else { "0" }});\n"
+            continue
+        }
+        let .Some(k) = g.own.taken(g.own.full(i.namespace_, p.ty.text), n, strict) else { fail no_such(p.ty) }
         for w in 0..k.abi.len() { params.push("a$n${if w == 0 { "" } else { "_$w" }}: ${k.abi[w]}") }
         for c in k.c { c_types.push(c.clone()) }
         for c in k.gives { c_args.push(c.clone()) }
         before.push(k.before)
         args.push(k.value.clone())
         if k.fallible { fallible = true }
-        if k.sql.is_empty() { continue }
+        if k.sql is .None { continue }
         n += 1
         if !strict && !p.ty.text.starts_with("Option<") { fallible = true; checks.push("if ${k.null} { pgood.null_argument(\"${p.name}\")? }; ") }
     }
-    let call = "${i.full_name()}(${std.text.join(args, ", ")})${if i.fallible { "?" } else { "" }}"
+    let call = "${i.full_name()}(${std.text.join(args, ", ")})$rows${if i.fallible { "?" } else { "" }}"
     if out.value != "x" { call = "let x = $call; ${out.value}" }
+    if out.typed { params.push("oid_: u32"); c_types.push("Oid"); c_args.push("get_func_rettype(fcinfo->flinfo->fn_oid)") }
     let anchors = if args.any({ a => a.contains("cx_") }) { "let h_ = pgood.here(); let cx_ = h_.cx(); " } else { "" }
     let body = "$anchors${if fallible { "try { $checks$call } catch { e => { pgood.hand_over(e); ${out.zero} } }" } else { call }}"
     g.blood.push("@export(\"$symbol\") pub fn $symbol(${std.text.join(params, ", ")})${if out.abi == "()" { "" } else { " -> ${out.abi}" }} ${g.provided(body)}\n")
 
     let entry = "entry_$symbol"
     let c_call = "$symbol(${std.text.join(c_args, ", ")})"
-    if out.sql != "void" { c_call = "ret = ${out.made}${if out.made.ends_with("GetDatum") { "($c_call)" } else { c_call }}" }
+    if out.abi != "()" { c_call = "ret = ${out.made}${if out.made.ends_with("GetDatum") { "($c_call)" } else { c_call }}" }
     if out.nullable { c_call.push("; fcinfo->isnull = c_.isnull") }
-    g.c.push("\nextern ${out.c} $symbol(${if c_types.is_empty() { "void" } else { std.text.join(c_types, ", ") }});\nPG_FUNCTION_INFO_V1($entry);\nDatum\n$entry(PG_FUNCTION_ARGS)\n{\n$before\tDatum\t\tret = 0;\n\n\tPGOOD_ENTER($c_call, pgood_raise);\n\treturn ret;\n}\n")
+    g.c.push("\nextern ${out.c} $symbol(${if c_types.is_empty() { "void" } else { std.text.join(c_types, ", ") }});\nPG_FUNCTION_INFO_V1($entry);\nDatum\n$entry(PG_FUNCTION_ARGS)\n{\n$before\tDatum\t\tret = 0;\n\n$then\tPGOOD_ENTER($c_call, pgood_raise);\n\treturn ret;\n}\n")
     g.exports.push(entry.clone())
     g.exports.push("pg_finfo_$entry")
     if i.role == .Test { g.tests.push("create function pgood_tests.\"${i.name}\"() returns void language c as :library, '$entry';\n") }

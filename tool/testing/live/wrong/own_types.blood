@@ -1,0 +1,10 @@
+namespace wrong
+
+@pg.enum pub enum Size { Small, Big }
+@pg.composite pub struct Pack { size: Size, of: i32 }
+@pg.composite(name: "side") pub enum Side { Left }
+
+@pg.composite struct Quiet { a: i32 }
+
+// check src/wrong.blood:5:1: @pg.composite goes on a struct, not on an enum [PG0103]
+// check src/wrong.blood:7:22: `Quiet` must be `pub`: the code that pgood writes for it is in another package [PG0105]
