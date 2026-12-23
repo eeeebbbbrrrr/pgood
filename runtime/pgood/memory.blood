@@ -272,7 +272,7 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
     fn window(mut r: Room, move like: Window) -> Window { lent_to(r, like) }
     fn window_back(move w: Window) { returned_from(move w) }
     fn piece(cx: Context, move r: Rest, from: u64, len: u64) -> [u8] fails { Error } {
-        lend_slice<Context, u8>(cx, piece_at(cx, r, from, len)?.0, len)
+        lend_slice<Context, u8>(cx, piece_at(cx, r, from, len)?, len)
     }
     fn piece_of_text(cx: Context, move r: Rest, from: u64, len: u64) -> view str fails { Error } {
         lend_str<Context>(cx, text_piece_at(cx, r, from, len)?, len)

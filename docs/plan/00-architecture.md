@@ -409,13 +409,13 @@ Two more limits:
 @derive(Copy) @repr(C) pub struct Lent { b: [u8] }
 
 fn as_bytes(t: Text) -> [u8] {
-    let s = pgood.Core.slot()          // uint64 pgood_slot[2]
+    let s = pgood.Core.slot()          // uint64 pgood_slot[3]
     s.write_at(0, address(t)); s.write_at(1, length(t))
     std.ffi.Ptr.from_raw<Lent>(s.raw()).read().b
 }
 ```
 
-`pgood_slot` is two words of C memory. Blood writes an address and a length there and reads the pair back as a slice. That gives a borrowed `[u8]` over Postgres memory with no copy, and the `from` row ties it to `t`. The slot is read at once and never kept. `address` and `length` stand for the varlena macros, which are generated wrappers.
+`pgood_slot` is a few words of C memory. Blood writes an address and a length to the first two and reads the pair back as a slice. That gives a borrowed `[u8]` over Postgres memory with no copy, and the `from` row ties it to `t`. The slot is read at once and never kept. `address` and `length` stand for the varlena macros, which are generated wrappers.
 
 This depends on the layout of a slice inside a `@repr(C)` struct, which Blood does not document. Therefore:
 

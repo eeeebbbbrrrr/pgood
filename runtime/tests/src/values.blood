@@ -84,6 +84,18 @@ pub fn an_argument_beside_an_option_must_not_be_null() needs { pgsys.Raw } fails
 @pg.fn pub fn has_zero_byte() -> str { "a\0b" }
 @pg.test(sqlstate: "22021", error: "cannot contain a zero byte")
 pub fn text_cannot_have_a_zero_byte() needs { pgsys.Raw } fails { pgood.Error } { let _ = query("select has_zero_byte()")? }
+/// A text of `len` characters, of two bytes each if `wide`, with a zero byte after `zero` of them.
+@pg.fn pub fn with_zero(len: i32, zero: i32, wide: bool) -> str { let s = ""
+    for i in 0..len { s.push(if i == zero { "\0" } else if wide { "é" } else { "\u{1}" }) }
+    s }
+@pg.fn pub fn lent_zero(ok: bool) -> view str { if ok { "no zero" } else { "a zero\0" } }
+@pg.test
+pub fn a_zero_byte_is_found_wherever_it_is() needs { pgsys.Raw } fails { pgood.Error } {
+    let _ = query("create function pg_temp.refused(q text) returns bool language plpgsql as 'declare x text; begin execute q into x; return false; exception when sqlstate ''22021'' then return true; end'")?
+    assert query("select bool_and(pg_temp.refused(format('select with_zero(%s, %s, %L)', n, i, w))) from generate_series(1, 40) n, generate_series(0, n - 1) i, unnest(array[true, false]) w")? == "t"
+    assert query("select bool_and(octet_length(with_zero(n, -1, w)) = n * (1 + w::int)) from generate_series(0, 40) n, unnest(array[true, false]) w")? == "t"
+    assert query("select lent_zero(true) || pg_temp.refused('select lent_zero(false)')")? == "no zerotrue"
+}
 
 @pg.fn pub fn as_name(cx: pgood.Context, s: str) -> pgood.Name from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.name(s)? }
 @pg.fn pub fn name_length(n: pgood.Name) -> i32 needs { pgood.Mem } fails { pgood.Error } { n.as_str()?.len().to_i32() }

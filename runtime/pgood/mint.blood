@@ -10,39 +10,54 @@ namespace pgood
 @derive(Copy) @repr(C) priv struct Str { v: view str }
 @derive(Copy) @repr(C) priv struct Ref<T> { v: view T }
 
-@inline priv fn aim(p: u64, n: u64) -> u64 needs { std.Unsafe, Core } {
+@inline(always) priv fn aim(p: u64, n: u64) -> u64 needs { std.Unsafe, Core } {
     let s = Core.slot().raw()
     std.ffi.MutPtr.from_raw<Span>(s).write(Span { p, n })
     s
 }
-@inline pub fn lend_slice<L: ?Discard, T: Copy>(at: L, p: u64, n: u64) -> [T] from { at } needs { std.Unsafe, Core } { std.ffi.Ptr.from_raw<Slice<T>>(aim(p, n)).read().v }
+@inline(always) pub fn lend_slice<L: ?Discard, T: Copy>(at: L, p: u64, n: u64) -> [T] from { at } needs { std.Unsafe, Core } { std.ffi.Ptr.from_raw<Slice<T>>(aim(p, n)).read().v }
 /// The bytes must be UTF-8.
-@inline pub fn lend_str<L: ?Discard>(at: L, p: u64, n: u64) -> view str from { at } needs { std.Unsafe, Core } { std.ffi.Ptr.from_raw<Str>(aim(p, n)).read().v }
-@inline pub fn lend<L: ?Discard, T: ?Discard>(at: L, p: u64) -> view T from { at } needs { std.Unsafe, Core } { std.ffi.Ptr.from_raw<Ref<T>>(aim(p, 1)).read().v }
+@inline(always) pub fn lend_str<L: ?Discard>(at: L, p: u64, n: u64) -> view str from { at } needs { std.Unsafe, Core } { std.ffi.Ptr.from_raw<Str>(aim(p, n)).read().v }
+@inline(always) pub fn lend<L: ?Discard, T: ?Discard>(at: L, p: u64) -> view T from { at } needs { std.Unsafe, Core } { std.ffi.Ptr.from_raw<Ref<T>>(aim(p, 1)).read().v }
 /// For the private field of an owner, whose own methods say how long it lasts.
-@inline pub fn standing<T: ?Discard>(p: u64) -> view T from {} needs { std.Unsafe, Core } { std.ffi.Ptr.from_raw<Ref<T>>(aim(p, 1)).read().v }
+@inline(always) pub fn standing<T: ?Discard>(p: u64) -> view T from {} needs { std.Unsafe, Core } { std.ffi.Ptr.from_raw<Ref<T>>(aim(p, 1)).read().v }
 
 /// Where the elements are. Use it while their owner is a parameter: Blood drops a local after its last use, which can be
 /// before a call that was given only the address.
-@inline pub fn address_of<T: Copy>(v: [T]) -> u64 needs { std.Unsafe, Core } {
+@inline(always) pub fn address_of<T: Copy>(v: [T]) -> u64 needs { std.Unsafe, Core } {
     let s = Core.slot().raw()
     std.ffi.MutPtr.from_raw<Slice<T>>(s).write(Slice { v })
     std.ffi.MutPtr.from_raw<Span>(s).read().p
 }
-@inline pub fn address_of_one<T: ?Discard>(x: view T) -> u64 needs { std.Unsafe, Core } {
+@inline(always) pub fn address_of_one<T: ?Discard>(x: view T) -> u64 needs { std.Unsafe, Core } {
     let s = Core.slot().raw()
     std.ffi.MutPtr.from_raw<Ref<T>>(s).write(Ref { v: x })
     std.ffi.MutPtr.from_raw<Span>(s).read().p
 }
 /// The same for elements that cannot be copied. Their bytes may be moved, never doubled.
-@inline pub fn address_in<T>(v: [T]) -> u64 needs { std.Unsafe, Core } {
+@inline(always) pub fn address_in<T>(v: [T]) -> u64 needs { std.Unsafe, Core } {
     let s = Core.slot().raw()
     std.ffi.MutPtr.from_raw<Slice<T>>(s).write(Slice { v })
     std.ffi.MutPtr.from_raw<Span>(s).read().p
 }
-priv fn copy_words(to: u64, from: u64, n: u64) needs { std.Unsafe } {
-    let (x, y) = (std.ffi.MutPtr.from_raw<u8>(to), std.ffi.Ptr.from_raw<u8>(from))
-    for i in 0..n { x.write_at(i, y.read_at(i)) }
+@inline(always) priv fn copy_words(to: u64, from: u64, n: u64) needs { std.Unsafe } {
+    // Pieces of bytes may lie at any address, unlike numbers. The last one overlaps the one before it.
+    if n >= 16 {
+        let (x, y) = (std.ffi.MutPtr.from_raw<[u8; 16]>(to), std.ffi.Ptr.from_raw<[u8; 16]>(from))
+        for i in 0..n / 16 { x.write_at(i, y.read_at(i)) }
+        if n % 16 != 0 { std.ffi.MutPtr.from_raw<[u8; 16]>(to + n - 16).write(std.ffi.Ptr.from_raw<[u8; 16]>(from + n - 16).read()) }
+    } else if n >= 8 {
+        let last = std.ffi.Ptr.from_raw<[u8; 8]>(from + n - 8).read()
+        std.ffi.MutPtr.from_raw<[u8; 8]>(to).write(std.ffi.Ptr.from_raw<[u8; 8]>(from).read())
+        std.ffi.MutPtr.from_raw<[u8; 8]>(to + n - 8).write(last)
+    } else if n >= 4 {
+        let last = std.ffi.Ptr.from_raw<[u8; 4]>(from + n - 4).read()
+        std.ffi.MutPtr.from_raw<[u8; 4]>(to).write(std.ffi.Ptr.from_raw<[u8; 4]>(from).read())
+        std.ffi.MutPtr.from_raw<[u8; 4]>(to + n - 4).write(last)
+    } else {
+        let (x, y) = (std.ffi.MutPtr.from_raw<u8>(to), std.ffi.Ptr.from_raw<u8>(from))
+        for i in 0..n { x.write_at(i, y.read_at(i)) }
+    }
 }
 priv fn swap_words(a: u64, b: u64, n: u64) needs { std.Unsafe } {
     let (x, y) = (std.ffi.MutPtr.from_raw<u64>(a), std.ffi.MutPtr.from_raw<u64>(b))

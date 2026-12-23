@@ -47,11 +47,12 @@ pub fn key_order(a: str, b: str) -> Ordering { if a.len() == b.len() { std.bytes
 /// The place of a key, by binary search.
 pub fn Store.find(s: Store, key: str) -> Option<u64> {
     let (low, high): (u64, u64) = (0, s.len())
+    let keys: [u8] = s.text
     while low < high {
         let middle = (low + high) / 2
         let (from, to) = s.key_span(middle)
         // As `key_order`, but it reads the key only if the lengths are equal.
-        match if to - from == key.len() { std.bytes.cmp(s.text[from..to], key) } else { (to - from).cmp(key.len()) } {
+        match if to - from == key.len() { std.bytes.cmp(keys[from..to], key) } else { (to - from).cmp(key.len()) } {
             .Less => low = middle + 1
             .Equal => return .Some(middle)
             .Greater => high = middle
@@ -62,67 +63,101 @@ pub fn Store.find(s: Store, key: str) -> Option<u64> {
 /// The value of a key. `.None` if it is NULL or not there.
 pub fn Store.get(s: Store, key: str) -> Option<view str> from { s } { if s.find(key) is .Some(i) { s.value(i) } else { .None } }
 
-/// A map that is being made. Its keys come in order.
-struct Builder { key_ends: Vec<u8> = [], value_ends: Vec<u8> = [], keys: str = "", values: str = "" }
-fn Builder.add(mut b: Builder, key: str, value: Option<view str>) {
-    b.keys.push(key)
-    b.key_ends.push_u32_le(b.keys.len().to_u32())
-    if value is .Some(v) { b.values.push(v) }
-    b.value_ends.push_u32_le(b.values.len().to_u32() | (if value is .None { NULL } else { 0 }))
-}
-fn Builder.done(move b: Builder) -> NewStore {
-    let Builder { key_ends, value_ends, keys, values } = move b
-    key_ends.push_bytes(value_ends)
-    keys.push(values)
-    NewStore { ends: key_ends, text: keys }
+/// The pairs `from..to` of a map.
+@derive(Copy) pub struct Run { s: Store, from: u64, to: u64 }
+/// Where the text of its keys, or of its values, is.
+fn Run.span(r: Run, values: bool) -> (u64, u64) { let first = if values { r.s.len() } else { 0 }
+    (if r.from == 0 { 0 } else { r.s.after(first + r.from - 1) }, r.s.after(first + r.to - 1)) }
+fn Run.text(r: Run, values: bool) -> view str from { r } { let (from, to) = r.span(values)
+    let before = if values { r.s.keys_len() } else { 0 }
+    r.s.text[before + from..before + to] }
+
+/// A map as the parts of others that it consists of, in the order of its keys.
+pub struct Runs { all: Vec<Run> = [] }
+fn Runs.add(mut r: Runs, s: Store, from: u64, to: u64) { if from < to { r.all.push(Run { s, from, to }) } }
+/// All keys come before all values. A run is copied in one piece, and only the places where its words end are counted anew.
+pub fn Runs.store(r: Runs) -> NewStore {
+    let (count, room): (u64, u64) = (0, 0)
+    for x in r.all { count += x.to - x.from
+        for values in [false, true] { let (from, to) = x.span(values)
+            room += to - from } }
+    let (ends, text): (Vec<u8>, str) = (Vec.with_capacity_u8(8 * count), std.text.with_capacity(room))
+    for values in [false, true] { let start = text.len()
+        for x in r.all {
+            let moved = (text.len() - start).to_u32().wrapping_sub(x.span(values).0.to_u32())
+            text.push(x.text(values))
+            let first = if values { x.s.len() } else { 0 }
+            for i in first + x.from..first + x.to { let end = x.s.end(i)
+                ends.push_u32_le((end & ~NULL).wrapping_add(moved) | (end & NULL)) }
+        }
+    }
+    NewStore { ends, text }
 }
 
 /// Of a key that is there twice, the first counts.
 pub fn Store.of(move pairs: Vec<(str, Option<str>)>) -> NewStore {
     pairs.sort_by { a, b => key_order(a.0, b.0) }
     pairs.dedup_by { a, b => a.0 == b.0 }
-    let out = Builder {}
-    for (key, value) in pairs { out.add(key, if value is .Some(v) { .Some(v) } else { .None }) }
-    out.done()
+    let out = NewStore { ends: [], text: "" }
+    for (key, _) in pairs { out.text.push(key)
+        out.ends.push_u32_le(out.text.len().to_u32()) }
+    let keys = out.text.len()
+    for (_, value) in pairs { if value is .Some(v) { out.text.push(v) }
+        out.ends.push_u32_le((out.text.len() - keys).to_u32() | (if value is .None { NULL } else { 0 })) }
+    out
 }
 
-/// Calls `f` with each place in `a` and the place of the same key in `b`.
-fn matched(a: Store, b: Store, f: (u64, Option<u64>) -> ()) {
-    let j: u64 = 0
-    for i in 0..a.len() {
-        while j < b.len() && key_order(b.key(j), a.key(i)) is .Less { j += 1 }
-        f(i, if j < b.len() && a.key(i) == b.key(j) { .Some(j) } else { .None })
-    }
+/// The first place from `from` on whose key is not before `key`. It looks near `from` first, so a merge takes no more steps than there are pairs.
+fn Store.place(s: Store, from: u64, key: str) -> u64 {
+    let (low, step): (u64, u64) = (from, 1)
+    while low + step <= s.len() && key_order(s.key(low + step - 1), key) is .Less { low += step
+        step *= 2 }
+    let high = std.num.min(low + step - 1, s.len())
+    while low < high { let middle = (low + high) / 2
+        if key_order(s.key(middle), key) is .Less { low = middle + 1 } else { high = middle } }
+    low
 }
 /// The pairs of both. If both have a key, `b` has the value.
-pub fn Store.with(a: Store, b: Store) -> NewStore {
-    let out = Builder {}
-    let (i, j): (u64, u64) = (0, 0)
-    while i < a.len() || j < b.len() {
-        let order = if i == a.len() { Ordering.Greater } else if j == b.len() { Ordering.Less } else { key_order(a.key(i), b.key(j)) }
-        if order is .Less { out.add(a.key(i), a.value(i)) } else { out.add(b.key(j), b.value(j)) }
-        if !(order is .Greater) { i += 1 }
-        if !(order is .Less) { j += 1 }
+pub fn Store.with(a: Store, b: Store) -> Runs from { a, b } {
+    let (out, i): (Runs, u64) = (Runs {}, 0)
+    for j in 0..b.len() {
+        let at = a.place(i, b.key(j))
+        out.add(a, i, at)
+        out.add(b, j, j + 1)
+        i = if at < a.len() && a.key(at) == b.key(j) { at + 1 } else { at }
     }
-    out.done()
+    out.add(a, i, a.len())
+    out
 }
 /// The pairs whose keys are not in `keys`.
-pub fn Store.without(s: Store, keys: Store) -> NewStore {
-    let out = Builder {}
-    matched(s, keys) { i, j => if j is .None { out.add(s.key(i), s.value(i)) } }
-    out.done()
-}
+pub fn Store.without(s: Store, keys: Store) -> Runs from { s } { s.except(keys, { i, j => true }) }
 /// The pairs that `other` does not have, or not with this value.
-pub fn Store.minus(s: Store, other: Store) -> NewStore {
-    let out = Builder {}
-    matched(s, other) { i, j => if !(j is .Some(at) && s.value(i) == other.value(at)) { out.add(s.key(i), s.value(i)) } }
-    out.done()
+pub fn Store.minus(s: Store, other: Store) -> Runs from { s } { s.except(other, { i, j => s.value(i) == other.value(j) }) }
+/// The pairs but those that `other` has at `j`, if `drop` says so.
+fn Store.except(s: Store, other: Store, drop: (u64, u64) -> bool) -> Runs from { s } {
+    let (out, from, i): (Runs, u64, u64) = (Runs {}, 0, 0)
+    for j in 0..other.len() {
+        i = s.place(i, other.key(j))
+        if i == s.len() { break }
+        if s.key(i) == other.key(j) && drop(i, j) { out.add(s, from, i)
+            from = i + 1 }
+    }
+    out.add(s, from, s.len())
+    out
+}
+/// The pairs but the one with this key.
+pub fn Store.but(s: Store, key: str) -> Runs from { s } {
+    let .Some(i) = s.find(key) else { return Runs { all: [Run { s, from: 0, to: s.len() }] } }
+    let out = Runs {}
+    out.add(s, 0, i)
+    out.add(s, i + 1, s.len())
+    out
 }
 /// The pairs whose keys are in `keys`.
-pub fn Store.slice(s: Store, keys: Store) -> NewStore {
-    let out = Builder {}
-    for i in 0..keys.len() { if s.find(keys.key(i)) is .Some(at) { out.add(s.key(at), s.value(at)) } }
-    out.done()
+pub fn Store.slice(s: Store, keys: Store) -> Runs from { s } {
+    let out = Runs {}
+    for j in 0..keys.len() { if s.find(keys.key(j)) is .Some(i) { out.add(s, i, i + 1) } }
+    out
 }
 /// Whether it has every pair of `other`.
 pub fn Store.contains(s: Store, other: Store) -> bool {

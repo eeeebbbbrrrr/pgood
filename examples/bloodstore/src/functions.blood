@@ -65,7 +65,7 @@ pub fn slice_array(m: Store, keys: [Option<str>]) -> Vec<Option<str>> {
 
 /// The pairs of some keys.
 @pg.fn(name: "slice", immutable, parallel_safe)
-pub fn slice_of(m: Store, keys: [Option<str>]) -> NewStore { m.slice(key_set(keys).view()) }
+pub fn slice_of(m: Store, keys: [Option<str>]) -> NewStore { m.slice(key_set(keys).view()).store() }
 
 /// Whether it has one of the keys.
 @pg.fn(immutable, parallel_safe) @pg.operator(name: "?|", restrict: "contsel", join: "contjoinsel")
@@ -99,15 +99,15 @@ pub fn each(m: Store, row: (view str, Option<view str>) -> () fails E) fails { E
 
 /// The pairs of both. If both have a key, the right one has the value.
 @pg.fn(name: "hs_concat", immutable, parallel_safe) @pg.operator(name: "||")
-pub fn concat(a: Store, b: Store) -> NewStore { a.with(b) }
+pub fn concat(a: Store, b: Store) -> NewStore { a.with(b).store() }
 
 @pg.fn(name: "delete", immutable, parallel_safe) @pg.operator(name: "-")
-pub fn delete_key(m: Store, key: view str) -> NewStore { m.without(Store.of([(key.to_owned(), .None)]).view()) }
+pub fn delete_key(m: Store, key: view str) -> NewStore { m.but(key).store() }
 @pg.fn(name: "delete", immutable, parallel_safe) @pg.operator(name: "-")
-pub fn delete_keys(m: Store, keys: [Option<str>]) -> NewStore { m.without(key_set(keys).view()) }
+pub fn delete_keys(m: Store, keys: [Option<str>]) -> NewStore { m.without(key_set(keys).view()).store() }
 /// The pairs that the other does not have, or not with this value.
 @pg.fn(name: "delete", immutable, parallel_safe) @pg.operator(name: "-")
-pub fn delete_pairs(m: Store, pairs: Store) -> NewStore { m.minus(pairs) }
+pub fn delete_pairs(m: Store, pairs: Store) -> NewStore { m.minus(pairs).store() }
 
 // ---- compare it
 

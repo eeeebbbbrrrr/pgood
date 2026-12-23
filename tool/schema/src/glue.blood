@@ -125,13 +125,21 @@ priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
         then = "\tInitMaterializedSRF(fcinfo, ${if columns.len() == 1 && g.own.fields(columns).is_none() { "MAT_SRF_USE_EXPECTED_DESC" } else { "0" }});\n"
     } }
     let call = "${i.full_name()}(${std.text.join(args, ", ")})$rows${if i.fallible { "?" } else { "" }}"
+    let left = lent_text(result.text) && given.all({ p => p.mode != .Mut && g.own.outlasts(g.own.full(i.namespace_, p.ty.text)) })
+    if left { out.value = out.value.replace("pgood.text_out(", "pgood.text_left(") }
     if out.value != "x" { call = "let x = $call; ${out.value}" }
     if out.typed { params.push("oid_: u32"); c_types.push("Oid"); c_args.push("get_func_rettype(fcinfo->flinfo->fn_oid)") }
     let anchors = if args.any({ a => a.contains("cx_") }) { "let h_ = pgood.here(); let cx_ = h_.cx(); " } else { "" }
     let body = "$anchors${if fallible { "try { $setup$call } catch { e => { pgood.hand_over(e); ${out.zero} } }" } else { call }}"
     g.blood.push("@export(\"$symbol\") pub fn $symbol(${std.text.join(params, ", ")})${if out.abi == "()" { "" } else { " -> ${out.abi}" }} ${g.provided(body)}\n")
-    g.entry(symbol, out.c, c_types, c_args, out.made, before, then, if out.nullable { "; fcinfo->isnull = c_.isnull" } else { "" })
+    g.entry_with(symbol, out.c, c_types, c_args, out.made, before, then, if out.nullable { "; fcinfo->isnull = c_.isnull" } else { "" }, if !left { "" } else if out.nullable { "\tif (!fcinfo->isnull)\n\t\tret = PointerGetDatum(PGOOD_TEXT());\n" } else { "\tret = PointerGetDatum(PGOOD_TEXT());\n" })
     if i.role == .Test { g.tests.push("create function pgood_tests.\"${i.name}\"() returns void language c as :library, 'entry_$symbol';\n") }
+}
+priv fn lent_text(t: str) -> bool { t.trim() == "view str" || (inside(t.trim(), "Option<", ">") ?? "") == "view str" }
+/// Whether what a parameter of this type lends is still there when Blood has returned: it lies in Postgres's memory.
+priv fn Owns.outlasts(o: Owns, typ: str) -> bool {
+    let t = unviewed(inside(typ, "Option<", ">") ?? typ)
+    t == "str" || t == "[u8]" || t == "pgood.Context" || by_value(t).is_some() || handle(t).is_some() || o.in_pieces(t).is_some() || o.form(t) is .Some(.Laid { .. })
 }
 /// The parameters of an author's function: `params` and `types` of the export, in Blood and in C, `gives` and `before` what C
 /// passes, `args` what Blood calls the function with, `setup` what it does before. `nulls`: the parameters that must not be
@@ -175,11 +183,13 @@ fail g.own.not_taken(typ, p.ty) }
 
 /// The C function that Postgres calls, which calls the export `symbol`. `made` makes a Datum of what that returns. `before` is
 /// among the declarations, `then` ahead of the call, and `after` runs with it.
-pub fn Glue.entry(mut g: Glue, symbol: str, returns: str, types: Vec<str>, args: Vec<str>, made: str, before: str, then: str, after: str) {
+pub fn Glue.entry(mut g: Glue, symbol: str, returns: str, types: Vec<str>, args: Vec<str>, made: str, before: str, then: str, after: str) { g.entry_with(symbol, returns, types, args, made, before, then, after, "") }
+/// `last` runs when Blood has returned.
+priv fn Glue.entry_with(mut g: Glue, symbol: str, returns: str, types: Vec<str>, args: Vec<str>, made: str, before: str, then: str, after: str, last: str) {
     let entry = "entry_$symbol"
     let call = "$symbol(${std.text.join(args, ", ")})"
     if returns != "void" { call = "ret = $made${if made.ends_with("GetDatum") { "($call)" } else { call }}" }
-    g.c.push("\nextern $returns $symbol(${if types.is_empty() { "void" } else { std.text.join(types, ", ") }});\nPG_FUNCTION_INFO_V1($entry);\nDatum\n$entry(PG_FUNCTION_ARGS)\n{\n$before\tDatum\t\tret = 0;\n\n$then\tPGOOD_ENTER($call$after, pgood_raise);\n\treturn ret;\n}\n")
+    g.c.push("\nextern $returns $symbol(${if types.is_empty() { "void" } else { std.text.join(types, ", ") }});\nPG_FUNCTION_INFO_V1($entry);\nDatum\n$entry(PG_FUNCTION_ARGS)\n{\n$before\tDatum\t\tret = 0;\n\n$then\tPGOOD_ENTER($call$after, pgood_raise);\n$last\treturn ret;\n}\n")
     g.exports.push(entry.clone())
     g.exports.push("pg_finfo_$entry")
 }

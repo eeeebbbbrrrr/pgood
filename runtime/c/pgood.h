@@ -2,6 +2,7 @@
 #include "postgres.h"
 #include "fmgr.h"
 #include "miscadmin.h"
+#include "utils/builtins.h"
 #include "utils/memutils.h"
 
 /* One call from Postgres into Blood. Blood decides what waits in `error`; C only raises it. */
@@ -16,7 +17,8 @@ typedef struct PgoodCall
 } PgoodCall;
 
 extern PgoodCall *pgood_call;
-extern uint64 pgood_slot[2];	/* an address and a length, which Blood reads back as a view (03, section 13.1) */
+extern uint64 pgood_slot[3];	/* an address and a length, which Blood reads back as a view (03, section 13.1); 1 if the
+								 * database is known to be UTF-8 */
 extern uint64 pgsys_session;	/* Blood: the values that it keeps for the session (held.blood) */
 extern ErrorData *pgood_catch(MemoryContext cxt);
 extern void pgood_report(void);	/* Blood: what a callback that must not raise does with an error */
@@ -36,6 +38,9 @@ extern void pgood_raise(void) __attribute__((noreturn));
 	CALL; \
 	if (unlikely(c_.error)) { FAILED(); } \
 	pgood_call = c_.outer
+
+/* After PGOOD_ENTER, for a text that Blood only has a view of. No frame of Blood is left, so no guard is needed. */
+#define PGOOD_TEXT() cstring_to_text_with_len((const char *) pgood_slot[0], (int) pgood_slot[1])
 
 /* For an input function: where its caller wants an error to be noted and not raised, or 0. */
 #if PG_VERSION_NUM >= 160000

@@ -53,16 +53,16 @@ pub fn Name.datum(n: Name) -> pgsys.Datum { pgsys.Datum { v: n.d } }
 priv fn varlena(d: u64) -> std.ffi.MutPtr<pgsys.varlena> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(d) }
 @inline priv fn low_byte(d: u64) -> u8 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u8>(d).read() }
 /// Where the contents are, and how long they are. The header says it alone if the value is here in one piece: of four bytes
-/// if its lowest two bits are 0, of one byte if it is odd and more than 1. Asking Postgres costs more than a short read. A copy is made only of what is compressed or stored elsewhere, in the
-/// current context.
-@inline priv fn opened(d: u64) -> (u64, u64) needs { pgsys.Raw } fails { Error } {
+/// if its lowest two bits are 0, of one byte if it is odd and more than 1. Asking Postgres costs more than a short read. A copy
+/// is made only of what is compressed or stored elsewhere, in the current context.
+@inline(always) priv fn opened(d: u64) -> (u64, u64) needs { pgsys.Raw } fails { Error } {
+    let d = if in_row(d) { d } else { pgsys.pg_detoast_datum_packed(varlena(d))?.raw() }
     let b = low_byte(d)
-    if b & 3 == 0 { return (d + HEADER, (std.ffi.Ptr.from_raw<u32>(d).read() >> 2).to_u64() - HEADER) }
-    if b & 1 == 1 && b != 1 { return (d + 1, (b >> 1).to_u64() - 1) }
-    let p = pgsys.pg_detoast_datum_packed(varlena(d))?
-    // Untyped, because from 19 these are functions of a void pointer.
-    (pgsys.VARDATA_ANY(std.ffi.MutPtr.from_raw(p.raw())).raw(), pgsys.VARSIZE_ANY_EXHDR(std.ffi.MutPtr.from_raw(p.raw())))
+    if b & 1 == 1 { (d + 1, (b >> 1).to_u64() - 1) } else { (d + HEADER, (std.ffi.Ptr.from_raw<u32>(d).read() >> 2).to_u64() - HEADER) }
 }
+/// Whether the value is all there, and not compressed.
+@inline(always) priv fn in_row(d: u64) -> bool needs { std.Unsafe } { let b = low_byte(d)
+    b & 3 == 0 || b & 1 == 1 && b != 1 }
 priv fn length_at(p: u64) -> u64 needs { std.Unsafe } {
     let at = std.ffi.Ptr.from_raw<u8>(p)
     let n: u64 = 0
@@ -77,7 +77,13 @@ priv fn length_at(p: u64) -> u64 needs { std.Unsafe } {
     let (q, m) = readable(p, n)?
     lend_str<Context>(cx, q, m)
 }
-@inline priv fn is_utf8() -> bool needs { pgsys.Raw } { pgsys.GetDatabaseEncoding() == pgsys.PG_UTF8.to_i32() }
+/// Postgres is asked until it says yes: before a process has a database, it says no.
+@inline(always) priv fn is_utf8() -> bool needs { pgsys.Raw } { Core.slot().read_at(2) != 0 || ask_utf8() }
+@cold priv fn ask_utf8() -> bool needs { pgsys.Raw } {
+    let yes = pgsys.GetDatabaseEncoding() == pgsys.PG_UTF8.to_i32()
+    if yes { Core.slot().write_at(2, 1) }
+    yes
+}
 priv fn readable(p: u64, n: u64) -> (u64, u64) needs { pgsys.Raw } fails { Error } {
     if is_ascii(p, n) { return (p, n) }
     // Checks the bytes of a SQL_ASCII database, and returns their own address.
@@ -86,10 +92,26 @@ priv fn readable(p: u64, n: u64) -> (u64, u64) needs { pgsys.Raw } fails { Error
 }
 priv fn is_ascii(p: u64, n: u64) -> bool needs { std.Unsafe, Core } { std.bytes.find_non_ascii(lend_slice<u64, u8>(p, p, n), 0, n) == n }
 @inline pub fn bytes_in(cx: Context, p: u64, n: u64) -> [u8] from { cx } needs { std.Unsafe, Core } { lend_slice<Context, u8>(cx, p, n) }
+/// Most texts are short, and for those a call costs more than the search.
+@inline priv fn has_zero(p: u64, n: u64) -> bool needs { std.Unsafe, Core } {
+    let s = lend_slice<u64, u8>(p, p, n)
+    if n > 32 { return std.bytes.find_byte(s, 0, n, 0) != n }
+    if n >= 8 {
+        let found = zero_in(std.bytes.load_u64_le(s, n - 8))
+        for i in 0..n / 8 { found = found | zero_in(std.bytes.load_u64_le(s, 8 * i)) }
+        return found != 0
+    }
+    if n >= 4 { return zero_in(std.bytes.load_u32_le(s, 0).to_u64() | (std.bytes.load_u32_le(s, n - 4).to_u64() << 32)) != 0 }
+    let zero = false
+    for i in 0..n { zero = zero || s[i] == 0 }
+    zero
+}
+/// Not 0 if one of the 8 bytes is.
+@inline(always) @overflow(wrap) priv fn zero_in(w: u64) -> u64 { (w - 0x0101010101010101) & ~w & 0x8080808080808080 }
 /// The address and length of `s` in the server's encoding, valid as long as `s` and the current context.
 @inline priv fn to_server(s: str) -> (u64, u64) needs { pgsys.Raw } fails { Error } {
     let (p, n) = (address_of<u8>(s), s.len())
-    if std.bytes.find_byte(s, 0, n, 0) != n { no_zero_byte()? }
+    if has_zero(p, n) { no_zero_byte()? }
     if is_utf8() { return (p, n) }
     converted_at(p, n)?
 }
@@ -105,6 +127,14 @@ priv fn converted_at(p: u64, n: u64) -> (u64, u64) needs { pgsys.Raw } fails { E
 
 @inline pub fn text_out(s: str) -> u64 needs { pgsys.Raw } fails { Error } { let (p, n) = to_server(s)?
     varlena_of(p, n)? }
+/// The same for a text that outlives the call, because it lies in an argument or a context. The entry point makes the value from
+/// `pgood_slot` after Blood has returned (`PGOOD_TEXT`), which saves the guard. Nothing may use the slot in between.
+@inline pub fn text_left(s: view str) -> u64 needs { pgsys.Raw } fails { Error } {
+    let (p, n) = to_server(s)?
+    if n > pgsys.MaxAllocSize - 4 { too_long(n)? }
+    let _ = aim(p, n)
+    1
+}
 /// A `bytea` has the form of a `text`.
 @inline pub fn bytes_out(b: [u8]) -> u64 needs { pgsys.Raw } fails { Error } { varlena_of(address_of<u8>(b), b.len())? }
 @inline priv fn varlena_of(p: u64, n: u64) -> u64 needs { pgsys.Raw } fails { Error } {
