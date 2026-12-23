@@ -1,0 +1,3 @@
+/// Programs that must not compile. ../src/live_tests.blood builds them, and compares what Blood says with what each
+/// function has above it.
+Package { name: "misuse", src: "src", ffi: Ffi {}, deps: [Dep { name: "pgsys", allow_ffi: true }] }

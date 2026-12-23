@@ -47,3 +47,43 @@ test "each major has the code that its gates give it" {
         }
     }
 }
+
+/// `NAME CODE` of every function with `// refused: CODE` above it, in order of name.
+fn expected(file: str) -> Vec<str> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(file) catch { _ => "" }
+    let out: Vec<str> = []
+    let code = ""
+    for line in text.split("\n") {
+        if line.starts_with("// refused: ") { code = line[12..line.len()].clone() }
+        else if !code.is_empty() { out.push("${line[7..line.find("(") ?? 7]} $code"); code = "" }
+    }
+    out
+}
+/// The same from `[access] rejected live_view: why (misuse:misuse.in_a_map) at src/..`.
+fn refused(report: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in report.split("\n") {
+        let halves = line.split("] rejected ")
+        if halves.len() < 2 { continue }
+        let rest = halves[1].clone()
+        let code = rest.split(" ")[0].replace(":", "")
+        let parts = rest.split("misuse.")
+        out.push("${if parts.len() < 2 { rest } else { parts[1].split(")")[0].clone() }} $code")
+    }
+    out
+}
+test "what must not compile does not, for the reason that is written above it" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        assert pgood("misuse", []).0 == "code(0)"            // Blood builds what is used. This has made the workspace.
+        let c = std.sys.argv_command([std.sys.Env.var("PGOOD_BLOOD") ?? "blood", "check", "--all-errors"])
+        c.cwd = "misuse/.pgood/pg18/ws"
+        c.stdout = .Capture
+        c.stderr = .Capture
+        let r = try { std.sys.Process.run_status(c)? } catch { _ => { assert false; return } }
+        let want = expected("misuse/src/contexts.blood")
+        for x in expected("misuse/src/values.blood") { want.push(x.clone()) }
+        let got = refused("${r.stdout}${r.stderr}")
+        want.sort(); got.sort()
+        assert want.len() > 30 && std.text.join(got, "\n") == std.text.join(want, "\n")
+    }
+}

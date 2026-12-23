@@ -1,0 +1,99 @@
+/// Nothing in Postgres's memory can be used when that memory is gone (02 section 6).
+namespace misuse
+
+pub fn len(t: pgood.Text) -> u64 needs { pgood.Mem } fails { pgood.Error } { t.as_str()?.len() }
+pub fn count(s: str) -> u64 { s.len() }
+pub struct Pair { key: pgood.Text, n: u64 }
+/// Without a test there is nothing to build.
+@pg.test pub fn passes() { }
+
+// refused: live_view
+pub fn text_after_reset(mut c: pgood.Child) -> u64 needs { pgood.Mem } fails { pgood.Error } {
+    let t = c.cx().text("a")?
+    c.reset()
+    len(t)?
+}
+// refused: live_view
+pub fn text_after_delete(move c: pgood.Child) -> u64 needs { pgood.Mem } fails { pgood.Error } {
+    let t = c.cx().text("a")?
+    c.delete()
+    len(t)?
+}
+// refused: live_view
+pub fn view_after_reset(mut c: pgood.Child) -> u64 needs { pgood.Mem } fails { pgood.Error } {
+    let s = c.cx().text("a")?.as_str()?
+    c.reset()
+    count(s)
+}
+// refused: live_view
+pub fn context_after_delete(move c: pgood.Child) -> u64 needs { pgood.Mem } fails { pgood.Error } {
+    let cx = c.cx()
+    c.delete()
+    cx.used()
+}
+// refused: live_view
+pub fn in_a_tuple(mut c: pgood.Child) -> u64 needs { pgood.Mem } fails { pgood.Error } {
+    let t = (c.cx().text("a")?, 1u64)
+    c.reset()
+    len(t.0)?
+}
+// refused: live_view
+pub fn in_an_option(mut c: pgood.Child) -> u64 needs { pgood.Mem } fails { pgood.Error } {
+    let t: Option<pgood.Text> = .Some(c.cx().text("a")?)
+    c.reset()
+    match t { .Some(t) => len(t)?, .None => 0 }
+}
+// refused: live_view
+pub fn in_a_list(mut c: pgood.Child) -> u64 needs { pgood.Mem } fails { pgood.Error } {
+    let v: Vec<pgood.Text> = [c.cx().text("a")?]
+    c.reset()
+    len(v[0])?
+}
+// refused: live_view
+pub fn in_a_map(mut c: pgood.Child) -> u64 needs { pgood.Mem } fails { pgood.Error } {
+    let m: Map<u64, pgood.Text> = Map.new()
+    m.insert(1, c.cx().text("a")?)
+    c.reset()
+    match m.lookup(1) { .Some(t) => len(t)?, .None => 0 }
+}
+// refused: live_view
+pub fn in_a_struct(mut c: pgood.Child) -> u64 needs { pgood.Mem } fails { pgood.Error } {
+    let p = Pair { key: c.cx().text("a")?, n: 1 }
+    c.reset()
+    len(p.key)?
+}
+// refused: live_view
+pub fn elements_after_reset(mut c: pgood.Child, a: pgood.Bytea) -> u64 needs { pgood.Mem } fails { pgood.Error } {
+    let b = a.copy_to(c.cx())?.as_bytes()?
+    c.reset()
+    b.len()
+}
+// refused: live_view
+pub fn returned_as_the_parents(cx: pgood.Context) -> pgood.Text from { cx } needs { pgood.Mem } fails { pgood.Error } {
+    let c = cx.child()?
+    defer c.delete()
+    c.cx().text("a")?
+}
+// refused: view_escapes
+pub fn returned_as_anothers(cx: pgood.Context, other: pgood.Context) -> pgood.Text from { cx } needs { pgood.Mem } fails { pgood.Error } { other.text("a")? }
+// refused: view_escapes
+pub fn out_of_scratch(cx: pgood.Context) -> u64 needs { pgood.Mem } fails { pgood.Error } { len(cx.scratch() { c => c.text("a")? }?)? }
+// refused: linear_not_consumed
+pub fn forgotten(cx: pgood.Context) needs { pgood.Mem } fails { pgood.Error } { let _c = cx.child()? }
+// refused: linear_not_consumed
+pub fn forgotten_when_it_fails(cx: pgood.Context) needs { pgood.Mem } fails { pgood.Error } {
+    let c = cx.child()?
+    let _ = c.cx().text("a")?
+    c.delete()
+}
+// refused: use_after_move
+pub fn deleted_twice(move c: pgood.Child) needs { pgood.Mem } {
+    c.delete()
+    c.delete()
+}
+// refused: use_after_move
+pub fn reset_after_it_was_kept(cx: pgood.Context, move c: pgood.Child) -> u64 needs { pgood.Mem } {
+    let kept = c.keep(cx)
+    c.reset()
+    kept.used()
+}
