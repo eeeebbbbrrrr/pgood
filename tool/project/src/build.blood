@@ -3,6 +3,10 @@ namespace project
 
 /// `flags`: the C compiler, and what it needs to compile against them. `blood`: Blood, told to use that compiler.
 pub struct Bindings { pub dir: str, pub flags: Vec<str>, pub blood: Vec<str> }
+/// Whether everything is made for AddressSanitizer. PGOOD_ASAN asks for it, with the path of clang's library for that. Ours: 06,
+/// section 9.4.
+priv fn Bindings.asan(b: Bindings) -> bool { b.flags.contains(ASAN[0]) }
+priv const ASAN: [str; 2] = ["-fsanitize=address", "-shared-libasan"]
 
 /// The bindings of one install, with their C compiled. Everyone who has the same install, runtime, tool and [bindings] shares them.
 pub fn bindings(p: base.Paths, i: postgres.Install, more: bindgen.More) -> Bindings needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } fails { base.Stop, std.sys.IoError } {
@@ -16,6 +20,8 @@ pub fn bindings(p: base.Paths, i: postgres.Install, more: bindgen.More) -> Bindi
     parts.push(reviewed.clone())
     let macros = base.read("${base.above(p.rules)}/macros.txt")?
     parts.push(macros.clone())
+    let asan = std.sys.Env.var("PGOOD_ASAN") is .Some(_)
+    if asan { parts.push("asan") }
     if more != (bindgen.More {}) {
         for h in more.headers { parts.push(h.clone()) }
         for d in more.include_dirs { parts.push(d.clone()) }
@@ -25,6 +31,7 @@ pub fn bindings(p: base.Paths, i: postgres.Install, more: bindgen.More) -> Bindi
     let dir = "${p.shared}/bindings/${base.key_of(parts)}"
     let r = bindgen.Request { major: i.major.to_u64(), out: dir.clone(), include_dir: i.include_dir.clone(), postgres: "${i.bin}/postgres", cppflags: i.cppflags.clone(), fixed: p.fixed.clone(), rules: base.read(p.rules)?, clang: clang.clone(), macros, contracts, reviewed, more: more.clone() }
     let b = Bindings { dir: dir.clone(), flags: r.flags(), blood: if clang == "clang" { [p.blood.clone()] } else { ["env", "BLOOD_CC=$clang", p.blood.clone()] } }
+    if asan { for f in ASAN { b.flags.push(f.clone()) } }
     let _ = base.once(dir) {
         std.sys.Stdio.eprintln("making bindings for ${i.version}")
         for l in bindgen.bind(r) catch {
@@ -384,7 +391,9 @@ pub fn Whole.compile(x: Whole, p: Project, w: Projected) -> Result<Vec<Fault>, b
 pub fn Whole.leave(x: Whole, mut w: Projected, all: Vec<Fault>) -> bool { w.leave(x.m, all) }
 pub fn Whole.keep(x: Whole) needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } { base.put("${x.out}/compiled", x.key)? }
 priv fn compiled(p: Project, w: Projected, m: Plan, b: Bindings, ws: str, how: Mode, inlines: bool, archive: str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, Faults } {
-    blood(p, w, m, b, ws, ["build", "glue", "--emit", "staticlib", "--host-trap", if how == .Dev { "--dev" } else { "--release" }, "--lto", if inlines { "full" } else { "off" }, if how == .Package { "--symbols" } else { "--json" }, "-o", archive.clone()], if how == .Package { "generic" } else { "" })?
+    let args: Vec<str> = ["build", "glue", "--emit", "staticlib", "--host-trap", if how == .Dev { "--dev" } else { "--release" }, "--lto", if inlines { "full" } else { "off" }, if how == .Package { "--symbols" } else { "--json" }, "-o", archive.clone()]
+    if b.asan() { args.push("--asan") }
+    blood(p, w, m, b, ws, args, if how == .Package { "generic" } else { "" })?
 }
 
 /// `Package` is a release for the machines of others: for every processor of its kind, and with its line numbers in files
@@ -420,7 +429,7 @@ pub fn build(p: Project, w: Projected, m: Plan, paths: base.Paths, i: postgres.I
     }
     base.put("$out/obj/entries.c", m.glue.c)?
     link.compile(b.flags, "$out/obj/entries.c", "$out/obj/entries.o", ["-ffile-prefix-map=$out/obj/=", "-ffile-prefix-map=${i.include_dir}/=postgres/", "-ffile-prefix-map=${paths.shared}/=pgood/", "-fdebug-compilation-dir=/${p.name}", if how == .Package { "-g" } else { "-g0" }])?
-    link.link(b.flags[0], "${i.bin}/postgres", m.glue.exports, if m.testing { ["${b.dir}/pgood-test.o", "${b.dir}/fault.o", "${b.dir}/wrappers.o", "$out/obj/entries.o", archive.clone()] } else { ["${b.dir}/pgood.o", "${b.dir}/wrappers.o", "$out/obj/entries.o", archive.clone()] }, library, inlines)?
+    link.link(b.flags[0], "${i.bin}/postgres", m.glue.exports, if m.testing { ["${b.dir}/pgood-test.o", "${b.dir}/fault.o", "${b.dir}/wrappers.o", "$out/obj/entries.o", archive.clone()] } else { ["${b.dir}/pgood.o", "${b.dir}/wrappers.o", "$out/obj/entries.o", archive.clone()] }, library, inlines, if b.asan() { [f.clone() for f in ASAN] } else { [] })?
     if how == .Package { link.split(library, r.debug)? }
     // A version that was renamed must not stay beside the new one.
     for e in std.sys.Fs.list(out)? { if e.name.ends_with(".sql") || e.name.ends_with(".control") { std.sys.Fs.remove("$out/${e.name}")? } }

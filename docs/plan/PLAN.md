@@ -227,7 +227,7 @@ Upgrades, packaging and proof on machines that are not ours.
 
 **Exit:** the pgrx examples that 05 §14 wants pass on every major. A tar package built in Debian, Ubuntu and RHEL-family containers installs, loads, upgrades and is removed. `ALTER EXTENSION UPDATE` from each earlier version equals a fresh install. A clean machine follows the tutorial with only the documented prerequisites.
 
-**State: upgrades, archives, `package`, the tutorial and `doctor` are done**, and so are `pgood regress` (TOOLING-13) and a test that compiles every block of the documentation (TOOLING-20). `pgood upgrade` writes the script from one version to the next and proves it (R20, CODEGEN-W13; it was planned for M8). An upgrade from each released version is compared with a new extension, and archives were tried in bare Debian, Ubuntu and AlmaLinux on x86-64 and arm64. Not done: one command each for ASan and `debug_discard_caches=1` (TOOLING-21), and comparing the SQL of majors (CODEGEN-W11). There is no release: making one is the maintainer's decision.
+**State: upgrades, archives, `package`, the tutorial and `doctor` are done**, and so are `pgood regress` (TOOLING-13) and a test that compiles every block of the documentation (TOOLING-20). `pgood upgrade` writes the script from one version to the next and proves it (R20, CODEGEN-W13; it was planned for M8). An upgrade from each released version is compared with a new extension, and archives were tried in bare Debian, Ubuntu and AlmaLinux on x86-64 and arm64. `tool/linux/strict` runs the tests with AddressSanitizer, without Postgres's caches, or with each allocation failing once, and `tool/release/try` builds without a network (TOOLING-21). Not done: comparing the SQL of majors (CODEGEN-W11). There is no release: making one is the maintainer's decision.
 
 The checklists are [06, section 2.1](06-tooling-and-testing.md#21-coming-from-cargo-pgrx) and the parts of [05, section 14](05-postgres-api.md#14-parity-with-pgrx) that need no safe API.
 
@@ -255,7 +255,7 @@ That is: triggers, workers, shared memory, WAL and row writes, caches, planner t
 ```text
 AR-1 → RUNTIME-W1 → ... → CODEGEN-W5 → TOOLING-9 → TOOLING-11       done
       → RULES-W13 → API-23 → RULES-W6, W7 → API-3 → API-6, API-21   done (callbacks)
-      → RULES-W2 → RULES-W9 → RULES-W10 (M6) → TOOLING-21           open (RULES-W2 is done)
+      → RULES-W2 → RULES-W9 → RULES-W10 (M6) → TOOLING-21           open: RULES-W10
 ```
 
 **RULES-W10 is the largest item by volume**, and what is left of the critical path. Drafting by agents measured 11.3% wrong, 3.1% after one refuter (07 §9.1), which is why inference (RULES-W13) came first: it decides how much is left to draft.
@@ -317,7 +317,7 @@ What was asked, and what is still open. Most were answered by building the thing
 | R7 development environment | 06 | TOOLING-3 to TOOLING-22 | M1 to M7 |
 | R8 multiple versions | 00 §6, 01 §9, 06 §5, 07 §2 | TOOLING-3 to TOOLING-6; BINDINGS-W10, W11, W13 | M1 to M3; every exit criterion names five majors |
 | R9 command in Blood | 06 §4 | TOOLING-5, TOOLING-6, TOOLING-8, TOOLING-9 | M1, M3 |
-| R10 no Rust | 00 §2.3, 06 §21 | a check of the repository's languages, in TOOLING-21 | all |
+| R10 no Rust | 00 §2.3, 06 §21 | review; nothing checks the repository's languages | all |
 | R11 extension points | 05 §5, §11; 07 §5.4, §5.5 | API-23; RULES-W6 to W8; API-3, API-6, API-21. Safe APIs: API-13 to API-16, API-20 | M2, M3; M8 |
 | R12 schema descriptions | 04 §2 | CODEGEN-W2, W6 to W9 | M3, M4 |
 | R13 generated, not maintained | 07; 05 §0 | RULES-W1, W5 to W7, W13; BINDINGS-W6, W9; API-23 | M1 to M3 |
@@ -347,7 +347,7 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 - **No musl and no Intel Macs.** Blood does not support musl, and has no toolchain for Intel Macs, so neither does PGOOD.
 - **Inferred contracts are incomplete.** 83 to 85% of internal functions have nothing open, but where the tool says nothing, something may be missing: half of the silences sampled hid a requirement, mostly a page lock, and those accept bad code (07 §1). 1,290 functions have an answer that was read from the C code (M6).
 - **No safe APIs yet for SPI and settings, which are being built, nor for workers and shared memory, which are for the next version.** Extensions that need them work, as the examples show, but with more code and more to know than in pgrx.
-- **No Valgrind or sanitizer mode.** `pgood test` has no `--json` yet.
+- **No Valgrind or sanitizer mode for an extension's author.** `tool/linux/strict asan` runs in this repository only. `pgood test` has no `--json` yet.
 - **Drop-and-recreate of an extension's types within one session** has a design (05 §3) and no test yet (TYPES-P19).
 - **No equivalent of Cargo's features.** Code is gated by major only. That is left to Blood.
 - **There is no release.** Archives are made by hand, on a machine of each kind (06 §12.4).

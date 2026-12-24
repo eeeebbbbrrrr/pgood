@@ -39,6 +39,16 @@ IN
   postgres_18 dev
   su author -c "cd ~/geo && ~/.local/bin/pgood package --pg-config $bin/pg_config && mv dist one && rm -rf .pgood && ~/.local/bin/pgood package --pg-config $bin/pg_config >/dev/null && diff -r one dist && echo 'Two packages are identical'"
   tar cf - -C /home/author/geo/dist . >&3 ;;
+offline)
+  # On the author's machine, which now has no network.
+  cat > /try/offline.sh <<'IN'
+set -eu; cd; export PATH="$HOME/.local/bin:$PATH"
+! curl -s -m 5 https://www.postgresql.org >/dev/null || { echo 'there is a network'; exit 1; }
+cd geo; echo '// changed' >> src/geo.blood; rm -rf .pgood ~/.pgood/bindings; pgood check; pgood test; pgood package --pg-config "$(ls /usr/lib/postgresql/18/bin/pg_config /usr/pgsql-18/bin/pg_config 2>/dev/null)" >/dev/null; cd ..
+pgood new other; cd other; pgood test; pgood run -c "select greet('you')" | grep 'Hello, you!'; pgood stop
+pgood init 18 --offline; echo 'All of it works without a network'
+IN
+  su author -c 'sh /try/offline.sh' ;;
 user)
   postgres_18; cd /try; rm -f ./*-debug.tar.gz; tar xzf geo-*.tar.gz; ./geo-*/install.sh
   as() { su postgres -s /bin/sh -c "$1"; }

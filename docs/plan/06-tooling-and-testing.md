@@ -652,6 +652,8 @@ Required properties for PGOOD itself: every type in 03 round-trips in both direc
 | Valgrind | Linux | Postgres built with `USE_VALGRIND`; Postgres's own suppressions plus ours | RAN on x86-64 with ordinary servers: correct calls are clean, planted overflows are reported. A `USE_VALGRIND` server, needed to see inside memory contexts, has not run (TOOLING-P3) |
 | `CLOBBER_CACHE_ALWAYS` | Linux | `debug_discard_caches=1` | A setting on assertion builds of 15 to 19; needs no rebuild |
 
+Two of them have a command for all our extensions, or for those that are named: `tool/linux/strict asan` and `tool/linux/strict caches`, in the container of `tool/linux/run`. They are ours, as the sweep of section 10 is, and set two variables that `pgood test` reads: `PGOOD_ASAN`, the path of clang's library, which makes bindings and libraries of their own and starts `postgres` with it, and `PGOOD_CONF`, settings for every test server. An overflow that was planted in Blood's heap is reported; do that again after a change to how ASan is switched on, because without instrumented code everything passes. ASan's store of freed memory is 2 MB, or a test that measures memory fails.
+
 `pg_ctl` starts the server through a shell, and macOS removes `DYLD_*` variables from system programs, so sanitizer runs start `postgres` directly. ASan does not see inside a memory context, because `palloc` carves up larger blocks. Valgrind does, through Postgres's annotations. Randomized freed memory in our default Postgres build covers part of the gap on macOS. Three rules follow from TOOLING-P2 (RAN on macOS):
 
 - Set `BLOOD_RT_NOCACHE=1`. Without it, Blood's own allocator hands out small blocks from slabs, and ASan does not see an overflow between them. A write into the unused end of a block still goes unseen.
@@ -765,8 +767,8 @@ The tool sends no telemetry and checks for updates only when asked.
 | `blood test` in `tool/`, `pgood test all` in the runtime, the bindings and the examples | every change that touches them | macOS arm64, majors 15 to 19 |
 | `tool/linux/run`: the same in a container, with Postgres from its Debian packages | before a change to linking, builds or bindings counts as done | Linux x86-64; arm64 now and then |
 | [`tool/testing/live/run`](../../tool/testing/live/run) | a change to the test runner, to upgrades or to `pgood lsp` | macOS, and Linux with `PGOOD_LIVE=1`. One build can take 2 GB and ten run at once, so a machine with 12 GB is too small for them together |
-| Faults, ASan, `debug_discard_caches=1`. No command yet (TOOLING-21) | before a release | Linux x86-64 |
-| `tool/release/try` and `tool/tutorial/run`, a clean machine: install, `init`, `new`, `test`, `package`. A rebuild without a network is missing (TOOLING-21) | before a release | fresh containers |
+| `tool/linux/strict faults`, `asan` and `caches`: sections 10 and 9.4, and `debug_discard_caches=1` | before a release | Linux x86-64 |
+| `tool/release/try` and `tool/tutorial/run`, a clean machine: install, `init`, `new`, `test`, `package`. `try` then builds again, and a new project, without a network | before a release | fresh containers |
 | Everything, with the new version | a new Blood (00 section 8), a new Postgres minor or major | both |
 
 A support change follows Postgres: a major is added at its first beta as experimental and removed in the first PGOOD release after its end of life.
@@ -898,7 +900,7 @@ The tool is always built with plain `blood build`, never with `pgood`.
 | TOOLING-18b | `deb`, `rpm`, PGXN, after 1.0 | TOOLING-18 | packages install, upgrade and remove with the system's own tools |
 | TOOLING-19 | `doctor`, `clean` **Done** (2.2 says what was left out) | TOOLING-8 | each `doctor` check has been seen to find what it looks for |
 | TOOLING-20 | Templates, examples, documentation tests **Done**: `tool/testing/live/src/docs_tests.blood` compiles each block of the pages and runs the tests in them, `tool/tutorial/run` does the tutorial. The sketches in `docs/plan` stay out | TOOLING-11 | all build and pass on all majors; every documentation block compiles |
-| TOOLING-21 | The runs of section 14, each one command | TOOLING-11, TOOLING-12, RULES-W10 | **open**: `tool/linux/run`, `tool/release/try` and `tool/tutorial/run` exist. Missing: one for ASan, one for `debug_discard_caches=1`, and a rebuild without a network in `try` |
+| TOOLING-21 | The runs of section 14, each one command | TOOLING-11, TOOLING-12, RULES-W10 | **done**: `tool/linux/run`, `tool/linux/strict`, `tool/release/try` with a rebuild without a network, and `tool/tutorial/run` |
 | TOOLING-22 | Archives and installer | TOOLING-18 | **ready**: archives are made by hand on each host, and `tool/release/try` uses them in bare containers (12.4). No release yet: that is the maintainer's decision |
 | TOOLING-23 | `[[library]]`, after 1.0 | TOOLING-22 | two libraries that need different versions of a third are refused with both names; a library's entities and tests work in two extensions |
 

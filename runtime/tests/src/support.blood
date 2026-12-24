@@ -15,6 +15,10 @@ pub fn query(sql: str) -> str needs { pgsys.Raw } fails { pgood.Error } {
     v
 }
 
+/// How often a test repeats itself: `n` times, or a fiftieth of that where Postgres keeps no caches and each statement
+/// takes milliseconds (tool/linux/strict caches).
+pub fn rounds(n: i32) -> i32 needs { pgsys.Raw } fails { pgood.Error } { if query("show debug_discard_caches")? == "0" { n } else { n / 50 } }
+
 /// Runs `body` as PL/pgSQL runs the block of an EXCEPTION clause. Postgres leaves its own context and owner current, so the
 /// caller puts back its own. The error still waits; whoever catches it says `pgood.recover`.
 pub fn attempt<T>(body: () -> T from { body } fails E) -> T needs { pgsys.Raw } fails { pgood.Error, E } {

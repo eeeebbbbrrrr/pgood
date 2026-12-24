@@ -2,16 +2,20 @@
 # Uses the Linux archive as its users will: in bare containers, with only the packages that the installation page names.
 #   tool/release/try OUT-DIR [IMAGE...]          OUT-DIR is what ./linux filled
 # In each image: install, build a Postgres, `new`, `run`, `test`. Then package the extension for the Postgres that the
-# system's own packages bring, and install that in a fresh container that has nothing of PGOOD.
+# system's own packages bring, build all of it again without a network, and install the package in a fresh container that
+# has nothing of PGOOD.
 set -eu
 dist=$(cd "$1" && pwd); shift; here=$(cd "$(dirname "$0")" && pwd)
 [ $# -gt 0 ] || set -- debian:12 ubuntu:24.04 almalinux:9
 for image; do
-  echo "== $image"; work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+  echo "== $image"; work=$(mktemp -d); name=pgood-try-$$
+  tidy() { rm -rf "$work"; docker rm -f "$name" >/dev/null 2>&1 || true; docker rmi "$name" >/dev/null 2>&1 || true; }; trap tidy EXIT
   cp "$dist"/pgood-*.tar.gz* "$here/install.sh" "$here/inside" "$work"
-  run() { (cd "$work" && tar cf - .) | docker run --rm -i --init "$image" sh -c 'mkdir /try && tar xf - -C /try && sh /try/inside "$@"' inside "$@"; }
-  run author > "$work/out.tar"
+  run() { how=$1; shift; (cd "$work" && COPYFILE_DISABLE=1 tar cf - --no-xattrs .) | docker run $how -i --init "$image" sh -c 'mkdir /try && tar xf - -C /try && sh /try/inside "$@"' inside "$@"; }
+  run "--name $name" author > "$work/out.tar"
+  docker commit "$name" "$name" >/dev/null
+  docker run --rm --init --network none "$name" sh /try/inside offline >&2
   tar xf "$work/out.tar" -C "$work"; rm "$work"/pgood-* "$work/out.tar"
-  run user >&2
-  rm -rf "$work"
+  run --rm user >&2
+  tidy
 done

@@ -103,9 +103,9 @@ pub fn a_trap_while_a_trap_is_reported_is_one_failed_statement() needs { pgsys.R
 /// A trap leaks what its frames owned. An error must not.
 @pg.test
 pub fn recovered_errors_do_not_grow_the_backend() needs { pgsys.Raw } fails { pgood.Error } {
-    for _ in 0..5000 { let _ = error_of("select 1/0")? }
+    for _ in 0..rounds(5000)? { let _ = error_of("select 1/0")? }
     let before = std.perf.rss_bytes() ?? 0
-    for _ in 0..50000 { let _ = error_of("select 1/0")? }
+    for _ in 0..rounds(50000)? { let _ = error_of("select 1/0")? }
     let after = std.perf.rss_bytes() ?? 0
     assert before > 0
     assert after < before + 4 * 1024 * 1024

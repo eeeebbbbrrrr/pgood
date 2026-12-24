@@ -59,7 +59,7 @@ pub fn the_sqlstate_survives_a_failure_while_the_error_is_saved() needs { pgsys.
 
 @pg.test
 pub fn recovered_errors_do_not_pile_up_in_one_call() needs { pgsys.Raw } fails { pgood.Error } {
-    for _ in 0..20000 { let _ = error_of("select 1/0")? }
+    for _ in 0..rounds(20000)? { let _ = error_of("select 1/0")? }
     assert pgood.saved_errors() == 0
 }
 /// 1 if `sql` failed.
@@ -68,7 +68,8 @@ pub fn fails_with(sql: view str, _row: i64) -> i32 needs { pgsys.Raw } fails { p
     1 }
 @pg.test
 pub fn nor_over_many_calls() needs { pgsys.Raw } fails { pgood.Error } {
-    assert query("select sum(fails_with('select 1/0', i)) from generate_series(1, 20000) i")? == "20000"
+    let n = rounds(20000)?
+    assert query("select sum(fails_with('select 1/0', i)) from generate_series(1, $n) i")? == "$n"
     assert pgood.saved_errors() == 0
 }
 

@@ -1,0 +1,23 @@
+# What tool/linux/strict does in the container: strict-inside WHAT MAJOR [PROJECT...]
+set -e
+cd /tmp/pgood; what=$1 major=$2; shift 2; pgood=/tmp/pgood/.dev/bin/pgood; config=/usr/lib/postgresql/$major/bin/pg_config
+(cd tool; blood pkg fetch >/dev/null; blood build pgood.main -o $pgood)
+case $what in
+  caches)
+    # Only a server with assertions has the setting. The one that pgood builds has them.
+    export PGOOD_HOME=$HOME/strict
+    $pgood init "$major"; config=$(ls -d "$PGOOD_HOME/pg/$major"/*[0-9]/bin/pg_config | tail -1); limit=600
+    export PGOOD_CONF=debug_discard_caches=1; [ $# -gt 0 ] || set -- runtime/tests examples/changes examples/attempt examples/version examples/words examples/survey examples/tags examples/hits ;;
+  asan)
+    PGOOD_ASAN=$(clang -print-file-name="libclang_rt.asan-$(uname -m).so"); export PGOOD_ASAN; limit=120
+    [ -f "$PGOOD_ASAN" ] || { echo "clang has no AddressSanitizer here"; exit 1; } ;;
+  faults)
+    export PGOOD_FAULTS=postgres; limit=60; [ $# -gt 0 ] || set -- runtime/tests examples/bloodstore ;;
+esac
+[ $# -gt 0 ] || set -- $(find runtime examples -name pgood.toml | sed 's:/pgood.toml::' | sort)
+failed=""
+for p; do echo "== $p"; $pgood test "$major" --pg-config "$config" --timeout "$limit" -C "$p" || {
+  failed="$failed $p"
+  [ "$what" != asan ] || grep -h -A 30 'ERROR: AddressSanitizer' "$p/.pgood/pg$major"/test/*/server.log || true; }
+done
+echo; if [ -z "$failed" ]; then echo "all passed"; else echo "FAILED:$failed"; exit 1; fi

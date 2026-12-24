@@ -11,6 +11,6 @@ RUN . /tmp/blood/pin && export HOME=/tmp/home BLOOD_JOBS && mkdir $HOME \
  && curl -fsSL https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh -o /tmp/i.sh && sh /tmp/i.sh --version $BLOOD_SEED --root /tmp/seed \
  && SEED=/tmp/seed/bin/blood bash /tmp/blood/build.sh /opt/blood && chmod -R a+rX /opt/blood && rm -rf /tmp/* && useradd -m dev
 ENV PATH=/opt/blood:$PATH
-# What building Postgres itself needs, for the live test.
-RUN apt-get install -y --no-install-recommends bison flex libreadline-dev zlib1g-dev pkg-config
+# What building Postgres itself needs, for the live test and ./strict, and clang's AddressSanitizer.
+RUN apt-get update && apt-get install -y --no-install-recommends bison flex libreadline-dev zlib1g-dev pkg-config libclang-rt-$(clang -dumpversion | cut -d. -f1)-dev
 USER dev

@@ -49,7 +49,14 @@ pub fn start(p: base.Paths, i: Install, image: Image, home: str, sessions: u64, 
     for s in ["listen_addresses=", "fsync=off", "full_page_writes=off", "restart_after_crash=on", "log_line_prefix=%p ", "max_connections=${sessions + 10}"] { argv.push("-c"); argv.push(s.clone()) }
     for s in settings { argv.push("-c"); argv.push(s.clone()) }
     let c = std.sys.argv_command(argv)
-    c.env = .Some(child_env())
+    let env = child_env()
+    if std.sys.Env.var("PGOOD_ASAN") is .Some(library) {       // ours: 06, section 9.4
+        env.push("${if std.os.target() is .MacOs { "DYLD_INSERT_LIBRARIES" } else { "LD_PRELOAD" }}=$library")
+        // Postgres frees whole contexts, measures its stack by addresses, and Blood leaks what a trap left. Freed memory is held back, but not for ever: a test measures it.
+        env.push("ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0:quarantine_size_mb=2")
+        env.push("BLOOD_RT_NOCACHE=1")
+    }
+    c.env = .Some(env)
     // In our process group, so that an interrupt from the terminal stops it too.
     let child = std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: log.clone() }, stderr: .MergeStdout, own_group: false, reset_sigpipe: true, detached: false })?
     let s = Server { dir: home.clone(), socket, log: log.clone(), pid: child.pid() }

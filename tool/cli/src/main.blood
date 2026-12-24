@@ -383,8 +383,10 @@ priv fn tested(p: project.Project, w: project.Projected, m: project.Plan, chosen
         let faults = testing.faults_of(std.sys.Env.var("PGOOD_FAULTS") ?? "")          // ours: 06, section 10
         // One server after the other, so that memory use stays bounded.
         let n: u64 = 0
-        for (conf, some_tests) in testing.groups(w.items, order, i.major) {
+        for (wanted_conf, some_tests) in testing.groups(w.items, order, i.major) {
             n += 1
+            let conf = wanted_conf.clone()
+            for s in (std.sys.Env.var("PGOOD_CONF") ?? "").split_whitespace() { conf.push(s.clone()) }      // ours: 06, section 14
             // The other groups still run. What this one has is reported as not run.
             let server = postgres.start(paths, i, image, "$home/test/$n", o.sessions, conf) catch { base.Stop { why, .. } => {
                 if project.refused_default(why, w, m) is .Some(f) { fail project.Faults { all: [f] } }
