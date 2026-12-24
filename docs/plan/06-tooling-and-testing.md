@@ -601,6 +601,8 @@ Locking, visibility, invalidation and background workers need more than one conn
 | Five majors, nothing changed | 12 s |
 | The failing project of [`tool/testing/live`](../../tool/testing/live/) | 9 s, mostly waiting for the hangs |
 
+**Blood checks more than it runs** (RAN on 0.0.19). While the workspace has code that no test reaches and that Blood has not accepted as a whole, such as a function that was just added, each `blood test` checks again what its tests reach. In a project with bindings that is 4 s, or 9 s of CPU, also for one filtered test. Without such code it is 0.4 s. `blood check` of the whole workspace ends it, but the first one takes 28 s and 5 GB, because it includes all of the bindings. A test that calls `std.test.Asserts.check` itself, as everything of `verify` does, is never cached.
+
 It differs from this section so far:
 
 - **Glue covers every annotation that makes an SQL object** (04, section 2.2), and `@pg.test`, `@pg.init`, callbacks and hooks. What `tool/source` reads and nothing builds yet is an error that says so: settings, workers, shared memory. `WORKS` in `tool/source/src/export.blood` is the list.

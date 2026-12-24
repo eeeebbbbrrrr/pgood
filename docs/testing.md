@@ -4,9 +4,11 @@
 
 | Write | For | Runs |
 |---|---|---|
-| `test "what is true" { .. }` | code that needs no Postgres | without a server, so in no time |
+| `test "what is true" { .. }` | code that needs no Postgres | without a server. After a change to the code, Blood needs a few seconds to read it again, however few tests run |
 | `@pg.test pub fn ..` | what your extension does in Postgres | in a session of its own, in a transaction that is rolled back |
 | `@pg.test(isolated) pub fn ..` | what needs a commit, or more than one session | in a server of its own, which is thrown away. About 0.3 s each |
+
+A `test` that has passed runs again only once something that it reaches has changed: the report counts it as `cached`. One that uses [`verify`](#for-every-case-not-only-yours) always runs.
 
 The servers are made for the run. Your development server is not touched.
 
