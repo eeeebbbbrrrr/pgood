@@ -7,5 +7,5 @@ fn f(cx: pgapi.MemoryContext, t: view pgapi.HeapTuple) -> bool needs { pgapi.Bac
     true
 }
 
-// check src/wrong.blood:5:48: argument 1 of `pgapi.Backend.heap_copytuple` must be `Option<view HeapTuple>`, and this is something else [type_mismatch]
+// check src/wrong.blood:5:48: expected `view pgapi.HeapTuple`, found `pgapi.OwnedHeapTuple` [type_mismatch]
 // also a pgapi.OwnedHeapTuple lends it: `.tuple()`

@@ -161,7 +161,7 @@ The error boundary and the server tooling, tested without any of the later layer
 
 **Exit:** P1 to P6 and F1 to F4 pass with the real runtime on assert builds of five majors and three platforms. `pgood pg install`, start and stop work, and two worktrees run at once without sharing anything. The projector keeps every position on its corpus.
 
-**State: done.** AR-11 is closed without a lint (00 §4.3).
+**State: done.** AR-11 is closed without a lint, because Blood refuses the programs (00 §4.3).
 
 **Parallel:** four tracks: the error boundary; header reading; inference; tool foundations.
 
@@ -289,7 +289,7 @@ What was asked, and what is still open. Most were answered by building the thing
 | 4 | RULES-P3 | How often is a drafted rule wrong? | **Answered: 3.1% after refutation, above the 2% target**, nearly all missing preconditions. Agents draft, with a stricter workflow and more `raw` | done; repeated in M2 with the tools |
 | | RULES-P8 | How much of a function's contract can be inferred from source and callers, and how often is it right? | **Answered on five majors**: 83 to 85% have nothing open. In a blind sample 68 of 74 claims were right, and the 6 wrong ones refuse good code; 7 of 14 silences hid a requirement. Postgres's own code breaks 1% of the claims. Agents get what is open | done; repeated per major |
 | 5 | RULES-P5 | How much do derived facts change between versions? (P2, whether they are right, is answered in 07.) | what to hash | M2 |
-| 6 | A15, A16, A13 | **Answered.** Anchors hold through every holder, but not through some generic functions; settings can be faked in tests; an external package cannot depend on `pgood` | 00 section 4.3 (AR-11, closed without a lint); `[[library]]` | done |
+| 6 | A15, A16, A13 | **Answered.** Anchors hold through every holder; settings can be faked in tests; an external package cannot depend on `pgood` | 00 section 4.3 (AR-11, closed without a lint); `[[library]]` | done |
 | 7 | BINDINGS-P7, P8, P9 | Does the clang route hold for every type, layout and compiler flag? **Answered: yes**, on five majors, with and without assertions | one reader for all | done |
 | 8 | RUNTIME-P17, P18 | Does a failed load recover? (P16, a call after `COMMIT`, is answered: it is right.) | refuse reload | M1 to M3 |
 | 9 | RUNTIME-P15, P20 | **Answered.** Blood can run during an abort, and inside the log hook | | done |
@@ -335,7 +335,6 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 
 | Priority | Request | What it removes |
 |---|---|---|
-| 0 | U12: two holes in the ownership checker that compile and read freed memory | a gap in every promise about memory, told to authors |
 | 1 | U1, U6: turn an address and length into a slice, read-only and writable | the one layout trick all zero-copy reads depend on |
 | 2 | U3: contain a trap in a closure passed to C; U5: trap on stack overflow in library builds | two ways to lose the whole backend |
 | 3 | U2: let a root grant `std.Unsafe` to a named dependency | tool-managed copies of `pgood` |
@@ -347,7 +346,6 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 - **Linux arm64 is tested now and then**, in a virtual machine and not on a server of that kind. The last time all suites passed on five majors, and so did the archive in Debian 12, Ubuntu 24.04 and AlmaLinux 9, and the tutorial in Debian 13.
 - **No musl and no Intel Macs.** Blood does not support musl, and has no toolchain for Intel Macs, so neither does PGOOD.
 - **Inferred contracts are incomplete.** 83 to 85% of internal functions have nothing open, but where the tool says nothing, something may be missing: half of the silences sampled hid a requirement, mostly a page lock, and those accept bad code (07 §1). 1,290 functions have an answer that was read from the C code (M6).
-- **Blood accepts three kinds of program that read freed memory** (00 §4.3). `pgood check` does not refuse them, on purpose (AR-11).
 - **No safe APIs for SPI, settings, workers and shared memory.** Extensions that need them work, as the examples show, but with more code and more to know than in pgrx.
 - **No Valgrind or sanitizer mode.** `pgood test` has no `--json` yet.
 - **Drop-and-recreate of an extension's types within one session** has a design (05 §3) and no test yet (TYPES-P19).

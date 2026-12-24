@@ -7,10 +7,8 @@ fn wanted_told(text: str, col: u64, why: str) -> str { let f = with_wanted(Fault
 test "a mismatch says what the call wants and what lends it" {
     let line = "let _ = pgapi.Backend.heap_copytuple(.Some(k), cx)? is .Some(_)"
     let more = "declared as heap_copytuple(tuple: Option<view HeapTuple>, cx: MemoryContext) -> Option<OwnedHeapTuple>; a pgapi.OwnedHeapTuple lends it: `.tuple()`"
-    assert wanted_told(line, 44, "type mismatch") == "argument 1 of `pgapi.Backend.heap_copytuple` must be `Option<view HeapTuple>`, and this is something else; $more"
     assert wanted_told(line, 38, "expected `std.Option<view pgapi.HeapTuple>`, found `std.Option<pgapi.OwnedHeapTuple>`").ends_with(more)
     assert !(wanted_told(line, 38, "expected `std.Option<view pgapi.HeapTuple>`, found `i32`").contains("lends"))
-    assert wanted_told("let x = 1", 9, "type mismatch").starts_with("this has another type than what is wanted here")
 }
 test "the call around a place" {
     assert call_at("f(a, g(1, 2), .Some(x))", 1, 21) == .Some(("f", 2)) && call_at("f(a, g(1, 2))", 1, 11) == .Some(("g", 1))

@@ -4,7 +4,7 @@ Lock {
       name: "verify"
       url: "https://github.com/eeeebbbbrrrr/blood.git"
       version: "0.1.0"
-      commit: "7b58148e39f53ac95334253e60abeb238814fc03"
+      commit: "3d4354e9a2ad98c6e374c7357828add6dc8a8473"
       hash: "blake3:c6472a8da5972d383222b7f12f8e59fcc897e4b55b2471972a4a8dd93931d2c7"
       path: "pkg/verify"
       test_only: true

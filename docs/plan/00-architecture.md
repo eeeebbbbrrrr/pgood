@@ -378,32 +378,14 @@ Contract:
 5. **Switching is scoped.** `cx.enter { ... }` sets `CurrentMemoryContext` for raw calls that allocate there, and restores it with `defer`. After a trap, Postgres's abort resets it.
 6. **Contexts we do not own** (`TopMemoryContext`, `CacheMemoryContext`, `fn_extra`) are lent as `view Context`, so nobody can delete them. Blood state stored across calls is a `Held<T>` (02 section 6.4), and a Postgres value is kept beside it (02 section 6.6).
 
-**How far the checker can be trusted (A15).** About 170 programs tried to outlive a context. It refused them through locals, tuples, structs, `Option`, `Result`, enum payloads, recursive generic enums, `Vec`, `Map` (keys, values, clones, nested), `OrderedMap`, `BTreeMap`, `Box`, loops, `defer` order, callees that delete first, and closures. Two families got through, both only when the freed context has a parent, as every child context does. (An owner that borrows nothing is caught by a later check.) The five programs kept in the probe build and read freed memory when run:
+**How far the checker can be trusted (A15).** About 170 programs tried to outlive a context. It refused them through locals, tuples, structs, `Option`, `Result`, enum payloads, recursive generic enums, `Vec`, `Map` (keys, values, clones, nested), `OrderedMap`, `BTreeMap`, `Box`, loops, `defer` order, callees that delete first, and closures. Blood 0.0.19 let two families through, which read freed memory. Both are closed in the Blood that PGOOD pins ([1](https://github.com/eeeebbbbrrrr/blood/pull/13), [2](https://github.com/eeeebbbbrrrr/blood/pull/12)):
 
-| Hole in Blood 0.0.19 | Examples | Closed by |
-|---|---|---|
-| H1. A generic function without a `from` row returns its type parameter from more than one source, and one source is a callback. The inferred row drops that source. The same function without generics is refused. | An author's `pick<T>(f, other)`, `Vec.fold`, `Map.update_or_insert` | A `from` row that names every source; a row that leaves one out is refused |
-| H2. A bulk copy of `Copy` elements drops their borrows. | `Vec.append_copy` | `append_cloned` or a loop |
-
-`check` also accepts three close relatives: H1 with a clone in place of the callback, the result of `Map.get_or_insert_with`, and `copy_from_slice`. `build` refused the forms we ran, so they are not shown to be exploitable.
-
-**Written again with today's runtime (AR-11, 2026-12-23, RAN on 18).** Each program makes a text in a child context and lets it out after the child is deleted:
-
-| Program | Today |
+| Hole in 0.0.19 | Examples, all refused now (RAN on 18) |
 |---|---|
-| `Map.update_or_insert` | refused (`view_escapes`) |
-| `Map.get_or_insert_with` | refused when the test version is compiled, which `pgood check` does |
-| An author's `pick<T>(f, other)` without a `from` row | **accepted, and reads freed memory** |
-| `Vec.fold` with a callback that returns the inner value | **accepted, and reads freed memory** |
-| `Vec.append_copy` | **accepted, and reads freed memory**, also inside `cx.scratch` |
+| H1. A value of an open type `T` lost what the callback that made it had captured | `Vec.fold`, `Map.get_or_insert_with`, an author's `pick<T>(f, other)` without a `from` row |
+| H2. A bulk copy of `Copy` elements dropped their borrows | `Vec.append_copy` |
 
-What one would write in their place is refused, as it should be: `pick` with `from { f, other }`, `append_cloned`, and a loop in place of `fold`. The same work with `copy_to(cx)` before the value leaves is accepted, and right. `copy_from_slice` was not run again.
-
-**There is no lint, on purpose.** All three need a child context that the author made, a value made in it, and one of these calls. Nothing in the runtime, the examples or the templates does that. A lint works on the source and does not know the type of an element, so it would refuse `append_copy` on numbers, which is right and common. The place to close them is Blood (U12). Until then the comment of `Context.child` tells authors to copy first.
-
-Both holes have a fix on the fork, not merged yet: [H1](https://github.com/eeeebbbbrrrr/blood/pull/13) and [H2](https://github.com/eeeebbbbrrrr/blood/pull/12). H1 was not about joining two sources: reading a local of type `T` dropped what the callback that made it had captured. So that fix covers `get_or_insert_with` too, and the one for H2 covers `copy_from_slice`. H1 with a clone in place of the callback stays open in `check`, because the rule that closes it refuses right code.
-
-Five such programs [were accepted and read freed memory](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/arch/lifetimes) when this section was first written.
+One relative is still accepted by `check`: H1 with a clone in place of the callback. `build` refused the form we ran.
 
 Other holes may exist. So the documentation says that the checker *catches* use after free. It does not say that it rules it out.
 
@@ -651,7 +633,7 @@ Wanted in Blood, in order. U3, U5 and U12 are filed, in the fork only. The other
 | U7 | Atomics at an address | the shared-memory wrappers (05) |
 | U9 | Generic service operations | per-type helpers (05) |
 | U10 | `split` over a `view str` | hand-written scanning in parsers (03) |
-| U12 | Inferred `from` rows of generic functions include callbacks (and clones); bulk copies keep their elements' borrows (4.3, H1 and H2). This is a soundness bug, so it comes first; [filed on the fork](https://github.com/eeeebbbbrrrr/blood/issues/3) | the lint in 4.3 |
+| U12 | Inferred `from` rows of generic functions include callbacks, and bulk copies keep the borrows of their elements (4.3). **Fixed in the fork**; a clone in place of the callback is still open | the lint in 4.3 |
 | U11 | Diagnostics as structured data; server error fields from the `pg` client | parsing text (06) |
 
 U8, freeing a box whose guard trapped, is withdrawn: 02 no longer uses that box.
@@ -714,7 +696,7 @@ Open:
 | Risk | Response |
 |---|---|
 | A Blood release breaks the boundary | Pinned version, conformance suite, slow adoption |
-| The ownership checker has holes, so anchors overpromise. Two are known and read freed memory (4.3) | Lint for the known ones; rejection suite; describe anchors as "catches", not "guarantees"; U12 |
+| The ownership checker had two holes that read freed memory (4.3), and may have more | Both are fixed in the Blood that PGOOD pins. Describe anchors as "catches", not "guarantees" |
 | Trap leaks accumulate in pooled backends | No traps on user input; every trap is an ERROR in the server log; documentation |
 | A wrongly listed nothrow function throws | The list is 12 names in `rules/core.txt`; when unsure, guard |
 | Generated workspaces are large | Bindings are cached per install and linked in. Blood's own store is not shared: 127 MB for one major with all of `pgapi` (F8). 06 measures it and `pgood clean` removes it |
@@ -728,7 +710,7 @@ Open:
 | AR-1 | Move A1 to A9 into `probes/` with one runner | none | **Done.** `probes/run` reproduced every RAN claim in section 11, with its controls. Most of those probes are deleted since; section 11 links to them |
 | AR-2 | Run P1, P2 and A1 to A9 on Linux x86-64 and arm64, majors 15 to 19 | AR-1 | results recorded; A11 closed. **Done**: all suites pass on both, on 15 to 19 |
 | AR-3 | Close A13, A15 and A16 | AR-1 | **Done.** A13 and A16 have results; A15 found the holes in 4.3 |
-| AR-11 | The five programs of 4.3 | TOOLING-5 | **closed without a lint**: two are refused by now, three are not and are told to authors (4.3) |
+| AR-11 | The five programs of 4.3 | TOOLING-5 | **closed without a lint**: Blood refuses all five (4.3) |
 | AR-9 | Rejection suite | RUNTIME-W5 | **done** for what a signature can say: the 4.3 table is [`misuse`](../../tool/testing/live/misuse/), and 07 section 6 says which of its rows are refused, and where. The other rows would need special knowledge of a subsystem, which the requirements exclude |
 | AR-10 | File the wanted changes of section 8 in the maintainer's fork of Blood, never with the Blood project, each with a reproduction | AR-1 | **dropped**: the three that matter are filed (U3, U5, U12), and the plan needs none of the others |
 | AR-12 | Models with Blood's `verify` package for crossing between C and Blood with nested calls, errors and traps; tests for server instances, ports and shared builds in the tool | RUNTIME-W2 | **done**: crossing by a model that the real code follows step by step (02 section 2.4, [`runtime/tests`](../../runtime/tests/)); the tool by live tests with two checkouts, a killed server and a stolen port, not by models |
