@@ -5858,6 +5858,7 @@ float_underflow_error: 15 16 17 18 19
 float_underflow_error_ext: 19
 float_zero_divide_error: 15 16 17 18 19
 float_zero_divide_error_ext: 19
+fls: 15
 fmgr_hook_prev: 15 16 17 18 19
 fmgr_info: 15 16 17 18 19
 fmgr_info_copy: 15 16 17 18 19
@@ -6339,6 +6340,7 @@ geterrcode: 15 16 17 18 19
 geterrlevel: 16 17
 geterrposition: 15 16 17 18 19
 getinternalerrposition: 15 16 17 18 19
+getpeereid: 15 16 17 18 19
 gettoken_tsvector: 15 16 17 18 19
 gimme_edge_table: 15 16 17 18 19
 gimme_tour: 15 16 17 18 19
@@ -6469,9 +6471,11 @@ given_ldap_password: 16 17 18 19
 given_needs_fmgr: 15 16 17 18 19
 given_object_access: 15 16 17 18 19
 given_object_access_hook_str: 15 16 17 18 19
-given_pg_comp_crc32c: 19
-given_pg_popcount_masked_optimized: 18 19
-given_pg_popcount_optimized: 18 19
+given_pg_comp_crc32c: 15 16 17 18 19
+given_pg_popcount32: 15 16 17 18
+given_pg_popcount64: 15 16 17 18
+given_pg_popcount_masked_optimized: 17 18 19
+given_pg_popcount_optimized: 17 18 19
 given_planner: 15 16 17 18 19
 given_planner_setup: 19
 given_planner_shutdown: 19
@@ -6931,6 +6935,7 @@ lent_dshash_table: 15 16 17 18 19
 lent_fasthash_state: 17 18 19
 lent_float8_pointer: 15 16 17 18 19
 lent_fsec_t_pointer: 15 16 17 18 19
+lent_gid_t_pointer: 15 16 17 18 19
 lent_hbaPort: 15 16 17 18
 lent_hyperLogLogState: 15 16 17 18 19
 lent_inet: 15 16 17 18 19
@@ -7015,6 +7020,7 @@ lent_tsearch_readline_state: 15 16 17 18 19
 lent_tuplehash_hash: 15 16 17 18 19
 lent_tuplehash_iterator: 15 16 17 18 19
 lent_tzEntry: 15 16 17 18 19
+lent_uid_t_pointer: 15 16 17 18 19
 lent_uint16_array: 15 16 17 18 19
 lent_uint16_pointer: 15 16 17 18 19
 lent_uint32_pointer: 15 16 17 18 19
@@ -7718,8 +7724,11 @@ pg_cmp_u32: 17 18 19
 pg_cmp_u64: 17 18 19
 pg_collation_ownercheck: 15
 pg_comp_crc32c_armv8: 15 16 17 18 19
+pg_comp_crc32c_avx512: 18 19
 pg_comp_crc32c_pmull: 19
-pg_comp_crc32c_prev: 19
+pg_comp_crc32c_prev: 15 16 17 18 19
+pg_comp_crc32c_sb8: 15 16 17 18 19
+pg_comp_crc32c_sse42: 15 16 17 18 19
 pg_compiler_barrier: 15 16 17 18 19
 pg_compiler_barrier_impl: 15 16 17 18 19
 pg_conversion_ownercheck: 15
@@ -7800,6 +7809,7 @@ pg_inet_cidr_ntop: 15 16 17 18 19
 pg_inet_net_ntop: 15 16 17 18 19
 pg_inet_net_pton: 15 16 17 18 19
 pg_initialize_timing: 19
+pg_initialize_timing_tsc: 19
 pg_integer_constant_p: 19
 pg_interpret_timezone_abbrev: 15 16 17 18 19
 pg_is_ascii: 15 16 17 18 19
@@ -7892,14 +7902,19 @@ pg_parse_query: 15 16 17 18 19
 pg_plan_queries: 15 16 17 18 19
 pg_plan_query: 15 16 17 18 19
 pg_popcount32: 15 16 17 18 19
+pg_popcount32_prev: 15 16 17 18
 pg_popcount64: 15 16 17 18 19
+pg_popcount64_prev: 15 16 17 18
 pg_popcount: 15 16 17 18 19
+pg_popcount_avx512: 17 18
+pg_popcount_avx512_available: 17 18
 pg_popcount_masked: 17 18 19
+pg_popcount_masked_avx512: 17 18
 pg_popcount_masked_optimized: 17
-pg_popcount_masked_optimized_prev: 18 19
+pg_popcount_masked_optimized_prev: 17 18 19
 pg_popcount_masked_portable: 19
 pg_popcount_optimized: 17
-pg_popcount_optimized_prev: 18 19
+pg_popcount_optimized_prev: 17 18 19
 pg_popcount_portable: 19
 pg_preadv: 17 18 19
 pg_prevent_errno_in_scope: 15 16 17 18 19
@@ -7931,6 +7946,8 @@ pg_pwritev_with_retry: 15 16 17 18 19
 pg_qsort: 15 16 17 18 19
 pg_qsort_strcmp: 15 16 17 18 19
 pg_range_sockaddr: 15 16 17 18 19
+pg_rdtsc: 19
+pg_rdtscp: 19
 pg_re_throw: 15 16 17 18 19
 pg_read_barrier: 15 16 17 18 19
 pg_read_barrier_impl: 15 16 17 18 19
@@ -8583,6 +8600,7 @@ raw_expression_tree_walker_impl: 16 17 18 19
 raw_fasthash_state: 17 18 19
 raw_float8_pointer: 15 16 17 18 19
 raw_fsec_t_pointer: 15 16 17 18 19
+raw_gid_t_pointer: 15 16 17 18 19
 raw_hbaPort: 15 16 17 18
 raw_hyperLogLogState: 15 16 17 18 19
 raw_inet: 15 16 17 18 19
@@ -8671,6 +8689,7 @@ raw_tsearch_readline_state: 15 16 17 18 19
 raw_tuplehash_hash: 15 16 17 18 19
 raw_tuplehash_iterator: 15 16 17 18 19
 raw_tzEntry: 15 16 17 18 19
+raw_uid_t_pointer: 15 16 17 18 19
 raw_uint16_array: 15 16 17 18 19
 raw_uint16_pointer: 15 16 17 18 19
 raw_uint32_pointer: 15 16 17 18 19
@@ -9317,9 +9336,11 @@ service pairingheap_calls_anytime: 15 16 17 18 19
 service pairingheap_table: 15 16 17 18 19
 service pg_be_sasl_mech_calls_anytime: 15 16 17 18 19
 service pg_be_sasl_mech_table: 15 16 17 18 19
-service pg_comp_crc32c_hook: 19
-service pg_popcount_masked_optimized_hook: 18 19
-service pg_popcount_optimized_hook: 18 19
+service pg_comp_crc32c_hook: 15 16 17 18 19
+service pg_popcount32_hook: 15 16 17 18
+service pg_popcount64_hook: 15 16 17 18
+service pg_popcount_masked_optimized_hook: 17 18 19
+service pg_popcount_optimized_hook: 17 18 19
 service pg_unicode_decompinfo_hash_calls: 15 16 17 18 19
 service pg_unicode_decompinfo_table: 15 16 17 18 19
 service pg_unicode_recompinfo_hash_calls: 15 16 17 18 19
@@ -9790,6 +9811,7 @@ timestamptz_cmp_internal: 15 16 17 18 19
 timestamptz_to_str: 15 16 17 18 19
 timestamptz_to_time_t: 15 16 17 18 19
 timetz2tm: 15 16 17 18 19
+timingsafe_bcmp: 15 16 17 18 19
 tliInHistory: 15 16 17 18 19
 tliOfPointInHistory: 15 16 17 18 19
 tliSwitchPoint: 15 16 17 18 19
