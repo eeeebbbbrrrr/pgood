@@ -139,7 +139,7 @@ priv fn run_command(words: Vec<str>, r: RunOptions, o: Where) -> u8 needs { std.
     if j.rest.len() > 1 { fail base.Stop { code: 2, why: "one database at a time: `${j.rest[0]}` or `${j.rest[1]}`?" } }
     if j.installs.len() > 1 && !r.stay { fail base.Stop { code: 2, why: "psql is for one major. For several: pgood run ${std.text.join(words, " ")} --no-psql" } }
     let at = place_for(j.paths, j.p, o.instance)?
-    let database = if !j.rest.is_empty() { j.rest[0].clone() } else if !j.p.settings.database.is_empty() { j.p.settings.database.clone() } else { j.p.settings.control.name.clone() }
+    let database = if !j.rest.is_empty() { j.rest[0].clone() } else { database_of(j.p) }
     for m in make(j, mode(r.release), .Some(at.clone()), o.json)? {
         let major = m.install.major
         let dev = server_for(j, at, m, database) catch {

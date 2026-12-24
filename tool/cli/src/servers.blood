@@ -15,37 +15,42 @@ pub struct Where {
 }
 
 /// What a command line means: whose servers, which majors, and the words that are neither.
-priv struct Aim { at: postgres.Place, majors: Vec<u32>, named: bool, rest: Vec<str> }
+/// `database`: that of the project, if there is one. A named set can serve several, each with its own.
+priv struct Aim { at: postgres.Place, database: Option<str>, majors: Vec<u32>, named: bool, rest: Vec<str> }
 
 priv fn aim(p: base.Paths, words: Vec<str>, w: Where) -> Aim needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
     let versions: Vec<u32> = []
     let usual: u32 = 0
+    let database: Option<str> = .None
     let at: postgres.Place = match w.instance {
         .Some(name) => {
             for r in postgres.registered(config_text(p)?)? { versions.push(r.major); usual = r.major }
             if versions.is_empty() { versions = postgres.majors(); usual = versions[versions.len() - 1] }
             // In a project, its default, as for `pgood run`.
-            let own = try { project.find_project(w.directory ?? ".")?.settings.usual } catch { base.Stop { .. } => 0, _ => ? }
-            if versions.contains(own) { usual = own }
+            let here: Option<project.Project> = try { .Some(project.find_project(w.directory ?? ".")?) } catch { base.Stop { .. } => .None, _ => ? }
+            if here is .Some(j) { if versions.contains(j.settings.usual) { usual = j.settings.usual }
+                database = .Some(database_of(j)) }
             postgres.named_place(p, name)?
         }
         .None => {
             let j = project.find_project(w.directory ?? ".")?
             versions = j.settings.versions.clone()
             usual = j.settings.usual
+            database = .Some(database_of(j))
             place_for(p, j, .None)?
         }
     }
     let s = project.select(words, versions, usual) catch { project.BadSelector { word, why } => fail base.Stop { code: 2, why: "$word: $why" } }
-    Aim { at, majors: s.majors.clone(), named: s.filters.len() < words.len(), rest: s.filters.clone() }
+    Aim { at, database, majors: s.majors.clone(), named: s.filters.len() < words.len(), rest: s.filters.clone() }
 }
+priv fn database_of(j: project.Project) -> str { if j.settings.database.is_empty() { j.settings.control.name.clone() } else { j.settings.database.clone() } }
 /// The servers of a checkout, or a named set, with the project's database.
 priv fn place_for(p: base.Paths, j: project.Project, instance: Option<str>) -> postgres.Place fails { base.Stop } {
     match instance {
         .Some(name) => postgres.named_place(p, name)?
         .None => {
             let at = postgres.place_of(p, j.root, j.settings.control.name)
-            if !j.settings.database.is_empty() { at.database = j.settings.database.clone() }
+            at.database = database_of(j)
             at
         }
     }
@@ -150,7 +155,7 @@ priv fn connect_command(words: Vec<str>, sql: Vec<str>, psql: Option<str>, w: Wh
     let i = installs_for(a.majors)?[0].clone()
     let s = postgres.start_devs(p, a.at, [i.clone()], [])?[0].clone()
     if s.fresh { note("pg${i.major}  started on port ${s.dev.record.port}") }
-    open_psql(i, s.dev, if a.rest.is_empty() { s.dev.record.database.clone() } else { a.rest[0].clone() }, psql, sql, after_dashes())?
+    open_psql(i, s.dev, if a.rest.is_empty() { a.database ?? s.dev.record.database } else { a.rest[0].clone() }, psql, sql, after_dashes())?
 }
 /// The program of `--psql`. The parser takes what follows, also a flag that was meant for psql: then psql would open and wait,
 /// which in a script nobody sees.
@@ -183,6 +188,7 @@ priv fn env_command(words: Vec<str>, w: Where) -> u8 needs { std.sys.Host } fail
     let .Some(d) = postgres.look("${a.at.dir}/$m")? else { fail base.Stop { code: 1, why: "pg$m has not been started yet: pgood start $m" } }
     if !(d.state is .Running) { note("pg$m is not running: pgood start $m") }
     let r = d.record.clone()
+    r.database = a.database ?? r.database
     if w.json { say("${std.json.encode(EnvEvent { format: FORMAT, event: "env", PGHOST: d.host(), PGPORT: "${r.port}", PGUSER: r.user.clone(), PGDATABASE: r.database.clone() })}\n") }
     else { say("export PGHOST=${quoted(d.host())} PGPORT=${r.port} PGUSER=${quoted(r.user)} PGDATABASE=${quoted(r.database)}\n") }
     0
