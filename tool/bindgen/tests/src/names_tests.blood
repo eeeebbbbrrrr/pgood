@@ -36,7 +36,8 @@ test "what pgapi offered at the last commit is still there" {
         for l in index.lines() {
             let f = l.split("\t")
             if f.len() < 3 { continue }
-            if f[0] == "fn" { bound.insert(f[1].clone()) }
+            // What is a hook on one processor can be a function on another.
+            if f[0] == "fn" { bound.insert(f[1].clone()); continue }
             bound.insert("service ${if f[0] == "field" { f[1].replace(".", "_") } else { f[1].clone() }}")
         }
         // The headers here have another C type than the one whose contract is known.
