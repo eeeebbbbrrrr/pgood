@@ -5,7 +5,7 @@ namespace bloodstore
 
 /// One pair.
 @pg.fn(name: "bloodstore", immutable, parallel_safe)
-pub fn of_pair(key: Option<str>, value: Option<str>) -> Option<NewStore> { if key is .Some(k) { .Some(Store.of([(k.clone(), value.clone())])) } else { .None } }
+pub fn of_pair(key: Option<view str>, value: Option<view str>) -> Option<NewStore> { if key is .Some(k) { .Some(Store.one(k, value)) } else { .None } }
 
 /// Pairs from a list of keys and a list of their values. Without the second, all values are NULL.
 @pg.fn(name: "bloodstore", immutable, parallel_safe)

@@ -81,23 +81,23 @@ pub fn Runs.store(r: Runs, cx: pgood.Context) -> pgood.Made<Store> from { cx } n
     let out = Store.builder(cx, 8 * r.count + r.room)?
     out.ends_in_place(8 * r.count) { ends =>
         let (key, value, keys_len, values_len) = (0u64, 4 * r.count, 0u64, 0u64)
-        for k in 0..r.all.len() {
+        for run in r.all {
             // What was the start of the run's keys, and of its values, is now where the others end.
-            let (n, before) = (r.all[k].s.len(), r.all[k].s.keys_len())
-            let (keys_from, values_from) = (r.all[k].keys.0, r.all[k].values.0 - before)
-            for i in r.all[k].from..r.all[k].to {
-                std.bytes.store_u32_le_slice(mut ends, key, (r.all[k].s.after(i) - keys_from + keys_len).to_u32())
-                let end = r.all[k].s.end(n + i)
+            let (s, n) = (run.s, run.s.len())
+            let (keys_from, values_from) = (run.keys.0, run.values.0 - s.keys_len())
+            for i in run.from..run.to {
+                std.bytes.store_u32_le_slice(mut ends, key, (s.after(i) - keys_from + keys_len).to_u32())
+                let end = s.end(n + i)
                 std.bytes.store_u32_le_slice(mut ends, value, ((end & ~NULL).to_u64() - values_from + values_len).to_u32() | (end & NULL))
                 key += 4
                 value += 4
             }
-            keys_len += r.all[k].keys.1 - r.all[k].keys.0
-            values_len += r.all[k].values.1 - r.all[k].values.0
+            keys_len += run.keys.1 - run.keys.0
+            values_len += run.values.1 - run.values.0
         }
     }?
-    for k in 0..r.all.len() { out.text(r.all[k].s.text[r.all[k].keys.0..r.all[k].keys.1])? }
-    for k in 0..r.all.len() { out.text(r.all[k].s.text[r.all[k].values.0..r.all[k].values.1])? }
+    for run in r.all { out.text(run.s.text[run.keys.0..run.keys.1])? }
+    for run in r.all { out.text(run.s.text[run.values.0..run.values.1])? }
     out.finish()?
 }
 /// The pairs, for tests.
@@ -105,6 +105,15 @@ pub fn Runs.pairs(r: Runs) -> Vec<(str, Option<str>)> { let out: Vec<(str, Optio
     for x in r.all { for i in x.from..x.to { out.push((x.s.key(i).to_owned(), match x.s.value(i) { .Some(v) => .Some(v.to_owned()), .None => .None })) } }
     out }
 
+/// A map of one pair.
+pub fn Store.one(key: view str, value: Option<view str>) -> NewStore {
+    let out = NewStore { ends: Vec.with_capacity(8), text: str.with_capacity(key.len() + (value ?? "").len()) }
+    out.text.push(key)
+    out.ends.push_u32_le(key.len().to_u32())
+    match value { .Some(v) => { out.text.push(v)
+        out.ends.push_u32_le(v.len().to_u32()) }, .None => out.ends.push_u32_le(NULL) }
+    out
+}
 /// Of a key that is there twice, the first counts.
 pub fn Store.of(move pairs: Vec<(str, Option<str>)>) -> NewStore {
     pairs.sort_by { a, b => key_order(a.0, b.0) }

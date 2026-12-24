@@ -51,10 +51,10 @@ pub layer Assign: pgapi.SubscriptExecSteps_sbs_assign_calls needs { pgsys.Raw, p
     fn sbs_assign(state: Option<view pgapi.ExprState>, op: Option<view pgapi.ExprEvalStep>, econtext: Option<view pgapi.ExprContext>) fails { pgood.Error } {
         let .Some(op) = op else { return }
         let ((step, s), here) = (opened_step(op), pgood.here())
-        let (cx, none) = (here.cx(), Store.of([]))
-        let value: Option<str> = if s.replacenull { .None } else { .Some(pgood.Text.from_datum(cx, s.replacevalue).as_str()?.to_owned()) }
-        let pair = Store.of([(pgood.Text.from_datum(cx, s.upperindex.read()).as_str()?.to_owned(), value)])
-        let old = if step.resnull.read() { none.view() } else { Store.from_datum(cx, step.resvalue.read())? }
+        let cx = here.cx()
+        let value: Option<view str> = if s.replacenull { .None } else { .Some(pgood.Text.from_datum(cx, s.replacevalue).as_str()?) }
+        let pair = Store.one(pgood.Text.from_datum(cx, s.upperindex.read()).as_str()?, value)
+        let old = if step.resnull.read() { Store { ends: [], text: "" } } else { Store.from_datum(cx, step.resvalue.read())? }
         step.resvalue.write(old.with(pair.view()).store(cx)?.datum())
         step.resnull.write(false)
     }
