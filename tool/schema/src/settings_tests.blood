@@ -6,9 +6,10 @@ test "a length is read as Postgres reads it, but never rounded" {
     for (text, bytes) in [("1B", "1"), ("8kB", "8192"), ("1.5GB", "1610612736"), ("2TB", "2199023255552"), ("0.5kB", "512")] { assert "$text ${exact(text, false)}" == "$text $bytes" }
 }
 test "what is no length says why" {
-    for (text, time, why) in [("", true, "is not a length"), ("30", true, "has no unit"), ("0x10s", true, "is not a length"), ("010s", true, "is not a length"), ("1.2.3s", true, "is not a length"), (".5s", true, "is not a length"),
+    for (text, time, why) in [("", true, "is not a length"), ("30", true, "has no unit"), ("0x10s", true, "no unit `x10s`"), ("010s", true, "is not a length"), ("1.2.3s", true, "is not a length"), (".5s", true, "is not a length"),
         ("1.5us", true, "no whole number of us"), ("1M", false, "no unit `M`"), ("1KB", false, "but `kB`"), ("1 sec", true, "no unit `sec`"), ("99999999999999999999s", true, "too large"), ("9223372036854775807d", true, "too large"), ("-5s", true, "not negative"), ("1s", false, "no unit `s`")] {
-        assert "$text: ${exact(text, time)}".contains(why)
+        let said = exact(text, time)
+        if !said.contains(why) { std.test.expect("$text: $said", "$text: $why") }
     }
 }
 test "a list is written so that Postgres reads it back" {
