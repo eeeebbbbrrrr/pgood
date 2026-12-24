@@ -1,0 +1,6 @@
+/// JSON Merge Patch for jsonb: apply one, make one, and list what changed.
+Package {
+    name: "patch"
+    src: "src"
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}

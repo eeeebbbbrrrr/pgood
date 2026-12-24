@@ -1,0 +1,7 @@
+[extension]
+version = "0.1.0"
+comment = "JSON Merge Patch for jsonb: apply one, make one, and list what changed"
+
+[postgres]
+versions = [15, 16, 17, 18, 19]
+default = 18

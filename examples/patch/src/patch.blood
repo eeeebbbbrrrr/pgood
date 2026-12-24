@@ -1,0 +1,167 @@
+/// JSON Merge Patch (RFC 7396) for `jsonb`. A patch has the keys that change, with their new values; null takes a key away.
+///
+/// A `pgood.Json` lies over the bytes of a document. To make a document, one writes JSON text, and Postgres reads it.
+namespace patch
+
+/// The document with the patch applied. What is not an object is replaced as a whole, and so are lists.
+@pg.fn(immutable, parallel_safe)
+pub fn patched(cx: pgood.Context, doc: pgood.Jsonb, patch: pgood.Jsonb) -> pgood.Jsonb from { cx } needs { pgood.Mem, pgapi.Backend } fails { pgood.Error } {
+    let out = ""
+    merge(mut out, .Some(doc.read()?), patch.read()?)?
+    cx.jsonb(out)?
+}
+fn merge(mut out: str, doc: Option<pgood.Json>, patch: pgood.Json) needs { pgood.Mem, pgapi.Backend } fails { pgood.Error } {
+    pgapi.Backend.check_stack_depth()?
+    let .Object(p) = patch else { return write(mut out, patch)? }
+    out.push("{")
+    if doc is .Some(.Object(d)) { for i in 0..d.len() { if d.entry(i)? is .Some((key, was)) {
+        match p.get(key)? {
+            .Some(.Null) => {}
+            .Some(new) => { begin(mut out, key); merge(mut out, .Some(was), new)? }
+            .None => { begin(mut out, key); write(mut out, was)? }
+        }
+    } } }
+    for i in 0..p.len() { if p.entry(i)? is .Some((key, new)) {
+        let had = if doc is .Some(d) { d.get(key)?.is_some() } else { false }
+        if !had && !(new is .Null) { begin(mut out, key); merge(mut out, .None, new)? }
+    } }
+    out.push("}")
+}
+
+/// The patch that makes `new` of `old`. A patch cannot set a key to null, so that is an error.
+@pg.fn(immutable, parallel_safe)
+pub fn patch_between(cx: pgood.Context, old: pgood.Jsonb, new: pgood.Jsonb) -> pgood.Jsonb from { cx } needs { pgood.Mem, pgapi.Backend } fails { pgood.Error } {
+    let out = ""
+    difference(mut out, .Some(old.read()?), new.read()?)?
+    cx.jsonb(out)?
+}
+fn difference(mut out: str, old: Option<pgood.Json>, new: pgood.Json) needs { pgood.Mem, pgapi.Backend } fails { pgood.Error } {
+    pgapi.Backend.check_stack_depth()?
+    let .Object(n) = new else { return write(mut out, new)? }
+    out.push("{")
+    if old is .Some(.Object(o)) { for i in 0..o.len() { if o.entry(i)? is .Some((key, _)) {
+        if n.get(key)? is .None { begin(mut out, key); out.push("null") }
+    } } }
+    for i in 0..n.len() { if n.entry(i)? is .Some((key, now)) {
+        let was: Option<pgood.Json> = if old is .Some(o) { o.get(key)? } else { .None }
+        if was is .Some(w) && same(w, now)? { continue }
+        if now is .Null { fail pgood.Error { state: pgsys.ERRCODE_INVALID_PARAMETER_VALUE, message: "a merge patch cannot set a key to null", detail: "The key is \"$key\"." } }
+        begin(mut out, key)
+        difference(mut out, was, now)?
+    } }
+    out.push("}")
+}
+
+/// What is different between two documents, a row for each place. Objects are compared key by key, and lists as a whole.
+@pg.fn(immutable, parallel_safe, returns_table: "path, was, now", rows: 10)
+pub fn changes(cx: pgood.Context, old: pgood.Jsonb, new: pgood.Jsonb, row: (Vec<str>, Option<pgood.Jsonb>, Option<pgood.Jsonb>) -> () fails E) needs { pgood.Mem, pgapi.Backend } fails { pgood.Error, E } {
+    compare(cx, [], .Some(old.read()?), .Some(new.read()?), row)?
+}
+fn compare(cx: pgood.Context, path: Vec<str>, old: Option<pgood.Json>, new: Option<pgood.Json>, row: (Vec<str>, Option<pgood.Jsonb>, Option<pgood.Jsonb>) -> () fails E) needs { pgood.Mem, pgapi.Backend } fails { pgood.Error, E } {
+    pgapi.Backend.check_stack_depth()?
+    if old is .Some(.Object(o)) && new is .Some(.Object(n)) {
+        for i in 0..o.len() { if o.entry(i)? is .Some((key, was)) { compare(cx, below(path, key), .Some(was), n.get(key)?, row)? } }
+        for i in 0..n.len() { if n.entry(i)? is .Some((key, now)) { if o.get(key)? is .None { compare(cx, below(path, key), .None, .Some(now), row)? } } }
+        return
+    }
+    if old is .Some(o) && new is .Some(n) && same(o, n)? { return }
+    row(path.clone(), if old is .Some(o) { .Some(o.jsonb(cx)?) } else { .None }, if new is .Some(n) { .Some(n.jsonb(cx)?) } else { .None })?
+}
+fn below(path: Vec<str>, key: view str) -> Vec<str> { let p = path.clone()
+    p.push(key.to_owned())
+    p }
+
+// ---- JSON: compared, and written as text
+
+fn same(a: pgood.Json, b: pgood.Json) -> bool needs { pgood.Mem, pgapi.Backend } fails { pgood.Error } {
+    pgapi.Backend.check_stack_depth()?
+    match (a, b) {
+        (.Null, .Null) => true
+        (.Bool(x), .Bool(y)) => x == y
+        (.Text(x), .Text(y)) => x == y
+        // 1.0 and 1 are the same number.
+        (.Number(x), .Number(y)) => plain(x.text()) == plain(y.text())
+        (.List(x), .List(y)) => {
+            if x.len() != y.len() { return false }
+            for i in 0..x.len() { if x.at(i)? is .Some(p) && y.at(i)? is .Some(q) && !same(p, q)? { return false } }
+            true
+        }
+        (.Object(x), .Object(y)) => {
+            if x.len() != y.len() { return false }
+            // Both have their keys in the same order.
+            for i in 0..x.len() { if x.entry(i)? is .Some((k, p)) && y.entry(i)? is .Some((l, q)) && !(k == l && same(p, q)?) { return false } }
+            true
+        }
+        _ => false
+    }
+}
+/// A number without zeros at the end of its fraction.
+fn plain(n: str) -> str {
+    if !n.contains(".") { return n.clone() }
+    let end = n.len()
+    while n.byte(end - 1) == '0' { end -= 1 }
+    if n.byte(end - 1) == '.' { end -= 1 }
+    n[0..end]
+}
+fn write(mut out: str, j: pgood.Json) needs { pgood.Mem, pgapi.Backend } fails { pgood.Error } {
+    pgapi.Backend.check_stack_depth()?
+    match j {
+        .Null => out.push("null")
+        .Bool(b) => out.push("$b")
+        .Number(n) => out.push(n.text())
+        .Text(s) => out.push(std.json.encode<str>(s))
+        .List(l) => {
+            out.push("[")
+            for i in 0..l.len() { if l.at(i)? is .Some(x) { if i > 0 { out.push(",") }; write(mut out, x)? } }
+            out.push("]")
+        }
+        .Object(o) => {
+            out.push("{")
+            for i in 0..o.len() { if o.entry(i)? is .Some((key, x)) { begin(mut out, key); write(mut out, x)? } }
+            out.push("}")
+        }
+    }
+}
+/// The next key of an object that is being written.
+fn begin(mut out: str, key: view str) {
+    if !out.ends_with("{") { out.push(",") }
+    out.push(std.json.encode<str>(key))
+    out.push(":")
+}
+
+// ---- tests
+
+test "numbers are compared as numbers" {
+    for (a, b) in [("1.0", "1"), ("1.50", "1.5"), ("100", "100"), ("0.00", "0"), ("-2.0", "-2")] { assert plain(a) == plain(b) }
+    assert plain("10") != plain("1") && plain("100.0") == "100"
+}
+/// The examples in the appendix of RFC 7396.
+@pg.test pub fn the_examples_of_the_standard() needs { pgood.testing.Server } fails { pgood.Error } {
+    for (doc, patch, want) in [
+        ("{\"a\":\"b\"}", "{\"a\":\"c\"}", "{\"a\":\"c\"}"), ("{\"a\":\"b\"}", "{\"b\":\"c\"}", "{\"a\":\"b\",\"b\":\"c\"}"), ("{\"a\":\"b\"}", "{\"a\":null}", "{}"),
+        ("{\"a\":\"b\",\"b\":\"c\"}", "{\"a\":null}", "{\"b\":\"c\"}"), ("{\"a\":[\"b\"]}", "{\"a\":\"c\"}", "{\"a\":\"c\"}"), ("{\"a\":\"c\"}", "{\"a\":[\"b\"]}", "{\"a\":[\"b\"]}"),
+        ("{\"a\":{\"b\":\"c\"}}", "{\"a\":{\"b\":\"d\",\"c\":null}}", "{\"a\":{\"b\":\"d\"}}"), ("{\"a\":[{\"b\":\"c\"}]}", "{\"a\":[1]}", "{\"a\":[1]}"), ("[\"a\",\"b\"]", "[\"c\",\"d\"]", "[\"c\",\"d\"]"),
+        ("{\"a\":\"b\"}", "[\"c\"]", "[\"c\"]"), ("{\"a\":\"foo\"}", "null", "null"), ("{\"a\":\"foo\"}", "\"bar\"", "\"bar\""), ("{\"e\":null}", "{\"a\":1}", "{\"e\":null,\"a\":1}"),
+        ("[1,2]", "{\"a\":\"b\",\"c\":null}", "{\"a\":\"b\"}"), ("{}", "{\"a\":{\"bb\":{\"ccc\":null}}}", "{\"a\":{\"bb\":{}}}")
+    ] { assert "$doc $patch ${pgood.testing.Server.value("select patched('$doc', '$patch') = '$want'")?}" == "$doc $patch t" }
+}
+/// Documents at random: the patch between two makes one of the other, and is empty exactly if they are equal.
+@pg.test pub fn there_and_back() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("select setseed(0.5)")?
+    pgood.testing.Server.run("create temp table part as select n, (array['1', '1.0', '-0.5', '\"é\\n\"', 'true', '[]', '{}', '[1, null, {\"a\": null}]', '\"\"', '1e3', '[[\"x\"]]'])[1 + floor(random() * 11)]::jsonb v from generate_series(1, 1500) n")?
+    for _ in 0..3 { pgood.testing.Server.run("update part p set v = (select jsonb_object_agg(k, q.v) from (select (array['a', 'b', 'cc', 'é \"'])[1 + floor(random() * 4)] k, v from part where n between p.n and p.n + p.n % 5) q) where n % 3 > 0")? }
+    assert pgood.testing.Server.value("select count(*) > 1000 and bool_and(patched(a.v, patch_between(a.v, b.v)) = b.v) from part a join part b on b.n = a.n + 1")? == "t"
+    assert pgood.testing.Server.value("select bool_and((a.v = b.v) = not exists (select from changes(a.v, b.v))) and bool_and(patched(a.v, '{}') = case jsonb_typeof(a.v) when 'object' then a.v else '{}' end) from part a join part b on b.n % 50 = a.n % 50 and b.n < 300")? == "t"
+}
+@pg.test pub fn what_changed() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.rows("select * from changes('{\"a\": 1, \"b\": {\"c\": [1], \"d\": 2}, \"x\": null}', '{\"a\": 1.0, \"b\": {\"c\": [2], \"e\": 3}}')")? == [["{b,c}", "[1]", "[2]"], ["{b,d}", "2", "NULL"], ["{b,e}", "NULL", "3"], ["{x}", "null", "NULL"]]
+    let e = pgood.testing.Server.error("select patch_between('{\"a\": {}}', '{\"a\": {\"b\": null}}')")?
+    assert "${e.sqlstate()} ${e.message} ${e.detail}" == "22023 a merge patch cannot set a key to null The key is \"b\"."
+}
+/// Deeper than the stack: an error, and the session goes on.
+@pg.test pub fn a_document_that_is_too_deep() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("set max_stack_depth = '7MB'")?
+    pgood.testing.Server.run("create temp table deep as select (repeat('[', 20000) || repeat(']', 20000))::jsonb d")?
+    pgood.testing.Server.run("set max_stack_depth = '200kB'")?
+    assert pgood.testing.Server.error("select patched('1', d) from deep")?.sqlstate() == "54001"
+}

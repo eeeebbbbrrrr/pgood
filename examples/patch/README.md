@@ -1,0 +1,74 @@
+# patch
+
+Changes to `jsonb` as `jsonb`, by the standard [JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396): a patch has the keys that change, and null for those that go. `patched` applies one, `patch_between` makes one of two documents, and `changes` lists what is different.
+
+```text
+select patched('{"name": "Ann", "tel": {"home": 1, "work": 2}}', '{"tel": {"work": null, "cell": 3}}');
+                    patched                     
+------------------------------------------------
+ {"tel": {"cell": 3, "home": 1}, "name": "Ann"}
+
+select patch_between('{"a": 1, "b": {"c": 2, "d": 3}}', '{"a": 1, "b": {"c": 4}}');
+       patch_between        
+----------------------------
+ {"b": {"c": 4, "d": null}}
+
+select * from changes('{"a": 1, "b": {"c": 2, "d": 3}}', '{"a": 1, "b": {"c": 4}}');
+ path  | was | now 
+-------+-----+-----
+ {b,c} | 2   | 4
+ {b,d} | 3   | 
+```
+
+Lists are replaced as a whole. A patch cannot set a key to null, because null takes it away. `patch_between` says so if it would have to.
+
+## What it shows
+
+About PGOOD:
+
+- **`jsonb` without parsing.** `doc.read()?` gives a `pgood.Json`, an enum to match on. It lies over Postgres's bytes, and a key is found by halving.
+- **Making a `jsonb`.** Write JSON text, and `cx.jsonb(text)?` makes one of it. `x.jsonb(cx)?` makes one of any part of a document, as `changes` does.
+- **Recursion.** `pgapi.Backend.check_stack_depth()?` at each level turns a document that is too deep into an error. Without it the session would crash.
+- **An error with a detail.** `pgood.Error { state: .., message: .., detail: .. }` has all the fields that Postgres has for one.
+
+About [Blood](https://blood-lang.org):
+
+- **Matching on two values at once.** `same` compares two documents with `match (a, b)`.
+- **`mut out: str`** is a text that belongs to the caller, and to which each function adds its part.
+
+## Before you start
+
+You need `pgood` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
+
+```sh
+pgood init 18
+```
+
+## Run it
+
+```sh
+cd examples/patch
+pgood run
+```
+
+This builds the extension, creates it in a development server that belongs to this checkout, and opens `psql`. Try the statements above. The first build takes about a minute, later ones seconds.
+
+```sh
+pgood run -c "select patched('{\"a\": 1}', '{\"b\": 2}')"  # one statement, without psql
+pgood run 17                                               # on another major, after `pgood init 17`
+pgood stop                                                 # stop the server
+```
+
+## Test it
+
+```sh
+pgood test
+```
+
+This runs the tests at the end of the source file: those marked `test` without a server, and those marked `@pg.test` in a server that is made for the run and removed after it. The development server is not touched.
+
+```sh
+pgood test standard   # only tests with "standard" in their name
+pgood test all        # on Postgres 15 to 19, after `pgood init all`
+pgood test --release  # with the build that `pgood install` makes
+```
