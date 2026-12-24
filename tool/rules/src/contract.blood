@@ -12,7 +12,7 @@ pub struct ParamClaim {
     @std.Json(omit_empty: true) pub null_grade: str = ""
     /// Where the pointer is kept: "result", a parameter, or "elsewhere". A person says "session" or "(the context)" instead.
     @std.Json(omit_empty: true) pub kept: Vec<str> = []
-    /// The call ends the argument's life: "memory", "context", "owner", "system" or "pointer"; "yes" if a person says so.
+    /// The call ends the argument's life: "memory", "context", "owner", "system" or "pointer"; "yes" or "alone" if a person says so.
     @std.Json(omit_empty: true) pub ends: str = ""
     @std.Json(omit_empty: true) pub written: str = ""
     /// What the caller must have done: "LockBuffer 2 BUFFER_LOCK_EXCLUSIVE" or "LOCKMODE 3 RowExclusiveLock".

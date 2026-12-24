@@ -76,7 +76,7 @@ An answer cites the C files and symbols that were read, and names the C type of 
 - `open` lists what is not known. A function with a question about NULL, or about what its result is part of is left out of `pgapi`, and the end of `pgapi.blood` lists it with the reason: nothing unknown is passed as NULL without a word. Four kinds of question do not leave it out, since the types can take the closest form and the comment has an `OPEN` line:
   - How long an argument is kept. `Lasting<X>` then asks for one that lasts as long as the process. If the function also changes the argument, it takes it as it is, and the line says that a pointer to it stays behind.
   - What one argument keeps of another, if no loan can say it (3.3), as `CopyFrom` keeps memory of the current context in its `cstate`.
-  - What it ends or locks, if no type says whose that is, as `hash_destroy` ends a table that nothing gives away. The form leaves it out, and the line says what the caller must see to.
+  - What it ends or locks, if no type says whose that is, as `SPI_cursor_close` ends a cursor that comes back as a bare address. The form leaves it out, and the line says what the caller must see to.
   - A doubt, which starts with "nobody has read" (`rules.DOUBT`): the analysis found a contract, and also a sign that it may be too lax.
 
   `notes` lists what is not known but does no harm.
@@ -98,6 +98,7 @@ An answer cites the C files and symbols that were read, and names the C type of 
 - An answer against a proved claim is a mistake: a test of `tool/rules` fails, and no bindings are made. A line with `disputes` overrules the claim and says why. It is meant to be short-lived, until the analyzer is right.
 - **`raw` stays in `pgapi`**, since a function that everybody uses must not be missing: it needs `pgsys.Raw`, gives bare addresses, and its comment has the reason. All else that is known holds: NULL, names, errors, the transaction.
 - `bare` is the same for the result only.
+- `"ends":{"tuple":"alone"}` says that a function does to its argument what the usual end of such memory does, and no more, as `SPI_freetuple` is `heap_freetuple`. Both then take the same type by `move`. With `"yes"` they do not, since `list_free_deep` frees more than `list_free`.
 - `"kept":{"(the context)":["str"]}` says that `str` points into the current memory context from now on, as after `initStringInfo(str)`.
 - An unknown name or word in an answer stops the import.
 - **One source has to compile with every major.** So where the C type of a function is the same in several majors, they all get the strictest of what was found in any of them ([`alike.blood`](../../tool/rules/src/alike.blood)). They differ only if two lines here, both with `whole`, answer for different majors, because Postgres changed what the function does. A question that is open in one major is open in all, except where one major just showed nothing: then the comment says what the others show. The names of types come from all majors too. A test of `tool/bindgen/tests` compares the majors that are set up.
@@ -680,7 +681,7 @@ They also write what no type can say: the sentences in `documents` (3.5), and th
 | Inferred contracts of the hard kind | 60 | 20 are unsafe, 12 of them in memory |
 | Whole answers for the functions that extensions use | 100 | 7 are unsafe, and corrected since by their kind |
 
-So `pgapi` does not make Postgres's API safe today, and correcting inference class by class did not bring the share down. For the 1,202 functions that extensions use, the contract is therefore an answer wherever one was needed. The comment above each operation says "was read from the C code" or "was inferred": trust the second less.
+So `pgapi` does not make Postgres's API safe today, and correcting inference class by class did not bring the share down. For the 1,423 functions that core's own extensions use on any of the five majors, the contract is therefore an answer wherever one was needed. The comment above each operation says "was read from the C code" or "was inferred": trust the second less.
 
 ### 8.1 Rules for drafters
 

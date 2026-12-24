@@ -67,7 +67,7 @@ struct Shape {
     /// The names of parameters of this type, with how often.
     pub names: Map<str, u64> = Map.new()
     /// Functions that give new memory back early, and the headers of those that make it.
-    pub freeing: Vec<(str, str)> = []
+    pub freeing: Vec<(str, str, str)> = []
     pub made_in: Map<str, u64> = Map.new()
     /// The one of them declared where most of it is made.
     pub frees: str = ""
@@ -128,14 +128,14 @@ fn plan(names: Names, all: Vec<rules.Contracts>, own: Vec<rules.Claim>) -> Plan 
             if c.finishes != "" { out.end_takes.insert("${c.finishes} $base") }
             let s = out.shapes.remove(base) ?? Shape {}
             s.names.insert(rules.argument_name(p.name), (s.names.lookup(rules.argument_name(p.name)) ?? 0) + 1)
-            if p.ends == "memory" && c.result == "void" && types.len() == 1 && c.open.is_empty() { s.freeing.push((c.function.clone(), c.header.clone())) }
+            if p.ends != "" && p.ends != "owner" && p.ends != "system" && p.ends != "alone" && c.raw == "" && c.result == "void" && types.len() == 1 && c.open.is_empty() { s.freeing.push((c.function.clone(), c.header.clone(), p.ends.clone())) }
             if p.filled == "object" { s.filled = true; s.changing = true }
             if p.changes is .Some(true) { s.changing = true }
             let words = p.needs.split_whitespace()
             if words.len() == 3 && words[0] == "LOCKMODE" { s.demanded.insert(std.num.parse_u64(words[1]) ?? 0, words[2].clone()) }
             out.shapes.insert(base, move s)
         }
-        if c.bare != "" || c.result == "void" || c.result == "value" || c.result == "open" { continue }
+        if c.bare != "" || c.raw != "" || c.result == "void" || c.result == "value" || c.result == "open" { continue }
         let s = out.shapes.remove(name) ?? Shape {}
         if c.result == "owned" {
             let ender = main_ender(c, compound)
@@ -167,7 +167,9 @@ fn plan(names: Names, all: Vec<rules.Contracts>, own: Vec<rules.Claim>) -> Plan 
     for name in freed {
         let s = out.shapes.remove(name) ?? Shape {}
         let most: u64 = 0
-        for (f, header) in s.freeing {
+        for (f, header, what) in s.freeing {
+            // More than the memory of the thing ends, so its type has to come from a function that makes one.
+            if what != "memory" && !s.new { continue }
             let made = s.made_in.lookup(header) ?? 0
             if !s.enders.contains(f) && (s.frees == "" || made > most) { s.frees = f.clone(); most = made }
         }

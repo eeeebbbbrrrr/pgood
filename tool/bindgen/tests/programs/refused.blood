@@ -345,3 +345,31 @@ pub fn parallel_context_left_behind(library: view pgapi.CString, function: view 
 }
 // a temporary file never closed: linear_not_consumed
 pub fn tapes_left_behind(cx: view pgapi.MemoryContext) needs { pgapi.Transaction } fails { pgood.Error } { let t = pgapi.Transaction.LogicalTapeSetCreate(false, .None, -1, cx)? }
+// a hash table used after it was destroyed: use_after_move
+pub fn table_after_its_end(name: view pgapi.CString, info: view pgapi.HASHCTL, cx: view pgapi.MemoryContext) -> i64 needs { pgapi.Backend } fails { pgood.Error } {
+    let t = pgapi.Backend.hash_create(name, 16, info, 40, cx)?
+    pgapi.Backend.hash_destroy(move t)
+    pgapi.Backend.hash_get_num_entries(t.hashp())
+}
+// an entry of a hash table that was destroyed: live_view
+pub fn entry_of_a_destroyed_table(name: view pgapi.CString, info: view pgapi.HASHCTL, key: view pgapi.Pointer, cx: view pgapi.MemoryContext) -> bool needs { pgapi.Backend } fails { pgood.Error } {
+    let t = pgapi.Backend.hash_create(name, 16, info, 40, cx)?
+    let entry = pgapi.Backend.hash_search(t.hashp(), key, 0, .None)?
+    pgapi.Backend.hash_destroy(move t)
+    entry is .Some(_)
+}
+// a sort used after it was ended: use_after_move
+pub fn sorted_after_the_end(cx: view pgapi.MemoryContext) needs { pgapi.Transaction } fails { pgood.Error } {
+    let s = pgapi.Transaction.tuplesort_begin_datum(pgsys.Oid { v: 23 }, pgsys.Oid { v: 97 }, pgsys.Oid { v: 0 }, false, 64, .None, 0, cx)?
+    pgapi.Transaction.tuplesort_end(move s)
+    pgapi.Transaction.tuplesort_performsort(mut s)?
+}
+// a sort whose temporary files are never closed: linear_not_consumed
+pub fn sort_left_behind(cx: view pgapi.MemoryContext) needs { pgapi.Transaction } fails { pgood.Error } { let s = pgapi.Transaction.tuplesort_begin_datum(pgsys.Oid { v: 23 }, pgsys.Oid { v: 97 }, pgsys.Oid { v: 0 }, false, 64, .None, 0, cx)? }
+// a row freed by SPI_freetuple and used: use_after_move
+pub fn tuple_after_its_end(t: view pgapi.HeapTuple, cx: view pgapi.MemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+    if pgapi.Backend.heap_copytuple(.Some(t), cx)? is .Some(copy) {
+        pgapi.Backend.SPI_freetuple(move copy)?
+        let _ = pgapi.Backend.heap_copytuple(.Some(copy.tuple()), cx)?
+    }
+}

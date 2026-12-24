@@ -108,7 +108,7 @@ priv fn Module.offer(mut m: Module, s: Install, known: rules.Claim) {
     m.function(s, c)
     // Each round takes one thing out.
     for _ in 0..c.params.len() + 2 {
-        if m.left_out.len() == before || c.read == .Some(true) { break }
+        if m.left_out.len() == before || c.read == .Some(true) && c.raw == "" { break }
         let .Some(less) = without_owner(c, m.left_out[before][c.function.len() + 2..m.left_out[before].len()].clone()) else { break }
         c = less
         m.left_out = m.left_out[0..before].to_vec()
@@ -209,8 +209,8 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
                     if k.moded.contains(c.function) { ends_moded = t.clone(); t = "$t<AnyLock>" }
                 } else if k.frees == c.function { t = s.plan.owned(kind, c.function); m.kinds.insert(t.clone(), Held.Owner { inner: kind.clone(), modes: [], linear: false, only: s.plan.handle(kind) }) }
                 // It does something with the memory before it frees that, as `GenericXLogFinish` does. Whoever read the C code knows that this is all
-                // that it frees; what only frees may free more than another, as `list_free_deep` does.
-                else if k.frees != "" && c.read == .Some(true) && (c.result == "value" || types.len() > 1) { t = s.plan.owned(kind, k.frees); o.throws = c.throws != "no"; o.ends = false; m.kinds.insert(t.clone(), Held.Owner { inner: kind.clone(), modes: [], linear: false, only: s.plan.handle(kind) }) }
+                // that it frees; what only frees may free more than another, as `list_free_deep` does, unless the answer says that it does not.
+                else if k.frees != "" && a.ends != "owner" && c.read == .Some(true) && (c.result == "value" || types.len() > 1 || a.ends == "alone") { t = s.plan.owned(kind, k.frees); o.throws = c.throws != "no"; o.ends = false; m.kinds.insert(t.clone(), Held.Owner { inner: kind.clone(), modes: [], linear: false, only: s.plan.handle(kind) }) }
                 else if s.gives_null(c, a, replaced) {
                     o.gives.push(.Null)
                     o.about.push("    /// It gives NULL for $name, which it would end: no type here says who may give that away.\n")
