@@ -112,7 +112,7 @@ An annotated item must be `pub`: glue lives in another package, and Blood hides 
 | `support: path` | none | A planner support function. Adds a dependency. |
 | `returns: "sql type"`, `returns_table: "a, b"` | from the result type | |
 | `procedure` | off | `CREATE PROCEDURE`; result must be `()`. Only with it can a parameter be a `pgood.Procedure`, which commits (05, section 3). |
-| `requires: [path]` | none | Extra ordering edges. |
+| `requires: [path, "name"]` | none | Extra ordering edges. A name can stand in quotes, and one that nothing has is PG0303 at its own place, with the nearest one. |
 | `sql: "..."`, `sql: false` | generated | Replaces or omits the statement. The C entry still exists. |
 
 There is no `raw`: a parameter of the type `std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>` is the call itself.
@@ -518,7 +518,7 @@ Compared are the extension's members in `pg_depend`, and the properties of each 
 
 `pgood upgrade` (`tool/testing/src/draft.blood`), on each major:
 
-1. **What there is.** Both versions are created in a server, the new one from a script that notes after each statement which members it made. So every statement of the new install script is known by the objects it makes, also in SQL of the author's own. The server also says what needs what, and gives the names to write.
+1. **What there is.** Both versions are created in a server, the new one from a script that notes after each statement which members it made. So every statement of the new install script is known by the objects it makes, also in SQL of the author's own. The server also says what needs what, and gives the names to write. A new column that is `NOT NULL` gets the name of that constraint if it is not the one Postgres would choose, as in a table made with `LIKE`: since 18 the comparison sees it. The same script serves the majors before, which ignore it.
 2. **What differs** is the comparison of 11.4. Each difference is one of four: a statement of the new script as it is, the same with `OR REPLACE`, an `ALTER`, or a question.
 3. **The order.** First, what has to be replaced is dropped, with all that needs it. If a type or a table is among these, it stays, and the author is asked. Then come the statements of the new script in their order, with each `ALTER` where the object is made. Then what needs everything else, such as the functions of a type and the partner of an operator. Last, what is gone.
 4. **The proof.** The script runs, and the catalogs are compared. What Postgres did not change with `OR REPLACE` or has no `ALTER` for on this major is replaced in the next draft. That way there is no table of what each major can do, with one exception: since 17 an operator gets a commutator, a negator, `HASHES` and `MERGES` in place. Without that, a view on it would stop the upgrade.

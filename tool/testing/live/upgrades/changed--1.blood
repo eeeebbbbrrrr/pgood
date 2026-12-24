@@ -44,6 +44,8 @@ pub fn Gone.finish(s: Gone) -> i64 { s.n }
 @pg.sql(name: "tables", """
 create function touched() returns trigger language plpgsql as $$ begin new.note := coalesce(new.note, 'none'); return new; end $$;
 create table kept (id int primary key, note text, share int default 1);
+create table first (id int);
+create table copied (like first including defaults);
 create index kept_old on kept (share);
 create trigger kept_touched before insert on kept for each row execute function touched();
 alter table kept add constraint small check (share < 1000);

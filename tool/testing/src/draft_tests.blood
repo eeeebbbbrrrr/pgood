@@ -63,3 +63,14 @@ test "SQL of the author's own runs again only if they say so" {
     let out = body(draft(Versions { major: 18, name: "geo", from: "1", to: "2", old: s.clone(), new: s, script: "create table kept ();\ninsert into kept  values (1);\ninsert into kept values (2);", earlier: ["insert into kept values (1);"] }, []))
     assert undecided(out).len() == 1 && out.ends_with("--   insert into kept values (2);")
 }
+test "NOT NULL has the name that a new table has for it, if that is not the usual one" {
+    let (a, b) = (state("TABLE", "kept", "table kept", shape([["id", "integer", "", "", ""]])), state("TABLE", "kept", "table kept", shape([["id", "integer", "", "", ""], ["n", "integer", "", "7", "not null"]])))
+    for (name, wanted) in [("kept_n_not_null", ""), ("entry_n_not_null", " constraint entry_n_not_null")] {
+        let new = b.clone()
+        new.traits.push(Trait { what: "table kept", aspect: "constraint $name", value: "NOT NULL n" })
+        new.traits.push(Trait { what: "table kept", aspect: "columns", value: "y" })
+        let v = Versions { major: 18, name: "geo", from: "1", to: "2", old: a.clone(), new, script: "create ..;", earlier: [] }
+        assert body(draft(v, [])) == "ALTER TABLE kept ADD COLUMN n integer default 7$wanted not null;"
+        assert body(draft(Versions { named: false, ..v }, [])) == "ALTER TABLE kept ADD COLUMN n integer default 7 not null;"
+    }
+}

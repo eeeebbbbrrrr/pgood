@@ -11,7 +11,9 @@ pub fn undecided(script: str) -> Vec<(u64, str)> {
 
 /// `earlier`: all scripts of versions before, whose statements have run. `script`: the install script of the new version, and
 /// `was` that of the old one, if it is known.
-pub struct Versions { pub major: u32, pub name: str, pub from: str, pub to: str, pub old: State, pub new: State, pub script: str, pub was: str = "", pub earlier: Vec<str> }
+pub struct Versions { pub major: u32, pub name: str, pub from: str, pub to: str, pub old: State, pub new: State, pub script: str, pub was: str = "", pub earlier: Vec<str>
+    /// Whether NOT NULL gets the name that it has. Before 18 it has none, and Postgres ignores one that is written.
+    pub named: bool = true }
 struct Draft {
     v: Versions, old: Map<str, Thing>, new: Map<str, Thing>
     /// Created, dropped, and dropped to be created again.
@@ -312,7 +314,15 @@ priv fn quoted(labels: Vec<str>) -> str { std.text.join([schema.literal(l) for l
 /// A column of a table or an attribute of a composite. `made` says how, if it is not simply stored.
 @derive(Eq) struct Column { name: str, typ: str, made: str, value: str, full: bool }
 priv fn columns_of(t: Thing) -> Vec<Column> { [{ let f = l.split(FIELD); Column { name: f[0].clone(), typ: f[1].clone(), made: f[2].clone(), value: f[3].clone(), full: !f[4].is_empty() } } for l in lines_of(t.shape)] }
-priv fn Column.sql(c: Column) -> str { "${c.name} ${c.typ}${if c.made.is_empty() { "" } else { " ${c.made}" }}${if c.value.is_empty() { "" } else { " default ${c.value}" }}${if c.full { " not null" } else { "" }}" }
+/// `name`: of what keeps nulls out, or empty.
+priv fn Column.sql(c: Column, name: str) -> str { "${c.name} ${c.typ}${if c.made.is_empty() { "" } else { " ${c.made}" }}${if c.value.is_empty() { "" } else { " default ${c.value}" }}${if c.full { "${if name.is_empty() { "" } else { " constraint ${schema.ident(name)}" }} not null" } else { "" }}" }
+/// The name of the constraint, unless it is the one that Postgres gives. A table made with LIKE has the names of the other one.
+priv fn Draft.own_name(d: Draft, t: Thing, column: str) -> str {
+    let usual = "${last_name(t.name)}_${column}_not_null".replace("\"", "")
+    let .Some(x) = d.v.new.traits.find({ x => x.what == t.what && x.aspect.starts_with("constraint ") && x.value == "NOT NULL $column" }) else { return "" }
+    let name = x.aspect["constraint ".len()..x.aspect.len()].clone()
+    if name == usual { "" } else { name }
+}
 /// New columns and defaults are written. What could fail with the rows that users have, or loses some of them, is asked.
 priv fn Draft.columns(mut d: Draft, t: Thing, old: Thing, begun: bool) {
     let (a, b) = (columns_of(old), columns_of(t))
@@ -321,14 +331,15 @@ priv fn Draft.columns(mut d: Draft, t: Thing, old: Thing, begun: bool) {
     let (sure, risky): (Vec<str>, Vec<str>) = ([], [])
     for c in a { if !(b.any { x => x.name == c.name }) { risky.push("$head DROP $word ${c.name};    -- and what is in it") } }
     for c in b { match (a.find { x => x.name == c.name }) {
-        .None => if c.full && c.value.is_empty() && c.made.is_empty() { risky.push("$head ADD $word ${c.sql()};    -- fails if there are rows") } else { sure.push("$head ADD $word ${c.sql()};") }
+        .None => { let sql = c.sql(if d.v.named { d.own_name(t, c.name) } else { "" })
+            if c.full && c.value.is_empty() && c.made.is_empty() { risky.push("$head ADD $word $sql;    -- fails if there are rows") } else { sure.push("$head ADD $word $sql;") } }
         .Some(x) => {
             let one = "$head ALTER $word ${c.name}"
             if x.typ != c.typ { risky.push("$one TYPE ${c.typ};    -- it was ${x.typ}, which not every value may fit") }
-            if x.made != c.made { risky.push("$one ..;    -- it was ${x.sql()}, and is ${c.sql()}") }
+            if x.made != c.made { risky.push("$one ..;    -- it was ${x.sql("")}, and is ${c.sql("")}") }
             if x.value != c.value { sure.push("$one ${if c.value.is_empty() { "DROP DEFAULT" } else { "SET DEFAULT ${c.value}" }};") }
             if x.full && !c.full { sure.push("$one DROP NOT NULL;") }
-            if c.full && !x.full { risky.push("$one SET NOT NULL;    -- fails if a row has a null") }
+            if c.full && !x.full { let name = d.own_name(t, c.name); risky.push("${if name.is_empty() { "$one SET NOT NULL" } else { "$head ADD CONSTRAINT ${schema.ident(name)} NOT NULL ${c.name}" }};    -- fails if a row has a null") }
         }
     } }
     let started = begun

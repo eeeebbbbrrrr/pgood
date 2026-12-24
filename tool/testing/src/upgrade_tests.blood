@@ -7,7 +7,9 @@ test "differences are told once, and by object" {
     let fresh: Vec<Trait> = [t("function a()", "", ""), t("function a()", "definition", "x\nfast\ny"), t("type n", "", ""), t("type n", "labels", "q")]
     let d = compare(updated, fresh)
     assert d == [.Missing { what: "type n" }, .Left { what: "function old()" }, .Other { what: "function a()", aspect: "definition", updated: "x\nslow\ny", fresh: "x\nfast\ny" }, .Other { what: "function a()", aspect: "comment", updated: "c", fresh: "" }]
-    let text = told(Upgrade { from: "1.0", differences: d }, "1.1", .Some("sql/a--1.0--1.1.sql"))
+    let text = told(Upgrade { from: "1.0", differences: d.clone() }, "1.1", .Some("sql/a--1.0--1.1.sql"))
     assert text.contains("write sql/a--1.0--1.1.sql") && text.contains("create    type n\n") && text.contains("1.0:  slow\n") && text.contains("1.1:  fast\n") && text.contains("1.1:  nothing\n")
     assert compare(fresh, fresh).is_empty()
+    let both = told(Upgrade { from: "1.0", differences: d, clash: ["f\n(text) returns text\nf\n(integer) returns text"] }, "1.1", .Some("sql/a--1.0--1.1.sql"))
+    assert both.contains("writes it for you.\n  FAIL  the C function of f took (text) returns text in 1.0, and takes (integer) returns text now. ")
 }

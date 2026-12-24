@@ -7,7 +7,8 @@ namespace testing
 /// `updated` and `fresh` are empty if the object is on one side only.
 @derive(Eq, Show) pub enum Difference { Missing { what: str }, Left { what: str }, Other { what: str, aspect: str, updated: str, fresh: str } }
 pub fn Difference.of(d: Difference) -> str { match d { .Missing { what } | .Left { what } | .Other { what, .. } => what.clone() } }
-/// `error`: Postgres refused the update, and why. `clash`: C functions that take something else now.
+/// `error`: Postgres refused the update, and why. `clash`: C functions that take something else now, each with four lines: the
+/// name in SQL and what it took, and both as they are now.
 pub struct Upgrade { pub from: str, pub error: str = "", pub detail: str = "", pub differences: Vec<Difference> = [], pub clash: Vec<str> = [] }
 pub fn Upgrade.good(u: Upgrade) -> bool { u.error.is_empty() && u.differences.is_empty() && u.clash.is_empty() }
 
@@ -88,8 +89,8 @@ with m as materialized (select classid, objid, pg_describe_object(classid, objid
     where deptype in ('i', 'a') and not exists (select from m x where (x.classid, x.objid) = (d.classid, d.objid)))
 select distinct a.what, b.what from pg_depend d join own a on (a.classid, a.objid) = (d.classid, d.objid) join own b on (b.classid, b.objid) = (refclassid, refobjid) where deptype in ('n', 'a', 'i') and a.what <> b.what order by 1, 2
 """
-/// Which C function takes what.
-priv const TAKES: str = "select prosrc, format('(%s) returns %s', (select string_agg(t::regtype::text, ', ' order by n) from unnest(proargtypes) with ordinality u(t, n)), prorettype::regtype) from pg_proc p join pg_depend on classid = 'pg_proc'::regclass and objid = p.oid and deptype = 'e' where refclassid = 'pg_extension'::regclass and refobjid = (select oid from pg_extension where extname = $1) and prolang = (select oid from pg_language where lanname = 'c')"
+/// Which C function takes what. The name in SQL comes first, on a line of its own.
+priv const TAKES: str = "select prosrc, format(E'%I\\n(%s) returns %s', proname, (select string_agg(t::regtype::text, ', ' order by n) from unnest(proargtypes) with ordinality u(t, n)), prorettype::regtype) from pg_proc p join pg_depend on classid = 'pg_proc'::regclass and objid = p.oid and deptype = 'e' where refclassid = 'pg_extension'::regclass and refobjid = (select oid from pg_extension where extname = $1) and prolang = (select oid from pg_language where lanname = 'c')"
 
 /// `updated` against `fresh`. What is on one side only is told once, without its properties.
 pub fn compare(updated: Vec<Trait>, fresh: Vec<Trait>) -> Vec<Difference> {
@@ -123,7 +124,7 @@ pub fn upgrades(s: postgres.Server, name: str, first: Vec<str>, from: Vec<(str, 
             let u = Upgrade { from: version.clone() }
             let one: Result<(), pg.Error> = try {
                 let _ = c.simple_query("begin; create extension $quoted version '${version.replace("'", "''")}' cascade")?
-                for (symbol, took) in pairs(mut c, TAKES, name)? { for (other, takes) in now { if symbol == other && took != takes && !u.clash.contains("$took\n$takes") { u.clash.push("$took\n$takes") } } }
+                for (symbol, took) in pairs(mut c, TAKES, name)? { for (other, takes) in now { if symbol == other && took.split("\n")[1] != takes.split("\n")[1] && !u.clash.contains("$took\n$takes") { u.clash.push("$took\n$takes") } } }
                 if way { let _ = c.simple_query("alter extension $quoted update")? }
                 u.differences = compare(traits(mut c, name)?, fresh)
                 ()
@@ -192,8 +193,9 @@ pub fn told(u: Upgrade, now: str, missing: Option<str>) -> str {
         .Other { what, aspect, updated, fresh } => { let (x, y) = unlike(updated, fresh)
             "        ${if todo { "change  " } else { "differs " }}  $what: $aspect\n                    ${u.from}${if todo { "" } else { " updated" }}:  ${if x.is_empty() { "nothing" } else { x.clone() }}\n                    $now:  ${if y.is_empty() { "nothing" } else { y.clone() }}\n" }
     }) }
+    if todo { out.push("        `pgood upgrade` writes it for you.\n") }
     for x in u.clash { let l = x.split("\n")
-        out.push("  FAIL  a C function of ${u.from} took ${l[0]}, and takes ${l[1]} now. Until a database is updated, its SQL calls the new one with the old arguments.\n        Give the function another name in Blood, and keep its SQL name with @pg.fn(name: \"..\").\n") }
+        out.push("  FAIL  the C function of ${l[0]} took ${l[1]} in ${u.from}, and takes ${l[3]} now${if l[0] == l[2] { "" } else { ", as ${l[2]}" }}. Until a database is updated, its SQL calls the new one with the old arguments.\n        Give the function another name in Blood, and keep its SQL name with @pg.fn(name: \"..\").\n") }
     out
 }
 /// The lines that each text has alone.

@@ -36,8 +36,9 @@ priv fn release_command(directory: Option<str>, json: bool) -> u8 needs { std.sy
 
 @derive(std.Json) priv struct Decision { line: u64, what: str }
 @derive(std.Json) priv struct UpgradeEvent { format: u32, event: str, from: str, version: str, did: str, file: str, decide: Vec<Decision> }
-/// A script that was drafted for one major, and what a run of it left.
-priv struct Drafted { major: u32, from: str, text: str, ran: testing.Upgrade }
+/// A script that was drafted for one major, and what a run of it left. Scripts with the same `core` differ only in names that
+/// majors before 18 ignore.
+priv struct Drafted { major: u32, from: str, text: str, core: str, ran: testing.Upgrade }
 
 /// Writes the scripts that are missing between the released versions and this one, and runs each before it is kept.
 priv fn upgrade_command(only: Option<str>, force: bool, o: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
@@ -75,15 +76,15 @@ priv fn upgrade_command(only: Option<str>, force: bool, o: InProject) -> u8 need
     for f in from {
         let these = all.clone().filter { d => d.from == f }
         // The file without a major is for the newest one and all that agree with it.
-        let plain = these[these.len() - 1].text.clone()
+        let plain = these[these.len() - 1].core.clone()
         let texts: Vec<Drafted> = [these[these.len() - 1].clone()]
-        for d in these { if d.text != plain { texts.push(d.clone()) } }
+        for d in these { if d.core != plain { texts.push(d.clone()) } }
         for d in texts {
-            let file = "sql/${c.name}--$f--${c.version}${if d.text == plain { "" } else { ".pg${d.major}" }}.sql"
-            let on_these: Vec<Drafted> = if d.text == plain { [x.clone() for x in these if x.text == plain] } else { [d.clone()] }
+            let file = "sql/${c.name}--$f--${c.version}${if d.core == plain { "" } else { ".pg${d.major}" }}.sql"
+            let on_these: Vec<Drafted> = if d.core == plain { [x.clone() for x in these if x.core == plain] } else { [d.clone()] }
             base.put("${j.p.root}/$file", d.text)?
             // One of its own from before, which --force replaces, would come first.
-            if d.text == plain { for x in on_these { std.sys.Fs.remove("${j.p.root}/sql/${c.name}--$f--${c.version}.pg${x.major}.sql") catch { _ => {} } } }
+            if d.core == plain { for x in on_these { std.sys.Fs.remove("${j.p.root}/sql/${c.name}--$f--${c.version}.pg${x.major}.sql") catch { _ => {} } } }
             let open = testing.undecided(d.text)
             let wrong: Vec<Drafted> = [x.clone() for x in on_these if !x.ran.good()]
             let good = open.is_empty() && wrong.is_empty()
@@ -153,7 +154,7 @@ priv fn drafts_for(j: Job, m: project.Plan, i: postgres.Install, from: Vec<str>)
                 // What a question of the draft is about needs no second report, and neither does what is a part of that.
                 let open = testing.undecided(text)
                 ran.differences = [x.clone() for x in ran.differences if !asked(open, x.of()) && !(v.old.needs.any { n => n.0 == x.of() && asked(open, n.1) })]
-                out.push(Drafted { major: i.major, from: f.clone(), text, ran })
+                out.push(Drafted { major: i.major, from: f.clone(), text, core: testing.draft(testing.Versions { named: false, ..v }, again), ran })
                 break
             }
             std.sys.Fs.remove(file) catch { _ => {} }
@@ -202,9 +203,8 @@ priv fn upgraded_well(p: project.Project, m: project.Plan, paths: base.Paths, i:
         say(testing.told(u, c.version, want))
     }
     // The way of a release can end at a version that is none.
-    for f in missing { if !(from.any { x => f == "sql/${c.name}--${x.0}--${c.version}.sql" }) { bad += 1; say("  FAIL  no upgrade to ${c.version}: write $f\n") } }
+    for f in missing { if !(from.any { x => f == "sql/${c.name}--${x.0}--${c.version}.sql" }) { bad += 1; say("  FAIL  no upgrade to ${c.version}: write $f\n        `pgood upgrade` writes it for you.\n") } }
     if all.len() > bad { say("  upgrade  ${all.len() - bad} passed, from ${std.text.join([from[n].0.clone() for n in 0..all.len() if from[n].1 && all[n].good()], ", ")}   ${seconds((std.sys.Clock.now() - began) / 1_000_000)}\n") }
-    if missing.len() > 0 { say("        `pgood upgrade` writes it for you.\n") }
     if unfinished(m.past, c.version) is .Some(why) { bad += 1; say("  FAIL  $why\n        Then remove the comment.\n") }
     bad == 0
 }

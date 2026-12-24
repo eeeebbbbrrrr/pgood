@@ -43,6 +43,9 @@ pub fn Total.finish(s: Total) -> i64 { s.n }
 create schema changed_more;
 create function touched() returns trigger language plpgsql as $$ begin new.note := coalesce(new.note, 'nothing'); return new; end $$;
 create table kept (id int primary key, note text, share int default 2, at timestamptz default now());
+create table first (id int, n int not null default 7);
+-- Since 18, what keeps nulls out of this one is called first_n_not_null.
+create table copied (like first including defaults);
 create index kept_note on kept (note);
 create trigger kept_seen before insert or update on kept for each row execute function touched();
 alter table kept add constraint small check (share < 2000);
