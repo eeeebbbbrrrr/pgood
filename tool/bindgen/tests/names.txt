@@ -7718,8 +7718,8 @@ pg_cmp_u32: 17 18 19
 pg_cmp_u64: 17 18 19
 pg_collation_ownercheck: 15
 pg_comp_crc32c_armv8: 15 16 17 18 19
-pg_comp_crc32c_next: 19
 pg_comp_crc32c_pmull: 19
+pg_comp_crc32c_prev: 19
 pg_compiler_barrier: 15 16 17 18 19
 pg_compiler_barrier_impl: 15 16 17 18 19
 pg_conversion_ownercheck: 15
