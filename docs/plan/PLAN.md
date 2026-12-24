@@ -227,7 +227,7 @@ Upgrades, packaging and proof on machines that are not ours.
 
 **Exit:** the pgrx examples that 05 §14 wants pass on every major. A tar package built in Debian, Ubuntu and RHEL-family containers installs, loads, upgrades and is removed. `ALTER EXTENSION UPDATE` from each earlier version equals a fresh install. A clean machine follows the tutorial with only the documented prerequisites.
 
-**State: upgrades, archives, `package`, the tutorial and `doctor` are done**, and so are `pgood regress` (TOOLING-13) and a test that compiles every block of the documentation (TOOLING-20). `pgood upgrade` writes the script from one version to the next and proves it (R20, CODEGEN-W13; it was planned for M8). An upgrade from each released version is compared with a new extension, and archives were tried in bare Debian, Ubuntu and AlmaLinux on x86-64 and arm64. Not done: examples for arrays with strings, `jsonb` and memory contexts (API-22), one command each for ASan and `debug_discard_caches=1` (TOOLING-21), and comparing the SQL of majors (CODEGEN-W11). There is no release: making one is the maintainer's decision.
+**State: upgrades, archives, `package`, the tutorial and `doctor` are done**, and so are `pgood regress` (TOOLING-13) and a test that compiles every block of the documentation (TOOLING-20). `pgood upgrade` writes the script from one version to the next and proves it (R20, CODEGEN-W13; it was planned for M8). An upgrade from each released version is compared with a new extension, and archives were tried in bare Debian, Ubuntu and AlmaLinux on x86-64 and arm64. Not done: one command each for ASan and `debug_discard_caches=1` (TOOLING-21), and comparing the SQL of majors (CODEGEN-W11). There is no release: making one is the maintainer's decision.
 
 The checklists are [06, section 2.1](06-tooling-and-testing.md#21-coming-from-cargo-pgrx) and the parts of [05, section 14](05-postgres-api.md#14-parity-with-pgrx) that need no safe API.
 
@@ -245,7 +245,7 @@ That is: triggers, workers, shared memory, WAL and row writes, caches, planner t
 
 ### Order of work
 
-1. What the milestones above leave open and authors would meet first: the common macros, queries and settings (API-4, API-5), the remaining examples.
+1. What the milestones above leave open and authors would meet first: the common macros, queries and settings (API-4, API-5).
 2. The contracts that inference leaves open (M6). The functions that extensions use most have answers. This is most of the work that is left.
 3. A first release, when the maintainer wants one.
 4. The other safe APIs (M8).

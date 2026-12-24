@@ -896,7 +896,7 @@ The tool is always built with plain `blood build`, never with `pgood`.
 | TOOLING-18b | `deb`, `rpm`, PGXN, after 1.0 | TOOLING-18 | packages install, upgrade and remove with the system's own tools |
 | TOOLING-19 | `doctor`, `clean` **Done** (2.2 says what was left out) | TOOLING-8 | each `doctor` check has been seen to find what it looks for |
 | TOOLING-20 | Templates, examples, documentation tests **Done**: `tool/testing/live/src/docs_tests.blood` compiles each block of the pages and runs the tests in them, `tool/tutorial/run` does the tutorial. The sketches in `docs/plan` stay out | TOOLING-11 | all build and pass on all majors; every documentation block compiles |
-| TOOLING-21 | The runs of section 14, each one command | TOOLING-11, TOOLING-12, RULES-W10 | **open**: `tool/linux/run`, `tool/release/try` and `tool/tutorial/run` exist. Missing: one for ASan and one for `debug_discard_caches=1`, a rebuild without a network in `try`, and the fault sweep when it is there |
+| TOOLING-21 | The runs of section 14, each one command | TOOLING-11, TOOLING-12, RULES-W10 | **open**: `tool/linux/run`, `tool/release/try` and `tool/tutorial/run` exist. Missing: one for ASan, one for `debug_discard_caches=1`, and a rebuild without a network in `try` |
 | TOOLING-22 | Archives and installer | TOOLING-18 | **ready**: archives are made by hand on each host, and `tool/release/try` uses them in bare containers (12.4). No release yet: that is the maintainer's decision |
 | TOOLING-23 | `[[library]]`, after 1.0 | TOOLING-22 | two libraries that need different versions of a third are refused with both names; a library's entities and tests work in two extensions |
 

@@ -283,4 +283,4 @@ A number keeps all its decimals: `n.text()`, `n.to_f64()`, or `n.to_i64()`, whic
 
 ## Examples
 
-[`shop`](../examples/shop): enums, composites, domains. [`words`](../examples/words): rows. [`numbers`](../examples/numbers): one row at a time. [`stats`](../examples/stats): aggregates. [`version`](../examples/version): types of your own. [`stamps`](../examples/stamps): triggers. For hooks and other callbacks, see [callbacks](callbacks.md).
+[`shop`](../examples/shop): enums, composites, domains. [`tags`](../examples/tags): arrays. [`patch`](../examples/patch): `jsonb`. [`words`](../examples/words): rows. [`numbers`](../examples/numbers): one row at a time. [`stats`](../examples/stats): aggregates. [`version`](../examples/version): types of your own. [`stamps`](../examples/stamps): triggers. For hooks and other callbacks, see [callbacks](callbacks.md).

@@ -782,13 +782,13 @@ Priority orders the hand-written work; it does not limit coverage, which R14 fix
 
 ### Examples
 
-What pgrx shows, and where PGOOD has it. [`examples/`](../../examples/README.md) lists ours. Still wanted: arrays with strings, `jsonb`, and memory contexts (API-22).
+What pgrx shows, and where PGOOD has it. [`examples/`](../../examples/README.md) lists ours. Arrays with strings are in `tags`, `jsonb` in `patch`, and memory contexts in `skim`.
 
 | pgrx example | How | Pri |
 |---|---|---|
 | `aggregate`, `generic_agg` | 03 and 04; generics need one declaration per SQL type | P0 |
-| `arrays`, `bytea`, `strings` | 03 | P0 |
-| `composite_type`, `datetime`, `json`, `numeric`, `range` | 03 | P1 |
+| `arrays`, `bytea`, `strings` | 03; [`tags`](../../examples/tags), [`squeeze`](../../examples/squeeze) | P0 |
+| `composite_type`, `datetime`, `json`, `numeric`, `range` | 03; [`patch`](../../examples/patch) has `jsonb` | P1 |
 | `custom_types`, `operators`, `custom_sql` | 03 and 04 | P0 |
 | `postgres_type_variants`, `schemas` | Dropped as examples: values of any type and `variadic` are in [the page on functions](../functions.md) | |
 | `bad_ideas` | Dropped: the runtime's tests have traps and cancels, and nobody should copy the rest | |
@@ -797,7 +797,7 @@ What pgrx shows, and where PGOOD has it. [`examples/`](../../examples/README.md)
 | `custom_libname`, `versioned_so`, `versioned_custom_libname_so`, `packaging`, `migration_fragments` | 06 and 04 | P1 |
 | `errors`, `pgtrybuilder` | 02; `recover` by name | P0 |
 | `hooks` | Section 5; no per-major copies of the hook | P0 |
-| `memory_contexts` | 02; worker part uses `transaction`'s `cx` | P1 |
+| `memory_contexts` | 02; [`skim`](../../examples/skim) | P1 |
 | `nostd` | Not applicable. | |
 | `notify` | Section 13 and transaction-local state | P1 |
 | `parallel_scan_lwlock` | Section 12; next version (API-17) | |
@@ -911,7 +911,7 @@ The generated parts are RULES items in 07. IDs that covered them keep their numb
 | API-4 | SPI: queries with typed parameters, typed columns, statements that write | RUNTIME-W5, TYPES-W4 | the programs of the section 3 table that concern rows are refused, each for its reason; insert then count is right in a volatile function; `survey`, `expire` and `attempt` use it without `pgsys.Raw` for their queries |
 | API-4b | The rest of SPI: plans, also kept ones, cursors, results with columns known only at run time, transition tables, commit in procedures | API-4 | each function of `spi.h` has something that covers it, or a reason; a kept plan survives drop and recreate of its type; rows of an earlier batch, or from before a commit, are refused when compiling |
 | API-5 | Settings | CODEGEN-W5 | all types, contexts, check functions and `with_settings`; survives parallel worker startup |
-| API-6 | Hooks | RULES-W6, RUNTIME-W9 | **done**, with one form in place of four modes: a layer calls `h.next()` or `h.skip()`. `tool/bindgen/tests` has a layer for each hook, from one source for five majors. Two libraries on one hook belong to RUNTIME-W13 |
+| API-6 | Hooks | RULES-W6, RUNTIME-W9 | **done**, with one form in place of four modes: a layer calls `h.next()` or `h.skip()`. `tool/bindgen/tests` has a layer for each hook, from one source for five majors. Two libraries in one session are RUNTIME-W13 |
 | API-7 | Triggers first; then workers, `transaction`, latches | CODEGEN-W5, RUNTIME-W6, TYPES-W7 | a worker recovers from 10,000 failed transactions without growth; restart after a trap; `triggers` example passes |
 | API-8 | `SlotWriter`, page locks and views, row writes, WAL record insertion | RULES-W5, TYPES-W7 | a page-writing example passes the recovery suite; row writes keep indexes and constraints right |
 | API-9 | Shared memory, LWLocks, atomics, `SpinCell`, `Ring` | RUNTIME-W6, CODEGEN-W5 | exact totals under `pgbench`; works without preload on 17 and later |
@@ -927,7 +927,7 @@ The generated parts are RULES items in 07. IDs that covered them keep their numb
 | API-19 | Custom resource managers | API-8, API-P8 | recovery and standby suites |
 | API-20 | Table AM example | API-3 | a trivial in-memory table AM runs on every major |
 | API-21 | Callbacks that are passed to a function | API-3 | **done**: every function pointer type that Postgres calls is a service that a layer fulfills (07 section 5.5, [`callbacks.blood`](../../tool/bindgen/tests/src/callbacks.blood)) |
-| API-22 | The pgrx examples of section 14 that need no safe API of the next version | API-6, TYPES-W11, RULES-W10 | **open**: arrays with strings, `jsonb` and memory contexts. What was dropped is in section 14 |
+| API-22 | The pgrx examples of section 14 that need no safe API of the next version | API-6, TYPES-W11, RULES-W10 | **done**: [`tags`](../../examples/tags), [`patch`](../../examples/patch) and [`skim`](../../examples/skim) pass on five majors. What was dropped is in section 14 |
 | API-23 | Infer callback contracts: for every hook, callback table member and function pointer that Postgres calls, what it guarantees (NULL, how long an argument lives, transaction, memory context) and what it expects back (ownership of the result, whether an error may be raised, whether the previous hook must run) | RULES-W13 | **done**: graded and measured on five majors (07 section 4.4); a callback that breaks its contract does not compile ([`refused.blood`](../../tool/bindgen/tests/programs/refused.blood)) |
 
 ## 20. Risks
