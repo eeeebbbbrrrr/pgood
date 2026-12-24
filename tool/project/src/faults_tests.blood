@@ -69,5 +69,9 @@ test "pgapi's parts have no names for the author" {
     let at = "at q/src/q.blood:3:28 (expr 1)\n  --> q/src/q.blood:3:28"
     let s = reported("[check] rejected service_wiring: this call needs `pgapi.Backend_2`, which it does not hold (q.f) $at\n  hint: add `needs { pgapi.Backend_2 }`")
     assert s.contains("needs `pgapi.Backend`, which") && s.contains("hint: add `needs { pgapi.Backend }`") && !s.contains("_2")
+    // Blood calls an unknown name of a bundle malformed.
+    let p = Projected { items: [], files: [("src/q.blood", "namespace q\n\nfn f() { pgapi.Backend.nothing() }\n")], sources: [], more: bindgen.More {}, sql: Map.new() }
+    let bad = "{\"diagnostics\":[\"[check] rejected construct: malformed (q.f) at q/src/q.blood:3:10 (expr 1)\\n  --> q/src/q.blood:3:10\"]}"
+    std.test.expect(faults_in(bad, "q", "", p)[0].why, "pgapi.Backend has no `nothing`: `pgood show nothing` lists the names like it")
     assert whole_names("pgapi.Transaction_12 pgapi.Transaction_x pgapi.Fields_1") == "pgapi.Transaction pgapi.Transaction_x pgapi.Fields"
 }

@@ -25,3 +25,31 @@ test "what ends a value is what takes it with move" {
     std.test.expect(ended("    let _ = pgapi.table_open(r, l)?"), "a pgapi.Table is ended by pgapi.table_close(move relation, lockmode)")
 }
 test "nothing is said when that is not known" { for l in ["let n = pgapi.count(1)", "let t = mine()", "let t = pgapi.nothing()", "", "pgapi."] { assert ended(l) == "" } }
+
+/// A bundle as the generator writes it.
+priv const PARTS: str = """
+    pub service Backend_1 {
+        fn begin(n: i32) -> Batch from {};
+        fn end(move batch: Batch);
+    }
+    pub bundle Backend = { Backend_1.Live }
+    pub fn Backend.begin(n: i32) -> Batch from {} needs { Backend } { Backend_1.begin(n) }
+    pub fn Backend.end(move batch: Batch) needs { Backend } { Backend_1.end(move batch) }
+    pub fn Transaction.SPI_connect() -> (i32, Spi) from {} needs { Transaction } fails { pgood.Error } { Transaction_1.SPI_connect()? }
+    pub fn Transaction.SPI_execute(src: CString, tcount: i64, spi: Spi) -> i32 needs { Transaction } fails { pgood.Error } { Transaction_1.SPI_execute(src, tcount, spi)? }
+    """
+priv fn worded(move code: str, move why: str, move text: str) -> Fault { with_call(Fault { file: "src/a.blood", line: 1, col: (text.find("pgapi") ?? 0) + 1, code, why, text }, PARTS) }
+
+test "a bundle has names for the author, and its parts have none" {
+    std.test.expect(ended_by(PARTS, "let b = pgapi.Backend.begin(1)") ?? "", "a pgapi.Batch is ended by pgapi.Backend.end(move b)")
+}
+test "a name of another service is told with its place" {
+    std.test.expect(worded("dot_call", "pgapi.Backend has no `SPI_connect`: ..", "let (n, s) = pgapi.Backend.SPI_connect()?").why, "pgapi.Backend has no `SPI_connect`: it is `pgapi.Transaction.SPI_connect`")
+    std.test.expect(worded("dot_call", "pgapi.Backend has no `nothing`: ..", "pgapi.Backend.nothing()").why, "pgapi.Backend has no `nothing`: ..")
+}
+test "an argument that is missing is told with what gives it" {
+    let f = worded("argument_arity_mismatch", "expected 3 arguments, got 2: match the signature", "    pgapi.Transaction.SPI_execute(q, 0)?")
+    std.test.expect(f.why, "pgapi.Transaction.SPI_execute has 3 arguments, and here are 2: `src: CString, tcount: i64, spi: Spi`")
+    assert f.more == ["hint: a pgapi.Spi comes from pgapi.Transaction.SPI_connect"]
+    std.test.expect(worded("argument_arity_mismatch", "expected 1 arguments, got 2: match", "mine(1, 2)").why, "expected 1 arguments, got 2: match")
+}

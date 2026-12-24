@@ -33,14 +33,49 @@ pub fn ended_by(pgapi: str, line: str) -> Option<str> {
     .None
 }
 
+/// A call of `pgapi` that Blood refuses, in the words of the bindings: where a name is that the author looked for in another
+/// service, and which arguments a function has, with what gives the one that is missing.
+pub fn with_call(f: Fault, pgapi: str) -> Fault {
+    let nowhere = f.code == "dot_call" && f.why.contains(" has no `")
+    if !nowhere && f.code != "argument_arity_mismatch" || f.col == 0 || f.col > f.text.len() { return f.clone() }
+    let rest = f.text[f.col - 1..f.text.len()].clone()
+    let path = rest[0..rest.find("(") ?? return f.clone()].clone()
+    if !path.starts_with("pgapi.") { return f.clone() }
+    let all = operations(pgapi)
+    if nowhere {
+        let name = last_name(path)
+        let others = [o.path.clone() for o in all if last_name(o.path) == name]
+        if others.is_empty() { return f.clone() }
+        return Fault { why: "${path[0..path.len() - name.len() - 1]} has no `$name`: it is `${std.text.join(others, "` or `")}`", ..f.clone() }
+    }
+    let .Some(op) = all.find { o => o.path == path } else { return f.clone() }
+    let params = split_params(op.params)
+    // `expected 4 arguments, got 3: ..`
+    let words = f.why.split(" ")
+    let got = if words.len() > 4 { (try std.num.parse_u64(words[4].replace(":", ""))).ok() ?? return f.clone() } else { return f.clone() }
+    let more: Vec<str> = []
+    for p in params[std.num.min(got, params.len())..params.len()] {
+        let typ = inner(p[(p.find(": ") ?? continue) + 2..p.len()].clone())
+        if typ.is_empty() || typ.byte(0) < 'A' || typ.byte(0) > 'Z' { continue }
+        let from: Vec<str> = []
+        for o in all { if names_in(o.result).contains(typ) && !from.contains(o.path) { from.push(o.path.clone()) } }
+        if !from.is_empty() && from.len() < 4 { more.push("hint: a pgapi.$typ comes from ${std.text.join(from, " or ")}") }
+    }
+    Fault { why: "$path has ${params.len()} ${if params.len() == 1 { "argument" } else { "arguments" }}, and here are $got: `${std.text.join(params, ", ")}`", more, ..f.clone() }
+}
+priv fn last_name(path: str) -> str { path[(path.rfind(".") ?? return path.clone()) + 1..path.len()].clone() }
+
 /// The declarations. A service has its operations twice, and those with a body are the second time.
 priv fn operations(pgapi: str) -> Vec<Op> {
     let out: Vec<Op> = []
     let service = ""
     for l in pgapi.lines() {
-        if l.starts_with("pub service ") { service = "${names_in(l[12..l.len()].clone())[0]}."; continue }
-        // What a bundle is made of, which authors do not name.
-        if l.starts_with("priv service ") { service = ""; continue }
+        if l.starts_with("pub service ") {
+            let of = names_in(l[12..l.len()].clone())[0].clone()
+            // What a bundle is made of has no name for authors, and the bundle has the same operations.
+            service = if whole_names("pgapi.$of") == "pgapi.$of" { "$of." } else { "" }
+            continue
+        }
         let inside = l.starts_with("    fn ") && !l.ends_with("{") && !service.is_empty()
         if !inside && !l.starts_with("pub fn ") { continue }
         let rest = l[7..l.len()].clone()

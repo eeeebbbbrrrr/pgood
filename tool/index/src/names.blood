@@ -70,8 +70,8 @@ pub fn Names.read(mut x: Names, file: str, text: str, own: bool) {
                 let opens = line.ends_with("{")
                 if (kind == .Struct || kind == .Enum) && !opens { for part in parts_in(rest) { x.member(here, part, "", file, n) } }
                 if opens && (kind == .Service || kind == .Struct || kind == .Enum) { inside = .Some(here.clone()) }
-                // The C functions behind a wrapper are not for authors.
-                if own || !rest.contains("extern service") { x.add(here) } else { inside = .None }
+                // Neither the C functions behind a wrapper nor what a bundle of `pgapi` is made of are for authors.
+                if own || !rest.contains("extern service") && !(space == "pgapi" && part_of_bundle(here.full)) { x.add(here) } else { inside = .None }
             }
         }
         doc = []
@@ -92,6 +92,14 @@ priv fn Names.member(mut x: Names, owner: Name, line: str, about: str, file: str
     if t.starts_with("pub ") { let rest = t[4..t.len()].clone(); name = rest[0..(rest.find(":") ?? return)].clone() }
     if name.is_empty() || !(std.bytes.of_str(name).all { c => source.word_byte(c) }) { return }
     x.add(Name { full: "${owner.full}.$name", kind: if owner.kind == .Enum { .Variant } else { .Field }, sig: t.strip_suffix(",") ?? t, doc: about.clone(), file: file.clone(), line: n })
+}
+
+/// `pgapi.Backend_2` and `pgapi.Backend_2.Live`.
+priv fn part_of_bundle(full: str) -> bool {
+    let words = full.split(".")
+    if words.len() < 2 { return false }
+    let digits = words[1][(words[1].rfind("_") ?? return false) + 1..words[1].len()].clone()
+    !digits.is_empty() && std.bytes.of_str(digits).all { c => base.digit(c) }
 }
 
 /// The kind and the name of a declaration.
@@ -217,4 +225,10 @@ pub fn names_in(dir: str, paths: base.Paths, library: bool) -> Names needs { std
     }
     x.read_map(base.read(kept)?)
     x
+}
+
+test "what a bundle is made of has no names" {
+    let x = Names {}
+    x.read("pgapi.blood", "namespace pgapi\npub service Backend_1 {\n    fn begin(n: i32);\n}\npub layer Backend_1.Live for Backend_1 {\n    fn begin(n: i32) {\n    }\n}\npub bundle Backend = { Backend_1.Live }\npub fn Backend.begin(n: i32) needs { Backend } { Backend_1.begin(n) }\n", false)
+    assert [n.full.clone() for n in x.all] == ["pgapi.Backend", "pgapi.Backend.begin"]
 }
