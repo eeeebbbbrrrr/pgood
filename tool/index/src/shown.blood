@@ -145,6 +145,31 @@ priv fn Names.enders(x: Names, typ: str, name: str) -> Vec<str> {
     out
 }
 
+/// What a value of this type lends to other functions: `rel`, a `Relation`.
+priv fn Names.lent_by(x: Names, typ: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for m in x.below("pgapi.$typ") {
+        let .Some(k) = x.find("pgapi.$typ.$m") else { continue }
+        let given = result_of(k.sig)
+        if given.starts_with("view ") && params_of(k.sig).len() == 1 && x.known("pgapi.${core_of(given)}") { out.push((m.clone(), core_of(given))) }
+    }
+    out
+}
+/// Where a function gets such an argument: "t.rel(), where t is from pgapi.table_open".
+priv fn Names.lenders(x: Names, typ: str) -> str {
+    let method = ""
+    let from: Vec<str> = []
+    for n in x.all {
+        if !n.full.starts_with("pgapi.") || !(n.kind is .Fn | .Method) || inner_part(n) { continue }
+        let owner = core_of(result_of(n.sig))
+        if owner.len() < 2 || result_of(n.sig).contains("view ") { continue }
+        for (m, lent) in x.lent_by(owner) { if lent == typ && (method.is_empty() || method == m) { method = m.clone(); from.push(n.full.clone()) } }
+    }
+    if from.is_empty() { return "" }
+    from.sort_by_key { f => (f.len(), f.clone()) }
+    "x.$method(), where x is from ${std.text.join(from[0..std.num.min(from.len(), 3)].to_vec(), ", ")}${if from.len() > 3 { " and others" } else { "" }}"
+}
+
 /// The rules end with who has read them, so the comment need not say it too.
 priv fn said_below(l: str) -> bool { l.starts_with("Its contract was ") || l.starts_with("What was open in its contract ") }
 
@@ -199,6 +224,10 @@ priv fn Names.rules_of(x: Names, n: Name, c: Option<rules.Claim>, typed: bool, m
         out.rules.push(if g.ends.is_empty() { "$what is yours, and has to be ended, for which pgapi has no function: `${g.lent}` gives the pointer for one of pgsys." }
             else { "$what is yours, and has to be ended, or it does not compile: ${std.text.join(g.ends[0..std.num.min(g.ends.len(), 3)].to_vec(), ", or ")}.${if g.chosen() { "" } else { " Best with `defer`, right after the call." }}" })
     }
+    for g in x.given_away(given) {
+        let lent = x.lent_by(core_of(parts_of(given)[parts_of(given).len() - 1]))
+        if !lent.is_empty() { out.rules.push("It lends what other functions take: ${std.text.join(["${g.name}.$m(), a pgapi.$t" for (m, t) in lent], "; ")}.") }
+    }
     if row_of(n.sig, "from") is .Some(w) { out.rules.push("The result lasts no longer than ${w.replace(", ", " and ")}.") }
     if !typed && c is .Some(k) {
         if k.result == "owned" && !k.release.is_empty() { out.rules.push("The result has to be ended with ${std.text.join(k.release[0..std.num.min(k.release.len(), 3)].to_vec(), " or ")}.") }
@@ -252,6 +281,8 @@ priv fn Names.call_of(x: Names, n: Name, typed: bool, mut out: Shown) {
         let core = core_of(p.typ)
         if core == "MemoryContext" { out.call.push("// ${p.name}: a parameter `cx: pgapi.MemoryContext` of your function, or pgapi.here().cx()"); continue }
         if core == "CString" { out.call.push("// ${p.name}: cx.c_string(text)?"); continue }
+        let from = if n.full.starts_with("pgapi.") && x.known("pgapi.$core") { x.lenders(core) } else { "" }
+        if !from.is_empty() { out.call.push("// ${p.name}: $from"); continue }
         for f in ["pgapi.$core.lent", "pgapi.lent_$core"] { if n.full.starts_with("pgapi.") && x.find(f) is .Some(l) { out.call.push("// ${p.name}: $f(cx, p), where p is a ${params_of(l.sig)[1].typ} that lasts as long as cx") } }
     }
     let needs: Vec<str> = []
@@ -300,17 +331,21 @@ test "a function with an owner, and what is not known" {
             fn destroy_info(move i: OwnedInfo);
             fn SPI_finish(move spi: Spi) -> i32 fails { pgood.Error };
         }
+        pub fn Table.rel<L>(o: Table<L>) -> view Relation from { o } { o.rel.v }
+        pub linear struct Relation { priv first: u8 }
+        pub fn blocks(reln: Relation) -> u32 needs { Transaction } {
         pub fn table_close<L: std.Copy>(move relation: Table<L>, lockmode: i32) needs { Transaction } {
         """, false)
     let inferred = "{\"format\":1}\n{\"majors\":[18],\"function\":\"table_try\",\"header\":\"a.h\",\"c_type\":\"Relation (Oid)\",\"result\":\"owned\",\"state\":\"transaction\",\"state_grade\":\"proved\",\"throws\":\"error\",\"params\":[{\"name\":\"tm\",\"written\":\"written\"}]}\n"
     let contracts = Contracts { inferred: inferred.clone() }
     let found = x.named("table_try")
     let s = x.shown(found[0], contracts, 18)
-    assert s.rules == ["Only in a transaction. Functions that SQL calls always have one.", "It can raise an error.", "The result can be .None: C gives NULL.", "The result is yours, and has to be ended, or it does not compile: pgapi.table_close(move r, lockmode). Best with `defer`, right after the call.", "tm is filled in by the call.", "opt can be .None, for NULL."]
+    assert s.rules == ["Only in a transaction. Functions that SQL calls always have one.", "It can raise an error.", "The result can be .None: C gives NULL.", "The result is yours, and has to be ended, or it does not compile: pgapi.table_close(move r, lockmode). Best with `defer`, right after the call.", "It lends what other functions take: r.rel(), a pgapi.Relation.", "tm is filled in by the call.", "opt can be .None, for NULL."]
     assert s.unchecked[0] == "whether it is cold."
     assert s.call[0] == "if pgapi.Transaction.table_try(id, tm, opt)? is .Some(r) { defer pgapi.table_close(move r, lockmode); .. }"
     assert s.call[s.call.len() - 1] == "// in a function with needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error }"
     assert [n.full.clone() for n in x.like("TABLE")] == ["pgapi.Table", "pgapi.Transaction.table_try", "pgapi.table_close"]
+    assert x.shown(x.named("blocks")[0], contracts, 18).call[1] == "// reln: x.rel(), where x is from pgapi.Transaction.table_try"
     let both = x.shown(x.named("SPI_connect")[0], contracts, 18)
     assert both.rules[1] == "`spi`, the Spi in the result, is yours, and has to be ended, or it does not compile: pgapi.Transaction.SPI_finish(move spi)?. Best with `defer`, right after the call."
     assert both.call[0..2] == ["let (_, spi) = pgapi.Transaction.SPI_connect()?", "defer pgapi.Transaction.SPI_finish(move spi)?"]

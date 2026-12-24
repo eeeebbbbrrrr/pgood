@@ -16,9 +16,9 @@ pub fn Name.space(n: Name) -> str { n.full[0..(n.full.rfind(".") ?? 0)].clone() 
 /// `under`: what each name has below it, also names that are only a part of others, such as `pgood.testing`.
 pub struct Names { pub all: Vec<Name> = [], by: Map<str, u64> = Map.new(), under: Map<str, Vec<str>> = Map.new() }
 pub fn Names.add(mut x: Names, move n: Name) {
-    let known = x.by.contains(n.full)
     // A layer has the same operations as its service, and the first is the one to show.
-    if known { return }
+    // But in pgapi a method says more than a field of that name: `t.rel()` lends what `t.rel` is.
+    if x.by.get_cloned(n.full) is .Some(i) { if x.all[i].kind == .Field && n.full.starts_with("pgapi.") && n.kind is .Fn | .Method { x.all[i] = n }; return }
     let child = n.full.clone()
     let linked = x.under.contains(child)
     x.by.insert(child.clone(), x.all.len())
