@@ -16,10 +16,15 @@ pub struct InstallOptions { pg_config: Option<str>, sudo: bool, dev: bool, dry_r
 priv struct Job { paths: base.Paths, p: project.Project, w: project.Projected, installs: Vec<postgres.Install>, rest: Vec<str> }
 
 priv fn job(words: Vec<str>, directory: Option<str>) -> Job needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
+    let j = job_anyway(words, directory)?
+    if !j.w.bad.is_empty() { fail project.Faults { all: j.w.bad.clone() } }
+    j
+}
+priv fn job_anyway(words: Vec<str>, directory: Option<str>) -> Job needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
     let p = project.find_project(directory ?? ".")?
     let s = project.select(words, p.settings.versions, p.settings.usual) catch { project.BadSelector { word, why } => fail base.Stop { code: 2, why: "$word: $why" } }
     let installs = installs_for(s.majors)?
-    let w = project.project(p)?
+    let w = project.project_anyway(p)?
     Job { paths: base.paths()?, p, w, installs, rest: s.filters.clone() }
 }
 priv fn no_rest(j: Job) fails { base.Stop } {
@@ -79,13 +84,20 @@ priv fn build_command(words: Vec<str>, release: bool, o: InProject) -> u8 needs 
 }
 
 priv fn check_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, project.Faults, std.sys.IoError } {
-    let j = job(words, o.directory)?
+    let j = job_anyway(words, o.directory)?
     no_rest(j)?
     let bad: Vec<(u32, project.Fault)> = []
     for i in j.installs {
         try {
-            let m = project.plan(j.p, j.w, i, false, j.paths)?
+            let told = j.w.bad.clone()
+            let m: Option<project.Plan> = if told.is_empty() { try { .Some(project.plan(j.p, j.w, i, false, j.paths)?) } catch { project.Faults { all } => { told = all; .None }, _ => ? } } else { .None }
             let b = project.bindings(j.paths, i)?
+            let .Some(m) = m else {
+                let more = std.sys.Fs.with_lock(project.lock_for(j.p, i.major, false)?, .Exclusive) { project.alone(j.p, j.w, i.major, told, j.paths, b)? }?
+                for f in more { told.push(f.clone()) }
+                told.sort_by_key { f => (f.file.clone(), f.line, f.col) }
+                fail project.Faults { all: told }
+            }
             let from = std.sys.Clock.now()
             check_major(j, i, m, b)?
             let ms = (std.sys.Clock.now() - from) / 1_000_000

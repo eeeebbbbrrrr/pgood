@@ -11,14 +11,17 @@ priv struct Packed { path: str, bytes: Vec<u8>, runs: bool = false }
 /// 2000-01-01, for every file, so that the same source gives the same archive.
 priv const FILE_TIME: i64 = 946684800
 
+/// Why no package can be built with this install, which is not one of pgood's. `release` and `doctor` say it before that is needed.
+priv fn own_with_assertions(p: base.Paths, i: postgres.Install) -> Option<str> needs { std.sys.Process } fails { base.Stop } {
+    if i.bin.starts_with("${p.shared}/pg/") || !base.output_of("pg_config", ["${i.bin}/pg_config", "--configure"], "")?.contains("--enable-cassert") { return .None }
+    .Some("pg${i.major}: ${i.bin} was built with assertions, for development, and a package must fit the Postgres of others.\n  Name one that was not: pgood package --pg-config /path/to/pg_config\n  Or let pgood build one, and use that from now on: pgood init ${i.major}")
+}
 /// The install to build a package with. Headers with assertions make a library that needs functions which other servers do
 /// not have. For a Postgres that pgood built with them, there is a second one without.
 priv fn for_others(p: base.Paths, i: postgres.Install) -> postgres.Install needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    if own_with_assertions(p, i)? is .Some(why) { fail base.Stop { code: 2, why } }
     let flags = base.output_of("pg_config", ["${i.bin}/pg_config", "--configure"], "")?
     if !flags.contains("--enable-cassert") { return i.clone() }
-    if !i.bin.starts_with("${p.shared}/pg/") {
-        fail base.Stop { code: 2, why: "pg${i.major}: ${i.bin} was built with assertions, for development, and a package must fit the Postgres of others.\n  Name one that was not: pgood package --pg-config /path/to/pg_config" }
-    }
     let wish = postgres.Wish { release: postgres.Release { major: i.major, version: i.release() }, cassert: false, flags: postgres.added_flags(flags), beside: "-plain" }
     if !std.sys.Fs.exists("${p.shared}/pg/${i.major}/${i.release()}-plain/bin/pg_config")? { note("pg${i.major}  the Postgres of others has no assertions, so this builds one without, once") }
     postgres.installs([postgres.obtain(p, wish)?.pg_config])?[0].clone()

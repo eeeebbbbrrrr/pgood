@@ -88,7 +88,7 @@ pg18  built in 1.2 s, contacts created again, because its SQL has changed   post
 
 `@pg.fn` makes a function one of SQL. The types in its signature decide the types in SQL: `str` is `text`, `i32` is `integer`, and [so on](functions.md). The `///` comment becomes the comment that `\df+` shows. In Blood, the last expression of a function is its result, and `let` makes a variable.
 
-The extension was created again because its SQL changed, which empties the database of this server. A change inside a function keeps your tables and data.
+The extension was created again because its SQL changed. Tables that you made stay, and those that belong to the extension start empty again. If a table or a view of yours uses something of the extension, `pgood run` says so and changes nothing; `--fresh` starts over with an empty database. A change inside a function leaves everything as it is.
 
 A `test` runs without a server, so it takes no time:
 
@@ -151,6 +151,8 @@ LINE 1: select 'nobody'::email
 ```blood
 fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "what is wrong")
 ```
+
+To tell users what to do about it, write the fields instead: `fail pgood.Error { state: .., message: .., hint: "Write it as name@host." }`. There is a `detail` as well, and [more](recipes.md#an-error-that-helps).
 
 ## 5. A set
 

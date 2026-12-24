@@ -30,6 +30,7 @@ priv fn release_command(directory: Option<str>, json: bool) -> u8 needs { std.sy
         say(if json { "${std.json.encode(ReleaseEvent { format: FORMAT, event: "release", version: c.version.clone(), did: "recorded", file: "sql/released/$file" })}\n" } else { "sql/released/$file\n" })
     }
     if !json { note("Commit this. For the next release, raise `version` in pgood.toml; `pgood upgrade` then writes the upgrade script.") }
+    if !json { for i in j.installs { if own_with_assertions(j.paths, i)? is .Some(why) { note("To give it to others, `pgood package` needs another Postgres. $why") } } }
     0
 }
 

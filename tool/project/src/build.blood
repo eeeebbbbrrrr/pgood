@@ -32,8 +32,16 @@ pub fn bindings(p: base.Paths, i: postgres.Install) -> Bindings needs { std.sys.
 }
 
 /// The author's package, read once for all majors. `files` are as written, `sql` is what @pg.sql_file names.
-pub struct Projected { pub items: Vec<source.Export>, pub files: Vec<(str, str)>, sources: Vec<(str, source.File)>, sql: Map<str, str>, plain: Vec<(str, u64)> = [] }
+pub struct Projected { pub items: Vec<source.Export>, pub files: Vec<(str, str)>, sources: Vec<(str, source.File)>, sql: Map<str, str>, plain: Vec<(str, u64)> = []
+    /// What is wrong with the annotations. A file that cannot be taken apart is missing from `sources`.
+    pub bad: Vec<Fault> = [] }
 pub fn project(p: Project) -> Projected needs { std.sys.Fs } fails { base.Stop, Faults, std.sys.IoError } {
+    let w = project_anyway(p)?
+    if !w.bad.is_empty() { fail Faults { all: w.bad.clone() } }
+    w
+}
+/// For `alone`, which can say more about a project with mistakes.
+pub fn project_anyway(p: Project) -> Projected needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
     let out = Projected { items: [], files: [("package.blood", base.read("${p.root}/package.blood")?)], sources: [], sql: Map.new() }
     let bad: Vec<Fault> = []
     let majors = [v.to_u64() for v in p.settings.versions]
@@ -47,9 +55,11 @@ pub fn project(p: Project) -> Projected needs { std.sys.Fs } fails { base.Stop, 
             bad.push(fault("src/$f", line, col, "PG0317", "package.blood does not name the C symbol `$name`: $how", text))
         }
         try {
-            let s = source.read("src/$f", text)?
-            for w in s.never(majors) { bad.push(fault_of(w, text)) }
-            for i in source.exports(s)? {
+            let (s, wrong) = source.read_anyway("src/$f", text)?
+            for w in wrong { bad.push(fault_of(w, text)) }
+            for w in s.never(majors) { if !(wrong.any { x => x.span.line == w.span.line }) { bad.push(fault_of(w, text)) } }
+            let exports: Vec<source.Export> = if !wrong.is_empty() { [] } else { try { source.exports(s)? } catch { source.Problems { all } => { for w in all { bad.push(fault_of(w, text)) }; [] } } }
+            for i in exports {
                 if for_tests(f) { bad.push(fault("src/$f", i.line, 1, source.MISPLACED, "`${i.name}` cannot be here: Blood leaves files with names like this one out of the library, so move it to another file", text)) }
                 out.items.push(i.clone())
             }
@@ -61,7 +71,7 @@ pub fn project(p: Project) -> Projected needs { std.sys.Fs } fails { base.Stop, 
             out.sources.push(("src/$f", move s))
         } catch { source.Problems { all } => for w in all { bad.push(fault_of(w, text)) }, _ => ? }
     }
-    if !bad.is_empty() { fail Faults { all: bad } }
+    out.bad = move bad
     out
 }
 /// The C symbols that a source declares and `manifest` does not admit, each with its line and column. `blood check` does not
@@ -255,6 +265,19 @@ pub fn check(p: Project, w: Projected, m: Plan, paths: base.Paths, b: Bindings) 
     checked_in(p, w, m, b, assemble(p, m, paths, b)?)?
     base.put(mark, k)?
     true
+}
+/// What Blood says about the author's functions when the annotations have mistakes and there is no glue: otherwise it would be
+/// told only when those are gone. What pgood would have added is missing here, so only mistakes that cannot come from that are told,
+/// and none at a line that has one already.
+pub fn alone(p: Project, w: Projected, major: u32, told: Vec<Fault>, paths: base.Paths, b: Bindings) -> Vec<Fault> needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    let glue = schema.Glue { blood: "namespace glue\npub fn nothing() { }\n" }      // Blood refuses to check a package with nothing in it
+    let m = Plan { major, testing: false, sources: w.at(major.to_u64()), glue: move glue, symbols: [], script: "", control: "", compared: [], origins: [], hooks: false, past: History {} }
+    let all: Vec<Fault> = []
+    try { checked_in(p, w, m, b, assemble_in(p, m, paths, b, "${home(p, major)}/alone-ws")?)? } catch { Faults { all: found } => all = found, base.Stop { .. } => {}, _ => ? }
+    let sure: Vec<str> = ["type_mismatch", "convention_mismatch", "unhandled_failure", "view_escapes", "linear_not_consumed", "use_after_move", "argument_arity_mismatch", "invalid_operator", "non_exhaustive_match", "unknown_field", "extra_struct_field"]
+    // What pgood adds is called `Type.name`. So a plain name is the author's, unless it is in a file that is missing here.
+    let whole = w.sources.len() + 1 == w.files.len()
+    all.filter { f => (sure.contains(f.code) || whole && f.code == "unbound_name" && !f.why.split(" is not bound")[0].contains(".")) && f.file.starts_with("src/") && !(told.any { t => t.file == f.file && t.line == f.line }) }
 }
 /// Blood reads all of the bindings again for each check, which takes seconds, unless the workspace is on its stage. Then it
 /// reads what has changed. A new declaration needs a new stage, in an empty store: in an old one the staging does not help.

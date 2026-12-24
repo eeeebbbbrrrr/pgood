@@ -39,7 +39,7 @@ pgood upgrade                       # write the upgrade script from the last rel
 pgood clean                         # remove what was built; the next build makes it again
 ```
 
-After an edit, `pgood run` takes under a second. It keeps tables and data as long as the SQL of the extension stays the same; `--fresh` starts with an empty database. A mistake is shown at its line in your file:
+After an edit, `pgood run` takes under a second. If the SQL of the extension has changed, it is created again, and its own tables start empty. Yours stay; if they use something of the extension, `run` says so and changes nothing. `--fresh` starts with an empty database. A mistake is shown at its line in your file:
 
 ```text
 src/geo.blood:4:31: cuont is not bound [unbound_name]

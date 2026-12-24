@@ -23,7 +23,7 @@ namespace schema
 /// `does`: the traits that it has, by their last names. `derived`: its Ord is. By full name.
 /// `names`: of all types of the author. `functions`: what the author wrote as `pub fn`, by full name. An aggregate finds its step there.
 /// `structs`: the fields of every struct. `made`: the types that hold in memory of their own what another, in SQL, has views of.
-pub struct Owns { pub all: Map<str, Own>, pub structs: Map<str, Vec<Field>>, made: Map<str, str>, names: Set<str>, pub functions: Map<str, source.Item>, problems: Vec<Problem> }
+pub struct Owns { pub all: Map<str, Own> = Map.new(), pub structs: Map<str, Vec<Field>> = Map.new(), made: Map<str, str> = Map.new(), names: Set<str> = Set.new(), pub functions: Map<str, source.Item> = Map.new(), problems: Vec<Problem> = [] }
 
 /// The annotation that makes a type of an item, if one does.
 pub fn type_note(i: source.Item) -> Option<source.Note> { i.notes.find { n => n.name == "enum" || n.name == "composite" || n.name == "domain" || n.name == "type" } }

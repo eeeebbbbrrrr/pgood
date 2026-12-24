@@ -17,7 +17,8 @@ makes for each major.
 - Add `--json` to `show`, `check`, `build`, `run`, `expand`, `install` or `upgrade` for one JSON object per line. Mistakes have the event `fault`.
 - Exit codes: 0 done, 1 your code or a test failed, 2 wrong usage or pgood.toml, 3 something is not installed, 4 a bug in pgood.
 - `pgood build` and `pgood run` look only at code that SQL can reach. `pgood check` looks at all of it.
-- `pgood run` keeps tables and data as long as the SQL script stays the same. `--fresh` empties the database.
+- `pgood run` creates the extension again when its SQL has changed. Then its own tables start empty; yours stay, unless they use
+  something of the extension: then it says so and changes nothing. `--fresh` empties the database.
 - `pgood connect -- -f file.sql` hands psql its own arguments.
 - Hooks work only in sessions that have loaded the library. To load it in every session, write in `pgood.toml` under `[run]`:
   `conf = { session_preload_libraries = "my_extension" }`.

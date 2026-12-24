@@ -67,6 +67,7 @@ priv fn postgres_checks(p: base.Paths) -> Vec<Check> needs { std.sys.Host } fail
             if !std.sys.Fs.exists("${i.include_dir}/postgres.h")? { out.push(seen("missing", "pg${r.major}", "${i.release()} has no server headers in ${short(i.include_dir)}", headers_from(r.major, mac))) }
             else if i.major != r.major { out.push(seen("missing", "pg${r.major}", "${short(r.pg_config)} is ${i.release()} now", "pgood init ${r.pg_config}, and pgood init ${r.major}")) }
             else if mac && !(base.output_of("", ["lipo", "-archs", "${i.bin}/postgres"], "") catch { _ => "arm64" }).contains("arm64") { out.push(seen("missing", "pg${r.major}", "${short(i.bin)} is for Intel, and Blood makes code for Apple silicon only", "Build one: pgood init ${r.major}")) }
+            else if own_with_assertions(p, i)?.is_some() { out.push(seen("note", "pg${r.major}", "${i.release()} in ${short(i.bin)}, built with assertions: good to develop with, but not for packages", "For those, name another: pgood package --pg-config /path/to/pg_config. Or have pgood build one: pgood init ${r.major}")) }
             else { out.push(seen("ok", "pg${r.major}", "${i.release()} in ${short(i.bin)}", "")) }
         } catch {
             base.Stop { .. } => out.push(seen("missing", "pg${r.major}", "${short(r.pg_config)} does not run", again))

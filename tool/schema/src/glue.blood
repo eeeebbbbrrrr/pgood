@@ -4,7 +4,7 @@ namespace schema
 
 /// `services`: what the author's functions may need, besides those that `provided` adds.
 /// `added`: Blood for the author's own namespace. `datums`: more of it, for a package that may call Postgres itself.
-pub struct Glue { pub added: Beside = Beside {}, pub datums: Beside = Beside {}, pub services: str, own: Owns, kinds: Vec<str> = [], pub typed: str = "", pub layers: Vec<str> = [], pub blood: str, pub c: str, pub tests: str, pub exports: Vec<str> }
+pub struct Glue { pub added: Beside = Beside {}, pub datums: Beside = Beside {}, pub services: str = "", own: Owns = Owns {}, kinds: Vec<str> = [], pub typed: str = "", pub layers: Vec<str> = [], pub blood: str = "", pub c: str = "", pub tests: str = "", pub exports: Vec<str> = [] }
 pub struct Twice { pub name: str, pub first: str, pub second: str }
 /// What the layers of the author add for callbacks, as bindgen.implement writes it. `entries`: a function up to its body, what is
 /// provided around the body in this order, and the body.

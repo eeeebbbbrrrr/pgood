@@ -6,6 +6,13 @@ pub struct File { pub items: Vec<Item>, l: Lexed, runs: Vec<Run>, cuts: Vec<Cut>
 pub struct Problems { pub all: Vec<Problem> }
 
 pub fn read(file: str, text: str) -> File fails { Problems } {
+    let (f, all) = read_anyway(file, text)?
+    if !all.is_empty() { fail Problems { all } }
+    f
+}
+/// The file and what is wrong with its annotations. Blood does not see those, so it can still look at the rest. Fails only if
+/// the text cannot be taken apart.
+pub fn read_anyway(file: str, text: str) -> (File, Vec<Problem>) fails { Problems } {
     let l = lex(file, text) catch { p => fail Problems { all: [p] } }
     let runs = l.runs()
     let r = Reading { l, cuts: [], used: Set.new(), space: "", items: [], problems: [] }
@@ -17,11 +24,8 @@ pub fn read(file: str, text: str) -> File fails { Problems } {
     let f = File { items, l, runs, cuts }
     for c in f.cuts { if f.moves(c.lo, c.hi) { problems.push(f.moved(c.lo, c.hi)) } }
     for n in f.l.notes { if f.moves(n.lo, n.hi) { problems.push(f.moved(n.lo, n.hi)) } }
-    if !problems.is_empty() {
-        problems.sort_by_key { p => (p.span.line, p.span.col) }
-        fail Problems { all: problems }
-    }
-    f
+    problems.sort_by_key { p => (p.span.line, p.span.col) }
+    (move f, move problems)
 }
 
 /// Options of which a function has only one.
