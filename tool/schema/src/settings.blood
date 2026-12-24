@@ -154,8 +154,12 @@ priv fn one(mut own: Owns, items: Vec<source.Item>, i: source.Item, o: source.Me
 
     if n.get("default") is .Some(v) {
         let a = arg_at(n, "default")
-        if s.kept is .Text && optional { own.wrong(a, source.CONTRADICTION, "with a default this is never unset: return `str`"); return .None }
-        if v is .Name(w) && w == "off" && !s.off.is_empty() { s.default = s.off.clone() }
+        // `.None` is the value that `off` stands for, and a text that nobody has set.
+        let none = optional && (v == source.Value.Name("None") || v == source.Value.Case("None"))
+        if none && s.kept is .Text { }
+        else if s.kept is .Text && optional { own.wrong(a, source.CONTRADICTION, "with a default this is never unset: return `str`"); return .None }
+        else if none { s.default = s.off.clone() }
+        else if v == source.Value.Name("off") && !s.off.is_empty() { s.default = s.off.clone() }
         else if v is .Int(k) && !s.off.is_empty() && as_real("$k") == as_real(s.off) { s.default = s.off.clone() }
         else { s.default = own.kept_as(s, "default", v, result.text, a) ?? return .None }
     } else if !(s.kept is .Text && optional) { own.wrong(n.span, source.UNFIT, "a setting needs a default: @pg.guc(default: ${sample(s.kept)})"); return .None }
@@ -220,7 +224,7 @@ priv fn Owns.kept(mut own: Owns, items: Vec<source.Item>, path: str, optional: b
         else { "`${t.text}` cannot be a setting. These can: `bool`, `i32`, `f64`, `str`, `std.time.Duration`, `pgood.Size`, `Vec<str>`, a `pub enum` of yours without fields, and an `Option` of a number, a length or a `str`" })
     .None
 }
-priv fn sample(k: Kept) -> str { match k { .Bool => "false", .Int => "100", .Real => "1.5", .Time { .. } => "\"30s\"", .Size { .. } => "\"64MB\"", .Text => "\"\"", .List => "[]", .Enum { labels, .. } => labels[0].variant.clone() } }
+priv fn sample(k: Kept) -> str { match k { .Bool => "false", .Int => "100", .Real => "1.5", .Time { .. } => "\"30s\"", .Size { .. } => "\"64MB\"", .Text => "\"\"", .List => "[]", .Enum { labels, .. } => ".${labels[0].variant}" } }
 
 /// Blood for what Postgres keeps of a value of the annotation.
 priv fn Owns.kept_as(mut own: Owns, s: Setting, key: str, v: source.Value, typ: str, at: source.Span) -> Option<str> {
@@ -233,6 +237,7 @@ priv fn Owns.kept_as(mut own: Owns, s: Setting, key: str, v: source.Value, typ: 
         (.Text, .Text(t)) if !t.contains("\0") => return .Some(quoted_blood(t))
         (.List, .List(all)) if texts(all) => return .Some(quoted_blood(std.text.join([in_list(match a.value { .Text(t) => t.clone(), _ => "" }) for a in all], ", ")))
         (.Enum { path, labels }, .Name(w)) if varies(labels, w) => return .Some("$path.$w")
+        (.Enum { path, labels }, .Case(w)) if varies(labels, w) => return .Some("$path.$w")
         (.Time { .. } | .Size { .. }, .Int(0)) => return .Some(if whole(s.kept) { "0" } else { "0.0" })
         (.Time { .. } | .Size { .. }, .Text(t)) => return own.stored_length(s.kept, t, at)
         (.Bool, _) => "true or false"
@@ -242,7 +247,7 @@ priv fn Owns.kept_as(mut own: Owns, s: Setting, key: str, v: source.Value, typ: 
         (.List, _) => "a list of strings, such as [\"a\", \"b\"]"
         (.Time { .. }, _) => "a string with a unit, such as \"30s\""
         (.Size { .. }, _) => "a string with a unit, such as \"64MB\""
-        (.Enum { labels, .. }, _) => "one of ${std.text.join(["`${l.variant}`" for l in labels], ", ")}"
+        (.Enum { labels, .. }, _) => "one of ${std.text.join(["`.${l.variant}`" for l in labels], ", ")}"
     }
     own.wrong(at, source.UNFIT, "$said must be $expected, because the setting returns `$typ`")
     .None

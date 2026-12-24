@@ -289,7 +289,7 @@ Decisions:
 
 | Argument | Values |
 |---|---|
-| `default`, `min`, `max` | constants of the type. A length is text with a unit. A default may be missing only for `Option<str>` |
+| `default`, `min`, `max` | constants of the type. A length is text with a unit, and a case of an enum is `.Bank` or `Bank`. A default may be missing only for `Option<str>` |
 | `off` | the number, below `min`, that means `.None` |
 | a context | `userset` (default), `suset`, `sighup`, `backend`, `su_backend`, `postmaster`, as a bare word |
 | `unit` | `ms`, `s`, `min` for a `Duration`; `kb`, `byte`, `mb`, `blocks`, `wal_blocks` for a `Size` |

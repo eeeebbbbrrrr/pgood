@@ -1,7 +1,7 @@
 /// The annotation language (04, section 2.1).
 namespace source
 
-@derive(Eq, Show) pub enum Value { Text(str), Int(i64), Float(f64), Bool(bool), Name(str), List(Vec<Arg>) }
+@derive(Eq, Show) pub enum Value { Case(str),  Text(str), Int(i64), Float(f64), Bool(bool), Name(str), List(Vec<Arg>) }
 /// `key` is empty for a bare value: in `(immutable, cost: 5)`, `immutable` is a `.Name` without a key.
 @derive(Eq, Show) pub struct Arg { pub key: str, pub value: Value, pub span: Span }
 /// `@pg.name(args)`. `lo..hi` are its bytes in the file.
@@ -61,6 +61,8 @@ priv fn Lexer.value(mut l: Lexer) -> Value fails { Problem } {
     if c == '"' || (c == 'r' && l.raw_quote() is .Some(_)) { l.string(false)?; return .Text(l.plain(from)?) }
     if c == '[' { return .List(l.args(']')?) }
     if std.text.is_ascii_digit(c) || c == '-' { return l.number()? }
+    // `.Auto`, as Blood writes a case of an enum.
+    if c == '.' && word_byte(l.ahead(1)) { l.at += 1; return .Case(l.ident()) }
     let name = l.ident()
     if name.is_empty() { fail l.wrong(from, "expected a value: a string, a number, true, false, a name or a list in [ ]") }
     while l.here() == '.' && word_byte(l.ahead(1)) { l.at += 1; name.push("."); name.push(l.ident()) }

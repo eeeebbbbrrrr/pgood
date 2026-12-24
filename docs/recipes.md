@@ -20,7 +20,7 @@ pub enum Rounding { Up, Down, @pg.label("bank", also: ["even"]) Bank }
     @pg.guc(default: "30s", off: -1) fn patience() -> Option<std.time.Duration>;
     /// Memory for the cache of prices.
     @pg.guc(default: "64MB", min: "1MB") fn cache_size() -> pgood.Size;
-    @pg.guc(default: Bank) fn rounding() -> Rounding;
+    @pg.guc(default: .Bank) fn rounding() -> Rounding;
     /// Where the lists go.
     @pg.guc(default: "/srv/lists", check: absolute, suset) fn directory() -> str;
 }
@@ -50,13 +50,14 @@ The comment is what `pg_settings` shows. The name starts with the name of the ex
 | `bool`, `i32`, `f64` | `true`, `100`, `1.5` | Postgres has none of 64 bits |
 | `std.time.Duration` | `"30s"` | kept in `ms`, up to 24.8 days. `unit: s` and `unit: min` go further |
 | `pgood.Size` | `"64MB"` | kept in `kb`, up to 2 TB. Others: `byte`, `mb`, `blocks`, `wal_blocks` |
-| `Option` of a number or of these two | `off` | `off: -1` says which number is `.None` |
+| `Option` of a number or of these two | `.None` | `off: -1` says which number that is. `off` is the same |
 | `str` | `"/srv"` | a copy, since the next `SET` frees the text of the last one |
 | `Option<str>` | none | `.None` until somebody sets it |
 | `Vec<str>` | `["public"]` | users write `'a, "B c"'` |
-| an enum of yours without fields | `Bank` | `@pg.label` gives other words. Those in `also` are taken, but not listed |
+| an enum of yours without fields | `.Bank` | `@pg.label` gives other words. Those in `also` are taken, but not listed |
 
 - **Units.** Lengths are written as in `postgresql.conf`, and `kB` is not `KB` there. What cannot be kept exactly is a mistake when compiling. `fraction` keeps a double, for `"0.5ms"`.
+- **Using a length.** Compare a `Duration` with another: `if waited > Settings.timeout() { .. }`. Postgres's own functions want milliseconds, and `pgood.millis(d)?` gives them as an `i32`: `WaitLatch(latch, events, pgood.millis(d)?.to_i64(), ..)`. It rounds up, so that a short wait is not none at all, and refuses what does not fit. `d.ns` has the nanoseconds. A `Size` has `.bytes`, `.kb()` and `.blocks()`.
 - **Who may change it**: `userset` (everybody, if you say nothing), `suset` (superusers), `sighup` (only the configuration file), `backend` and `su_backend` (when a session starts), `postmaster` (when the server starts). With a `postmaster` setting the library must be in `shared_preload_libraries`. `pgood run` and `pgood test` do that by themselves.
 - **A check** gets the new value, and refuses it with an error. It can need nothing, because Postgres also calls it where there is no transaction. It is for one value: what depends on two settings is looked at where you read them.
 - **When it changes, nothing is called.** Postgres could, with an assign hook, but that must not fail and also runs while a transaction is undone. Read the setting where you need it, which costs as much as reading a variable, and compare it with the last value if something has to be made again. If that is not enough, define the setting yourself as in [`hidden`](../examples/hidden).

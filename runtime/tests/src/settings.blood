@@ -20,7 +20,7 @@ pub enum Compress { @pg.label("off", also: ["false", "no"]) Off, @pg.label("on",
     @pg.guc(default: "2min", unit: s) fn pause() -> std.time.Duration;
     @pg.guc(default: "30d", unit: min) fn age() -> std.time.Duration;
     @pg.guc(default: "0.5ms", fraction) fn delay() -> std.time.Duration;
-    @pg.guc(default: off, off: -1) fn slow() -> Option<std.time.Duration>;
+    @pg.guc(default: .None, off: -1) fn slow() -> Option<std.time.Duration>;
     @pg.guc(default: "10ms", off: 0, min: "5ms", max: "1min") fn patience() -> Option<std.time.Duration>;
     @pg.guc(default: "64MB", min: "1MB") fn cache() -> pgood.Size;
     @pg.guc(default: 0, unit: byte) fn header() -> pgood.Size;
@@ -32,9 +32,10 @@ pub enum Compress { @pg.label("off", also: ["false", "no"]) Off, @pg.label("on",
     @pg.guc(default: 0.5, off: -1, min: 0, max: 1) fn share() -> Option<f64>;
     @pg.guc(default: "a \"b\" $c \\ é")
     fn title() -> str;
-    @pg.guc fn owner() -> Option<str>;
+    @pg.guc(default: .None) fn owner() -> Option<str>;
+    @pg.guc fn heir() -> Option<str>;
     @pg.guc(default: ["public", "Two words", "a\"b"]) fn schemas() -> Vec<str>;
-    @pg.guc(default: Auto) fn compress() -> Compress;
+    @pg.guc(default: .Auto) fn compress() -> Compress;
     @pg.guc(default: 2, check: even) fn pairs() -> i32;
     @pg.guc(default: "/tmp", check: absolute) fn dir() -> str;
     @pg.guc(default: ["a"], check: at_most_two) fn few() -> Vec<str>;
@@ -66,7 +67,7 @@ pub fn not_long(d: std.time.Duration) fails { pgood.Error } { if d > std.time.se
         "ring" => "${Settings.ring().bytes} ${Settings.ring().blocks()}", "wal" => "${Settings.wal().bytes}"
         "workers" => if Settings.workers() is .Some(n) { "$n" } else { "none" }
         "share" => if Settings.share() is .Some(n) { "$n" } else { "none" }
-        "title" => Settings.title(), "owner" => Settings.owner() ?? "none"
+        "title" => Settings.title(), "owner" => Settings.owner() ?? "none", "heir" => Settings.heir() ?? "none"
         "schemas" => std.text.join(Settings.schemas(), "|"), "few" => std.text.join(Settings.few(), "|")
         "compress" => match Settings.compress() { .Off => "off", .On => "on", .Auto => "auto" }
         "match" => "${Settings.matching()}", "depth" => "${More.depth()}", "chunk" => "${Settings.chunk().kb()}"
@@ -97,7 +98,7 @@ fn said(name: str) -> str needs { pgood.testing.Server } fails { pgood.Error } {
 @pg.test pub fn settings_are_read_as_their_types() needs { pgood.testing.Server } fails { pgood.Error } {
     for (name, all) in [("twice", "true"), ("max_rows", "100"), ("any_number", "-7"), ("weight", "1.5"), ("any_real", "1e300"), ("timeout", "30000000000"), ("pause", "120000000000"), ("age", "2592000000000000")
         ("delay", "500000"), ("slow", "none"), ("patience", "10000000"), ("cache", "67108864"), ("header", "0"), ("disk", "1610612736"), ("ring", "131072 16"), ("wal", "16777216"), ("part", "1536"), ("workers", "none"), ("share", "0.5")
-        ("title", "a \"b\" $$c \\ é"), ("owner", "none"), ("schemas", "public|Two words|a\"b"), ("compress", "auto"), ("match", "5"), ("depth", "3")] {
+        ("title", "a \"b\" $$c \\ é"), ("owner", "none"), ("heir", "none"), ("schemas", "public|Two words|a\"b"), ("compress", "auto"), ("match", "5"), ("depth", "3")] {
         assert "$name ${pgood.testing.Server.value("select reads('$name')")?}" == "$name $all"
     }
 }
@@ -218,6 +219,11 @@ fn current() -> str needs { pgapi.Backend, pgapi.Transaction, pgsys.Raw } fails 
 fn twice_the_rows() -> i32 needs { More } { More.depth() * 2 }
 layer Eight: More { fn depth() -> i32 { 8 } }
 test "settings can be replaced" { provide { Eight } { assert twice_the_rows() == 16 } }
+test "a length of time in milliseconds" {
+    for (ns, want) in [(0i64, "0"), (1i64, "1"), (1000000i64, "1"), (1000001i64, "2"), (2147483647000000i64, "2147483647"), (2147483647000001i64, "22003")] {
+        assert "$ns: ${try { "${pgood.millis(std.time.nanos(ns.to_u64()))?}" } catch { e => if e.state == pgsys.ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE { "22003" } else { "other" } }}" == "$ns: $want"
+    }
+}
 test "a list is split as Postgres does it" {
     for (text, all) in [("", ""), ("a", "a"), ("a,b", "a|b"), (" a , b\t", "a|b"), ("\"a,b\", c", "a,b|c"), ("\"a\"\"b\"", "a\"b"), ("A.b/c", "A.b/c"), ("\"\"", "")] {
         assert std.text.join(pgood.split_list(text) ?? ["bad"], "|") == all

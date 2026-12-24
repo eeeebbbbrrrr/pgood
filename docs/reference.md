@@ -384,6 +384,7 @@ out.finish()
 - `kb(n: i64) -> Size`: For 64 kB: `pgood.kb(64)`.
 - `mb(n: i64) -> Size`: For 64 MB: `pgood.mb(64)`.
 - `gb(n: i64) -> Size`: For 2 GB: `pgood.gb(2)`.
+- `millis(d: std.time.Duration) -> i32` ?: A length of time as Postgres's own functions take it, such as `WaitLatch`: in milliseconds. A part of one counts as a whole, so that a short wait is not none at all. It ends at 24.8 days, and more is an error.
 - `with_setting<V: IntoSetting, T>(name: view str, value: V, body: () -> T from { body } fails E) -> T` ?: Runs `body` with another value of one setting. The old value is back afterwards, also after an error or a trap.
 - `with_settings<T>(changes: [(view str, view str)], body: () -> T from { body } fails E) -> T` ?: The same for several, as text: `[("work_mem", "64MB"), ("jit", "off")]`.
 - `set_local<V: IntoSetting>(name: view str, value: V)` ?: Changes a setting until the end of the transaction, as `SET LOCAL` does.

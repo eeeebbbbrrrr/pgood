@@ -27,7 +27,7 @@ pub fn asks(n: i32) needs { pgsys.Raw } fails { pgood.Error } { }
     @pg.guc(default: 5, off: 0, min: 0) fn s() -> Option<i32>;
     @pg.guc(default: 5, off: -1) fn t() -> i32;
     @pg.guc(default: 0.5, off: 0) fn u() -> Option<f64>;
-    @pg.guc(default: Medium) fn v() -> Level;
+    @pg.guc(default: .Medium) fn v() -> Level;
     @pg.guc(default: No) fn w() -> Twice;
     @pg.guc(default: One) fn x() -> Held;
     @pg.guc(default: "", min: 1) fn y() -> str;
@@ -69,7 +69,7 @@ pub service U { @pg.guc(default: 1) fn a() -> i32; }
 // check src/wrong.blood:27:25: `off` must be below the least value, 0: otherwise nobody can tell it from a value that is meant [PG0106]
 // check src/wrong.blood:28:25: `off` is the number that means `.None`: return an `Option` of a number or a length [PG0105]
 // check src/wrong.blood:29:5: write the least value too, `min:`, so that `off` can be told from it [PG0105]
-// check src/wrong.blood:30:13: the default must be one of `Low`, `High`, because the setting returns `Level` [PG0105]
+// check src/wrong.blood:30:13: the default must be one of `.Low`, `.High`, because the setting returns `Level` [PG0105]
 // check src/wrong.blood:31:36: "ON" is there twice in `wrong.Twice`: Postgres takes capital letters for small ones here [PG0106]
 // check src/wrong.blood:32:37: an enum for a setting has variants without fields, and is not generic [PG0105]
 // check src/wrong.blood:33:26: `min` is only for a number or a length [PG0105]

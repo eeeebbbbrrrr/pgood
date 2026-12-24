@@ -19,12 +19,13 @@ priv fn args(text: str) -> str {
     } catch { p => "${p.span.line}:${p.span.col} ${p.why}" }
 }
 priv fn one(a: Arg) -> str {
-    let v = match a.value { .Text(t) => "'$t'", .Int(n) => "$n", .Float(x) => "$x", .Bool(b) => "$b", .Name(n) => n.clone(), .List(l) => "[${std.text.join([one(x) for x in l], ", ")}]" }
+    let v = match a.value { .Text(t) => "'$t'", .Int(n) => "$n", .Float(x) => "$x", .Bool(b) => "$b", .Name(n) => n.clone(), .Case(n) => ".$n", .List(l) => "[${std.text.join([one(x) for x in l], ", ")}]" }
     if a.key.is_empty() { v } else { "${a.key}=$v" }
 }
 test "every form of value is read" {
     assert args("(immutable, cost: 5, name: \"n\", rows: 1_000, min: -1, x: 2.5, on: true, support: a.b, )") == "immutable, cost=5, name='n', rows=1000, min=-1, x=2.5, on=true, support=a.b"
     assert args("(requires: [Point, a.b], creates: [table: \"t\", type: T])") == "requires=[Point, a.b], creates=[table='t', type=T]"
+    assert args("(default: .Auto, x: [.A])") == "default=.Auto, x=[.A]"
     assert args("(\n  a, // why\n  b)") == "a, b" && args("()") == "" && args("") == ""
 }
 test "a dollar in an annotation is a plain character" {

@@ -146,7 +146,7 @@ priv fn near_or_all(name: str, note: str) -> str {
     if !near.is_empty() || keys.is_empty() { near } else { ". It takes ${std.text.join(["`$k`" for k in keys], ", ")}" }
 }
 priv fn fits(v: Value, typ: str) -> bool {
-    typ.split("/").any { t => match v { .Text(_) => t == "text", .Int(_) => t == "int" || t == "number", .Float(_) => t == "number", .Bool(_) => t == "bool", .Name(_) => t == "name", .List(_) => t == "list" } || t == "any" }
+    typ.split("/").any { t => match v { .Text(_) => t == "text", .Int(_) => t == "int" || t == "number", .Float(_) => t == "number", .Bool(_) => t == "bool", .Name(_) => t == "name", .Case(_) => false, .List(_) => t == "list" } || t == "any" }
 }
 priv fn wanted(typ: str) -> str {
     std.text.join([match t { "text" => "a string", "int" => "a whole number", "number" => "a number", "bool" => "true or false", "name" => "a name", "list" => "a list in [ ]", _ => "a value" } for t in typ.split("/")], " or ")

@@ -66,7 +66,7 @@ pub fn work(arg: pgsys.Datum) needs { Settings, pgapi.Backend, pgood.Mem, pgood.
             } }
         }
         let latch = pgsys.Globals.MyLatch().read()
-        let woken = pgsys.WaitLatch(latch, pgsys.WL_LATCH_SET | pgsys.WL_TIMEOUT | pgsys.WL_POSTMASTER_DEATH, Settings.every().ns / 1000000, pgsys.PG_WAIT_EXTENSION)?
+        let woken = pgsys.WaitLatch(latch, pgsys.WL_LATCH_SET | pgsys.WL_TIMEOUT | pgsys.WL_POSTMASTER_DEATH, pgood.millis(Settings.every())?.to_i64(), pgsys.PG_WAIT_EXTENSION)?
         if woken & pgsys.WL_POSTMASTER_DEATH != 0 { return }
         pgsys.ResetLatch(latch)?
         pgsys.CHECK_FOR_INTERRUPTS()?

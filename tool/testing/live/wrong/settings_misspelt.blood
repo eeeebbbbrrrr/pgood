@@ -3,7 +3,9 @@ namespace wrong
 @pg.settings pub service S {
     @pg.guc(default: 1, defualt: 2) fn a() -> i32;
     @pg.guc(default: 1, userst) fn b() -> i32;
+    @pg.guc(default: "1s", unit: .s) fn c() -> std.time.Duration;
 }
 
 // check src/wrong.blood:4:25: @pg.guc has no `defualt`. Did you mean `default`? [PG0102]
 // check src/wrong.blood:5:25: @pg.guc has no `userst`. Did you mean `userset`? [PG0102]
+// check src/wrong.blood:6:28: `unit` must be a name [PG0102]

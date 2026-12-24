@@ -17,6 +17,14 @@ pub fn Size.kb(s: Size) -> i64 { s.bytes / 1024 }
 /// Whole pages of a table or an index.
 pub fn Size.blocks(s: Size) -> i64 { s.bytes / pgsys.BLCKSZ.to_i64() }
 
+/// A length of time as Postgres's own functions take it, such as `WaitLatch`: in milliseconds. A part of one counts as a whole, so
+/// that a short wait is not none at all. It ends at 24.8 days, and more is an error.
+pub fn millis(d: std.time.Duration) -> i32 fails { Error } {
+    let ms = d.ns / 1000000 + (if d.ns % 1000000 > 0 { 1 } else { 0 })
+    if ms > 2147483647 || ms < -2147483648 { fail Error.new(pgsys.ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE, "$ms ms is too long: at most 2147483647 fit") }
+    ms.to_i32()
+}
+
 /// What a setting can be set to: a `bool`, a number, a text, a `std.time.Duration`, or a `Size`.
 pub trait IntoSetting { fn write_setting(x: Self, mut out: str); }
 impl IntoSetting for bool { fn write_setting(x: bool, mut out: str) { out.push(if x { "on" } else { "off" }) } }

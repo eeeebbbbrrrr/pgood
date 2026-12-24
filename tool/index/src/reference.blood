@@ -15,7 +15,7 @@ priv const SECTIONS: str = """
     JSON: Jsonb Json JsonObject JsonList NewObject NewList NewJson IntoJson
     Addresses: Inet
     Values of any type, and rows: Any Tuple Column
-    Settings: Size kb mb gb with_setting with_settings set_local IntoSetting
+    Settings: Size kb mb gb millis with_setting with_settings set_local IntoSetting
     Calling functions of SQL: Function Functions
     What stays between calls: Cache Session
     A type of your own: InOut Binary Parse Print Recv Send Modified HashKey Made Stored compare compare_text compare_lists
