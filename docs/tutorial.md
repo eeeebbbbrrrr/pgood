@@ -237,10 +237,11 @@ src/contacts.blood:49:21: this call needs `pgapi.Fields`, which the enclosing de
 pgood check
 ```
 ```text
-src/contacts.blood:55:9: use of moved value `h` — `.clone()` `h` before moving it [use_after_move]
+src/contacts.blood:55:9: use of moved value `h` [use_after_move]
   55 |         h.next(cx)?
      |         ^
   src/contacts.blood:54:20: `h` moved here
+  hint: use `h` before that. Text, a list and the like can also be moved as a copy, `h.clone()`. What stands for something of Postgres has no copy, and is gone once it is closed or freed
 
 1 mistake
 ```
