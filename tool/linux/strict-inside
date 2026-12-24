@@ -7,7 +7,7 @@ case $what in
     # Only a server with assertions has the setting. The one that pgood builds has them.
     export PGOOD_HOME=$HOME/strict
     $pgood init "$major"; config=$(ls -d "$PGOOD_HOME/pg/$major"/*[0-9]/bin/pg_config | tail -1); limit=600
-    export PGOOD_CONF=debug_discard_caches=1; [ $# -gt 0 ] || set -- runtime/tests examples/changes examples/attempt examples/version examples/words examples/survey examples/tags examples/hits ;;
+    export PGOOD_CONF=debug_discard_caches=1; [ $# -gt 0 ] || set -- runtime/tests examples/bloodstore examples/changes examples/attempt examples/version examples/words examples/survey examples/tags examples/hits ;;
   asan)
     PGOOD_ASAN=$(clang -print-file-name="libclang_rt.asan-$(uname -m).so"); export PGOOD_ASAN; limit=120
     [ -f "$PGOOD_ASAN" ] || { echo "clang has no AddressSanitizer here"; exit 1; } ;;
