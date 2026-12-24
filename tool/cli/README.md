@@ -90,13 +90,17 @@ aorta lsp 15                        # for another major
 aorta init 18                       # the latest 18; also 18.6, or `all` for 15 to 19
 aorta init /path/to/17/bin/pg_config        # an install that you have. Aorta never writes to it
 aorta pg install 18                 # the latest minor, also where an older 18 is in use; `doctor` says when there is one
-aorta init                          # what is in /usr/lib/postgresql and on PATH
+aorta init                          # what the system has: packages, Homebrew, Postgres.app, PATH
 aorta pg list
 aorta pg rebuild 18 --cassert off --configure-flag=--with-openssl
 aorta pg remove 18
 ```
 
-Builds have debug symbols and Postgres's assertions. `~/.aorta/config.toml` lists the installs. `AORTA_PG_CONFIG` replaces that list for one command, and so does `--pg-config` for `test`.
+A build is for debugging: symbols, Postgres's assertions, memory with random contents, and no optimization. All of `contrib` is in it, except what needs a library or a language that you ask for, such as `pgcrypto` with `--configure-flag=--with-openssl`.
+
+With `--release`, `aorta run`, `test`, `build`, `regress` and `bench` use a second build of the same version and features, optimized and without assertions. It is made when it is first needed, in `~/.aorta/pg/18/18.7-release`. The server keeps its data, port and databases: `aorta run --release` stops it and starts it again with the other build, and `aorta run` goes back. A Postgres that aorta did not build is used as it is.
+
+ `~/.aorta/config.toml` lists the installs. `AORTA_PG_CONFIG` replaces that list for one command, and so does `--pg-config` for `test`.
 
 ## Development servers
 
@@ -133,7 +137,7 @@ pub fn dividing_by_zero() needs { pgsys.Raw } fails { aorta.Error } { .. }
 
 ## Shipping
 
-`aorta package` builds for one Postgres install: the one that aorta built, in a second build without assertions, or that of `--pg-config`. Its archive fits the servers that have the same major, system and an equal or newer glibc. So for Linux, run it on the oldest distribution that you ship for. In the archive are the extension, `install.sh`, a manifest and the licenses of what is linked in. A second archive has the line numbers for debuggers. If the library needs something that Postgres only got in a minor release, `build --release`, `install` and `package` name the oldest minor on which it loads. The library runs on every processor of its kind, holds no path of your machine, and comes out the same each time.
+`aorta package` builds for a Postgres that people run: the one of this system, or that of `--pg-config`, and never one that aorta built. It needs the headers of that Postgres. Its archive fits the servers that have the same major, system and an equal or newer glibc. So for Linux, run it on the oldest distribution that you ship for. In the archive are the extension, `install.sh`, a manifest and the licenses of what is linked in. A second archive has the line numbers for debuggers. If the library needs something that Postgres only got in a minor release, `build --release`, `install` and `package` name the oldest minor on which it loads. The library runs on every processor of its kind, holds no path of your machine, and comes out the same each time.
 
 ### One library, or one for each version
 

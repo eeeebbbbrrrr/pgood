@@ -31,18 +31,44 @@ hello=# select share(10, 3);
      3
 ```
 
-To install it, or to update it, for your user alone. This [builds everything from source](docs/install.md), into `~/.aorta`:
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/eeeebbbbrrrr/aorta/main/install.sh | sh
-```
-
 **[Start with the tutorial](docs/tutorial.md)**: from a clean machine to an extension with a type, a set and a hook that you can give to others. To look around first, see [the examples](examples/README.md), [the reference](docs/reference.md) and [the documentation](docs/README.md).
 
 > [!NOTE]
 > **This is early.** What works: functions, sets, aggregates, triggers, operators, casts, types of your own, [hooks and callbacks](docs/callbacks.md), [queries](docs/queries.md), tests, and packages, on Postgres 15 to 19. For background workers and shared memory there is no API of our own yet, but you can call Postgres's own functions for them.
 
 Aorta aims to be for Blood what [pgrx](https://github.com/pgcentralfoundation/pgrx) is for Rust: a framework and a complete development environment for writing full-featured Postgres extensions.
+
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/eeeebbbbrrrr/aorta/main/install.sh | sh
+```
+
+This builds everything from source, in a few minutes, and puts it into `~/.aorta`. Nothing else on your machine changes. At the end it prints the line that puts `aorta` on your `PATH`. `aorta self-update` gets a newer version. [More about installing](docs/install.md).
+
+### What you need
+
+| | |
+|---|---|
+| **macOS** | Apple silicon, with Xcode or its command line tools 16.3 or later (Apple clang 17) |
+| **Linux** | glibc 2.34 or later: Debian 12, Ubuntu 22.04, RHEL 9 and everything after them. x86-64 or arm64 |
+| **Processor** | on x86-64, Intel Haswell, AMD Zen or newer |
+| **Memory** | 8 GB, for building Blood. With more it goes faster |
+| **Disk** | 4 GB free while it installs. About 230 MB stay, and each Postgres that you develop with adds to that |
+
+You do not need to have Postgres. `aorta init 18` builds one to develop with, or uses one that is there: `aorta init /path/to/pg_config`. It can be 15, 16, 17, 18 or 19.
+
+These commands install the programs that Aorta needs, such as `git` and clang 19 or later (Apple: 17), and what it takes to build a Postgres:
+
+| System | Install them with |
+|---|---|
+| macOS | `xcode-select --install` |
+| Debian 13, Ubuntu 25.04 and later | `sudo apt install git curl clang binutils make perl bison flex libreadline-dev zlib1g-dev libc6-dev` |
+| Debian 12, Ubuntu 24.04 | the same with `clang-19` in place of `clang` |
+| Ubuntu 22.04 | the same with `clang-19` from [apt.llvm.org](https://apt.llvm.org) |
+| RHEL 9 and its relatives, Fedora | `sudo dnf install git curl clang binutils make perl bison flex readline-devel zlib-devel glibc-devel tar gzip` |
+
+You do not need to install Blood either. **Aorta has its own version of the Blood compiler**: [our fork](https://github.com/eeeebbbbrrrr/blood), at one commit that is [pinned here](tool/blood/pin), with fixes that Postgres extensions need and that no release of Blood has yet. The installer builds it into `~/.aorta`, where only `aorta` uses it. It does not touch a Blood of yours. Alpine and other systems with musl, Macs with Intel processors, and Windows are not supported. `aorta doctor` says whether anything is missing, and how to get it.
 
 ## The idea
 
@@ -57,8 +83,6 @@ Postgres's internal C functions come with rules that C cannot express: this resu
 - **Zero-copy types:** share data between Blood and Postgres types, including varlena and TOAST values, without needless copies.
 - **SQL generation:** extension SQL comes from your Blood source.
 - **Tooling:** create, run, test, package and upgrade an extension from one command-line tool.
-
-The initial targets are Postgres 15 to 19 on macOS arm64 and Linux x86-64 and arm64.
 
 ## Status
 

@@ -18,13 +18,14 @@ main() {
     old=$(printf '%s\n2.34\n' "${libc#glibc }" | sort -V | head -1)
     [ "$old" = 2.34 ] || fail "Aorta needs glibc 2.34 or later (Debian 12, Ubuntu 22.04, RHEL 9), and this system has ${libc#glibc }"
   fi
+  if [ $host = linux-x86_64 ] && ! grep -qw avx2 /proc/cpuinfo; then fail "Blood's release needs a processor with AVX2, so an Intel Haswell, an AMD Zen or a newer one"; fi
   if [ "$(uname -s)" = Darwin ] && ! xcode-select -p >/dev/null 2>&1; then fail "this needs Apple's command line tools. Get them with: xcode-select --install"; fi
   missing=; for t in git curl tar bash; do command -v $t >/dev/null || missing="$missing $t"; done
   oldest=19; [ "$(uname -s)" = Linux ] || oldest=17       # as in tool/base/src/clang.blood
   cc=; for c in clang clang-24 clang-23 clang-22 clang-21 clang-20 clang-19; do
     major=$("$c" -dumpversion 2>/dev/null | cut -d. -f1) || major=; [ "${major:-0}" -ge $oldest ] && { cc=$c; break; }; done
   [ -n "$cc" ] || missing="$missing clang-$oldest-or-later"
-  [ -z "$missing" ] || fail "this is missing:$missing. What to install: https://github.com/eeeebbbbrrrr/aorta/blob/main/docs/install.md"
+  [ -z "$missing" ] || fail "this is missing:$missing. What to install: https://github.com/eeeebbbbrrrr/aorta#what-you-need"
   first=yes; [ ! -e "$bin/aorta" ] || first=no
 
   mkdir -p "$home/releases" "$home/blood" "$bin"; home=$(cd "$home" && pwd -P); bin=$home/bin
@@ -33,8 +34,6 @@ main() {
   # What the build keeps for itself goes away with it. But git goes on using your settings.
   [ -n "${GIT_CONFIG_GLOBAL:-}" ] || [ ! -e "$HOME/.gitconfig" ] || export GIT_CONFIG_GLOBAL="$HOME/.gitconfig"
   export GIT_TERMINAL_PROMPT=0 XDG_CACHE_HOME="$work/cache/.cache" XDG_STATE_HOME="$work/cache/.cache" HOME="$work/cache" BLOOD_CC="$cc"
-  # Blood compiles for processors with AVX2 unless it is told otherwise.
-  if [ $host = linux-x86_64 ] && ! grep -qw avx2 /proc/cpuinfo; then export BLOOD_CPU=generic; fi
   [ -z "${AORTA_JOBS:-}" ] || export BLOOD_JOBS="$AORTA_JOBS"
 
   want=${1:-}

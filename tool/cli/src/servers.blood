@@ -71,6 +71,12 @@ priv fn installs_for(majors: Vec<u32>) -> Vec<postgres.Install> needs { std.sys.
     out
 }
 
+/// `run` chooses between the two builds of a Postgres. Everything else goes on with the one that the server had, for which
+/// the extension in it was built.
+priv fn as_before(p: base.Paths, at: postgres.Place, installs: Vec<postgres.Install>) -> Vec<postgres.Install> needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    [if (postgres.look("${at.dir}/${i.major}")? is .Some(d) && d.record.fast) { i.fast(p)? } else { i.clone() } for i in installs]
+}
+
 /// The servers that a command without majors means, in the order of their majors.
 priv fn devs_of(at: postgres.Place) -> Vec<postgres.Dev> needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
     let out: Vec<postgres.Dev> = []
@@ -81,7 +87,7 @@ priv fn devs_of(at: postgres.Place) -> Vec<postgres.Dev> needs { std.sys.Fs, std
 }
 
 priv fn start_these(p: base.Paths, at: postgres.Place, majors: Vec<u32>, conf: Vec<str>, json: bool) needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
-    for s in postgres.start_devs(p, at, installs_for(majors)?, conf)? { show_server(s.dev, if s.fresh { "started" } else { "already running" }, json) }
+    for s in postgres.start_devs(p, at, as_before(p, at, installs_for(majors)?)?, conf)? { show_server(s.dev, if s.fresh { "started" } else { "already running" }, json) }
     if !json && std.sys.Stdio.is_tty(1) { note("Next: aorta connect ${majors[0]}") }
 }
 priv fn start_command(words: Vec<str>, conf: Vec<str>, w: Where) -> u8 needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
@@ -152,7 +158,7 @@ priv fn connect_command(words: Vec<str>, sql: Vec<str>, psql: Option<str>, w: Wh
     let a = aim(p, words, w)?
     if a.rest.len() > 1 { fail base.Stop { code: 2, why: "one database at a time: `${a.rest[0]}` or `${a.rest[1]}`?" } }
     if a.majors.len() > 1 { fail base.Stop { code: 2, why: "one major at a time" } }
-    let i = installs_for(a.majors)?[0].clone()
+    let i = as_before(p, a.at, installs_for(a.majors)?)?[0].clone()
     let s = postgres.start_devs(p, a.at, [i.clone()], [])?[0].clone()
     if s.fresh { note("pg${i.major}  started on port ${s.dev.record.port}") }
     open_psql(i, s.dev, if a.rest.is_empty() { a.database ?? s.dev.record.database } else { a.rest[0].clone() }, psql, sql, after_dashes())?

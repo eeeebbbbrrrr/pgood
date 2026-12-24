@@ -12,27 +12,39 @@ priv struct Packed { path: str, bytes: Vec<u8>, runs: bool = false }
 /// 2000-01-01, for every file, so that the same source gives the same archive.
 priv const FILE_TIME: i64 = 946684800
 
-/// Why no package can be built with this install, which is not one of aorta's. `release` and `doctor` say it before that is needed.
-priv fn own_with_assertions(p: base.Paths, i: postgres.Install) -> Option<str> needs { std.sys.Process } fails { base.Stop } {
-    if i.bin.starts_with("${p.shared}/pg/") || !base.output_of("pg_config", ["${i.bin}/pg_config", "--configure"], "")?.contains("--enable-cassert") { return .None }
-    .Some("pg${i.major}: ${i.bin} was built with assertions, for development, and a package must fit the Postgres of others.\n  Name one that was not: aorta package --pg-config /path/to/pg_config\n  Or let aorta build one, and use that from now on: aorta pg install ${i.major}")
+/// Its headers make a library that needs functions which other servers do not have.
+priv fn with_assertions(i: postgres.Install) -> bool needs { std.sys.Process } fails { base.Stop } {
+    base.output_of("pg_config", ["${i.bin}/pg_config", "--configure"], "")?.contains("--enable-cassert")
 }
-/// The install to build a package with. Headers with assertions make a library that needs functions which other servers do
-/// not have. For a Postgres that aorta built with them, there is a second one without.
-priv fn for_others(p: base.Paths, i: postgres.Install) -> postgres.Install needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
-    if own_with_assertions(p, i)? is .Some(why) { fail base.Stop { code: 2, why } }
-    let flags = base.output_of("pg_config", ["${i.bin}/pg_config", "--configure"], "")?
-    if !flags.contains("--enable-cassert") { return i.clone() }
-    let wish = postgres.Wish { release: postgres.Release { major: i.major, version: i.release() }, cassert: false, flags: postgres.added_flags(flags), beside: "-plain" }
-    if !std.sys.Fs.exists("${p.shared}/pg/${i.major}/${i.release()}-plain/bin/pg_config")? { note("pg${i.major}  the Postgres of others has no assertions, so this builds one without, once") }
-    postgres.installs([postgres.obtain(p, wish)?.pg_config])?[0].clone()
+/// The install to build a package for: the one that `--pg-config` names, a registered one, or one that the system has. Never one
+/// that aorta built: a package is for the Postgres that people run, whose headers can say other things.
+priv fn system_postgres(p: base.Paths, i: postgres.Install, named: bool) -> postgres.Install needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    let theirs = !i.bin.starts_with("${p.shared}/pg/")
+    if named && !theirs { fail base.Stop { code: 2, why: "${i.bin} is a Postgres that aorta built to develop with. A package is for one that people run: name its pg_config" } }
+    let out = i.clone()
+    if !theirs {
+        let found: Option<postgres.Install> = .None
+        for c in postgres.usual_places()? {
+            let o = postgres.installs([c.clone()]) catch { _ => continue }
+            if found.is_none() && o[0].major == i.major && !o[0].bin.starts_with("${p.shared}/pg/") && std.sys.Fs.exists("${o[0].include_dir}/postgres.h")? { found = .Some(o[0].clone()) }
+        }
+        let .Some(f) = found else { fail base.Stop { code: 3, why: "found no Postgres ${i.major} of this system, with its headers. A package is built for the Postgres that people run, not for the one that aorta built to develop with.\n  ${postgres_from(i.major, std.os.target() is .MacOs)}\n  Or name its pg_config: aorta package ${i.major} --pg-config /path/to/pg_config" } }
+        out = f
+    }
+    if with_assertions(out)? { fail base.Stop { code: 2, why: "${out.bin} was built with assertions, for development, and a package must fit the Postgres of others.\n  Name another: aorta package ${i.major} --pg-config /path/to/pg_config" } }
+    out
+}
+/// How to get a Postgres that a package can be built for.
+pub fn postgres_from(major: u32, mac: bool) -> str {
+    if mac { "Install it, for example: brew install postgresql@$major" }
+    else { "Install it, for example: apt-get install postgresql-$major postgresql-server-dev-$major, or dnf install postgresql$major-server postgresql$major-devel. For any version: https://www.postgresql.org/download" }
 }
 
 priv fn package_command(words: Vec<str>, pg_config: Option<str>, versioned: Option<bool>, out: Option<str>, o: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
     let j = job_with(words, pg_config, o.directory)?
     no_rest(j)?
     if versioned is .Some(v) { j.p.settings.control.versioned_library = v }
-    j.installs = [for_others(j.paths, i)? for i in j.installs]
+    j.installs = [system_postgres(j.paths, i, pg_config.is_some())? for i in j.installs]
     let c = j.p.settings.control.clone()
     let to = out ?? "${j.p.root}/dist"
     let system = if std.os.target() is .MacOs { "macos" } else { "linux" }
@@ -71,6 +83,7 @@ priv fn package_command(words: Vec<str>, pg_config: Option<str>, versioned: Opti
             continue
         }
         say("$to/$name.tar.gz\n")
+        note("  Built for Postgres ${m.install.release()} in ${m.install.bin}")
         note("  For Postgres $major on $system $machine${if glibc.is_empty() { "" } else { ", glibc $glibc or later" }}. There: tar xzf $name.tar.gz && sudo $name/install.sh")
         if !told.is_empty() { note("  It $told") }
         if !told_of_preload(j, m).is_empty() { note("  ${told_of_preload(j, m)}.") }

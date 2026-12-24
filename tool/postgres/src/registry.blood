@@ -41,7 +41,11 @@ pub fn forget(text: str, major: u32) -> str fails { base.Stop } {
 /// pg_config programs in the places where packages put them, for `aorta init` without arguments.
 pub fn usual_places() -> Vec<str> needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError } {
     let out: Vec<str> = []
-    if std.sys.Fs.exists("/usr/lib/postgresql")? { for e in std.sys.Fs.list("/usr/lib/postgresql")? { out.push("/usr/lib/postgresql/${e.name}/bin/pg_config") } }
+    // Debian and Ubuntu; Red Hat with the packages of postgresql.org; Homebrew; Postgres.app.
+    for (dir, start) in [("/usr/lib/postgresql", ""), ("/usr", "pgsql-"), ("/opt/homebrew/opt", "postgresql@"), ("/Applications/Postgres.app/Contents/Versions", "")] {
+        if !std.sys.Fs.exists(dir)? { continue }
+        for e in std.sys.Fs.list(dir)? { if e.name.starts_with(start) { out.push("$dir/${e.name}/bin/pg_config") } }
+    }
     for d in (std.sys.Env.var("PATH") ?? "").split(":") { if !d.is_empty() { out.push("$d/pg_config") } }
     let found: Vec<str> = []
     for p in out { if std.sys.Fs.exists(p)? && !found.contains(p) { found.push(p.clone()) } }

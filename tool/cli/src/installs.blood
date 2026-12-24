@@ -76,6 +76,8 @@ priv fn install_event(p: base.Paths, r: postgres.Registered, did: str) -> Instal
 priv fn obtain_one(p: base.Paths, release: postgres.Release, b: BuildFlags, again: bool) needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
     let got = postgres.obtain(p, postgres.Wish { release: release.clone(), cassert: b.cassert is .On, flags: b.configure_flag.clone(), jobs: (b.jobs ?? 0).to_u64(), offline: b.offline, again })?
     let r = postgres.Registered { major: release.major, pg_config: got.pg_config, built: true }
+    // The one for release has to have the same features. It is built again when it is needed.
+    if again { postgres.drop_fast(p, release.major, got.version)? }
     // At once, so that a later failure does not lose this one.
     change_config(p, release.major, .Some(r.clone()))?
     show_install(install_event(p, r, if got.built { "built" } else { "was there" })?, b.json)
@@ -159,6 +161,6 @@ priv fn remove_one(p: base.Paths, r: postgres.Release, json: bool) needs { std.s
         .None => InstallEvent { format: FORMAT, event: "install", major: r.major, version: r.version.clone(), origin: "built", state: "ok", did: "deleted", pg_config: "$ours" } }
     if known.is_some() { change_config(p, r.major, .None)? }
     if there { std.sys.Fs.remove_tree(ours)? }
-    if !r.version.is_empty() && std.sys.Fs.exists("$ours-plain")? { std.sys.Fs.remove_tree("$ours-plain")? }
+    if !r.version.is_empty() { postgres.drop_fast(p, r.major, r.version)? }
     show_install(e, json)
 }

@@ -45,6 +45,8 @@ Work follows the milestones of [PLAN.md](PLAN.md), starting with M0.
 - **Aorta has no special knowledge of Postgres subsystems.** It generates bindings, connects C and Blood, and states the invariants it can work out. Subtransactions, locks, scans and the rest are ordinary bound functions with inferred types, not features of the runtime.
 - **Handwritten API is limited to six things:** catching a Postgres error and raising it again; converting SQL values to Blood and back; memory contexts and how long a value lives; generating the extension's SQL; running queries through SPI; and settings. Everything else that Postgres offers, including hooks, workers and access methods, is reached through generated bindings with inferred types.
 - **Use Blood's verification everywhere it applies**, in the framework, the generated bindings, the generators and the command-line tool. Prefer what the compiler proves. Where it cannot, check the design exhaustively in tests.
+- **Two builds of a Postgres that aorta manages.** The default is for debugging: symbols, assertions, no optimization. `--release` uses an optimized one without assertions, on the same data directory.
+- **`aorta package` never uses a Postgres that aorta built.** It requires one of the system.
 - **pgrx's bugs are not kept.** Where Aorta follows pgrx, it follows the intent. A pgrx bug found on the way is fixed here, not copied for compatibility.
 - **Not considered now:** Windows, `pg_upgrade` and dump testing, contributor and security policies, migration guides. This is development. The aim is a complete first implementation, not a release.
 - Use judgment: protect against what Aorta itself introduces, and do not take on what belongs to Postgres or to the extension author.

@@ -21,7 +21,8 @@ pub fn named_place(p: base.Paths, name: str) -> Place fails { base.Stop } {
 priv fn letter(c: u8) -> bool { base.digit(c) || c == '_' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
 
 /// server.json. It is there before the data is, so data without it is not ours.
-@derive(std.Json, Eq, Show) pub struct Record { pub format: u32, pub checkout: str, pub database: str, pub major: u32, pub version: str, pub port: u16, pub socket: str, pub tcp: bool, pub user: str, pub conf: Vec<str> }
+/// `fast`: it last ran with the second build of its Postgres, the one for release.
+@derive(std.Json, Eq, Show) pub struct Record { pub format: u32, pub checkout: str, pub database: str, pub major: u32, pub version: str, pub port: u16, pub socket: str, pub tcp: bool, pub user: str, pub conf: Vec<str>, pub fast: bool = false }
 @derive(Eq, Show) pub enum State { Running, Stopped, Crashed }
 /// `pid` is 0 unless it runs.
 @derive(Eq, Show) pub struct Dev { pub dir: str, pub record: Record, pub state: State, pub pid: u32 }
@@ -167,7 +168,7 @@ priv fn begin(p: base.Paths, at: Place, i: Install, conf: Vec<str>, avoid: Vec<u
     let image = image_of(i, "$dir/image")
     let _ = image.prepare(i)?
     let config = if std.sys.Fs.exists("${p.shared}/config.toml")? { base.read("${p.shared}/config.toml")? } else { "" }
-    let r = Record { format: 1, checkout: at.checkout.clone(), database: at.database.clone(), major: i.major, version: i.release(), port, socket: socket_dir(p)?, tcp: wants_tcp(config), user: base.output_of("id", ["id", "-un"], "")?.trim().clone(), conf: join_conf(before, conf)? }
+    let r = Record { format: 1, checkout: at.checkout.clone(), database: at.database.clone(), major: i.major, version: i.release(), port, socket: socket_dir(p)?, tcp: wants_tcp(config), user: base.output_of("id", ["id", "-un"], "")?.trim().clone(), conf: join_conf(before, conf)?, fast: i.is_fast(p) }
     claim_port(p, dir, mut r, avoid)?
     if !std.sys.Fs.exists("$dir/data")? {
         if std.sys.Fs.exists("$dir/data.new")? { std.sys.Fs.remove_tree("$dir/data.new")? }

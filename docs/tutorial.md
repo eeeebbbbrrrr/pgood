@@ -314,13 +314,23 @@ diff <(aorta expand 15) <(aorta expand 18)
 
 ## 8. Give it to others
 
+A package is built for the Postgres that people run, not for the one that aorta built to develop with. So get that one, with its headers. On Debian and Ubuntu, from the packages of postgresql.org:
+
+```sh
+sudo apt install postgresql-common ca-certificates
+sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+sudo apt install postgresql-18 postgresql-server-dev-18
+```
+
+On other systems, [postgresql.org](https://www.postgresql.org/download) says how; on a Mac, `brew install postgresql@18` will do. Then:
+
 ```sh
 aorta package
 ```
 ```text
-pg18  the Postgres of others has no assertions, so this builds one without, once
 ...
 /home/you/contacts/dist/contacts-0.1.0-pg18-linux-x86_64.tar.gz
+  Built for Postgres 18.7 in /usr/lib/postgresql/18/bin
   For Postgres 18 on linux x86_64, glibc 2.34 or later. There: tar xzf contacts-0.1.0-pg18-linux-x86_64.tar.gz && sudo contacts-0.1.0-pg18-linux-x86_64/install.sh
   When you publish it, run `aorta release`: then later versions are tested as upgrades from 0.1.0.
   The project has no LICENSE file, so nobody knows whether they may use this.

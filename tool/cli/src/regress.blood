@@ -15,6 +15,7 @@ priv fn regress_command(words: Vec<str>, o: RegressOptions, directory: Option<st
     if chosen.is_empty() { fail base.Stop { code: 2, why: "no file in $AT/sql has `${std.text.join(j.rest, "` or `")}` in its name. There are: ${std.text.join(names, ", ")}" } }
     let there: Vec<str> = if std.sys.Fs.exists("$root/expected")? { base.files_in("$root/expected")? } else { [] }
     let all: Vec<(str, u32, testing.Printed, bool)> = []
+    j.installs = with_mode(j.paths, j.installs, o.release)?
     for m in make(j, mode(o.release), .None, false)? {
         let major = m.install.major
         say("pg$major  ${j.p.name}  ${mode(o.release).name()}\n")

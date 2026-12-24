@@ -113,7 +113,7 @@ pub fn Reader.add_function(mut r: Reader, i: source.Item, n: source.Note, name: 
 /// The SQL type that the author chose for a value that would be an `sql`.
 priv fn Reader.chosen(mut r: Reader, sql: Type, wanted: str, blood: str, at: source.Span) -> Type {
     if stored_alike(sql, wanted) { return plain(wanted) }
-    r.problems.push(Problem { code: source.CONTRADICTION, at: at_span(at), why: "Postgres does not store a value of `$wanted` the way Blood reads and writes ${if blood.starts_with("O") { "an" } else { "a" }} `$blood`. With a `pgsys.Datum` there you decide what is in it" })
+    r.problems.push(Problem { code: source.CONTRADICTION, at: at_span(at), why: "Postgres does not store a value of `$wanted` the way Blood reads and writes ${if blood.starts_with("O") || blood.starts_with("a") { "an" } else { "a" }} `$blood`. With a `pgsys.Datum` there you decide what is in it" })
     sql.clone()
 }
 pub fn Reader.args(mut r: Reader, space: str, params: Vec<source.Param>) -> Vec<Arg> {

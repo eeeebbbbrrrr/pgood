@@ -81,7 +81,7 @@ priv fn postgres_checks(p: base.Paths) -> Vec<Check> needs { std.sys.Host } fail
             if !std.sys.Fs.exists("${i.include_dir}/postgres.h")? { out.push(seen("missing", "pg${r.major}", "${i.release()} has no server headers in ${short(i.include_dir)}", headers_from(r.major, mac))) }
             else if i.major != r.major { out.push(seen("missing", "pg${r.major}", "${short(r.pg_config)} is ${i.release()} now", "aorta init ${r.pg_config}, and aorta pg install ${r.major}")) }
             else if mac && !(base.output_of("", ["lipo", "-archs", "${i.bin}/postgres"], "") catch { _ => "arm64" }).contains("arm64") { out.push(seen("missing", "pg${r.major}", "${short(i.bin)} is for Intel, and Blood makes code for Apple silicon only", "Build one: aorta pg install ${r.major}")) }
-            else if own_with_assertions(p, i)?.is_some() { out.push(seen("note", "pg${r.major}", "${i.release()} in ${short(i.bin)}, built with assertions: good to develop with, but not for packages", "For those, name another: aorta package --pg-config /path/to/pg_config. Or have aorta build one: aorta pg install ${r.major}")) }
+            else if !i.bin.starts_with("${p.shared}/pg/") && with_assertions(i)? { out.push(seen("note", "pg${r.major}", "${i.release()} in ${short(i.bin)}, built with assertions: good to develop with, but not for packages", "For those, name another: aorta package --pg-config /path/to/pg_config")) }
             else { out.push(seen("ok", "pg${r.major}", "${i.release()} in ${short(i.bin)}", "")) }
             if postgres.newer(feed, r.major, i.release()) is .Some(v) { out.push(seen("note", "pg${r.major}", "$v is out", "Build and use it: aorta pg install ${r.major}")) }
         } catch {

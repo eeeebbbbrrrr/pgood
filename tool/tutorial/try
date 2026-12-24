@@ -1,13 +1,13 @@
 #!/bin/sh
-# Runs docs/tutorial.md in a bare Debian, with only what docs/install.md asks for, and its last part in a second one that
+# Runs docs/tutorial.md in a bare Debian, with only what README.md asks for, and its last part in a second one that
 # has Postgres and nothing of Aorta. Needs Docker. Aorta is installed from this commit.
 #   tool/tutorial/try
 set -eu
 cd "$(dirname "$0")/../.."; image=debian:13
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 git clone -q --bare . "$work/source"; git -C "$work/source" branch -f main HEAD; cp install.sh tool/tutorial/run docs/tutorial.md "$work"
-# The line of the installation page for this system, as it is.
-sed -n 's/^| Debian 13[^|]*| `\(.*\)` |$/\1/p' docs/install.md > "$work/needs"; [ -s "$work/needs" ]
+# The line of the README for this system, as it is.
+sed -n 's/^| Debian 13[^|]*| `\(.*\)` |$/\1/p' README.md > "$work/needs"; [ -s "$work/needs" ]
 cat > "$work/common" <<'IN'
 set -eu; cd /try; chmod -R a+rX /try; echo 'APT::Get::Assume-Yes "true";' > /etc/apt/apt.conf.d/yes; export DEBIAN_FRONTEND=noninteractive
 quiet() { "$@" > /tmp/log 2>&1 || { cat /tmp/log; exit 1; }; }

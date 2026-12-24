@@ -1,16 +1,6 @@
 # Installing Aorta
 
-Aorta runs on macOS with Apple silicon, and on Linux with x86-64 or arm64 and glibc 2.34 or later: Debian 12, Ubuntu 22.04, RHEL 9 and everything after them.
-
-**1. What it needs.** `git`, a C compiler, clang 19 or later (Apple: 17), and what it takes to build Postgres.
-
-| | |
-|---|---|
-| macOS | `xcode-select --install` |
-| Debian 13, Ubuntu 25.04 and later | `sudo apt install git curl clang binutils make perl bison flex libreadline-dev zlib1g-dev libc6-dev` |
-| Debian 12, Ubuntu 24.04 | the same with `clang-19` in place of `clang` |
-| Ubuntu 22.04 | the same with `clang-19` from [apt.llvm.org](https://apt.llvm.org) |
-| RHEL 9 and its relatives, Fedora | `sudo dnf install git curl clang binutils make perl bison flex readline-devel zlib-devel glibc-devel tar gzip` |
+**1. What it needs.** [The README](../README.md#what-you-need) has the systems on which Aorta runs, and the command that installs what it needs on each.
 
 **2. Aorta itself**, for your user alone, built from source on your machine:
 
@@ -36,7 +26,9 @@ cd geo
 aorta run              # psql, with your extension in it
 ```
 
-To develop against a Postgres that you have, give `init` its `pg_config`. It needs the server's headers: `postgresql-server-dev-18` on Debian and Ubuntu, `postgresql18-devel` on Red Hat. One that was built with assertions is good to develop with, but `aorta package` refuses it, because its libraries fit nobody else's server: name another then, as in `aorta package --pg-config /path/to/pg_config`. For a Postgres that aorta built, it sees to that itself.
+To develop against a Postgres that you have, give `init` its `pg_config`. It needs the server's headers: `postgresql-server-dev-18` on Debian and Ubuntu, `postgresql18-devel` on Red Hat.
+
+**For packages** you need the Postgres that people run, from your system or [postgresql.org](https://www.postgresql.org/download), with its headers. `aorta package` finds it, or takes `--pg-config`. It never uses one that aorta built: those are for development.
 
 **Updating.** `aorta self-update` builds the newest version. It builds Blood again only if Aorta needs another one. Versions stay side by side in `~/.aorta/releases`. A project names its version in `aorta.toml`, and another one refuses it and says what to do; `aorta self-update 0.1.0` gets a particular one.
 

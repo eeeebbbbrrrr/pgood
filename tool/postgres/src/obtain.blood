@@ -1,8 +1,10 @@
 /// Downloads, checks, builds and installs Postgres into ~/.aorta/pg.
 namespace postgres
 
-/// `again` builds also when the version is there already. `beside` is added to the name of its directory, for a second build of the same version.
-pub struct Wish { pub release: Release, pub cassert: bool = true, pub flags: Vec<str> = [], pub jobs: u64 = 0, pub offline: bool = false, pub again: bool = false, pub beside: str = "" }
+/// `again` builds also when the version is there already. `fast`: as people run it, optimized and without assertions, in a
+/// directory of its own beside the one to develop with. Both can use the same data, one after the other.
+pub struct Wish { pub release: Release, pub cassert: bool = true, pub flags: Vec<str> = [], pub jobs: u64 = 0, pub offline: bool = false, pub again: bool = false, pub fast: bool = false }
+priv const FAST: str = "-release"
 pub struct Obtained { pub version: str, pub pg_config: str, pub built: bool }
 
 /// Progress goes to standard error, so that standard output has results only.
@@ -20,7 +22,7 @@ pub fn obtain(p: base.Paths, w: Wish) -> Obtained needs { std.sys.Host } fails {
     std.sys.Fs.with_lock(lock, .Exclusive) {
         for e in std.sys.Fs.list(root)? { if e.name.starts_with(".") { std.sys.Fs.remove_tree("$root/${e.name}")? } }
         let version = if w.release.version.is_empty() { newest(p, w)? } else { w.release.version.clone() }
-        let home = "$root/$version${w.beside}"
+        let home = "$root/$version${if w.fast { FAST } else { "" }}"
         let there = std.sys.Fs.exists("$home/bin/pg_config")?
         if !there || w.again {
             let cc = need_tools(major)?
@@ -97,6 +99,23 @@ pub fn stray_name(listing: str, top: str) -> Option<str> {
     .None
 }
 
+/// Whether this is the second build, for release.
+pub fn Install.is_fast(i: Install, p: base.Paths) -> bool { i.bin.starts_with("${p.shared}/pg/") && i.bin.ends_with("$FAST/bin") }
+/// The same version and features as people run it, built when it is first needed. Only aorta's own installs have that: any
+/// other is used as it is.
+pub fn Install.fast(i: Install, p: base.Paths) -> Install needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
+    if !i.bin.starts_with("${p.shared}/pg/") || i.is_fast(p) { return i.clone() }
+    let flags = added_flags(base.output_of("pg_config", ["${i.bin}/pg_config", "--configure"], "")?)
+    let wish = Wish { release: Release { major: i.major, version: i.release() }, flags, fast: true }
+    if !std.sys.Fs.exists("${p.shared}/pg/${i.major}/${i.release()}$FAST/bin/pg_config")? { tell("pg${i.major}  a release uses an optimized Postgres without assertions, so this builds one, once") }
+    installs([obtain(p, wish)?.pg_config])?[0].clone()
+}
+/// Deletes the second build of a version, if there is one.
+pub fn drop_fast(p: base.Paths, major: u32, version: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let dir = "${p.shared}/pg/$major/$version$FAST"
+    if std.sys.Fs.exists(dir)? { std.sys.Fs.remove_tree(dir)? }
+}
+
 /// What `pg_config --configure` says that is not among our own flags, so that a second build has the same features.
 pub fn added_flags(said: str) -> Vec<str> {
     let ours = ["--prefix=", "--enable-debug", "--enable-cassert", "CPPFLAGS=", "CFLAGS=", "CC="]
@@ -109,8 +128,9 @@ pub fn added_flags(said: str) -> Vec<str> {
 /// The defaults catch what extension code gets wrong: assertions, and memory that is never zero by chance.
 pub fn configure_flags(prefix: str, major: u32, w: Wish, icu: bool) -> Vec<str> {
     let out: Vec<str> = ["--prefix=$prefix", "--enable-debug"]
-    if w.cassert { out.push("--enable-cassert"); out.push("CPPFLAGS=-DRANDOMIZE_ALLOCATED_MEMORY") }
-    out.push("CFLAGS=-O1 -g -fno-omit-frame-pointer")
+    if w.cassert && !w.fast { out.push("--enable-cassert"); out.push("CPPFLAGS=-DRANDOMIZE_ALLOCATED_MEMORY") }
+    // Without optimization a debugger shows every line and every variable.
+    out.push("CFLAGS=${if w.fast { "-O2" } else { "-O0" }} -g -fno-omit-frame-pointer")
     if !(w.flags.any { f => f.contains("-icu") }) {
         // From 16 ICU is on unless refused; before that it is off unless asked for.
         if icu && major < 16 { out.push("--with-icu") }

@@ -32,8 +32,10 @@ test "flags follow the major, ICU and the user" {
     assert configure_flags("/p", 15, w, true).contains("--with-icu") && !configure_flags("/p", 15, w, false).contains("--without-icu")
     assert configure_flags("/p", 18, w, false).contains("--without-icu") && !configure_flags("/p", 18, w, true).contains("--with-icu")
     assert configure_flags("/p", 18, w, true).contains("--enable-cassert")
-    let plain = Wish { release: Release { major: 18, version: "" }, cassert: false, flags: ["--with-icu"] }
-    let f = configure_flags("/p", 18, plain, false)
+    assert configure_flags("/p", 18, w, true).any({ f => f.contains("-O0") })
+    let fast = Wish { release: Release { major: 18, version: "" }, fast: true, flags: ["--with-icu"] }
+    let f = configure_flags("/p", 18, fast, false)
+    assert f.any({ x => x.contains("-O2") }) && f.contains("--enable-debug")
     assert !f.contains("--enable-cassert") && !f.contains("--without-icu") && f[f.len() - 1] == "--with-icu"
 }
 test "a failed build shows its end and what is missing" {

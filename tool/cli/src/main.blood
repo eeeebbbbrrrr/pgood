@@ -27,6 +27,7 @@ pub enum Cmd {
         psql: Option<str>
         /// Start with an empty database.
         fresh: bool
+        /// Optimize the extension, and run it in an optimized Postgres without assertions, with the same databases.
         release: bool
         at: Where
     }
@@ -40,6 +41,7 @@ pub enum Cmd {
     Build {
         /// Majors: `17`, `pg17`, `all`, `default`.
         @cli.Command(positional: true) majors: Vec<str>
+        /// Optimize it, for a Postgres without assertions.
         release: bool
         project: InProject
     }
@@ -75,11 +77,12 @@ pub enum Cmd {
         dry_run: bool
         project: InProject
     }
-    /// Make an archive for people without aorta: the extension, a script that installs it, and the licenses.
+    /// Make an archive for people without aorta: the extension, a script that installs it, and the licenses. It is built for
+    /// a Postgres of this system, never for one that aorta built.
     Package {
         /// Majors: `17`, `pg17`, `all`, `default`.
         @cli.Command(positional: true) majors: Vec<str>
-        /// The pg_config program of the install to build for, in place of a registered one.
+        /// The pg_config program of the Postgres to build for, in place of the one that is found.
         pg_config: Option<str>
         /// Put the version into the library's name, whatever aorta.toml says, so that several versions can be on one server.
         versioned: bool
@@ -92,7 +95,7 @@ pub enum Cmd {
     /// Set up the Postgres majors to develop with.
     Init {
         /// Majors or versions to download and build (`18`, `18.6`, `all`), and pg_config programs of installs that you
-        /// have. Without any: what is in /usr/lib/postgresql and on PATH, for majors that are not set up yet.
+        /// have. Without any: what the system has, for majors that are not set up yet.
         @cli.Command(positional: true) what: Vec<str>
         build: BuildFlags
     }
@@ -159,6 +162,7 @@ pub enum Cmd {
         seed: Option<u32>
         /// Seconds that one test may take. The default is 30, or `timeout` in aorta.toml.
         timeout: Option<u32>
+        /// Optimize the extension, and use an optimized Postgres without assertions.
         release: bool
         /// Keep the server's files after the run, also when all is well.
         keep: bool
@@ -176,6 +180,7 @@ pub enum Cmd {
         accept: bool
         /// Seconds that one file may take. The default is 60.
         timeout: Option<u32>
+        /// Optimize the extension, and use an optimized Postgres without assertions.
         release: bool
         /// Keep the server's files after the run, also when all is well.
         keep: bool
@@ -335,7 +340,7 @@ priv fn test_command(p: project.Project, s: project.Selection, o: Options, confi
         if these.is_empty() { fail base.Stop { code: 3, why: "no install of Postgres $m: set it up with: aorta init $m" } }
         // A major that does not build is a failure like others: the rest still run.
         let instead = ""
-        let good = one_major(p, mut w, chosen, s, o, paths, these[0]) catch {
+        let good = one_major(p, mut w, chosen, s, o, paths, with_mode(paths, these, o.release)?[0]) catch {
             base.Stop { code: 1, why } => { note("aorta: $why"); instead = "did not run"; false }
             project.Faults { all } => {
                 instead = if (all.any { f => f.why.starts_with("Postgres refused this") }) { "cannot be created" } else { "does not compile" }

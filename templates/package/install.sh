@@ -29,7 +29,7 @@ fi
 # Each file goes beside its place and is then renamed, so a running server keeps what it has. The control file is last.
 put() {
   to=$2/${1##*/}
-  if [ -n "$remove" ]; then cmp -s "$1" "$to" || return 0; rm -f "$to"; else cp "$1" "$to.new"; chmod "$3" "$to.new"; mv -f "$to.new" "$to"; fi
+  if [ -n "$remove" ]; then [ "$(cksum < "$1")" = "$(cksum < "$to" 2>/dev/null)" ] || return 0; rm -f "$to"; else cp "$1" "$to.new"; chmod "$3" "$to.new"; mv -f "$to.new" "$to"; fi
   echo "${remove:+removed }$to"
 }
 for f in lib/*; do put "$f" "$lib" 755; done

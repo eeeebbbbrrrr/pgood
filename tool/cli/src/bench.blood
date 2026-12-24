@@ -25,8 +25,8 @@ priv fn built_with_tests(mut j: Job, i: postgres.Install, b: project.Bindings) -
 }
 priv fn bench_major(mut j: Job, own: postgres.Install, chosen: Vec<source.Export>, o: BenchOptions) -> bool needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
     // Assertions make Postgres slower. One that aorta did not build is taken as it is.
-    let asserts = own_with_assertions(j.paths, own)?.is_some()
-    let i = if asserts { own.clone() } else { for_others(j.paths, own)? }
+    let i = own.fast(j.paths)?
+    let asserts = with_assertions(i)?
     let home = "${j.p.root}/.aorta/pg${i.major}"
     let files = "${j.p.root}/.aorta/bench/pg${i.major}"
     let before: Option<testing.Saved> = match o.compare {

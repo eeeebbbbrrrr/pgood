@@ -288,7 +288,9 @@ An install's identity is its version, its preprocessor flags, and the size and t
 4. Refuse the archive if any name in it lies outside its own directory. Unpack it with `tar` into `~/.aorta/pg/17/.build`.
 5. Configure for the final prefix, `make world-bin`, which includes `contrib`, and install below `.build` with `DESTDIR`. Rename the finished tree into place, and only then register it. A killed build leaves only `.build`, which the next one sweeps.
 
-Default configure flags: `--enable-debug --enable-cassert`, with `CFLAGS="-O1 -g -fno-omit-frame-pointer"` and `CPPFLAGS=-DRANDOMIZE_ALLOCATED_MEMORY`. OpenSSL stays off unless a `--configure-flag` asks for it. Assertions and randomized memory are on because they catch exactly what extension code gets wrong. ICU is used if `pkg-config` finds it, otherwise `--without-icu` on 16 and later, with a notice. Source trees are deleted after a successful build. A build takes about a minute with 10 jobs on an Apple laptop. When it fails, the error shows the end of the log and names missing packages. Since 17 the archives need `bison` and `flex`.
+Default configure flags: `--enable-debug --enable-cassert`, with `CFLAGS="-O0 -g -fno-omit-frame-pointer"` and `CPPFLAGS=-DRANDOMIZE_ALLOCATED_MEMORY`. OpenSSL stays off unless a `--configure-flag` asks for it. Assertions and randomized memory are on because they catch exactly what extension code gets wrong. ICU is used if `pkg-config` finds it, otherwise `--without-icu` on 16 and later, with a notice. Source trees are deleted after a successful build. A build takes about a minute with 10 jobs on an Apple laptop. When it fails, the error shows the end of the log and names missing packages. Since 17 the archives need `bison` and `flex`.
+
+**Two builds, one data directory.** The build above is the default. `--release` uses a second one of the same version and features, with `-O2` and without assertions, in `pg/18/18.7-release`, made when it is first needed. Both read the same data (RAN: a database went from one to the other and back, and amcheck found nothing), so a server keeps its data, port and databases, and `server.json` records which build it last ran with. `run` chooses; `start`, `restart` and `connect` go on with the one it had, because the extension in it was built for that. Without optimization the 226 tests of the runtime take 17 s in place of 16 s.
 
 We do not host prebuilt Postgres. It would make us a Postgres distributor for every OS and security release.
 
@@ -720,7 +722,7 @@ geo-1.0.0-pg18-linux-x86_64/
   README.md
 ```
 
-It is built for one install, with that one's headers: `--pg-config`, or the registered one of that major. A library made with the headers of a Postgres with assertions would not fit anybody else's server. If aorta built that Postgres, it builds the same version without them once, in `pg/18/18.7-plain`, and uses that; any other is refused. For Linux that means building on the distribution, or an older one, in a container.
+It is built for one install, with that one's headers: `--pg-config`, a registered one, or one that the system has. **Never one that aorta built** (the maintainer's decision, 2026-12-24): those are for development. One with assertions is refused, because the library would not fit anybody else's server. For Linux that means building on the distribution, or an older one, in a container.
 
 A package is built from an empty workspace, always for any processor of its kind, and with fixed times and owners, so two builds are identical (RAN: Mac, and Debian, Ubuntu and AlmaLinux with the Postgres of apt.postgresql.org and yum.postgresql.org). Functions keep their names in the library, so a crash report says something without the debug archive.
 

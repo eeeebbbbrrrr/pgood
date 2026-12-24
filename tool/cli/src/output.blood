@@ -8,7 +8,7 @@ priv fn note(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(s) }
 priv const FORMAT: u32 = 1
 @derive(std.Json) priv struct ErrorEvent { format: u32, event: str, code: u8, message: str }
 @derive(std.Json) priv struct InstallEvent { format: u32, event: str, major: u32, version: str, origin: str, state: str, did: str, pg_config: str }
-@derive(std.Json) priv struct ServerEvent { format: u32, event: str, major: u32, state: str, did: str, version: str, host: str, port: u16, socket: str, pid: u32, database: str, user: str, url: str, log: str, checkout: str }
+@derive(std.Json) priv struct ServerEvent { format: u32, event: str, major: u32, state: str, did: str, version: str, host: str, port: u16, socket: str, pid: u32, database: str, user: str, url: str, log: str, checkout: str, release: bool }
 
 @derive(std.Json) priv struct FaultEvent { format: u32, event: str, file: str, line: u64, column: u64, code: str, message: str, more: Vec<str>, majors: Vec<u32> }
 @derive(std.Json) priv struct BuildEvent { format: u32, event: str, major: u32, did: str, release: bool, library: str, files: Vec<str>, ms: u64, oldest: str }
@@ -51,13 +51,13 @@ priv fn show_install(e: InstallEvent, json: bool) needs { std.sys.Stdio } {
 priv fn server_event(d: postgres.Dev, did: str) -> ServerEvent {
     let r = d.record.clone()
     let state = match d.state { .Running => "running", .Stopped => "stopped", .Crashed => "crashed" }
-    ServerEvent { format: FORMAT, event: "server", major: r.major, state: state.clone(), did: did.clone(), version: r.version.clone(), host: d.host(), port: r.port, socket: r.socket.clone(), pid: d.pid, database: r.database.clone(), user: r.user.clone(), url: d.url(), log: d.log(), checkout: r.checkout.clone() }
+    ServerEvent { format: FORMAT, event: "server", major: r.major, state: state.clone(), did: did.clone(), version: r.version.clone(), host: d.host(), port: r.port, socket: r.socket.clone(), pid: d.pid, database: r.database.clone(), user: r.user.clone(), url: d.url(), log: d.log(), checkout: r.checkout.clone(), release: r.fast }
 }
 /// One line for one server.
 priv fn server_line(e: ServerEvent) -> str {
     let what = if e.did.is_empty() { e.state.clone() } else { e.did.clone() }
     if e.state != "running" { return "pg${e.major}  $what\n" }
-    "pg${e.major}  ${wide(what, 15)}  ${wide(e.version, 6)}  PID ${wide("${e.pid}", 6)}  ${e.url}\n"
+    "pg${e.major}  ${wide(what, 15)}  ${wide(if e.release { "${e.version} release" } else { e.version.clone() }, 6)}  PID ${wide("${e.pid}", 6)}  ${e.url}\n"
 }
 priv fn show_server(d: postgres.Dev, did: str, json: bool) needs { std.sys.Stdio } {
     let e = server_event(d, did)

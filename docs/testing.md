@@ -139,7 +139,7 @@ aorta bench --compare before       # after a change: faster, slower, or no clear
 aorta bench --compare last greet   # with the run before, and only some
 ```
 
-It measures a release, in a Postgres without assertions if aorta built yours. Do it on a machine that does nothing else.
+It measures a release, in an optimized Postgres without assertions if aorta built yours. Do it on a machine that does nothing else.
 
 ## Upgrades
 
