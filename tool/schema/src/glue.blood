@@ -46,7 +46,7 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
             if seen.lookup(i.c_name) is .Some(first) { fail Twice { name: i.c_name.clone(), first, second: "${i.file}:${i.line}" } }
             seen.insert(i.c_name.clone(), "${i.file}:${i.line}")
         }
-        match i.role { .Init | .Addresses => {}, .Callback | .LogHook => g.add_callback(i), .Function | .Test => g.add(i)?, .Trigger | .EventTrigger => g.add_trigger(i)?, .Named => g.add_named(i, index)? }
+        match i.role { .Init | .Addresses => {}, .Callback | .LogHook => g.add_callback(i), .Function | .Test | .Bench => g.add(i)?, .Trigger | .EventTrigger => g.add_trigger(i)?, .Named => g.add_named(i, index)? }
     }
     g.blood.push(g.own.functions())
     g.own.endings(mut g.added)
@@ -110,6 +110,7 @@ priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
     let strict = !i.params.any({ p => p.ty.sees_null() })
     let nothing = source.TypeText { text: "()", span: source.Span { file: i.file.clone(), line: i.line, col: 0, len: 0 } }
     let result = i.result.clone() ?? nothing
+    if i.role == .Bench { result.text = "i64" }
     let .Some(out) = g.own.given(g.own.full(i.namespace_, result.text)) else { fail no_such(result) }
     let (setup, rows, then) = ("", "", "")
     let given = i.params.filter { p => g.own.columns(i.namespace_, p.ty).is_none() }
@@ -128,6 +129,7 @@ priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
         then = "\tInitMaterializedSRF(fcinfo, ${if columns.len() == 1 && g.own.fields(columns).is_none() { "MAT_SRF_USE_EXPECTED_DESC" } else { "0" }});\n"
     } }
     let call = "${i.full_name()}(${std.text.join(args, ", ")})$rows${if i.fallible { "?" } else { "" }}"
+    if i.role == .Bench { call = "{ $call; b_.took()? }" }
     // What lies in an argument is still there when Blood has returned. All of an argument is that argument.
     let made = unviewed(inside(result.text, "Option<", ">") ?? result.text)
     let lent = made != "str" || result.viewed || result.text.contains("view str")
@@ -154,6 +156,7 @@ priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
     let body = "$anchors${if fallible { "try { $setup$call } catch { e => { pgood.hand_over(e); ${out.zero} } }" } else { call }}"
     g.blood.push("@export(\"$symbol\") pub fn $symbol(${std.text.join(params, ", ")})${if out.abi == "()" { "" } else { " -> ${out.abi}" }} ${g.provided(body)}\n")
     g.entry_with(symbol, out.c, c_types, c_args, out.made, before, then, if out.nullable { "; fcinfo->isnull = c_.isnull" } else { "" }, if left { "\tif (ret == 1)\n\t\tret = PointerGetDatum(PGOOD_TEXT());\n" } else { "" })
+    if i.role == .Bench { g.tests.push("create function pgood_tests.\"bench ${i.name}\"(bigint) returns bigint language c as :library, 'entry_$symbol';\n") }
     if i.role == .Test { g.tests.push("create ${if i.expects.isolated { "procedure" } else { "function" }} pgood_tests.\"${i.name}\"()${if i.expects.isolated { "" } else { " returns void" }} language c as :library, 'entry_$symbol';\n") }
 }
 /// Whether what a parameter of this type lends is still there when Blood has returned: it lies in Postgres's memory.
@@ -173,6 +176,12 @@ pub fn Glue.passed(mut g: Glue, space: str, all: Vec<source.Param>, from: u64, s
     let n = from
     for p in all {
         let typ = g.own.full(space, p.ty.text)
+        if typ == source.BENCH {
+            out.params.push("rounds_: i64"); out.types.push("int64"); out.gives.push("PG_GETARG_INT64(0)")
+            out.setup.push("let b_ = pgood.testing.Bench.of(rounds_); ")
+            out.args.push("mut b_")
+            continue
+        }
         if kept_type(typ) is .Some((home, t)) {
             if is_bare(t) { fail source.Problem { span: p.ty.span.clone(), code: source.UNFIT, why: "`$t` must be a `pub` type of this namespace, or be written with its own: the code that pgood writes for it is in another package" } }
             if g.own.lends(t) is .Some((field, typ)) { fail source.Problem { span: p.ty.span.clone(), code: source.UNFIT, why: "`$t` cannot be kept: ${if field.is_empty() { "it" } else { "its `$field`" }} is lent for one call. Keep a copy, which the value owns: ${if owning(typ) != typ { "`${owning(typ)}`" } else { "a `str`, a `Vec` or a struct of them" }} in place of `$typ`" } }

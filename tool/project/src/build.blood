@@ -147,7 +147,7 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
     let j = callbacks(w, i, paths, sources)?
     if j.callbacks != "" { sources.push(("src/pgood_callbacks.blood", j.callbacks.clone())) }
     let more = schema.Added { blood: j.blood.clone(), c: j.c.clone(), entries: j.entries.clone(), layers: j.layers.clone(), init: j.init.clone() }
-    let here = w.items.filter { e => e.gate.has(i.major.to_u64()) && (testing || e.role != .Test) }
+    let here = w.items.filter { e => e.gate.has(i.major.to_u64()) && (testing || e.role != .Test && e.role != .Bench) }
     let items: Vec<source.Item> = []
     for (_, s) in w.sources { for x in s.items { if x.gate.has(i.major.to_u64()) { items.push(x.clone()) } } }
     let index = if here.any({ e => e.role == .Named }) { base.read("${bindings(paths, i)?.dir}/index.txt")? } else { "" }

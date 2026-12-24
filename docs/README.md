@@ -12,6 +12,7 @@
 | [Tests](testing.md) | test it, also with commits, workers and more than one session |
 | [Recipes](recipes.md) | copy a setting, a query with typed results, an aggregate, an error with a hint, a cached lookup |
 | [Reference](reference.md) | see all that `pgood` itself offers, and all annotations, a line for each |
+| [Editors](editors.md) | see mistakes and names in Neovim, VS Code or another editor |
 | [Releases and upgrades](upgrades.md) | give those who have an old version a way to the new one |
 | [Examples](../examples/README.md) | copy something that works. One for each kind of thing, and a large one |
 | [The `pgood` command](../tool/cli/README.md) | look up a command, `pgood.toml`, or how packages work |

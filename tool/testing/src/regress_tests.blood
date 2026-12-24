@@ -1,0 +1,22 @@
+namespace testing
+
+test "a major's own file comes before the common one" {
+    let there: Vec<str> = ["a.out", "a.pg17.out"]
+    assert expected_file(there, "a", 17) == .Some("a.pg17.out") && expected_file(there, "a", 18) == .Some("a.out") && expected_file(there, "b", 18).is_none()
+}
+fn got(all: Vec<(u32, str)>) -> Vec<(u32, str)> { all.clone() }
+test "accepting writes as few files as it can" {
+    // New: what most have is common.
+    assert accepted("a", .None, [], got([(15, "x"), (17, "y"), (18, "y")])) == [("a.out", .Some("y")), ("a.pg15.out", .Some("x"))]
+    // One major alone changes the common file, unless it has its own.
+    assert accepted("a", .Some("x"), [], got([(18, "y")])) == [("a.out", .Some("y"))]
+    assert accepted("a", .Some("x"), [18], got([(18, "y")])) == [("a.pg18.out", .Some("y"))]
+    // A file of its own goes once it says the same.
+    assert accepted("a", .Some("x"), [18], got([(17, "x"), (18, "x")])) == [("a.pg18.out", .None)]
+}
+test "a difference shows the lines around it, and each group by itself" {
+    assert difference("a\nb\nc\n", "a\nb\nc\n") == ""
+    assert difference("a\nb\nc", "a\nx\nc") == "@@ line 1\n a\n-b\n+x\n c\n"
+    assert difference("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11", "0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10") == "@@ line 1\n+0\n 1\n 2\n 3\n@@ line 8\n 8\n 9\n 10\n-11\n"
+    assert difference("", "x") == "@@ line 1\n-\n+x\n"
+}

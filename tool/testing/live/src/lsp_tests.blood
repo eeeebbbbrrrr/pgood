@@ -1,0 +1,47 @@
+/// `pgood lsp` as an editor uses it.
+namespace live
+
+fn message(body: str) -> str { "Content-Length: ${body.len()}\r\n\r\n$body" }
+fn ask(id: u64, method: str, params: str) -> str { message("{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":\"$method\",\"params\":$params}") }
+fn note(method: str, params: str) -> str { message("{\"jsonrpc\":\"2.0\",\"method\":\"$method\",\"params\":$params}") }
+fn changed(file: str, version: u64, text: str) -> str { note("textDocument/didChange", "{\"textDocument\":{\"uri\":\"file://$file\",\"version\":$version},\"contentChanges\":[{\"text\":${std.json.encode(text)}}]}") }
+/// Sends `text`, and reads until there is a message with all of `wanted`, which it gives.
+fn talk(mut c: std.sys.IoChild, text: str, wanted: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    c.write_all(std.bytes.of_str(text))?
+    let got = std.bytes.Bytes.new()
+    loop {
+        let n = c.read_stdout_within(mut got, 300_000_000_000)?
+        for m in std.text.from_utf8_lossy(got.view_of()).split("Content-Length: ") { if (wanted.all { w => m.contains(w) }) && m.trim().ends_with("}") { return m.clone() } }
+        if n == 0 { return "ended without ${std.text.join(wanted, ", ")}" }
+    }
+}
+
+/// The place of a mistake counts from 0, and the text is the editor's, not that of the file.
+test "an editor gets mistakes in place, what a major does not have, and names" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        fresh("edited")
+        let at = std.sys.Fs.resolve(".try/edited") catch { _ => "" }
+        let file = "$at/src/edited.blood"
+        let saved = std.sys.Fs.read_text(file) catch { _ => "" }
+        let uri = "{\"uri\":\"file://$file\"}"
+        let text = "namespace edited\n@pg.fn pub fn one() -> i32 { missing(1) }\n@pg.only(min: 18) fn later() { }\nfn f() { pgapi.table_ }\n"
+        for major in ["18", "17"] {
+            let all = std.sys.argv_command([std.sys.Env.var("PGOOD") ?? "pgood", "lsp", major.clone()])
+            try {
+                let c = std.sys.spawn_io(all, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true })?
+                defer { let _ = c.abort() }
+                assert talk(mut c, ask(1, "initialize", "{\"capabilities\":{}}"), ["\"id\":1"])?.contains("completionProvider")
+                let _ = talk(mut c, note("textDocument/didOpen", "{\"textDocument\":{\"uri\":\"file://$file\",\"languageId\":\"blood\",\"version\":1,\"text\":${std.json.encode(saved)}}}"), ["publishDiagnostics"])?
+                let told = talk(mut c, changed(file, 2, text.replace("pgapi.table_ ", "")), ["publishDiagnostics", "missing"])?
+                assert told.contains("\"start\":{\"line\":1,\"character\":29}")
+                assert told.contains("not in Postgres 17") == (major == "17")
+                let names = talk(mut c, "${changed(file, 3, text)}${ask(2, "textDocument/completion", "{\"textDocument\":$uri,\"position\":{\"line\":3,\"character\":21}}")}", ["\"id\":2"])?
+                assert names.contains("\"table_open\"")
+                c.write_all(std.bytes.of_str(ask(3, "shutdown", "null")))?
+                c.write_all(std.bytes.of_str(note("exit", "null")))?
+                assert c.wait_within(60_000_000_000)? is .Some(.Code { code: 0 })
+            } catch { std.sys.IoError { kind, path } => std.test.expect("$path: ${std.text.show(kind)}", "") }
+        }
+        assert (std.sys.Fs.read_text(file) catch { _ => "" }) == saved
+    }
+}

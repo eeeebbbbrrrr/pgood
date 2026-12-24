@@ -61,6 +61,55 @@ An isolated test is not rolled back. `pgood.testing.session()` opens another con
 
 [`announce`](../examples/announce) tests `NOTIFY` this way, and [`expire`](../examples/expire) a background worker.
 
+## SQL files with their output
+
+For what users see in psql, such as the layout of a result, a `NOTICE` or an error with its caret, write a file of SQL, and let pgood keep what it prints:
+
+```text
+tests/regress/setup.sql            what all files need: tables, settings of the database. May be missing
+tests/regress/sql/basics.sql       a test
+tests/regress/expected/basics.out  what it prints, commands included
+```
+
+```sh
+pgood regress                      # run them all, and show what differs
+pgood regress 17 basics            # one, on another major
+pgood regress --accept             # make what they print now the expected output
+```
+
+A new file has no output yet: it is shown, and `--accept` writes it. Read it before you commit it. Every file runs in its own copy of a database in which the extension has been created and `setup.sql` has run, so their order does not matter, and nothing has to be cleaned up.
+
+If majors print something different, `pgood regress all --accept` writes `basics.out` with what most of them print, and a `basics.pg15.out` for one that differs.
+
+Leave out what changes from run to run: sort with `order by`, use `explain (costs off)`, print no OIDs. The time zone is UTC. Files from `pg_regress` and `cargo pgrx regress` can be used as they are, but without `create extension` for this one, and a file that needs what another made has to make it itself.
+
+## How fast it is
+
+A `@pg.bench` function runs its work as often as `next` says:
+
+```blood
+@pg.fn pub fn greet(name: str) -> str { "Hello, $name" }
+@pg.bench pub fn greets(mut b: pgood.testing.Bench) {
+    while b.next() { b.keep(greet("you").len()) }
+}
+```
+
+```text
+$ pgood bench
+pg18  shop  release
+  greets                        7.72 ns   7.62 ns to 7.92 ns
+```
+
+That is the time of one round: the median, and between which times the middle half of all samples lies. What is before the loop is not timed. `keep` uses a number that came out of the work, because a release leaves out work whose result nobody uses. The function can take a `pgood.Context` too, and need what any function needs, such as `pgood.testing.Server` for SQL. What it does to the database is undone.
+
+```sh
+pgood bench --save before          # keep the times
+pgood bench --compare before       # after a change: faster, slower, or no clear difference
+pgood bench --compare last greet   # with the run before, and only some
+```
+
+It measures a release, in a Postgres without assertions if pgood built yours. Do it on a machine that does nothing else.
+
 ## Upgrades
 
 When there is an earlier version, `pgood test` also checks that updating from it gives what a new extension has. `pgood upgrade` writes the script for that: [Releases and upgrades](upgrades.md).

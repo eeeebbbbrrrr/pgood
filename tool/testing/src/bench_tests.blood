@@ -1,0 +1,13 @@
+namespace testing
+
+fn timing(low: u64, median: u64, high: u64) -> Timing { Timing { name: "x", median, low, high, rounds: 1, samples: 5 } }
+test "times have three digits" {
+    assert duration(4_310) == "4.31 ns" && duration(4_010) == "4.01 ns" && duration(82_000) == "82.0 ns" && duration(512_345) == "512 ns"
+    assert duration(1_250_000_000) == "1.25 ms" && duration(3_000_000_000_000) == "3.00 s"
+}
+test "only times that lie apart are a difference" {
+    assert change(timing(90, 100, 110), timing(105, 120, 130)) == "no clear difference from 0.10 ns"
+    assert change(timing(7_620, 7_720, 7_920), timing(10_200, 12_200, 16_800)) == "no clear difference from 7.72 ns"
+    assert change(timing(9_000, 10_000, 11_000), timing(12_000, 12_500, 13_000)) == "25 % slower than 10.0 ns"
+    assert change(timing(9_000, 10_000, 11_000), timing(3_900, 4_000, 4_100)) == "2.5 times as fast as 10.0 ns"
+}

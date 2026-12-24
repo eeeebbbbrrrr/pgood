@@ -1,0 +1,84 @@
+/// `pgood bench`: how long @pg.bench functions take, in a server, in release.
+namespace pgood
+
+pub struct BenchOptions { compare: Option<str>, save: Option<str>, seconds: u64, list: bool, json: bool }
+@derive(std.Json) priv struct BenchEvent { format: u32, event: str, major: u32, name: str, median_ps: u64, low_ps: u64, high_ps: u64, samples: u64, compared: str }
+
+priv fn bench_command(words: Vec<str>, o: BenchOptions, directory: Option<str>) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
+    let j = job(words, directory)?
+    let chosen: Vec<source.Export> = []
+    for e in j.w.items { if e.role == .Bench && (j.rest.is_empty() || (j.rest.any { r => e.full_name().contains(r) })) { chosen.push(e.clone()) } }
+    if chosen.is_empty() { fail base.Stop { code: 2, why: if j.w.items.any({ e => e.role == .Bench }) { "no @pg.bench function has `${std.text.join(j.rest, "` or `")}` in its name" } else { "this project has no @pg.bench function. docs/testing.md shows one" } } }
+    if o.list { for e in chosen { say("${e.full_name()}   ${e.file}:${e.line}\n") }; return 0 }
+    let bad: u8 = 0
+    for own in j.installs { if !bench_major(mut j, own, chosen, o)? { bad = 1 } }
+    bad
+}
+/// The test version of the extension, which has these functions. A change that `pgood` made to a test for its report, and that Blood
+/// refuses, is taken back.
+priv fn built_with_tests(mut j: Job, i: postgres.Install, b: project.Bindings) -> (project.Plan, project.Built) needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
+    loop {
+        let m = project.plan(j.p, j.w, i, true, j.paths)?
+        let built = project.build(j.p, j.w, m, j.paths, i, b, .Release) catch { project.Faults { all } => { if j.w.leave(m, all) { continue }; fail project.Faults { all } }, _ => ? }
+        return (move m, built)
+    }
+}
+priv fn bench_major(mut j: Job, own: postgres.Install, chosen: Vec<source.Export>, o: BenchOptions) -> bool needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
+    // Assertions make Postgres slower. One that pgood did not build is taken as it is.
+    let asserts = own_with_assertions(j.paths, own)?.is_some()
+    let i = if asserts { own.clone() } else { for_others(j.paths, own)? }
+    let home = "${j.p.root}/.pgood/pg${i.major}"
+    let files = "${j.p.root}/.pgood/bench/pg${i.major}"
+    let before: Option<testing.Saved> = match o.compare {
+        .Some(n) => { let f = "$files/$n.json"
+            if !std.sys.Fs.exists(f)? { fail base.Stop { code: 2, why: "pg${i.major}: there is no run called `$n`. Save one with: pgood bench --save $n" } }
+            .Some(std.json.decode(base.read(f)?) catch { _ => fail base.Stop { code: 4, why: "cannot read $f" } }) }
+        .None => .None
+    }
+    let all: Vec<testing.Timing> = []
+    let good = true
+    let b = project.bindings(j.paths, i)?
+    std.sys.Fs.with_lock(project.lock_for(j.p, i.major, true)?, .Exclusive) {
+        let (m, built) = built_with_tests(mut j, i, b)?
+        postgres.clear("$home/bench")?
+        let image = postgres.image_of(i, "$home/bench-image")
+        let _ = image.prepare(i)?
+        image.add(built.library, built.files)?
+        let server = postgres.start(j.paths, i, image, "$home/bench/1", 1, j.p.settings.conf)?
+        defer server.stop()
+        let wanted = postgres.Wanted { name: j.p.settings.control.name.clone(), script: m.script.clone(), control: "", library: "", first: j.p.settings.create.clone() }
+        testing.install(server, wanted, built.tests.replace(":library", "'$$libdir/${j.p.settings.control.library_file()}'")) catch {
+            postgres.Refused { code, message, detail, hint, line } => fail project.refused(postgres.Refused { code, message, detail, hint, line }, j.w, m)?
+            _ => ?
+        }
+        if !o.json {
+            say("pg${i.major}  ${j.p.name}  release\n")
+            if asserts { note("  This Postgres was built with assertions, so what it does itself takes longer than for your users.") }
+        }
+        for e in chosen {
+            if !e.gate.has(i.major.to_u64()) { continue }
+            // A new session for each: one that failed, or that filled a cache, does not matter to the next.
+            let t = try {
+                let c = server.dial()?
+                defer c.close()
+                testing.time(mut c, e.name, o.seconds * 1000)?
+            } catch { x => { note("  ${wide(e.name, 28)}  FAILED: ${match x { .Server(s) => s.message.clone(), other => std.text.show(other) }}"); good = false; let _ = server.ready(); continue } }
+            let compared = match before { .Some(s) => match s.all.find({ x => x.name == t.name }) { .Some(x) => testing.change(x, t), .None => "new" }, .None => "" }
+            if o.json { say("${std.json.encode(BenchEvent { format: FORMAT, event: "bench", major: i.major, name: t.name.clone(), median_ps: t.median, low_ps: t.low, high_ps: t.high, samples: t.samples, compared })}\n") }
+            else { say("  ${wide(t.name, 28)}  ${wide(testing.duration(t.median), 8)}  ${wide("${testing.duration(t.low)} to ${testing.duration(t.high)}", 22)}  $compared\n") }
+            all.push(t)
+        }
+    }?
+    std.sys.Fs.remove_tree("$home/bench") catch { _ => {} }
+    let file = "$files/${o.save ?? "last"}.json"
+    // A run of only some leaves the times of the others.
+    if std.sys.Fs.exists(file)? {
+        let old: testing.Saved = std.json.decode(base.read(file)?) catch { _ => testing.Saved { postgres: "", assertions: false, all: [] } }
+        if old.postgres == i.release() && old.assertions == asserts { for t in old.all { if !(all.any { x => x.name == t.name }) && (j.w.items.any { e => e.role == .Bench && e.name == t.name }) { all.push(t.clone()) } } }
+    }
+    let now = testing.Saved { postgres: i.release(), assertions: asserts, all }
+    if before is .Some(s) { if s.postgres != now.postgres || s.assertions != now.assertions { note("  The run called `${o.compare ?? ""}` was with Postgres ${s.postgres}${if s.assertions { ", built with assertions" } else { "" }}, so the difference is not only yours.") } }
+    std.sys.Fs.make_dir_all(files)?
+    base.put(file, std.json.encode(now))?
+    good
+}

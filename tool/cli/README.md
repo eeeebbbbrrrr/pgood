@@ -19,6 +19,9 @@ cd ../../tool/testing/live                         # the runner itself, on a pro
 PGOOD=$PWD/../../../.dev/bin/pgood blood test src/live_tests.blood --timeout 120
 PGOOD=$PWD/../../../.dev/bin/pgood blood test src/new_tests.blood --timeout 300     # from `new` to a query, and wrong programs
 PGOOD=$PWD/../../../.dev/bin/pgood blood test src/docs_tests.blood --timeout 300    # the code in docs/, after a change to it
+PGOOD=$PWD/../../../.dev/bin/pgood blood test src/lsp_tests.blood --timeout 300     # an editor's session
+PGOOD=$PWD/../../../.dev/bin/pgood blood test src/regress_tests.blood --timeout 300 # SQL files with their output
+PGOOD=$PWD/../../../.dev/bin/pgood blood test src/bench_tests.blood --timeout 300   # a function that becomes slower
 ```
 
 [`tool/linux/run`](../linux/run) runs all of PGOOD's tests on Linux, in a container with Postgres 15 to 19. It needs only Docker. `PGOOD_LIVE=1 tool/linux/run` also builds a Postgres and runs development servers; without Docker: `PGOOD_LIVE=/an/empty/directory blood test --tag live`.
@@ -72,6 +75,15 @@ create = ["hstore"]                 # extensions to create first
 conf = { work_mem = "64MB" }
 ```
 
+### In an editor
+
+```sh
+pgood lsp                           # a language server, for the default major; an editor starts it
+pgood lsp 15                        # for another major
+```
+
+[Editors](../../docs/editors.md) has the settings for Neovim and VS Code.
+
 ## Postgres installs
 
 ```sh
@@ -113,6 +125,10 @@ With `--json`, every result is one JSON object on a line of standard output. Exi
 @pg.test(sqlstate: "22012", error: "division by zero")
 pub fn dividing_by_zero() needs { pgsys.Raw } fails { pgood.Error } { .. }
 ```
+
+`pgood regress` runs the SQL files of `tests/regress/sql` and compares what psql prints with `tests/regress/expected`; `--accept` writes that. [Tests](../../docs/testing.md#sql-files-with-their-output) has the rules.
+
+`pgood bench` times `@pg.bench` functions in a release; `--save NAME` and `--compare NAME` tell what a change did. [Tests](../../docs/testing.md#how-fast-it-is) shows one.
 
 ## Shipping
 

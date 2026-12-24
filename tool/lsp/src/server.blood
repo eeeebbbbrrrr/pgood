@@ -16,6 +16,8 @@ pub enum News {
     /// `checked`: whether there is a result at all; `why` says why not.
     Checked { root: str, files: Vec<(str, str)>, findings: Vec<Finding>, why: str }
     Learned { root: str, names: index.Names }
+    /// After the last job.
+    AllChecked
 }
 
 pub fn serve(major: Option<u32>) -> u8 needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, std.sys.IoError } {
@@ -59,7 +61,9 @@ priv fn talk(news: std.sync.Channel<News>, jobs: std.sync.Channel<Job>, major: O
     loop {
         let next = news.recv() catch { _ => return }
         match move next {
-            .Ended => return
+            // Whoever sent it all at once still gets what the checks find.
+            .Ended => std.sync.Channel.close(jobs)
+            .AllChecked => return
             .Learned { root, names } => { d.names.insert(root, move names) }
             .Checked { root, files, findings, why } => {
                 // Something that is not a mistake in the code, such as a Postgres that is missing, is said once.
@@ -173,22 +177,27 @@ priv fn diagnostic(f: Finding, text: str) -> Diagnostic {
 priv fn check_all(jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, own: str, paths: base.Paths, major: Option<u32>) needs { std.sys.Fs, std.sys.Process } {
     let known: Set<str> = Set.new()
     loop {
-        let waiting: Vec<Job> = [jobs.recv() catch { _ => return }]
+        let waiting: Vec<Job> = [jobs.recv() catch { _ => { let _ = news.send(News.AllChecked); return } }]
         // While typing goes on there is nothing to say yet.
         while move jobs.recv_timeout(150_000_000) is .Ok(j) { waiting.push(j) }
         for n in 0..waiting.len() {
             let j = waiting[n].clone()
             if (waiting[n + 1..waiting.len()].any { later => later.root == j.root }) { continue }
+            learn(j.root, mut known, news, paths, major)
             let none: Vec<Finding> = []
             let (findings, why) = try { check(j, own, major)? } catch { base.Stop { why, .. } => (none, why), std.sys.IoError { kind, path } => (none, "$path: ${std.text.show(kind)}") }
             let _ = news.send(News.Checked { root: j.root.clone(), files: j.files.clone(), findings, why })
-            if known.contains(j.root) { continue }
-            let names = names_for(j.root, paths, major) catch { _ => continue }
-            if names.all.is_empty() { continue }
-            known.insert(j.root.clone())
-            let _ = news.send(News.Learned { root: j.root.clone(), names: move names })
+            learn(j.root, mut known, news, paths, major)
         }
     }
+}
+/// Reads the names once they are there: from the first check on, or at once if there was one in an earlier session.
+priv fn learn(root: str, mut known: Set<str>, news: std.sync.Channel<News>, paths: base.Paths, major: Option<u32>) needs { std.sys.Fs, std.sys.Process } {
+    if known.contains(root) { return }
+    let names = names_for(root, paths, major) catch { _ => return }
+    if names.all.is_empty() { return }
+    known.insert(root.clone())
+    let _ = news.send(News.Learned { root: root.clone(), names: move names })
 }
 priv fn copy_of(root: str) -> str { "$root/.pgood/editor" }
 priv fn check(j: Job, own: str, major: Option<u32>) -> (Vec<Finding>, str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
@@ -219,5 +228,7 @@ priv fn check(j: Job, own: str, major: Option<u32>) -> (Vec<Finding>, str) needs
 /// The names of the bindings in the copy's workspace, and those of `std`.
 priv fn names_for(root: str, paths: base.Paths, major: Option<u32>) -> index.Names needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
     let m = match major { .Some(v) => v, .None => project.settings_of(base.read("$root/pgood.toml")?)?.usual }
-    index.names_in("${copy_of(root)}/.pgood/pg$m/ws/pgsys/src", paths, true)?
+    let at = "${copy_of(root)}/.pgood/pg$m"
+    // The second is there if the project has had mistakes in its annotations from the start.
+    index.names_in("$at/${if std.sys.Fs.exists("$at/ws/pgsys/src")? { "ws" } else { "alone-ws" }}/pgsys/src", paths, true)?
 }

@@ -1,0 +1,21 @@
+/// `pgood bench` on a function that becomes slower.
+namespace live
+
+test "a slower function is told, and one that leaves its loop has no time" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        fresh("timed")
+        let file = ".try/timed/src/timed.blood"
+        let text = std.sys.Fs.read_text(file) catch { _ => "" }
+        write(file, "$text\npub fn sums(n: u64) -> u64 { let s = 0u64; for i in 0..n { s = (s ^ i).black_box() }; s }\n@pg.bench pub fn sums_up(mut b: pgood.testing.Bench) { while b.next() { b.keep(sums(100)) } }\n@pg.bench pub fn leaves(mut b: pgood.testing.Bench) { let _ = b.next() }\n")
+        assert did(["bench", "18", "--list", "-C", ".try/timed"]).contains("timed.sums_up   src/timed.blood:")
+        assert did(["bench", "18", "sums", "--save", "before", "-C", ".try/timed"]).contains("ns to ")
+        let now = std.sys.Fs.read_text(file) catch { _ => "" }
+        write(file, now.replace("sums(100)", "sums(10000)"))
+        let slower = did(["bench", "18", "sums", "--compare", "before", "-C", ".try/timed"])
+        assert slower.contains("times as slow as")
+        let bad = did(["bench", "18", "leaves", "-C", ".try/timed"])
+        assert bad.starts_with("code(1)") && bad.contains("do not leave the loop")
+        // What is measured does not ship.
+        assert !did(["expand", "18", "--glue", "-C", ".try/timed"]).contains("sums_up")
+    }
+}

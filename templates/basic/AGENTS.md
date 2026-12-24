@@ -9,6 +9,8 @@ makes for each major.
     pgood check                     # mistakes in all of the code, with file:line:column
     pgood test                      # all tests on the default major; `pgood test all` on every major
     pgood test NAME                 # tests whose name contains NAME
+    pgood regress                   # SQL files in tests/regress/sql, compared with their output; `--accept` after you have read it
+    pgood bench                     # times of `@pg.bench` functions; `--save NAME`, and after a change `--compare NAME`
     pgood run -c "select greet('you')"    # build, create the extension, run SQL, leave
     pgood expand                    # the SQL script made from the source
     pgood show NAME                 # how to use a function, type or constant of Postgres or pgood; a part of a name lists
@@ -37,6 +39,7 @@ makes for each major.
 - Code at the start of the library: `@pg.init`. Going on after a caught error takes `pgood.recover(e)?` and a subtransaction.
 - A setting, a query through SPI, an aggregate, an error with DETAIL and HINT, a cached lookup: copy from
   https://github.com/eeeebbbbrrrr/pgood/blob/main/docs/recipes.md. All of it is tested.
+- If you can use a language server, start `pgood lsp`: mistakes in unsaved text, completion, signatures and definitions.
 - Before you call something of Postgres, ask `pgood show NAME`. Do not search `.pgood/`: it has 100,000 lines.
 - `pgapi` has Postgres's functions with their rules in the types: what must be closed, what can be NULL, what needs a
   transaction. Prefer it. `pgsys` has all of the C API, with C's pointers and no rules. To call either, add

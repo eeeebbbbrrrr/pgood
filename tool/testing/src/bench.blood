@@ -1,0 +1,49 @@
+/// Runs @pg.bench functions, for `pgood bench` (06, section 11).
+namespace testing
+
+/// Times of one round in picoseconds: the middle one of all samples, and the quarter below and above it.
+@derive(std.Json, Eq, Show) pub struct Timing { pub name: str, pub median: u64, pub low: u64, pub high: u64, pub rounds: u64, pub samples: u64 }
+/// A saved run. Times from another Postgres, or from one with assertions, say nothing about a change.
+@derive(std.Json) pub struct Saved { pub postgres: str, pub assertions: bool, pub all: Vec<Timing> }
+
+/// A sample takes 5 ms or more, so that starting it does not count.
+priv const SAMPLE: u64 = 5_000_000
+/// Finds out how many rounds a sample needs, which also warms everything up, and takes samples for `ms`, but at least 5.
+pub fn time(mut c: pg.Conn, name: str, ms: u64) -> Timing needs { std.sys.Host } fails { pg.Error } {
+    let rounds: u64 = 1
+    let took = sample(mut c, name, rounds)?
+    while took < SAMPLE {
+        rounds = std.num.max(rounds * 2, std.num.min(rounds * 100, rounds * SAMPLE * 5 / 4 / std.num.max(took, 1)))
+        took = sample(mut c, name, rounds)?
+    }
+    let all: Vec<u64> = []
+    let from = std.sys.Clock.now()
+    while all.len() < 5 || std.sys.Clock.now() - from < ms * 1_000_000 && all.len() < 1000 { all.push(sample(mut c, name, rounds)? * 1000 / rounds) }
+    all.sort()
+    Timing { name: name.clone(), median: all[all.len() / 2], low: all[all.len() / 4], high: all[all.len() * 3 / 4], rounds, samples: all.len() }
+}
+/// The nanoseconds of this many rounds. What they did is undone.
+priv fn sample(mut c: pg.Conn, name: str, rounds: u64) -> u64 needs { std.sys.Host } fails { pg.Error } {
+    let _ = c.simple_query("begin")?
+    let r = c.simple_query("select pgood_tests.\"bench $name\"($rounds)")?
+    let _ = c.simple_query("rollback")?
+    std.num.parse_u64(cell(r[0].rows[0], 0)) ?? 0
+}
+
+/// Three digits are enough: `4.31 ns`, `82.0 ns`, `1.25 ms`.
+pub fn duration(ps: u64) -> str {
+    let (unit, name) = if ps < 1_000_000 { (1000u64, "ns") } else if ps < 1_000_000_000 { (1_000_000u64, "us") } else if ps < 1_000_000_000_000 { (1_000_000_000u64, "ms") } else { (1_000_000_000_000u64, "s") }
+    let whole = ps / unit
+    let rest = (ps % unit) * 100 / unit
+    if whole >= 100 { "$whole $name" } else if whole >= 10 { "$whole.${rest / 10} $name" } else { "$whole.${if rest < 10 { "0" } else { "" }}$rest $name" }
+}
+/// How `now` compares with `before`. Between the middle halves of both there must be a gap, and it must be
+/// more than half of the wider one: on a busy machine the same code differs that much from run to run.
+pub fn change(before: Timing, now: Timing) -> str {
+    let gap = if now.low > before.high { now.low - before.high } else if before.low > now.high { before.low - now.high } else { 0u64 }
+    if gap == 0 || gap * 2 < std.num.max(now.high - now.low, before.high - before.low) { return "no clear difference from ${duration(before.median)}" }
+    let (more, less, word) = if now.median > before.median { (now.median, before.median, "slower") } else { (before.median, now.median, "faster") }
+    let percent = (more - less) * 100 / std.num.max(less, 1)
+    let much = if percent >= 100 { "${more / std.num.max(less, 1)}.${more * 10 / std.num.max(less, 1) % 10} times as ${if word == "slower" { "slow" } else { "fast" }} as" } else { "$percent % $word than" }
+    "$much ${duration(before.median)}"
+}

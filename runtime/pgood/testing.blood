@@ -63,3 +63,26 @@ priv fn asked(sql: str, most: u64) -> Vec<Vec<str>> needs { pgsys.Raw } fails { 
     let _ = pgsys.SPI_finish()?
     out
 }
+
+/// What a `@pg.bench` function measures with. What is between two calls of `next` is timed, and what is before the loop is not:
+///
+///     @pg.bench pub fn greets(cx: pgood.Context, mut b: pgood.testing.Bench) needs { pgood.Mem } fails { pgood.Error } {
+///         while b.next() { b.keep(greet("you").len()) }
+///     }
+pub struct Bench { left: u64, from: u64 = 0, ns: Option<u64> = .None }
+/// For the code that pgood writes.
+pub fn Bench.of(rounds: i64) -> Bench { Bench { left: rounds.to_u64() } }
+/// True as often as the round has to run. `pgood bench` decides how often that is.
+pub fn Bench.next(mut b: Bench) -> bool {
+    if b.from == 0 { b.from = std.perf.now_ns() }
+    if b.left == 0 { b.ns = .Some(std.perf.now_ns() - b.from); return false }
+    b.left -= 1
+    true
+}
+/// Uses a number that came out of the work. Work whose result nobody uses is left out of a release.
+pub fn Bench.keep(b: Bench, n: u64) { let _ = n.black_box() }
+/// For the code that pgood writes: how long it all took. A function that leaves the loop early has not measured anything.
+pub fn Bench.took(b: Bench) -> i64 fails { pgood.Error } {
+    let .Some(ns) = b.ns else { fail pgood.Error.new(pgood.INTERNAL_ERROR, "the function ended before `next` was false: write `while b.next() { .. }`, and do not leave the loop") }
+    ns.to_i64()
+}

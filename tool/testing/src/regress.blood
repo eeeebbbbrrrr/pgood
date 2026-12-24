@@ -1,0 +1,94 @@
+/// SQL files whose output is known, for `pgood regress` (06, section 9.1). The output is what `psql -a -q` prints, as for
+/// Postgres's own regression tests and pgrx's.
+namespace testing
+
+/// The file that says what `name` prints on this major. `there` are the names of the files in expected/.
+pub fn expected_file(there: Vec<str>, name: str, major: u32) -> Option<str> {
+    for f in ["$name.pg$major.out", "$name.out"] { if there.contains(f) { return .Some(f.clone()) } }
+    .None
+}
+/// What to write so that `got` is expected, and what to delete (`.None`). Most majors share NAME.out; one that differs has a file of
+/// its own. `base`: what is in NAME.out now. `own`: the majors that have their own.
+pub fn accepted(name: str, base: Option<str>, own: Vec<u32>, got: Vec<(u32, str)>) -> Vec<(str, Option<str>)> {
+    let out: Vec<(str, Option<str>)> = []
+    let common = base.clone()
+    let most: u64 = 0
+    for (m, text) in got {
+        if own.contains(m) { continue }
+        let n = got.filter({ g => !own.contains(g.0) && g.1 == text }).len()
+        if n > most { most = n; common = .Some(text.clone()) }
+    }
+    if common != base { out.push(("$name.out", common.clone())) }
+    for (m, text) in got {
+        if common != .Some(text.clone()) { out.push(("$name.pg$m.out", .Some(text.clone()))) } else if own.contains(m) { out.push(("$name.pg$m.out", .None)) }
+    }
+    out
+}
+
+/// The lines that are only in `a` (`-`) or only in `b` (`+`), each group with three lines around it, and the line where it begins in `a`.
+pub fn difference(a: str, b: str) -> str {
+    let (x, y) = (a.split("\n"), b.split("\n"))
+    let from: u64 = 0
+    while from < x.len() && from < y.len() && x[from] == y[from] { from += 1 }
+    let end: u64 = 0
+    while end < x.len() - from && end < y.len() - from && x[x.len() - 1 - end] == y[y.len() - 1 - end] { end += 1 }
+    let (n, m) = (x.len() - from - end, y.len() - from - end)
+    // How many lines the rest of both has in common, from each place on. Too much to compare is told as all new.
+    let small = n * m <= 16_000_000
+    let common: Vec<u32> = if small { std.Vec.filled((n + 1) * (m + 1), 0u32) } else { [] }
+    if small { for up in 1..n + 1 { for left in 1..m + 1 {
+        let (i, j) = (n - up, m - left)
+        common[i * (m + 1) + j] = if x[from + i] == y[from + j] { common[(i + 1) * (m + 1) + j + 1] + 1 } else { std.num.max(common[(i + 1) * (m + 1) + j], common[i * (m + 1) + j + 1]) }
+    } } }
+    let all: Vec<(str, str, u64)> = [(" ", x[k].clone(), k + 1) for k in 0..from]
+    let (i, j) = (0u64, 0u64)
+    while i < n || j < m {
+        if small && i < n && j < m && x[from + i] == y[from + j] { all.push((" ", x[from + i].clone(), from + i + 1)); i += 1; j += 1 }
+        else if i < n && (j == m || !small || common[(i + 1) * (m + 1) + j] >= common[i * (m + 1) + j + 1]) { all.push(("-", x[from + i].clone(), from + i + 1)); i += 1 }
+        else { all.push(("+", y[from + j].clone(), from + i + 1)); j += 1 }
+    }
+    for k in 0..end { all.push((" ", x[x.len() - end + k].clone(), x.len() - end + k + 1)) }
+    let out = ""
+    let last: Option<u64> = .None
+    for k in 0..all.len() {
+        let near = all[(if k > 3 { k - 3 } else { 0u64 })..std.num.min(k + 4, all.len())].any { l => l.0 != " " }
+        if !near { continue }
+        if last != .Some(k) { out.push("@@ line ${all[k].2}\n") }
+        out.push("${all[k].0}${all[k].1}\n")
+        last = .Some(k + 1)
+    }
+    out
+}
+
+/// What a file printed. `broken`: why that is not its real output.
+pub struct Printed { pub text: str, pub broken: str = "", pub ms: u64 = 0 }
+/// Runs a file of SQL in `database`. psql gets it as input: with `-f`, its messages would name the file and the line.
+pub fn psql(s: postgres.Server, program: str, database: str, file: str, at: str, seconds: u64, stop: bool) -> Printed needs { std.sys.Host } fails { base.Stop } {
+    let argv: Vec<str> = ["sh", "-c", "exec \"$$@\" < \"$$0\" 2>&1", file.clone(), program.clone(), "-X", "-a", "-q", "-h", s.socket.clone(), "-p", "${postgres.PORT}", "-U", "postgres", "-d", database.clone()]
+    if stop { argv.push("-v"); argv.push("ON_ERROR_STOP=1") }
+    let c = std.sys.argv_command(argv)
+    let env: Vec<str> = ["PGCLIENTENCODING=UTF8", "LC_MESSAGES=C"]
+    for (k, v) in std.sys.Env.vars() { if !k.starts_with("PG") && k != "LC_ALL" && k != "LC_MESSAGES" && k != "LANGUAGE" { env.push("$k=$v") } }
+    c.env = .Some(env)
+    c.cwd = at.clone()
+    c.stdout = .Capture
+    c.timeout_ns = seconds * 1_000_000_000
+    let from = std.sys.Clock.now()
+    let r = std.sys.Process.run_status(c) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => return Printed { text: "", broken: "took longer than $seconds s" }
+        std.sys.IoError { kind, path } => fail base.Stop { code: 3, why: "cannot run $program: ${std.text.show(kind)} $path" }
+    }
+    let out = Printed { text: r.stdout.clone(), ms: (std.sys.Clock.now() - from) / 1_000_000 }
+    if r.stdout.contains("server closed the connection unexpectedly") { out.broken = "the server crashed" }
+    else if !(r.status is .Code { code: 0 }) { out.broken = "psql ended with ${std.text.show(r.status)}" }
+    out
+}
+/// A copy of the database in which the extension was created. Each file has one, so none sees what another did.
+pub fn fresh_database(s: postgres.Server, name: str) needs { std.sys.Host } fails { base.Stop } {
+    try {
+        let c = s.dial()?
+        defer c.close()
+        let _ = c.simple_query("drop database if exists $name with (force)")?
+        let _ = c.simple_query("create database $name template postgres")?
+    } catch { e => fail base.Stop { code: 1, why: "cannot make a database: ${std.text.show(e)}" } }
+}

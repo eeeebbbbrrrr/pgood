@@ -59,7 +59,7 @@ docs/
 | `examples/` | One extension for each subject, each with tests: [the list](../../examples/README.md) |
 | `docs/functions.md`, `docs/callbacks.md` | For authors: functions and which type to write; hooks and callbacks |
 | `tool/index` | Reads the names of the bindings, line by line because they are generated, and joins them with the contracts: `pgood show`, and docs/reference.md. In 0.1 s, once the bindings are there |
-| `tool/lsp` | `pgood lsp` answers and shows mistakes; its documents and its test in a real session are to come |
+| `tool/lsp` | `pgood lsp`: mistakes from `pgood check`, names from `tool/index`. Tested in a session over pipes, in `tool/testing/live` |
 | `vendor` | Not started |
 
 New code goes into its package here from the first commit. If none fits, change this page first.

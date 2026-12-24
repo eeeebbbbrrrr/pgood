@@ -19,7 +19,7 @@ priv const SECTIONS: str = """
     What stays between calls: Cache Session
     A type of your own: InOut Binary Parse Print Recv Send Modified HashKey Made Stored compare compare_text compare_lists
     Triggers: TriggerResult
-    In tests: testing.Server testing.session testing.Session testing.Notification
+    In tests: testing.Server testing.session testing.Session testing.Notification testing.Bench
     """
 /// What glue, the bindings and the runtime itself call. A name that is new has to be put here or above.
 priv const INNER: str = """

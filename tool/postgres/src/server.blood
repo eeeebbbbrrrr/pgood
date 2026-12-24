@@ -2,7 +2,7 @@
 namespace postgres
 
 pub struct Server { pub dir: str, pub socket: str, pub log: str, pub pid: u32 }
-priv const PORT: u16 = 5432        // only the name of the socket
+pub const PORT: u16 = 5432        // only the name of the socket
 
 /// Everything but PG*, which would change what the server and initdb do.
 priv fn child_env() -> Vec<str> needs { std.sys.Env } {

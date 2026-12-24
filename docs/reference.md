@@ -455,6 +455,22 @@ impl pgood.Modified for NewVec {
 - `channel: str`
 - `payload: str`
 
+**`pgood.testing.Bench`** What a `@pg.bench` function measures with. What is between two calls of `next` is timed, and what is before the loop is not:
+
+```blood
+@pg.bench pub fn greets(cx: pgood.Context, mut b: pgood.testing.Bench) needs { pgood.Mem } fails { pgood.Error } {
+    while b.next() { b.keep(greet("you").len()) }
+}
+```
+
+- `left: u64`
+- `from: u64 = 0`
+- `ns: Option<u64> = .None`
+- `Bench.of(rounds: i64) -> Bench`: For the code that pgood writes.
+- `Bench.next(mut b: Bench) -> bool`: True as often as the round has to run. `pgood bench` decides how often that is.
+- `Bench.keep(b: Bench, n: u64)`: Uses a number that came out of the work. Work whose result nobody uses is left out of a release.
+- `Bench.took(b: Bench) -> i64` ?: For the code that pgood writes: how long it all took. A function that leaves the loop early has not measured anything.
+
 ## Annotations
 
 What each goes on, and what can be in its parentheses. `cost=number` is written `cost: 10`, and a kind alone, such as `text`, is a value without a name. The pages say what they mean.
@@ -468,6 +484,7 @@ What each goes on, and what can be in its parentheses. `cost=number` is written 
 | `@pg.trigger` | function | `name=text`, `schema=text` |
 | `@pg.event_trigger` | function | `name=text`, `schema=text` |
 | `@pg.test` | function | `sqlstate=text`, `error=text`, `leaks=text`, `conf=text`, `isolated` |
+| `@pg.bench` | function |  |
 | `@pg.arg` | parameter | `name=text`, `default=text`, `type=text`, `variadic` |
 | `@pg.type` | struct | `name=text`, `schema=text`, `align=text`, `storage=text`, `category=text`, `preferred`, `delimiter=text`, `analyze=name`, `subscript=name`, `owned=name`, `requires=list` |
 | `@pg.enum` | enum | `name=text`, `schema=text`, `requires=list` |

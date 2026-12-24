@@ -160,6 +160,37 @@ pub enum Cmd {
         /// The project, in place of the current directory.
         @cli.Command(short: "C") directory: Option<str>
     }
+    /// Run the SQL files of tests/regress/sql, and compare what psql prints with tests/regress/expected.
+    Regress {
+        /// Majors (`17`, `pg17`, `all`, `default`) and parts of file names, in any order.
+        @cli.Command(positional: true) words: Vec<str>
+        /// Make what they print now the expected output. It is shown first.
+        accept: bool
+        /// Seconds that one file may take. The default is 60.
+        timeout: Option<u32>
+        release: bool
+        /// Keep the server's files after the run, also when all is well.
+        keep: bool
+        /// The project, in place of the current directory.
+        @cli.Command(short: "C") directory: Option<str>
+    }
+    /// Time the project's @pg.bench functions in a server, in release: the median, and the middle half of all times.
+    Bench {
+        /// Majors (`17`, `pg17`, `all`, `default`) and parts of names, in any order.
+        @cli.Command(positional: true) words: Vec<str>
+        /// Compare with a saved run. `last` is the one before.
+        compare: Option<str>
+        /// Keep the times under this name.
+        save: Option<str>
+        /// Seconds for each function. The default is 1.
+        seconds: Option<u32>
+        /// Show the functions and stop.
+        list: bool
+        /// One JSON object for each function, on standard output.
+        json: bool
+        /// The project, in place of the current directory.
+        @cli.Command(short: "C") directory: Option<str>
+    }
     /// Record this version as released, in sql/released, so that later ones can be tested as upgrades from it.
     Release {
         /// One JSON object for each file, on standard output.
@@ -237,6 +268,8 @@ priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.task
         .Status { majors, all, at } => status_command(majors, all, at)?
         .Connect { words, command, psql, at } => connect_command(before_dashes(words), command, psql, at)?
         .Show { words, project: o } => show_command(words, o)?
+        .Regress { words, accept, timeout, release, keep, directory } => regress_command(words, RegressOptions { accept, release, keep, timeout: (timeout ?? 60).to_u64() }, directory)?
+        .Bench { words, compare, save, seconds, list, json, directory } => bench_command(words, BenchOptions { compare: compare.clone(), save: save.clone(), seconds: (seconds ?? 1).to_u64(), list, json }, directory)?
         .Lsp { major } => lsp.serve(match major { .Some(m) => .Some((std.num.parse_u64(m.strip_prefix("pg") ?? m) catch { _ => fail base.Stop { code: 2, why: "`$m` is not a major version" } }).to_u32()), .None => .None })?
         .Doctor { json } => doctor_command(json)?
         .Clean { shared, dry_run, project: j } => clean_command(shared, dry_run, j)?

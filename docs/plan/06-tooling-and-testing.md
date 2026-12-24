@@ -38,7 +38,7 @@ This document specifies the `pgood` command, the development environment it mana
 | `upgrade` | none | Change `pgood = ".."` in `pgood.toml`; the next command says how to get that release. `pgood upgrade` is about the extension's own versions. |
 | `get`, `info` | `doctor` | | Section 5.6. |
 | features `pg15` to `pg19` | none | The major is an argument. `@pg.only` selects code. |
-| rust-analyzer | `lsp` | PGOOD needs its own proxy (section 7). |
+| rust-analyzer | `lsp` | A server of its own (section 7). |
 | `cargo check`, `cargo expand` | `check`, `expand` | Blood cannot read annotated source, so these are PGOOD's. |
 | none | `clean`, `pg`, `--completions` | |
 
@@ -60,8 +60,8 @@ Common flags: `-C DIR` (project directory), `--member NAME` (workspace member), 
 | `status [SEL...]` | `--all` | This checkout's servers: PIDs, ports, sockets, stale state. `--all` covers every instance and install. |
 | `env [SEL]` | | Connection variables for this checkout's server, for `eval`. |
 | `test [SEL...] [FILTER...]` | `--release`, `--pure`, `--server`, `--keep`, `-j N`, `-x`, `--list`, `--seed N`, `--timeout SEC`, `--conf K=V`, `--faults`, `--sanitize`, `--valgrind`, `--runas USER`, `--pgdata DIR` | Section 8. |
-| `regress [SEL...] [FILTER...]` | `--accept`, `--add NAME`, `--keep-db`, `--repeat N`, `-j N`, `--valgrind`, `--dry-run` | Section 9.1. |
-| `bench [SEL] [FILTER...]` | `--group NAME`, `--compare NAME`, `--report`, `--wait SEC`, `--list`, `--dev` | Section 11. |
+| `regress [SEL...] [FILTER...]` | `--accept`, `--timeout`, `--release`, `--keep` | Section 9.1. |
+| `bench [SEL...] [FILTER...]` | `--save NAME`, `--compare NAME`, `--seconds`, `--list`, `--json` | Section 11. |
 | `release` | `--json` | Record the install script of this version in `sql/released/`. `pgood test` then proves upgrades from it (04 section 11). |
 | `upgrade [FROM]` | `--force`, `--json` | Write the missing upgrade scripts, `sql/NAME--OLD--NEW.sql`, for every major, and run each (04 section 11.5). 0: written, and equal to a new extension. 1: written, but something is for the author to decide, or differs. Nothing is written over without `--force`. |
 | `install [SEL...]` | `--pg-config PATH`, `--sudo`, `--dev`, `--dry-run` | Release build by default. Writes to the real install. |
@@ -490,22 +490,15 @@ PGOOD's own lints: a direct call to any `pgsys` service outside the permitted pa
 
 ## 7. Editors
 
-`pgood lsp` runs `blood lsp` on the generated workspace and sits between it and the editor.
+`pgood lsp` answers by itself, from `tool/lsp`. The first plan was a proxy in front of `blood lsp`, which serves unsaved text of a generated workspace at exact positions (A12, RAN). With the real bindings it took 6 to 9 s and 2 to 3 GB for each edit (RAN); it refuses every `@pg` annotation, and it has no completion.
 
-This settles A12: `blood lsp`, started in a three-package generated workspace, took unsaved text through `didChange`, reported `unbound_name` at exactly the right line and column (0.04 to 0.1 s after an edit; about 1 s for the first answer, on a busy machine), and cleared it after the fix (RAN). It offers full-document sync only, UTF-16 positions, hover, definition, document and workspace symbols, and folding. It has no completion, rename or references: `textDocument/completion` answers "method not found" (RAN).
-
-| Message | What the proxy does |
+| What the editor gets | Where it comes from |
 |---|---|
-| `didOpen`, `didChange` | Project the whole buffer for the selected major; forward it under the workspace path. Full sync makes this simple. If gates do not balance, publish that error and keep the last good projection. |
-| requests | Rewrite the URI, pass the position through |
-| results | Rewrite URIs in the author's packages back. Leave `pgood` and `pgsys` paths alone: they are real, read-only files, so go-to-definition into the runtime works. |
-| diagnostics | Rewrite; add PGOOD's own; mark code excluded on this major with the `Unnecessary` tag so editors fade it |
-| annotation changes | Regenerate items and glue after a short pause, then notify the server |
-| completion | Answered by the proxy for `@pg.*` names and arguments only |
+| mistakes | `pgood check --json` on a copy of the project in `.pgood/editor`, with the text that is not saved. So an editor says exactly what the command says. The newest text wins, 0.15 s after the last key |
+| what this major does not have | the gates of the source, with the tag `Unnecessary`, so editors fade it |
+| completion, hover, signature, definition, symbols | `tool/index`, which also answers `pgood show`: the bindings, `pgood`, the annotations, and the author's own declarations. No compiler runs for these |
 
-The status line shows the major. `pgood.selectMajor` switches it by starting a server for the other workspace; servers for two majors may run at once. Optionally a second major is checked on save, so a developer on 18 sees a 15 error early.
-
-The proxy waits on two streams at once with `std.sys.Poll` (TOOLING-P6). Files outside a PGOOD project pass through untouched. Any editor that can start a language server can use it from the first release. Thin extensions for VS Code, Zed and Neovim come later and only start `pgood lsp`; highlighting reuses Blood's TextMate and tree-sitter grammars, which already have general attribute rules (VERIFIED, `editors/tree-sitter/grammar.js`).
+One task reads, one checks, one answers, so a check never holds up an answer. The editor sends whole texts. The major is the project's default or `pgood lsp MAJOR`; two servers may run at once. Files outside a project get no answers. [Editors](../editors.md) has the settings; Neovim was tried (RAN), VS Code was not, and Zed needs an extension of its own (TOOLING-16b).
 
 Debug configurations: `pgood run --wait-debugger` prints the backend PID and a ready `lldb -p` or `gdb -p` command.
 
@@ -653,13 +646,12 @@ It differs from this section so far:
 
 ### 9.1 SQL regression
 
-Layout: `tests/regress/sql/*.sql`, `expected/*.out`, and `setup.sql`. Behavior follows Postgres and pgrx.
+`pgood regress [MAJOR...] [NAME...]` runs `tests/regress/sql/*.sql` and compares the output of `psql -X -a -q` with `tests/regress/expected/*.out`, exactly. psql gets the file as its input: with `-f`, messages would name the file.
 
-- Expected output for a major is the first of `name.pg17.out`, `name.out`. A range form, `name.pg15-16.out`, is allowed. Overlapping files are an error.
-- Runs from the test image against a fresh database for each run; `--keep-db` keeps it. Files in `tests/regress/schedule` run in the given groups; otherwise they run one after another in name order.
-- Output comes from `psql -X -a -q`. Comparison is exact, with `pkg/diff` for display. Normalizing rules live in `tests/regress/normalize.toml` and are applied to both sides.
-- `--add NAME` runs a new file and writes its expected output. `--accept` replaces expected output for failing files that match the filter, and shows the diff first. In CI (`CI=true`) both are refused.
-- When output differs between majors on `--accept --all`, the tool writes the smallest set of version files and removes redundant ones.
+- Expected output for a major is the first of `name.pg17.out`, `name.out`.
+- One server for a run, with an image of its own and what `pgood build` made, in the time zone UTC. The extension is created and `setup.sql` runs in one database, and each file gets a copy of that. `pg_regress` runs all files in one database, so they depend on their order; here a part of them can be run alone.
+- `--accept` writes the output of files that are new or differ, after showing it. With several majors, what most of them print goes to `name.out`, the others get their own file, and one that is no longer needed is removed. Output that ended with a crash or at the time limit is never accepted.
+- **Not built:** `--add`, a schedule, rules that normalize output, and `skip_regress`. Isolation specs: sessions in `@pg.test` do that.
 
 ### 9.2 Upgrades
 
@@ -727,16 +719,15 @@ Two more negative tools:
 
 ## 11. Benchmarks
 
-`@pg.bench` functions run in a backend, in release mode, on a Postgres without assertions. If the configured install has assertions the command says so and asks for `--dev` or another install; numbers from an assertion build mislead.
+`pgood bench` runs `@pg.bench` functions in a backend, in release. If pgood built the install, it takes the one without assertions, as `package` does. With another install that has assertions, it says that Postgres's own part takes longer.
 
 ```blood
-@pg.bench
-pub fn bench_label(cx: pgood.Context, mut b: pgood.testing.Bench) needs { pgood.Mem } fails { pgood.Error } {
-    while b.next() { pgood.testing.keep(label(cx, name)?) }
+@pg.bench pub fn greets(mut b: pgood.testing.Bench) {
+    while b.next() { b.keep(greet("you").len()) }
 }
 ```
 
-(Illustrative.) The loop is in Blood, because a closure cannot cross into C. Warm-up, sampling and statistics follow pgrx-bench, with estimates from Blood's `std.perf.stats`, which `apps/bbench` uses. Results go to a schema in the benchmark database and to `.pgood/bench/*.json`, with Postgres version, settings, CPU, Blood version and commit. `--compare` refuses to call a difference significant when those differ.
+The loop is in Blood, because a closure cannot cross into C, and it takes the time itself, so neither the call nor what is before the loop counts. The number of rounds grows until a sample takes 5 ms, which also warms up. Then samples are taken for a second, at least five, each in a transaction that is rolled back. The result is the median and the middle half. `--save` and `--compare` use `.pgood/bench/pgNN/NAME.json`, and each run is also kept as `last`. A difference counts only if there is a gap between the middle halves of more than half of the wider one. **Not built:** CPU, settings and commit in the saved file, and groups.
 
 PGOOD tracks its own costs as a suite: an empty function, one guarded call, one nothrow call, text in and out by size, SPI, a set-returning function of a million rows. Each is compared with the same function in C, built in the same run. They are measured by hand, on a quiet machine.
 
@@ -862,7 +853,7 @@ Open. P1, P3 and P4 have probes that run only on Linux (`linux-link`, `valgrind`
 | TOOLING-P3 | Does Blood code run clean in a server built with `USE_VALGRIND`? | `tooling/valgrind` on such a build | no errors outside suppressions; a palloc overflow is seen | ASan for the C parts |
 | TOOLING-P4 | Do images work with RHEL packages? (Debian: RAN, yes.) | An image in a container; `CREATE EXTENSION` | works | copy the install |
 | TOOLING-P5 | Does the `generic` library run on a baseline CPU? | Run it under an emulated baseline CPU | works | require v3 and check in `_PG_init`. `BLOOD_STD_STORE=0` is no fallback: an installed Blood then has no std at all (RAN). |
-| TOOLING-P6 | Can one Blood process relay two streams without deadlock on large messages? | Proxy a recorded LSP session with a 5 MB document | identical transcript | two relay threads in the tool |
+| TOOLING-P6 | Can one Blood process relay two streams without deadlock on large messages? | Proxy a recorded LSP session with a 5 MB document | not needed: `pgood lsp` is no proxy (section 7) | |
 | TOOLING-P7 | Does the pinned toolchain work from `~/.pgood` with `HOME` unwritable and an unrelated `blood` on `PATH`? | A build with both conditions | builds; nothing written elsewhere | set `HOME` for the child |
 | TOOLING-P9 | How large are a store and a cold build with full bindings for one major? F8 answers it for `pgapi` alone: 127 MB. | 01's first complete `pgsys` with all structs and wrappers | under 300 MB, under 30 s | split `pgsys` by header group; assemble only what is used |
 
@@ -945,13 +936,13 @@ The tool is always built with plain `blood build`, never with `pgood`.
 | TOOLING-10 | Diagnostic mapping **Done** (6.5): 59 wrong programs with 121 mistakes in `tool/testing/live/wrong`, hooks, callbacks, types, sets and aggregates among them | TOOLING-9 | for a corpus of 40 wrong programs, each error names the author's file, line and column |
 | TOOLING-11 | Server test runner. **First version works** (8.7) | TOOLING-9 | pass, fail, wrong SQLSTATE, crash, hang, trap and leak are each reported correctly, with the right test blamed when 8 run at once |
 | TOOLING-12 | Fault points, sweep, nothrow audit, controls | TOOLING-11, RUNTIME-W2 | every control is caught; the sweep passes on `runtime/pgood` for all majors |
-| TOOLING-13 | Upgrade, regress and isolation suites | TOOLING-11, CODEGEN-W14 | Upgrades **done** (04 section 11): a missing script, a wrong one, a removed function and one that takes something else are each told. Regress and isolation files are not built |
+| TOOLING-13 | Upgrade, regress and isolation suites | TOOLING-11, CODEGEN-W14 | Upgrades **done** (04 section 11): a missing script, a wrong one, a removed function and one that takes something else are each told. `pgood regress` **done** (section 9.1). Isolation files are not planned: sessions in `@pg.test` do the same |
 | TOOLING-14 | Property helpers. **Next version**: `verify.property` does it for logic, with shrinking and replay, and in a server `random()` after `setseed` makes the input, as in `bloodstore`'s comparison with `hstore` | TOOLING-11, TYPES-W3 | a planted conversion bug is found and shrunk; the token replays it |
 | TOOLING-15 | Sanitizer and Valgrind modes. **Next version**: they need a Postgres that is built for them, and assert builds with `CLOBBER_FREED_MEMORY` and the leak check find the common mistakes | TOOLING-2, TOOLING-11 | planted bugs are reported |
-| TOOLING-16 | `pgood lsp` | TOOLING-6, TOOLING-P6 | recorded sessions pass; switching majors changes diagnostics; excluded code is marked |
+| TOOLING-16 | `pgood lsp` **Done** | TOOLING-6 | a session over pipes passes in `tool/testing/live`; another major changes what is told; excluded code is marked |
 | TOOLING-16a | `pgood show` **Done**, with `tool/index` | RULES-W10 | someone who knows only Postgres's name for a function can call it without opening a generated file. `pgood show pgood` is docs/reference.md; a test compares the page with the sources, and refuses a new name that is in no list or has no comment |
 | TOOLING-16b | Editor extensions, after 1.0 | TOOLING-16 | each starts the server in a new project |
-| TOOLING-17 | Bench | TOOLING-11 | reports overhead against C with intervals |
+| TOOLING-17 | `pgood bench` **Done** | TOOLING-11 | median and middle half of each function; a slower one is told, the same one is not |
 | TOOLING-18 | `package`: tar, symbols, licenses, any CPU **Done** (12.2) | TOOLING-7, BINDINGS-W11 | a tar built in each container installs, loads and is removed; no local path in any shipped file; two builds are identical |
 | TOOLING-18b | `deb`, `rpm`, PGXN, after 1.0 | TOOLING-18 | packages install, upgrade and remove with the system's own tools |
 | TOOLING-19 | `doctor`, `clean` **Done** (2.2 says what was left out) | TOOLING-8 | each `doctor` check has been seen to find what it looks for |

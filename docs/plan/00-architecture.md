@@ -575,7 +575,7 @@ The export list matters because Postgres loads libraries with `RTLD_GLOBAL`, and
 
 **Checking.** `pgood check` checks the default major; `pgood check --all` checks every major in `pgood.toml`. Our own tests use `--all`. Code excluded everywhere is an error.
 
-**Editors.** Plain `blood lsp` rejects `@pg.*`, so `pgood lsp` sits in front. It holds the author's buffers, projects them for the selected major, forwards the text and rewrites only file URIs. Positions pass through unchanged. It serves diagnostics, hover, definitions and references from unsaved text. Blood 0.0.19 offers no completion (A12, RAN).
+**Editors.** Plain `blood lsp` rejects `@pg.*`, completes nothing, and reads all bindings again after each change. So `pgood lsp` answers itself: mistakes from `pgood check` on a copy with the unsaved text, and names from the bindings (06 section 7).
 
 **Tests.** `test` blocks run under `blood test` with no server. `@pg.test` functions become SQL-callable functions, run in a scratch cluster and are left out of installed builds. Gates apply to both.
 
@@ -656,7 +656,7 @@ None is required for the plan.
 | 03 types | anchors, the single view-minting file, `from { cx }` results, the UTF-8 rule | copy costs per type, detoast, builders, expanded objects |
 | 04 functions and schema | `@pg.*` syntax, item model with types as written, glue as the only export site | attribute list, `SqlType`, SQL ordering, upgrade SQL |
 | 05 server APIs | the standard wrapper for every entry, no closures to C, lenders for SPI and slots | SPI, SRFs, GUCs, triggers, hooks, workers |
-| 06 tooling | `.pgood/pg<V>/ws`, projection rules, pinned toolchain, export list | commands, configuration, cluster management, LSP proxy, packaging |
+| 06 tooling | `.pgood/pg<V>/ws`, projection rules, pinned toolchain, export list | commands, configuration, cluster management, language server, packaging |
 | 07 rules and `pgapi` | the shapes `pgood` defines (`Context`, `Anchor`, `Error`), wrapper classes | rule format, verdicts, analysis, generated services, hooks, callback tables |
 
 ## 10. Test strategy for the architecture
@@ -684,7 +684,7 @@ Done, on macOS arm64, in dev and release where the mode can matter, on all five 
 | A8 | Does the section 1 example compile for two majors after projection? | RAN: yes, against stubs. The probe takes the example from this document. | `arch/example`, `codegen/projection` |
 | A9 | Does `caps: []` block host access? | RAN (checked): neither glue nor the author's package can provide `Fs`, and the author cannot ask for more than glue has. | `arch/authority` |
 | A10 | Are layer calls inlined in release builds? | RAN, by disassembly of F7: direct calls to the C wrappers. Dev builds do not inline them. | `pgapi-shape` |
-| A12 | Does `blood lsp` serve a generated workspace from unsaved text? | RAN: yes, at identical positions. No completion (06). | `tooling/lsp` |
+| A12 | Does `blood lsp` serve a generated workspace from unsaved text? | RAN: yes, at identical positions, but with no completion, and with the real bindings 6 to 9 s and 2 to 3 GB for an edit. So `pgood lsp` does not use it (06 section 7). | `tooling/lsp` |
 | A13 | Can an external package depend on a workspace member? | RAN: no. It can use one it does not list, which section 7 does not rely on. | `arch/authority` |
 | A14 | Does Blood's runtime survive `fork` from a preloading postmaster? | RAN: yes (02, 05). Linux belongs to AR-2. | [`runtime/tests`](../../runtime/tests/) |
 | A15 | Are anchors sound through `Map` and enum payloads? | RAN: yes for the holders. No through some generic functions and bulk copies: 4.3 lists the holes and adopts a lint. | `arch/lifetimes` |

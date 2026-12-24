@@ -207,7 +207,7 @@ What SQL can hand to a function and take back: arrays, rows, sets, custom types 
 
 **Exit:** `bloodstore`, the hstore equivalent of [08](08-bloodstore.md), agrees with contrib `hstore` on every shared operation and beats it in the two measured cases. Its index support uses generated bindings only. `pgood lsp` and `bench` work.
 
-**State: `bloodstore` and the types are done**: it agrees with `hstore` on generated input, with btree, hash, GIN and GiST. [08](08-bloodstore.md) has the measurements so far; index build time and size are missing. Not done: `pgood lsp` (TOOLING-16), `bench` (TOOLING-17). For the next version: Valgrind and sanitizer modes (TOOLING-15), helpers for properties (TOOLING-14).
+**State: `bloodstore` and the types are done**: it agrees with `hstore` on generated input, with btree, hash, GIN and GiST. [08](08-bloodstore.md) has the measurements so far; index build time and size are missing. `pgood lsp` (TOOLING-16) and `pgood bench` (TOOLING-17) work. For the next version: Valgrind and sanitizer modes (TOOLING-15), helpers for properties (TOOLING-14).
 
 **Parallel:** wide. Types and tooling are mostly independent.
 
@@ -227,7 +227,7 @@ Upgrades, packaging and proof on machines that are not ours.
 
 **Exit:** the pgrx examples listed in 05 pass on every major. A tar package built in Debian, Ubuntu and RHEL-family containers installs, loads, upgrades and is removed. `ALTER EXTENSION UPDATE` from each earlier version equals a fresh install. A clean machine follows the tutorial with only the documented prerequisites.
 
-**State: upgrades, archives, `package`, the tutorial and `doctor` are done.** `pgood upgrade` writes the script from one version to the next and proves it (R20, CODEGEN-W13; it was planned for M8). An upgrade from each released version is compared with a new extension, and archives were tried in bare Debian, Ubuntu and AlmaLinux on x86-64 and arm64. Not done: some of the pgrx examples (API-22), comparing the SQL of majors (CODEGEN-W11), regress and isolation files (TOOLING-13), and compiling every block of the documentation (TOOLING-20). There is no release: making one is the maintainer's decision. 
+**State: upgrades, archives, `package`, the tutorial and `doctor` are done**, and so are `pgood regress` (TOOLING-13) and a test that compiles every block of the documentation (TOOLING-20). `pgood upgrade` writes the script from one version to the next and proves it (R20, CODEGEN-W13; it was planned for M8). An upgrade from each released version is compared with a new extension, and archives were tried in bare Debian, Ubuntu and AlmaLinux on x86-64 and arm64. Not done: some of the pgrx examples (API-22), and comparing the SQL of majors (CODEGEN-W11). There is no release: making one is the maintainer's decision. 
 
 The checklists are [06, section 2.1](06-tooling-and-testing.md#21-coming-from-cargo-pgrx) and the parts of [05, section 14](05-postgres-api.md#14-parity-with-pgrx) that need no safe API.
 
@@ -243,7 +243,7 @@ That is: SPI, settings, triggers, workers, shared memory, WAL and row writes, ca
 
 ### Order of work
 
-1. What the milestones above leave open and authors would meet first: the lint of AR-11, `bench`, the fault sweep, the remaining examples.
+1. What the milestones above leave open and authors would meet first: the lint of AR-11, the fault sweep, the remaining examples.
 2. The contracts that inference leaves open, for the functions that people use most (RULES-W9), then the rest (M6). This is most of the work that is left.
 3. A first release, when the maintainer wants one.
 4. Safe APIs (M8), beginning with SPI and settings, where the examples need the most code.
@@ -299,7 +299,7 @@ What was asked, and what is still open. Most were answered by building the thing
 | 15 | RUNTIME-P13, P19, TYPES-P12, P19, RULES-P6 | Is parked state right in caches, after `fork`, in parallel plans, and after an extension is recreated? | accessor form; which entries may own state | M3 to M4 |
 | 16 | TYPES-P10, P18 | Is the packed format stable? (P5, flat types as designed, is answered: yes.) | our own codec | M4 |
 | 17 | TYPES-P9, P11, P15, P16 | Is the `jsonb` reader right? Arrays in place? Other encodings? | fallbacks that cost a copy or a call | M3 to M5 |
-| 18 | TOOLING-P3, P6 | Is Blood code clean in a `USE_VALGRIND` server? Can the editor proxy relay safely? (P2, ASan, is answered: yes.) | which memory tools our tests can trust | M0 to M5 |
+| 18 | TOOLING-P3 | Is Blood code clean in a `USE_VALGRIND` server? (P6 is not needed; P2, ASan, is answered: yes.) | which memory tools our tests can trust | M0 to M5 |
 | 19 | API-P6, P7, P8, P9, P11, P12, P13 | Cost per row of callbacks; parallel scans; recovery; tree walking; deep hooks; shared memory | batching; raw-only features | M4 to M5 |
 | 20 | RUNTIME-P14 | Do soft errors work with `COPY ... ON_ERROR`? | soft errors, or hard ones only | M5 |
 
@@ -348,7 +348,7 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 - **Inferred contracts are incomplete.** 83 to 85% of internal functions have nothing open, but where the tool says nothing, something may be missing: half of the silences sampled hid a requirement, mostly a page lock, and those accept bad code (07 §1). Nobody has reviewed the rest (M6).
 - **Blood accepts five programs that read freed memory** (00 §4.3), and `pgood check` does not refuse them yet (AR-11).
 - **No safe APIs for SPI, settings, workers and shared memory.** Extensions that need them work, as the examples show, but with more code and more to know than in pgrx.
-- **No `lsp`, no `bench`, and no Valgrind or sanitizer mode.** `pgood test` has no `--json` yet.
+- **No Valgrind or sanitizer mode.** `pgood test` has no `--json` yet.
 - **Not every failure has been tried.** There is no sweep that lets each allocation fail in turn.
 - **Drop-and-recreate of an extension's types within one session** has a design (05 §3) and no test yet (TYPES-P19).
 - **No equivalent of Cargo's features.** Code is gated by major only. That is left to Blood.

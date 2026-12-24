@@ -1,0 +1,36 @@
+/// `pgood regress`: from the first file to one that two majors print differently.
+namespace live
+
+test "SQL files are run, shown, accepted and compared, each in a database of its own" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        fresh("printed")
+        let at = ".try/printed/tests/regress"
+        let run = ["regress", "18", "-C", ".try/printed"]
+        assert did(run.to_vec()).starts_with("code(2): pgood: no SQL files in tests/regress/sql")
+        std.sys.Fs.make_dir_all("$at/sql") catch { _ => { assert false } }
+        write("$at/setup.sql", "create table things (n int);\ninsert into things values (1);\n")
+        write("$at/sql/adds.sql", "insert into things values (2);\nselect count(*) from things;\nselect 1/0;\n")
+        write("$at/sql/greets.sql", "select greet('you') from things;\n")
+        let first = did(run.to_vec())
+        assert first.starts_with("code(1)") && first.contains("new   adds") && first.contains("ERROR:  division by zero") && first.contains("0 as expected, 2 not") && first.contains("--accept")
+        assert did(["regress", "18", "--accept", "-C", ".try/printed"]).contains("wrote   tests/regress/expected/greets.out")
+        // The second sees nothing of what the first did.
+        assert did(run.to_vec()).contains("2 as expected, 0 not")
+
+        let good = std.sys.Fs.read_text("$at/expected/greets.out") catch { _ => "" }
+        write("$at/expected/greets.out", good.replace("Hello, you!", "Hello, me!"))
+        let bad = did(["regress", "18", "greet", "-C", ".try/printed"])
+        assert bad.starts_with("code(1)") && bad.contains("- Hello, me!\n") && bad.contains("+ Hello, you!\n") && bad.contains("0 as expected, 1 not")
+        write("$at/expected/greets.out", good)
+
+        // What was cut short is never accepted.
+        write("$at/sql/ends.sql", "select pg_sleep(30);\n")
+        let late = did(["regress", "18", "ends", "--timeout", "1", "--accept", "-C", ".try/printed"])
+        assert late.starts_with("code(1)") && late.contains("took longer than 1 s") && !late.contains("wrote")
+
+        write("$at/sql/ends.sql", "select current_setting('server_version_num')::int / 10000 as major;\n")
+        let both = did(["regress", "17", "18", "--accept", "-C", ".try/printed"])
+        assert both.contains("wrote   tests/regress/expected/ends.out") && (both.contains("ends.pg17.out") || both.contains("ends.pg18.out"))
+        assert did(["regress", "17", "18", "-C", ".try/printed"]).contains("6 as expected, 0 not")
+    }
+}
