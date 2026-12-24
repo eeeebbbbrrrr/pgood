@@ -34,12 +34,12 @@ pub fn absolute(new: view str) fails { pgood.Error } {
 <!-- with:
 @pg.test pub fn a_setting() needs { pgood.testing.Server } fails { pgood.Error } {
     assert pgood.testing.Server.value("select most()")? == "100"
-    pgood.testing.Server.run("set shop.max_rows = 7; set shop.patience = '2min'; set shop.cache_size = '1.5GB'; set shop.rounding = even")?
+    pgood.testing.Server.run("set recipes.max_rows = 7; set recipes.patience = '2min'; set recipes.cache_size = '1.5GB'; set recipes.rounding = even")?
     assert pgood.testing.Server.value("select most()")? == "7"
-    assert pgood.testing.Server.value("show shop.rounding")? == "bank"
-    assert pgood.testing.Server.error("set shop.max_rows = 0")?.sqlstate() == "22023"
-    assert pgood.testing.Server.error("set shop.max_row = 7")?.sqlstate() == "42602"
-    assert pgood.testing.Server.error("set shop.directory = 'x'")?.hint == "Begin it with a /."
+    assert pgood.testing.Server.value("show recipes.rounding")? == "bank"
+    assert pgood.testing.Server.error("set recipes.max_rows = 0")?.sqlstate() == "22023"
+    assert pgood.testing.Server.error("set recipes.max_row = 7")?.sqlstate() == "42602"
+    assert pgood.testing.Server.error("set recipes.directory = 'x'")?.hint == "Begin it with a /."
 }
 -->
 
