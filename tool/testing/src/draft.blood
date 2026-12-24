@@ -1,4 +1,4 @@
-/// `pgood upgrade`: the script from one version to the next (04, section 11.4). What each version has comes from a server.
+/// `aorta upgrade`: the script from one version to the next (04, section 11.4). What each version has comes from a server.
 /// Nothing that could lose a user's data or objects is written as a statement: it becomes a comment, with DECIDE in it.
 namespace testing
 
@@ -33,7 +33,7 @@ pub fn draft(v: Versions, again: Vec<str>) -> str {
         .Left { what } => { let _ = d.gone.insert(what.clone()) }
         .Other { .. } => d.changes.push(x.clone())
     } }
-    d.out = "\\echo Use \"ALTER EXTENSION ${schema.ident(v.name)} UPDATE TO '${v.to.replace("'", "''")}'\" to load this file. \\quit\n\n-- From ${v.from} to ${v.to}. pgood upgrade wrote this; from here on it is yours.\n"
+    d.out = "\\echo Use \"ALTER EXTENSION ${schema.ident(v.name)} UPDATE TO '${v.to.replace("'", "''")}'\" to load this file. \\quit\n\n-- From ${v.from} to ${v.to}. aorta upgrade wrote this; from here on it is yours.\n"
     let stuck: Vec<(str, str)> = []
     for what in again { d.replace(what, mut stuck) }
     for x in d.changes.clone() { if x is .Other { what, aspect, updated, .. } { if d.must_go(what, aspect, updated) { d.replace(what, mut stuck) } } }

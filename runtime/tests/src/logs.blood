@@ -1,42 +1,42 @@
 /// Messages, and the parts of an error that are for authors (02 section 3).
 namespace runtime_tests
 
-@pg.fn pub fn tell(level: str, m: str) needs { pgood.Log } fails { pgood.Error } {
+@pg.fn pub fn tell(level: str, m: str) needs { aorta.Log } fails { aorta.Error } {
     match level {
-        "debug" => pgood.debug(m)?, "info" => pgood.info(m)?, "notice" => pgood.notice(m)?, "warning" => pgood.warning(m)?
-        _ => pgood.log(.Log, pgood.Error { state: pgsys.ERRCODE_CHECK_VIOLATION, message: m.clone(), detail: "why", hint: "how" })?
+        "debug" => aorta.debug(m)?, "info" => aorta.info(m)?, "notice" => aorta.notice(m)?, "warning" => aorta.warning(m)?
+        _ => aorta.log(.Log, aorta.Error { state: pgsys.ERRCODE_CHECK_VIOLATION, message: m.clone(), detail: "why", hint: "how" })?
     }
 }
 @pg.test
-pub fn messages_do_not_end_the_statement() needs { pgsys.Raw, pgood.Log } fails { pgood.Error } {
+pub fn messages_do_not_end_the_statement() needs { pgsys.Raw, aorta.Log } fails { aorta.Error } {
     for l in ["debug", "info", "notice", "warning", "log"] { let _ = query("select tell('$l', '100%% é')")? }
-    assert pgood.logs(.Warning) && !pgood.logs(.Debug5)
+    assert aorta.logs(.Warning) && !aorta.logs(.Debug5)
 }
 @pg.test
 pub fn an_sqlstate_has_a_name_and_five_characters() {
-    assert pgood.Error.new(pgsys.ERRCODE_DIVISION_BY_ZERO, "").sqlstate() == "22012"
-    assert pgood.sqlstate("22012") == pgsys.ERRCODE_DIVISION_BY_ZERO && pgood.sqlstate("22P02") == pgsys.ERRCODE_INVALID_TEXT_REPRESENTATION
+    assert aorta.Error.new(pgsys.ERRCODE_DIVISION_BY_ZERO, "").sqlstate() == "22012"
+    assert aorta.sqlstate("22012") == pgsys.ERRCODE_DIVISION_BY_ZERO && aorta.sqlstate("22P02") == pgsys.ERRCODE_INVALID_TEXT_REPRESENTATION
 }
 
-@pg.fn pub fn read_row(n: i32, of: str) -> i32 needs { pgsys.Raw } fails { pgood.Error } {
-    if of == "blood" { try { fail pgood.Error.new(pgsys.ERRCODE_CHECK_VIOLATION, "bad") } catch { e => fail e.during("in the parser").during("while reading row $n") } }
+@pg.fn pub fn read_row(n: i32, of: str) -> i32 needs { pgsys.Raw } fails { aorta.Error } {
+    if of == "blood" { try { fail aorta.Error.new(pgsys.ERRCODE_CHECK_VIOLATION, "bad") } catch { e => fail e.during("in the parser").during("while reading row $n") } }
     try { let _ = query("select 1 / 0")? } catch { e => fail e.during("while reading rów $n") }
     0
 }
-priv fn context_of(sql: str) -> str needs { pgsys.Raw } fails { pgood.Error } { error_of(sql)?.context }
+priv fn context_of(sql: str) -> str needs { pgsys.Raw } fails { aorta.Error } { error_of(sql)?.context }
 @pg.test
-pub fn context_is_added_on_the_way_out() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn context_is_added_on_the_way_out() needs { pgsys.Raw } fails { aorta.Error } {
     assert context_of("select read_row(7, 'blood')")?.starts_with("in the parser\nwhile reading row 7")
     let c = context_of("select read_row(8, 'postgres')")?
     // Postgres collected its own lines when it raised the error, also those of the outer statement. Ours comes last.
     assert c.starts_with("SQL statement \"select 1 / 0\"\n") && c.ends_with("\nwhile reading rów 8")
     assert error_of("select read_row(8, 'postgres')")?.sqlstate() == "22012"
 }
-@pg.fn pub fn every_field() fails { pgood.Error } {
-    fail pgood.Error { state: pgood.sqlstate("MY001"), message: "m é", detail: "d\0", hint: "h", schema: "s", table: "t", column: "c", datatype: "y", constraint: "k" }
+@pg.fn pub fn every_field() fails { aorta.Error } {
+    fail aorta.Error { state: aorta.sqlstate("MY001"), message: "m é", detail: "d\0", hint: "h", schema: "s", table: "t", column: "c", datatype: "y", constraint: "k" }
 }
 @pg.test
-pub fn every_field_arrives() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn every_field_arrives() needs { pgsys.Raw } fails { aorta.Error } {
     let e = error_of("select every_field()")?
     assert "${e.sqlstate()} ${e.message} ${e.detail} ${e.hint} ${e.schema} ${e.table} ${e.column} ${e.datatype} ${e.constraint}" == "MY001 m é d\\0 h s t c y k"
 }

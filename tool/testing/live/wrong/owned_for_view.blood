@@ -1,6 +1,6 @@
 namespace wrong
 
-fn f(cx: pgapi.MemoryContext, t: view pgapi.HeapTuple) -> bool needs { pgapi.Backend } fails { pgood.Error } {
+fn f(cx: pgapi.MemoryContext, t: view pgapi.HeapTuple) -> bool needs { pgapi.Backend } fails { aorta.Error } {
     let .Some(k) = pgapi.Backend.heap_copytuple(.Some(t), cx)? else { return false }
     let _ = pgapi.Backend.heap_copytuple(.Some(k), cx)? is .Some(_)
     let _ = pgapi.Backend.heap_copytuple(k, cx)? is .Some(_)

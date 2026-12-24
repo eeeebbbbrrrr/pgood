@@ -1,5 +1,5 @@
 /// The commands that turn a project into an extension: check, build, run, expand and install (06, sections 2.2 and 6).
-namespace pgood
+namespace aorta
 
 @derive(cli.Command)
 pub struct InProject {
@@ -42,7 +42,7 @@ priv fn job_with(words: Vec<str>, pg_config: Option<str>, directory: Option<str>
     j
 }
 
-/// `--versioned` and `--no-versioned`: .None is what pgood.toml says.
+/// `--versioned` and `--no-versioned`: .None is what aorta.toml says.
 priv fn chosen_name(versioned: bool, no_versioned: bool) -> Option<bool> fails { base.Stop } {
     if versioned && no_versioned { fail base.Stop { code: 2, why: "--versioned or --no-versioned?" } }
     if versioned { .Some(true) } else if no_versioned { .Some(false) } else { .None }
@@ -65,7 +65,7 @@ priv fn make(j: Job, how: project.Mode, into: Option<postgres.Place>, json: bool
         let from = std.sys.Clock.now()
         try {
             let m = project.plan(j.p, j.w, i, false, j.paths)?
-            if !std.sys.Fs.exists("${j.p.root}/.pgood/pg${i.major}")? && !json { note("pg${i.major}  building for the first time, which takes a minute") }
+            if !std.sys.Fs.exists("${j.p.root}/.aorta/pg${i.major}")? && !json { note("pg${i.major}  building for the first time, which takes a minute") }
             let b = project.bindings(j.paths, i, j.p.settings.more)?
             let built = std.sys.Fs.with_lock(project.lock_for(j.p, i.major, false)?, .Exclusive) {
                 let built = project.build(j.p, j.w, m, j.paths, i, b, how)?
@@ -157,11 +157,11 @@ priv fn check_major(j: Job, i: postgres.Install, m: project.Plan, b: project.Bin
     }? }?
 }
 
-/// Everything but psql's own output goes to standard error, so that `pgood run -c` can be used in a pipe.
+/// Everything but psql's own output goes to standard error, so that `aorta run -c` can be used in a pipe.
 priv fn run_command(words: Vec<str>, r: RunOptions, o: Where) -> u8 needs { std.sys.Host, std.sys.ProcSys } fails { base.Stop, project.Faults, std.sys.IoError } {
     let j = job(words, o.directory)?
     if j.rest.len() > 1 { fail base.Stop { code: 2, why: "one database at a time: `${j.rest[0]}` or `${j.rest[1]}`?" } }
-    if j.installs.len() > 1 && !r.stay { fail base.Stop { code: 2, why: "psql is for one major. For several: pgood run ${std.text.join(words, " ")} --no-psql" } }
+    if j.installs.len() > 1 && !r.stay { fail base.Stop { code: 2, why: "psql is for one major. For several: aorta run ${std.text.join(words, " ")} --no-psql" } }
     let at = place_for(j.paths, j.p, o.instance)?
     let database = if !j.rest.is_empty() { j.rest[0].clone() } else { database_of(j.p) }
     for m in make(j, mode(r.release), .Some(at.clone()), o.json)? {
@@ -185,7 +185,7 @@ priv fn run_command(words: Vec<str>, r: RunOptions, o: Where) -> u8 needs { std.
             note("pg$major  ${if m.built.fresh { "built in ${seconds(m.ms)}, " } else { "" }}${c.name} $what   ${dev.url_of(database)}")
             // A test loads the library, an ordinary session does not: then everything seems to work, and nothing does.
             if m.plan.hooks && m.built.fresh && !dev.record.conf.any({ s => s[0..s.find("=") ?? 0].ends_with("_preload_libraries") && s.contains(c.name) }) {
-                note("pg$major  Hooks work only in sessions that have loaded ${c.name}, by calling one of its functions. To load it in every session,\n      write in pgood.toml under [run]: conf = { session_preload_libraries = \"${c.library_file()}\" }")
+                note("pg$major  Hooks work only in sessions that have loaded ${c.name}, by calling one of its functions. To load it in every session,\n      write in aorta.toml under [run]: conf = { session_preload_libraries = \"${c.library_file()}\" }")
             }
         }
         if !r.stay { return open_psql(m.install, dev, database, r.psql, r.sql, r.more)? }
@@ -193,11 +193,11 @@ priv fn run_command(words: Vec<str>, r: RunOptions, o: Where) -> u8 needs { std.
     0
 }
 
-/// A running server with the settings of pgood.toml. It starts again if those have changed, or if it has loaded the
+/// A running server with the settings of aorta.toml. It starts again if those have changed, or if it has loaded the
 /// library itself and that is an old one.
 priv fn server_for(j: Job, at: postgres.Place, m: Made, database: str) -> postgres.Dev needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
     let dir = "${at.dir}/${m.install.major}"
-    let kept = "$dir/project-settings"          // the names of the settings that pgood.toml had when it last started
+    let kept = "$dir/project-settings"          // the names of the settings that aorta.toml had when it last started
     let old = (std.sys.Fs.read_text(kept) catch { _ => "" }).split("\n").filter { n => !n.is_empty() }
     let conf = postgres.renewed([n.clone() for n in old], j.p.settings.conf)
     match postgres.look(dir)? {
@@ -218,7 +218,7 @@ priv fn server_for(j: Job, at: postgres.Place, m: Made, database: str) -> postgr
 priv fn refused(e: postgres.Refused, j: Job, m: Made, database: str) -> project.Faults fails { base.Stop } {
     let name = j.p.settings.control.name
     if e.code == "2BP01" {
-        fail base.Stop { code: 1, why: "pg${m.install.major}: the SQL of $name has changed, and objects of yours in database $database use the old one:\n  ${e.detail.replace("\n", "\n  ")}\nDrop them, or start with an empty database: pgood run ${m.install.major} --fresh" }
+        fail base.Stop { code: 1, why: "pg${m.install.major}: the SQL of $name has changed, and objects of yours in database $database use the old one:\n  ${e.detail.replace("\n", "\n  ")}\nDrop them, or start with an empty database: aorta run ${m.install.major} --fresh" }
     }
     let all = project.refused(e, j.w, m.plan)?
     if j.installs.len() > 1 { all.all[0].majors = [m.install.major] }
@@ -282,5 +282,5 @@ priv fn copy_in(from: str, dir: str, name: str, sudo: bool) needs { std.sys.Fs, 
         return
     }
     try { let _ = std.sys.Fs.copy_file(from, new)?; std.sys.Fs.rename(new, "$dir/$name")? } catch { std.sys.IoError { kind, .. } =>
-        fail base.Stop { code: 1, why: "cannot write to $dir: ${std.text.show(kind)}. If it belongs to root: pgood install --sudo" } }
+        fail base.Stop { code: 1, why: "cannot write to $dir: ${std.text.show(kind)}. If it belongs to root: aorta install --sudo" } }
 }

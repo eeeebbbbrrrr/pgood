@@ -4,9 +4,9 @@ namespace survey
 
 /// How many rows each table has: counted, not estimated.
 @pg.fn(returns_table: "name, rows", stable)
-pub fn row_counts(cx: pgood.Context, schema: view str, row: (view str, i64) -> () fails E) needs { pgood.Spi, pgood.Mem } fails { pgood.Error, E } {
+pub fn row_counts(cx: aorta.Context, schema: view str, row: (view str, i64) -> () fails E) needs { aorta.Spi, aorta.Mem } fails { aorta.Error, E } {
     for t in cx.rows("select oid::regclass::text from pg_class where relkind = 'r' and relnamespace = $1::regnamespace order by relname", (schema,))? {
-        let .Some(name) = t.get<pgood.Text>(1)? else { continue }
+        let .Some(name) = t.get<aorta.Text>(1)? else { continue }
         // `only`: a table that inherits is counted for itself.
         let n: Option<i64> = cx.value("select count(*) from only ${name.as_str()?}", ())?
         row(name.as_str()?, n ?? 0)?
@@ -15,11 +15,11 @@ pub fn row_counts(cx: pgood.Context, schema: view str, row: (view str, i64) -> (
 
 /// The columns in which some row has this value, as text, and how many rows do.
 @pg.fn(returns_table: "name, col, rows", stable)
-pub fn where_is(cx: pgood.Context, schema: view str, value: view str, row: (view str, view str, i64) -> () fails E) needs { pgood.Spi, pgood.Mem } fails { pgood.Error, E } {
+pub fn where_is(cx: aorta.Context, schema: view str, value: view str, row: (view str, view str, i64) -> () fails E) needs { aorta.Spi, aorta.Mem } fails { aorta.Error, E } {
     let columns = "select c.oid::regclass::text, quote_ident(attname) from pg_class c join pg_attribute on attrelid = c.oid and attnum > 0 and not attisdropped where relkind = 'r' and relnamespace = $1::regnamespace order by relname, attnum"
     for c in cx.rows(columns, (schema,))? {
-        let .Some(table) = c.get<pgood.Text>(1)? else { continue }
-        let .Some(column) = c.get<pgood.Text>(2)? else { continue }
+        let .Some(table) = c.get<aorta.Text>(1)? else { continue }
+        let .Some(column) = c.get<aorta.Text>(2)? else { continue }
         let n: Option<i64> = cx.value("select count(*) from only ${table.as_str()?} where ${column.as_str()?}::text = $1", (value,))?
         if n is .Some(n) { if n > 0 { row(table.as_str()?, column.as_str()?, n)? } }
     }
@@ -27,18 +27,18 @@ pub fn where_is(cx: pgood.Context, schema: view str, value: view str, row: (view
 
 // ---- tests
 
-@pg.test pub fn every_table_is_counted() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create schema s; create table s.b (n int); create table s.\"A table\" (n int); insert into s.b select generate_series(1, 5)")?
-    pgood.testing.Server.run("create table s.child () inherits (s.b); insert into s.child values (6)")?
-    assert pgood.testing.Server.rows("select * from row_counts('s')")? == [["s.\"A table\"", "0"], ["s.b", "5"], ["s.child", "1"]]
-    assert pgood.testing.Server.error("select * from row_counts('nowhere')")?.sqlstate() == "3F000"
+@pg.test pub fn every_table_is_counted() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create schema s; create table s.b (n int); create table s.\"A table\" (n int); insert into s.b select generate_series(1, 5)")?
+    aorta.testing.Server.run("create table s.child () inherits (s.b); insert into s.child values (6)")?
+    assert aorta.testing.Server.rows("select * from row_counts('s')")? == [["s.\"A table\"", "0"], ["s.b", "5"], ["s.child", "1"]]
+    assert aorta.testing.Server.error("select * from row_counts('nowhere')")?.sqlstate() == "3F000"
 }
-@pg.test pub fn a_value_is_found_in_every_column() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create schema s; create table s.city (id int, name text); create table s.trip (\"From\" text, day date)")?
-    pgood.testing.Server.run("insert into s.city values (1, 'Oslo'), (2, 'It''s'); insert into s.trip values ('Oslo', '2026-05-17'), ('Oslo', null)")?
-    assert pgood.testing.Server.rows("select * from where_is('s', 'Oslo')")? == [["s.city", "name", "1"], ["s.trip", "\"From\"", "2"]]
-    assert pgood.testing.Server.rows("select * from where_is('s', '2026-05-17')")? == [["s.trip", "day", "1"]]
-    assert pgood.testing.Server.rows("select * from where_is('s', '2')")? == [["s.city", "id", "1"]]
-    assert pgood.testing.Server.value("select col from where_is('s', 'It''s')")? == "name"
-    assert pgood.testing.Server.rows("select * from where_is('s', 'Rome')")?.is_empty()
+@pg.test pub fn a_value_is_found_in_every_column() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create schema s; create table s.city (id int, name text); create table s.trip (\"From\" text, day date)")?
+    aorta.testing.Server.run("insert into s.city values (1, 'Oslo'), (2, 'It''s'); insert into s.trip values ('Oslo', '2026-05-17'), ('Oslo', null)")?
+    assert aorta.testing.Server.rows("select * from where_is('s', 'Oslo')")? == [["s.city", "name", "1"], ["s.trip", "\"From\"", "2"]]
+    assert aorta.testing.Server.rows("select * from where_is('s', '2026-05-17')")? == [["s.trip", "day", "1"]]
+    assert aorta.testing.Server.rows("select * from where_is('s', '2')")? == [["s.city", "id", "1"]]
+    assert aorta.testing.Server.value("select col from where_is('s', 'It''s')")? == "name"
+    assert aorta.testing.Server.rows("select * from where_is('s', 'Rome')")?.is_empty()
 }

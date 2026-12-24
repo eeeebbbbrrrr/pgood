@@ -5,7 +5,7 @@ namespace runtime_tests
 @derive(Copy) @repr(C) pub struct Mixed { pub flag: bool, pub small: i16, pub name: [u8; 5], pub inner: Inner, pub big: f64, pub last: i8 }
 
 /// What is written through the pointers is what the whole struct has, so the offsets are those of the compiler.
-@pg.test pub fn pointers_to_fields(cx: pgood.Context) needs { pgsys.Raw } fails { pgood.Error } {
+@pg.test pub fn pointers_to_fields(cx: aorta.Context) needs { pgsys.Raw } fails { aorta.Error } {
     let p: std.ffi.MutPtr<Mixed> = cx.zeroed()?
     Mixed.flag(p).write(true)
     Mixed.small(p).write(-2i16)

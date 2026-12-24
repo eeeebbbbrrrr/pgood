@@ -1,6 +1,6 @@
 # macros
 
-Works out the types of Postgres's macros with arguments, such as `RelationGetRelid(relation)`, so that `bindgen` can make functions of them. The result is `rules/macros.txt`. It runs when PGOOD is developed, never on a user's machine.
+Works out the types of Postgres's macros with arguments, such as `RelationGetRelid(relation)`, so that `bindgen` can make functions of them. The result is `rules/macros.txt`. It runs when Aorta is developed, never on a user's machine.
 
 ```sh
 cd tool && blood build macros.main --release -o macros.out

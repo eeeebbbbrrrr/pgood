@@ -2,7 +2,7 @@ namespace wrong
 
 struct Entry { account: str, amount: i64 }
 fn entries() -> Vec<Entry> { [Entry { account: "a", amount: 1 }] }
-@pg.fn pub fn write_all(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn write_all(cx: aorta.Context) needs { aorta.Spi, aorta.Mem } fails { aorta.Error } {
     for e in entries() { let _ = cx.run("select $1, $2", (e.account, e.amount))? }
 }
 

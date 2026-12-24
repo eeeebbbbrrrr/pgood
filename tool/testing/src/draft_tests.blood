@@ -1,4 +1,4 @@
-/// What `pgood upgrade` writes for one change. That whole versions become equal is tested in a server (testing/live).
+/// What `aorta upgrade` writes for one change. That whole versions become equal is tested in a server (testing/live).
 namespace testing
 
 /// One statement that made a thing of this kind, in both versions, with other properties.

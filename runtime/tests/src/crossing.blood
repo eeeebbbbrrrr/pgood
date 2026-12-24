@@ -4,7 +4,7 @@
 ///
 /// A frame is one call from Postgres into Blood. The program in it may do anything, in any order: call a function that
 /// fails, call one that calls Blood again, make an error of its own, recover, forget to, return, trap, and trap again
-/// while the trap is reported. A trap does not return: Blood calls `blood_host_trap` in pgood.c, which has it reported
+/// while the trap is reported. A trap does not return: Blood calls `blood_host_trap` in aorta.c, which has it reported
 /// and leaves the frame. Two other kinds of frame must not raise: a callback, whose error becomes a warning, and the log
 /// hook, which may only trap or return, and leaves Postgres's error stack alone.
 namespace crossing
@@ -12,7 +12,7 @@ namespace crossing
 @derive(Eq, Hash, Show, Copy) pub enum Kind { None, Postgres, Cancel, Own, Trap, Twice }
 /// The error value that the program holds. `raised`: Postgres has raised it, so it was caught.
 @derive(Eq, Hash, Show, Copy) pub struct Held { pub kind: Kind = Kind.None, pub raised: bool = false }
-/// The macros of pgood.h: PGOOD_ENTER, PGOOD_CALLBACK, PGOOD_LOG.
+/// The macros of aorta.h: AORTA_ENTER, AORTA_CALLBACK, AORTA_LOG.
 @derive(Eq, Hash, Show, Copy) pub enum Entry { Raises, Callback, Log }
 @derive(Eq, Hash, Show, Copy) pub struct Frame {
     pub entry: Entry = Entry.Raises

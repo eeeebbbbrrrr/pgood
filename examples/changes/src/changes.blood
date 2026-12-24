@@ -7,19 +7,19 @@ namespace changes
 pub fn plugin(table: std.ffi.MutPtr<pgsys.OutputPluginCallbacks>) needs { pgapi.OutputPluginCallbacks_table, pgsys.Raw } { table.write(pgapi.OutputPluginCallbacks_table.fill(table.read())) }
 
 pub layer Start: pgapi.OutputPluginCallbacks_startup_cb_calls needs { pgsys.Raw } {
-    fn startup_cb(ctx: pgapi.LogicalDecodingContext, opt: pgapi.OutputPluginOptions, is_init: bool) fails { pgood.Error } {
+    fn startup_cb(ctx: pgapi.LogicalDecodingContext, opt: pgapi.OutputPluginOptions, is_init: bool) fails { aorta.Error } {
         opt.raw().write(pgsys.OutputPluginOptions { output_type: pgsys.OUTPUT_PLUGIN_TEXTUAL_OUTPUT, receive_rewrites: false })
     }
 }
 
-pub layer Each: pgapi.OutputPluginCallbacks_calls needs { pgapi.Transaction, pgapi.Backend, pgapi.Fields, pgood.Mem, pgsys.Raw } {
-    fn begin_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN) fails { pgood.Error } {}
-    fn commit_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN, commit_lsn: pgsys.XLogRecPtr) fails { pgood.Error } {}
-    fn change_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN, relation: pgapi.Relation, change: pgapi.ReorderBufferChange) fails { pgood.Error } {
+pub layer Each: pgapi.OutputPluginCallbacks_calls needs { pgapi.Transaction, pgapi.Backend, pgapi.Fields, aorta.Mem, pgsys.Raw } {
+    fn begin_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN) fails { aorta.Error } {}
+    fn commit_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN, commit_lsn: pgsys.XLogRecPtr) fails { aorta.Error } {}
+    fn change_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN, relation: pgapi.Relation, change: pgapi.ReorderBufferChange) fails { aorta.Error } {
         let c = change.get()
         let (old, new) = (tuple(c.data.tp.oldtuple), tuple(c.data.tp.newtuple))
         let what = match c.action { pgsys.REORDER_BUFFER_CHANGE_INSERT => "insert", pgsys.REORDER_BUFFER_CHANGE_UPDATE => "update", _ => "delete" }
-        pgood.here().cx().scratch() { cx => cx.enter() {
+        aorta.here().cx().scratch() { cx => cx.enter() {
             let line = "{\"${what}\":${std.json.encode(name_of(relation)?)}"
             if !old.is_null() { line.push(",\"old\":${json(relation, old)?}") }
             if !new.is_null() { line.push(",\"new\":${json(relation, new)?}") }
@@ -38,25 +38,25 @@ pub layer Each: pgapi.OutputPluginCallbacks_calls needs { pgapi.Transaction, pga
 @pg.only(max: 16) fn tuple(t: std.ffi.MutPtr<pgsys.ReorderBufferTupleBuf>) -> std.ffi.MutPtr<pgsys.HeapTupleData> needs { pgsys.Raw } { if t.is_null() { std.ffi.MutPtr.null() } else { pgsys.ReorderBufferTupleBuf.tuple(t) } }
 @pg.only(min: 17) fn tuple(t: std.ffi.MutPtr<pgsys.HeapTupleData>) -> std.ffi.MutPtr<pgsys.HeapTupleData> { t }
 
-fn name_of(relation: pgapi.Relation) -> str needs { pgapi.Transaction, pgapi.Fields, pgsys.Raw } fails { pgood.Error } {
+fn name_of(relation: pgapi.Relation) -> str needs { pgapi.Transaction, pgapi.Fields, pgsys.Raw } fails { aorta.Error } {
     let r = relation.get().rd_rel
-    "${pgood.c_text(pgsys.get_namespace_name(r.read().relnamespace)?.raw())}.${pgood.c_text(pgsys.FormData_pg_class.relname(r).raw())}"
+    "${aorta.c_text(pgsys.get_namespace_name(r.read().relnamespace)?.raw())}.${aorta.c_text(pgsys.FormData_pg_class.relname(r).raw())}"
 }
 /// The row, as `row_to_json` makes it.
-fn json(relation: pgapi.Relation, t: std.ffi.MutPtr<pgsys.HeapTupleData>) -> str needs { pgapi.Transaction, pgapi.Fields, pgsys.Raw } fails { pgood.Error } {
+fn json(relation: pgapi.Relation, t: std.ffi.MutPtr<pgsys.HeapTupleData>) -> str needs { pgapi.Transaction, pgapi.Fields, pgsys.Raw } fails { aorta.Error } {
     let columns = relation.get().rd_att
-    let here = pgood.here()
+    let here = aorta.here()
     let n = columns.read().natts.to_u64()
     let values = here.cx().place_all([pgsys.Datum { v: 0 } for _ in 0..n])?
     let nulls = here.cx().place_all([false for _ in 0..n])?
     pgsys.heap_deform_tuple(t, columns, values, nulls)?
     for i in 0..n { if !nulls.read_at(i) && elsewhere(columns, i, values.read_at(i))? { nulls.add(i).write(true) } }
     let out = pgsys.OidFunctionCall1Coll(pgsys.Oid { v: pgsys.F_ROW_TO_JSON_RECORD.to_u32() }, pgsys.Oid { v: 0 }, pgsys.heap_copy_tuple_as_datum(pgsys.heap_form_tuple(columns, values, nulls)?, columns)?)?
-    pgood.c_text(pgsys.text_to_cstring(std.ffi.MutPtr.from_raw(out.v))?.raw())
+    aorta.c_text(pgsys.text_to_cstring(std.ffi.MutPtr.from_raw(out.v))?.raw())
 }
 /// An update does not log a long value that it left as it was. All there is then is where the table has it, and here the table
 /// cannot be read. It comes out as null.
-fn elsewhere(columns: std.ffi.MutPtr<pgsys.TupleDescData>, i: u64, value: pgsys.Datum) -> bool needs { pgsys.Raw } fails { pgood.Error } {
+fn elsewhere(columns: std.ffi.MutPtr<pgsys.TupleDescData>, i: u64, value: pgsys.Datum) -> bool needs { pgsys.Raw } fails { aorta.Error } {
     if pgsys.TupleDescAttr(columns, i.to_i32()).read().attlen != -1 { return false }
     let v = std.ffi.MutPtr.from_raw<u8>(value.v)
     v.read() == 1 && v.read_at(1) == pgsys.VARTAG_ONDISK.to_u8()
@@ -64,8 +64,8 @@ fn elsewhere(columns: std.ffi.MutPtr<pgsys.TupleDescData>, i: u64, value: pgsys.
 
 // ---- tests
 
-@pg.test(isolated, conf: "wal_level=logical, output_plugin_libraries=changes") pub fn what_is_committed_comes_out() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated, conf: "wal_level=logical, output_plugin_libraries=changes") pub fn what_is_committed_comes_out() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run("create table visit (id int primary key, page text)")?
     s.run("select pg_create_logical_replication_slot('mine', 'changes')")?
     s.run("insert into visit values (1, 'home')")?
@@ -78,4 +78,4 @@ fn elsewhere(columns: std.ffi.MutPtr<pgsys.TupleDescData>, i: u64, value: pgsys.
     s.run("update visit set id = 4")?
     assert read(mut s)?[1] == ["{\"update\":\"public.visit\",\"old\":{\"id\":3,\"page\":null},\"new\":{\"id\":4,\"page\":null}}"]
 }
-fn read(mut s: pgood.testing.Session) -> Vec<Vec<str>> needs { pgood.testing.Sessions } fails { pgood.Error } { s.rows("select data from pg_logical_slot_get_changes('mine', null, null)")? }
+fn read(mut s: aorta.testing.Session) -> Vec<Vec<str>> needs { aorta.testing.Sessions } fails { aorta.Error } { s.rows("select data from pg_logical_slot_get_changes('mine', null, null)")? }

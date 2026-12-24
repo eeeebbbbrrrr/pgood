@@ -1,5 +1,5 @@
 /// @pg.type on a struct of views: how its fields are stored one by one, and the Blood that makes such a struct from a stored
-/// value without a copy, and a stored value from the struct (03, section 9.2). The form itself is in runtime/pgood/laid.blood.
+/// value without a copy, and a stored value from the struct (03, section 9.2). The form itself is in runtime/aorta/laid.blood.
 namespace schema
 
 /// A field, or one of a struct inside the struct: `path` is `.head.count`. A number is `at` bytes after the first one, and has
@@ -14,7 +14,7 @@ pub fn Layout.align(l: Layout) -> str { if l.slots.any({ s => s.list && s.size >
 
 /// The size of what is stored as it is.
 priv fn number_size(t: str) -> Option<u64> {
-    match t { "std.Uuid" | "pgood.Interval" => .Some(16), "pgood.Time" | "pgood.Timestamp" | "pgood.TimestampTz" => .Some(8), "pgood.Date" => .Some(4), _ => if t.starts_with("[") { .None } else { .Some(plain_size(t)?.0) } }
+    match t { "std.Uuid" | "aorta.Interval" => .Some(16), "aorta.Time" | "aorta.Timestamp" | "aorta.TimestampTz" => .Some(8), "aorta.Date" => .Some(4), _ => if t.starts_with("[") { .None } else { .Some(plain_size(t)?.0) } }
 }
 pub fn Owns.layout(mut o: Owns, fields: Vec<Field>, owned: str) -> Layout {
     let l = Layout { owned: owned.clone() }
@@ -40,7 +40,7 @@ priv fn Owns.lay(mut o: Owns, mut l: Layout, fields: Vec<Field>, prefix: str, wi
     }
 }
 
-/// Blood that makes a `t` of `r_`, a pgood.Laid.
+/// Blood that makes a `t` of `r_`, an aorta.Laid.
 pub fn Owns.laid_value(o: Owns, t: str, l: Layout) -> str { let at: u64 = 0
     o.laid_struct(t, l, mut at, false) }
 /// `head`: the last field stays empty.
@@ -52,15 +52,15 @@ priv fn Owns.laid_struct(o: Owns, t: str, l: Layout, mut at: u64, head: bool) ->
         let s = l.slots[at]
         at += 1
         let last = !(l.slots[at..].any { s => s.list })
-        let one = if head && last && s.list { if s.typ == "view str" { "\"\"" } else { "[]" } } else if s.typ == "view str" { "pgood.laid_text(cx_, mut r_, $last)?" } else if s.list { "pgood.laid_list<${s.typ}>(cx_, mut r_, $last)?" } else if s.typ == "bool" { "pgood.laid_number<u8>(r_, ${s.at}) != 0" } else { "pgood.laid_number<${s.typ}>(r_, ${s.at})" }
-        out.push("${f.name}: ${match s.flag { .Some(n) => "{ let v_ = $one; if pgood.laid_number<u8>(r_, $n) != 0 { .Some(v_) } else { .None } }", .None => one }}")
+        let one = if head && last && s.list { if s.typ == "view str" { "\"\"" } else { "[]" } } else if s.typ == "view str" { "aorta.laid_text(cx_, mut r_, $last)?" } else if s.list { "aorta.laid_list<${s.typ}>(cx_, mut r_, $last)?" } else if s.typ == "bool" { "aorta.laid_number<u8>(r_, ${s.at}) != 0" } else { "aorta.laid_number<${s.typ}>(r_, ${s.at})" }
+        out.push("${f.name}: ${match s.flag { .Some(n) => "{ let v_ = $one; if aorta.laid_number<u8>(r_, $n) != 0 { .Some(v_) } else { .None } }", .None => one }}")
     }
     "$t { ${std.text.join(out, ", ")} }"
 }
-pub fn Owns.laid_word(o: Owns, t: str, l: Layout, w: str) -> str { "{ let r_ = pgood.laid_in($w, ${l.fixed}, ${l.lists()}, ${l.aligned()})?; ${o.laid_value(t, l)} }" }
-/// The type in `pgood.Stored<geo.Path>`, if it is one that can be read in pieces.
+pub fn Owns.laid_word(o: Owns, t: str, l: Layout, w: str) -> str { "{ let r_ = aorta.laid_in($w, ${l.fixed}, ${l.lists()}, ${l.aligned()})?; ${o.laid_value(t, l)} }" }
+/// The type in `aorta.Stored<geo.Path>`, if it is one that can be read in pieces.
 pub fn Owns.in_pieces(o: Owns, t: str) -> Option<(str, Layout)> {
-    let of = inside(t, "pgood.Stored<", ">")?
+    let of = inside(t, "aorta.Stored<", ">")?
     match o.form(of)? { .Laid { layout } => if layout.ending().is_empty() { .None } else { .Some((of, layout)) }, _ => .None }
 }
 /// Whether the last field is a text or bytes that are always there: the trait that says so.
@@ -69,11 +69,11 @@ priv fn Layout.ending(l: Layout) -> str {
     for s in l.slots { if s.list { last = s.clone() } }
     if last.flag.is_some() { "" } else if last.typ == "view str" { "Text" } else if last.typ == "u8" { "Bytes" } else { "" }
 }
-/// Blood that makes a pgood.Stored of the datum `w`, which nobody has fetched.
+/// Blood that makes an aorta.Stored of the datum `w`, which nobody has fetched.
 pub fn Owns.laid_pieces(o: Owns, t: str, l: Layout, w: str) -> str {
     let sizes = std.text.join(["${s.size}u64" for s in l.slots.filter({ s => s.list })], ", ")
     let at: u64 = 0
-    "{ let r_ = pgood.laid_start($w, ${l.fixed}, [$sizes], ${l.aligned()})?; let head_ = ${o.laid_struct(t, l, mut at, true)}; pgood.in_pieces<$t>(cx_, head_, $w, r_)? }"
+    "{ let r_ = aorta.laid_start($w, ${l.fixed}, [$sizes], ${l.aligned()})?; let head_ = ${o.laid_struct(t, l, mut at, true)}; aorta.in_pieces<$t>(cx_, head_, $w, r_)? }"
 }
 /// Blood that stores `x`, which can be the struct of views or the one that owns its fields.
 pub fn laid_out(l: Layout, x: str) -> str {
@@ -81,29 +81,29 @@ pub fn laid_out(l: Layout, x: str) -> str {
     let puts = ""
     for s in l.slots {
         let t = if s.typ == "view str" { "u8" } else { s.typ.clone() }
-        let put = if s.list { "" } else if t == "bool" { "pgood.laid_put<u8>(d_, ${s.at}, if v_ { 1u8 } else { 0u8 }); " } else { "pgood.laid_put<$t>(d_, ${s.at}, v_); " }
+        let put = if s.list { "" } else if t == "bool" { "aorta.laid_put<u8>(d_, ${s.at}, if v_ { 1u8 } else { 0u8 }); " } else { "aorta.laid_put<$t>(d_, ${s.at}, v_); " }
         if s.list { parts.push(part_of(s, t, x)) }
-        if s.flag is .Some(n) { puts.push("if $x${s.path} is .Some(v_) { pgood.laid_put<u8>(d_, $n, 1u8); $put}; ") } else if !s.list { puts.push("{ let v_ = $x${s.path}; $put}; ") }
+        if s.flag is .Some(n) { puts.push("if $x${s.path} is .Some(v_) { aorta.laid_put<u8>(d_, $n, 1u8); $put}; ") } else if !s.list { puts.push("{ let v_ = $x${s.path}; $put}; ") }
     }
-    "{ let d_ = pgood.laid_out(${l.fixed}, [${std.text.join(parts, ", ")}])?; ${puts}d_ }"
+    "{ let d_ = aorta.laid_out(${l.fixed}, [${std.text.join(parts, ", ")}])?; ${puts}d_ }"
 }
 /// Blood for whether `x` has the fields of the argument `a`, where they are there.
 pub fn laid_whole(l: Layout, x: str, a: str) -> str {
     let (parts, same): (Vec<str>, str) = ([], "")
     for s in l.slots {
         let t = if s.typ == "view str" { "u8" } else { s.typ.clone() }
-        let has = if s.list { "true" } else if t == "bool" { "pgood.laid_has($a, ${s.at}, [if v_ { 1u8 } else { 0u8 }])" } else { "pgood.laid_has($a, ${s.at}, pgood.bytes_of<$t>(v_))" }
+        let has = if s.list { "true" } else if t == "bool" { "aorta.laid_has($a, ${s.at}, [if v_ { 1u8 } else { 0u8 }])" } else { "aorta.laid_has($a, ${s.at}, aorta.bytes_of<$t>(v_))" }
         if s.list { parts.push(part_of(s, t, x)) }
-        if s.flag is .Some(n) { same.push(" && (match $x${s.path} { .Some(v_) => pgood.laid_has($a, $n, [1u8]) && $has, .None => pgood.laid_has($a, $n, [0u8]) })") } else if !s.list { same.push(" && { let v_ = $x${s.path}; $has }") }
+        if s.flag is .Some(n) { same.push(" && (match $x${s.path} { .Some(v_) => aorta.laid_has($a, $n, [1u8]) && $has, .None => aorta.laid_has($a, $n, [0u8]) })") } else if !s.list { same.push(" && { let v_ = $x${s.path}; $has }") }
     }
-    "pgood.laid_is($a, ${a}_1, ${l.fixed}, [${std.text.join(parts, ", ")}])$same"
+    "aorta.laid_is($a, ${a}_1, ${l.fixed}, [${std.text.join(parts, ", ")}])$same"
 }
-priv fn part_of(s: Slot, t: str, x: str) -> str { if s.flag.is_some() { "match $x${s.path} { .Some(v_) => pgood.part<$t>(v_), .None => pgood.no_part<$t>() }" } else { "pgood.part<$t>($x${s.path})" } }
+priv fn part_of(s: Slot, t: str, x: str) -> str { if s.flag.is_some() { "match $x${s.path} { .Some(v_) => aorta.part<$t>(v_), .None => aorta.no_part<$t>() }" } else { "aorta.part<$t>($x${s.path})" } }
 /// Blood that compares `x_` and `y_` field by field, in the order in which they are written.
 pub fn laid_order(l: Layout) -> str {
     let out = ""
     for s in l.slots {
-        let how = if s.typ == "view str" { "pgood.compare_text" } else if s.list { "pgood.compare_lists<${s.typ}>" } else { "pgood.compare<${s.typ}>" }
+        let how = if s.typ == "view str" { "aorta.compare_text" } else if s.list { "aorta.compare_lists<${s.typ}>" } else { "aorta.compare<${s.typ}>" }
         let (x, y) = ("x_${s.path}", "y_${s.path}")
         out.push(if s.flag.is_some() { "match ($x, $y) { (.Some(a_), .Some(b_)) => $how(a_, b_), (.None, .None) => 0, (.None, _) => 1, _ => -1 }" } else { "$how($x, $y)" })
         out.push("; if c_ != 0 { return c_ }; c_ = ")
@@ -114,13 +114,13 @@ pub fn laid_order(l: Layout) -> str {
 pub fn laid_key(l: Layout) -> Option<str> {
     let out = ""
     for s in l.slots {
-        if s.typ == "pgood.Interval" { return .None }
-        let add = if s.typ == "f64" || s.typ == "f32" { "pgood.key_${s.typ}(mut k_, ${if s.list { "v_" } else { "[v_]" }})" } else if s.typ == "view str" { "pgood.key_part<u8>(mut k_, v_)" } else { "pgood.key_part<${s.typ}>(mut k_, ${if s.list { "v_" } else { "[v_]" }})" }
+        if s.typ == "aorta.Interval" { return .None }
+        let add = if s.typ == "f64" || s.typ == "f32" { "aorta.key_${s.typ}(mut k_, ${if s.list { "v_" } else { "[v_]" }})" } else if s.typ == "view str" { "aorta.key_part<u8>(mut k_, v_)" } else { "aorta.key_part<${s.typ}>(mut k_, ${if s.list { "v_" } else { "[v_]" }})" }
         out.push(if s.flag.is_some() { "if x${s.path} is .Some(v_) { $add } else { k_.push(0) }; " } else { "{ let v_ = x${s.path}; $add }; " })
     }
     .Some("{ let k_: Vec<u8> = []; ${out}k_ }")
 }
-/// Code that pgood adds to the author's own, in the namespace of the type that it is about: `Walk.builder` is a function of
+/// Code that aorta adds to the author's own, in the namespace of the type that it is about: `Walk.builder` is a function of
 /// `geo` if `Walk` is.
 pub struct Beside { pub all: Map<str, str> = Map.new() }
 pub fn Beside.push(mut b: Beside, path: str, text: str) {
@@ -134,22 +134,22 @@ pub fn files_beside(parts: Vec<Beside>) -> Vec<(str, str)> {
     for b in parts { for (space, text) in b.all.entries() { whole.push("$space.", text) } }
     let names: Vec<str> = [k.clone() for k in whole.all.keys()]
     names.sort()
-    [("src/pgood_${n.replace(".", "_")}_types.blood", "namespace $n\n${whole.all.get_cloned(n) ?? ""}") for n in names]
+    [("src/aorta_${n.replace(".", "_")}_types.blood", "namespace $n\n${whole.all.get_cloned(n) ?? ""}") for n in names]
 }
 
 /// Whether two values are equal exactly if their bytes are. `-0.0` is equal to `0.0`.
-pub fn Layout.exact(l: Layout) -> bool { !(l.slots.any { s => s.typ == "f64" || s.typ == "f32" || s.typ == "pgood.Interval" }) }
+pub fn Layout.exact(l: Layout) -> bool { !(l.slots.any { s => s.typ == "f64" || s.typ == "f32" || s.typ == "aorta.Interval" }) }
 
 /// What the author's namespace gets: which types can be read in pieces.
 pub fn Owns.endings(o: Owns, mut out: Beside) {
     for (p, layout) in o.all_laid() { let e = layout.ending()
-        if !e.is_empty() { out.push(p, "impl pgood.EndsIn$e for $p { fn ends_in_${std.text.lower(e)}() -> bool { true } }\n") } }
+        if !e.is_empty() { out.push(p, "impl aorta.EndsIn$e for $p { fn ends_in_${std.text.lower(e)}() -> bool { true } }\n") } }
 }
 /// And `Store.from_datum(cx, d)`, for code that has a Datum in its hands, such as an index method. `Store.stored_from_datum` is the
 /// same for a value that is read in pieces.
 pub fn Owns.from_datums(o: Owns, mut out: Beside) {
-    for (p, layout) in o.all_laid() { out.push(p, "/// `d` must be a `$p`, and last as long as `cx`.\npub fn ${p[(p.rfind(".") ?? 0) + 1..]}.from_datum(cx_: pgood.Context, d: pgsys.Datum) -> $p from { cx_ } needs { pgsys.Raw } fails { pgood.Error } { ${o.laid_word(p, layout, "d.v")} }\n")
-        if !layout.ending().is_empty() { out.push(p, "/// The same, to be read in pieces.\npub fn ${p[(p.rfind(".") ?? 0) + 1..]}.stored_from_datum(cx_: pgood.Context, d: pgsys.Datum) -> pgood.Stored<$p> from { cx_ } needs { pgsys.Raw } fails { pgood.Error } { ${o.laid_pieces(p, layout, "d.v")} }\n") } }
+    for (p, layout) in o.all_laid() { out.push(p, "/// `d` must be a `$p`, and last as long as `cx`.\npub fn ${p[(p.rfind(".") ?? 0) + 1..]}.from_datum(cx_: aorta.Context, d: pgsys.Datum) -> $p from { cx_ } needs { pgsys.Raw } fails { aorta.Error } { ${o.laid_word(p, layout, "d.v")} }\n")
+        if !layout.ending().is_empty() { out.push(p, "/// The same, to be read in pieces.\npub fn ${p[(p.rfind(".") ?? 0) + 1..]}.stored_from_datum(cx_: aorta.Context, d: pgsys.Datum) -> aorta.Stored<$p> from { cx_ } needs { pgsys.Raw } fails { aorta.Error } { ${o.laid_pieces(p, layout, "d.v")} }\n") } }
 }
 /// And `Store.builder(cx, room)`, which writes a value where Postgres will read it. It has a method for each field. Those for texts
 /// and lists add to the field, so they are called in the order of the fields.
@@ -157,25 +157,25 @@ pub fn Owns.builders(o: Owns, mut out: Beside) {
     for (p, l) in o.all_laid() {
         let name = "${p[(p.rfind(".") ?? 0) + 1..]}Builder"
         let sizes = "[${std.text.join(["${s.size}u64" for s in l.slots if s.list], ", ")}]"
-        let does = "needs { pgood.Mem } fails { pgood.Error }"
-        out.push(p, "/// A `$p` still being written. The fields that are not written are 0, empty, or `.None`.\npub struct $name { priv m: pgood.Making }\n/// `room`: a guess at the bytes of all texts and lists. One that is too low costs a move.\npub fn ${p[(p.rfind(".") ?? 0) + 1..]}.builder(cx_: pgood.Context, room: u64) -> $name from { cx_ } $does { $name { m: pgood.Mem.making(cx_, ${l.fixed}, $sizes, room)? } }\n")
+        let does = "needs { aorta.Mem } fails { aorta.Error }"
+        out.push(p, "/// A `$p` still being written. The fields that are not written are 0, empty, or `.None`.\npub struct $name { priv m: aorta.Making }\n/// `room`: a guess at the bytes of all texts and lists. One that is too low costs a move.\npub fn ${p[(p.rfind(".") ?? 0) + 1..]}.builder(cx_: aorta.Context, room: u64) -> $name from { cx_ } $does { $name { m: aorta.Mem.making(cx_, ${l.fixed}, $sizes, room)? } }\n")
         let part: u64 = 0
         for i in 0..l.slots.len() {
             let s = l.slots[i].clone()
             let method = s.path.clone().replace(".", "_")
-            let there = match s.flag { .Some(n) => "pgood.Mem.making_number(b.m, $n, pgood.Plain.numbers([1u8])); ", .None => "" }
-            let (x, add) = if !s.list { (s.typ.clone(), "pgood.Mem.making_number(b.m, ${s.at}, pgood.Plain.numbers([x]))") } else if s.size == 1 && (s.typ == "view str" || s.typ == "u8") { (if s.typ == "u8" { "[u8]" } else { "str" }, "pgood.Mem.making_part(mut b.m, $sizes, $part, x)?") } else { ("[${s.typ}]", "pgood.Mem.making_numbers(mut b.m, $sizes, $part, pgood.Plain.numbers(x))?") }
-            if s.list && (["u8", "bool", "i16", "i32", "i64", "f32", "f64", "pgsys.Oid", "pgood.Date", "pgood.Timestamp", "pgood.TimestampTz"].any { t => t == s.typ }) {
-                out.push(p, "/// `n` more elements, which are 0 until `body` writes them.\npub fn $name.${method[1..]}_in_place(mut b: $name, n: u64, body: (mut [${s.typ}]) -> () fails E) needs { pgood.Mem } fails { pgood.Error, E } { ${there}pgood.fill_part<${s.typ}>(mut b.m, $sizes, $part, n) { x => body(mut x)? }? }\n")
+            let there = match s.flag { .Some(n) => "aorta.Mem.making_number(b.m, $n, aorta.Plain.numbers([1u8])); ", .None => "" }
+            let (x, add) = if !s.list { (s.typ.clone(), "aorta.Mem.making_number(b.m, ${s.at}, aorta.Plain.numbers([x]))") } else if s.size == 1 && (s.typ == "view str" || s.typ == "u8") { (if s.typ == "u8" { "[u8]" } else { "str" }, "aorta.Mem.making_part(mut b.m, $sizes, $part, x)?") } else { ("[${s.typ}]", "aorta.Mem.making_numbers(mut b.m, $sizes, $part, aorta.Plain.numbers(x))?") }
+            if s.list && (["u8", "bool", "i16", "i32", "i64", "f32", "f64", "pgsys.Oid", "aorta.Date", "aorta.Timestamp", "aorta.TimestampTz"].any { t => t == s.typ }) {
+                out.push(p, "/// `n` more elements, which are 0 until `body` writes them.\npub fn $name.${method[1..]}_in_place(mut b: $name, n: u64, body: (mut [${s.typ}]) -> () fails E) needs { aorta.Mem } fails { aorta.Error, E } { ${there}aorta.fill_part<${s.typ}>(mut b.m, $sizes, $part, n) { x => body(mut x)? }? }\n")
             }
             if s.list { part += 1 }
             out.push(p, "@inline pub fn $name.${method[1..]}(mut b: $name, x: $x) $does { $there$add }\n")
         }
-        out.push(p, "pub fn $name.finish(move b: $name) -> pgood.Made<$p> from { b } $does { let $name { m } = move b\n    pgood.making_of<$p>(move m, $sizes)? }\n")
+        out.push(p, "pub fn $name.finish(move b: $name) -> aorta.Made<$p> from { b } $does { let $name { m } = move b\n    aorta.making_of<$p>(move m, $sizes)? }\n")
     }
 }
-/// The type in `pgood.Made<geo.Path>`.
-pub fn Owns.made_of(o: Owns, t: str) -> Option<str> { let of = inside(t, "pgood.Made<", ">")?
+/// The type in `aorta.Made<geo.Path>`.
+pub fn Owns.made_of(o: Owns, t: str) -> Option<str> { let of = inside(t, "aorta.Made<", ">")?
     if o.form(of) is .Some(.Laid { .. }) { .Some(of) } else { .None } }
 priv fn Owns.all_laid(o: Owns) -> Vec<(str, Layout)> {
     let paths: Vec<str> = [k.clone() for k in o.all.keys()]

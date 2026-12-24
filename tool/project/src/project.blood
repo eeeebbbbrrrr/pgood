@@ -1,7 +1,7 @@
-/// The author's project: pgood.toml and package.blood (06, section 3.3).
+/// The author's project: aorta.toml and package.blood (06, section 3.3).
 namespace project
 
-/// `create`: extensions that `pgood run` creates first. `conf`: settings of the development server.
+/// `create`: extensions that `aorta run` creates first. `conf`: settings of the development server.
 @derive(Eq, Show) pub struct Settings {
     pub versions: Vec<u32>, pub usual: u32
     pub control: schema.Control = schema.Control { name: "", version: "0.1.0" }
@@ -11,20 +11,20 @@ namespace project
 }
 pub struct Project { pub root: str, pub name: str, pub settings: Settings }
 
-/// The nearest directory at or above `from` that has a pgood.toml.
+/// The nearest directory at or above `from` that has an aorta.toml.
 pub fn find_project(from: str) -> Project needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
     let root = std.sys.Fs.resolve(from)?
-    while !std.sys.Fs.exists("$root/pgood.toml")? {
+    while !std.sys.Fs.exists("$root/aorta.toml")? {
         let up = base.above(root)
-        if up == root { fail base.Stop { code: 2, why: "no pgood.toml here or in any directory above. Start a project with: pgood new my_extension" } }
+        if up == root { fail base.Stop { code: 2, why: "no aorta.toml here or in any directory above. Start a project with: aorta new my_extension" } }
         root = up
     }
-    let settings = settings_of(base.read("$root/pgood.toml")?)?
+    let settings = settings_of(base.read("$root/aorta.toml")?)?
     let .Some(name) = package_name(base.read("$root/package.blood")?) else { fail base.Stop { code: 2, why: "$root/package.blood has no name" } }
     for i in 0..settings.more.include_dirs.len() { let d = settings.more.include_dirs[i].clone(); if !d.starts_with("/") { settings.more.include_dirs[i] = "$root/$d" } }
     if settings.control.name.is_empty() { settings.control.name = name.clone() }
     let bad = settings.control.problems()
-    if !bad.is_empty() { fail base.Stop { code: 2, why: "pgood.toml: [extension] ${std.text.join(bad, "\npgood.toml: [extension] ")}" } }
+    if !bad.is_empty() { fail base.Stop { code: 2, why: "aorta.toml: [extension] ${std.text.join(bad, "\naorta.toml: [extension] ")}" } }
     Project { root, name, settings }
 }
 
@@ -36,20 +36,20 @@ pub fn package_name(manifest: str) -> Option<str> {
     .None
 }
 
-priv fn wrong(why: str) -> base.Stop { base.Stop { code: 2, why: "pgood.toml: $why" } }
+priv fn wrong(why: str) -> base.Stop { base.Stop { code: 2, why: "aorta.toml: $why" } }
 /// Unknown keys are errors.
 pub fn settings_of(text: str) -> Settings fails { base.Stop } {
     let doc = toml.parse(text) catch { e => fail wrong("line ${e.line}, column ${e.col}: ${e.msg}") }
     let s = Settings { versions: [], usual: 0 }
     let .Table { entries } = doc else { fail wrong("not a table") }
     for section in entries {
-        if section.key == "pgood" {
-            let wanted = words("pgood", section.value)?
-            if wanted != base.VERSION { fail base.Stop { code: 2, why: "pgood.toml:${line_of(text, "", "pgood")}: ${base.other_version(wanted)}" } }
+        if section.key == "aorta" {
+            let wanted = words("aorta", section.value)?
+            if wanted != base.VERSION { fail base.Stop { code: 2, why: "aorta.toml:${line_of(text, "", "aorta")}: ${base.other_version(wanted)}" } }
             continue
         }
         let .Table { entries: keys } = section.value else { fail unknown(section.key, [k.clone() for k in KEYS]) }
-        for k in keys { s.set("${section.key}.${k.key}", k.value) catch { base.Stop { why, .. } => fail base.Stop { code: 2, why: why.replace("pgood.toml:", "pgood.toml:${line_of(text, section.key, k.key)}:") } } }
+        for k in keys { s.set("${section.key}.${k.key}", k.value) catch { base.Stop { why, .. } => fail base.Stop { code: 2, why: why.replace("aorta.toml:", "aorta.toml:${line_of(text, section.key, k.key)}:") } } }
         if keys.is_empty() && !(KEYS.any { k => k.starts_with("${section.key}.") }) { fail unknown("[${section.key}]", ["[extension]", "[postgres]", "[run]", "[test]", "[bindings]"]) }
     }
     if s.versions.is_empty() { fail wrong("[postgres] needs `versions`, such as [17, 18]") }

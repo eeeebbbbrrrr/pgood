@@ -5,13 +5,13 @@ namespace changed
 @pg.composite pub struct Piece { product: str, quantity: i32 }
 @pg.domain(check: "VALUE BETWEEN 0 AND 100") pub type Share = i32 where self >= 0 && self <= 100
 @pg.type @derive(Copy, Eq, Ord) @repr(C) pub struct Code { n: i64 }
-impl pgood.InOut for Code {
-    fn parse(s: str) -> Code fails { pgood.Error } { Code { n: std.num.parse_i64(s) catch { _ => fail pgood.Error.new(pgsys.ERRCODE_INVALID_TEXT_REPRESENTATION, "no code: $s") } } }
+impl aorta.InOut for Code {
+    fn parse(s: str) -> Code fails { aorta.Error } { Code { n: std.num.parse_i64(s) catch { _ => fail aorta.Error.new(pgsys.ERRCODE_INVALID_TEXT_REPRESENTATION, "no code: $s") } } }
     fn print(x: Code) -> str { "${x.n}" }
 }
 @pg.type @derive(Copy) @repr(C) pub struct Dead { n: i64 }
-impl pgood.InOut for Dead {
-    fn parse(_s: str) -> Dead fails { pgood.Error } { Dead { n: 1 } }
+impl aorta.InOut for Dead {
+    fn parse(_s: str) -> Dead fails { aorta.Error } { Dead { n: 1 } }
     fn print(x: Dead) -> str { "${x.n}" }
 }
 @pg.fn pub fn of_dead(d: Dead) -> i64 { d.n }

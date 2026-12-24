@@ -43,11 +43,11 @@ In `repeatable read` and `serializable` a transaction may not see what was commi
 
 ## What it shows
 
-About PGOOD:
+About Aorta:
 
 - **Queries from a function.** `cx.rows` locks both rows and reads them, and `cx.run` changes them. The values go in as arguments, not into the text.
 - **A domain for the amount.** `cents` is a `bigint` above zero. SQL refuses a transfer of -5 before the function is called.
-- **Tests with two sessions.** `@pg.test(isolated)` and `pgood.testing.session()` run the race itself: the second transfer waits for the first.
+- **Tests with two sessions.** `@pg.test(isolated)` and `aorta.testing.session()` run the race itself: the second transfer waits for the first.
 - **Errors with an SQLSTATE and a detail.** Each reason to refuse has its own.
 
 About [Blood](https://blood-lang.org):
@@ -57,39 +57,39 @@ About [Blood](https://blood-lang.org):
 
 ## Before you start
 
-You need `pgood` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
+You need `aorta` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
 
 ```sh
-pgood init 18
+aorta init 18
 ```
 
 ## Run it
 
 ```sh
 cd examples/bank
-pgood run
+aorta run
 ```
 
 This builds the extension, creates it in a development server that belongs to this checkout, and opens `psql`. Try the statements above. The first build takes about a minute, later ones seconds.
 
 ```sh
-pgood run -c "select * from account"  # one statement, without psql
-pgood run 17                          # on another major, after `pgood init 17`
-pgood stop                            # stop the server
+aorta run -c "select * from account"  # one statement, without psql
+aorta run 17                          # on another major, after `aorta init 17`
+aorta stop                            # stop the server
 ```
 
 ## Test it
 
 ```sh
-pgood test
+aorta test
 ```
 
 This runs the model without a server, and the tests at the end of `bank.blood`, marked `@pg.test`, in a server that is made for the run and removed after it. The development server is not touched.
 
 ```sh
-pgood test proved     # only the proof
-pgood test all        # on Postgres 15 to 19, after `pgood init all`
-pgood test --release  # with the build that `pgood install` makes
+aorta test proved     # only the proof
+aorta test all        # on Postgres 15 to 19, after `aorta init all`
+aorta test --release  # with the build that `aorta install` makes
 ```
 
 To see a proof fail, move `.Look` in front of the locks in the first test.

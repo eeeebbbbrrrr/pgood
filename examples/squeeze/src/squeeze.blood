@@ -8,7 +8,7 @@ const HEAD: u64 = 5
 
 /// Never more than five bytes longer than what it is given.
 @pg.fn(immutable, parallel_safe)
-pub fn squeeze(b: [u8]) -> Vec<u8> needs { pgsys.Raw } fails { pgood.Error } {
+pub fn squeeze(b: [u8]) -> Vec<u8> needs { pgsys.Raw } fails { aorta.Error } {
     let out: Vec<u8> = [0u8 for _ in 0..HEAD + b.len() + 4]             // pglz may write four more than it was given
     let n = pgsys.pglz_compress(at(b, 0), b.len().to_i32(), at(out, HEAD), pgsys.Globals.PGLZ_strategy_default().read())?
     // Not every value gets shorter.
@@ -20,15 +20,15 @@ pub fn squeeze(b: [u8]) -> Vec<u8> needs { pgsys.Raw } fails { pgood.Error } {
 }
 /// What `squeeze` was given.
 @pg.fn(immutable, parallel_safe)
-pub fn unsqueeze(b: [u8]) -> Vec<u8> needs { pgsys.Raw } fails { pgood.Error } {
+pub fn unsqueeze(b: [u8]) -> Vec<u8> needs { pgsys.Raw } fails { aorta.Error } {
     let Some((packed, len)) = read_head(b) else { fail damaged() }
     if !packed { if b.len() - HEAD != len { fail damaged() } else { return b[HEAD..].to_vec() } }
     let out: Vec<u8> = [0u8 for _ in 0..len]
     if pgsys.pglz_decompress(at(b, HEAD), (b.len() - HEAD).to_i32(), at(out, 0), len.to_i32(), true)?.to_u64() != len { fail damaged() }
     out
 }
-fn at(b: [u8], n: u64) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } { std.ffi.MutPtr.from_raw(pgood.address_of<u8>(b) + n) }
-fn damaged() -> pgood.Error { pgood.Error.new(pgsys.ERRCODE_DATA_CORRUPTED, "this does not come from squeeze, or it is damaged") }
+fn at(b: [u8], n: u64) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } { std.ffi.MutPtr.from_raw(aorta.address_of<u8>(b) + n) }
+fn damaged() -> aorta.Error { aorta.Error.new(pgsys.ERRCODE_DATA_CORRUPTED, "this does not come from squeeze, or it is damaged") }
 
 fn head(how: u8, len: u64) -> Vec<u8> { [if i == 0 { how } else { (len >> (8 * (i - 1)) & 255).to_u8() } for i in 0..HEAD] }
 /// Whether it is compressed, and the length. None if it cannot be right: no bytea has a gigabyte.
@@ -46,14 +46,14 @@ test "the head says it all" {
     assert read_head(head(0, 7)) == .Some((false, 7))
     assert read_head(head(2, 7)) is .None && read_head(head(1, 1 << 30)) is .None && read_head([1, 0, 0, 0]) is .None
 }
-@pg.test pub fn nothing_is_lost() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn nothing_is_lost() needs { aorta.testing.Server } fails { aorta.Error } {
     for b in ["''::bytea", "'x'::bytea", "repeat('blood ', 100000)::bytea", "decode(string_agg(md5(n::text), ''), 'hex') from generate_series(1, 5000) n"] {
-        assert pgood.testing.Server.value("select unsqueeze(squeeze(b)) = b and length(squeeze(b)) <= length(b) + 5 from (select $b) x(b)")? == "t"
+        assert aorta.testing.Server.value("select unsqueeze(squeeze(b)) = b and length(squeeze(b)) <= length(b) + 5 from (select $b) x(b)")? == "t"
     }
-    assert pgood.testing.Server.value("select length(squeeze(repeat('blood ', 100000)::bytea)) < 10000")? == "t"
+    assert aorta.testing.Server.value("select length(squeeze(repeat('blood ', 100000)::bytea)) < 10000")? == "t"
 }
-@pg.test pub fn damage_is_noticed() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn damage_is_noticed() needs { aorta.testing.Server } fails { aorta.Error } {
     for b in ["''", "'\\\\x02'", "'\\\\x01ffffffff00'", "'\\\\x0005000000'", "'\\\\x01ffffff0f00'", "substr(squeeze(repeat('ab', 1000)::bytea), 1, 9)", "squeeze(repeat('ab', 1000)::bytea) || 'x'"] {
-        assert pgood.testing.Server.error("select unsqueeze($b)")?.sqlstate() == "XX001"
+        assert aorta.testing.Server.error("select unsqueeze($b)")?.sqlstate() == "XX001"
     }
 }

@@ -3,13 +3,13 @@
 namespace prorate
 
 @pg.fn(immutable, parallel_safe, returns_table: "start, days, share")
-pub fn prorate(cx: pgood.Context, amount: pgood.Numeric, during: pgood.Range<pgood.Date>, @pg.arg(default: "2") decimals: i32, row: (pgood.Date, i32, pgood.Numeric) -> () fails E) needs { pgood.Mem } fails { pgood.Error, E } {
+pub fn prorate(cx: aorta.Context, amount: aorta.Numeric, during: aorta.Range<aorta.Date>, @pg.arg(default: "2") decimals: i32, row: (aorta.Date, i32, aorta.Numeric) -> () fails E) needs { aorta.Mem } fails { aorta.Error, E } {
     let (from, to) = match during.read()? {
         .Empty => return
         .Span { lower: .Inclusive(a), upper: .Exclusive(b) } => (a, b)
-        _ => fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "the period needs a first and a last day")
+        _ => fail aorta.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "the period needs a first and a last day")
     }
-    if !from.is_finite() || !to.is_finite() { fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "the period needs a first and a last day") }
+    if !from.is_finite() || !to.is_finite() { fail aorta.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "the period needs a first and a last day") }
     let all = cx.numeric_of((to.days - from.days).to_i64())?
     // What is rounded is the sum up to the end of each month. A share is what that grew by, so no cent gets lost.
     let given = cx.numeric_of(0)?
@@ -22,28 +22,28 @@ pub fn prorate(cx: pgood.Context, amount: pgood.Numeric, during: pgood.Range<pgo
         at = end
     }
 }
-fn min(a: pgood.Date, b: pgood.Date) -> pgood.Date { if a < b { a } else { b } }
+fn min(a: aorta.Date, b: aorta.Date) -> aorta.Date { if a < b { a } else { b } }
 /// The first day of the month after this one.
-fn next_month(d: pgood.Date) -> pgood.Date {
+fn next_month(d: aorta.Date) -> aorta.Date {
     let .Some(t) = d.to_std() else { return d }
     if t.month.to_u64() == 12 { day(t.year + 1, 1, 1) } else { day(t.year, t.month.to_u64().to_u8() + 1, 1) }
 }
-fn day(year: i32, month: u8, day: u8) -> pgood.Date { pgood.Date.from_std(std.time.Date { year, month: std.time.Month(month), day: std.time.Day(day) }) }
+fn day(year: i32, month: u8, day: u8) -> aorta.Date { aorta.Date.from_std(std.time.Date { year, month: std.time.Month(month), day: std.time.Day(day) }) }
 
 // ---- tests
 
 test "the month after" {
     assert next_month(day(2028, 2, 29)) == day(2028, 3, 1) && next_month(day(2026, 12, 1)) == day(2027, 1, 1) && next_month(day(1999, 1, 31)) == day(1999, 2, 1)
 }
-@pg.test pub fn by_days() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.rows("select * from prorate(100, '[2026-01-17, 2026-03-10)')")? == [["2026-01-17", "15", "28.85"], ["2026-02-01", "28", "53.84"], ["2026-03-01", "9", "17.31"]]
-    assert pgood.testing.Server.rows("select * from prorate(-5, '[2026-05-05, 2026-05-05]', 0)")? == [["2026-05-05", "1", "-5"]]
-    assert pgood.testing.Server.rows("select * from prorate(5, 'empty')")?.is_empty()
+@pg.test pub fn by_days() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.rows("select * from prorate(100, '[2026-01-17, 2026-03-10)')")? == [["2026-01-17", "15", "28.85"], ["2026-02-01", "28", "53.84"], ["2026-03-01", "9", "17.31"]]
+    assert aorta.testing.Server.rows("select * from prorate(-5, '[2026-05-05, 2026-05-05]', 0)")? == [["2026-05-05", "1", "-5"]]
+    assert aorta.testing.Server.rows("select * from prorate(5, 'empty')")?.is_empty()
 }
-@pg.test pub fn nothing_is_lost_in_rounding() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn nothing_is_lost_in_rounding() needs { aorta.testing.Server } fails { aorta.Error } {
     let q = "select count(*) from generate_series(1, 300) n where (select sum(share) from prorate(n * 1.01, daterange('2026-01-01', '2026-01-01'::date + n * 7))) <> n * 1.01"
-    assert pgood.testing.Server.value(q)? == "0"
+    assert aorta.testing.Server.value(q)? == "0"
 }
-@pg.test pub fn a_period_that_does_not_end() needs { pgood.testing.Server } fails { pgood.Error } {
-    for r in ["[2026-01-01,)", "(,)", "[2026-01-01, infinity)", "[-infinity, 2026-01-01)"] { assert pgood.testing.Server.error("select prorate(1, '$r')")?.sqlstate() == "22023" }
+@pg.test pub fn a_period_that_does_not_end() needs { aorta.testing.Server } fails { aorta.Error } {
+    for r in ["[2026-01-01,)", "(,)", "[2026-01-01, infinity)", "[-infinity, 2026-01-01)"] { assert aorta.testing.Server.error("select prorate(1, '$r')")?.sqlstate() == "22023" }
 }

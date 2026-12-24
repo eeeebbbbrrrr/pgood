@@ -5,7 +5,7 @@ priv fn made(text: str) -> Glue { try { glue(exported(text), [], false)? } catch
 
 /// The body of the only export, without what every body has around it.
 priv fn body_of(g: Glue) -> str {
-    let all = g.blood.split("pgood.testing.Server.Live } { ")
+    let all = g.blood.split("aorta.testing.Server.Live } { ")
     let last = all[all.len() - 1]
     last[0..last.len() - 7].clone()
 }
@@ -13,37 +13,37 @@ priv fn fn_of(signature: str) -> Glue { made("namespace a\n@pg.fn pub fn f$signa
 
 test "a function that can fail hands its error over, and text is lent" {
     let g = fn_of("(q: str, n: i64) -> i32 fails { E }")
-    assert body_of(g) == "let h_ = pgood.here(); let cx_ = h_.cx(); try { a.f(pgood.text_in(cx_, a0, a0_1)?, a1)? } catch { e => { pgood.hand_over(e); 0i32 } }"
-    assert g.c.contains("extern int32 pgood_fn_f(uint64, uint64, int64);")
+    assert body_of(g) == "let h_ = aorta.here(); let cx_ = h_.cx(); try { a.f(aorta.text_in(cx_, a0, a0_1)?, a1)? } catch { e => { aorta.hand_over(e); 0i32 } }"
+    assert g.c.contains("extern int32 aorta_fn_f(uint64, uint64, int64);")
     assert g.c.contains("\tstruct varlena *v0 = PG_GETARG_VARLENA_PP(0);\n")
-    assert g.c.contains("PGOOD_ENTER(ret = Int32GetDatum(pgood_fn_f((uint64) VARDATA_ANY(v0), VARSIZE_ANY_EXHDR(v0), PG_GETARG_INT64(1))), pgood_raise);")
+    assert g.c.contains("AORTA_ENTER(ret = Int32GetDatum(aorta_fn_f((uint64) VARDATA_ANY(v0), VARSIZE_ANY_EXHDR(v0), PG_GETARG_INT64(1))), aorta_raise);")
 }
 test "one that cannot fail has nothing to catch" {
     assert body_of(fn_of("(n: i32) -> i32")) == "a.f(a0)"
 }
 test "with an Option the function sees NULL, and the other arguments must not be" {
     let g = fn_of("(a: i32, b: Option<i32>)")
-    assert body_of(g) == "try { if a0_1 { pgood.null_argument(\"a\")? }; a.f(a0, (if a1_1 { .None } else { .Some(a1) })) } catch { e => { pgood.hand_over(e); () } }"
+    assert body_of(g) == "try { if a0_1 { aorta.null_argument(\"a\")? }; a.f(a0, (if a1_1 { .None } else { .Some(a1) })) } catch { e => { aorta.hand_over(e); () } }"
     assert fn_of("(a: Option<str>)").c.contains("*v0 = PG_ARGISNULL(0) ? 0 : PG_GETARG_VARLENA_PP(0);")
 }
 test "a result can be NULL" {
     let g = fn_of("(a: i32) -> Option<f64>")
-    assert body_of(g) == "let x = a.f(a0); match x { .Some(x) => x, .None => { pgood.set_null(); 0.0f64 } }"
-    assert g.c.contains("ret = Float8GetDatum(pgood_fn_f(PG_GETARG_INT32(0))); fcinfo->isnull = c_.isnull, pgood_raise)")
+    assert body_of(g) == "let x = a.f(a0); match x { .Some(x) => x, .None => { aorta.set_null(); 0.0f64 } }"
+    assert g.c.contains("ret = Float8GetDatum(aorta_fn_f(PG_GETARG_INT32(0))); fcinfo->isnull = c_.isnull, aorta_raise)")
 }
 test "a context is no SQL argument, and handles live in it" {
-    let g = fn_of("(cx: pgood.Context, a: pgood.Bytea) -> pgood.Bytea from { a }")
-    assert body_of(g) == "let h_ = pgood.here(); let cx_ = h_.cx(); let x = a.f(cx_, pgood.Bytea.from_datum(cx_, pgsys.Datum { v: a0 })); x.datum().v"
+    let g = fn_of("(cx: aorta.Context, a: aorta.Bytea) -> aorta.Bytea from { a }")
+    assert body_of(g) == "let h_ = aorta.here(); let cx_ = h_.cx(); let x = a.f(cx_, aorta.Bytea.from_datum(cx_, pgsys.Datum { v: a0 })); x.datum().v"
 }
 test "a type that SQL does not have is an error" {
-    for t in ["u64", "pgood.Array<str>", "Option<Option<i32>>", "Vec<Vec<i32>>", "Map<i32, i32>"] {
+    for t in ["u64", "aorta.Array<str>", "Option<Option<i32>>", "Vec<Vec<i32>>", "Map<i32, i32>"] {
         let r = try { let _ = glue(exported("namespace a\n@pg.fn pub fn f(a: $t) { }"), [], false)?; "" } catch { source.Problem { span, why } => "${span.line} $why", _ => "?" }
         assert r.starts_with("2 no SQL type stands for `$t`")
     }
 }
 test "tests are created apart from the functions" {
     let g = made("namespace a\n@pg.test pub fn t() { }")
-    assert g.tests.contains("create function pgood_tests.\"t\"() returns void")
+    assert g.tests.contains("create function aorta_tests.\"t\"() returns void")
 }
 test "two items of one name are refused" {
     let r = try { let _ = glue(exported("namespace a\n@pg.fn pub fn t() { }\nnamespace b\n@pg.fn pub fn t() { }"), [], false)?; "" } catch { Twice { first, second, .. } => "$first $second", _ => "?" }
@@ -55,43 +55,43 @@ test "only the test build has the support for tests" {
 }
 test "a callback must not raise, and the log hook touches nothing and then calls the rest of the chain" {
     let g = made("namespace a\n@pg.callback(type: \"MemoryContextCallbackFunction\") pub fn late(at: u64) fails { E } { }\n@pg.hook(emit_log, before) pub fn log(e: u64) { }")
-    assert g.c.contains("entry_pgood_callback_late(void *arg)\n{\n\tPGOOD_CALLBACK(pgood_callback_late((uint64) arg));\n}")
-    assert g.c.contains("entry_pgood_hook_emit_log(ErrorData *arg)\n{\n\tPGOOD_LOG(pgood_hook_emit_log((uint64) arg));\n\tif (pgood_prev_emit_log)\n\t\tpgood_prev_emit_log(arg);\n}")
+    assert g.c.contains("entry_aorta_callback_late(void *arg)\n{\n\tAORTA_CALLBACK(aorta_callback_late((uint64) arg));\n}")
+    assert g.c.contains("entry_aorta_hook_emit_log(ErrorData *arg)\n{\n\tAORTA_LOG(aorta_hook_emit_log((uint64) arg));\n\tif (aorta_prev_emit_log)\n\t\taorta_prev_emit_log(arg);\n}")
     assert g.exports == ["Pg_magic_func", "_PG_init"]
 }
 test "a library is initialized only if it asks for that" {
     assert !made("namespace a\n@pg.fn pub fn f() { }").c.contains("_PG_init")
     let g = made("namespace a\n@pg.init pub fn start() fails { E } { }")
-    assert g.c.contains("_PG_init(void)\n{\n\tPGOOD_ENTER(pgood_init(), pgood_raise);\n}")
-    assert g.blood.contains("try { a.start()? } catch { e => pgood.hand_over(e) }") && !g.blood.contains("emit_log")
+    assert g.c.contains("_PG_init(void)\n{\n\tAORTA_ENTER(aorta_init(), aorta_raise);\n}")
+    assert g.blood.contains("try { a.start()? } catch { e => aorta.hand_over(e) }") && !g.blood.contains("emit_log")
 }
 test "the addresses of callbacks are there for every function" {
     let g = made("namespace a\n@pg.callback_addresses\npub extern service Entries { }\n@pg.fn pub fn f() { }")
-    assert g.blood.contains("pgood_fn_f() { provide { std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core, a.Entries } { provide { pgood.Mem.Live, pgood.Log.Live, pgood.Guc.Live, pgood.testing.Server.Live } { a.f() } } }")
+    assert g.blood.contains("aorta_fn_f() { provide { std.Unsafe, pgsys.Headers, pgsys.Globals, aorta.Core, a.Entries } { provide { aorta.Mem.Live, aorta.Log.Live, aorta.Guc.Live, aorta.testing.Server.Live } { a.f() } } }")
 }
 priv fn with_types(text: str) -> Glue { try { let f = source.read("a.blood", "namespace a\n$text")?; glue(source.exports(f)?, f.items, false)? } catch { _ => made("") } }
 test "an enum is matched label by label" {
     let g = with_types("@pg.enum pub enum Kind { Flat, @pg.other More(str) }\n@pg.fn pub fn f(k: Kind) -> Kind { k }")
-    assert g.blood.contains("a.f(a_Kind_in(pgood.label_at(cx_, a0)?)?)") && g.blood.contains("a_Kind_out(x, oid_)?")
+    assert g.blood.contains("a.f(a_Kind_in(aorta.label_at(cx_, a0)?)?)") && g.blood.contains("a_Kind_out(x, oid_)?")
     assert g.blood.contains("\"flat\" => .Flat\n        _ => .More(label.to_owned())") && g.blood.contains(".More(label) => label")
-    assert g.c.contains("pgood_fn_f((uint64) DirectFunctionCall1(enum_out, PG_GETARG_DATUM(0)), get_func_rettype(fcinfo->flinfo->fn_oid))")
+    assert g.c.contains("aorta_fn_f((uint64) DirectFunctionCall1(enum_out, PG_GETARG_DATUM(0)), get_func_rettype(fcinfo->flinfo->fn_oid))")
 }
 test "each row of a set is put into the store while its values are lent" {
     let g = with_types("@pg.fn(returns_table: \"n, w\") pub fn f(row: (i32, Option<view str>) -> () fails E) fails { E } { }")
-    assert g.blood.contains("let s_ = pgood.set_of(set_, [], true)?; a.f() { x0, x1 => s_.row(); s_.r.put(0, x0.to_i64().to_u64()); if x1 is .Some(v) { s_.r.put(1, pgood.text_out(v)?) }; s_.push()? }?")
+    assert g.blood.contains("let s_ = aorta.set_of(set_, [], true)?; a.f() { x0, x1 => s_.row(); s_.r.put(0, x0.to_i64().to_u64()); if x1 is .Some(v) { s_.r.put(1, aorta.text_out(v)?) }; s_.push()? }?")
     assert g.c.contains("\tInitMaterializedSRF(fcinfo, 0);\n") && with_types("@pg.fn pub fn f(row: i32 -> ()) { }").c.contains("MAT_SRF_USE_EXPECTED_DESC")
 }
 test "a text is lent, and copied for `move`" {
     let g = with_types("@pg.aggregate pub struct T { n: Vec<str> }\npub fn T.start() -> T { T { n: [] } }\npub fn T.step(mut s: T, a: view str, b: str, move c: Option<str>) { }\npub fn T.finish(s: T) -> i32 { 1 }")
-    assert g.blood.contains("a.T.step(mut s, pgood.text_in(cx_, a1, a1_1)?, pgood.lent(pgood.text_in(cx_, a2, a2_1)?), (if a3 == 0 { .None } else { .Some(pgood.text_in(cx_, a3, a3_1)?.to_owned()) }))")
+    assert g.blood.contains("a.T.step(mut s, aorta.text_in(cx_, a1, a1_1)?, aorta.lent(aorta.text_in(cx_, a2, a2_1)?), (if a3 == 0 { .None } else { .Some(aorta.text_in(cx_, a3, a3_1)?.to_owned()) }))")
 }
 test "what a function keeps is taken out for the call, and put back however it ends" {
-    let g = with_types("pub struct Model { n: i32 }\n@pg.fn pub fn f(mut c: pgood.Cache<Model>, t: str) { }")
-    assert g.blood.contains("let h0_: pgood.Held<a.Model> = pgood.cached(std.ffi.MutPtr.from_raw<pgsys.FmgrInfo>(site_), 0, Parked.dropper().raw())?; let c0_ = pgood.Cache { value: h0_.take(), home: pgood.home_of(site_) }; defer h0_.put(move c0_.value); a.f(mut c0_, pgood.lent(pgood.text_in(cx_, a0, a0_1)?))")
-    assert g.blood.contains("0 => { let h: pgood.Held<a.Model> = pgood.Held.at(p); h.drop() }") && g.c.contains("PGOOD_CALLBACK(pgood_drop((uint64) p));")
+    let g = with_types("pub struct Model { n: i32 }\n@pg.fn pub fn f(mut c: aorta.Cache<Model>, t: str) { }")
+    assert g.blood.contains("let h0_: aorta.Held<a.Model> = aorta.cached(std.ffi.MutPtr.from_raw<pgsys.FmgrInfo>(site_), 0, Parked.dropper().raw())?; let c0_ = aorta.Cache { value: h0_.take(), home: aorta.home_of(site_) }; defer h0_.put(move c0_.value); a.f(mut c0_, aorta.lent(aorta.text_in(cx_, a0, a0_1)?))")
+    assert g.blood.contains("0 => { let h: aorta.Held<a.Model> = aorta.Held.at(p); h.drop() }") && g.c.contains("AORTA_CALLBACK(aorta_drop((uint64) p));")
 }
 test "a procedure that commits gets what ends with the call, and arguments that are not stored elsewhere" {
-    let g = made("namespace a\n@pg.fn(procedure) pub fn f(mut p: pgood.Procedure, a: Option<pgood.Text>) { }\n@pg.fn pub fn g(a: pgood.Text) { }")
-    assert g.blood.contains("let p_ = pgood.procedure(f_)?; defer p_.ended(); a.f(mut p_, ")
-    assert g.c.contains("PG_ARGISNULL(0) ? 0 : (uint64) PG_DETOAST_DATUM_PACKED(PG_GETARG_DATUM(0))") && g.c.contains("pgood_fn_g((uint64) PG_GETARG_DATUM(0))")
+    let g = made("namespace a\n@pg.fn(procedure) pub fn f(mut p: aorta.Procedure, a: Option<aorta.Text>) { }\n@pg.fn pub fn g(a: aorta.Text) { }")
+    assert g.blood.contains("let p_ = aorta.procedure(f_)?; defer p_.ended(); a.f(mut p_, ")
+    assert g.c.contains("PG_ARGISNULL(0) ? 0 : (uint64) PG_DETOAST_DATUM_PACKED(PG_GETARG_DATUM(0))") && g.c.contains("aorta_fn_g((uint64) PG_GETARG_DATUM(0))")
 }

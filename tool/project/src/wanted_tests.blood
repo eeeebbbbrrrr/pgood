@@ -1,6 +1,6 @@
 namespace project
 
-priv const API: str = "pub service Backend {\n    fn heap_copytuple(tuple: Option<view HeapTuple>, cx: MemoryContext) -> Option<OwnedHeapTuple> from { cx } fails { pgood.Error };\n}\npub fn OwnedHeapTuple.tuple(o: OwnedHeapTuple) -> view HeapTuple from { o } { o.r }\npub fn OwnedFile.stream(o: OwnedFile) -> view FILE from { o } { o.r }\n"
+priv const API: str = "pub service Backend {\n    fn heap_copytuple(tuple: Option<view HeapTuple>, cx: MemoryContext) -> Option<OwnedHeapTuple> from { cx } fails { aorta.Error };\n}\npub fn OwnedHeapTuple.tuple(o: OwnedHeapTuple) -> view HeapTuple from { o } { o.r }\npub fn OwnedFile.stream(o: OwnedFile) -> view FILE from { o } { o.r }\n"
 fn wanted_told(text: str, col: u64, why: str) -> str { let f = with_wanted(Fault { col, ..fault("a", 1, 1, "type_mismatch", why, text) }, API, text)
     "${f.why}; ${std.text.join(f.more, "; ")}" }
 

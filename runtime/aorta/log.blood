@@ -1,0 +1,39 @@
+/// Messages that are not errors (02 section 3.1). They can fail, as anything that calls Postgres can.
+///
+///     aorta.notice("read $n rows")?
+///     aorta.log(.Warning, aorta.Error { state: pgsys.ERRCODE_WARNING, message: "the file is old", hint: "Make a new one." })?
+namespace aorta
+
+/// There is no `Fatal`: it would end the process with Blood's frames still on the stack.
+@derive(Copy, Eq, Show) pub enum Level { Debug5, Debug4, Debug3, Debug2, Debug1, Log, LogServerOnly, Info, Notice, Warning }
+priv fn Level.number(l: Level) -> i32 {
+    match l {
+        .Debug5 => pgsys.DEBUG5, .Debug4 => pgsys.DEBUG4, .Debug3 => pgsys.DEBUG3, .Debug2 => pgsys.DEBUG2, .Debug1 => pgsys.DEBUG1
+        .Log => pgsys.LOG, .LogServerOnly => pgsys.LOG_SERVER_ONLY, .Info => pgsys.INFO, .Notice => pgsys.NOTICE, .Warning => pgsys.WARNING
+    }
+}
+
+pub service Log {
+    fn send(level: Level, r: Error) fails { Error };
+    fn wanted(level: Level) -> bool;
+}
+/// Every field of `r` reaches the client or the log, as with an error.
+pub fn log(level: Level, r: Error) needs { Log } fails { Error } { Log.send(level, r)? }
+/// Whether anybody would see it. Ask first if the message is expensive to make.
+pub fn logs(level: Level) -> bool needs { Log } { Log.wanted(level) }
+/// A message of level DEBUG1.
+pub fn debug(m: str) needs { Log } fails { Error } { Log.send(.Debug1, Error.new(0, m))? }
+/// A message of level INFO, which the client always gets.
+pub fn info(m: str) needs { Log } fails { Error } { Log.send(.Info, Error.new(0, m))? }
+/// A NOTICE: `aorta.notice("$n rows")?`.
+pub fn notice(m: str) needs { Log } fails { Error } { Log.send(.Notice, Error.new(0, m))? }
+/// A WARNING.
+pub fn warning(m: str) needs { Log } fails { Error } { Log.send(.Warning, Error.new(pgsys.ERRCODE_WARNING, m))? }
+
+pub layer Log.Live: Log needs { pgsys.Raw } {
+    fn send(level: Level, r: Error) fails { Error } {
+        if !pgsys.message_level_is_interesting(level.number()) { return }
+        ok(thrown(build(r, level.number(), pgsys.Globals.TopMemoryContext().read())?))?
+    }
+    fn wanted(level: Level) -> bool { pgsys.message_level_is_interesting(level.number()) }
+}

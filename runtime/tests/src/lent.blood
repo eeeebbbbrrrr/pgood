@@ -17,7 +17,7 @@ priv fn or_dash(s: Option<str>) -> str { match s { .Some(s) => "<$s>", .None => 
 }
 /// Keeps clones for longer than the arguments last.
 pub struct Album { pub cards: Vec<Card>, pub names: Vec<str> }
-@pg.fn pub fn kept_cards(mut c: pgood.Cache<Album>, card: Card, names: [str], extra: Option<str>) -> str {
+@pg.fn pub fn kept_cards(mut c: aorta.Cache<Album>, card: Card, names: [str], extra: Option<str>) -> str {
     let a = std.mem.replace(mut c.value, .None) ?? Album { cards: [], names: [] }
     a.cards.push(Card { name: card.name.clone(), tags: card.tags.clone(), note: card.note.clone(), n: card.n })
     for n in names { a.names.push(n.clone()) }
@@ -32,33 +32,33 @@ pub fn Joined.step(mut j: Joined, move w: Option<str>, move more: Vec<str>) { ma
     for m in more { j.all.push(m.clone()) } }
 pub fn Joined.finish(j: Joined) -> str { std.text.join(j.all, ",") }
 
-@pg.test pub fn lists_are_read_where_they_lie() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn lists_are_read_where_they_lie() needs { aorta.testing.Server } fails { aorta.Error } {
     for (list, want) in [("{}", ""), ("{a}", "<a>"), ("{a,NULL,\"\",bcd,NULL}", "<a>-<><bcd>-"), ("{{ab,c},{NULL,défg}}", "<ab><c>-<défg>"), ("[5:6]={x,yz}", "<x><yz>")] {
-        assert pgood.testing.Server.value("select list_shown('$list')")? == want
+        assert aorta.testing.Server.value("select list_shown('$list')")? == want
     }
     // From a table: arrays with a header of one byte and of four, elements with either, compressed and not, and more than 8 NULLs.
-    let _ = pgood.testing.Server.value("create temp table l (id int, a text[], packed text[]); alter table l alter packed set storage plain")?
-    let _ = pgood.testing.Server.value("insert into l select n, a, a from generate_series(0, 60) n, lateral (select array_agg(case when i % 3 = n % 4 then null else repeat(chr(97 + i % 26), (i * n) % 200) end) a from generate_series(1, n) i) x")?
+    let _ = aorta.testing.Server.value("create temp table l (id int, a text[], packed text[]); alter table l alter packed set storage plain")?
+    let _ = aorta.testing.Server.value("insert into l select n, a, a from generate_series(0, 60) n, lateral (select array_agg(case when i % 3 = n % 4 then null else repeat(chr(97 + i % 26), (i * n) % 200) end) a from generate_series(1, n) i) x")?
     let want = "(select coalesce(string_agg(coalesce('<' || e || '>', '-'), '' order by o), '') from unnest(a) with ordinality u(e, o))"
-    assert pgood.testing.Server.value("select bool_and(list_shown(coalesce(a, '{}')) = $want and list_shown(coalesce(packed, '{}')) = $want) from l")? == "t"
+    assert aorta.testing.Server.value("select bool_and(list_shown(coalesce(a, '{}')) = $want and list_shown(coalesce(packed, '{}')) = $want) from l")? == "t"
 }
-@pg.test pub fn rows_are_read_where_they_lie() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn rows_are_read_where_they_lie() needs { aorta.testing.Server } fails { aorta.Error } {
     let card = "row(repeat('n', i), array['a', repeat('t', i)], case when i % 2 = 0 then 'x' || i end, i)::card"
     let want = "repeat('n', i) || ' a/' || repeat('t', i) || case when i % 2 = 0 then ' <x' || i || '> ' else ' - ' end || i"
-    let _ = pgood.testing.Server.value("create temp table c as select i, $card c from generate_series(0, 300, 7) i")?
-    assert pgood.testing.Server.value("select bool_and(card_shown(c) = $want and card_back(c) = row((c).name, (c).tags, (c).note, i + 1)::card) from c")? == "t"
-    assert pgood.testing.Server.value("select cards_shown(array[row('a', '{b,c}', null, 1)::card, row('', '{}', 'd', 2)::card])")? == "a b/c - 1;   <d> 2"
-    assert pgood.testing.Server.value("select card_back(null) is null")? == "t"
-    assert pgood.testing.Server.error("select card_shown(row('a', '{b,NULL}', null, 1)::card)")?.sqlstate() == "22004"
+    let _ = aorta.testing.Server.value("create temp table c as select i, $card c from generate_series(0, 300, 7) i")?
+    assert aorta.testing.Server.value("select bool_and(card_shown(c) = $want and card_back(c) = row((c).name, (c).tags, (c).note, i + 1)::card) from c")? == "t"
+    assert aorta.testing.Server.value("select cards_shown(array[row('a', '{b,c}', null, 1)::card, row('', '{}', 'd', 2)::card])")? == "a b/c - 1;   <d> 2"
+    assert aorta.testing.Server.value("select card_back(null) is null")? == "t"
+    assert aorta.testing.Server.error("select card_shown(row('a', '{b,NULL}', null, 1)::card)")?.sqlstate() == "22004"
 }
-@pg.test pub fn a_parameter_that_is_changed_is_a_copy() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = pgood.testing.Server.value("create temp table g as select 'abc'::text s, '{x,yy}'::text[] a, 'o'::text o")?
-    assert pgood.testing.Server.value("select grown(s, a, o) || ' ' || s || a::text || o from g")? == "x,yy,abc! <o?> abc{x,yy}o"
-    assert pgood.testing.Server.value("select joined(repeat(chr(96 + i), 30), array[i::text, repeat('z', 30)]) from generate_series(1, 2) i")? == "${"a".repeat(30)},1,${"z".repeat(30)},${"b".repeat(30)},2,${"z".repeat(30)}"
+@pg.test pub fn a_parameter_that_is_changed_is_a_copy() needs { aorta.testing.Server } fails { aorta.Error } {
+    let _ = aorta.testing.Server.value("create temp table g as select 'abc'::text s, '{x,yy}'::text[] a, 'o'::text o")?
+    assert aorta.testing.Server.value("select grown(s, a, o) || ' ' || s || a::text || o from g")? == "x,yy,abc! <o?> abc{x,yy}o"
+    assert aorta.testing.Server.value("select joined(repeat(chr(96 + i), 30), array[i::text, repeat('z', 30)]) from generate_series(1, 2) i")? == "${"a".repeat(30)},1,${"z".repeat(30)},${"b".repeat(30)},2,${"z".repeat(30)}"
 }
 priv fn card_of(i: u64) -> str { "${"n".repeat(i)} ${"t".repeat(i)} <m$i> $i" }
-@pg.test pub fn what_is_kept_outlasts_its_argument() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn what_is_kept_outlasts_its_argument() needs { aorta.testing.Server } fails { aorta.Error } {
     let q = "select kept_cards(row(repeat('n', i), array[repeat('t', i)], 'm' || i, i)::card, array[repeat('l', i)], 'e' || i) from generate_series(20, 22) i"
-    let got = pgood.testing.Server.rows(q)?
+    let got = aorta.testing.Server.rows(q)?
     assert got[2][0] == "${card_of(20)}; ${card_of(21)}; ${card_of(22)} ${"l".repeat(20)},e20,${"l".repeat(21)},e21,${"l".repeat(22)},e22"
 }

@@ -26,14 +26,14 @@ hits.max = 5000
 
 ## What it shows
 
-About PGOOD:
+About Aorta:
 
 - **Two hooks for shared memory.** `Ask` says how much is needed, `Make` creates the table in it. Each calls `h.next()`, so other extensions get their turn.
 - **A struct in shared memory.** `Counter` is `@repr(C)`, so it lies there as C would lay it out, and Postgres's own hash table finds it by its name.
 - **Locks that cannot be left locked.** `LWLockAcquire` gives a `held` that has to go to `LWLockRelease`, and that knows its lock. Without that the code does not compile. `defer` does it, also after an error.
 - **Atomics.** A counter that exists needs only the shared lock, so sessions count at the same time.
-- **`pgood.Session<Place>`.** What a function found is kept for its next call in the session.
-- **A setting in two lines.** `hits.max` is an operation of a service with `@pg.settings`, and `Settings.max()` reads it as an `i32`. `postmaster` says that Postgres takes it only when it starts. So `pgood run` and `pgood test` load the library then, and a session that loads it later gets an error that says what to do.
+- **`aorta.Session<Place>`.** What a function found is kept for its next call in the session.
+- **A setting in two lines.** `hits.max` is an operation of a service with `@pg.settings`, and `Settings.max()` reads it as an `i32`. `postmaster` says that Postgres takes it only when it starts. So `aorta run` and `aorta test` load the library then, and a session that loads it later gets an error that says what to do.
 - **One source for all versions.** `@pg.only` is for a function that has other parameters in 19.
 - **Where it is still low level.** The hash table is used through `pgsys`, so the compiler does not check that the lock is held when it is read.
 
@@ -43,37 +43,37 @@ About [Blood](https://blood-lang.org):
 
 ## Before you start
 
-You need `pgood` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
+You need `aorta` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
 
 ```sh
-pgood init 18
+aorta init 18
 ```
 
 ## Run it
 
 ```sh
 cd examples/hits
-pgood run
+aorta run
 ```
 
 This builds the extension, creates it in a development server that belongs to this checkout, and opens `psql`. Try the statements above. The first build takes about a minute, later ones seconds.
 
 ```sh
-pgood run -c "select * from hits()"  # one statement, without psql
-pgood run 17                         # on another major, after `pgood init 17`
-pgood stop                           # stop the server
+aorta run -c "select * from hits()"  # one statement, without psql
+aorta run 17                         # on another major, after `aorta init 17`
+aorta stop                           # stop the server
 ```
 
 ## Test it
 
 ```sh
-pgood test
+aorta test
 ```
 
 This runs the tests at the end of the source file, in a server that is made for the run and removed after it. The development server is not touched.
 
 ```sh
-pgood test limit      # only tests with "limit" in their name
-pgood test all        # on Postgres 15 to 19, after `pgood init all`
-pgood test --release  # with the build that `pgood install` makes
+aorta test limit      # only tests with "limit" in their name
+aorta test all        # on Postgres 15 to 19, after `aorta init all`
+aorta test --release  # with the build that `aorta install` makes
 ```

@@ -11,19 +11,19 @@ namespace announce
 
 /// A variable of the session, which Postgres keeps under a name. The trigger and the callbacks find the same one.
 @pg.init
-pub fn start() needs { pgsys.Raw, callbacks.RegisterXactCallback_callback_given, callbacks.RegisterSubXactCallback_callback_given } fails { pgood.Error } {
+pub fn start() needs { pgsys.Raw, callbacks.RegisterXactCallback_callback_given, callbacks.RegisterSubXactCallback_callback_given } fails { aorta.Error } {
     let first = std.ffi.MutPtr.from_raw<()>(changes()?.first.raw())
     pgsys.RegisterXactCallback(std.ffi.CFn.from_raw(callbacks.RegisterXactCallback_callback_given.address()), first)?
     pgsys.RegisterSubXactCallback(std.ffi.CFn.from_raw(callbacks.RegisterSubXactCallback_callback_given.address()), first)?
 }
-fn changes() -> Changes needs { pgsys.Raw } fails { pgood.Error } { Changes { first: std.ffi.MutPtr.from_raw(pgsys.find_rendezvous_variable(std.ffi.MutPtr.from_raw(c"announce changes".as_ptr()))?.raw()) } }
+fn changes() -> Changes needs { pgsys.Raw } fails { aorta.Error } { Changes { first: std.ffi.MutPtr.from_raw(pgsys.find_rendezvous_variable(std.ffi.MutPtr.from_raw(c"announce changes".as_ptr()))?.raw()) } }
 
 /// `create trigger .. after insert or update or delete on t for each row execute function announce('channel')`.
 @pg.trigger
-pub fn announce(t: pgapi.TriggerData) -> pgood.TriggerResult needs { pgapi.Backend, pgapi.Fields, pgsys.Raw } fails { pgood.Error } {
+pub fn announce(t: pgapi.TriggerData) -> aorta.TriggerResult needs { pgapi.Backend, pgapi.Fields, pgsys.Raw } fails { aorta.Error } {
     let d = t.get()
     let g = d.tg_trigger.read()
-    if g.tgnargs != 1 { fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "announce takes the name of a channel") }
+    if g.tgnargs != 1 { fail aorta.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "announce takes the name of a channel") }
     let what = d.tg_event & pgsys.TRIGGER_EVENT_OPMASK.to_u32()
     let cx = pgsys.Globals.TopTransactionContext().read()
     let c: std.ffi.MutPtr<Change> = std.ffi.MutPtr.from_raw(pgsys.MemoryContextAlloc(cx, std.mem.size_of<Change>())?.raw())
@@ -43,7 +43,7 @@ fn Changes.put(all: Changes, new: std.ffi.MutPtr<Change>) needs { pgsys.Raw } {
     let at = all.first.read()
     while !at.is_null() && at.read().part == n.part {
         let c = at.read()
-        if c.table == n.table && pgood.c_text(c.channel.raw()) == pgood.c_text(n.channel.raw()) {
+        if c.table == n.table && aorta.c_text(c.channel.raw()) == aorta.c_text(n.channel.raw()) {
             at.write(Change { inserted: c.inserted + n.inserted, updated: c.updated + n.updated, deleted: c.deleted + n.deleted, ..c })
             return
         }
@@ -75,10 +75,10 @@ pub layer GivenUp: callbacks.RegisterSubXactCallback_callback_abort_sub needs { 
     fn call(mine: u32, parent: u32, first: Option<view pgapi.Pointer>) { let _ = given(first).ended(mine) }
 }
 /// Postgres still takes an error here, and a notification.
-pub layer Send: callbacks.RegisterXactCallback_callback_pre_commit needs { pgapi.Transaction, pgood.Mem, pgsys.Raw } {
-    fn call(first: Option<view pgapi.Pointer>) fails { pgood.Error } {
+pub layer Send: callbacks.RegisterXactCallback_callback_pre_commit needs { pgapi.Transaction, aorta.Mem, pgsys.Raw } {
+    fn call(first: Option<view pgapi.Pointer>) fails { aorta.Error } {
         let all = given(first)
-        let here = pgood.here()
+        let here = aorta.here()
         for (channel, message) in messages(all)? {
             pgapi.Transaction.Async_Notify(here.cx().c_string(channel)?, .Some(here.cx().c_string(message)?))?
         }
@@ -90,8 +90,8 @@ pub layer Forget: callbacks.RegisterXactCallback_callback_abort needs { pgsys.Ra
 }
 /// Another session may commit it, and would know nothing of the changes. Postgres refuses `NOTIFY` here too.
 pub layer Prepare: callbacks.RegisterXactCallback_callback_pre_prepare needs { pgsys.Raw } {
-    fn call(first: Option<view pgapi.Pointer>) fails { pgood.Error } {
-        if !given(first).first.read().is_null() { fail pgood.Error.new(pgsys.ERRCODE_FEATURE_NOT_SUPPORTED, "a transaction whose changes are announced cannot be prepared") }
+    fn call(first: Option<view pgapi.Pointer>) fails { aorta.Error } {
+        if !given(first).first.read().is_null() { fail aorta.Error.new(pgsys.ERRCODE_FEATURE_NOT_SUPPORTED, "a transaction whose changes are announced cannot be prepared") }
     }
 }
 /// The address that `start` registered, so it is always there.
@@ -102,57 +102,57 @@ fn given(first: Option<view pgapi.Pointer>) -> Changes needs { pgsys.Raw } { Cha
 @derive(std.Json) struct Message { table: str, inserted: i64, updated: i64, deleted: i64 }
 
 /// The oldest first.
-fn messages(all: Changes) -> Vec<(str, str)> needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error } {
+fn messages(all: Changes) -> Vec<(str, str)> needs { pgapi.Transaction, pgsys.Raw } fails { aorta.Error } {
     let out: Vec<(str, str)> = []
-    let here = pgood.here()
+    let here = aorta.here()
     let at = all.first.read()
     while !at.is_null() {
         let c = at.read()
         at = c.next
         // A table that was dropped since has no name.
         let .Some(name) = pgapi.Transaction.get_rel_name(c.table, pgapi.MemoryContext.lent(here, here.cx().raw()))? else { continue }
-        out.push((pgood.c_text(c.channel.raw()), std.json.encode(Message { table: pgood.c_text(name.raw().raw()), inserted: c.inserted, updated: c.updated, deleted: c.deleted })))
+        out.push((aorta.c_text(c.channel.raw()), std.json.encode(Message { table: aorta.c_text(name.raw().raw()), inserted: c.inserted, updated: c.updated, deleted: c.deleted })))
     }
     out.reverse()
     out
 }
 /// What a commit would send now.
 @pg.fn(returns_table: "channel, message")
-pub fn unsent(row: (view str, view str) -> () fails E) needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error, E } {
+pub fn unsent(row: (view str, view str) -> () fails E) needs { pgapi.Transaction, pgsys.Raw } fails { aorta.Error, E } {
     for (channel, message) in messages(changes()?)? { row(channel, message)? }
 }
 
 // ---- tests
 
-fn tables() needs { pgood.testing.Server } fails { pgood.Error } {
-    for t in ["a", "b"] { pgood.testing.Server.run("create table $t (n int); create trigger s after insert or update or delete on $t for each row execute function announce('changes')")? }
+fn tables() needs { aorta.testing.Server } fails { aorta.Error } {
+    for t in ["a", "b"] { aorta.testing.Server.run("create table $t (n int); create trigger s after insert or update or delete on $t for each row execute function announce('changes')")? }
 }
-@pg.test pub fn one_message_for_each_table() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn one_message_for_each_table() needs { aorta.testing.Server } fails { aorta.Error } {
     tables()?
-    assert pgood.testing.Server.rows("select * from unsent()")?.is_empty()
-    pgood.testing.Server.run("insert into b select generate_series(1, 1000); insert into a values (1), (2); update b set n = 0 where n <= 10; delete from a where n = 1; truncate a")?
-    assert pgood.testing.Server.rows("select * from unsent()")? == [["changes", "{\"table\":\"b\",\"inserted\":1000,\"updated\":10,\"deleted\":0}"], ["changes", "{\"table\":\"a\",\"inserted\":2,\"updated\":0,\"deleted\":1}"]]
-    pgood.testing.Server.run("drop table b")?
-    assert pgood.testing.Server.value("select count(*) from unsent()")? == "1"
+    assert aorta.testing.Server.rows("select * from unsent()")?.is_empty()
+    aorta.testing.Server.run("insert into b select generate_series(1, 1000); insert into a values (1), (2); update b set n = 0 where n <= 10; delete from a where n = 1; truncate a")?
+    assert aorta.testing.Server.rows("select * from unsent()")? == [["changes", "{\"table\":\"b\",\"inserted\":1000,\"updated\":10,\"deleted\":0}"], ["changes", "{\"table\":\"a\",\"inserted\":2,\"updated\":0,\"deleted\":1}"]]
+    aorta.testing.Server.run("drop table b")?
+    assert aorta.testing.Server.value("select count(*) from unsent()")? == "1"
 }
-@pg.test pub fn what_is_rolled_back_is_not_announced() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn what_is_rolled_back_is_not_announced() needs { aorta.testing.Server } fails { aorta.Error } {
     tables()?
-    pgood.testing.Server.run("insert into a values (1)")?
+    aorta.testing.Server.run("insert into a values (1)")?
     // An inner block that is kept, in one that is given up, and the other way round.
-    pgood.testing.Server.run("do 'begin insert into a values (2); begin insert into a values (3); insert into b values (3); exception when others then null; end; perform 1/0; exception when division_by_zero then null; end'")?
-    assert pgood.testing.Server.rows("select message from unsent()")? == [["{\"table\":\"a\",\"inserted\":1,\"updated\":0,\"deleted\":0}"]]
-    pgood.testing.Server.run("do 'begin insert into a values (2); begin insert into b values (3); perform 1/0; exception when division_by_zero then null; end; delete from a; exception when others then null; end'")?
-    assert pgood.testing.Server.rows("select message from unsent()")? == [["{\"table\":\"a\",\"inserted\":2,\"updated\":0,\"deleted\":2}"]]
+    aorta.testing.Server.run("do 'begin insert into a values (2); begin insert into a values (3); insert into b values (3); exception when others then null; end; perform 1/0; exception when division_by_zero then null; end'")?
+    assert aorta.testing.Server.rows("select message from unsent()")? == [["{\"table\":\"a\",\"inserted\":1,\"updated\":0,\"deleted\":0}"]]
+    aorta.testing.Server.run("do 'begin insert into a values (2); begin insert into b values (3); perform 1/0; exception when division_by_zero then null; end; delete from a; exception when others then null; end'")?
+    assert aorta.testing.Server.rows("select message from unsent()")? == [["{\"table\":\"a\",\"inserted\":2,\"updated\":0,\"deleted\":2}"]]
 }
-@pg.test pub fn thousands_of_subtransactions() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn thousands_of_subtransactions() needs { aorta.testing.Server } fails { aorta.Error } {
     tables()?
-    pgood.testing.Server.run("do 'begin for i in 1..5000 loop begin insert into a values (i); perform 1/(i % 2); exception when division_by_zero then null; end; end loop; end'")?
-    assert pgood.testing.Server.rows("select message from unsent()")? == [["{\"table\":\"a\",\"inserted\":2500,\"updated\":0,\"deleted\":0}"]]
+    aorta.testing.Server.run("do 'begin for i in 1..5000 loop begin insert into a values (i); perform 1/(i % 2); exception when division_by_zero then null; end; end loop; end'")?
+    assert aorta.testing.Server.rows("select message from unsent()")? == [["{\"table\":\"a\",\"inserted\":2500,\"updated\":0,\"deleted\":0}"]]
 }
-@pg.test(isolated) pub fn listeners_are_told_at_the_commit() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
+@pg.test(isolated) pub fn listeners_are_told_at_the_commit() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
     tables()?
-    let listener = pgood.testing.session()?
-    let writer = pgood.testing.session()?
+    let listener = aorta.testing.session()?
+    let writer = aorta.testing.session()?
     listener.run("listen changes")?
     writer.run("begin; insert into a values (1), (2)")?
     assert listener.notifications()?.is_empty()
@@ -160,7 +160,7 @@ fn tables() needs { pgood.testing.Server } fails { pgood.Error } {
     writer.run("begin; insert into b values (1); rollback")?
     writer.run("delete from a")?
     assert listener.notifications()? == [
-        pgood.testing.Notification { channel: "changes", payload: "{\"table\":\"a\",\"inserted\":2,\"updated\":0,\"deleted\":0}" }
-        pgood.testing.Notification { channel: "changes", payload: "{\"table\":\"a\",\"inserted\":0,\"updated\":0,\"deleted\":2}" }
+        aorta.testing.Notification { channel: "changes", payload: "{\"table\":\"a\",\"inserted\":2,\"updated\":0,\"deleted\":0}" }
+        aorta.testing.Notification { channel: "changes", payload: "{\"table\":\"a\",\"inserted\":0,\"updated\":0,\"deleted\":2}" }
     ]
 }

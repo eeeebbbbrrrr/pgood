@@ -2,8 +2,8 @@ namespace bloodstore
 
 fn read(text: str) -> NewStore { parsed(text) catch { e => { assert e.message == ""; Store.of([]) } } }
 fn refused(text: str) -> str { let _ = parsed(text) catch { e => return e.message }; "" }
-fn received_as(bytes: [u8]) -> str { shown(pgood.Recv.recv(bytes) catch { e => return e.message }) }
-fn shown(s: NewStore) -> str { pgood.Print.print(s.view()) }
+fn received_as(bytes: [u8]) -> str { shown(aorta.Recv.recv(bytes) catch { e => return e.message }) }
+fn shown(s: NewStore) -> str { aorta.Print.print(s.view()) }
 
 test "words, quotes and escapes" {
     for (text, want) in [
@@ -84,15 +84,15 @@ test "maps do what the standard library's do" {
 test "text and binary go there and back" {
     verify.property(seed: 82, trials: 2000) { mut t =>
         let s = Store.of(pairs(mut t))
-        read(shown(s)) == s && received_as(pgood.Send.send(s.view())) == shown(s)
+        read(shown(s)) == s && received_as(aorta.Send.send(s.view())) == shown(s)
     }
 }
 test "damaged binary input is refused, or a map" {
     verify.property(seed: 83, trials: 5000) { mut t =>
-        let bytes = pgood.Send.send(Store.of(pairs(mut t)).view())
+        let bytes = aorta.Send.send(Store.of(pairs(mut t)).view())
         for _ in 0..t.pick(4) { let at = t.pick(bytes.len()); bytes[at] = t.draw<u8>() }
         bytes.truncate(t.pick(bytes.len() * 4))
-        let s = pgood.Recv.recv<NewStore>(bytes) catch { _ => return true }
+        let s = aorta.Recv.recv<NewStore>(bytes) catch { _ => return true }
         read(shown(s)) == s
     }
 }

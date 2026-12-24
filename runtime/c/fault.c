@@ -1,5 +1,5 @@
 /* Only for the test build: failures on purpose (docs/plan/06-tooling-and-testing.md, section 10). */
-#include "pgood.h"
+#include "aorta.h"
 #include "access/xact.h"
 #include "storage/lock.h"
 #include <sys/mman.h>
@@ -14,28 +14,28 @@
 #define WRITABLE(P, N) (mprotect((void *) (P), (N), PROT_READ | PROT_WRITE) == 0)
 #endif
 
-uint32		pgood_fault;		/* runtime/testing/fault.blood sets it */
-char	   *pgood_said;
-extern ErrorData *pgood_copy(void);
-extern void pgood_trapped(int32 code, const uint8 *msg, size_t len);
-extern void pgood_trapped_once(int32 code, const uint8 *msg, size_t len);
+uint32		aorta_fault;		/* runtime/testing/fault.blood sets it */
+char	   *aorta_said;
+extern ErrorData *aorta_copy(void);
+extern void aorta_trapped(int32 code, const uint8 *msg, size_t len);
+extern void aorta_trapped_once(int32 code, const uint8 *msg, size_t len);
 extern uint64 __blood_heap_allocs, __blood_heap_deadline;	/* Blood's own count, and where it traps; not thread-local in a library */
 
-/* The test build's pgood.c calls this for CopyErrorData. */
+/* The test build's aorta.c calls this for CopyErrorData. */
 ErrorData *
-pgood_copy(void)
+aorta_copy(void)
 {
-	if (pgood_fault == 1)
+	if (aorta_fault == 1)
 		elog(ERROR, "simulated failure while copying");
 	return CopyErrorData();
 }
 
-/* And this for pgood_trapped: one allocation fails, not also those of the report. */
+/* And this for aorta_trapped: one allocation fails, not also those of the report. */
 void
-pgood_trapped_once(int32 code, const uint8 *msg, size_t len)
+aorta_trapped_once(int32 code, const uint8 *msg, size_t len)
 {
 	__blood_heap_deadline = UINT64_MAX;
-	pgood_trapped(code, msg, len);
+	aorta_trapped(code, msg, len);
 }
 
 static MemoryContextMethods real;	/* Postgres's own, of the kind that nearly every context has */
@@ -81,7 +81,7 @@ static void *alloc(MemoryContext c, Size n) { return fails(c, n) ? NULL : real.a
 static void *again(MemoryContext c, void *p, Size n) { return fails(c, n) ? NULL : real.realloc(c, p, n); }
 #endif
 
-/* pgood_fail(postgres, blood): from now on the allocation of that number fails, in Postgres or on Blood's heap; 0 for none.
+/* aorta_fail(postgres, blood): from now on the allocation of that number fails, in Postgres or on Blood's heap; 0 for none.
  * Returns how many both have made since the last call. */
 PG_FUNCTION_INFO_V1(entry_fail);
 Datum
@@ -103,7 +103,7 @@ entry_fail(PG_FUNCTION_ARGS)
 	}
 	from = __blood_heap_allocs;
 	__blood_heap_deadline = blood ? from + blood - 1 : UINT64_MAX;
-	pgood_fault = 0;
+	aorta_fault = 0;
 	seen = 0;
 	nth = PG_GETARG_INT64(0);
 	PG_RETURN_TEXT_P(cstring_to_text(made));

@@ -1,0 +1,8 @@
+/// Points where the test build can make the runtime itself fail (06, section 10). `aorta test` puts
+/// runtime/testing/fault.blood in place of this file.
+namespace aorta
+
+pub enum Fault { None, Saving, Reporting, Warning }
+pub fn fault(_which: Fault) -> bool needs { std.Unsafe, Core } { false }
+/// What a failed assert compared, in the test build.
+pub fn said() -> str needs { pgsys.Raw } { "" }

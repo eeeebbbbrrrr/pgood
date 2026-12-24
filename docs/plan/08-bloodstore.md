@@ -1,6 +1,6 @@
 # 08. The proving ground: `bloodstore`
 
-`bloodstore` is an hstore equivalent written in Blood. Its SQL type, of the same name, maps text keys to text values, with its own storage format, functions, operators and indexes. It does what contrib `hstore` does and aims to beat it in two measured places. It serves R19: if PGOOD can express it cleanly, it can express most extensions that add a type.
+`bloodstore` is an hstore equivalent written in Blood. Its SQL type, of the same name, maps text keys to text values, with its own storage format, functions, operators and indexes. It does what contrib `hstore` does and aims to beat it in two measured places. It serves R19: if Aorta can express it cleanly, it can express most extensions that add a type.
 
 It is an example extension in `examples/bloodstore/`, not part of the libraries. The name differs from `hstore`, so it can be installed beside `hstore` and compared.
 
@@ -26,7 +26,7 @@ What will not be better: small inline values, where both are a binary search ove
 
 ```text
 varlena length      4 bytes, Postgres's, or 1 for a small map in a row
-form                1 byte, PGOOD's
+form                1 byte, Aorta's
 ends' length        u32
 key ends            u32 × count     offset of each key's end, from the start of the keys
 value ends          u32 × count     offset of each value's end, from the start of the values; top bit set means NULL
@@ -37,13 +37,13 @@ values              all value bytes, in key order
 - **Eight bytes of overhead per pair**, the same as hstore.
 - **Keys sort by length, then bytes**, as in hstore. Most steps of a binary search then compare two integers and never touch the key.
 - **Everything a search needs comes first.** For a toasted value, `->` reads a 2 kB slice. If the lengths go on after that, it reads up to their end, and then the keys. Then it reads one value. `?` stops after the keys. A map that is in its row is read there.
-- **Compression.** With `pglz`, Postgres can fetch only enough compressed data to cover a slice. With `lz4` it decompresses all of it for any piece (VERIFIED, `detoast_attr_slice`), so PGOOD then asks for all of it, once. So the gain is largest for uncompressed values, then `pglz`. The README says so and shows `ALTER TABLE .. SET STORAGE EXTERNAL`.
+- **Compression.** With `pglz`, Postgres can fetch only enough compressed data to cover a slice. With `lz4` it decompresses all of it for any piece (VERIFIED, `detoast_attr_slice`), so Aorta then asks for all of it, once. So the gain is largest for uncompressed values, then `pglz`. The README says so and shows `ALTER TABLE .. SET STORAGE EXTERNAL`.
 - **When not to slice.** A function that touches most of the value, such as `bloodstore_out` or `||`, detoasts once. Slicing is only for lookups on toasted values.
 - **Duplicate keys:** the first wins. hstore's documentation does not promise which one is kept, so comparisons with it leave duplicates out.
 - **Text is UTF-8**, whatever the encoding of the database.
 - **The binary protocol has hstore's form**, not this one, so a driver that reads hstore reads `bloodstore`. `recv` takes keys in any order and checks bounds, NULL keys and UTF-8. A malformed value is an ERROR, never a trap.
 
-PGOOD lays out a struct of views like this (03, section 9.2), so the source has only the two fields. The lengths are a `[u8]` and not a `[u32]`: a small map in a row has a header of one byte, and Postgres would have to copy it to an aligned place.
+Aorta lays out a struct of views like this (03, section 9.2), so the source has only the two fields. The lengths are a `[u8]` and not a `[u32]`: a small map in a row has a header of one byte, and Postgres would have to copy it to an aligned place.
 
 ## 3. What it looks like
 
@@ -57,7 +57,7 @@ pub fn contains(a: Store, b: Store) -> bool { a.contains(b) }
 
 /// Of a large map, fetches the lengths, the keys and one value.
 @pg.fn(name: "fetchval", immutable, parallel_safe) @pg.operator(name: "->")
-pub fn value_of(cx: pgood.Context, m: pgood.Stored<Store>, key: view str) -> Option<view str> from { cx, m } needs { pgood.Mem } fails { pgood.Error } { .. }
+pub fn value_of(cx: aorta.Context, m: aorta.Stored<Store>, key: view str) -> Option<view str> from { cx, m } needs { aorta.Mem } fails { aorta.Error } { .. }
 ```
 
 The parsing, search, merge and comparison code works on byte slices and needs no services. Its tests are ordinary ones and need no server. A merge gives the runs of pairs that stay (`Runs`); only writing them is done in a server, straight into the result.
@@ -124,7 +124,7 @@ Subscripts are the awkward one: a handler gives a table with two functions, the 
 ## 7. Testing
 
 1. **hstore is the oracle.** A test server has both types. Generated maps, including empty ones, nulls, empty strings, quotes, multibyte text and long keys, go through both. Every shared function and operator must agree. This finds more than any hand-written list.
-2. **hstore's own regression file**, with names changed. Postgres's license is the one PGOOD uses. Differences are listed with a reason. **RAN by hand on 18.7**, without the parts on GIN and GiST: apart from subscripts, maps of records, which came later, `#>#` and the shape of `slice_array`, the output is the same.
+2. **hstore's own regression file**, with names changed. Postgres's license is the one Aorta uses. Differences are listed with a reason. **RAN by hand on 18.7**, without the parts on GIN and GiST: apart from subscripts, maps of records, which came later, `#>#` and the shape of `slice_array`, the output is the same.
 3. **Index against sequential scan.** For each operator and index, the same rows come back with `enable_seqscan` on and off.
 4. **Malformed binary input** through `bloodstore_recv`, mutated at random: an ERROR or a valid value, never a crash.
 5. **Pure tests** for the parser and search, with Blood's property testing.
@@ -134,7 +134,7 @@ Subscripts are the awkward one: a handler gives a table with two functions, the 
 
 | ID | Question | Expected | If not |
 |---|---|---|---|
-| STORE-P1 | Can 03's flat types describe a head, two arrays and bytes, read in place? | **RAN: yes**, once `FlatRef` gained `rest` ([`flat`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/types/flat)) | a hand-written view over `[u8]`, with no `Raw` |
+| STORE-P1 | Can 03's flat types describe a head, two arrays and bytes, read in place? | **RAN: yes**, once `FlatRef` gained `rest` ([`flat`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/types/flat)) | a hand-written view over `[u8]`, with no `Raw` |
 | STORE-P2 | Does the sliced lookup keep its advantage once parsing is included, for `EXTERNAL`, `pglz` and `lz4`? | **RAN on 18, Debian x86-64**, 200 maps of 970 kB, medians of nine: `->` takes 4.6 ms with `EXTERNAL` against hstore's 45, and `?` 3.4 against 45. With `lz4` 16 against 20, because Postgres decompresses all of a value for any part of it. In a column that can be compressed with `pglz` 5.8 against 47, which is too fast for data that was: Postgres seems to have given up on both, so `pglz` is not measured. For 1,000,000 small maps `->` takes 129 against 113, `?` 106 against 107 and `@>` 128 against 126 (03 section 12.2 says why) | detoast fully under `lz4` |
 | STORE-P3 | How large is the pair index, and where should the hash limit be? | **RAN on 18.7**, 300,000 maps of four pairs: 44 MB, 43 for `bloodstore_pair_ops`, and 39 for hstore. Built in 3.2, 2.8 and 3.1 s. Other limits than 64 were not tried | make `bloodstore_pair_ops` the recommendation for `@>` |
 | STORE-P4 | Can the contracts express `SubscriptRoutines`? | **RAN: yes**, with the nodes and steps read raw (section 6) | |

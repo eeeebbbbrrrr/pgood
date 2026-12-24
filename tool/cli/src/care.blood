@@ -1,5 +1,5 @@
 /// `doctor` and `clean` (06, sections 5.6 and 5.3).
-namespace pgood
+namespace aorta
 
 /// One thing that was looked at. `state` is `ok`, `missing` (something will not work) or `note` (all works, but). `fix` is
 /// what to do.
@@ -12,7 +12,7 @@ priv fn doctor_command(json: bool) -> u8 needs { std.sys.Host } fails { base.Sto
     let bad: u64 = 0
     for look in 0..6 {
         let found: Vec<Check> = match look {
-            0 => [seen("ok", "pgood", "${base.VERSION} in ${short(p.root)}", ""), blood_check(p)]
+            0 => [seen("ok", "aorta", "${base.VERSION} in ${short(p.root)}", ""), blood_check(p)]
             1 => [clang_check()]
             2 => tool_checks()
             3 => postgres_checks(p)?
@@ -38,7 +38,7 @@ priv fn short(path: str) -> str needs { std.sys.Env } {
 
 priv fn blood_check(p: base.Paths) -> Check needs { std.sys.Process, std.sys.Env } {
     let version = (base.output_of("", [p.blood.clone(), "--version"], "") catch { _ => "" }).trim().clone()
-    if version.is_empty() { seen("missing", "blood", "${short(p.blood)} does not run", "Install pgood again; Blood comes with it.") } else { seen("ok", "blood", version.replace("blood ", ""), "") }
+    if version.is_empty() { seen("missing", "blood", "${short(p.blood)} does not run", "Install aorta again; Blood comes with it.") } else { seen("ok", "blood", version.replace("blood ", ""), "") }
 }
 priv fn clang_check() -> Check needs { std.sys.Process, std.sys.Env } {
     try { let c = base.find_clang()?; seen("ok", "clang", "${base.clang_version(c)}${if c == "clang" { "" } else { ", as $c" }}", "") } catch {
@@ -57,20 +57,20 @@ priv fn answers(tool: str) -> bool needs { std.sys.Process } { try { let _ = bas
 
 priv fn postgres_checks(p: base.Paths) -> Vec<Check> needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
     let all = postgres.registered(config_text(p)?)?
-    if all.is_empty() { return [seen("note", "postgres", "none yet", "Build one: pgood init 18")] }
+    if all.is_empty() { return [seen("note", "postgres", "none yet", "Build one: aorta init 18")] }
     let mac = std.os.target() is .MacOs
     let out: Vec<Check> = []
     let feed = postgres.feed()
     for r in all {
-        let again = if r.built { "pgood pg rebuild ${r.major}" } else { "pgood init ${r.pg_config}, once it is there again; or build one: pgood pg install ${r.major}" }
+        let again = if r.built { "aorta pg rebuild ${r.major}" } else { "aorta init ${r.pg_config}, once it is there again; or build one: aorta pg install ${r.major}" }
         try {
             let i = postgres.installs([r.pg_config.clone()])?[0].clone()
             if !std.sys.Fs.exists("${i.include_dir}/postgres.h")? { out.push(seen("missing", "pg${r.major}", "${i.release()} has no server headers in ${short(i.include_dir)}", headers_from(r.major, mac))) }
-            else if i.major != r.major { out.push(seen("missing", "pg${r.major}", "${short(r.pg_config)} is ${i.release()} now", "pgood init ${r.pg_config}, and pgood pg install ${r.major}")) }
-            else if mac && !(base.output_of("", ["lipo", "-archs", "${i.bin}/postgres"], "") catch { _ => "arm64" }).contains("arm64") { out.push(seen("missing", "pg${r.major}", "${short(i.bin)} is for Intel, and Blood makes code for Apple silicon only", "Build one: pgood pg install ${r.major}")) }
-            else if own_with_assertions(p, i)?.is_some() { out.push(seen("note", "pg${r.major}", "${i.release()} in ${short(i.bin)}, built with assertions: good to develop with, but not for packages", "For those, name another: pgood package --pg-config /path/to/pg_config. Or have pgood build one: pgood pg install ${r.major}")) }
+            else if i.major != r.major { out.push(seen("missing", "pg${r.major}", "${short(r.pg_config)} is ${i.release()} now", "aorta init ${r.pg_config}, and aorta pg install ${r.major}")) }
+            else if mac && !(base.output_of("", ["lipo", "-archs", "${i.bin}/postgres"], "") catch { _ => "arm64" }).contains("arm64") { out.push(seen("missing", "pg${r.major}", "${short(i.bin)} is for Intel, and Blood makes code for Apple silicon only", "Build one: aorta pg install ${r.major}")) }
+            else if own_with_assertions(p, i)?.is_some() { out.push(seen("note", "pg${r.major}", "${i.release()} in ${short(i.bin)}, built with assertions: good to develop with, but not for packages", "For those, name another: aorta package --pg-config /path/to/pg_config. Or have aorta build one: aorta pg install ${r.major}")) }
             else { out.push(seen("ok", "pg${r.major}", "${i.release()} in ${short(i.bin)}", "")) }
-            if postgres.newer(feed, r.major, i.release()) is .Some(v) { out.push(seen("note", "pg${r.major}", "$v is out", "Build and use it: pgood pg install ${r.major}")) }
+            if postgres.newer(feed, r.major, i.release()) is .Some(v) { out.push(seen("note", "pg${r.major}", "$v is out", "Build and use it: aorta pg install ${r.major}")) }
         } catch {
             base.Stop { .. } => out.push(seen("missing", "pg${r.major}", "${short(r.pg_config)} does not run", again))
             _ => ?
@@ -79,7 +79,7 @@ priv fn postgres_checks(p: base.Paths) -> Vec<Check> needs { std.sys.Host } fail
     out
 }
 pub fn headers_from(major: u32, mac: bool) -> str {
-    if mac { "Build one that has them: pgood pg install $major" } else { "Install postgresql-server-dev-$major (Debian, Ubuntu) or postgresql$major-devel (Red Hat), or build one: pgood pg install $major" }
+    if mac { "Build one that has them: aorta pg install $major" } else { "Install postgresql-server-dev-$major (Debian, Ubuntu) or postgresql$major-devel (Red Hat), or build one: aorta pg install $major" }
 }
 
 priv fn shared_checks(p: base.Paths) -> Vec<Check> needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
@@ -87,9 +87,9 @@ priv fn shared_checks(p: base.Paths) -> Vec<Check> needs { std.sys.Host } fails 
     std.sys.Fs.make_dir_all(p.shared)?
     let free = free_in(base.output_of("", ["df", "-Pk", p.shared.clone()], "") catch { _ => "" })
     // A major that is built takes 300 MB, a project 200 MB.
-    if free > 0 && free < 2000 { out.push(seen("note", "disk", "$free MB free for ${short(p.shared)}", "See what can go: pgood clean --shared --dry-run")) }
+    if free > 0 && free < 2000 { out.push(seen("note", "disk", "$free MB free for ${short(p.shared)}", "See what can go: aorta clean --shared --dry-run")) }
     let old = left_over(p)?
-    if !old.is_empty() { out.push(seen("note", "servers", "${old.len()} of checkouts that are gone", "Remove them: pgood clean --shared")) }
+    if !old.is_empty() { out.push(seen("note", "servers", "${old.len()} of checkouts that are gone", "Remove them: aorta clean --shared")) }
     out
 }
 /// Megabytes, from `df -Pk`.
@@ -130,7 +130,7 @@ priv fn left_over(p: base.Paths) -> Vec<postgres.Dev> needs { std.sys.Fs, std.sy
 
 @derive(std.Json) priv struct Removed { format: u32, event: str, path: str, what: str, megabytes: u64, dry_run: bool }
 
-/// In a project: what was built, which the next build makes again. `shared`: in ~/.pgood, what nobody needs or anybody can
+/// In a project: what was built, which the next build makes again. `shared`: in ~/.aorta, what nobody needs or anybody can
 /// make again. A server's data goes only with its checkout.
 priv fn clean_command(shared: bool, dry: bool, w: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
     let gone: Vec<(str, str)> = []
@@ -143,7 +143,7 @@ priv fn clean_command(shared: bool, dry: bool, w: InProject) -> u8 needs { std.s
         for (d, what) in [("bindings", "bindings, made again when needed"), ("cache", "downloads")] { if std.sys.Fs.exists("${p.shared}/$d")? { gone.push(("${p.shared}/$d", what.clone())) } }
     } else {
         let root = project.find_project(w.directory ?? ".")?.root
-        if std.sys.Fs.exists("$root/.pgood")? { gone.push(("$root/.pgood", "what was built; the servers and their data stay")) }
+        if std.sys.Fs.exists("$root/.aorta")? { gone.push(("$root/.aorta", "what was built; the servers and their data stay")) }
     }
     for (path, what) in gone {
         let size = (std.num.parse_u64((base.output_of("", ["du", "-sk", path.clone()], "") catch { _ => "0" }).split("\t")[0].trim()) ?? 0) / 1024

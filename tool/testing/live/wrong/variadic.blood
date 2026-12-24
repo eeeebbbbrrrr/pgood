@@ -1,7 +1,7 @@
 namespace wrong
 
 @pg.fn pub fn one(@pg.arg(variadic) n: i32) { }
-@pg.fn pub fn first(all: [pgood.Any], n: i32) { }
+@pg.fn pub fn first(all: [aorta.Any], n: i32) { }
 
-// check src/wrong.blood:3:8: `n` is variadic, so it must be an array, such as `[i32]`, or a `[pgood.Any]` [PG0307]
+// check src/wrong.blood:3:8: `n` is variadic, so it must be an array, such as `[i32]`, or an `[aorta.Any]` [PG0307]
 // check src/wrong.blood:4:8: `all` is variadic, so it must be the last argument [PG0307]

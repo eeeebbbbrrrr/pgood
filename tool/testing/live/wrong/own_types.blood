@@ -7,4 +7,4 @@ namespace wrong
 @pg.composite struct Quiet { a: i32 }
 
 // check src/wrong.blood:5:1: @pg.composite goes on a struct, not on an enum [PG0103]
-// check src/wrong.blood:7:22: `Quiet` must be `pub`: the code that pgood writes for it is in another package [PG0105]
+// check src/wrong.blood:7:22: `Quiet` must be `pub`: the code that aorta writes for it is in another package [PG0105]

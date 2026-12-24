@@ -6,20 +6,20 @@ namespace slow
     @pg.guc(default: "1s", off: -1) fn after() -> Option<std.time.Duration>;
 }
 
-pub layer Watch: pgapi.ExecutorRun_hook needs { Settings, pgapi.Chain, pgapi.Backend, pgapi.Fields, pgood.Log, pgsys.Raw } {
-    fn call(move h: pgapi.ExecutorRun) -> pgapi.Chained fails { pgood.Error } {
+pub layer Watch: pgapi.ExecutorRun_hook needs { Settings, pgapi.Chain, pgapi.Backend, pgapi.Fields, aorta.Log, pgsys.Raw } {
+    fn call(move h: pgapi.ExecutorRun) -> pgapi.Chained fails { aorta.Error } {
         let query = h.queryDesc
         let start = pgapi.Backend.GetCurrentTimestamp()
         let done = h.next()?
         let us = pgapi.Backend.GetCurrentTimestamp() - start
-        if Settings.after() is .Some(limit) && us * 1000 >= limit.ns { if query is .Some(q) { pgood.notice("${us / 1000} ms: ${statement(q)}")? } }
+        if Settings.after() is .Some(limit) && us * 1000 >= limit.ns { if query is .Some(q) { aorta.notice("${us / 1000} ms: ${statement(q)}")? } }
         done
     }
 }
 /// The text has everything that was sent together. The plan says which part of it is this statement.
 fn statement(q: pgapi.QueryDesc) -> str needs { pgapi.Fields, pgsys.Raw } {
     let p = q.get().plannedstmt.read()
-    part(pgood.c_text(q.get().sourceText.raw()), p.stmt_location.to_i64(), p.stmt_len.to_i64())
+    part(aorta.c_text(q.get().sourceText.raw()), p.stmt_location.to_i64(), p.stmt_len.to_i64())
 }
 /// Postgres gives -1 if it does not know where it starts, and 0 bytes for "until the end".
 fn part(all: str, from: i64, len: i64) -> str {
@@ -36,8 +36,8 @@ test "one statement of several" {
     assert part(all, 0, 8) == "select 1" && part(all, 9, 17) == "select 'zwölf'" && part(all, 27, 0) == "select 3"
     assert part(all, -1, 0) == all
 }
-@pg.test(isolated, conf: "session_preload_libraries=slow") pub fn slow_queries_are_told() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated, conf: "session_preload_libraries=slow") pub fn slow_queries_are_told() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run("create function report() returns void language plpgsql as 'begin perform 1; perform pg_sleep(0.3); end'; set slow.after = '200ms'")?
     let _ = s.notices()
     s.run("select 1; select report()")?
@@ -48,8 +48,8 @@ test "one statement of several" {
     s.run("set slow.after = -1; select report()")?
     assert s.notices().is_empty()
 }
-@pg.test pub fn the_setting_has_a_unit() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("set slow.after = '2s'")?
-    assert pgood.testing.Server.value("show slow.after")? == "2s"
-    assert pgood.testing.Server.error("set slow.after = -2")?.sqlstate() == "22023"
+@pg.test pub fn the_setting_has_a_unit() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("set slow.after = '2s'")?
+    assert aorta.testing.Server.value("show slow.after")? == "2s"
+    assert aorta.testing.Server.error("set slow.after = -2")?.sqlstate() == "22023"
 }

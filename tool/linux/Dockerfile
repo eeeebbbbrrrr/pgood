@@ -4,7 +4,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
  && /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y \
  && sed -i 's/^create_main_cluster.*//; $ a create_main_cluster = false' /etc/postgresql-common/createcluster.conf \
  && for v in 15 16 17 18 19; do apt-get install -y --no-install-recommends postgresql-$v postgresql-server-dev-$v || exit 1; done
-# A released Blood compiles the one that PGOOD needs.
+# A released Blood compiles the one that Aorta needs.
 COPY blood /tmp/blood
 ARG BLOOD_JOBS=8
 RUN . /tmp/blood/pin && export HOME=/tmp/home BLOOD_JOBS && mkdir $HOME \

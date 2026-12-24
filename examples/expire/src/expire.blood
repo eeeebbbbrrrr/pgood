@@ -22,12 +22,12 @@ namespace expire
 
 /// Runs in the process that starts all others: with a `postmaster` setting the library can be loaded only there.
 @pg.init
-pub fn start() needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
-    let here = pgood.here()
+pub fn start() needs { pgapi.Backend, pgsys.Raw } fails { aorta.Error } {
+    let here = aorta.here()
     let worker: std.ffi.MutPtr<pgsys.BackgroundWorker> = here.cx().zeroed()?
     write(pgsys.BackgroundWorker.bgw_name(worker).raw(), "expire")
     write(pgsys.BackgroundWorker.bgw_type(worker).raw(), "expire")
-    write(pgsys.BackgroundWorker.bgw_library_name(worker).raw(), pgood.library())
+    write(pgsys.BackgroundWorker.bgw_library_name(worker).raw(), aorta.library())
     write(pgsys.BackgroundWorker.bgw_function_name(worker).raw(), "expire_main")
     pgsys.BackgroundWorker.bgw_flags(worker).write(pgsys.BGWORKER_SHMEM_ACCESS | pgsys.BGWORKER_BACKEND_DATABASE_CONNECTION)
     pgsys.BackgroundWorker.bgw_start_time(worker).write(pgsys.BgWorkerStart_RecoveryFinished)
@@ -45,28 +45,28 @@ pub extern service Handlers {
 
 /// What the worker runs. Postgres looks for it in the library by its name. An error that leaves it ends the worker, and Postgres starts it again after ten seconds.
 @pg.export(name: "expire_main", type: "bgworker_main_type")
-pub fn work(arg: pgsys.Datum) needs { Settings, pgapi.Backend, pgood.Mem, pgood.Log, pgsys.Raw, Handlers } fails { pgood.Error } {
+pub fn work(arg: pgsys.Datum) needs { Settings, pgapi.Backend, aorta.Mem, aorta.Log, pgsys.Raw, Handlers } fails { aorta.Error } {
     let reload = std.ffi.CFn.from_raw(Handlers.reload().raw())
     @pg.only(max: 17) let _ = pgsys.pqsignal(1, reload)?
     @pg.only(min: 18) pgsys.pqsignal_be(1, reload)?
     pgapi.Backend.BackgroundWorkerUnblockSignals()
-    pgsys.BackgroundWorkerInitializeConnection(pgood.c_string(Settings.database())?, std.ffi.MutPtr.null(), 0)?
+    pgsys.BackgroundWorkerInitializeConnection(aorta.c_string(Settings.database())?, std.ffi.MutPtr.null(), 0)?
     loop {
         let begun = begin()?
         let all: Vec<Rule> = []
-        let failed: Option<pgood.Error> = try { provide { pgood.Spi.Live } { all = rules()? }; .None } catch { e => .Some(e) }
+        let failed: Option<aorta.Error> = try { provide { aorta.Spi.Live } { all = rules()? }; .None } catch { e => .Some(e) }
         end(move begun, move failed)?
         for r in all {
             let begun = begin()?
-            let failed: Option<pgood.Error> = try { provide { pgood.Spi.Live } { let _ = delete(r)? }; .None } catch { e => .Some(e) }
+            let failed: Option<aorta.Error> = try { provide { aorta.Spi.Live } { let _ = delete(r)? }; .None } catch { e => .Some(e) }
             // One rule that fails keeps none of the others from its work.
             try { end(move begun, move failed)? } catch { e => {
-                pgood.warning("expire: ${r.name}: ${e.message}")?
-                pgood.recover(move e)?
+                aorta.warning("expire: ${r.name}: ${e.message}")?
+                aorta.recover(move e)?
             } }
         }
         let latch = pgsys.Globals.MyLatch().read()
-        let woken = pgsys.WaitLatch(latch, pgsys.WL_LATCH_SET | pgsys.WL_TIMEOUT | pgsys.WL_POSTMASTER_DEATH, pgood.millis(Settings.every())?.to_i64(), pgsys.PG_WAIT_EXTENSION)?
+        let woken = pgsys.WaitLatch(latch, pgsys.WL_LATCH_SET | pgsys.WL_TIMEOUT | pgsys.WL_POSTMASTER_DEATH, aorta.millis(Settings.every())?.to_i64(), pgsys.PG_WAIT_EXTENSION)?
         if woken & pgsys.WL_POSTMASTER_DEATH != 0 { return }
         pgsys.ResetLatch(latch)?
         pgsys.CHECK_FOR_INTERRUPTS()?
@@ -75,14 +75,14 @@ pub fn work(arg: pgsys.Datum) needs { Settings, pgapi.Backend, pgood.Mem, pgood.
     }
 }
 /// Begins a transaction with a snapshot, which a query needs.
-fn begin() -> pgapi.StartedTransaction needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+fn begin() -> pgapi.StartedTransaction needs { pgapi.Backend, pgsys.Raw } fails { aorta.Error } {
     let begun = pgapi.Backend.StartTransactionCommand()?
     errdefer { try { pgapi.Backend.AbortCurrentTransaction(move begun)? } catch { _ => {} } }
     pgsys.PushActiveSnapshot(pgsys.GetTransactionSnapshot()?)?
     begun
 }
 /// Commits, or undoes all if something failed, and fails with that.
-fn end(move begun: pgapi.StartedTransaction, move failed: Option<pgood.Error>) needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+fn end(move begun: pgapi.StartedTransaction, move failed: Option<aorta.Error>) needs { pgapi.Backend, pgsys.Raw } fails { aorta.Error } {
     if failed is .Some(e) {
         pgapi.Backend.AbortCurrentTransaction(move begun)?
         fail e
@@ -101,22 +101,22 @@ fn end(move begun: pgapi.StartedTransaction, move failed: Option<pgood.Error>) n
 struct Rule { name: str, owner: pgsys.Oid, delete: str }
 
 /// None if the extension is not in this database.
-fn rules() -> Vec<Rule> needs { pgood.Spi, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
-    let here = pgood.here()
-    let place: Option<pgood.Text> = here.cx().value("select quote_ident(nspname) from pg_extension join pg_namespace n on n.oid = extnamespace where extname = 'expire'", ())?
+fn rules() -> Vec<Rule> needs { aorta.Spi, aorta.Mem, pgsys.Raw } fails { aorta.Error } {
+    let here = aorta.here()
+    let place: Option<aorta.Text> = here.cx().value("select quote_ident(nspname) from pg_extension join pg_namespace n on n.oid = extnamespace where extname = 'expire'", ())?
     let .Some(place) = place else { return [] }
     let out: Vec<Rule> = []
     for r in here.cx().rows("select c.oid::regclass::text, relowner, format('delete from %s where %I < now() - %L::interval', c.oid::regclass, col, keep) from ${place.as_str()?}.expiry join pg_class c on c.oid = name order by c.oid", ())? {
-        let .Some(name) = r.get<pgood.Text>(1)? else { continue }
+        let .Some(name) = r.get<aorta.Text>(1)? else { continue }
         let .Some(owner) = r.get<pgsys.Oid>(2)? else { continue }
-        let .Some(delete) = r.get<pgood.Text>(3)? else { continue }
+        let .Some(delete) = r.get<aorta.Text>(3)? else { continue }
         out.push(Rule { name: name.as_str()?.to_owned(), owner, delete: delete.as_str()?.to_owned() })
     }
     out
 }
 /// As the owner of the table: its triggers are the owner's code, and must not run with the rights of the worker.
-fn delete(r: Rule) -> u64 needs { pgapi.Backend, pgood.Spi, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
-    let here = pgood.here()
+fn delete(r: Rule) -> u64 needs { pgapi.Backend, aorta.Spi, aorta.Mem, pgsys.Raw } fails { aorta.Error } {
+    let here = aorta.here()
     let (user, context) = (here.cx().place(pgsys.Oid { v: 0 })?, here.cx().place(0i32)?)
     pgsys.GetUserIdAndSecContext(user, context)?
     pgapi.Backend.SetUserIdAndSecContext(r.owner, context.read() | pgsys.SECURITY_RESTRICTED_OPERATION)
@@ -128,7 +128,7 @@ fn delete(r: Rule) -> u64 needs { pgapi.Backend, pgood.Spi, pgood.Mem, pgsys.Raw
 
 /// Deletes what is old now, and tells how much. An error in one rule is the error of all.
 @pg.fn(returns_table: "name, deleted")
-pub fn expire_now(row: (view str, i64) -> () fails E) needs { pgapi.Backend, pgood.Spi, pgood.Mem, pgsys.Raw } fails { pgood.Error, E } {
+pub fn expire_now(row: (view str, i64) -> () fails E) needs { pgapi.Backend, aorta.Spi, aorta.Mem, pgsys.Raw } fails { aorta.Error, E } {
     for r in rules()? { row(r.name, delete(r)?.to_i64())? }
 }
 @pg.sql(name: "rights", requires: ["expire_now"], """
@@ -137,25 +137,25 @@ pub fn expire_now(row: (view str, i64) -> () fails E) needs { pgapi.Backend, pgo
 
 // ---- tests
 
-@pg.test pub fn old_rows_go() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create table visit (at timestamptz); insert into visit select now() - n * interval '1 hour' from generate_series(1, 48) n")?
-    pgood.testing.Server.run("create table \"Odd one\" (\"When\" date); insert into \"Odd one\" values ('2020-02-02'), ('infinity'), (null)")?
-    pgood.testing.Server.run("insert into expiry values ('visit', 'at', '1 day'), ('\"Odd one\"', 'When', '1 year')")?
-    assert pgood.testing.Server.rows("select * from expire_now() order by 2")? == [["\"Odd one\"", "1"], ["visit", "24"]]
-    assert pgood.testing.Server.value("select count(*) || ' ' || (select count(*) from \"Odd one\") from visit")? == "24 2"
-    assert pgood.testing.Server.rows("select * from expire_now() order by 2")? == [["visit", "0"], ["\"Odd one\"", "0"]]
+@pg.test pub fn old_rows_go() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create table visit (at timestamptz); insert into visit select now() - n * interval '1 hour' from generate_series(1, 48) n")?
+    aorta.testing.Server.run("create table \"Odd one\" (\"When\" date); insert into \"Odd one\" values ('2020-02-02'), ('infinity'), (null)")?
+    aorta.testing.Server.run("insert into expiry values ('visit', 'at', '1 day'), ('\"Odd one\"', 'When', '1 year')")?
+    assert aorta.testing.Server.rows("select * from expire_now() order by 2")? == [["\"Odd one\"", "1"], ["visit", "24"]]
+    assert aorta.testing.Server.value("select count(*) || ' ' || (select count(*) from \"Odd one\") from visit")? == "24 2"
+    assert aorta.testing.Server.rows("select * from expire_now() order by 2")? == [["visit", "0"], ["\"Odd one\"", "0"]]
 }
 /// The owner of a table can write a trigger, and so could take the rights of whoever deletes its rows.
-@pg.test pub fn triggers_run_as_the_owner() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create role guest; create table visit (at timestamptz); alter table visit owner to guest; create table seen (who text); grant insert on seen to guest")?
-    pgood.testing.Server.run("create function look() returns trigger language plpgsql as 'begin insert into seen values (current_user); return old; end'")?
-    pgood.testing.Server.run("create trigger t before delete on visit for each row execute function look(); insert into visit values ('2020-02-02'); insert into expiry values ('visit', 'at', '1 day')")?
-    assert pgood.testing.Server.rows("select * from expire_now()")? == [["visit", "1"]]
-    assert pgood.testing.Server.rows("select who, current_user = 'guest' from seen")? == [["guest", "f"]]
+@pg.test pub fn triggers_run_as_the_owner() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create role guest; create table visit (at timestamptz); alter table visit owner to guest; create table seen (who text); grant insert on seen to guest")?
+    aorta.testing.Server.run("create function look() returns trigger language plpgsql as 'begin insert into seen values (current_user); return old; end'")?
+    aorta.testing.Server.run("create trigger t before delete on visit for each row execute function look(); insert into visit values ('2020-02-02'); insert into expiry values ('visit', 'at', '1 day')")?
+    assert aorta.testing.Server.rows("select * from expire_now()")? == [["visit", "1"]]
+    assert aorta.testing.Server.rows("select who, current_user = 'guest' from seen")? == [["guest", "f"]]
 }
 /// One rule is of a table whose trigger refuses. The worker says so in the log, and goes on with the others.
-@pg.test(isolated, conf: "expire.every=1s") pub fn the_worker_deletes() needs { pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated, conf: "expire.every=1s") pub fn the_worker_deletes() needs { aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run("create table kept (at timestamptz); insert into kept values ('2020-02-02'); create table visit (at timestamptz); insert into visit values ('2020-02-02'), (now())")?
     s.run("create function no() returns trigger language plpgsql as 'begin raise exception ''no''; end'; create trigger t before delete on kept for each row execute function no()")?
     s.run("insert into expiry values ('kept', 'at', '1 day'), ('visit', 'at', '1 day')")?

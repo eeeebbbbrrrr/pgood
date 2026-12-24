@@ -1,0 +1,34 @@
+/// Sets that make one row per call (03, section 10.4). Only generated code calls these. Postgres's own functions for such
+/// sets do the work: they keep a context for the state, and end it if the query stops early.
+namespace aorta
+
+priv fn call_at(f: u64) -> std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(f) }
+/// `f`: the call's fcinfo.
+pub fn first_row(f: u64) -> bool needs { std.Unsafe } { pgsys.FmgrInfo.fn_extra(call_at(f).read().flinfo).read().raw() == 0 }
+/// Returns where the state is.
+pub fn begin_series<T: std.Storable>(f: u64, kind: u64, dropper: u64, move x: T) -> u64 needs { pgsys.Raw } fails { Error } {
+    let c = pgsys.init_MultiFuncCall(call_at(f))?
+    let p = new_held<T>(c.read().multi_call_memory_ctx.raw(), kind, dropper, move x)?
+    pgsys.FuncCallContext.user_fctx(c).write(std.ffi.MutPtr.from_raw(p))
+    p
+}
+pub fn series_at(f: u64) -> u64 needs { pgsys.Raw } fails { Error } { pgsys.per_MultiFuncCall(call_at(f))?.read().user_fctx.raw() }
+priv fn say(f: u64, done: u32) needs { std.Unsafe } { pgsys.ReturnSetInfo.isDone(std.ffi.MutPtr.from_raw(call_at(f).read().resultinfo.raw())).write(done) }
+pub fn more_rows(f: u64) needs { std.Unsafe } { say(f, pgsys.ExprMultipleResult) }
+pub fn end_series(f: u64) needs { pgsys.Raw } fails { Error } {
+    pgsys.end_MultiFuncCall(call_at(f), pgsys.per_MultiFuncCall(call_at(f))?)?
+    say(f, pgsys.ExprEndResult)
+}
+/// A row of several columns. Their types are looked up once, and kept with the state.
+pub fn series_row(f: u64) -> Record needs { pgsys.Raw } fails { Error } {
+    let c = pgsys.per_MultiFuncCall(call_at(f))?
+    let at = pgsys.FuncCallContext.tuple_desc(c)
+    if at.read().raw() == 0 {
+        let was = pgsys.Globals.CurrentMemoryContext().read().raw()
+        left(c.read().multi_call_memory_ctx.raw())
+        defer left(was)
+        let _ = pgsys.get_call_result_type(call_at(f), std.ffi.MutPtr.from_raw(0), at)?
+        let _ = pgsys.BlessTupleDesc(at.read())?
+    }
+    record(at.read(), [])?
+}

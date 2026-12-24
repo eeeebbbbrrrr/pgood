@@ -40,7 +40,7 @@ pub fn report(h: Heading, pure: Pure, items: Vec<source.Export>, all: Vec<(Ran, 
         out.push("\n$word  pg${h.major}  ${i.full_name()}   ${i.file}:${i.line}\n  ${indented(why)}\n")
         if source_line(why, h.project, h.files) is .Some(l) { out.push("  source  $l\n") }
         if log.lookup(r.index) is .Some(lines) { for l in lines { out.push("  log     $l\n") } }
-        out.push("  rerun   pgood test pg${h.major} ${i.name}${if h.release { " --release" } else { "" }} --seed ${h.seed}\n")
+        out.push("  rerun   aorta test pg${h.major} ${i.name}${if h.release { " --release" } else { "" }} --seed ${h.seed}\n")
     }
     out
 }

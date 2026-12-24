@@ -1,4 +1,4 @@
-/// `pgood show pgood`, which is docs/reference.md: all that pgood itself offers, in the words of its sources. Only the order is
+/// `aorta show aorta`, which is docs/reference.md: all that aorta itself offers, in the words of its sources. Only the order is
 /// written here, and what is left out.
 namespace index
 
@@ -40,7 +40,7 @@ priv const INNER: str = """
     setting_text setting_list split_list refuse default_refused only_at_start only_version new_held held_at hold in_place state_out state_in packed_state_out packed_state_in fired row_of
     """
 
-/// A signature without what `pgood show` tells: where a result is borrowed from, and what the function needs.
+/// A signature without what `aorta show` tells: where a result is borrowed from, and what the function needs.
 priv fn plain(sig: str) -> str {
     let s = (sig.strip_prefix("pub ") ?? sig).clone()
     s = (s.strip_prefix("fn ") ?? s).clone()
@@ -77,13 +77,13 @@ pub fn annotation(asked: str) -> Option<str> {
 }
 
 pub fn Names.reference(x: Names) -> str {
-    let out = "# Reference\n\n<!-- Made from the sources of pgood by `pgood show pgood`. Do not edit. -->\n\n"
-    out.push("All that `pgood` itself offers. A `?` behind a signature says that the call can fail, so that it needs a `?` in your code too. `pgood show NAME` prints everything about one of these, with what the calling function `needs`, and knows Postgres's own functions as well. How things are used together is in the [other pages](README.md), and in the [recipes](recipes.md).\n\n`Vec`, `Map`, `str`, sorting, numbers and JSON are not here: they are of Blood's own library, `std`. `pgood show std` prints its everyday part, `pgood show Vec` or `pgood show std.text` one type or namespace, and [Blood's guide](https://github.com/anomalyco/blood/tree/HEAD/docs/guide) explains the language.\n")
+    let out = "# Reference\n\n<!-- Made from the sources of aorta by `aorta show aorta`. Do not edit. -->\n\n"
+    out.push("All that `aorta` itself offers. A `?` behind a signature says that the call can fail, so that it needs a `?` in your code too. `aorta show NAME` prints everything about one of these, with what the calling function `needs`, and knows Postgres's own functions as well. How things are used together is in the [other pages](README.md), and in the [recipes](recipes.md).\n\n`Vec`, `Map`, `str`, sorting, numbers and JSON are not here: they are of Blood's own library, `std`. `aorta show std` prints its everyday part, `aorta show Vec` or `aorta show std.text` one type or namespace, and [Blood's guide](https://github.com/anomalyco/blood/tree/HEAD/docs/guide) explains the language.\n")
     for line in SECTIONS.split("\n") {
         let at = line.find(": ") ?? continue
         out.push("\n## ${line[0..at].trim()}\n\n")
         for name in line[at + 2..line.len()].clone().split(" ") {
-            let n = x.find("pgood.${name.trim()}") ?? continue
+            let n = x.find("aorta.${name.trim()}") ?? continue
             if !(n.kind is .Struct | .Enum | .Service) { out.push("- ${with_doc(n)}\n"); continue }
             out.push("\n**`${n.full}`** ${flowing(n.doc)}\n\n")
             for m in x.below(n.full) { if x.find("${n.full}.$m") is .Some(k) && k.kind != .Layer { out.push("- ${with_doc(k)}\n") } }
@@ -93,13 +93,13 @@ pub fn Names.reference(x: Names) -> str {
     for a in source.known_names() { out.push("| `@pg.$a` | ${source.place_of(a).replace("/", ", ")} | ${match a { "callback" => "`type: \"MemoryContextCallbackFunction\"`, and no other: all other callbacks are [services of `pgapi`](callbacks.md)", "hook" => "`emit_log, before`, and no other: all other hooks are [services of `pgapi`](callbacks.md)", _ => arguments_text(a) }} |\n") }
     out.replace("\n\n\n", "\n\n")
 }
-/// The names of pgood that are in no list.
+/// The names of aorta that are in no list.
 pub fn Names.unlisted(x: Names) -> Vec<str> {
     let listed: Set<str> = Set.new()
     for w in "$SECTIONS $INNER".replace("\n", " ").split(" ") { listed.insert(w.trim().clone()) }
     let out: Vec<str> = []
-    for full in x.below("pgood") { if !listed.contains(full) && full != "testing" { out.push(full.clone()) } }
-    for full in x.below("pgood.testing") { if !listed.contains("testing.$full") { out.push("testing.$full") } }
+    for full in x.below("aorta") { if !listed.contains(full) && full != "testing" { out.push(full.clone()) } }
+    for full in x.below("aorta.testing") { if !listed.contains("testing.$full") { out.push("testing.$full") } }
     out
 }
 /// What the page tells without a word about it. Fields and variants may speak for themselves.
@@ -107,9 +107,9 @@ pub fn Names.untold(x: Names) -> Vec<str> {
     let page = x.reference()
     [n.full.clone() for n in x.all if n.doc.is_empty() && (n.kind is .Fn | .Method | .Struct | .Enum | .Service) && (page.contains("- ${plain(n.sig)}\n") || page.contains("**`${n.full}`**"))]
 }
-/// Whether a name of pgood is no business of an author.
+/// Whether a name of aorta is no business of an author.
 pub fn Name.is_inner(n: Name) -> bool {
-    let own = n.full.strip_prefix("pgood.") ?? return false
+    let own = n.full.strip_prefix("aorta.") ?? return false
     let words = INNER.replace("\n", " ").split(" ")
     words.any { w => !w.is_empty() && (own == w || own.starts_with("$w.")) }
 }

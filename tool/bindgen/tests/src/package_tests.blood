@@ -1,9 +1,9 @@
-/// The whole package, not only what the tests here use. `pgood test` runs these in the workspace it makes, beside `pgsys`.
+/// The whole package, not only what the tests here use. `aorta test` runs these in the workspace it makes, beside `pgsys`.
 namespace bindgen_tests
 
 test "Blood accepts every type and wrapper" {
     provide { std.sys.Host } {
-        let c = std.sys.argv_command([std.sys.Env.var("PGOOD_BLOOD") ?? "blood", "check", "pgsys"])
+        let c = std.sys.argv_command([std.sys.Env.var("AORTA_BLOOD") ?? "blood", "check", "pgsys"])
         c.stdout = .Capture
         c.stderr = .Capture
         let r = std.sys.Process.run_status(c)?
@@ -47,11 +47,11 @@ test "the types refuse known mistakes, and accept correct programs" {
         std.sys.write_text("../refused/src/refused.blood", text)?
         std.sys.write_text("../refused/src/accepted.blood", std.sys.Fs.read_text("../../../programs/accepted.blood")?)?
         // The services for the events of a transaction, as this extension has them.
-        let own = std.sys.Fs.read_text("bindgen_tests/src/pgood_callbacks.blood")?.split("\n}\n").filter { b => b.contains("service RegisterSubXactCallback_callback_") && !b.contains("_given") }
+        let own = std.sys.Fs.read_text("bindgen_tests/src/aorta_callbacks.blood")?.split("\n}\n").filter { b => b.contains("service RegisterSubXactCallback_callback_") && !b.contains("_given") }
         std.sys.write_text("../refused/src/callbacks.blood", "namespace callbacks\n${std.text.join(own, "\n}\n")}\n}\n")?
         std.sys.write_text("../refused/package.blood", "Package { name: \"refused\", src: \"src\", ffi: Ffi {}, deps: [Dep { name: \"pgsys\", allow_ffi: true }] }\n")?
         std.sys.write_text("../workspace.blood", "Workspace { members: [\"test-ws/pgsys\", \"refused\"] }\n")?
-        let c = std.sys.argv_command([std.sys.Env.var("PGOOD_BLOOD") ?? "blood", "check", "refused"])
+        let c = std.sys.argv_command([std.sys.Env.var("AORTA_BLOOD") ?? "blood", "check", "refused"])
         c.cwd = ".."
         c.stdout = .Capture
         c.stderr = .Capture

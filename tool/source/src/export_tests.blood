@@ -11,7 +11,7 @@ test "what a function takes, returns and can do" {
 }
 test "what Postgres calls by itself" {
     let r = exported("namespace a\n@pg.init pub fn i() { }\n@pg.callback(type: \"MemoryContextCallbackFunction\") pub fn c(at: u64) { }\n@pg.hook(emit_log, before) pub fn h(e: u64) { }\n@pg.callback_addresses\npub extern service S { fn x() -> u64 }")
-    assert std.text.join([e.symbol() for e in r], " ") == "pgood_init pgood_callback_c pgood_hook_emit_log a.S"
+    assert std.text.join([e.symbol() for e in r], " ") == "aorta_init aorta_callback_c aorta_hook_emit_log a.S"
     assert refused("@pg.callback(type: \"MemoryContextCallbackFunction\")\npub fn c() { }") == "3:1 this callback takes one `u64` and returns nothing"
     assert refused("@pg.hook(planner, around)\npub fn h(e: u64) { }") == "2:1 @pg.hook is only for (emit_log, before). Any other hook is a layer: `pub layer OnStart: pgapi.ExecutorStart_hook { .. }`, see docs/callbacks.md"
     assert refused("@pg.callback_addresses pub service S { }") == "2:24 @pg.callback_addresses goes on an `extern` service"
@@ -19,7 +19,7 @@ test "what Postgres calls by itself" {
 test "what a test must end with" {
     let r = exported("namespace a\n@pg.test(sqlstate: \"22P02\",\n         error: \"say \\\"no\\\"\")\npub fn f() fails { E } { }")
     assert r.len() == 1 && r[0].expects == Expect { sqlstate: "22P02", error: "say \"no\"" }
-    assert refused("@pg.test\npub fn f() -> i32 { 1 }") == "3:1 @pg.test takes nothing but a `pgood.Context`, and returns nothing"
+    assert refused("@pg.test\npub fn f() -> i32 { 1 }") == "3:1 @pg.test takes nothing but an `aorta.Context`, and returns nothing"
 }
 priv fn conf(c: str) -> str { let r = exported("namespace a\n@pg.test(conf: \"$c\") pub fn f() { }")
     if r.is_empty() { refused("@pg.test(conf: \"$c\") pub fn f() { }") } else { std.text.join(r[0].expects.conf, " & ") } }
@@ -28,7 +28,7 @@ test "the settings of a server are read, and their order does not matter" {
     assert conf("shared_preload_libraries=a, b, jit=off") == "jit=off & shared_preload_libraries=a,b"
     assert conf("fast") == "2:10 `conf` must be like \"work_mem=1MB, jit=off\""
 }
-test "what pgood understands but cannot build yet is an error that says so" {
+test "what aorta understands but cannot build yet is an error that says so" {
     assert refused("@pg.type\npub struct P { x: i32 }\n@pg.test(skip: \"later\", leaks: \"16 bytes\")\npub fn f() { }") == "4:10 `skip` of @pg.test is not implemented yet"
     assert refused("@pg.cast\npub fn f(a: i32) -> i64 { 1 }") == "2:1 @pg.cast needs @pg.fn on the same function"
     assert refused("@pg.fn @pg.test\npub fn f() { }") == "2:8 @pg.fn and @pg.test cannot be on one function"
@@ -49,8 +49,8 @@ test "what a file says for all its functions" {
     assert said == ["immutable parallel_safe", "immutable parallel_safe", "volatile parallel_safe", "procedure", "immutable parallel_safe"]
 }
 test "who can commit" {
-    assert exported("namespace a\n@pg.fn(procedure) pub fn f(mut p: pgood.Procedure, n: i32) { }\n@pg.fn(procedure) pub fn g(p: pgood.Procedure) { }").len() == 2
-    assert refused("@pg.fn pub fn f(mut p: pgood.Procedure) { }") == "2:17 only a procedure can commit: write `@pg.fn(procedure)`. A function takes a `pgood.Context`"
-    assert refused("@pg.fn(procedure, security_definer, search_path: \"a\") pub fn f(mut p: pgood.Procedure) { }").contains("Postgres lets no procedure commit")
-    assert refused("@pg.fn(procedure) pub fn f(cx: pgood.Context, mut q: pgood.Procedure) { }").contains("has the context: `q.cx()`")
+    assert exported("namespace a\n@pg.fn(procedure) pub fn f(mut p: aorta.Procedure, n: i32) { }\n@pg.fn(procedure) pub fn g(p: aorta.Procedure) { }").len() == 2
+    assert refused("@pg.fn pub fn f(mut p: aorta.Procedure) { }") == "2:17 only a procedure can commit: write `@pg.fn(procedure)`. A function takes an `aorta.Context`"
+    assert refused("@pg.fn(procedure, security_definer, search_path: \"a\") pub fn f(mut p: aorta.Procedure) { }").contains("Postgres lets no procedure commit")
+    assert refused("@pg.fn(procedure) pub fn f(cx: aorta.Context, mut q: aorta.Procedure) { }").contains("has the context: `q.cx()`")
 }

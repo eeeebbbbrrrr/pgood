@@ -23,8 +23,8 @@ pub fn entities(items: Vec<source.Item>, exports: Vec<source.Export>, sql: Map<s
             "enum" | "composite" | "domain" | "type" => r.own_type(i, n)
             "ordered" | "hashed" => r.class(i, n)
             "aggregate" => r.aggregate(i, n)
-            "trigger" => r.add_function(i, n, i.name(), "entry_pgood_trigger_${i.name()}", [], .Trigger, false)
-            "event_trigger" => r.add_function(i, n, i.name(), "entry_pgood_trigger_${i.name()}", [], .EventTrigger, false)
+            "trigger" => r.add_function(i, n, i.name(), "entry_aorta_trigger_${i.name()}", [], .Trigger, false)
+            "event_trigger" => r.add_function(i, n, i.name(), "entry_aorta_trigger_${i.name()}", [], .EventTrigger, false)
             "series" => r.series(i, n)
             "sql" => r.custom(i, n, value(n))
             "sql_file" => r.custom(i, n, sql.lookup(value(n)) ?? "")
@@ -120,8 +120,8 @@ pub fn Reader.args(mut r: Reader, space: str, params: Vec<source.Param>) -> Vec<
     let args: Vec<Arg> = []
     for p in params {
         let .Some(k) = r.own.taken(r.own.full(space, p.ty.text), 0, true, false) else { r.problems.push(problem(r.own.not_taken(r.own.full(space, p.ty.text), p.ty))); continue }
-        let .Some(ty) = k.sql else { continue }       // a pgood.Context
-        let a = Arg { name: p.name.clone(), ty, variadic: p.ty.text.contains("[pgood.Any]") }
+        let .Some(ty) = k.sql else { continue }       // an aorta.Context
+        let a = Arg { name: p.name.clone(), ty, variadic: p.ty.text.contains("[aorta.Any]") }
         for m in p.notes { if m.name == "arg" {
             if !m.text("name").is_empty() { a.name = m.text("name") }
             if !m.text("type").is_empty() { a.ty = r.chosen(a.ty, m.text("type"), p.ty.text, m.span) }

@@ -1,4 +1,4 @@
-/// `pgood bench` on a function that becomes slower.
+/// `aorta bench` on a function that becomes slower.
 namespace live
 
 test "a slower function is told, and one that leaves its loop has no time" {
@@ -6,7 +6,7 @@ test "a slower function is told, and one that leaves its loop has no time" {
         fresh("timed")
         let file = ".try/timed/src/timed.blood"
         let text = std.sys.Fs.read_text(file) catch { _ => "" }
-        write(file, "$text\npub fn sums(n: u64) -> u64 { let s = 0u64; for i in 0..n { s = (s ^ i).black_box() }; s }\n@pg.bench pub fn sums_up(mut b: pgood.testing.Bench) { while b.next() { b.keep(sums(100)) } }\n@pg.bench pub fn leaves(mut b: pgood.testing.Bench) { let _ = b.next() }\n")
+        write(file, "$text\npub fn sums(n: u64) -> u64 { let s = 0u64; for i in 0..n { s = (s ^ i).black_box() }; s }\n@pg.bench pub fn sums_up(mut b: aorta.testing.Bench) { while b.next() { b.keep(sums(100)) } }\n@pg.bench pub fn leaves(mut b: aorta.testing.Bench) { let _ = b.next() }\n")
         assert did(["bench", "18", "--list", "-C", ".try/timed"]).contains("timed.sums_up   src/timed.blood:")
         assert did(["bench", "18", "sums", "--save", "before", "-C", ".try/timed"]).contains("ns to ")
         let now = std.sys.Fs.read_text(file) catch { _ => "" }

@@ -4,7 +4,7 @@ namespace bloodstore
 
 /// The value of a key.
 @pg.fn(name: "fetchval", immutable, parallel_safe) @pg.operator(name: "->")
-pub fn value_of(cx: pgood.Context, m: pgood.Stored<Store>, key: view str) -> Option<view str> from { cx, m } needs { pgood.Mem } fails { pgood.Error } {
+pub fn value_of(cx: aorta.Context, m: aorta.Stored<Store>, key: view str) -> Option<view str> from { cx, m } needs { aorta.Mem } fails { aorta.Error } {
     let keys = keys_of(cx, m)?
     let .Some(i) = keys.find(key) else { return .None }
     let .Some((from, to)) = keys.value_span(i) else { return .None }
@@ -12,12 +12,12 @@ pub fn value_of(cx: pgood.Context, m: pgood.Stored<Store>, key: view str) -> Opt
 }
 /// Whether it has the key.
 @pg.fn(immutable, parallel_safe) @pg.operator(name: "?", restrict: "contsel", join: "contjoinsel")
-pub fn exist(cx: pgood.Context, m: pgood.Stored<Store>, key: view str) -> bool needs { pgood.Mem } fails { pgood.Error } { keys_of(cx, m)?.find(key).is_some() }
+pub fn exist(cx: aorta.Context, m: aorta.Stored<Store>, key: view str) -> bool needs { aorta.Mem } fails { aorta.Error } { keys_of(cx, m)?.find(key).is_some() }
 /// Whether it has the key, with a value that is not NULL.
 @pg.fn(immutable, parallel_safe)
-pub fn defined(cx: pgood.Context, m: pgood.Stored<Store>, key: view str) -> bool needs { pgood.Mem } fails { pgood.Error } {
+pub fn defined(cx: aorta.Context, m: aorta.Stored<Store>, key: view str) -> bool needs { aorta.Mem } fails { aorta.Error } {
     let keys = keys_of(cx, m)?
     keys.find(key) is .Some(i) && keys.value_span(i).is_some()
 }
 /// The map without the text of its values.
-fn keys_of(cx: pgood.Context, m: pgood.Stored<Store>) -> Store from { cx, m } needs { pgood.Mem } fails { pgood.Error } { Store { text: m.text(cx, 0, m.head.keys_len())?, ..m.head } }
+fn keys_of(cx: aorta.Context, m: aorta.Stored<Store>) -> Store from { cx, m } needs { aorta.Mem } fails { aorta.Error } { Store { text: m.text(cx, 0, m.head.keys_len())?, ..m.head } }

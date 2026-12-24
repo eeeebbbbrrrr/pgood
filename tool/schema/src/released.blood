@@ -63,8 +63,8 @@ pub fn Glue.add_gone(mut g: Glue, all: Vec<Gone>, name: str) {
         let x = all[i].clone()
         let text = "function ${x.what} was removed after $name ${x.version}: run ALTER EXTENSION $name UPDATE"
         // Its name in C can be anything, and Blood has to be asked for each that is not ours.
-        g.blood.push("@export(\"pgood_gone_$i\") pub fn pgood_gone_$i() -> u64 { provide { ${g.services} } { pgood.hand_over(pgood.Error.new(pgsys.ERRCODE_FEATURE_NOT_SUPPORTED, \"${text.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "$$")}\")); 0u64 } }\n")
-        g.add_entry(x.symbol, "pgood_gone_$i", "uint64", [], "ret = (Datum) pgood_gone_$i()", "", "", "")
+        g.blood.push("@export(\"aorta_gone_$i\") pub fn aorta_gone_$i() -> u64 { provide { ${g.services} } { aorta.hand_over(aorta.Error.new(pgsys.ERRCODE_FEATURE_NOT_SUPPORTED, \"${text.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "$$")}\")); 0u64 } }\n")
+        g.add_entry(x.symbol, "aorta_gone_$i", "uint64", [], "ret = (Datum) aorta_gone_$i()", "", "", "")
     }
 }
 

@@ -43,7 +43,7 @@ test "a record without a live server is stopped or crashed" { provide { std.sys.
     } catch { _ => false }
     assert r
 } }
-test "a setting that left pgood.toml goes, and one from the command line stays" {
+test "a setting that left aorta.toml goes, and one from the command line stays" {
     let conf = renewed(["work_mem", "jit"], ["jit=off"])
     assert conf == ["jit=off", "work_mem="]
     assert (join_conf(["work_mem=1MB", "jit=on", "log_duration=on"], conf) catch { base.Stop { .. } => [] }) == ["log_duration=on", "jit=off"]

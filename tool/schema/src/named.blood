@@ -51,13 +51,13 @@ pub fn Glue.add_named(mut g: Glue, i: source.Export, index: str) fails { source.
     if !i.c_type.is_empty() && typed.is_none() {
         let types: Vec<str> = []
         for line in index.lines() { if line.starts_with("typedef\t") { types.push(line.split("\t")[1].clone()) } }
-        fail unfit(here, "Postgres's headers have no function type `${i.c_type}` that pgood can use here${source.nearest(i.c_type, types)}")
+        fail unfit(here, "Postgres's headers have no function type `${i.c_type}` that aorta can use here${source.nearest(i.c_type, types)}")
     }
     // Older headers have the type of a function that newer ones declare by name too. With `type:`, one source is right for both.
     let d = known ?? typed.clone() ?? fail unfit(here, "Postgres's headers do not declare `${i.c_name}`. Say of which function type it is, such as @pg.export(type: \"bgworker_main_type\")")
     if typed is .Some(t) { if t.result != d.result || t.takes != d.takes { fail unfit(here, "Postgres's headers declare `${i.c_name}` already, and it is no `${i.c_type}`: choose another name, with `name:`") } }
     let what = if i.c_type.is_empty() { i.c_name.clone() } else { i.c_type.clone() }
-    let own = i.params.filter { p => p.ty.text != "pgood.Context" }
+    let own = i.params.filter { p => p.ty.text != "aorta.Context" }
     let given = (i.result.clone() ?? source.TypeText { text: "()", span: here.clone() })
     // A module's table, returned by value: into the caller's struct, or into one that stays.
     let one = d.takes.len() == 1 && d.result == "void"
@@ -69,7 +69,7 @@ pub fn Glue.add_named(mut g: Glue, i: source.Export, index: str) fails { source.
     let args: Vec<str> = []
     let n: u64 = 0
     for p in i.params {
-        if p.ty.text == "pgood.Context" { args.push("cx_"); continue }
+        if p.ty.text == "aorta.Context" { args.push("cx_"); continue }
         let c = d.takes[n].clone()
         let says = "in C this parameter of `$what` is `$c`: write"
         if c_number(c) is .Some((typ, abi, wrapped)) {
@@ -102,14 +102,14 @@ pub fn Glue.add_named(mut g: Glue, i: source.Export, index: str) fails { source.
         if wrapped { made = "@CALL@.v" }
     } else {
         let of = pointee(d.result) ?? fail unfit(given.span, "a result that is `${d.result}` in C is not implemented yet")
-        if given.text != "std.ffi.MutPtr<pgsys.$of>" { fail unfit(given.span, "`$what` returns `${d.result}` in C: return a `pgsys.$of`, and pgood keeps it for as long as the process runs") }
+        if given.text != "std.ffi.MutPtr<pgsys.$of>" { fail unfit(given.span, "`$what` returns `${d.result}` in C: return a `pgsys.$of`, and aorta keeps it for as long as the process runs") }
         abi = "u64"; zero = "0u64"; made = "@CALL@.raw()"; c_abi = "uint64"
     }
     for p in params { let colon = p.find(":") ?? 0; types.push(c_name(p[colon + 2..p.len()])) }
     let symbol = i.symbol()
     let body = made.replace("@CALL@", "${i.full_name()}(${std.text.join(args, ", ")})${if i.fallible { "?" } else { "" }}")
-    if i.fallible { body = "try { $body } catch { e => { pgood.hand_over(e); $zero } }" }
-    if args.any({ a => a.contains("cx_") }) { body = "let h_ = pgood.here(); let cx_ = h_.cx(); $body" }
+    if i.fallible { body = "try { $body } catch { e => { aorta.hand_over(e); $zero } }" }
+    if args.any({ a => a.contains("cx_") }) { body = "let h_ = aorta.here(); let cx_ = h_.cx(); $body" }
     g.blood.push("@export(\"$symbol\") pub fn $symbol(${std.text.join(params, ", ")})${if abi == "()" { "" } else { " -> $abi" }} ${g.provided(body)}\n")
 
     let head = "${d.result}${if d.result.ends_with("*") { "" } else { " " }}${i.c_name}(${if c_params.is_empty() { "void" } else { std.text.join(c_params, ", ") }})"
@@ -119,7 +119,7 @@ pub fn Glue.add_named(mut g: Glue, i: source.Export, index: str) fails { source.
     let (keeps, ends) = if table.is_some() && returns { ("\tstatic ${pointee(d.result) ?? ""} kept;\n\n", "\treturn &kept;\n") } else if returns { ("\t${if c_abi == "uint64" && abi == "u64" && c_number(d.result).is_none() { "uint64" } else { d.result }} ret = 0;\n\n", "\treturn ${if c_number(d.result).is_none() { "(void *) " } else { "" }}ret;\n") } else { ("", "") }
     let call = "$symbol(${std.text.join(passed, ", ")})"
     if returns && table.is_none() { call = "ret = $call" }
-    g.c.push("\n${if d.header.is_empty() { "extern $head;\n" } else { "#include \"${d.header}\"\n" }}extern $c_abi $symbol(${if types.is_empty() { "void" } else { std.text.join(types, ", ") }});\n$head\n{\n$keeps\tPGOOD_ENTER($call, pgood_raise);\n$ends}\n")
+    g.c.push("\n${if d.header.is_empty() { "extern $head;\n" } else { "#include \"${d.header}\"\n" }}extern $c_abi $symbol(${if types.is_empty() { "void" } else { std.text.join(types, ", ") }});\n$head\n{\n$keeps\tAORTA_ENTER($call, aorta_raise);\n$ends}\n")
     g.exports.push(i.c_name.clone())
 }
 priv fn counted(n: u64) -> str { match n { 0 => "no parameters", 1 => "one parameter", _ => "$n parameters" } }

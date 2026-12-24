@@ -2,9 +2,9 @@
 namespace gated
 
 /// Fails unless the server's major is in this range.
-fn server_is(min: i32, max: i32) needs { pgsys.Raw } fails { pgood.Error } {
+fn server_is(min: i32, max: i32) needs { pgsys.Raw } fails { aorta.Error } {
     let _ = pgsys.SPI_connect()?
-    let _ = pgsys.SPI_execute(pgood.c_string("select 1 / (current_setting('server_version_num')::int / 10000 between $min and $max)::int")?, false, 0)?
+    let _ = pgsys.SPI_execute(aorta.c_string("select 1 / (current_setting('server_version_num')::int / 10000 between $min and $max)::int")?, false, 0)?
     let _ = pgsys.SPI_finish()?
 }
 
@@ -32,7 +32,7 @@ fn made() -> Side {
 }
 
 @pg.test
-pub fn each_unit_fits_the_major() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn each_unit_fits_the_major() needs { pgsys.Raw } fails { aorta.Error } {
     @pg.only(max: 16) { server_is(15, 16)?; let s = Shape { old: 1, both: 2 }; assert s.old + s.both == 3 && half() == "old" }
     @pg.only(min: 17) server_is(17, 99)?
     @pg.only(min: 17)
@@ -46,11 +46,11 @@ pub fn each_unit_fits_the_major() needs { pgsys.Raw } fails { pgood.Error } {
     @pg.only(min: 17) assert n == 17
 }
 @pg.only(max: 16) @pg.test
-pub fn runs_before_17() needs { pgsys.Raw } fails { pgood.Error } { server_is(15, 16)? }
+pub fn runs_before_17() needs { pgsys.Raw } fails { aorta.Error } { server_is(15, 16)? }
 @pg.test(conf: "jit=off")
 @pg.only(min: 18)
-pub fn runs_from_18() needs { pgsys.Raw } fails { pgood.Error } { server_is(18, 99)? }
+pub fn runs_from_18() needs { pgsys.Raw } fails { aorta.Error } { server_is(18, 99)? }
 // Before 18 there is no such setting, so a server for this test would not start there.
 @pg.test(conf: "io_method=sync")
 @pg.only(min: 18)
-pub fn runs_with_a_setting_of_18() needs { pgsys.Raw } fails { pgood.Error } { server_is(18, 99)? }
+pub fn runs_with_a_setting_of_18() needs { pgsys.Raw } fails { aorta.Error } { server_is(18, 99)? }

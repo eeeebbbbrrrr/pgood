@@ -1,4 +1,4 @@
-/// `pgood show NAME` for what the headers have and the bindings do not: why, and what to write in its place.
+/// `aorta show NAME` for what the headers have and the bindings do not: why, and what to write in its place.
 namespace index
 
 /// What an install's bindings say, and rules/instead.txt.
@@ -79,7 +79,7 @@ pub fn Unbound.text(u: Unbound) -> str {
     let s = "${u.name}   not bound${if u.header.is_empty() { "" } else { ", from ${u.header}" }}\n"
     if u.definition.len() > 300 { s.push("\n    ${u.definition[0..std.text.floor_char_boundary(u.definition, 300)]}...\n") }
     else if !u.definition.is_empty() { s.push("\n    ${u.definition}\n") }
-    s.push("\nPgood has no `${u.name}`: ${u.why}\n")
+    s.push("\nAorta has no `${u.name}`: ${u.why}\n")
     if !u.instead.is_empty() { s.push("In Blood: ${u.instead}\n") }
     s
 }

@@ -162,11 +162,11 @@ pub fn state_of(s: postgres.Server, name: str, first: Vec<str>, version: str) ->
     let r: Result<State, pg.Error> = try {
         let _ = c.simple_query("set client_min_messages = warning")?
         for e in first { let _ = c.simple_query("create extension if not exists \"$e\" cascade")? }
-        let _ = c.simple_query("begin; create temp table pgood_made (n int, classid oid, objid oid); create extension $quoted version ${literal(version)} cascade")?
+        let _ = c.simple_query("begin; create temp table aorta_made (n int, classid oid, objid oid); create extension $quoted version ${literal(version)} cascade")?
         let out = State { traits: traits(mut c, name)? }
         for row in asked(mut c, THINGS, name)? { out.things.push(Thing { what: cell(row, 0), kind: cell(row, 1), name: cell(row, 2), shape: cell(row, 4) }) }
         for row in asked(mut c, NEEDS, name)? { out.needs.push((cell(row, 0), cell(row, 1))) }
-        for row in asked(mut c, "select n, pg_describe_object(classid, objid, 0) from pg_temp.pgood_made order by n, objid", name)? { out.made.push((std.num.parse_u64(cell(row, 0)) ?? 0, cell(row, 1))) }
+        for row in asked(mut c, "select n, pg_describe_object(classid, objid, 0) from pg_temp.aorta_made order by n, objid", name)? { out.made.push((std.num.parse_u64(cell(row, 0)) ?? 0, cell(row, 1))) }
         out.schema = cell(c.simple_query("select quote_ident(nspname) from pg_extension e join pg_namespace n on n.oid = extnamespace where extname = ${literal(name)}")?[0].rows[0], 0)
         let _ = c.simple_query("rollback")?
         out
@@ -178,7 +178,7 @@ pub fn traced(script: str, name: str) -> str {
     let out = ""
     let all = schema.statements(script)
     for n in 0..all.len() {
-        out.push("${all[n]}\ninsert into pg_temp.pgood_made select $n, d.classid, d.objid from pg_catalog.pg_depend d where d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass and d.deptype = 'e' and d.refobjid = (select oid from pg_catalog.pg_extension where extname = ${literal(name)}) and not exists (select from pg_temp.pgood_made p where p.classid = d.classid and p.objid = d.objid);\n")
+        out.push("${all[n]}\ninsert into pg_temp.aorta_made select $n, d.classid, d.objid from pg_catalog.pg_depend d where d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass and d.deptype = 'e' and d.refobjid = (select oid from pg_catalog.pg_extension where extname = ${literal(name)}) and not exists (select from pg_temp.aorta_made p where p.classid = d.classid and p.objid = d.objid);\n")
     }
     out
 }
@@ -193,7 +193,7 @@ pub fn told(u: Upgrade, now: str, missing: Option<str>) -> str {
         .Other { what, aspect, updated, fresh } => { let (x, y) = unlike(updated, fresh)
             "        ${if todo { "change  " } else { "differs " }}  $what: $aspect\n                    ${u.from}${if todo { "" } else { " updated" }}:  ${if x.is_empty() { "nothing" } else { x.clone() }}\n                    $now:  ${if y.is_empty() { "nothing" } else { y.clone() }}\n" }
     }) }
-    if todo { out.push("        `pgood upgrade` writes it for you.\n") }
+    if todo { out.push("        `aorta upgrade` writes it for you.\n") }
     for x in u.clash { let l = x.split("\n")
         out.push("  FAIL  the C function of ${l[0]} took ${l[1]} in ${u.from}, and takes ${l[3]} now${if l[0] == l[2] { "" } else { ", as ${l[2]}" }}. Until a database is updated, its SQL calls the new one with the old arguments.\n        Give the function another name in Blood, and keep its SQL name with @pg.fn(name: \"..\").\n") }
     out

@@ -1,0 +1,163 @@
+/// Settings, which Postgres's own code calls GUCs (05 section 4). Your own are a service with `@pg.settings`. This changes any setting
+/// for a while:
+///
+///     aorta.with_setting("work_mem", aorta.mb(64)) { sort_it()? }?
+namespace aorta
+
+/// An amount of memory or disk.
+@derive(Copy, Eq, Ord, Show) pub struct Size { pub bytes: i64 }
+/// For 64 kB: `aorta.kb(64)`.
+pub fn kb(n: i64) -> Size { Size { bytes: n * 1024 } }
+/// For 64 MB: `aorta.mb(64)`.
+pub fn mb(n: i64) -> Size { Size { bytes: n * 1048576 } }
+/// For 2 GB: `aorta.gb(2)`.
+pub fn gb(n: i64) -> Size { Size { bytes: n * 1073741824 } }
+/// Whole kilobytes. What is left over is cut off.
+pub fn Size.kb(s: Size) -> i64 { s.bytes / 1024 }
+/// Whole pages of a table or an index.
+pub fn Size.blocks(s: Size) -> i64 { s.bytes / pgsys.BLCKSZ.to_i64() }
+
+/// A length of time as Postgres's own functions take it, such as `WaitLatch`: in milliseconds. A part of one counts as a whole, so
+/// that a short wait is not none at all. It ends at 24.8 days, and more is an error.
+pub fn millis(d: std.time.Duration) -> i32 fails { Error } {
+    let ms = d.ns / 1000000 + (if d.ns % 1000000 > 0 { 1 } else { 0 })
+    if ms > 2147483647 || ms < -2147483648 { fail Error.new(pgsys.ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE, "$ms ms is too long: at most 2147483647 fit") }
+    ms.to_i32()
+}
+
+/// What a setting can be set to: a `bool`, a number, a text, a `std.time.Duration`, or a `Size`.
+pub trait IntoSetting { fn write_setting(x: Self, mut out: str); }
+impl IntoSetting for bool { fn write_setting(x: bool, mut out: str) { out.push(if x { "on" } else { "off" }) } }
+impl IntoSetting for i32 { fn write_setting(x: i32, mut out: str) { out.push("$x") } }
+impl IntoSetting for i64 { fn write_setting(x: i64, mut out: str) { out.push("$x") } }
+impl IntoSetting for f64 { fn write_setting(x: f64, mut out: str) { out.push("$x") } }
+impl IntoSetting for str { fn write_setting(x: str, mut out: str) { out.push(x) } }
+impl IntoSetting for Size { fn write_setting(x: Size, mut out: str) { out.push("${x.bytes}B") } }
+/// Postgres's smallest unit is a millionth of a second.
+impl IntoSetting for std.time.Duration { fn write_setting(x: std.time.Duration, mut out: str) { out.push(if x.ns % 1000 == 0 { "${x.ns / 1000}us" } else { "${x.ns.to_f64() / 1000.0}us" }) } }
+
+pub service Guc {
+    fn begin() -> i32 fails { Error };
+    fn end(level: i32);
+    fn set(name: view str, value: view str, until_end: bool) fails { Error };
+}
+
+/// Runs `body` with another value of one setting. The old value is back afterwards, also after an error or a trap.
+pub fn with_setting<V: IntoSetting, T>(name: view str, value: V, body: () -> T from { body } fails E) -> T needs { Guc } fails { Error, E } {
+    let text = ""
+    V.write_setting(value, mut text)
+    with_settings([(name, text)], body)?
+}
+/// The same for several, as text: `[("work_mem", "64MB"), ("jit", "off")]`.
+pub fn with_settings<T>(changes: [(view str, view str)], body: () -> T from { body } fails E) -> T needs { Guc } fails { Error, E } {
+    let level = Guc.begin()?
+    defer Guc.end(level)
+    for (name, value) in changes { Guc.set(name, value, true)? }
+    body()?
+}
+/// Changes a setting until the end of the transaction, as `SET LOCAL` does.
+pub fn set_local<V: IntoSetting>(name: view str, value: V) needs { Guc } fails { Error } {
+    let text = ""
+    V.write_setting(value, mut text)
+    Guc.set(name, text, false)?
+}
+
+pub layer Guc.Live: Guc needs { pgsys.Raw } {
+    // If a trap leaves `body`, the end of the transaction ends the level, since then no frame of ours is left.
+    fn begin() -> i32 fails { Error } { pgsys.NewGUCNestLevel()? }
+    fn end(level: i32) { try { pgsys.AtEOXact_GUC(true, level)? } catch { _ => {} } }
+    fn set(name: view str, value: view str, until_end: bool) fails { Error } {
+        let who = if pgsys.superuser()? { pgsys.PGC_SUSET } else { pgsys.PGC_USERSET }
+        let _ = pgsys.set_config_option(c_string(name)?, c_string(value)?, who, pgsys.PGC_S_SESSION, if until_end { pgsys.GUC_ACTION_SAVE } else { pgsys.GUC_ACTION_LOCAL }, true, 0, false)?
+    }
+}
+
+/// The names in a list such as `a, "B c"`, by the rules of Postgres's `SplitGUCList`. None if it is not written well.
+pub fn split_list(s: str) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    let b: [u8] = s
+    let at = past_space(b, 0)
+    if at == b.len() { return .Some(out) }
+    loop {
+        let name = ""
+        if at < b.len() && b[at] == '"' {
+            at += 1
+            loop {
+                let end = std.bytes.find_byte(b, at, b.len(), '"')
+                if end == b.len() { return .None }
+                name.push(s[at..end])
+                at = end + 1
+                if at == b.len() || b[at] != '"' { break }
+                name.push("\"")
+                at += 1
+            }
+        } else {
+            let from = at
+            while at < b.len() && b[at] != ',' && !is_space(b[at]) { at += 1 }
+            if at == from { return .None }
+            name.push(s[from..at])
+        }
+        out.push(name)
+        at = past_space(b, at)
+        if at == b.len() { return .Some(out) }
+        if b[at] != ',' { return .None }
+        at = past_space(b, at + 1)
+    }
+}
+priv fn is_space(c: u8) -> bool { c == ' ' || (c >= 9 && c <= 13) }
+priv fn past_space(b: [u8], from: u64) -> u64 { let at = from
+    while at < b.len() && is_space(b[at]) { at += 1 }
+    at }
+
+// ---- for generated code
+
+/// A copy of the text of a setting, since a `SET` in a query of the reader would free the original. In a server that is not
+/// UTF-8 it is converted. Where Postgres cannot do that, as outside of a transaction, U+FFFD stands for what is not UTF-8.
+pub fn setting_text(p: u64) -> str needs { pgsys.Raw } {
+    if p == 0 { return "" }
+    let n = length_at(p)
+    if !is_utf8() && !is_ascii(p, n) && pgsys.IsTransactionState() {
+        let before = waiting()
+        try { return c_text(readable(p, n)?.0) } catch { e => if before.is_null() { discard(move e) } }
+    }
+    std.text.from_utf8_lossy(lend_slice<u64, u8>(p, p, n))
+}
+pub fn setting_list(p: u64) -> Vec<str> needs { pgsys.Raw } { split_list(setting_text(p)) ?? [] }
+/// What Postgres says when a check has refused a value. False, for the check to return.
+pub fn refuse(e: Error) -> bool needs { pgsys.Raw } {
+    try {
+        let here = pgsys.Globals.CurrentMemoryContext().read()
+        pgsys.GUC_check_errcode(e.state)?
+        pgsys.Globals.GUC_check_errmsg_string().write(c_string_in(here, e.message)?)
+        // They are null here, which leaves the line out.
+        if !e.detail.is_empty() { pgsys.Globals.GUC_check_errdetail_string().write(c_string_in(here, e.detail)?) }
+        if !e.hint.is_empty() { pgsys.Globals.GUC_check_errhint_string().write(c_string_in(here, e.hint)?) }
+    } catch { _ => {} }
+    false
+}
+/// `aorta run` and `aorta test` look for the first words of this, to show the declaration.
+pub fn default_refused(name: str, move e: Error) fails { Error } { fail Error { message: "the default of $name is refused by its own check: ${e.message}", ..e } }
+/// What Postgres calls this library: `geo`, or `geo-1.1` if the version is in its name. For `bgw_library_name` and the like.
+pub fn library() -> str needs { pgsys.Raw } { c_text(Core.library_name().raw()) }
+/// A library with settings, hooks, workers or shared memory cannot be in one session with another version of itself: both would
+/// define the same. That can happen where libraries have their version in their name. Those that only have functions and types can.
+/// The first one says that it is here, in a place that Postgres has for this.
+pub fn only_version(extension: str, library: str) needs { pgsys.Raw } fails { Error } {
+    let at = std.ffi.MutPtr.from_raw<u64>(pgsys.find_rendezvous_variable(c_string("aorta $extension")?)?.raw())
+    if at.read() != 0 {
+        let there = c_text(at.read())
+        let other = there[1..there.len()].clone()
+        // This one failed to load before.
+        if other == library { return }
+        let hint = if there.starts_with("p") { "The server loaded $other when it started. Name $library in shared_preload_libraries in its place, and restart the server." }
+            else { "Reconnect, and do it again. If session_preload_libraries or local_preload_libraries has $other, put $library in its place first." }
+        fail Error { state: pgsys.ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE, message: "$library cannot be loaded, because this session has loaded $other", hint }
+    }
+    let how = if pgsys.Globals.process_shared_preload_libraries_in_progress().read() { "p" } else { "s" }
+    at.write(pgsys.MemoryContextStrdup(pgsys.Globals.TopMemoryContext().read(), c_string("$how$library")?)?.raw())
+}
+/// Postgres takes such a setting only while it starts, and would end the session.
+pub fn only_at_start(library: str, name: str) needs { pgsys.Raw } fails { Error } {
+    if pgsys.Globals.process_shared_preload_libraries_in_progress().read() { return }
+    fail Error { state: pgsys.ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE, message: "$library must be loaded when the server starts, because of its setting $name", hint: "Add $library to shared_preload_libraries and start the server again." }
+}

@@ -9,32 +9,32 @@ priv const OTHER: u64 = 1
 
 @pg.callback(type: "MemoryContextCallbackFunction")
 pub fn drop_parked(p: u64) needs { pgsys.Raw } {
-    let gone = if pgood.kind_at(p) == MEMORY { let h: pgood.Held<Memory> = pgood.Held.at(p); match h.take() { .Some(m) => m.gone, .None => 0 } }
-        else { let h: pgood.Held<Other> = pgood.Held.at(p); match h.take() { .Some(m) => m.gone, .None => 0 } }
+    let gone = if aorta.kind_at(p) == MEMORY { let h: aorta.Held<Memory> = aorta.Held.at(p); match h.take() { .Some(m) => m.gone, .None => 0 } }
+        else { let h: aorta.Held<Other> = aorta.Held.at(p); match h.take() { .Some(m) => m.gone, .None => 0 } }
     if gone != 0 { note(gone) }
 }
-priv fn child() -> std.ffi.MutPtr<pgsys.MemoryContextData> needs { pgsys.Raw } fails { pgood.Error } {
+priv fn child() -> std.ffi.MutPtr<pgsys.MemoryContextData> needs { pgsys.Raw } fails { aorta.Error } {
     pgsys.AllocSetContextCreateInternal(pgsys.Globals.CurrentMemoryContext().read(), std.ffi.MutPtr.from_raw(c"states".as_ptr()), 0, 1024, 8192)?
 }
-priv fn parked(cx: std.ffi.MutPtr<pgsys.MemoryContextData>, gone: i64) -> pgood.Held<Memory> needs { pgsys.Raw, Entries } fails { pgood.Error } {
-    pgood.Held.park(cx, MEMORY, Entries.drop_parked().raw(), .Some(Memory { words: ["one"], gone }))?
+priv fn parked(cx: std.ffi.MutPtr<pgsys.MemoryContextData>, gone: i64) -> aorta.Held<Memory> needs { pgsys.Raw, Entries } fails { aorta.Error } {
+    aorta.Held.park(cx, MEMORY, Entries.drop_parked().raw(), .Some(Memory { words: ["one"], gone }))?
 }
 
 @pg.test
-pub fn a_parked_value_keeps_what_it_owns_and_goes_with_its_context() needs { pgsys.Raw, Entries } fails { pgood.Error } {
+pub fn a_parked_value_keeps_what_it_owns_and_goes_with_its_context() needs { pgsys.Raw, Entries } fails { aorta.Error } {
     let (cx, gone) = (child()?, counter()?)
     let h = parked(cx, gone)?
-    for i in 0..1000 { let m = h.take() ?? fail pgood.lost()
+    for i in 0..1000 { let m = h.take() ?? fail aorta.lost()
         m.words.push("word $i")
         h.put(.Some(move m)) }
-    let m = h.take() ?? fail pgood.lost()
+    let m = h.take() ?? fail aorta.lost()
     assert m.words.len() == 1001 && m.words[0] == "one" && m.words[1000] == "word 999"
     h.put(.Some(move m))
     pgsys.MemoryContextDelete(cx)?
     assert count(gone) == 1
 }
 @pg.test
-pub fn a_value_that_was_taken_is_not_dropped_by_postgres() needs { pgsys.Raw, Entries } fails { pgood.Error } {
+pub fn a_value_that_was_taken_is_not_dropped_by_postgres() needs { pgsys.Raw, Entries } fails { aorta.Error } {
     let (cx, gone) = (child()?, counter()?)
     let h = parked(cx, gone)?
     let m = h.take()
@@ -43,13 +43,13 @@ pub fn a_value_that_was_taken_is_not_dropped_by_postgres() needs { pgsys.Raw, En
     assert count(gone) == 0
 }
 @pg.fn pub fn trap_with_state(at: i64, i: i64) needs { pgsys.Raw } {
-    let h: pgood.Held<Memory> = pgood.Held.at(at.to_u64())
+    let h: aorta.Held<Memory> = aorta.Held.at(at.to_u64())
     let m = h.take()
     let _ = [1i64][i.to_u64()]
     h.put(move m)
 }
 @pg.test
-pub fn a_trap_loses_the_value_and_frees_nothing_twice() needs { pgsys.Raw, Entries } fails { pgood.Error } {
+pub fn a_trap_loses_the_value_and_frees_nothing_twice() needs { pgsys.Raw, Entries } fails { aorta.Error } {
     let (cx, gone) = (child()?, counter()?)
     let h = parked(cx, gone)?
     assert state(error_of("select trap_with_state(${h.address()}, 7)")?)? == "XX000"
@@ -59,17 +59,17 @@ pub fn a_trap_loses_the_value_and_frees_nothing_twice() needs { pgsys.Raw, Entri
     assert count(gone) == 1
 }
 @pg.test
-pub fn a_call_site_keeps_one_value_of_each_type() needs { pgsys.Raw, Entries } fails { pgood.Error } {
+pub fn a_call_site_keeps_one_value_of_each_type() needs { pgsys.Raw, Entries } fails { aorta.Error } {
     let (cx, gone) = (child()?, counter()?)
     let f = std.ffi.MutPtr.from_raw<pgsys.FmgrInfo>(pgsys.palloc0(std.mem.size_of<pgsys.FmgrInfo>())?.raw())
     f.write(pgsys.FmgrInfo { fn_mcxt: cx, ..f.read() })
     for i in 0i64..3 {
-        let h: pgood.Held<Memory> = pgood.cached(f, MEMORY, Entries.drop_parked().raw())?
-        let c = pgood.Cache { value: h.take() }
+        let h: aorta.Held<Memory> = aorta.cached(f, MEMORY, Entries.drop_parked().raw())?
+        let c = aorta.Cache { value: h.take() }
         assert (c.value is .None) == (i == 0)
         assert c.get() { Memory { words: ["made $i"], gone } }.words == ["made 0"]
         h.put(move c.value)
-        let o: pgood.Held<Other> = pgood.cached(f, OTHER, Entries.drop_parked().raw())?
+        let o: aorta.Held<Other> = aorta.cached(f, OTHER, Entries.drop_parked().raw())?
         let n = (o.take() ?? Other { n: 0, gone }).n
         assert n == i
         o.put(.Some(Other { n: n + 1, gone }))
@@ -77,22 +77,22 @@ pub fn a_call_site_keeps_one_value_of_each_type() needs { pgsys.Raw, Entries } f
     pgsys.MemoryContextDelete(cx)?
     assert count(gone) == 2
 }
-@pg.fn pub fn session_total(n: i64) -> i64 needs { pgsys.Raw, Entries } fails { pgood.Error } {
-    let h: pgood.Held<Other> = pgood.in_session(OTHER, Entries.drop_parked().raw())?
-    let s = pgood.Session { value: h.take() }
+@pg.fn pub fn session_total(n: i64) -> i64 needs { pgsys.Raw, Entries } fails { aorta.Error } {
+    let h: aorta.Held<Other> = aorta.in_session(OTHER, Entries.drop_parked().raw())?
+    let s = aorta.Session { value: h.take() }
     let total = s.get() { Other { n: 0, gone: 0 } }.n + n
     h.put(.Some(Other { n: total, gone: 0 }))
     total
 }
 @pg.test
-pub fn a_session_keeps_its_value_from_query_to_query() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn a_session_keeps_its_value_from_query_to_query() needs { pgsys.Raw } fails { aorta.Error } {
     let first = query("select session_total(1)")?
     assert query("select session_total(1) - $first from generate_series(1, 2) i where i = 2")? == "1"
     let _ = error_of("select session_total(1), 1 / (relnatts * 0) from pg_class limit 1")?
     assert query("select session_total(0) - $first >= 2")? == "t"
 }
 @pg.test
-pub fn a_hundred_thousand_values_leave_no_memory_behind() needs { pgsys.Raw, Entries } fails { pgood.Error } {
+pub fn a_hundred_thousand_values_leave_no_memory_behind() needs { pgsys.Raw, Entries } fails { aorta.Error } {
     let gone = counter()?
     for _ in 0..100 { let cx = child()?
         for _ in 0..1000 { let _ = parked(cx, gone)? }
@@ -105,21 +105,21 @@ pub fn a_hundred_thousand_values_leave_no_memory_behind() needs { pgsys.Raw, Ent
 @pg.fn pub fn soft(at: i64, raised: bool) needs { pgsys.Raw } {
     try {
         if raised { let _ = pgsys.palloc(1 << 40)? }
-        fail pgood.Error { state: pgsys.ERRCODE_INVALID_TEXT_REPRESENTATION, message: "not a circle", detail: "It has corners." }
-    } catch { e => pgood.hand_over_softly(e, at.to_u64()) }
+        fail aorta.Error { state: pgsys.ERRCODE_INVALID_TEXT_REPRESENTATION, message: "not a circle", detail: "It has corners." }
+    } catch { e => aorta.hand_over_softly(e, at.to_u64()) }
 }
 @pg.test
-pub fn an_input_function_can_fail_without_raising() needs { pgsys.Raw, Entries } fails { pgood.Error } {
+pub fn an_input_function_can_fail_without_raising() needs { pgsys.Raw, Entries } fails { aorta.Error } {
     let p = std.ffi.MutPtr.from_raw<SoftCall>(pgsys.palloc0(std.mem.size_of<SoftCall>())?.raw())
     let _ = query("select soft(${p.raw()}, false)")?
     assert p.read().occurred && p.read().error.is_null()
     p.write(SoftCall { occurred: false, details: true, ..p.read() })
     let _ = pgsys.DirectFunctionCall2Coll(std.ffi.CFn.from_raw(Entries.soft().raw()), pgsys.Oid { v: 0 }, pgsys.Datum { v: p.raw() }, pgsys.Datum { v: 0 })?
-    let e = pgood.read(p.read().error)
+    let e = aorta.read(p.read().error)
     assert e.state == pgsys.ERRCODE_INVALID_TEXT_REPRESENTATION && e.message == "not a circle" && e.detail == "It has corners."
 }
 @pg.test
-pub fn what_postgres_raised_is_never_soft_and_neither_is_an_error_that_nobody_waits_for() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn what_postgres_raised_is_never_soft_and_neither_is_an_error_that_nobody_waits_for() needs { pgsys.Raw } fails { aorta.Error } {
     let p = std.ffi.MutPtr.from_raw<SoftCall>(pgsys.palloc0(std.mem.size_of<SoftCall>())?.raw())
     assert state(error_of("select soft(${p.raw()}, true)")?)? == "XX000" && !p.read().occurred
     assert state(error_of("select soft(0, false)")?)? == "22P02"
@@ -146,14 +146,14 @@ pub fn RankOf.finish(s: RankOf, value: i32) -> i64 { let n: i64 = 1
     for x in s.all { if x < value { n += 1 } }
     n }
 
-@pg.test pub fn ordered_sets() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn ordered_sets() needs { aorta.testing.Server } fails { aorta.Error } {
     let rows = "from generate_series(1, 1000) i"
     for p in ["0", "0.1", "0.5", "0.999", "1"] {
-        assert pgood.testing.Server.value("select at_part($p) within group (order by (i * 7919 % 1009)::float8) = percentile_disc($p) within group (order by (i * 7919 % 1009)::float8) $rows")? == "t"
+        assert aorta.testing.Server.value("select at_part($p) within group (order by (i * 7919 % 1009)::float8) = percentile_disc($p) within group (order by (i * 7919 % 1009)::float8) $rows")? == "t"
     }
-    assert pgood.testing.Server.value("select at_part(0.5) within group (order by i::float8) $rows where i < 0")? == "NULL"
-    assert pgood.testing.Server.value("select bool_and(a = b) from (select at_part(0.5) within group (order by i::float8) a, percentile_disc(0.5) within group (order by i::float8) b $rows group by i % 7) t")? == "t"
+    assert aorta.testing.Server.value("select at_part(0.5) within group (order by i::float8) $rows where i < 0")? == "NULL"
+    assert aorta.testing.Server.value("select bool_and(a = b) from (select at_part(0.5) within group (order by i::float8) a, percentile_disc(0.5) within group (order by i::float8) b $rows group by i % 7) t")? == "t"
     for v in ["-5", "1", "500", "2000"] {
-        assert pgood.testing.Server.value("select rank_of($v) within group (order by i) = rank($v) within group (order by i) $rows")? == "t"
+        assert aorta.testing.Server.value("select rank_of($v) within group (order by i) = rank($v) within group (order by i) $rows")? == "t"
     }
 }

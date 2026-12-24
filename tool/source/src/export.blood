@@ -1,9 +1,9 @@
-/// What pgood can write code for today, out of all that the item model holds. The rest is an error that says so, never
+/// What aorta can write code for today, out of all that the item model holds. The rest is an error that says so, never
 /// something ignored in silence.
 namespace source
 
 /// What a procedure takes that commits.
-pub const PROCEDURE: str = "pgood.Procedure"
+pub const PROCEDURE: str = "aorta.Procedure"
 /// For a `mut` parameter that is an argument of SQL.
 pub const OWN_COPY: str = "an argument belongs to Postgres: write `move`, which gives the function a copy of its own, and change that"
 
@@ -53,11 +53,11 @@ pub fn Export.full_name(e: Export) -> str { "${e.namespace_}.${e.name}" }
 /// The name in both languages. Postgres has functions with short names of its own. There is one `_PG_init`, and one body
 /// for each hook.
 pub fn Export.symbol(e: Export) -> str {
-    match e.role { .Function => "pgood_fn_${e.name}", .Test => "pgood_test_${e.name}", .Bench => "pgood_bench_${e.name}", .Init => "pgood_init", .Callback => "pgood_callback_${e.name}", .LogHook => "pgood_hook_emit_log", .Named => "pgood_export_${e.name}", .Trigger | .EventTrigger => "pgood_trigger_${e.name}", .Addresses => e.full_name() }
+    match e.role { .Function => "aorta_fn_${e.name}", .Test => "aorta_test_${e.name}", .Bench => "aorta_bench_${e.name}", .Init => "aorta_init", .Callback => "aorta_callback_${e.name}", .LogHook => "aorta_hook_emit_log", .Named => "aorta_export_${e.name}", .Trigger | .EventTrigger => "aorta_trigger_${e.name}", .Addresses => e.full_name() }
 }
 
 /// The parameter with which @pg.bench measures.
-pub const BENCH: str = "pgood.testing.Bench"
+pub const BENCH: str = "aorta.testing.Bench"
 
 /// The annotations that work, each with the arguments that do.
 priv const WORKS: str = """
@@ -107,7 +107,7 @@ priv fn unready(n: Note) -> Option<Problem> {
         }
         return .None
     }
-    .Some(Problem { span: n.span.clone(), code: NOT_YET, why: "@pg.${n.name} is not implemented yet: pgood understands it, but cannot build it" })
+    .Some(Problem { span: n.span.clone(), code: NOT_YET, why: "@pg.${n.name} is not implemented yet: aorta understands it, but cannot build it" })
 }
 
 pub fn exports(f: source.File) -> Vec<Export> fails { Problems } {
@@ -139,8 +139,8 @@ pub fn exports(f: source.File) -> Vec<Export> fails { Problems } {
 }
 /// Why the library cannot have a C function of this name.
 priv fn not_for_c(name: str) -> Option<str> {
-    if name == "_PG_init" { return .Some("`_PG_init` is written by pgood. Put @pg.init on the function that it calls") }
-    if name.starts_with("pgood_") || name.starts_with("entry_") || name == "Pg_magic_func" { return .Some("`$name` can be a name of what pgood writes: choose another with `name:`") }
+    if name == "_PG_init" { return .Some("`_PG_init` is written by aorta. Put @pg.init on the function that it calls") }
+    if name.starts_with("aorta_") || name.starts_with("entry_") || name == "Pg_magic_func" { return .Some("`$name` can be a name of what aorta writes: choose another with `name:`") }
     for n in 0..name.len() { let b = name.byte(n); if !(b == '_' || std.text.is_ascii_alnum(b)) || n == 0 && b <= '9' { return .Some("`$name` cannot be the name of a function in C") } }
     .None
 }
@@ -175,12 +175,12 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
             .LogHook }
     }
     for p in s.params {
-        if p.mode == .Mut && !p.ty.text.starts_with("pgood.Cache<") && !p.ty.text.starts_with("pgood.Session<") && p.ty.text != BENCH && p.ty.text != PROCEDURE { fail wrong(p.span, UNFIT, OWN_COPY) }
+        if p.mode == .Mut && !p.ty.text.starts_with("aorta.Cache<") && !p.ty.text.starts_with("aorta.Session<") && p.ty.text != BENCH && p.ty.text != PROCEDURE { fail wrong(p.span, UNFIT, OWN_COPY) }
         if p.ty.text == PROCEDURE {
-            if e.role != .Function || !n.has("procedure") { fail wrong(p.span, UNFIT, "only a procedure can commit: write `@pg.fn(procedure)`. A function takes a `pgood.Context`") }
-            if n.has("security_definer") || !n.text("search_path").is_empty() { fail wrong(p.span, CONTRADICTION, "Postgres lets no procedure commit that is `security_definer` or has a `search_path`. Take a `pgood.Context`, or write the schemas into the queries") }
-            if s.params.any({ x => x.ty.text == "pgood.Context" || x.ty.text == "pgapi.MemoryContext" }) { fail wrong(p.span, CONTRADICTION, "a `$PROCEDURE` has the context: `${p.name}.cx()`. What is read in another one would not end with the transaction") }
-            if (s.params.find { x => x.ty.text.contains("pgood.Any") }) is .Some(x) { fail wrong(x.span, UNFIT, "a procedure that commits takes no `pgood.Any`: its value can be stored in a table that changes meanwhile") }
+            if e.role != .Function || !n.has("procedure") { fail wrong(p.span, UNFIT, "only a procedure can commit: write `@pg.fn(procedure)`. A function takes an `aorta.Context`") }
+            if n.has("security_definer") || !n.text("search_path").is_empty() { fail wrong(p.span, CONTRADICTION, "Postgres lets no procedure commit that is `security_definer` or has a `search_path`. Take an `aorta.Context`, or write the schemas into the queries") }
+            if s.params.any({ x => x.ty.text == "aorta.Context" || x.ty.text == "pgapi.MemoryContext" }) { fail wrong(p.span, CONTRADICTION, "a `$PROCEDURE` has the context: `${p.name}.cx()`. What is read in another one would not end with the transaction") }
+            if (s.params.find { x => x.ty.text.contains("aorta.Any") }) is .Some(x) { fail wrong(x.span, UNFIT, "a procedure that commits takes no `aorta.Any`: its value can be stored in a table that changes meanwhile") }
         }
         e.params.push(p.clone())
     }
@@ -193,16 +193,16 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
         .Trigger | .EventTrigger => {
             let data = if e.role == .Trigger { "pgapi.TriggerData" } else { "pgsys.EventTriggerData" }
             let result = (e.result.clone() ?? TypeText { text: "", span: i.span.clone() }).text
-            if e.params.any({ p => p.ty.text != data && p.ty.text != "pgood.Context" && p.ty.text != "pgapi.MemoryContext" }) { fail wrong(i.span, UNFIT, "@pg.${n.name} takes nothing but a `$data` and a `pgood.Context` or `pgapi.MemoryContext`. Postgres gives it no arguments: `create trigger .. execute function f('x')` puts 'x' into the `$data`") }
-            if !result.is_empty() && !(e.role == .Trigger && result == "pgood.TriggerResult") { fail wrong(i.span, UNFIT, if e.role == .Trigger { "a trigger returns a `pgood.TriggerResult`, or nothing if it leaves the row as it is" } else { "an event trigger returns nothing" }) }
+            if e.params.any({ p => p.ty.text != data && p.ty.text != "aorta.Context" && p.ty.text != "pgapi.MemoryContext" }) { fail wrong(i.span, UNFIT, "@pg.${n.name} takes nothing but a `$data` and an `aorta.Context` or `pgapi.MemoryContext`. Postgres gives it no arguments: `create trigger .. execute function f('x')` puts 'x' into the `$data`") }
+            if !result.is_empty() && !(e.role == .Trigger && result == "aorta.TriggerResult") { fail wrong(i.span, UNFIT, if e.role == .Trigger { "a trigger returns an `aorta.TriggerResult`, or nothing if it leaves the row as it is" } else { "an event trigger returns nothing" }) }
         }
-        .Bench => if e.params.any({ p => p.ty.text != "pgood.Context" && (p.ty.text != BENCH || p.mode != .Mut) }) || e.params.filter({ p => p.ty.text == BENCH }).len() != 1 || e.result.is_some() { fail wrong(i.span, UNFIT, "@pg.bench takes a `mut b: $BENCH`, and a `pgood.Context` if it needs one, and returns nothing") }
-        .Test => if e.params.any({ p => p.ty.text != "pgood.Context" }) || e.result.is_some() { fail wrong(i.span, UNFIT, "@pg.test takes nothing but a `pgood.Context`, and returns nothing") }
+        .Bench => if e.params.any({ p => p.ty.text != "aorta.Context" && (p.ty.text != BENCH || p.mode != .Mut) }) || e.params.filter({ p => p.ty.text == BENCH }).len() != 1 || e.result.is_some() { fail wrong(i.span, UNFIT, "@pg.bench takes a `mut b: $BENCH`, and an `aorta.Context` if it needs one, and returns nothing") }
+        .Test => if e.params.any({ p => p.ty.text != "aorta.Context" }) || e.result.is_some() { fail wrong(i.span, UNFIT, "@pg.test takes nothing but an `aorta.Context`, and returns nothing") }
         _ => if !e.params.is_empty() || e.result.is_some() { fail wrong(i.span, UNFIT, "@pg.${n.name} takes nothing and returns nothing") }
     }
     if e.role == .Test {
         e.expects = Expect { sqlstate: n.text("sqlstate"), error: n.text("error"), leaks: n.text("leaks"), isolated: n.has("isolated") }
-        if !e.expects.isolated && s.needs.any({ x => x == "pgood.testing.Sessions" }) { fail wrong(i.span, UNFIT, "another session sees only what is committed, so a test with `pgood.testing.Sessions` is @pg.test(isolated)") }
+        if !e.expects.isolated && s.needs.any({ x => x == "aorta.testing.Sessions" }) { fail wrong(i.span, UNFIT, "another session sees only what is committed, so a test with `aorta.testing.Sessions` is @pg.test(isolated)") }
         if (n.args.find { a => a.key == "conf" }) is .Some(a) {
             let .Some(c) = settings_in(n.text("conf")) else { fail wrong(a.span, UNKNOWN, "`conf` must be like \"work_mem=1MB, jit=off\"") }
             e.expects.conf = c
@@ -221,7 +221,7 @@ priv fn agree(n: Note, s: Signature) fails { Problem } {
     for a in n.args {
         let .Name(option) = a.value else { continue }
         if !a.key.is_empty() { continue }
-        if option == "strict" && (s.params.find { p => p.ty.sees_null() }) is .Some(p) { fail wrong(a.span, CONTRADICTION, "Postgres never gives NULL to a `strict` function, but `${p.name}` is ${if p.ty.text.starts_with("Option<") { "an Option" } else { "a pgood.Any, which can be NULL" }}") }
+        if option == "strict" && (s.params.find { p => p.ty.sees_null() }) is .Some(p) { fail wrong(a.span, CONTRADICTION, "Postgres never gives NULL to a `strict` function, but `${p.name}` is ${if p.ty.text.starts_with("Option<") { "an Option" } else { "an aorta.Any, which can be NULL" }}") }
         if option == "procedure" && s.result.is_some() { fail wrong(a.span, CONTRADICTION, "a procedure returns nothing") }
         if option == "security_definer" && n.text("search_path").is_empty() { fail wrong(a.span, CONTRADICTION, "`security_definer` needs a `search_path`, such as \"@extschema@, pg_temp\": without one, a caller chooses what the names in it mean") }
     }

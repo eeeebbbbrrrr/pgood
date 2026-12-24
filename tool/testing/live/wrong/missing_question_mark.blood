@@ -1,9 +1,9 @@
 namespace wrong
 
-@pg.fn pub fn name_of(relation: pgsys.Oid) -> str needs { pgapi.Transaction } fails { pgood.Error } {
+@pg.fn pub fn name_of(relation: pgsys.Oid) -> str needs { pgapi.Transaction } fails { aorta.Error } {
     let t = pgapi.table_open(relation, pgapi.AccessShareLock {})
     pgapi.table_close(move t, pgapi.AccessShareLock {})?
     "x"
 }
 
-// check src/wrong.blood:4:13: `pgapi.table_open` raises `pgood.Error`, which is not handled here — write `try ...`, or handle them with `catch` [unhandled_failure]
+// check src/wrong.blood:4:13: `pgapi.table_open` raises `aorta.Error`, which is not handled here — write `try ...`, or handle them with `catch` [unhandled_failure]

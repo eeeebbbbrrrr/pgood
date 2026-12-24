@@ -18,19 +18,19 @@ priv fn Kept.variable(k: Kept) -> (str, str, str) {
 }
 /// The result of the author's operation.
 priv fn Setting.result(s: Setting) -> str {
-    let t: str = match s.kept { .Bool => "bool", .Int => "i32", .Real => "f64", .Text => "str", .List => "Vec<str>", .Time { .. } => "std.time.Duration", .Size { .. } => "pgood.Size", .Enum { path, .. } => path.clone() }
+    let t: str = match s.kept { .Bool => "bool", .Int => "i32", .Real => "f64", .Text => "str", .List => "Vec<str>", .Time { .. } => "std.time.Duration", .Size { .. } => "aorta.Size", .Enum { path, .. } => path.clone() }
     if s.optional { "Option<$t>" } else { t }
 }
 /// What `v`, which Postgres keeps, is in Blood, if it is not off or unset.
 priv fn Kept.meaning(k: Kept, v: str) -> str {
     match k {
         .Bool | .Int | .Real => v.clone()
-        .Text => "pgood.setting_text($v)"
-        .List => "pgood.setting_list($v)"
+        .Text => "aorta.setting_text($v)"
+        .List => "aorta.setting_list($v)"
         .Time { unit, fraction } => if fraction { "std.time.nanos(($v * ${match unit { "ms" => "1000000.0", "s" => "1000000000.0", _ => "60000000000.0" }}).round().to_u64())" } else { match unit { "ms" => "std.time.millis($v.to_i64())", "s" => "std.time.seconds($v.to_i64())", _ => "std.time.seconds($v.to_i64() * 60)" } }
         .Size { unit, fraction } => {
             let of: str = match unit { "byte" => "1", "kb" => "1024", "mb" => "1048576", "blocks" => "pgsys.BLCKSZ.to_i64()", _ => "pgsys.XLOG_BLCKSZ.to_i64()" }
-            "pgood.Size { bytes: ${if fraction { "($v * ${if of.contains("pgsys") { of.replace("i64", "f64") } else { "$of.0" }}).round().to_i64()" } else { "$v.to_i64() * $of" }} }"
+            "aorta.Size { bytes: ${if fraction { "($v * ${if of.contains("pgsys") { of.replace("i64", "f64") } else { "$of.0" }}).round().to_i64()" } else { "$v.to_i64() * $of" }} }"
         }
         .Enum { path, labels } => {
             if labels.len() == 1 { return "$path.${labels[0].variant}" }
@@ -51,9 +51,9 @@ priv fn Setting.checks(s: Setting) -> str {
     // Postgres knows one range, and `off` lies outside of it.
     if !s.off.is_empty() && !(whole(s.kept) && as_real(s.off) + 1.0 == as_real(s.least)) {
         let unit = match unit_of(s.kept) { .Some(u) => " ${u.sql}", .None => "" }
-        out.push("if a0 < ${s.least} && a0 != ${s.off} { fail pgood.Error { state: pgsys.ERRCODE_INVALID_PARAMETER_VALUE, message: \"$${a0}$unit is outside the valid range for parameter \\\"${s.name}\\\" (${s.least}$unit .. ${s.most}$unit)\", hint: \"${s.off} turns it off.\" } }; ")
+        out.push("if a0 < ${s.least} && a0 != ${s.off} { fail aorta.Error { state: pgsys.ERRCODE_INVALID_PARAMETER_VALUE, message: \"$${a0}$unit is outside the valid range for parameter \\\"${s.name}\\\" (${s.least}$unit .. ${s.most}$unit)\", hint: \"${s.off} turns it off.\" } }; ")
     }
-    if s.kept is .List { out.push("if pgood.split_list(pgood.setting_text(a0)).is_none() { fail pgood.Error { state: pgsys.ERRCODE_INVALID_PARAMETER_VALUE, message: \"invalid value for parameter \\\"${s.name}\\\"\", detail: \"List syntax is invalid.\" } }; ") }
+    if s.kept is .List { out.push("if aorta.split_list(aorta.setting_text(a0)).is_none() { fail aorta.Error { state: pgsys.ERRCODE_INVALID_PARAMETER_VALUE, message: \"invalid value for parameter \\\"${s.name}\\\"\", detail: \"List syntax is invalid.\" } }; ") }
     if !s.check.is_empty() {
         let call = "${s.check}(${s.kept.meaning("a0")})?; "
         out.push(if s.optional { "if a0 != ${if s.off.is_empty() { "0" } else { s.off.clone() }} { $call }; " } else { call })
@@ -64,34 +64,34 @@ priv fn Setting.checks(s: Setting) -> str {
 /// Returns what defines the settings. `library`: what `shared_preload_libraries` calls it.
 fn Glue.add_settings(mut g: Glue, all: Vec<Setting>, library: str) -> str {
     if all.is_empty() { return "" }
-    let addresses = "extern service Settled { @c_symbol(\"pgood_settled\") fn count() -> std.ffi.MutPtr<i32>;"
+    let addresses = "extern service Settled { @c_symbol(\"aorta_settled\") fn count() -> std.ffi.MutPtr<i32>;"
     // A library that failed to load stays in memory, and so does what Postgres knows of its settings.
     let define = "let done = Settled.count()\n"
-    if all.find({ s => s.context == "postmaster" }) is .Some(s) { define.push("    if done.read() == 0 { pgood.only_at_start(\"$library\", \"${s.name}\")? }\n") }
-    g.c.push("\n#include \"utils/guc.h\"\n\nint\t\t\tpgood_settled;\n")
+    if all.find({ s => s.context == "postmaster" }) is .Some(s) { define.push("    if done.read() == 0 { aorta.only_at_start(\"$library\", \"${s.name}\")? }\n") }
+    g.c.push("\n#include \"utils/guc.h\"\n\nint\t\t\taorta_settled;\n")
     for n in 0..all.len() {
         let s = all[n]
         let symbol = s.symbol()
         let (c, blood, how) = s.kept.variable()
         let text = s.kept is .Text | .List
-        addresses.push(" @c_symbol(\"pgood_value_$symbol\") fn $symbol() -> std.ffi.MutPtr<$blood>;")
+        addresses.push(" @c_symbol(\"aorta_value_$symbol\") fn $symbol() -> std.ffi.MutPtr<$blood>;")
         let (default, options) = (if !text { s.default.clone() } else if s.default.is_empty() { "std.ffi.MutPtr.null()" } else { "std.ffi.MutPtr.from_raw(c${s.default}.as_ptr())" }, "")
         if s.kept is .Enum { path, labels } {
             // The first entry of a value is its name in SHOW.
             let entries: Vec<str> = []
             for i in 0..labels.len() { entries.push("{${quoted_c(labels[i].sql)}, $i, false}"); for x in labels[i].also { entries.push("{${quoted_c(x)}, $i, true}") } }
             for i in 0..labels.len() { if "$path.${labels[i].variant}" == s.default { default = "$i" } }
-            g.c.push("\nconst struct config_enum_entry pgood_options_$symbol[] = {${std.text.join(entries, ", ")}, {NULL, 0, false}};\n")
-            addresses.push(" @c_symbol(\"pgood_options_$symbol\") fn options_$symbol() -> std.ffi.MutPtr<pgsys.config_enum_entry>;")
+            g.c.push("\nconst struct config_enum_entry aorta_options_$symbol[] = {${std.text.join(entries, ", ")}, {NULL, 0, false}};\n")
+            addresses.push(" @c_symbol(\"aorta_options_$symbol\") fn options_$symbol() -> std.ffi.MutPtr<pgsys.config_enum_entry>;")
             options = " Settled.options_$symbol(),"
         }
         // Postgres wants to see the default in the variable of an enum, whose 0 can be a value.
-        g.c.push("${if s.kept is .Enum { .. } { "" } else { "\n" }}${c}pgood_value_$symbol${if s.kept is .Enum { .. } { " = $default" } else { "" }};\n")
+        g.c.push("${if s.kept is .Enum { .. } { "" } else { "\n" }}${c}aorta_value_$symbol${if s.kept is .Enum { .. } { " = $default" } else { "" }};\n")
         let (check, checks) = ("std.ffi.CFn.null()", s.checks())
         if !checks.is_empty() {
-            g.blood.push("@export(\"pgood_check_$symbol\") pub fn check_$symbol(a0: ${if text { "u64" } else { blood.clone() }}) -> bool { provide { std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core } { try { ${checks}true } catch { e => pgood.refuse(e) } } }\n")
+            g.blood.push("@export(\"aorta_check_$symbol\") pub fn check_$symbol(a0: ${if text { "u64" } else { blood.clone() }}) -> bool { provide { std.Unsafe, pgsys.Headers, pgsys.Globals, aorta.Core } { try { ${checks}true } catch { e => aorta.refuse(e) } } }\n")
             // A trap in it is a warning, and the value is refused.
-            g.c.push("\nextern bool pgood_check_$symbol(${if text { "uint64" } else { c.trim().clone() }});\nextern bool entry_check_$symbol(${c}*newval, void **extra, GucSource source);\nbool\nentry_check_$symbol(${c}*newval, void **extra, GucSource source)\n{\n\tvolatile bool good = false;\n\n\tPGOOD_CALLBACK(good = pgood_check_$symbol(${if text { "(uint64) " } else { "" }}*newval));\n\treturn good;\n}\n")
+            g.c.push("\nextern bool aorta_check_$symbol(${if text { "uint64" } else { c.trim().clone() }});\nextern bool entry_check_$symbol(${c}*newval, void **extra, GucSource source);\nbool\nentry_check_$symbol(${c}*newval, void **extra, GucSource source)\n{\n\tvolatile bool good = false;\n\n\tAORTA_CALLBACK(good = aorta_check_$symbol(${if text { "(uint64) " } else { "" }}*newval));\n\treturn good;\n}\n")
             addresses.push(" @c_symbol(\"entry_check_$symbol\") fn check_$symbol() -> std.ffi.MutPtr<()>;")
             check = "std.ffi.CFn.from_raw(Settled.check_$symbol().raw())"
         }
@@ -102,7 +102,7 @@ fn Glue.add_settings(mut g: Glue, all: Vec<Setting>, library: str) -> str {
         let first = ""
         if !s.check.is_empty() && !s.default.is_empty() && s.default != s.off {
             let value = match s.kept { .Enum { .. } => s.default.clone(), .Text | .List => s.kept.meaning("$default.raw()").replace("std.ffi.MutPtr.from_raw(", "std.ffi.MutPtr.from_raw<u8>("), _ => s.kept.meaning("a0") }
-            first = "let a0: $blood = $default; try { ${s.check}($value)? } catch { e => pgood.default_refused(\"${s.name}\", move e)? }; "
+            first = "let a0: $blood = $default; try { ${s.check}($value)? } catch { e => aorta.default_refused(\"${s.name}\", move e)? }; "
         }
         define.push("    if done.read() == $n { ${first}pgsys.DefineCustom${how}Variable(${address_in_c(s.name)}, ${address_in_c(s.short)}, ${address_in_c(s.long)}, Settled.$symbol(), $default,$options$range pgsys.PGC_${std.text.upper(s.context)}, $flags, $check, std.ffi.CFn.null(), std.ffi.CFn.null())?; done.write(${n + 1}) }\n")
     }

@@ -1,8 +1,8 @@
-/// The tests of runtime/pgood. PGOOD is the first user of `pgood test`.
+/// The tests of runtime/aorta. Aorta is the first user of `aorta test`.
 Package {
     name: "runtime_tests"
     src: "src"
-    ffi: Ffi { symbols: ["entry_*", "pgood_prev_*"] }
+    ffi: Ffi { symbols: ["entry_*", "aorta_prev_*"] }
     deps: [Dep { name: "pgsys", allow_ffi: true }]
     test_deps: [Dep { name: "verify" }]
 }

@@ -13,7 +13,7 @@ pub const MISPLACED: str = "PG0103"         // not where this annotation can sta
 pub const NEVER: str = "PG0104"             // @pg.only that is wrong, or leaves code in no version
 pub const UNFIT: str = "PG0105"             // the item cannot be what its annotation says
 pub const CONTRADICTION: str = "PG0106"     // options or annotations that exclude each other
-pub const NOT_YET: str = "PG0107"           // pgood understands it but cannot build it
+pub const NOT_YET: str = "PG0107"           // aorta understands it but cannot build it
 pub fn Problem.text(p: Problem) -> str { "${p.span.file}:${p.span.line}:${p.span.col}: ${p.why}" }
 
 @derive(Copy, Eq, Show) pub enum Form { Word, Text, Doc, Note(u64), Open, Close, Mark, End }

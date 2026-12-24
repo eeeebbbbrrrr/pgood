@@ -2,17 +2,17 @@
 namespace careful
 
 pub layer Careful: pgapi.planner_hook needs { pgapi.Chain, pgapi.Backend, pgapi.Fields, pgsys.Raw } {
-    fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { pgood.Error } {
+    fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { aorta.Error } {
         check(h.parse)?
         h.next(cx)?
     }
 }
 
 /// Looks at a statement, and at each one in its `with`.
-fn check(statement: view pgapi.Query) needs { pgapi.Backend, pgapi.Fields, pgsys.Raw } fails { pgood.Error } {
+fn check(statement: view pgapi.Query) needs { pgapi.Backend, pgapi.Fields, pgsys.Raw } fails { aorta.Error } {
     let q = statement.get()
     if changes_all_rows(q.commandType, q.jointree.is_null() || q.jointree.read().quals.is_null()) {
-        fail pgood.Error.new(pgsys.ERRCODE_CARDINALITY_VIOLATION, "this changes every row: add a WHERE clause, or WHERE true if you mean it")
+        fail aorta.Error.new(pgsys.ERRCODE_CARDINALITY_VIOLATION, "this changes every row: add a WHERE clause, or WHERE true if you mean it")
     }
     if q.cteList.is_null() { return }
     let list = pgapi.List.lent(statement, q.cteList)
@@ -32,17 +32,17 @@ test "only update and delete need a condition" {
 }
 
 @pg.test
-pub fn a_condition_makes_it_all_right() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create temp table t as select n from generate_series(1, 5) n")?
+pub fn a_condition_makes_it_all_right() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create temp table t as select n from generate_series(1, 5) n")?
     for sql in ["update t set n = n + 1", "delete from t"] {
-        assert pgood.testing.Server.error(sql)?.message.starts_with("this changes every row")
+        assert aorta.testing.Server.error(sql)?.message.starts_with("this changes every row")
     }
     for sql in ["with gone as (delete from t returning n) select count(*) from gone", "with a as (select 1), b as (update t set n = 0) delete from t where n = 1"] {
-        assert pgood.testing.Server.error(sql)?.message.starts_with("this changes every row")
+        assert aorta.testing.Server.error(sql)?.message.starts_with("this changes every row")
     }
-    pgood.testing.Server.run("with gone as (delete from t where n > 4 returning n) select count(*) from gone")?
-    pgood.testing.Server.run("delete from t where n > 3")?
-    assert pgood.testing.Server.value("select count(*) from t")? == "3"
-    pgood.testing.Server.run("delete from t where true")?
-    assert pgood.testing.Server.value("select count(*) from t")? == "0"
+    aorta.testing.Server.run("with gone as (delete from t where n > 4 returning n) select count(*) from gone")?
+    aorta.testing.Server.run("delete from t where n > 3")?
+    assert aorta.testing.Server.value("select count(*) from t")? == "3"
+    aorta.testing.Server.run("delete from t where true")?
+    assert aorta.testing.Server.value("select count(*) from t")? == "0"
 }

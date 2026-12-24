@@ -32,10 +32,10 @@ select l.* from log, lines_with(file, ' 500') l;
 
 ## What it shows
 
-About PGOOD:
+About Aorta:
 
 - **A memory context of your own.** What a function makes in `cx` stays until Postgres is done with the call. `each_piece` makes a child of it with `cx.child()?` for one piece of the file, empties that with `reset` before the next, and `delete`s it at the end.
-- **A part of a value.** The parameter is a `pgood.Bytea`, which is not fetched until somebody asks. `file.slice(cx, at, len)?` fetches only that part. A `[u8]` would be the whole file.
+- **A part of a value.** The parameter is an `aorta.Bytea`, which is not fetched until somebody asks. `file.slice(cx, at, len)?` fetches only that part. A `[u8]` would be the whole file.
 - **How much memory it is.** `cx.used()` counts what a context and those below it hold. The test `little_memory` uses it.
 
 About [Blood](https://blood-lang.org):
@@ -46,37 +46,37 @@ About [Blood](https://blood-lang.org):
 
 ## Before you start
 
-You need `pgood` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
+You need `aorta` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
 
 ```sh
-pgood init 18
+aorta init 18
 ```
 
 ## Run it
 
 ```sh
 cd examples/skim
-pgood run
+aorta run
 ```
 
 This builds the extension, creates it in a development server that belongs to this checkout, and opens `psql`. Try the statements above. The first build takes about a minute, later ones seconds.
 
 ```sh
-pgood run -c "select line_count('one line')"  # one statement, without psql
-pgood run 17                                  # on another major, after `pgood init 17`
-pgood stop                                    # stop the server
+aorta run -c "select line_count('one line')"  # one statement, without psql
+aorta run 17                                  # on another major, after `aorta init 17`
+aorta stop                                    # stop the server
 ```
 
 ## Test it
 
 ```sh
-pgood test
+aorta test
 ```
 
 This runs the tests at the end of the source file: those marked `@pg.test`, in a server that is made for the run and removed after it. The development server is not touched.
 
 ```sh
-pgood test large      # only tests with "large" in their name
-pgood test all        # on Postgres 15 to 19, after `pgood init all`
-pgood test --release  # with the build that `pgood install` makes
+aorta test large      # only tests with "large" in their name
+aorta test all        # on Postgres 15 to 19, after `aorta init all`
+aorta test --release  # with the build that `aorta install` makes
 ```

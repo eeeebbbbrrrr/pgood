@@ -1,4 +1,4 @@
-/// SQL files whose output is known, for `pgood regress` (06, section 9.1). The output is what `psql -a -q` prints, as for
+/// SQL files whose output is known, for `aorta regress` (06, section 9.1). The output is what `psql -a -q` prints, as for
 /// Postgres's own regression tests and pgrx's.
 namespace testing
 

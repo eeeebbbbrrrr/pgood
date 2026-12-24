@@ -2,7 +2,7 @@ namespace runtime_tests
 
 test "the hashes that Blood puts in names are left out" {
     let hash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-    assert pgood.without_hashes(std.bytes.of_str("in f#$hash at a.blood:7")) == "in f at a.blood:7"
-    assert pgood.without_hashes(std.bytes.of_str("issue #42, #abc, a#")) == "issue #42, #abc, a#"
-    assert pgood.without_hashes(std.bytes.of_str("#${hash}1")) == "#${hash}1"
+    assert aorta.without_hashes(std.bytes.of_str("in f#$hash at a.blood:7")) == "in f at a.blood:7"
+    assert aorta.without_hashes(std.bytes.of_str("issue #42, #abc, a#")) == "issue #42, #abc, a#"
+    assert aorta.without_hashes(std.bytes.of_str("#${hash}1")) == "#${hash}1"
 }

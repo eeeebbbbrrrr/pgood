@@ -2,4 +2,4 @@ namespace wrong
 
 @pg.export(type: "bgworker_main_typ") pub fn worker(arg: pgsys.Datum) { }
 
-// check src/wrong.blood:3:1: Postgres's headers have no function type `bgworker_main_typ` that pgood can use here. Did you mean `bgworker_main_type`? [PG0105]
+// check src/wrong.blood:3:1: Postgres's headers have no function type `bgworker_main_typ` that aorta can use here. Did you mean `bgworker_main_type`? [PG0105]

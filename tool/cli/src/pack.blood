@@ -1,10 +1,10 @@
-/// `pgood package`: an extension for people who do not have pgood (06, section 12.2).
-namespace pgood
+/// `aorta package`: an extension for people who do not have aorta (06, section 12.2).
+namespace aorta
 
 @derive(std.Json) priv struct PackedFile { path: str, sha256: str }
 /// manifest.json of a package. `glibc`: the oldest that has what the library needs; empty on macOS. `oldest`: the oldest minor
 /// of Postgres that has it; empty if all have.
-@derive(std.Json) priv struct Manifest { format: u32, name: str, version: str, postgres: str, oldest: str, system: str, cpu: str, glibc: str, libraries: Vec<str>, pgood: str, blood: str, files: Vec<PackedFile> }
+@derive(std.Json) priv struct Manifest { format: u32, name: str, version: str, postgres: str, oldest: str, system: str, cpu: str, glibc: str, libraries: Vec<str>, aorta: str, blood: str, files: Vec<PackedFile> }
 @derive(std.Json) priv struct PackageEvent { format: u32, event: str, major: u32, archive: str, debug: str, sha256: str, oldest: str, glibc: str, libraries: Vec<str> }
 /// A file of a package: its place, its bytes, and whether it is a program.
 priv struct Packed { path: str, bytes: Vec<u8>, runs: bool = false }
@@ -12,13 +12,13 @@ priv struct Packed { path: str, bytes: Vec<u8>, runs: bool = false }
 /// 2000-01-01, for every file, so that the same source gives the same archive.
 priv const FILE_TIME: i64 = 946684800
 
-/// Why no package can be built with this install, which is not one of pgood's. `release` and `doctor` say it before that is needed.
+/// Why no package can be built with this install, which is not one of aorta's. `release` and `doctor` say it before that is needed.
 priv fn own_with_assertions(p: base.Paths, i: postgres.Install) -> Option<str> needs { std.sys.Process } fails { base.Stop } {
     if i.bin.starts_with("${p.shared}/pg/") || !base.output_of("pg_config", ["${i.bin}/pg_config", "--configure"], "")?.contains("--enable-cassert") { return .None }
-    .Some("pg${i.major}: ${i.bin} was built with assertions, for development, and a package must fit the Postgres of others.\n  Name one that was not: pgood package --pg-config /path/to/pg_config\n  Or let pgood build one, and use that from now on: pgood pg install ${i.major}")
+    .Some("pg${i.major}: ${i.bin} was built with assertions, for development, and a package must fit the Postgres of others.\n  Name one that was not: aorta package --pg-config /path/to/pg_config\n  Or let aorta build one, and use that from now on: aorta pg install ${i.major}")
 }
 /// The install to build a package with. Headers with assertions make a library that needs functions which other servers do
-/// not have. For a Postgres that pgood built with them, there is a second one without.
+/// not have. For a Postgres that aorta built with them, there is a second one without.
 priv fn for_others(p: base.Paths, i: postgres.Install) -> postgres.Install needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
     if own_with_assertions(p, i)? is .Some(why) { fail base.Stop { code: 2, why } }
     let flags = base.output_of("pg_config", ["${i.bin}/pg_config", "--configure"], "")?
@@ -42,7 +42,7 @@ priv fn package_command(words: Vec<str>, pg_config: Option<str>, versioned: Opti
         let name = "${c.name}-${c.version}-pg$major-$system-$machine${if c.versioned_library { "-versioned" } else { "" }}"
         let past = m.plan.past.clone()
         let missing = past.missing(c)
-        if !missing.is_empty() { fail base.Stop { code: 1, why: "pg$major: people who have an earlier version cannot update to ${c.version}: ${missing[0]} is missing. `pgood upgrade` writes it" } }
+        if !missing.is_empty() { fail base.Stop { code: 1, why: "pg$major: people who have an earlier version cannot update to ${c.version}: ${missing[0]} is missing. `aorta upgrade` writes it" } }
         if unfinished(past, c.version) is .Some(why) { fail base.Stop { code: 1, why } }
         if past.standing(c.version, m.plan.script) is .Other { fail base.Stop { code: 1, why: "pg$major: ${other_sql(c)}" } }
         let glibc = link.oldest_glibc(m.built.library)?
@@ -56,7 +56,7 @@ priv fn package_command(words: Vec<str>, pg_config: Option<str>, versioned: Opti
         for (at, text) in licenses(j, m)? { files.push(Packed { path: at.clone(), bytes: std.bytes.of_str(text) }) }
         files.sort_by_key { f => f.path.clone() }
         let manifest = Manifest { format: 1, name: c.name.clone(), version: c.version.clone(), postgres: m.install.release(), oldest: oldest.clone(), system: "$system-$machine", cpu: if machine == "x86_64" { "any x86-64" } else { machine.clone() }
-            glibc: glibc.clone(), libraries: libraries.clone(), pgood: base.VERSION.clone(), blood: base.output_of("blood", [j.paths.blood.clone(), "--version"], "")?.trim().clone()
+            glibc: glibc.clone(), libraries: libraries.clone(), aorta: base.VERSION.clone(), blood: base.output_of("blood", [j.paths.blood.clone(), "--version"], "")?.trim().clone()
             files: [PackedFile { path: f.path.clone(), sha256: postgres.hex_sum(f.bytes) } for f in files] }
         files.push(Packed { path: "manifest.json", bytes: std.bytes.of_str("${std.json.encode(manifest)}\n") })
         no_local_paths(j, files)?
@@ -76,7 +76,7 @@ priv fn package_command(words: Vec<str>, pg_config: Option<str>, versioned: Opti
         if !told_of_preload(j, m).is_empty() { note("  ${told_of_preload(j, m)}.") }
         if !libraries.is_empty() { note("  Needs on that machine: ${std.text.join(libraries, ", ")}") }
     }
-    if !o.json && (project.history(j.p, j.installs[0].major)?.standing(c.version, "") is .New) { note("  When you publish it, run `pgood release`: then later versions are tested as upgrades from ${c.version}.") }
+    if !o.json && (project.history(j.p, j.installs[0].major)?.standing(c.version, "") is .New) { note("  When you publish it, run `aorta release`: then later versions are tested as upgrades from ${c.version}.") }
     if !o.json && license_file(j.p.root)? is .None { note("  The project has no LICENSE file, so nobody knows whether they may use this.") }
     0
 }
@@ -86,7 +86,7 @@ priv fn license_file(root: str) -> Option<str> needs { std.sys.Fs } fails { std.
     .None
 }
 
-/// Of the project, of PGOOD and Blood, whose code is in every extension, and of the packages in package.lock.
+/// Of the project, of Aorta and Blood, whose code is in every extension, and of the packages in package.lock.
 priv fn licenses(j: Job, m: Made) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { base.Stop, std.sys.IoError } {
     let out: Vec<(str, str)> = []
     for f in ["README.md", "README"] { if std.sys.Fs.exists("${j.p.root}/$f")? { out.push((f.clone(), base.read("${j.p.root}/$f")?)); break } }

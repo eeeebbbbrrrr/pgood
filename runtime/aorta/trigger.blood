@@ -1,0 +1,24 @@
+/// What trigger functions share (04, section 7.5).
+namespace aorta
+
+/// What shall happen to the row. Postgres asks only before the change of a row, and instead of one.
+pub enum TriggerResult {
+    /// The change goes on with the row as it is.
+    Keep
+    /// This row is not changed.
+    Skip
+    Replace(pgapi.OwnedHeapTuple)
+}
+/// `p`: the call's context, which is the event if Postgres's trigger manager calls.
+pub fn fired<T>(p: u64, tag: u32) -> std.ffi.MutPtr<T> needs { pgsys.Raw } fails { Error } {
+    if p == 0 || std.ffi.MutPtr.from_raw<u32>(p).read() != tag { fail Error.new(pgsys.ERRCODE_E_R_I_E_TRIGGER_PROTOCOL_VIOLATED, "a trigger function can only be called by a trigger") }
+    std.ffi.MutPtr.from_raw(p)
+}
+/// The row in Postgres's terms: none is NULL.
+pub fn row_of(t: std.ffi.MutPtr<pgsys.TriggerData>, r: TriggerResult) -> u64 needs { pgsys.Raw } {
+    match r {
+        .Keep => { let d = t.read(); if d.tg_event & pgsys.TRIGGER_EVENT_OPMASK.to_u32() == pgsys.TRIGGER_EVENT_UPDATE.to_u32() { d.tg_newtuple.raw() } else { d.tg_trigtuple.raw() } }
+        .Skip => 0
+        .Replace(x) => pgapi.HeapTuple.raw(x.tuple()).raw()
+    }
+}

@@ -27,7 +27,7 @@ priv fn copy_tree(from: str, to: str) needs { std.sys.Fs, std.sys.Process } fail
     } }
 }
 
-/// Stops the servers that earlier runs left below `home`, .pgood/pgNN/test, and deletes their files. The caller holds the
+/// Stops the servers that earlier runs left below `home`, .aorta/pgNN/test, and deletes their files. The caller holds the
 /// lock of pgNN.
 pub fn clear(home: str) needs { std.sys.Host } fails { std.sys.IoError } {
     if !std.sys.Fs.exists(home)? { return }
@@ -41,8 +41,8 @@ pub fn start(p: base.Paths, i: Install, image: Image, home: str, sessions: u64, 
     let data = "$home/data"
     std.sys.Fs.make_dir_all(home)?
     copy_tree(empty, data)?
-    // Not in .pgood: a socket's path has room for about 100 bytes.
-    let socket = "/tmp/pgood-${std.sys.Process.pid()}-${i.major}"
+    // Not in .aorta: a socket's path has room for about 100 bytes.
+    let socket = "/tmp/aorta-${std.sys.Process.pid()}-${i.major}"
     std.sys.Fs.create_dir_mode(socket, 0o700)?
     let log = "$home/server.log"
     let argv: Vec<str> = ["${image.bin}/postgres", "-D", data.clone(), "-k", socket.clone(), "-p", "$PORT"]
@@ -50,7 +50,7 @@ pub fn start(p: base.Paths, i: Install, image: Image, home: str, sessions: u64, 
     for s in settings { argv.push("-c"); argv.push(s.clone()) }
     let c = std.sys.argv_command(argv)
     let env = child_env()
-    if std.sys.Env.var("PGOOD_ASAN") is .Some(library) {       // ours: 06, section 9.4
+    if std.sys.Env.var("AORTA_ASAN") is .Some(library) {       // ours: 06, section 9.4
         env.push("${if std.os.target() is .MacOs { "DYLD_INSERT_LIBRARIES" } else { "LD_PRELOAD" }}=$library")
         // Postgres frees whole contexts, measures its stack by addresses, and Blood leaks what a trap left. Freed memory is held back, but not for ever: a test measures it.
         env.push("ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0:quarantine_size_mb=2")
@@ -135,7 +135,7 @@ priv fn end_left_over(data: str) needs { std.sys.Host } fails { std.sys.IoError 
     let lines = (std.sys.Fs.read_text("$data/postmaster.pid") catch { _ => return }).split("\n")
     if lines.len() < 5 { return }
     let old = Server { dir: base.above(data), socket: lines[4].clone(), log: "", pid: (std.num.parse_u64(lines[0]) ?? 0).to_u32() }
-    if old.pid == 0 || !old.socket.starts_with("/tmp/pgood-") { return }
+    if old.pid == 0 || !old.socket.starts_with("/tmp/aorta-") { return }
     let answers = try { let c = old.dial()?; c.close(); true } catch { _ => false }
     if answers { old.stop() }
 }

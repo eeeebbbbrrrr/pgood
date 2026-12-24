@@ -13,7 +13,7 @@ pub fn Name.last(n: Name) -> str { let at = n.full.rfind(".") ?? return n.full.c
     n.full[at + 1..n.full.len()].clone() }
 pub fn Name.space(n: Name) -> str { n.full[0..(n.full.rfind(".") ?? 0)].clone() }
 
-/// `under`: what each name has below it, also names that are only a part of others, such as `pgood.testing`.
+/// `under`: what each name has below it, also names that are only a part of others, such as `aorta.testing`.
 pub struct Names { pub all: Vec<Name> = [], by: Map<str, u64> = Map.new(), under: Map<str, Vec<str>> = Map.new() }
 pub fn Names.add(mut x: Names, move n: Name) {
     // A layer has the same operations as its service, and the first is the one to show.
@@ -192,20 +192,20 @@ test "the declarations of a file" {
         /// How far.
         /// In metres.
         @pg.fn(immutable, name: "d(")
-        pub fn Point.distance(a: Point, b: Point) -> f64 needs { pgsys.Raw } fails { pgood.Error } { 0.0 }
+        pub fn Point.distance(a: Point, b: Point) -> f64 needs { pgsys.Raw } fails { aorta.Error } { 0.0 }
         pub enum Shape {
             /// Round.
             Circle { r: f64 }
             Square,
         }
         pub service Store {
-            fn get(k: str) -> str fails { pgood.Error };
+            fn get(k: str) -> str fails { aorta.Error };
         }
         priv const N: u32 = 3
         """, true)
     assert [n.full.clone() for n in x.all] == ["geo.Point.x", "geo.Point.y", "geo.Point", "geo.Point.distance", "geo.Shape", "geo.Shape.Circle", "geo.Shape.Square", "geo.Store", "geo.Store.get", "geo.N"]
     let d = x.find("geo.Point.distance") ?? return
-    assert (d.sig, d.doc, d.line) == ("pub fn Point.distance(a: Point, b: Point) -> f64 needs { pgsys.Raw } fails { pgood.Error }", "How far.\nIn metres.", 7)
+    assert (d.sig, d.doc, d.line) == ("pub fn Point.distance(a: Point, b: Point) -> f64 needs { pgsys.Raw } fails { aorta.Error }", "How far.\nIn metres.", 7)
     assert x.below("geo.Point") == ["x", "y", "distance"]
     assert x.below("geo") == ["Point", "Shape", "Store", "N"]
 }

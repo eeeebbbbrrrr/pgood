@@ -4,4 +4,4 @@
 # Builds the server of each version named, in order, and compares neighbours. Nothing else tells it surely: a function that
 # was a macro before has its name in the headers of both.
 [ $# -gt 0 ] || { sed -n '2,5s/^# //p' "$0"; exit 2; }
-PGOOD_INSIDE=since-inside exec "$(dirname "$0")/run" "$@"
+AORTA_INSIDE=since-inside exec "$(dirname "$0")/run" "$@"

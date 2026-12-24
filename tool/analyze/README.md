@@ -1,6 +1,6 @@
 # analyze
 
-Reads the source of Postgres with clang and works out how each function must be used: who owns its result, what it borrows, what may be NULL, whether it raises errors, and what must be true before the call. It does the same for every hook and callback. The result is `rules/contracts.jsonl`, from which `bindgen` makes `pgapi`; see [sections 2.3 and 4 of the rules document](../../docs/plan/07-rules-and-pgapi.md#23-the-contracts-file). It runs when PGOOD is developed, never on a user's machine.
+Reads the source of Postgres with clang and works out how each function must be used: who owns its result, what it borrows, what may be NULL, whether it raises errors, and what must be true before the call. It does the same for every hook and callback. The result is `rules/contracts.jsonl`, from which `bindgen` makes `pgapi`; see [sections 2.3 and 4 of the rules document](../../docs/plan/07-rules-and-pgapi.md#23-the-contracts-file). It runs when Aorta is developed, never on a user's machine.
 
 ```sh
 cd tool && blood build analyze.main --release -o analyze.out
@@ -72,7 +72,7 @@ For a callback, `"not seen"` for a lock means that only the nearest callers were
 | `api.blood` | Joins that with the C declarations and grades it. |
 | `externals.blood` | What the C library and ICU can do. A function that is not listed counts as able to throw. |
 | `explain.blood` | Prints how a function can throw. |
-| `study.blood` | From trees to contracts: what `pgood` can call. |
+| `study.blood` | From trees to contracts: what `aorta` can call. |
 | `main.blood` | The command line. |
 
 ## Tests

@@ -2,7 +2,7 @@
 namespace bindgen_tests
 
 @pg.test
-pub fn a_record_by_value_and_by_field() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn a_record_by_value_and_by_field() needs { pgsys.Raw } fails { aorta.Error } {
     let id = pgsys.Oid { v: 1259 }                                   // pg_class
     let r = pgsys.table_open(id, pgsys.AccessShareLock)?
     assert r.read().rd_id == id                                      // where Blood puts the field
@@ -14,24 +14,24 @@ pub fn a_record_by_value_and_by_field() needs { pgsys.Raw } fails { pgood.Error 
     pgsys.table_close(r, pgsys.AccessShareLock)?
 }
 /// A function that only does lookups can name the one header it uses.
-fn has_name(id: pgsys.Oid) -> bool needs { std.Unsafe, pgsys.h_utils_lsyscache, pgood.Core } fails { pgood.Error } { !pgsys.get_rel_name(id)?.is_null() }
+fn has_name(id: pgsys.Oid) -> bool needs { std.Unsafe, pgsys.h_utils_lsyscache, aorta.Core } fails { aorta.Error } { !pgsys.get_rel_name(id)?.is_null() }
 @pg.test
-pub fn a_null_is_a_value() needs { pgsys.Raw } fails { pgood.Error } { assert has_name(pgsys.Oid { v: 1259 })? && !has_name(pgsys.Oid { v: 1 })? }
+pub fn a_null_is_a_value() needs { pgsys.Raw } fails { aorta.Error } { assert has_name(pgsys.Oid { v: 1259 })? && !has_name(pgsys.Oid { v: 1 })? }
 
 @pg.test(sqlstate: "XX000", error: "could not open relation with OID 1")
-pub fn an_error_of_a_function_is_an_error_in_blood() needs { pgsys.Raw } fails { pgood.Error } { let _ = pgsys.table_open(pgsys.Oid { v: 1 }, pgsys.AccessShareLock)? }
+pub fn an_error_of_a_function_is_an_error_in_blood() needs { pgsys.Raw } fails { aorta.Error } { let _ = pgsys.table_open(pgsys.Oid { v: 1 }, pgsys.AccessShareLock)? }
 
 @pg.test
-pub fn globals() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn globals() needs { pgsys.Raw } fails { aorta.Error } {
     let work_mem = pgsys.Globals.work_mem()
     let was = work_mem.read()
-    pgsys.SetConfigOption(pgood.c_string("work_mem")?, pgood.c_string("1234")?, pgsys.PGC_USERSET, pgsys.PGC_S_SESSION)?
+    pgsys.SetConfigOption(aorta.c_string("work_mem")?, aorta.c_string("1234")?, pgsys.PGC_USERSET, pgsys.PGC_S_SESSION)?
     assert was != 1234 && work_mem.read() == 1234
     assert pgsys.InterruptPending() == 0                             // volatile, so C reads it
     assert pgsys.Globals.MyProcPid().read() > 0
 }
 @pg.test
-pub fn nodes() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn nodes() needs { pgsys.Raw } fails { aorta.Error } {
     let v = pgsys.makeVar(1, 7, pgsys.Oid { v: 23 }, -1, pgsys.Oid { v: 0 }, 0)?
     let e = pgsys.as_Expr(v)
     assert pgsys.is_a<pgsys.Var, pgsys.Expr>(e) && !pgsys.is_a<pgsys.Const, pgsys.Expr>(e)
@@ -42,7 +42,7 @@ pub fn nodes() needs { pgsys.Raw } fails { pgood.Error } {
     assert none.is_none()
 }
 @pg.test
-pub fn records_as_parameters_and_results() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn records_as_parameters_and_results() needs { pgsys.Raw } fails { aorta.Error } {
     let small = pgsys.FullTransactionId { value: 5 }
     let large = pgsys.FullTransactionId { value: 4294967301 }        // needs all 64 bits
     assert pgsys.FullTransactionIdNewer(small, large)?.value == 4294967301 && pgsys.FullTransactionIdNewer(large, small)?.value == 4294967301
@@ -51,7 +51,7 @@ pub fn records_as_parameters_and_results() needs { pgsys.Raw } fails { pgood.Err
 }
 /// Two items on a page. Blood reads the line pointers that C wrote, and C the one that Blood writes.
 @pg.test
-pub fn bitfields() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn bitfields() needs { pgsys.Raw } fails { aorta.Error } {
     let page = pgsys.palloc0(8192)?.raw()
     pgsys.PageInit(std.ffi.MutPtr.from_raw(page), 8192, 0)?
     let item = pgsys.palloc0(40)?.raw()
@@ -67,7 +67,7 @@ pub fn bitfields() needs { pgsys.Raw } fails { pgood.Error } {
 }
 
 @pg.test
-pub fn a_record_with_a_small_first_letter() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn a_record_with_a_small_first_letter() needs { pgsys.Raw } fails { aorta.Error } {
     let list = pgsys.palloc(16)?
     let head: std.ffi.MutPtr<pgsys.dlist_node> = std.ffi.MutPtr.from_raw(list.raw())
     pgsys.dlist_node.next(head).write(head)

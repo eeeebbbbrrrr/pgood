@@ -18,16 +18,16 @@ typedef struct ErrorData ErrorData;
 extern int always;
 extern int always_too(void);
 """
-priv const PGOOD_H: str = "#include \"postgres.h\"\n#define PGOOD_WRAP(...) __VA_ARGS__; return NULL\n"
-/// As much of `runtime/pgood` as generated code names.
-priv const PGOOD_BLOOD: str = "namespace pgood\npub extern service Core { fn pgood_fault() = \"pgood_fault\"; @c_symbol(\"pgood_slot\") fn slot() -> std.ffi.MutPtr<u64>; }\npub fn waiting() -> std.ffi.MutPtr<()> { std.ffi.MutPtr.null() }\npub struct Error { }\npub fn ok(e: u64) fails { Error } { if e != 0 { fail Error {} } }\n"
+priv const AORTA_H: str = "#include \"postgres.h\"\n#define AORTA_WRAP(...) __VA_ARGS__; return NULL\n"
+/// As much of `runtime/aorta` as generated code names.
+priv const AORTA_BLOOD: str = "namespace aorta\npub extern service Core { fn aorta_fault() = \"aorta_fault\"; @c_symbol(\"aorta_slot\") fn slot() -> std.ffi.MutPtr<u64>; }\npub fn waiting() -> std.ffi.MutPtr<()> { std.ffi.MutPtr.null() }\npub struct Error { }\npub fn ok(e: u64) fails { Error } { if e != 0 { fail Error {} } }\n"
 
 /// Bindings in DIR/out, as `bind` makes them. The result is its warnings.
 pub fn bind_small(dir: str, s: Small) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, headers.Schema, std.Malformed, std.Overflow, headers.Stuck } {
     for d in ["inc", "fixed"] { std.sys.Fs.make_dir_all("$dir/$d")? }
     std.sys.write_text("$dir/inc/postgres.h", POSTGRES_H)?
-    std.sys.write_text("$dir/fixed/pgood.h", PGOOD_H)?
-    std.sys.write_text("$dir/fixed/pgood.blood", PGOOD_BLOOD)?
+    std.sys.write_text("$dir/fixed/aorta.h", AORTA_H)?
+    std.sys.write_text("$dir/fixed/aorta.blood", AORTA_BLOOD)?
     for (name, text) in s.headers {
         std.sys.Fs.make_dir_all("$dir/inc/${name[0..name.rfind("/") ?? 0]}")?
         std.sys.write_text("$dir/inc/$name", text)?

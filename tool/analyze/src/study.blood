@@ -1,4 +1,4 @@
-/// From source trees to what `rules/contracts.jsonl` says. `pgood` can call this; main.blood is the program for PGOOD's own use.
+/// From source trees to what `rules/contracts.jsonl` says. `aorta` can call this; main.blood is the program for Aorta's own use.
 namespace analyze
 
 /// A built source tree, and the declarations of its headers: bindgen's index.txt. `macros` is a C file more, with functions

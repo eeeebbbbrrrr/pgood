@@ -1,4 +1,4 @@
-/// `pgood regress`: from the first file to one that two majors print differently.
+/// `aorta regress`: from the first file to one that two majors print differently.
 namespace live
 
 test "SQL files are run, shown, accepted and compared, each in a database of its own" {
@@ -6,7 +6,7 @@ test "SQL files are run, shown, accepted and compared, each in a database of its
         fresh("printed")
         let at = ".try/printed/tests/regress"
         let run = ["regress", "18", "-C", ".try/printed"]
-        assert did(run.to_vec()).starts_with("code(2): pgood: no SQL files in tests/regress/sql")
+        assert did(run.to_vec()).starts_with("code(2): aorta: no SQL files in tests/regress/sql")
         std.sys.Fs.make_dir_all("$at/sql") catch { _ => { assert false } }
         write("$at/setup.sql", "create table things (n int);\ninsert into things values (1);\n")
         write("$at/sql/adds.sql", "insert into things values (2);\nselect count(*) from things;\nselect 1/0;\n")

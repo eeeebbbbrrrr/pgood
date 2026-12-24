@@ -1,0 +1,59 @@
+/// The states of aggregates (03, section 11). Only generated code calls these. A state is one block in the memory of the
+/// aggregate: the bytes of a `Copy` struct, or a `Held` for one that owns something.
+namespace aorta
+
+/// `agg`: the memory of the aggregate. SQL cannot call these functions by themselves, because it has no values of type `internal`.
+pub fn new_state<T: Copy>(agg: u64, move x: T) -> u64 needs { pgsys.Raw } fails { Error } {
+    let p = pgsys.MemoryContextAlloc(std.ffi.MutPtr.from_raw(agg), std.mem.size_of<T>())?.raw()
+    std.ffi.MutPtr.from_raw<T>(p).write(x)
+    p
+}
+pub fn new_held<T: std.Storable>(agg: u64, kind: u64, dropper: u64, move x: T) -> u64 needs { pgsys.Raw } fails { Error } {
+    let h: Held<T> = Held.park(std.ffi.MutPtr.from_raw(agg), kind, dropper, .Some(move x))?
+    h.address()
+}
+/// Takes the value out, until `hold` puts it back.
+pub fn held_at<T: std.Storable>(p: u64) -> T needs { pgsys.Raw } fails { Error } { let h: Held<T> = Held.at(p)
+    h.take() ?? fail lost() }
+pub fn hold<T: std.Storable>(p: u64, move x: T) needs { pgsys.Raw } { let h: Held<T> = Held.at(p)
+    h.put(.Some(move x)) }
+/// Lends the block at `p` as a `T` that `body` can change.
+pub fn in_place<T: Copy + std.Storable, R>(p: u64, body: (mut T) -> R fails E) -> R needs { std.Unsafe, Core } fails { E } {
+    let w: [Vec<T>; 1] = [aimed_at(p, 1)]
+    defer let_go(std.mem.take(mut w[0]))
+    let one = w[0].view_of_mut()
+    body(mut one[0])?
+}
+
+/// A state on its way to another process. `mark` stands for the fields: a worker can have loaded a newer library.
+pub fn state_out(mark: u64, b: [u8]) -> u64 needs { pgsys.Raw } fails { Error } {
+    let out: Vec<u8> = [((mark >> (8 * i)) & 255).to_u8() for i in 0..8]
+    for x in b { out.push(x) }
+    bytes_out(out)?
+}
+priv fn state_of(mark: u64, b: [u8]) -> [u8] from { b } fails { Error } {
+    if b.len() < 8 || std.bytes.load_u32_le(b, 0).to_u64() != mark { fail other_version() }
+    b[8..]
+}
+priv fn other_version() -> Error { Error.new(pgsys.ERRCODE_INTERNAL_ERROR, "a parallel worker has another version of this extension: run the query again") }
+pub fn state_in<T: Copy>(mark: u64, b: [u8]) -> u64 needs { pgsys.Raw } fails { Error } {
+    let x = state_of(mark, b)?
+    if x.len() != std.mem.size_of<T>() { fail other_version() }
+    let p = pgsys.palloc(x.len())?.raw()
+    copy_words(p, address_of<u8>(x), x.len())
+    p
+}
+pub fn packed_state_out<T: bind.Pack>(mark: u64, x: T) -> u64 needs { pgsys.Raw } fails { Error } {
+    let out: buf<u8> = std.buf.new<u8>()
+    bind.Pack.pack(x, mut out)
+    state_out(mark, out.view_of())?
+}
+pub fn packed_state_in<T: bind.Pack>(mark: u64, b: [u8]) -> T fails { Error } {
+    let bytes = state_of(mark, b)?
+    try {
+        let r = bind.reader_with_limit(bytes, pgsys.MaxAllocSize)?
+        let x: T = bind.Pack.unpack(bytes, mut r)?
+        bind.finished(bytes, r)?
+        x
+    } catch { _ => fail other_version() }
+}

@@ -1,4 +1,4 @@
-/// Runs @pg.bench functions, for `pgood bench` (06, section 11).
+/// Runs @pg.bench functions, for `aorta bench` (06, section 11).
 namespace testing
 
 /// Times of one round in picoseconds: the middle one of all samples, and the quarter below and above it.
@@ -25,7 +25,7 @@ pub fn time(mut c: pg.Conn, name: str, ms: u64) -> Timing needs { std.sys.Host }
 /// The nanoseconds of this many rounds. What they did is undone.
 priv fn sample(mut c: pg.Conn, name: str, rounds: u64) -> u64 needs { std.sys.Host } fails { pg.Error } {
     let _ = c.simple_query("begin")?
-    let r = c.simple_query("select pgood_tests.\"bench $name\"($rounds)")?
+    let r = c.simple_query("select aorta_tests.\"bench $name\"($rounds)")?
     let _ = c.simple_query("rollback")?
     std.num.parse_u64(cell(r[0].rows[0], 0)) ?? 0
 }

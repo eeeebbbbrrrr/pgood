@@ -3,8 +3,8 @@ namespace wrong
 pub enum Level { Low, High }
 pub enum Twice { @pg.label("on", also: ["ON"]) Yes, No }
 pub enum Held { One(i32) }
-pub fn even(n: i32) fails { pgood.Error } { }
-pub fn asks(n: i32) needs { pgsys.Raw } fails { pgood.Error } { }
+pub fn even(n: i32) fails { aorta.Error } { }
+pub fn asks(n: i32) needs { pgsys.Raw } fails { aorta.Error } { }
 @pg.settings pub service S {
     @pg.guc fn a() -> i32;
     @pg.guc(default: 200, max: 100) fn b() -> i32;
@@ -16,10 +16,10 @@ pub fn asks(n: i32) needs { pgsys.Raw } fails { pgood.Error } { }
     @pg.guc(default: 64, unit: kb) fn h() -> i32;
     @pg.guc(default: "30") fn i() -> std.time.Duration;
     @pg.guc(default: "30S") fn j() -> std.time.Duration;
-    @pg.guc(default: "64mb") fn k() -> pgood.Size;
+    @pg.guc(default: "64mb") fn k() -> aorta.Size;
     @pg.guc(default: "1500us") fn l() -> std.time.Duration;
     @pg.guc(default: "30d") fn m() -> std.time.Duration;
-    @pg.guc(default: "3TB") fn n() -> pgood.Size;
+    @pg.guc(default: "3TB") fn n() -> aorta.Size;
     @pg.guc(default: "1s", unit: hours) fn o() -> std.time.Duration;
     @pg.guc(default: "1s", unit: kb) fn p() -> std.time.Duration;
     @pg.guc(default: "-1s") fn q() -> std.time.Duration;
@@ -53,9 +53,9 @@ pub service U { @pg.guc(default: 1) fn a() -> i32; }
 // check src/wrong.blood:11:25: the least value, 9, is more than the most, 3 [PG0106]
 // check src/wrong.blood:12:13: the default must be a whole number of 32 bits, because the setting returns `i32` [PG0105]
 // check src/wrong.blood:13:13: the default must be a whole number of 32 bits, because the setting returns `i32` [PG0105]
-// check src/wrong.blood:14:35: Postgres has no settings of 64 bits: return `i32`, or `f64`, which is exact up to 2^53. A length of time is a `std.time.Duration`, and one of memory a `pgood.Size` [PG0105]
+// check src/wrong.blood:14:35: Postgres has no settings of 64 bits: return `i32`, or `f64`, which is exact up to 2^53. A length of time is a `std.time.Duration`, and one of memory an `aorta.Size` [PG0105]
 // check src/wrong.blood:15:28: the unit goes with the type, so that nobody has to remember it: return `std.time.Duration` [PG0105]
-// check src/wrong.blood:16:26: the unit goes with the type, so that nobody has to remember it: return `pgood.Size` [PG0105]
+// check src/wrong.blood:16:26: the unit goes with the type, so that nobody has to remember it: return `aorta.Size` [PG0105]
 // check src/wrong.blood:17:13: "30" has no unit. Units are us, ms, s, min, h, d [PG0105]
 // check src/wrong.blood:18:13: there is no unit `S`, but `s`: Postgres tells small letters from capital ones here [PG0105]
 // check src/wrong.blood:19:13: there is no unit `mb`, but `MB`: Postgres tells small letters from capital ones here [PG0105]
@@ -78,12 +78,12 @@ pub service U { @pg.guc(default: 1) fn a() -> i32; }
 // check src/wrong.blood:36:13: the default must be a list of strings, such as ["a", "b"], because the setting returns `Vec<str>` [PG0105]
 // check src/wrong.blood:37:33: a setting is only one of userset, suset, sighup, backend, su_backend, postmaster [PG0106]
 // check src/wrong.blood:38:25: there is no `pub fn evn`. Did you mean `even`? [PG0102]
-// check src/wrong.blood:39:27: a check is a function like this: pub fn even(new: f64) fails { pgood.Error } [PG0105]
+// check src/wrong.blood:39:27: a check is a function like this: pub fn even(new: f64) fails { aorta.Error } [PG0105]
 // check src/wrong.blood:40:25: a check needs nothing, but `asks` needs `pgsys.Raw`: Postgres also calls it outside of a transaction, and in the process that starts the server [PG0105]
 // check src/wrong.blood:41:25: the name of a setting is one word of letters, digits and `_`. The prefix `wrong.` comes in front of it by itself [PG0105]
 // check src/wrong.blood:43:40: there are two settings called `wrong.AH`. The first is at src/wrong.blood:42 [PG0302]
 // check src/wrong.blood:44:28: a setting is read as `fn aj() -> T`: it takes nothing, and cannot fail [PG0105]
 // check src/wrong.blood:45:8: every operation of @pg.settings is a setting: write @pg.guc(default: ..) in front of it [PG0103]
-// check src/wrong.blood:46:25: `fraction` is for a `std.time.Duration` or a `pgood.Size` [PG0105]
+// check src/wrong.blood:46:25: `fraction` is for a `std.time.Duration` or an `aorta.Size` [PG0105]
 // check src/wrong.blood:48:1: the prefix of a setting is one word of letters, digits and `_`, such as "shop" [PG0105]
 // check src/wrong.blood:49:17: @pg.guc goes on an operation of a service with @pg.settings [PG0103]

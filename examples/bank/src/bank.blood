@@ -16,41 +16,41 @@ pub type Cents = i64 where self > 0
 
 /// Moves `amount` from the payer's account to the payee's.
 @pg.fn(requires: ["accounts"])
-pub fn transfer(cx: pgood.Context, payer: i32, payee: i32, amount: Cents) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+pub fn transfer(cx: aorta.Context, payer: i32, payee: i32, amount: Cents) needs { aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let cents: i64 = amount
-    if payer == payee { fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "account $payer cannot pay itself") }
+    if payer == payee { fail aorta.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "account $payer cannot pay itself") }
     // Locks both rows, the lower number first, and reads them as they are once it has the locks. Every transfer does it in this
     // order, so two of them never wait for each other.
     let found = cx.rows("select id, balance from account where id in ($1, $2) order by id for update", (payer, payee))?
     let left: Option<i64> = .None
     for id in [payer, payee] {
-        let .Some(balance) = balance_of(id, found)? else { fail pgood.Error.new(pgsys.ERRCODE_NO_DATA_FOUND, "there is no account $id") }
+        let .Some(balance) = balance_of(id, found)? else { fail aorta.Error.new(pgsys.ERRCODE_NO_DATA_FOUND, "there is no account $id") }
         if id == payer { left = .Some(balance) }
     }
-    if left is .Some(balance) && balance < cents { fail pgood.Error { state: pgsys.ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE, message: "account $payer has too little money", detail: "It has $balance cents, and the transfer is of $cents." } }
+    if left is .Some(balance) && balance < cents { fail aorta.Error { state: pgsys.ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE, message: "account $payer has too little money", detail: "It has $balance cents, and the transfer is of $cents." } }
     let _ = cx.run("update account set balance = balance - $1 where id = $2", (cents, payer))?
     let _ = cx.run("update account set balance = balance + $1 where id = $2", (cents, payee))?
 }
-fn balance_of(id: i32, rows: [pgood.Row]) -> Option<i64> needs { pgood.Mem } fails { pgood.Error } {
+fn balance_of(id: i32, rows: [aorta.Row]) -> Option<i64> needs { aorta.Mem } fails { aorta.Error } {
     for r in rows { if r.get<i32>(1)? == .Some(id) { return r.get(2)? } }
     .None
 }
 
 // ---- tests. The model is in model_tests.blood.
 
-fn accounts(balances: str) needs { pgood.testing.Server } fails { pgood.Error } { pgood.testing.Server.run("insert into account values $balances")? }
-fn balances() -> str needs { pgood.testing.Server } fails { pgood.Error } { pgood.testing.Server.value("select string_agg(balance::text, ' ' order by id) from account")? }
-fn refused(call: str) -> str needs { pgood.testing.Server } fails { pgood.Error } {
-    let e = pgood.testing.Server.error("select $call")?
+fn accounts(balances: str) needs { aorta.testing.Server } fails { aorta.Error } { aorta.testing.Server.run("insert into account values $balances")? }
+fn balances() -> str needs { aorta.testing.Server } fails { aorta.Error } { aorta.testing.Server.value("select string_agg(balance::text, ' ' order by id) from account")? }
+fn refused(call: str) -> str needs { aorta.testing.Server } fails { aorta.Error } {
+    let e = aorta.testing.Server.error("select $call")?
     "${e.sqlstate()} ${e.message}"
 }
 
-@pg.test pub fn money_moves() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn money_moves() needs { aorta.testing.Server } fails { aorta.Error } {
     accounts("(1, 100), (2, 100)")?
-    pgood.testing.Server.run("select transfer(1, 2, 30); select transfer(2, 1, 130)")?
+    aorta.testing.Server.run("select transfer(1, 2, 30); select transfer(2, 1, 130)")?
     assert balances()? == "200 0"
 }
-@pg.test pub fn what_is_refused_moves_nothing() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn what_is_refused_moves_nothing() needs { aorta.testing.Server } fails { aorta.Error } {
     accounts("(1, 100), (2, 100)")?
     assert refused("transfer(1, 1, 100)")? == "22023 account 1 cannot pay itself"
     assert refused("transfer(1, 2, 101)")? == "55000 account 1 has too little money"
@@ -62,10 +62,10 @@ fn refused(call: str) -> str needs { pgood.testing.Server } fails { pgood.Error 
 }
 
 /// Two transfers of 100 at once, each in a transaction of its own. The second one waits for the first, and then: its error, or nothing.
-fn race(isolation: str, second: str) -> str needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
+fn race(isolation: str, second: str) -> str needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
     accounts("(1, 100), (2, 100)")?
-    let a = pgood.testing.session()?
-    let b = pgood.testing.session()?
+    let a = aorta.testing.session()?
+    let b = aorta.testing.session()?
     let begin = "begin isolation level $isolation; select from account"
     a.run(begin)?
     b.run(begin)?
@@ -77,7 +77,7 @@ fn race(isolation: str, second: str) -> str needs { pgood.testing.Server, pgood.
     try { let _ = b.finish()?; b.run("commit")? } catch { e => error = e.sqlstate() }
     "$error ${balances()?}"
 }
-@pg.test(isolated) pub fn only_one_of_two_gets_the_money() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } { assert race("read committed", "1, 2")? == "55000 0 200" }
-@pg.test(isolated) pub fn both_ways_at_once() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } { assert race("read committed", "2, 1")? == " 100 100" }
+@pg.test(isolated) pub fn only_one_of_two_gets_the_money() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } { assert race("read committed", "1, 2")? == "55000 0 200" }
+@pg.test(isolated) pub fn both_ways_at_once() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } { assert race("read committed", "2, 1")? == " 100 100" }
 /// Here the second transfer could only see the old balances. Postgres refuses it.
-@pg.test(isolated) pub fn in_repeatable_read_the_second_has_to_try_again() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } { assert race("repeatable read", "1, 2")? == "40001 0 200" }
+@pg.test(isolated) pub fn in_repeatable_read_the_second_has_to_try_again() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } { assert race("repeatable read", "1, 2")? == "40001 0 200" }

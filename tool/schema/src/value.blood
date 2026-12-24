@@ -24,11 +24,11 @@ priv fn by_value(t: str) -> Option<ByValue> {
 priv fn moment(t: str) -> Option<str> {
     match t {
         "std.Uuid" => .Some("uuid")
-        "pgood.Date" => .Some("date")
-        "pgood.Time" => .Some("time")
-        "pgood.Timestamp" => .Some("timestamp")
-        "pgood.TimestampTz" => .Some("timestamptz")
-        "pgood.Interval" => .Some("interval")
+        "aorta.Date" => .Some("date")
+        "aorta.Time" => .Some("time")
+        "aorta.Timestamp" => .Some("timestamp")
+        "aorta.TimestampTz" => .Some("timestamptz")
+        "aorta.Interval" => .Some("interval")
         _ => .None
     }
 }
@@ -48,24 +48,24 @@ pub fn struct_of(t: str) -> Option<str> {
     }
 }
 /// Whether an array of it is a row of numbers in memory, which `[T]` can view.
-priv fn numbers(t: str) -> bool { by_value(t).is_some() || (moment(t).is_some() && t != "std.Uuid" && t != "pgood.Interval") }
-/// The SQL type of a handle in `pgood`, and what turns a `Text` into it.
+priv fn numbers(t: str) -> bool { by_value(t).is_some() || (moment(t).is_some() && t != "std.Uuid" && t != "aorta.Interval") }
+/// The SQL type of a handle in `aorta`, and what turns a `Text` into it.
 priv fn handle(t: str) -> Option<(str, str, str)> {
     match t {
-        "pgood.Text" => .Some(("text", "Text", ""))
-        "pgood.Varchar" => .Some(("varchar", "Text", ".varchar()"))
-        "pgood.BpChar" => .Some(("bpchar", "Text", ".bpchar()"))
-        "pgood.Bytea" => .Some(("bytea", "Bytea", ""))
-        "pgood.Jsonb" => .Some(("jsonb", "Jsonb", ""))
-        "pgood.Name" => .Some(("name", "Name", ""))
-        "pgood.Numeric" => .Some(("numeric", "Numeric", ""))
-        "pgood.Inet" => .Some(("inet", "Inet", ""))
-        "pgood.Range<i32>" => .Some(("int4range", "Range<i32>", ""))
-        "pgood.Range<i64>" => .Some(("int8range", "Range<i64>", ""))
-        "pgood.Range<pgood.Numeric>" => .Some(("numrange", "Range<pgood.Numeric>", ""))
-        "pgood.Range<pgood.Date>" => .Some(("daterange", "Range<pgood.Date>", ""))
-        "pgood.Range<pgood.Timestamp>" => .Some(("tsrange", "Range<pgood.Timestamp>", ""))
-        "pgood.Range<pgood.TimestampTz>" => .Some(("tstzrange", "Range<pgood.TimestampTz>", ""))
+        "aorta.Text" => .Some(("text", "Text", ""))
+        "aorta.Varchar" => .Some(("varchar", "Text", ".varchar()"))
+        "aorta.BpChar" => .Some(("bpchar", "Text", ".bpchar()"))
+        "aorta.Bytea" => .Some(("bytea", "Bytea", ""))
+        "aorta.Jsonb" => .Some(("jsonb", "Jsonb", ""))
+        "aorta.Name" => .Some(("name", "Name", ""))
+        "aorta.Numeric" => .Some(("numeric", "Numeric", ""))
+        "aorta.Inet" => .Some(("inet", "Inet", ""))
+        "aorta.Range<i32>" => .Some(("int4range", "Range<i32>", ""))
+        "aorta.Range<i64>" => .Some(("int8range", "Range<i64>", ""))
+        "aorta.Range<aorta.Numeric>" => .Some(("numrange", "Range<aorta.Numeric>", ""))
+        "aorta.Range<aorta.Date>" => .Some(("daterange", "Range<aorta.Date>", ""))
+        "aorta.Range<aorta.Timestamp>" => .Some(("tsrange", "Range<aorta.Timestamp>", ""))
+        "aorta.Range<aorta.TimestampTz>" => .Some(("tstzrange", "Range<aorta.TimestampTz>", ""))
         _ => .None
     }
 }
@@ -106,7 +106,7 @@ pub fn stored_alike(sql: Type, wanted: str) -> bool {
 priv const CALL: str = "std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>"
 
 /// The collation of the call. It is no argument in SQL either.
-priv const COLLATION: str = "pgood.Collation"
+priv const COLLATION: str = "aorta.Collation"
 
 /// One parameter. `c` and `gives` are the types and the values of what C passes, `abi` the types that Blood sees.
 /// `sql` is `.None` for a context, which is no argument in SQL.
@@ -127,7 +127,7 @@ priv fn fixed_length(t: str) -> Option<(str, i32)> {
 /// `.None` if there is no such SQL type. `typ` has full names. `strict`: Postgres does not call the function if an argument is NULL.
 /// `keep`: the function can change the value or keep it, so its texts are copies. Otherwise they stay where Postgres has them.
 pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool, keep: bool) -> Option<Taken> {
-    if typ == "pgood.Context" { return .Some(Taken { value: "cx_" }) }
+    if typ == "aorta.Context" { return .Some(Taken { value: "cx_" }) }
     if typ == "pgapi.MemoryContext" { return .Some(Taken { value: "pgapi.MemoryContext.lent(cx_, cx_.raw())" }) }
     if kept_type(typ).is_some() || typ == CALL || typ == COLLATION || typ == source.PROCEDURE { return .Some(Taken {}) }          // Glue.passed knows more
     let own = inside(typ, "Option<", ">")
@@ -136,19 +136,19 @@ pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool, keep: bool) -> Option
     let k: Taken = Taken {}
     // C evaluates what follows unless the argument is NULL.
     let unless_null = "${if strict { "" } else { "PG_ARGISNULL($n) ? 0 : " }}"
-    if t == "pgood.Any" || t == "[pgood.Any]" {
+    if t == "aorta.Any" || t == "[aorta.Any]" {
         let k = Taken { sql: .Some(plain("\"any\"")), abi: ["u64"], c: ["uint64"], gives: ["(uint64) fcinfo"], fallible: true }
         // They tell NULL themselves.
-        if t == "pgood.Any" { if own.is_some() { return .None }; k.value = "pgood.argument(cx_, a$n, $n)?"; return .Some(k) }
-        k.value = "pgood.arguments(cx_, a$n, $n)?"
-        if own.is_none() { k.value = "(${k.value} ?? { pgood.null_argument(\"VARIADIC\")?; [] })" }
+        if t == "aorta.Any" { if own.is_some() { return .None }; k.value = "aorta.argument(cx_, a$n, $n)?"; return .Some(k) }
+        k.value = "aorta.arguments(cx_, a$n, $n)?"
+        if own.is_none() { k.value = "(${k.value} ?? { aorta.null_argument(\"VARIADIC\")?; [] })" }
         return .Some(k)
     }
     if by_value(t) is .Some(v) {
         k = Taken { sql: .Some(plain(v.sql)), abi: [v.abi.clone()], c: [v.c.clone()], gives: ["PG_GETARG_${v.get}($n)"], value: if t == "pgsys.Oid" { "pgsys.Oid { v: a$n }" } else { "a$n" } }
         if !strict { k.abi.push("bool"); k.c.push("bool"); k.gives.push("PG_ARGISNULL($n)"); k.null = "a${n}_1" }
     } else if moment(t) is .Some(sql) {
-        k = Taken { sql: .Some(plain(sql)), abi: ["u64"], c: ["uint64"], gives: ["(uint64) PG_GETARG_DATUM($n)"], value: "pgood.value<$t>(cx_, a$n)" }
+        k = Taken { sql: .Some(plain(sql)), abi: ["u64"], c: ["uint64"], gives: ["(uint64) PG_GETARG_DATUM($n)"], value: "aorta.value<$t>(cx_, a$n)" }
         if !strict { k.abi.push("bool"); k.c.push("bool"); k.gives.push("PG_ARGISNULL($n)"); k.null = "a${n}_1" }
     } else if struct_of(t) is .Some(sql) {
         k = Taken { sql: .Some(plain(sql)), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: o.reads(t, "a$n", "false"), null: "a$n == 0" }
@@ -158,26 +158,26 @@ pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool, keep: bool) -> Option
         k = Taken { sql: .Some(plain("")), abi: ["u64"], c: ["uint64"], gives: ["(uint64) PG_GETARG_DATUM($n)"], value: "pgsys.Datum { v: a$n }" }
         if !strict { k.abi.push("bool"); k.c.push("bool"); k.gives.push("PG_ARGISNULL($n)"); k.null = "a${n}_1" }
     } else if t == "str" || t == "[u8]" {
-        let (sql, read) = if t == "str" { ("text", "pgood.text_in(cx_, a$n, a${n}_1)?") } else { ("bytea", "pgood.bytes_in(cx_, a$n, a${n}_1)") }
+        let (sql, read) = if t == "str" { ("text", "aorta.text_in(cx_, a$n, a${n}_1)?") } else { ("bytea", "aorta.bytes_in(cx_, a$n, a${n}_1)") }
         k = Taken { sql: .Some(plain(sql)), abi: ["u64", "u64"], c: ["uint64", "uint64"], before: "\tstruct varlena *v$n = ${unless_null}PG_GETARG_VARLENA_PP($n);\n", value: read, null: "a$n == 0", fallible: t == "str" }
         k.gives = if strict { ["(uint64) VARDATA_ANY(v$n)", "VARSIZE_ANY_EXHDR(v$n)"] } else { ["v$n ? (uint64) VARDATA_ANY(v$n) : 0", "v$n ? VARSIZE_ANY_EXHDR(v$n) : 0"] }
     } else if handle(t) is .Some((sql, name, as_)) {
-        k = Taken { sql: .Some(plain(sql)), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: if name.contains("<") { "pgood.value<pgood.$name>(cx_, a$n)" } else { "pgood.$name.from_datum(cx_, pgsys.Datum { v: a$n })$as_" }, null: "a$n == 0" }
-    } else if inside(t, "pgood.Array<", ">") is .Some(e) {
+        k = Taken { sql: .Some(plain(sql)), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: if name.contains("<") { "aorta.value<aorta.$name>(cx_, a$n)" } else { "aorta.$name.from_datum(cx_, pgsys.Datum { v: a$n })$as_" }, null: "a$n == 0" }
+    } else if inside(t, "aorta.Array<", ">") is .Some(e) {
         let .Some(sql) = element(e, false) else { return .None }
-        k = Taken { sql: .Some(plain("$sql[]")), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: "pgood.array_in<$e>(cx_, a$n)", null: "a$n == 0" }
+        k = Taken { sql: .Some(plain("$sql[]")), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: "aorta.array_in<$e>(cx_, a$n)", null: "a$n == 0" }
     } else if fixed_length(t) is .Some((e, count)) && numbers(e) {
         k = o.taken("[$e]", n, strict, keep)?
-        k.value = if own.is_some() { "pgood.held<$t>(a$n, a${n}_1, a${n}_2, $count)?" } else { "pgood.exactly<$t>(cx_, a$n, a${n}_1, a${n}_2, $count)?" }
+        k.value = if own.is_some() { "aorta.held<$t>(a$n, a${n}_1, a${n}_2, $count)?" } else { "aorta.exactly<$t>(cx_, a$n, a${n}_1, a${n}_2, $count)?" }
     } else if inside(t, "[", "]") is .Some(e) && numbers(e) {
         let .Some(sql) = element(e, false) else { return .None }
-        k = Taken { sql: .Some(plain("$sql[]")), abi: ["u64", "i32", "bool"], c: ["uint64", "int", "bool"], before: "\tArrayType  *v$n = ${unless_null}PG_GETARG_ARRAYTYPE_P($n);\n", value: "pgood.elements_in<$e>(cx_, a$n, a${n}_1, a${n}_2)?", null: "a$n == 0", fallible: true }
+        k = Taken { sql: .Some(plain("$sql[]")), abi: ["u64", "i32", "bool"], c: ["uint64", "int", "bool"], before: "\tArrayType  *v$n = ${unless_null}PG_GETARG_ARRAYTYPE_P($n);\n", value: "aorta.elements_in<$e>(cx_, a$n, a${n}_1, a${n}_2)?", null: "a$n == 0", fallible: true }
         let gives: Vec<str> = ["(uint64) ARR_DATA_PTR(v$n)", "ArrayGetNItems(ARR_NDIM(v$n), ARR_DIMS(v$n))", "array_contains_nulls(v$n)"]
         k.gives = if strict { move gives } else { ["v$n ? $g : 0" for g in gives] }
     } else if o.form(t) is .Some(.Laid { layout }) {
         // `_P` also gives a value with a short header an aligned place, which lists of numbers need.
         k = Taken { sql: o.sql(t), abi: ["u64", "u64"], c: ["uint64", "uint64"], before: "\tstruct varlena *v$n = ${unless_null}PG_GETARG_VARLENA_P${if layout.aligned() { "" } else { "P" }}($n);\n", null: "a$n == 0", fallible: true }
-        k.value = "{ let r_ = pgood.laid(a$n, a${n}_1, ${layout.fixed}, ${layout.lists()})?; ${o.laid_value(t, layout)} }"
+        k.value = "{ let r_ = aorta.laid(a$n, a${n}_1, ${layout.fixed}, ${layout.lists()})?; ${o.laid_value(t, layout)} }"
         k.gives = if strict { ["(uint64) VARDATA_ANY(v$n)", "VARSIZE_ANY_EXHDR(v$n)"] } else { ["v$n ? (uint64) VARDATA_ANY(v$n) : 0", "v$n ? VARSIZE_ANY_EXHDR(v$n) : 0"] }
     } else if o.in_pieces(t) is .Some((of, layout)) {
         k = Taken { sql: o.sql(of), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: o.laid_pieces(of, layout, "a$n"), null: "a$n == 0", fallible: true }
@@ -191,9 +191,9 @@ pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool, keep: bool) -> Option
     } else {
         let .Some(sql) = o.sql(t) else { return .None }
         k = Taken { sql: .Some(sql), abi: ["u64"], c: ["uint64"], gives: ["$unless_null(uint64) PG_GETARG_DATUM($n)"], value: o.reads(t, "a$n", "$keep"), null: "a$n == 0", fallible: true }
-        if o.form(t) is .Some(.Fixed { .. }) { k.fallible = false; if own is .None || (own ?? "").starts_with("view ") { k.value = "pgood.lend<pgood.Context, $t>(cx_, a$n)" } }
+        if o.form(t) is .Some(.Fixed { .. }) { k.fallible = false; if own is .None || (own ?? "").starts_with("view ") { k.value = "aorta.lend<aorta.Context, $t>(cx_, a$n)" } }
         // Without a guard, like all that C does here.
-        if o.form(t) is .Some(.Enum { .. }) { k.gives = ["$unless_null(uint64) DirectFunctionCall1(enum_out, PG_GETARG_DATUM($n))"]; k.value = "${joined_name(t)}_in(pgood.label_at(cx_, a$n)?)?" }
+        if o.form(t) is .Some(.Enum { .. }) { k.gives = ["$unless_null(uint64) DirectFunctionCall1(enum_out, PG_GETARG_DATUM($n))"]; k.value = "${joined_name(t)}_in(aorta.label_at(cx_, a$n)?)?" }
     }
     if (own ?? "") == "str" || (keep && typ == "str") { k.value = owned(k.value, "$keep") }
     if own.is_some() { k.value = "(if ${k.null} { .None } else { .Some(${k.value}) })" }
@@ -218,7 +218,7 @@ pub fn instead(typ: str) -> str {
     }
     if !t.starts_with("Vec<") && !t.starts_with("[") { return "" }
     if t.starts_with("[") && row.contains(";") { return ". The length is written as a number, and the elements are numbers or dates, as in `[f64; 3]`. For others take a `[T]`, and look at its length" }
-    if row.contains(";") { return ". `Vec<[T; 2]>` can only be a result: take a `pgood.Array<T>`, which tells its dimensions" }
+    if row.contains(";") { return ". `Vec<[T; 2]>` can only be a result: take an `aorta.Array<T>`, which tells its dimensions" }
     if row.starts_with("Vec<") || row.starts_with("[") { return ". Rows must have one length, as in `Vec<[T; 2]>`" }
     ""
 }
@@ -229,25 +229,25 @@ pub fn Owns.given(o: Owns, typ: str) -> Option<Given> {
     if inside(typ, "Option<", ">") is .Some(t) {
         if t.starts_with("Option<") || t == "()" { return .None }
         let .Some(g) = o.given(t) else { return .None }
-        return .Some(Given { value: "match x { .Some(x) => ${g.value}, .None => { pgood.set_null(); ${g.zero} } }", nullable: true, ..g })
+        return .Some(Given { value: "match x { .Some(x) => ${g.value}, .None => { aorta.set_null(); ${g.zero} } }", nullable: true, ..g })
     }
     let t = unviewed(typ)
     if by_value(t) is .Some(v) { return .Some(Given { sql: plain(v.sql), abi: v.abi.clone(), c: v.c.clone(), made: "${v.made}GetDatum", zero: v.zero.clone(), value: if t == "pgsys.Oid" { "x.v" } else { "x" }, fallible: false }) }
     if handle(t) is .Some((sql, _, as_)) { return .Some(word(sql, if as_.is_empty() { "x.datum().v" } else { "x.text().datum().v" }, false)) }
     if struct_of(t) is .Some(sql) { return .Some(word(sql, o.writes(t, "x", ""), true)) }
     if inside(t, "std.ffi.MutPtr<", ">").is_some() { return .Some(word("internal", "x.raw()", false)) }
-    if moment(t) is .Some(sql) { return .Some(word(sql, "pgood.word_of(x)? ?? 0", true)) }
+    if moment(t) is .Some(sql) { return .Some(word(sql, "aorta.word_of(x)? ?? 0", true)) }
     if t == "pgsys.Datum" { return .Some(word("", "x.v", false)) }
-    if t == "str" { return .Some(word("text", "pgood.text_out(x)?", true)) }
-    if t == "[u8]" || t == "Vec<u8>" { return .Some(word("bytea", "pgood.bytes_out(x)?", true)) }
-    if inside(t, "pgood.Array<", ">") is .Some(e) { return .Some(word("${element(e, false)?}[]", "x.datum().v", false)) }
+    if t == "str" { return .Some(word("text", "aorta.text_out(x)?", true)) }
+    if t == "[u8]" || t == "Vec<u8>" { return .Some(word("bytea", "aorta.bytes_out(x)?", true)) }
+    if inside(t, "aorta.Array<", ">") is .Some(e) { return .Some(word("${element(e, false)?}[]", "x.datum().v", false)) }
     if o.made_of(t) is .Some(of) { let made = word("", "x.datum().v", false)
         made.sql = o.sql(of)?
         return .Some(made) }
     if o.table(t) is .Some(g) { return .Some(g) }
     let e = inside(t, "Vec<", ">") ?? inside(t, "[", "]") ?? ""
     let one = inside(e, "Option<", ">") ?? e
-    if element(one, true) is .Some(sql) { return .Some(word("$sql[]", "pgood.array_out<$e, $one>(x)?", true)) }
+    if element(one, true) is .Some(sql) { return .Some(word("$sql[]", "aorta.array_out<$e, $one>(x)?", true)) }
     let sql = o.sql(t)?            // first, because `writes` is only for types that have one
     let own = word("", o.writes(t, "x", "oid_"), true)
     own.sql = sql

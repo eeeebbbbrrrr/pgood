@@ -1,22 +1,22 @@
-/// Procedures that end transactions: runtime/pgood/procedure.blood. Each is compared with the same one in PL/pgSQL, whose name
+/// Procedures that end transactions: runtime/aorta/procedure.blood. Each is compared with the same one in PL/pgSQL, whose name
 /// begins with `their_`. They run in a session, because a test is a procedure itself.
 namespace runtime_tests
 
 /// The example of PostgreSQL's manual: keeps the even ones.
-@pg.fn(procedure) pub fn our_batches(mut p: pgood.Procedure, most: i32) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_batches(mut p: aorta.Procedure, most: i32) needs { aorta.Commit, aorta.Spi, aorta.Mem } fails { aorta.Error } {
     for i in 0..most {
         let _ = p.cx().run("insert into did values ($1, 'batch')", (i,))?
         if i % 2 == 0 { p.commit()? } else { p.rollback()? }
     }
 }
 /// Commits after each row of a query, whose rows go away meanwhile. `wide` is stored elsewhere.
-@pg.fn(procedure) pub fn our_loop(mut p: pgood.Procedure, batch: i32, rolls_back: bool) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_loop(mut p: aorta.Procedure, batch: i32, rolls_back: bool) needs { aorta.Commit, aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let c = p.cursor("select n, wide from work order by n", ())?
     defer c.close()
     loop {
         let all: Vec<(i32, str)> = []
         for r in c.fetch(p, batch.to_u64())? {
-            let .Some(wide) = r.get<pgood.Text>(2)? else { continue }
+            let .Some(wide) = r.get<aorta.Text>(2)? else { continue }
             all.push((r.get<i32>(1)? ?? 0, wide.as_str()?.to_owned()))
         }
         if all.is_empty() { break }
@@ -27,7 +27,7 @@ namespace runtime_tests
         p.rollback()?
     }
 }
-@pg.fn(procedure) pub fn our_nested(mut p: pgood.Procedure, how: view str) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_nested(mut p: aorta.Procedure, how: view str) needs { aorta.Commit, aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let sql = how.to_owned()
     let _ = p.cx().run("insert into did values (1, 'before')", ())?
     p.call(sql, (3i32,))?
@@ -35,7 +35,7 @@ namespace runtime_tests
     p.rollback()?
 }
 /// The levels of three transactions.
-@pg.fn(procedure) pub fn our_levels(mut p: pgood.Procedure) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_levels(mut p: aorta.Procedure) needs { aorta.Commit, aorta.Spi, aorta.Mem } fails { aorta.Error } {
     p.commit()?
     p.call("set transaction isolation level repeatable read", ())?
     our_level(p)?
@@ -46,18 +46,18 @@ namespace runtime_tests
     p.commit()?
     our_level(p)?
 }
-priv fn our_level(p: pgood.Procedure) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } { let _ = p.cx().run("insert into did values (1, current_setting('transaction_isolation'))", ())? }
+priv fn our_level(p: aorta.Procedure) needs { aorta.Commit, aorta.Spi, aorta.Mem } fails { aorta.Error } { let _ = p.cx().run("insert into did values (1, current_setting('transaction_isolation'))", ())? }
 /// An error that is caught in a subtransaction, and then a commit.
-@pg.fn(procedure) pub fn our_recovery(mut p: pgood.Procedure, open: bool, later: bool) needs { pgood.Commit, pgood.Spi, pgood.Mem, pgapi.Transaction, pgsys.Raw } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_recovery(mut p: aorta.Procedure, open: bool, later: bool) needs { aorta.Commit, aorta.Spi, aorta.Mem, pgapi.Transaction, pgsys.Raw } fails { aorta.Error } {
     let _ = p.cx().run("insert into did values (1, 'before')", ())?
     if later { p.commit()? }
     let owner = pgsys.Globals.CurrentResourceOwner().read()
     let part = pgapi.Transaction.BeginInternalSubTransaction(.None)?
-    let failed: Option<pgood.Error> = if open { try { p.commit()?; .None } catch { e => .Some(e) } } else { try { let _ = p.cx().run("insert into did select 1 / 0, 'never'", ())?; .None } catch { e => .Some(e) } }
+    let failed: Option<aorta.Error> = if open { try { p.commit()?; .None } catch { e => .Some(e) } } else { try { let _ = p.cx().run("insert into did select 1 / 0, 'never'", ())?; .None } catch { e => .Some(e) } }
     pgapi.Transaction.RollbackAndReleaseCurrentSubTransaction(move part)?
     pgsys.Globals.CurrentMemoryContext().write(p.cx().raw())
     pgsys.Globals.CurrentResourceOwner().write(owner)
-    if failed is .Some(e) { pgood.recover(e.clone())?; let _ = p.cx().run("insert into did values (2, $1)", (e.message,))? }
+    if failed is .Some(e) { aorta.recover(e.clone())?; let _ = p.cx().run("insert into did values (2, $1)", (e.message,))? }
     p.commit()?
 }
 
@@ -67,17 +67,17 @@ priv fn must(b: bool) { assert b }
 /// What a call says, and what is in `did` then.
 @derive(Eq, Show) priv struct Outcome { said: str, did: Vec<Vec<str>> }
 priv fn ok(did: Vec<Vec<str>>) -> Outcome { Outcome { said: "ok", did: did.clone() } }
-priv fn outcome(mut s: pgood.testing.Session, how: str) -> Outcome needs { pgood.testing.Sessions } fails { pgood.Error } {
+priv fn outcome(mut s: aorta.testing.Session, how: str) -> Outcome needs { aorta.testing.Sessions } fails { aorta.Error } {
     s.run("truncate did, work, once; insert into work select i, string_agg(md5((i * j)::text), '') from generate_series(1, 5) i, generate_series(1, 400) j group by i")?
     let said = try { s.run(how)?; "ok" } catch { e => "${e.sqlstate()} ${e.message}" }
     s.run("rollback")?
     // Nothing is left of it.
-    assert s.value("select pgood_tests.pgood_left_behind()")? == ""
+    assert s.value("select aorta_tests.aorta_left_behind()")? == ""
     assert s.value("select count(*) from pg_cursors")? == "0"
     Outcome { said, did: s.rows("select * from did order by 1, 2")? }
 }
 /// `how` for our procedure and for theirs. The answer is that of both.
-priv fn both(mut s: pgood.testing.Session, how: str) -> Outcome needs { pgood.testing.Sessions } fails { pgood.Error } {
+priv fn both(mut s: aorta.testing.Session, how: str) -> Outcome needs { aorta.testing.Sessions } fails { aorta.Error } {
     let ours = outcome(mut s, how)?
     let theirs = outcome(mut s, how.replace("our_", "their_"))?
     assert ours == theirs
@@ -109,8 +109,8 @@ priv const THEIRS: str = """
     create function in_a_function(how text) returns void language plpgsql as $$$$ begin execute how; end $$$$;
     """
 
-@pg.test(isolated) pub fn a_procedure_commits_as_in_plpgsql() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated) pub fn a_procedure_commits_as_in_plpgsql() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run(THEIRS)?
     let kept: Vec<Vec<str>> = [["0", "batch"], ["2", "batch"], ["4", "batch"]]
     let r = both(mut s, "call our_batches(5)")?
@@ -130,8 +130,8 @@ priv const THEIRS: str = """
     assert both(mut s, "call our_batches(5)")?.said == "2D000 invalid transaction termination"
     assert s.error("call our_batches(5)")?.hint.starts_with("Only a CALL that is a statement of its own")
 }
-@pg.test(isolated) pub fn a_loop_goes_on_after_a_commit() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated) pub fn a_loop_goes_on_after_a_commit() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run(THEIRS)?
     for batch in [1i32, 2, 100] { for rolls_back in ["true", "false"] {
         let r = both(mut s, "call our_loop($batch, $rolls_back)")?
@@ -140,8 +140,8 @@ priv const THEIRS: str = """
     assert both(mut s, "do 'begin call our_loop(2, false); end'")?.did.len() == 5
     assert both(mut s, "begin; call our_loop(2, false)")?.said == "2D000 invalid transaction termination"
 }
-@pg.test(isolated) pub fn a_procedure_calls_another() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated) pub fn a_procedure_calls_another() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run(THEIRS)?
     let want: Vec<Vec<str>> = [["0", "batch"], ["1", "before"], ["2", "batch"]]
     assert both(mut s, "call our_nested('call our_batches($1)')")? == ok(want)
@@ -154,8 +154,8 @@ priv const THEIRS: str = """
     let r = both(mut s, "call our_levels()")?
     assert r == ok([["1", "read committed"], ["1", "repeatable read"], ["1", "repeatable read"]])
 }
-@pg.test(isolated) pub fn a_commit_after_an_error_that_was_caught() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated) pub fn a_commit_after_an_error_that_was_caught() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run(THEIRS)?
     for later in ["false", "true"] {
         assert both(mut s, "call our_recovery(false, $later)")? == ok([["1", "before"], ["2", "division by zero"]])
@@ -167,7 +167,7 @@ priv const THEIRS: str = """
 // ---- a commit that fails, which PL/pgSQL cannot catch
 
 /// `how`: "raise", "catch" or "retry". The two rows are the same, which only the commit finds.
-@pg.fn(procedure) pub fn our_failure(mut p: pgood.Procedure, how: view str) needs { pgood.Commit, pgood.Spi, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_failure(mut p: aorta.Procedure, how: view str) needs { aorta.Commit, aorta.Spi, aorta.Mem, pgsys.Raw } fails { aorta.Error } {
     let how = how.to_owned()
     let c = p.cursor("select n from work order by n", ())?
     defer c.close()
@@ -175,19 +175,19 @@ priv const THEIRS: str = """
     let _ = p.cx().run("insert into once values (1)", ())?
     p.commit()?
     let _ = p.cx().run("insert into once values (1), (2)", ())?
-    let failed: Option<pgood.Error> = try { p.commit()?; .None } catch { e => .Some(e) }
+    let failed: Option<aorta.Error> = try { p.commit()?; .None } catch { e => .Some(e) }
     let .Some(e) = failed else { return }
     if how == "raise" { fail e.clone() }
     if how == "forget" { p.commit()?; return }
-    pgood.recover(e.clone())?
+    aorta.recover(e.clone())?
     // The next transaction has begun, with a context that works, and the cursor goes on.
     let rest = c.fetch(p, 100)?.len()
     let _ = p.cx().run("insert into once values ($1)", ((first * 10 + rest).to_i32(),))?
     let _ = p.cx().run("insert into did values (1, $1)", (e.constraint,))?
     p.commit()?
 }
-@pg.test(isolated) pub fn a_commit_can_fail() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated) pub fn a_commit_can_fail() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run(THEIRS)?
     s.run("create procedure their_failure(how text) language plpgsql as 'declare r record; begin for r in select n from work order by n loop
         insert into once values (1); commit; insert into once values (1), (2); commit; end loop; end'")?
@@ -200,19 +200,19 @@ priv const THEIRS: str = """
     assert s.rows("select * from once order by n")? == [["1"], ["23"]]
 }
 /// The rows that are left are read by the commit. If that fails, so does the commit, and the cursor is gone.
-@pg.fn(procedure) pub fn our_late_error(mut p: pgood.Procedure, catches: bool) needs { pgood.Commit, pgood.Spi, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_late_error(mut p: aorta.Procedure, catches: bool) needs { aorta.Commit, aorta.Spi, aorta.Mem, pgsys.Raw } fails { aorta.Error } {
     let c = p.cursor("select 10 / (3 - n) from generate_series(1, 5) n", ())?
     defer c.close()
     let _ = c.fetch(p, 1)?
     let _ = p.cx().run("insert into did values (1, 'first')", ())?
-    try { p.commit()? } catch { e => { if !catches { fail e }; pgood.recover(move e)? } }
+    try { p.commit()? } catch { e => { if !catches { fail e }; aorta.recover(move e)? } }
     let _ = p.cx().run("insert into did values (2, 'second')", ())?
     p.commit()?
-    let e = try { let _ = c.fetch(p, 1)?; "none" } catch { e => { let s = e.sqlstate(); pgood.recover(move e)?; s } }
+    let e = try { let _ = c.fetch(p, 1)?; "none" } catch { e => { let s = e.sqlstate(); aorta.recover(move e)?; s } }
     let _ = p.cx().run("insert into did values (3, $1)", (e,))?
 }
-@pg.test(isolated) pub fn a_cursor_can_fail_in_a_commit() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated) pub fn a_cursor_can_fail_in_a_commit() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run(THEIRS)?
     s.run("create procedure their_late_error(catches bool) language plpgsql as 'declare r record; begin for r in select 10 / (3 - n) from generate_series(1, 5) n loop insert into did values (1, ''first''); commit; end loop; end'")?
     assert both(mut s, "call our_late_error(false)")? == Outcome { said: "22012 division by zero", did: [] }
@@ -222,15 +222,15 @@ priv const THEIRS: str = """
 // ---- values, memory and what a transaction leaves
 
 /// The arguments are read after the row that they are from is gone.
-@pg.fn(procedure) pub fn our_wide(mut p: pgood.Procedure, a: pgood.Text, b: Option<pgood.Bytea>, c: pgood.Array<pgood.Text>, d: view str) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_wide(mut p: aorta.Procedure, a: aorta.Text, b: Option<aorta.Bytea>, c: aorta.Array<aorta.Text>, d: view str) needs { aorta.Commit, aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let _ = p.cx().run("truncate work", ())?
     p.commit()?
     let bytes = if b is .Some(b) { b.as_bytes()?.len() } else { 0 }
     let first = if c.get(0)? is .Some(t) { t.as_str()?.to_owned() } else { "" }
     let _ = p.cx().run("insert into did values ($1, md5($2) || md5($3) || md5($4))", (bytes.to_i32(), a.as_str()?, first, d))?
 }
-@pg.test(isolated) pub fn arguments_outlast_their_rows() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated) pub fn arguments_outlast_their_rows() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run(THEIRS)?
     s.run("create function w(int) returns text language sql as 'select wide from work where n = $1'; create table b (x bytea); alter table b alter x set storage external; insert into b select repeat('x', 9000)::bytea;
         create function wb() returns bytea language sql as 'select x from b'")?
@@ -240,25 +240,25 @@ priv const THEIRS: str = """
     assert outcome(mut s, "call our_wide(w(1), wb(), array[w(2)], w(3))")? == ok(sums)
 }
 /// Arguments of every kind that is not a plain number, shown before and after a commit that ends the rows they are from.
-@pg.fn(procedure) pub fn our_kinds(mut p: pgood.Procedure, trail: Trail, stored: pgood.Stored<Trail>, card: Card, cards: [Card], names: [Option<str>], j: pgood.Jsonb, n: pgood.Numeric, r: pgood.Range<i32>, xs: [f64], tag: Option<Tag>, v: pgood.Varchar) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_kinds(mut p: aorta.Procedure, trail: Trail, stored: aorta.Stored<Trail>, card: Card, cards: [Card], names: [Option<str>], j: aorta.Jsonb, n: aorta.Numeric, r: aorta.Range<i32>, xs: [f64], tag: Option<Tag>, v: aorta.Varchar) needs { aorta.Commit, aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let shown: Vec<Vec<str>> = []
     for i in 0..3 {
         let sum = 0.0f64
         for x in xs { sum += x }
-        let t = if tag is .Some(t) { pgood.Print.print(t) } else { "" }
-        shown.push([pgood.Print.print(trail), trail_end(p.cx(), stored, 5)?, card_shown(card), cards_shown(cards), list_shown(names), jsonb_text(j)?, num_text(n)?, span32(r)?, "$sum", t, v.text().as_str()?.to_owned()])
+        let t = if tag is .Some(t) { aorta.Print.print(t) } else { "" }
+        shown.push([aorta.Print.print(trail), trail_end(p.cx(), stored, 5)?, card_shown(card), cards_shown(cards), list_shown(names), jsonb_text(j)?, num_text(n)?, span32(r)?, "$sum", t, v.text().as_str()?.to_owned()])
         if i == 0 { let _ = p.cx().run("truncate kinds", ())? }
         p.commit()?
         // Fills what was freed.
         let _ = p.cx().run("select repeat('z', 100000), array_agg(i) from generate_series(1, 10000) i", ())?
     }
     for later in shown {
-        for i in 0..later.len() { if later[i] != shown[0][i] { fail pgood.Error.new(pgood.INTERNAL_ERROR, "argument ${i + 1} changed") } }
+        for i in 0..later.len() { if later[i] != shown[0][i] { fail aorta.Error.new(aorta.INTERNAL_ERROR, "argument ${i + 1} changed") } }
     }
     let _ = p.cx().run("insert into did values (1, $1)", (if span32(r)?.is_empty() { "empty" } else { "range" },))?
 }
-@pg.test(isolated) pub fn arguments_of_every_kind_outlast_a_commit() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated) pub fn arguments_of_every_kind_outlast_a_commit() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run(THEIRS)?
     s.run("create table kinds (t trail, c card, cs card[], a text[], j jsonb, n numeric, r int4range, xs float8[], g tag, v varchar);
         alter table kinds alter t set storage external, alter c set storage external, alter cs set storage external, alter a set storage external, alter j set storage external, alter n set storage external, alter xs set storage external, alter g set storage external, alter v set storage external;
@@ -274,7 +274,7 @@ priv const THEIRS: str = """
     }
 }
 /// What was read from an argument is lent by the argument, not by `p`, so it can be held across a commit.
-@pg.fn(procedure) pub fn our_held(mut p: pgood.Procedure, all: pgood.Array<pgood.Text>, j: pgood.Jsonb, n: pgood.Numeric, v: pgood.Text, b: pgood.Bytea) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_held(mut p: aorta.Procedure, all: aorta.Array<aorta.Text>, j: aorta.Jsonb, n: aorta.Numeric, v: aorta.Text, b: aorta.Bytea) needs { aorta.Commit, aorta.Spi, aorta.Mem } fails { aorta.Error } {
     // The current context is now the one that a commit empties.
     let _ = p.cx().run("truncate kinds", ())?
     let first = all.get(0)?
@@ -286,12 +286,12 @@ priv const THEIRS: str = """
         p.commit()?
         let _ = p.cx().run("select repeat('z', 100000), array_agg(i) from generate_series(1, 10000) i", ())?
         let after = [word.to_owned(), written(doc)?, number.text(), text.to_owned(), "${bytes.len()} ${bytes[0]} ${bytes[bytes.len() - 1]}"]
-        for i in 0..5u64 { if after[i] != before[i] { fail pgood.Error.new(pgood.INTERNAL_ERROR, "part ${i + 1} changed") } }
+        for i in 0..5u64 { if after[i] != before[i] { fail aorta.Error.new(aorta.INTERNAL_ERROR, "part ${i + 1} changed") } }
     }
     let _ = p.cx().run("insert into did values (1, 'held')", ())?
 }
-@pg.test(isolated) pub fn what_is_read_from_an_argument_outlasts_a_commit() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated) pub fn what_is_read_from_an_argument_outlasts_a_commit() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run(THEIRS)?
     s.run("create table kinds (a text[], j jsonb, n numeric, v text, b bytea)")?
     for storage in ["extended", "external"] {
@@ -306,13 +306,13 @@ priv const THEIRS: str = """
     assert s.value("select count(*) from did")? == "2"
 }
 /// The first thing after a commit is each time another one that needs a snapshot. A kept plan stays.
-@pg.fn(procedure) pub fn our_first_things(mut p: pgood.Procedure) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_first_things(mut p: aorta.Procedure) needs { aorta.Commit, aorta.Spi, aorta.Mem } fails { aorta.Error } {
     for i in 0..3 {
         p.commit()?
         let n: Option<i64> = p.cx().prepared("select count(*) from work").value(())?
         assert n == .Some(5)
         p.commit()?
-        p.cx().each("select wide from work", ()) { r => if r.get<pgood.Text>(1)? is .Some(t) { assert t.as_str()?.len() == 12800 } }?
+        p.cx().each("select wide from work", ()) { r => if r.get<aorta.Text>(1)? is .Some(t) { assert t.as_str()?.len() == 12800 } }?
         p.commit()?
         let c = p.cursor("select wide from work", ())?
         defer c.close()
@@ -323,46 +323,46 @@ priv const THEIRS: str = """
         must(n == .Some(5))
     }
 }
-@pg.test(isolated) pub fn what_needs_a_snapshot_after_a_commit() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated) pub fn what_needs_a_snapshot_after_a_commit() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run(THEIRS)?
     s.run("create function in_sql() returns bigint stable language sql as 'select count(*) from work'")?
     assert outcome(mut s, "call our_first_things()")?.said == "ok"
 }
 /// Memory of Postgres that this session has, in the middle and at the end of `n` commits.
-@pg.fn(procedure) pub fn our_many(mut p: pgood.Procedure, n: i32) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_many(mut p: aorta.Procedure, n: i32) needs { aorta.Commit, aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let c = p.cursor("select * from generate_series(1, 1000000)", ())?
     defer c.close()
     for i in 1..=n {
         let _ = c.fetch(p, 100)?
-        let t: Option<pgood.Text> = p.cx().value("select repeat('x', 10000)", ())?
+        let t: Option<aorta.Text> = p.cx().value("select repeat('x', 10000)", ())?
         must(t is .Some(_))
         if i == n / 2 || i == n { let _ = p.cx().run("insert into did select $1, sum(total_bytes) from pg_backend_memory_contexts", (i,))? }
         p.commit()?
     }
 }
-@pg.test(isolated) pub fn many_commits_take_no_more_memory() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated) pub fn many_commits_take_no_more_memory() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run(THEIRS)?
     assert outcome(mut s, "call our_many(1000)")?.said == "ok"
     assert s.value("select abs(max(what::int8) - min(what::int8)) < 100000 from did")? == "t"
 }
 /// What the author does wrong: an error of their own, a trap, and one of Postgres, after a commit and with a cursor open.
-@pg.fn(procedure) pub fn our_end(mut p: pgood.Procedure, how: i32) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_end(mut p: aorta.Procedure, how: i32) needs { aorta.Commit, aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let c = p.cursor("select * from generate_series(1, 10)", ())?
     defer c.close()
     let _ = c.fetch(p, 1)?
     let _ = p.cx().run("insert into did values (1, 'kept')", ())?
     p.commit()?
     let _ = p.cx().run("insert into did values (2, 'lost')", ())?
-    if how == 1 { fail pgood.Error.new(pgood.sqlstate("MY001"), "mine") }
+    if how == 1 { fail aorta.Error.new(aorta.sqlstate("MY001"), "mine") }
     if how == 2 { let _ = [1i32][how.to_u64()] }
     if how == 3 { let _ = p.cx().run("select 1 / 0", ())? }
     // One that was caught and still waits lets nothing be committed.
     if how == 4 { let _ = p.cx().run("select 1 / 0", ()) catch { _ => 0 }; p.commit()? }
 }
-@pg.test(isolated) pub fn an_error_after_a_commit() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated) pub fn an_error_after_a_commit() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run(THEIRS)?
     for (how, state) in [(1i32, "MY001"), (2, "XX000"), (3, "22012"), (4, "22012")] {
         for around in ["call our_end($how)", "do 'begin call our_end($how); end'"] {
@@ -372,37 +372,37 @@ priv const THEIRS: str = """
     }
 }
 /// A commit ends every setting that holds for a while, so it cannot be within one. Nor can one of a procedure that is called there.
-@pg.fn(procedure) pub fn our_setting(mut p: pgood.Procedure, how: i32) needs { pgood.Commit, pgood.Spi, pgood.Mem, pgood.Guc } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_setting(mut p: aorta.Procedure, how: i32) needs { aorta.Commit, aorta.Spi, aorta.Mem, aorta.Guc } fails { aorta.Error } {
     let _ = p.cx().run("insert into did values (1, 'before')", ())?
-    if how == 1 { pgood.with_setting("work_mem", "1MB") { => p.commit()? }? }
-    if how == 2 { pgood.with_setting("work_mem", "1MB") { => p.call("call their_batches(1)", ())? }? }
-    if how == 3 { pgood.with_setting("work_mem", "1MB") { => p.call("do 'begin perform 1; end'", ())? }? }
-    pgood.set_local("work_mem", "2MB")?
+    if how == 1 { aorta.with_setting("work_mem", "1MB") { => p.commit()? }? }
+    if how == 2 { aorta.with_setting("work_mem", "1MB") { => p.call("call their_batches(1)", ())? }? }
+    if how == 3 { aorta.with_setting("work_mem", "1MB") { => p.call("do 'begin perform 1; end'", ())? }? }
+    aorta.set_local("work_mem", "2MB")?
     let _ = p.cx().run("insert into did values (2, current_setting('work_mem'))", ())?
     p.commit()?
     let _ = p.cx().run("insert into did select 3, (current_setting('work_mem') = '2MB')::text", ())?
 }
-@pg.test(isolated) pub fn a_commit_within_a_setting() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated) pub fn a_commit_within_a_setting() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run(THEIRS)?
     for how in [1i32, 2] { assert outcome(mut s, "call our_setting($how)")? == Outcome { said: "2D000 invalid transaction termination", did: [] } }
     assert outcome(mut s, "call our_setting(3)")? == ok([["1", "before"], ["2", "2MB"], ["3", "false"]])
 }
 /// Two transactions that each read what the other writes: only the commit, or what is just before it, can tell.
-@pg.fn(procedure) pub fn our_skew(mut p: pgood.Procedure, catches: bool) needs { pgood.Commit, pgood.Spi, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_skew(mut p: aorta.Procedure, catches: bool) needs { aorta.Commit, aorta.Spi, aorta.Mem, pgsys.Raw } fails { aorta.Error } {
     p.commit()?
     p.call("set transaction isolation level serializable", ())?
     let _ = p.cx().run("insert into did select 1, count(*)::text from did", ())?
     let _ = p.cx().run("select pg_advisory_lock(7), pg_advisory_unlock(7)", ())?
-    let failed: Option<pgood.Error> = try { p.commit()?; .None } catch { e => .Some(e) }
+    let failed: Option<aorta.Error> = try { p.commit()?; .None } catch { e => .Some(e) }
     let .Some(e) = failed else { return }
     if !catches { fail e.clone() }
-    pgood.recover(e.clone())?
+    aorta.recover(e.clone())?
     let _ = p.cx().run("insert into did values (3, $1)", (e.sqlstate(),))?
 }
-@pg.test(isolated) pub fn a_commit_that_cannot_be_put_in_an_order() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
-    let other = pgood.testing.session()?
+@pg.test(isolated) pub fn a_commit_that_cannot_be_put_in_an_order() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
+    let other = aorta.testing.session()?
     s.run(THEIRS)?
     s.run("create procedure their_skew(catches bool) language plpgsql as 'begin commit; set transaction isolation level serializable; insert into did select 1, count(*)::text from did; perform pg_advisory_lock(7), pg_advisory_unlock(7); commit; end'")?
     for (how, want) in [("our_skew(false)", "2"), ("their_skew(false)", "2"), ("our_skew(true)", "2 3")] {
@@ -419,24 +419,24 @@ priv const THEIRS: str = """
     assert s.value("select what from did where n = 3")? == "40001"
 }
 /// Each allocation of Postgres fails in turn. What was committed is there, what was not is not, and the session goes on.
-@pg.test(isolated) pub fn memory_runs_out_around_a_commit() needs { pgood.testing.Server, pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated) pub fn memory_runs_out_around_a_commit() needs { aorta.testing.Server, aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run(THEIRS)?
     for how in ["call our_batches(2)", "call our_loop(3, false)", "call our_nested('call our_batches($1)')"] {
         let clean = outcome(mut s, how)?
-        s.run("select pgood_tests.pgood_fail(0, 0)")?
+        s.run("select aorta_tests.aorta_fail(0, 0)")?
         s.run(how)?
-        let made = std.num.parse_u64(s.value("select split_part(pgood_tests.pgood_fail(0, 0), ' ', 1)")?) catch { _ => 0 }
+        let made = std.num.parse_u64(s.value("select split_part(aorta_tests.aorta_fail(0, 0), ' ', 1)")?) catch { _ => 0 }
         assert clean.said == "ok" && made > 100
         let n: u64 = 1
         while n < made {
             s.run("truncate did, work; insert into work select i, repeat('x', 9000) from generate_series(1, 5) i")?
             // The first ones can still be needed to end this statement.
-            s.run("select pgood_tests.pgood_fail($n, 0)") catch { _ => {} }
+            s.run("select aorta_tests.aorta_fail($n, 0)") catch { _ => {} }
             let e = try { s.run(how)?; "ok" } catch { e => e.sqlstate() }
-            s.run("select pgood_tests.pgood_fail(0, 0)") catch { _ => s.run("select pgood_tests.pgood_fail(0, 0)")? }
+            s.run("select aorta_tests.aorta_fail(0, 0)") catch { _ => s.run("select aorta_tests.aorta_fail(0, 0)")? }
             assert e == "ok" || e == "53200"
-            assert s.value("select pgood_tests.pgood_left_behind()")? == "" && s.value("select count(*) from pg_cursors")? == "0"
+            assert s.value("select aorta_tests.aorta_left_behind()")? == "" && s.value("select count(*) from pg_cursors")? == "0"
             assert s.value("select count(*) from did where what in ('undone', 'after') or n = 1 and what = 'batch'")? == "0"
             n += 7
         }
@@ -444,7 +444,7 @@ priv const THEIRS: str = """
     }
 }
 /// In a transaction block, for the sweep: all but the commit works.
-@pg.fn(procedure) pub fn our_reading(mut p: pgood.Procedure, commits: bool) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_reading(mut p: aorta.Procedure, commits: bool) needs { aorta.Commit, aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let c = p.cursor("select n from numbered order by n", ())?
     defer c.close()
     must(c.fetch(p, 200)?.len() == 200 && c.fetch(p, 200)?.len() == 50 && c.fetch(p, 1)?.is_empty())
@@ -452,11 +452,11 @@ priv const THEIRS: str = """
     p.call("call our_reading_too($1, $2)", (1i32, Option<str>.None))?
     if commits { p.commit()? }
 }
-@pg.fn(procedure) pub fn our_reading_too(p: pgood.Procedure, n: i32, nothing: Option<view str>) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn(procedure) pub fn our_reading_too(p: aorta.Procedure, n: i32, nothing: Option<view str>) needs { aorta.Commit, aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let one: Option<i32> = p.cx().value("select $1", (n,))?
     assert one == .Some(1) && nothing is .None
 }
-@pg.test pub fn a_procedure_in_a_transaction() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("call our_reading(false)")?
-    assert pgood.testing.Server.error("call our_reading(true)")?.sqlstate() == "2D000"
+@pg.test pub fn a_procedure_in_a_transaction() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("call our_reading(false)")?
+    assert aorta.testing.Server.error("call our_reading(true)")?.sqlstate() == "2D000"
 }

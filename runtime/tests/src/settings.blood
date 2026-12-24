@@ -22,12 +22,12 @@ pub enum Compress { @pg.label("off", also: ["false", "no"]) Off, @pg.label("on",
     @pg.guc(default: "0.5ms", fraction) fn delay() -> std.time.Duration;
     @pg.guc(default: .None, off: -1) fn slow() -> Option<std.time.Duration>;
     @pg.guc(default: "10ms", off: 0, min: "5ms", max: "1min") fn patience() -> Option<std.time.Duration>;
-    @pg.guc(default: "64MB", min: "1MB") fn cache() -> pgood.Size;
-    @pg.guc(default: 0, unit: byte) fn header() -> pgood.Size;
-    @pg.guc(default: "1.5GB", unit: mb) fn disk() -> pgood.Size;
-    @pg.guc(default: "128kB", unit: blocks) fn ring() -> pgood.Size;
-    @pg.guc(default: "16MB", unit: wal_blocks) fn wal() -> pgood.Size;
-    @pg.guc(default: "1.5kB", fraction) fn part() -> pgood.Size;
+    @pg.guc(default: "64MB", min: "1MB") fn cache() -> aorta.Size;
+    @pg.guc(default: 0, unit: byte) fn header() -> aorta.Size;
+    @pg.guc(default: "1.5GB", unit: mb) fn disk() -> aorta.Size;
+    @pg.guc(default: "128kB", unit: blocks) fn ring() -> aorta.Size;
+    @pg.guc(default: "16MB", unit: wal_blocks) fn wal() -> aorta.Size;
+    @pg.guc(default: "1.5kB", fraction) fn part() -> aorta.Size;
     @pg.guc(default: -1, off: -1) fn workers() -> Option<i32>;
     @pg.guc(default: 0.5, off: -1, min: 0, max: 1) fn share() -> Option<f64>;
     @pg.guc(default: "a \"b\" $c \\ é")
@@ -39,7 +39,7 @@ pub enum Compress { @pg.label("off", also: ["false", "no"]) Off, @pg.label("on",
     @pg.guc(default: 2, check: even) fn pairs() -> i32;
     @pg.guc(default: "/tmp", check: absolute) fn dir() -> str;
     @pg.guc(default: ["a"], check: at_most_two) fn few() -> Vec<str>;
-    @pg.guc(default: "1MB", check: not_odd) fn chunk() -> pgood.Size;
+    @pg.guc(default: "1MB", check: not_odd) fn chunk() -> aorta.Size;
     @pg.guc(default: Off, check: not_auto) fn mode() -> Compress;
     @pg.guc(default: off, off: -1, check: not_long) fn grace() -> Option<std.time.Duration>;
     @pg.guc(name: "match", default: 5, suset) fn matching() -> i32;
@@ -49,13 +49,13 @@ pub enum Compress { @pg.label("off", also: ["false", "no"]) Off, @pg.label("on",
 }
 @pg.settings(prefix: "runtime_more") pub service More { @pg.guc(default: 3) fn depth() -> i32; }
 
-fn no_good(why: view str) fails { pgood.Error } { fail pgood.Error { state: pgsys.ERRCODE_INVALID_PARAMETER_VALUE, message: why.to_owned(), detail: "The detail.", hint: "The hint." } }
-pub fn even(n: i32) fails { pgood.Error } { if [1i32, 0i32][(n % 2).to_u64()] == 0 { no_good("$n is odd")? } }
-pub fn absolute(dir: view str) fails { pgood.Error } { if !dir.starts_with("/") { no_good("\"$dir\" is not absolute")? } }
-pub fn at_most_two(all: Vec<str>) fails { pgood.Error } { if all.len() > 2 { no_good("${all.len()} are too many")? } }
-pub fn not_odd(s: pgood.Size) fails { pgood.Error } { if s.kb() % 2 == 1 { no_good("${s.kb()} kB")? } }
-pub fn not_auto(c: Compress) fails { pgood.Error } { if c is .Auto { no_good("not auto")? } }
-pub fn not_long(d: std.time.Duration) fails { pgood.Error } { if d > std.time.seconds(60) { no_good("too long")? } }
+fn no_good(why: view str) fails { aorta.Error } { fail aorta.Error { state: pgsys.ERRCODE_INVALID_PARAMETER_VALUE, message: why.to_owned(), detail: "The detail.", hint: "The hint." } }
+pub fn even(n: i32) fails { aorta.Error } { if [1i32, 0i32][(n % 2).to_u64()] == 0 { no_good("$n is odd")? } }
+pub fn absolute(dir: view str) fails { aorta.Error } { if !dir.starts_with("/") { no_good("\"$dir\" is not absolute")? } }
+pub fn at_most_two(all: Vec<str>) fails { aorta.Error } { if all.len() > 2 { no_good("${all.len()} are too many")? } }
+pub fn not_odd(s: aorta.Size) fails { aorta.Error } { if s.kb() % 2 == 1 { no_good("${s.kb()} kB")? } }
+pub fn not_auto(c: Compress) fails { aorta.Error } { if c is .Auto { no_good("not auto")? } }
+pub fn not_long(d: std.time.Duration) fails { aorta.Error } { if d > std.time.seconds(60) { no_good("too long")? } }
 
 @pg.fn pub fn reads(which: view str) -> str needs { Settings, More } {
     match which {
@@ -76,11 +76,11 @@ pub fn not_long(d: std.time.Duration) fails { pgood.Error } { if d > std.time.se
 }
 
 /// What Postgres says of a setting: value, unit, least, most, the names of an enum, context and type.
-fn said(name: str) -> str needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.value("select concat_ws(' ', setting, coalesce(unit, '-'), min_val, max_val, enumvals::text, context, vartype) from pg_settings where name = 'runtime_tests.$name'")?
+fn said(name: str) -> str needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.value("select concat_ws(' ', setting, coalesce(unit, '-'), min_val, max_val, enumvals::text, context, vartype) from pg_settings where name = 'runtime_tests.$name'")?
 }
-@pg.test pub fn settings_are_what_was_declared() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("select reads('')")?
+@pg.test pub fn settings_are_what_was_declared() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("select reads('')")?
     for (name, all) in [
         ("twice", "on - user bool"), ("max_rows", "100 - 1 1000000 user integer"), ("any_number", "-7 - -2147483648 2147483647 user integer")
         ("weight", "1.5 - 0 10 user real"), ("any_real", "1e+300 - -1.79769e+308 1.79769e+308 user real")
@@ -92,19 +92,19 @@ fn said(name: str) -> str needs { pgood.testing.Server } fails { pgood.Error } {
         ("title", "a \"b\" $$c \\ é - user string"), ("owner", " - user string"), ("schemas", "public, \"Two words\", \"a\"\"b\" - user string")
         ("compress", "auto - {off,on,auto} user enum"), ("match", "5 - -2147483648 2147483647 superuser integer"), ("at_login", "1 - -2147483648 2147483647 backend integer")
     ] { assert "$name ${said(name)?}" == "$name $all" }
-    assert pgood.testing.Server.value("select short_desc || '/' || extra_desc from pg_settings where name = 'runtime_tests.max_rows'")? == "How many rows a list may have./It is counted \"before\" the filter, which costs $$1.\nSecond."
-    assert pgood.testing.Server.value("select count(*) from pg_settings where name = 'runtime_tests.only_old'")? == pgood.testing.Server.value("select case when current_setting('server_version_num')::int < 170000 then 1 else 0 end")?
+    assert aorta.testing.Server.value("select short_desc || '/' || extra_desc from pg_settings where name = 'runtime_tests.max_rows'")? == "How many rows a list may have./It is counted \"before\" the filter, which costs $$1.\nSecond."
+    assert aorta.testing.Server.value("select count(*) from pg_settings where name = 'runtime_tests.only_old'")? == aorta.testing.Server.value("select case when current_setting('server_version_num')::int < 170000 then 1 else 0 end")?
 }
-@pg.test pub fn settings_are_read_as_their_types() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn settings_are_read_as_their_types() needs { aorta.testing.Server } fails { aorta.Error } {
     for (name, all) in [("twice", "true"), ("max_rows", "100"), ("any_number", "-7"), ("weight", "1.5"), ("any_real", "1e300"), ("timeout", "30000000000"), ("pause", "120000000000"), ("age", "2592000000000000")
         ("delay", "500000"), ("slow", "none"), ("patience", "10000000"), ("cache", "67108864"), ("header", "0"), ("disk", "1610612736"), ("ring", "131072 16"), ("wal", "16777216"), ("part", "1536"), ("workers", "none"), ("share", "0.5")
         ("title", "a \"b\" $$c \\ é"), ("owner", "none"), ("heir", "none"), ("schemas", "public|Two words|a\"b"), ("compress", "auto"), ("match", "5"), ("depth", "3")] {
-        assert "$name ${pgood.testing.Server.value("select reads('$name')")?}" == "$name $all"
+        assert "$name ${aorta.testing.Server.value("select reads('$name')")?}" == "$name $all"
     }
 }
 /// Name, what a user writes, what SHOW says, and what the extension reads.
-@pg.test pub fn users_set_them_with_units() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("select reads('')")?
+@pg.test pub fn users_set_them_with_units() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("select reads('')")?
     for (name, to, show, read) in [
         ("timeout", "2min", "2min", "120000000000"), ("timeout", "1500", "1500ms", "1500000000"), ("pause", "1.5h", "90min", "5400000000000"), ("delay", "250us", "250us", "250000")
         ("slow", "0", "0", "0"), ("slow", "-1", "-1", "none"), ("patience", "0", "0", "none"), ("patience", "1min", "1min", "60000000000")
@@ -117,44 +117,44 @@ fn said(name: str) -> str needs { pgood.testing.Server } fails { pgood.Error } {
     ] {
         let sql = "set runtime_tests.$name = '$to'"
         // Refused, except for a text, for which nothing is a value too.
-        if show.is_empty() && !to.is_empty() { assert "$sql: ${pgood.testing.Server.error(sql)?.sqlstate()}" == "$sql: 22023"; continue }
-        pgood.testing.Server.run(sql)?
-        assert "$sql: ${pgood.testing.Server.value("show runtime_tests.$name")?.trim()}" == "$sql: $show"
-        assert "$sql: ${pgood.testing.Server.value("select reads('$name')")?}" == "$sql: $read"
+        if show.is_empty() && !to.is_empty() { assert "$sql: ${aorta.testing.Server.error(sql)?.sqlstate()}" == "$sql: 22023"; continue }
+        aorta.testing.Server.run(sql)?
+        assert "$sql: ${aorta.testing.Server.value("show runtime_tests.$name")?.trim()}" == "$sql: $show"
+        assert "$sql: ${aorta.testing.Server.value("select reads('$name')")?}" == "$sql: $read"
     }
     // A list needs no quotes around it, and `reset` makes a text unset again.
-    pgood.testing.Server.run("set runtime_tests.schemas = x, y; reset runtime_tests.owner")?
-    assert pgood.testing.Server.value("select reads('owner')")? == "none"
+    aorta.testing.Server.run("set runtime_tests.schemas = x, y; reset runtime_tests.owner")?
+    assert aorta.testing.Server.value("select reads('owner')")? == "none"
 }
-@pg.test pub fn what_is_refused_says_why() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("select reads('')")?
-    let e = pgood.testing.Server.error("set runtime_tests.patience = 3")?
+@pg.test pub fn what_is_refused_says_why() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("select reads('')")?
+    let e = aorta.testing.Server.error("set runtime_tests.patience = 3")?
     assert e.message == "3 ms is outside the valid range for parameter \"runtime_tests.patience\" (5 ms .. 60000 ms)" && e.hint == "0 turns it off."
-    let e = pgood.testing.Server.error("set runtime_tests.schemas = 'a,,b'")?
+    let e = aorta.testing.Server.error("set runtime_tests.schemas = 'a,,b'")?
     assert e.message == "invalid value for parameter \"runtime_tests.schemas\"" && e.detail == "List syntax is invalid."
-    assert pgood.testing.Server.error("set runtime_tests.max_row = 3")?.sqlstate() == "42602"
-    assert pgood.testing.Server.error("set runtime_more.deep = 3")?.sqlstate() == "42602"
+    assert aorta.testing.Server.error("set runtime_tests.max_row = 3")?.sqlstate() == "42602"
+    assert aorta.testing.Server.error("set runtime_more.deep = 3")?.sqlstate() == "42602"
 }
-@pg.test pub fn a_check_refuses() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("select reads('')")?
+@pg.test pub fn a_check_refuses() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("select reads('')")?
     for (name, to, why) in [("pairs", "3", "3 is odd"), ("dir", "x é", "\"x é\" is not absolute"), ("few", "a, b, c", "3 are too many"), ("chunk", "3kB", "3 kB"), ("mode", "auto", "not auto"), ("grace", "2min", "too long")] {
-        let e = pgood.testing.Server.error("set runtime_tests.$name = '$to'")?
+        let e = aorta.testing.Server.error("set runtime_tests.$name = '$to'")?
         assert "${e.sqlstate()} ${e.message} ${e.detail} ${e.hint}" == "22023 $why The detail. The hint."
     }
-    pgood.testing.Server.run("set runtime_tests.pairs = 4; set runtime_tests.dir = '/x'; set runtime_tests.few = 'a'; set runtime_tests.chunk = '4kB'; set runtime_tests.mode = on; set runtime_tests.grace = '1min'; set runtime_tests.grace = -1")?
-    assert pgood.testing.Server.value("select reads('chunk')")? == "4"
+    aorta.testing.Server.run("set runtime_tests.pairs = 4; set runtime_tests.dir = '/x'; set runtime_tests.few = 'a'; set runtime_tests.chunk = '4kB'; set runtime_tests.mode = on; set runtime_tests.grace = '1min'; set runtime_tests.grace = -1")?
+    assert aorta.testing.Server.value("select reads('chunk')")? == "4"
 }
 /// -3 % 2 is -1, which is no index. The trap is a warning, and the session goes on.
-@pg.test pub fn a_trap_in_a_check_refuses_too() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("select reads('')")?
-    assert pgood.testing.Server.error("set runtime_tests.pairs = -3")?.sqlstate() == "22023"
-    assert pgood.testing.Server.value("show runtime_tests.pairs")? == "2"
+@pg.test pub fn a_trap_in_a_check_refuses_too() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("select reads('')")?
+    assert aorta.testing.Server.error("set runtime_tests.pairs = -3")?.sqlstate() == "22023"
+    assert aorta.testing.Server.value("show runtime_tests.pairs")? == "2"
 }
 
 /// The library is in the postmaster here, which reads the file and calls the checks before there is any database.
 @pg.test(isolated, conf: "shared_preload_libraries=runtime_tests, runtime_tests.timeout=5s, runtime_tests.dir=/srv, runtime_tests.schemas=a, runtime_tests.from_file=9, runtime_tests.pairs=8")
-pub fn settings_in_the_postmaster() needs { pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+pub fn settings_in_the_postmaster() needs { aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     assert s.value("select reads('timeout') || ' ' || reads('schemas') || ' ' || current_setting('runtime_tests.dir') || ' ' || current_setting('runtime_tests.from_file')")? == "5000000000 a /srv 9"
     assert s.error("set runtime_tests.from_file = 1")?.sqlstate() == "55P02"
     // A parallel worker gets the values of its leader.
@@ -163,51 +163,51 @@ pub fn settings_in_the_postmaster() needs { pgood.testing.Sessions } fails { pgo
     assert s.value("select min(reads('timeout')) || ' ' || max(reads('timeout')) from t")? == "7000000000 7000000000"
 }
 /// The same with a library that the leader has loaded itself, so that each worker loads it and defines the settings.
-@pg.test(isolated) pub fn settings_in_a_parallel_worker() needs { pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated) pub fn settings_in_a_parallel_worker() needs { aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run("set runtime_tests.timeout = '7s'; create table t as select generate_series(1, 50000) n; alter function reads parallel safe; alter table t set (parallel_workers = 2)")?
     for x in ["parallel_setup_cost = 0", "parallel_tuple_cost = 0", "min_parallel_table_scan_size = 0", "parallel_leader_participation = off"] { s.run("set $x")? }
     s.run("set runtime_tests.pairs = 10; set runtime_tests.patience = 0; set runtime_tests.schemas = 'q'")?
     assert s.value("select min(reads('timeout') || reads('schemas') || reads('patience')) from t")? == "7000000000qnone"
     // Defined after it was set by hand: an invalid value is a warning then, and the default stays.
-    let s = pgood.testing.session()?
+    let s = aorta.testing.session()?
     s.run("set runtime_tests.pairs = 3; select reads('')")?
     assert s.value("show runtime_tests.pairs")? == "2"
 }
 
 // ---- changing them
 
-@pg.fn pub fn changed(how: view str) -> str needs { pgood.Guc, pgood.Log, pgapi.Backend, pgapi.Transaction, pgsys.Raw } fails { pgood.Error } {
+@pg.fn pub fn changed(how: view str) -> str needs { aorta.Guc, aorta.Log, pgapi.Backend, pgapi.Transaction, pgsys.Raw } fails { aorta.Error } {
     let now = "${current()?}"
     let inside = match how {
-        "typed" => pgood.with_setting("work_mem", pgood.mb(3)) { current()? }?
-        "all" => pgood.with_settings([("work_mem", "4MB"), ("jit", "off"), ("runtime_tests.timeout", "9s")]) { current()? }?
-        "local" => { pgood.set_local("work_mem", "5MB")?; current()? }
-        "duration" => pgood.with_setting("statement_timeout", std.time.millis(1500)) { query("select current_setting('statement_timeout')")? }?
-        "bool" => pgood.with_setting("jit", false) { query("select current_setting('jit')")? }?
-        "real" => pgood.with_setting("seq_page_cost", 2.5f64) { query("select current_setting('seq_page_cost')")? }?
-        "nested" => pgood.with_setting("work_mem", "6MB") { "${pgood.with_setting("work_mem", "7MB") { current()? }?}${pgood.with_setting("jit", true) { current()? }?}" }?
-        "fails" => pgood.with_setting("work_mem", "8MB") { fail pgood.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, current()?) }?
-        "caught" => try { pgood.with_setting("work_mem", "8MB") { if how == "caught" { fail pgood.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, "x") }; "not caught" }? } catch { e => { pgood.discard(move e); "caught" } }
-        "traps" => pgood.with_setting("work_mem", "8MB") { let x: [i32; 2] = [1, 2]; "${x[how.len()]}" }?
-        _ => pgood.with_setting(how, "1") { "" }?
+        "typed" => aorta.with_setting("work_mem", aorta.mb(3)) { current()? }?
+        "all" => aorta.with_settings([("work_mem", "4MB"), ("jit", "off"), ("runtime_tests.timeout", "9s")]) { current()? }?
+        "local" => { aorta.set_local("work_mem", "5MB")?; current()? }
+        "duration" => aorta.with_setting("statement_timeout", std.time.millis(1500)) { query("select current_setting('statement_timeout')")? }?
+        "bool" => aorta.with_setting("jit", false) { query("select current_setting('jit')")? }?
+        "real" => aorta.with_setting("seq_page_cost", 2.5f64) { query("select current_setting('seq_page_cost')")? }?
+        "nested" => aorta.with_setting("work_mem", "6MB") { "${aorta.with_setting("work_mem", "7MB") { current()? }?}${aorta.with_setting("jit", true) { current()? }?}" }?
+        "fails" => aorta.with_setting("work_mem", "8MB") { fail aorta.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, current()?) }?
+        "caught" => try { aorta.with_setting("work_mem", "8MB") { if how == "caught" { fail aorta.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, "x") }; "not caught" }? } catch { e => { aorta.discard(move e); "caught" } }
+        "traps" => aorta.with_setting("work_mem", "8MB") { let x: [i32; 2] = [1, 2]; "${x[how.len()]}" }?
+        _ => aorta.with_setting(how, "1") { "" }?
     }
     "$now $inside ${current()?}"
 }
-fn current() -> str needs { pgapi.Backend, pgapi.Transaction, pgsys.Raw } fails { pgood.Error } { pgood.c_text(pgsys.GetConfigOption(std.ffi.MutPtr.from_raw(c"work_mem".as_ptr()), false, false)?.raw()) }
-@pg.test pub fn settings_change_for_a_block() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("set work_mem = '2MB'")?
+fn current() -> str needs { pgapi.Backend, pgapi.Transaction, pgsys.Raw } fails { aorta.Error } { aorta.c_text(pgsys.GetConfigOption(std.ffi.MutPtr.from_raw(c"work_mem".as_ptr()), false, false)?.raw()) }
+@pg.test pub fn settings_change_for_a_block() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("set work_mem = '2MB'")?
     for (how, all) in [("typed", "2048 3072 2048"), ("all", "2048 4096 2048"), ("duration", "2048 1500ms 2048"), ("bool", "2048 off 2048"), ("real", "2048 2.5 2048"), ("nested", "2048 71686144 2048"), ("caught", "2048 caught 2048")] {
-        assert "$how ${pgood.testing.Server.value("select changed('$how')")?}" == "$how $all"
+        assert "$how ${aorta.testing.Server.value("select changed('$how')")?}" == "$how $all"
     }
     for (how, state) in [("fails", "22000"), ("traps", "XX000"), ("no_such_setting", "42704")] {
-        assert "$how ${pgood.testing.Server.error("select changed('$how')")?.sqlstate()}" == "$how $state"
-        assert pgood.testing.Server.value("show work_mem")? == "2MB"
+        assert "$how ${aorta.testing.Server.error("select changed('$how')")?.sqlstate()}" == "$how $state"
+        assert aorta.testing.Server.value("show work_mem")? == "2MB"
     }
-    assert pgood.testing.Server.value("select changed('local')")? == "2048 5120 5120"
+    assert aorta.testing.Server.value("select changed('local')")? == "2048 5120 5120"
 }
-@pg.test(isolated) pub fn a_local_setting_ends_with_the_transaction() needs { pgood.testing.Sessions } fails { pgood.Error } {
-    let s = pgood.testing.session()?
+@pg.test(isolated) pub fn a_local_setting_ends_with_the_transaction() needs { aorta.testing.Sessions } fails { aorta.Error } {
+    let s = aorta.testing.session()?
     s.run("set work_mem = '2MB'")?
     assert s.value("select changed('local')")? == "2048 5120 5120"
     assert s.value("show work_mem")? == "2MB"
@@ -221,12 +221,12 @@ layer Eight: More { fn depth() -> i32 { 8 } }
 test "settings can be replaced" { provide { Eight } { assert twice_the_rows() == 16 } }
 test "a length of time in milliseconds" {
     for (ns, want) in [(0i64, "0"), (1i64, "1"), (1000000i64, "1"), (1000001i64, "2"), (2147483647000000i64, "2147483647"), (2147483647000001i64, "22003")] {
-        assert "$ns: ${try { "${pgood.millis(std.time.nanos(ns.to_u64()))?}" } catch { e => if e.state == pgsys.ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE { "22003" } else { "other" } }}" == "$ns: $want"
+        assert "$ns: ${try { "${aorta.millis(std.time.nanos(ns.to_u64()))?}" } catch { e => if e.state == pgsys.ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE { "22003" } else { "other" } }}" == "$ns: $want"
     }
 }
 test "a list is split as Postgres does it" {
     for (text, all) in [("", ""), ("a", "a"), ("a,b", "a|b"), (" a , b\t", "a|b"), ("\"a,b\", c", "a,b|c"), ("\"a\"\"b\"", "a\"b"), ("A.b/c", "A.b/c"), ("\"\"", "")] {
-        assert std.text.join(pgood.split_list(text) ?? ["bad"], "|") == all
+        assert std.text.join(aorta.split_list(text) ?? ["bad"], "|") == all
     }
-    for bad in ["a,", ",a", "a b", "\"a", "a,,b", "\"a\"b"] { assert pgood.split_list(bad).is_none() }
+    for bad in ["a,", ",a", "a b", "\"a", "a,,b", "\"a\"b"] { assert aorta.split_list(bad).is_none() }
 }

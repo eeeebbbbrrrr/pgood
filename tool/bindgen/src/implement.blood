@@ -48,20 +48,20 @@ pub fn implement(callbacks: str, layers: Vec<Layer>) -> Joined fails { std.json.
         if !pieces[own[0]].events.is_empty() { j.problems.push((n, "Postgres calls it at several events, and each has a service: ${std.text.join(["${l.service}_${e.name}" for e in pieces[own[0]].events], ", ")}")); continue }
         if seen.lookup(l.service) is .Some(first) { j.problems.push((n, "Postgres can call only one layer for ${l.service}, and `$first` is one")); continue }
         seen.insert(l.service.clone(), l.name.clone())
-        if !l.public { j.problems.push((n, "`${l.name}` must be `pub`: the code that pgood writes for it is in another package")); continue }
+        if !l.public { j.problems.push((n, "`${l.name}` must be `pub`: the code that aorta writes for it is in another package")); continue }
         for i in own {
             let p = pieces[i]
             let name = if p.kind == "parameter" { l.service[10..l.service.len()].clone() } else { entry_name(p.callback) }
             let state = if p.state == 0 { "" } else { l.state(p) }
-            if p.state > 0 && state == "" { j.problems.push((n, "${entry_name(p.callback)} needs one more parameter at its end, for your own state: `mut state: T`, with a type of yours. pgood takes the type from there")); continue }
+            if p.state > 0 && state == "" { j.problems.push((n, "${entry_name(p.callback)} needs one more parameter at its end, for your own state: `mut state: T`, with a type of yours. aorta takes the type from there")); continue }
             enter(mut j, mut addresses, p, name)
             let provided: Vec<str> = []
-            if p.transaction { provided.push("pgapi.Transaction, pgood.Spi.Live") }
+            if p.transaction { provided.push("pgapi.Transaction, aorta.Spi.Live") }
             provided.push("pgapi.Backend, pgapi.Fields")
             if p.kind == "hook" { provided.push("pgapi.Chain") }
-            j.entries.push(("@export(\"pgood_on_$name\") pub fn on_$name${p.head}", [std.text.join(provided, ", "), l.name.clone()], p.body.replace("@NAME@", name).replace("@STATE@", state)))
+            j.entries.push(("@export(\"aorta_on_$name\") pub fn on_$name${p.head}", [std.text.join(provided, ", "), l.name.clone()], p.body.replace("@NAME@", name).replace("@STATE@", state)))
             if p.kind == "hook" {
-                addresses.push("    @c_symbol(\"pgood_before_$name\") fn before_$name() -> std.ffi.MutPtr<u64>;\n")
+                addresses.push("    @c_symbol(\"aorta_before_$name\") fn before_$name() -> std.ffi.MutPtr<u64>;\n")
                 let before = "now"
                 if p.default != "" {
                     addresses.push("    @c_symbol(\"${p.default}\") fn default_$name() -> std.ffi.MutPtr<()>;\n")
@@ -89,7 +89,7 @@ pub fn implement(callbacks: str, layers: Vec<Layer>) -> Joined fails { std.json.
         j.layers.push("Fill_$table")
     }
     if addresses != "" { j.blood = "extern service Joined {\n$addresses}\n${j.blood}" }
-    if j.callbacks != "" { j.callbacks = "/// Written by pgood: the callbacks of this extension that are arguments, with the types of its own state.\nnamespace callbacks\n\n${j.callbacks}" }
+    if j.callbacks != "" { j.callbacks = "/// Written by aorta: the callbacks of this extension that are arguments, with the types of its own state.\nnamespace callbacks\n\n${j.callbacks}" }
     j
 }
 
@@ -135,21 +135,21 @@ priv fn join_events(mut j: Joined, mut addresses: str, p: Piece, pieces: Vec<Pie
         if whose != name { continue }
         if seen.contains(e) { j.problems.push((n, "Postgres can call only one layer for ${l.service}")); continue }
         seen.push(e)
-        if !l.public { j.problems.push((n, "`${l.name}` must be `pub`: the code that pgood writes for it is in another package")); continue }
+        if !l.public { j.problems.push((n, "`${l.name}` must be `pub`: the code that aorta writes for it is in another package")); continue }
         if p.state > 0 {
             let own = l.state(p)
-            if own == "" { j.problems.push((n, "$service needs one more parameter at its end, for your own state: `mut state: T`, with a type of yours. pgood takes the type from there")); continue }
+            if own == "" { j.problems.push((n, "$service needs one more parameter at its end, for your own state: `mut state: T`, with a type of yours. aorta takes the type from there")); continue }
             if state != "" && own != state { j.problems.push((n, "the state of `${l.name}` is $own, and that of `${layers[first].name}` is $state: all events of $name get the same one")); continue }
             if state == "" { state = own; first = n }
         }
         let event = p.events[e]
-        cases.push("${event.value} => { provide { ${if event.transaction { "pgapi.Transaction, pgood.Spi.Live, " } else { "" }}pgapi.Backend, pgapi.Fields } { provide { ${l.name} } { ${event.body.replace("@EVENT@", service)} } } }, ")
+        cases.push("${event.value} => { provide { ${if event.transaction { "pgapi.Transaction, aorta.Spi.Live, " } else { "" }}pgapi.Backend, pgapi.Fields } { provide { ${l.name} } { ${event.body.replace("@EVENT@", service)} } } }, ")
         typed.push(event.typed.replace("@EVENT@", service))
     }
     if cases == "" { return }
     j.callbacks.push(typed.replace("@STATE@", state))
     enter(mut j, mut addresses, p, name)
-    j.entries.push(("@export(\"pgood_on_$name\") pub fn on_$name${p.head}", [], "match ${p.which} { ${cases}_ => {} }".replace("@STATE@", state)))
+    j.entries.push(("@export(\"aorta_on_$name\") pub fn on_$name${p.head}", [], "match ${p.which} { ${cases}_ => {} }".replace("@STATE@", state)))
     give(mut j, p, name, state)
 }
 

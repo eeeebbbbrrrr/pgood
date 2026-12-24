@@ -4,31 +4,31 @@ namespace misuse
 // refused: cannot_mutate_immutable_borrow
 pub fn write_to_an_argument(xs: [f64]) { xs[0] = 1.0 }
 // refused: view_escapes
-pub fn view_of_a_local(cx: pgood.Context) -> view str from { cx } { let s = "a".repeat(100)
+pub fn view_of_a_local(cx: aorta.Context) -> view str from { cx } { let s = "a".repeat(100)
     s }
 // refused: view_escapes
-pub fn result_without_its_lender(cx: pgood.Context, t: pgood.Text) -> pgood.Text from { cx } { t }
+pub fn result_without_its_lender(cx: aorta.Context, t: aorta.Text) -> aorta.Text from { cx } { t }
 // refused: service_wiring
-pub fn read_without_mem(t: pgood.Text) -> u64 fails { pgood.Error } { t.as_str()?.len() }
+pub fn read_without_mem(t: aorta.Text) -> u64 fails { aorta.Error } { t.as_str()?.len() }
 // refused: service_wiring
-pub fn log_without_log() fails { pgood.Error } { pgood.notice("a")? }
+pub fn log_without_log() fails { aorta.Error } { aorta.notice("a")? }
 // refused: service_wiring
-pub fn datum_without_unsafe(cx: pgood.Context) -> pgood.Text from { cx } { pgood.Text.from_datum(cx, pgsys.Datum { v: 1 }) }
+pub fn datum_without_unsafe(cx: aorta.Context) -> aorta.Text from { cx } { aorta.Text.from_datum(cx, pgsys.Datum { v: 1 }) }
 // refused: service_wiring
-pub fn context_without_raw() -> u64 { let h = pgood.here()
+pub fn context_without_raw() -> u64 { let h = aorta.here()
     0 }
 // refused: privacy_violation
-pub fn made_up(t: pgood.Contents) -> pgood.Text from { t } { pgood.Text { v: t } }
+pub fn made_up(t: aorta.Contents) -> aorta.Text from { t } { aorta.Text { v: t } }
 // refused: unhandled_failure
-pub fn failure_ignored(cx: pgood.Context) needs { pgood.Mem } { let _ = cx.text("a") }
+pub fn failure_ignored(cx: aorta.Context) needs { aorta.Mem } { let _ = cx.text("a") }
 // refused: type_mismatch
 pub fn null_as_a_value(x: Option<i32>) -> i32 { x + 1 }
 // refused: type_mismatch
-pub fn one_type_for_another(v: pgood.Varchar) -> pgood.Text from { v } { v }
+pub fn one_type_for_another(v: aorta.Varchar) -> aorta.Text from { v } { v }
 // refused: type_mismatch
-pub fn array_elements_can_be_null(a: pgood.Array<i32>) -> i32 needs { pgood.Mem } fails { pgood.Error } { let n: i32 = a.to_vec()?[0]
+pub fn array_elements_can_be_null(a: aorta.Array<i32>) -> i32 needs { aorta.Mem } fails { aorta.Error } { let n: i32 = a.to_vec()?[0]
     n }
 // refused: missing_struct_field
-pub fn an_error_without_a_message() fails { pgood.Error } { fail pgood.Error { state: pgsys.ERRCODE_CHECK_VIOLATION } }
+pub fn an_error_without_a_message() fails { aorta.Error } { fail aorta.Error { state: pgsys.ERRCODE_CHECK_VIOLATION } }
 // refused: unknown_field
-pub fn fatal() needs { pgood.Log } fails { pgood.Error } { pgood.log(.Fatal, pgood.Error.new(0, "a"))? }
+pub fn fatal() needs { aorta.Log } fails { aorta.Error } { aorta.log(.Fatal, aorta.Error.new(0, "a"))? }

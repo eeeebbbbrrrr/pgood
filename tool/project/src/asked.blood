@@ -1,13 +1,13 @@
 /// Mistakes in what a query is given, and in what is read from its rows. Blood says at the start of a call that a type has no
 /// impl of a trait. The author wants to know which value it is, and what to write. Which functions take values and which read
-/// them is in the sources of `pgood`, so there is no list here.
+/// them is in the sources of `aorta`, so there is no list here.
 namespace project
 
-/// One function of `pgood`: `Context.value`. `asks`: it takes the values of a query, as a tuple. `reads`: it gives a column.
+/// One function of `aorta`: `Context.value`. `asks`: it takes the values of a query, as a tuple. `reads`: it gives a column.
 priv struct Known { typ: str, name: str, asks: bool, reads: bool }
-priv fn known_in(pgood: str) -> Vec<Known> {
+priv fn known_in(aorta: str) -> Vec<Known> {
     let out: Vec<Known> = []
-    for l in pgood.lines() {
+    for l in aorta.lines() {
         if !l.starts_with("pub fn ") { continue }
         let sig = l[7..l.find("(") ?? continue].clone()
         let path = sig[0..sig.find("<") ?? sig.len()].clone()
@@ -19,10 +19,10 @@ priv fn known_in(pgood: str) -> Vec<Known> {
 /// An argument of a call, or a value of a tuple, and where it stands in the text.
 priv struct Part { text: str, at: u64 }
 
-/// `text` is the author's file, and `f` is in it. `pgood`: its sources.
-pub fn with_query(f: Fault, text: str, pgood: str) -> Fault {
+/// `text` is the author's file, and `f` is in it. `aorta`: its sources.
+pub fn with_query(f: Fault, text: str, aorta: str) -> Fault {
     let at = offset(text, f.line, f.col) ?? return f.clone()
-    let all = known_in(pgood)
+    let all = known_in(aorta)
     let quoted = f.why.split("`")
     let typ = if quoted.len() > 1 { quoted[1].clone() } else { "" }
     match f.code {
@@ -52,9 +52,9 @@ priv fn with_type(f: Fault, all: Vec<Known>, text: str, at: u64, typ: str) -> Fa
     let asks = all.any { k => k.name == name && k.asks }
     let line = text[at - f.col + 1..at].clone()
     if reads && (!asks || given.is_empty() || given[given.len() - 1].text == "()" || line.contains("<$short>") || line.contains("<view $short>")) {
-        let hint = if typ == "str" || typ == "view str" { "read a `pgood.Text`, which is not copied, and then `t.as_str()?`" }
+        let hint = if typ == "str" || typ == "view str" { "read an `aorta.Text`, which is not copied, and then `t.as_str()?`" }
             else if !whole.is_empty() { "read an `$whole`, and make it one with `.to_$short()`" }
-            else { "for a type of your own, write `x::text` in the query and read a `pgood.Text`" }
+            else { "for a type of your own, write `x::text` in the query and read an `aorta.Text`" }
         return retold(f, text, at, "a column cannot be read as `$short`${if whole.is_empty() { "" } else { ": SQL has no unsigned numbers" }}", hint)
     }
     if !asks || given.is_empty() { return f.clone() }
@@ -106,7 +106,7 @@ priv fn with_name(f: Fault, all: Vec<Known>, text: str, at: u64) -> Fault {
 /// likely the one with the most of them.
 priv fn with_method(f: Fault, all: Vec<Known>, first: str, quoted: Vec<str>) -> Fault {
     let sure = f.why.starts_with("no method `.")
-    let typ = if sure && quoted.len() > 3 && quoted[3].starts_with("pgood.") { names_in(quoted[3][6..quoted[3].len()].clone())[0].clone() } else { "" }
+    let typ = if sure && quoted.len() > 3 && quoted[3].starts_with("aorta.") { names_in(quoted[3][6..quoted[3].len()].clone())[0].clone() } else { "" }
     let wanted = if sure && !typ.is_empty() { first[1..first.len()].clone() } else if f.why.starts_with("dot call: ") { f.why[10..f.why.len()].clone() } else { return f.clone() }
     let best = (typ.clone(), 0u64)
     let types: Vec<str> = []
@@ -120,8 +120,8 @@ priv fn with_method(f: Fault, all: Vec<Known>, first: str, quoted: Vec<str>) -> 
     if best.0.is_empty() { return out }
     let names: Vec<str> = []
     for k in all { if k.typ == best.0 && alike(k.name, wanted) && !names.contains(k.name) { names.push(k.name.clone()) } }
-    if names.is_empty() { out.more.push("hint: `pgood show pgood.${best.0}` lists what it has"); return out }
-    out.more.push("hint: `pgood.${best.0}` has `${std.text.join(names[0..std.num.min(names.len(), 4)].to_vec(), "`, `")}`")
+    if names.is_empty() { out.more.push("hint: `aorta show aorta.${best.0}` lists what it has"); return out }
+    out.more.push("hint: `aorta.${best.0}` has `${std.text.join(names[0..std.num.min(names.len(), 4)].to_vec(), "`, `")}`")
     out
 }
 /// Whether two names share a word, or the start of one: `open_cursor` and `scroll_cursor`, `get_by_name` and `named`.

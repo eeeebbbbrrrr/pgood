@@ -1,17 +1,17 @@
 #!/bin/sh
-# Runs a built pgood on projects that go wrong, through upgrades, and as an editor uses it.
+# Runs a built aorta on projects that go wrong, through upgrades, and as an editor uses it.
 #   tool/testing/live/run [ARGUMENTS OF blood test]      for example: src/lsp_tests.blood, or -k upgrade
-# PGOOD is the program, or else .dev/bin/pgood of this checkout. It needs Postgres 15 to 19, from PGOOD_PG_CONFIG or `pgood init all`.
+# AORTA is the program, or else .dev/bin/aorta of this checkout. It needs Postgres 15 to 19, from AORTA_PG_CONFIG or `aorta init all`.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 # The whole path, because the tests change directories.
-case ${PGOOD:=$here/../../../.dev/bin/pgood} in /*) ;; */*) PGOOD=$PWD/$PGOOD ;; esac
+case ${AORTA:=$here/../../../.dev/bin/aorta} in /*) ;; */*) AORTA=$PWD/$AORTA ;; esac
 cd "$here"
-PGOOD=$(command -v "$PGOOD") || { echo "there is no such pgood. Build it: cd tool && blood build pgood.main -o ../.dev/bin/pgood. Or name one with PGOOD" >&2; exit 1; }
-export PGOOD
-have=$(if [ -n "${PGOOD_PG_CONFIG:-}" ]; then IFS=:; for c in $PGOOD_PG_CONFIG; do "$c" --version || echo "$c does not run" >&2; done; else "$PGOOD" pg list | grep -v ' missing '; fi)
+AORTA=$(command -v "$AORTA") || { echo "there is no such aorta. Build it: cd tool && blood build aorta.main -o ../.dev/bin/aorta. Or name one with AORTA" >&2; exit 1; }
+export AORTA
+have=$(if [ -n "${AORTA_PG_CONFIG:-}" ]; then IFS=:; for c in $AORTA_PG_CONFIG; do "$c" --version || echo "$c does not run" >&2; done; else "$AORTA" pg list | grep -v ' missing '; fi)
 missing=
 for v in 15 16 17 18 19; do echo "$have" | grep -Eq "^(PostgreSQL |pg)$v([^0-9]|\$)" || missing="$missing $v"; done
-[ -z "$missing" ] || { echo "there is no Postgres$missing: name the pg_config of each in PGOOD_PG_CONFIG, separated by colons, or run: pgood init$missing" >&2; exit 1; }
+[ -z "$missing" ] || { echo "there is no Postgres$missing: name the pg_config of each in AORTA_PG_CONFIG, separated by colons, or run: aorta init$missing" >&2; exit 1; }
 # Blood gives a test 30 seconds. These build whole projects, on five majors, and ten run at once.
 exec blood test --timeout "${LIVE_TIMEOUT:-1800}" "$@"

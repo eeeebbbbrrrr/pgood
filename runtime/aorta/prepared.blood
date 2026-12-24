@@ -1,0 +1,95 @@
+/// Plans that are kept for the session, behind `cx.prepared`. Postgres parses and plans such a statement once, not in each call.
+namespace aorta
+
+/// A statement to run often: `cx.prepared("select name from thing where id = $1").value((id,))?`.
+@derive(Copy) pub struct Prepared { priv sql: view str, priv at: view Context }
+
+/// A statement whose plan is kept until the session ends, for a function that is called for each row. The first call makes the
+/// plan, and later ones find it by the text and the types of the values. Postgres makes it anew when a table changes.
+///
+/// About 250 plans are kept, and then the one that was used longest ago makes room. So this is for a text that is the same each
+/// time. For one that is put together for each call, `cx.rows` is cheaper.
+pub fn Context.prepared(cx: Context, sql: view str) -> Prepared from { cx, sql } { Prepared { sql, at: cx } }
+/// As `cx.value`.
+pub fn Prepared.value<A: Arguments, T: Element + Shaped + Copy>(move p: Prepared, args: A) -> Option<T> from { p } needs { Spi, Mem } fails { Error } {
+    let s = shape_of<T>()
+    match Spi.value(p.at, p.sql, for_a_plan(p.at, args)?, s)? { .Some(d) => .Some(Element.from_word(p.at, opened_word(s, d))), .None => .None }
+}
+/// As `cx.rows`.
+pub fn Prepared.rows<A: Arguments>(move p: Prepared, args: A) -> [Row] from { p } needs { Spi, Mem } fails { Error } { Spi.rows(p.at, p.sql, for_a_plan(p.at, args)?)? }
+/// As `cx.run`.
+pub fn Prepared.run<A: Arguments>(move p: Prepared, args: A) -> u64 needs { Spi, Mem } fails { Error } { Spi.run(p.at, p.sql, for_a_plan(p.at, args)?)? }
+
+priv fn for_a_plan<A: Arguments>(cx: Context, args: A) -> Given needs { Mem } fails { Error } {
+    let g = given(cx, args)?
+    g.kept = true
+    g
+}
+
+// ---- the plans of this session
+
+priv const BUCKETS: u64 = 32
+priv const IN_A_BUCKET: u64 = 8
+/// A plan, and what it is found by. `text` is the address of a copy, with the types behind it. `table`: the one that a trigger
+/// with transition tables is for. `last`: when it was used.
+/// `running`: how many calls are using it, because a query can call the function that asked it.
+@derive(Copy) @repr(C) priv struct Kept { plan: u64, hash: u64, text: u64, len: u64, types: u64, table: u64, last: u64, running: u64 }
+
+/// The first place of the bucket for `hash`. In front of all is the number of the last use.
+priv fn bucket(hash: u64) -> (std.ffi.MutPtr<u64>, u64) needs { pgsys.Raw } fails { Error } {
+    let all = session_room(8 + BUCKETS * IN_A_BUCKET * std.mem.size_of<Kept>())?
+    (std.ffi.MutPtr.from_raw(all), all + 8 + hash % BUCKETS * IN_A_BUCKET * std.mem.size_of<Kept>())
+}
+priv fn place_in(first: u64, i: u64) -> std.ffi.MutPtr<Kept> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(first + i * std.mem.size_of<Kept>()) }
+priv fn text_hash(b: [u8]) -> u64 needs { pgsys.Raw } { pgsys.hash_bytes_extended(std.ffi.MutPtr.from_raw(address_of<u8>(b)), b.len().to_i32(), 0) }
+
+/// The place of the plan for this text and these types, or null.
+priv fn kept_plan(sql: view str, types: [i32], table: u64) -> std.ffi.MutPtr<Kept> needs { pgsys.Raw } fails { Error } {
+    let hash = text_hash(sql)
+    let (clock, first) = bucket(hash)?
+    for i in 0..IN_A_BUCKET {
+        let at = place_in(first, i)
+        let k = at.read()
+        if k.plan == 0 || k.hash != hash || k.len != sql.len() || k.types != types.len() || k.table != table { continue }
+        if lend_str<[i32]>(types, k.text, k.len) != sql { continue }
+        let same = true
+        for n in 0..types.len() { if std.ffi.MutPtr.from_raw<i32>(k.text + aligned(k.len)).read_at(n) != types[n] { same = false } }
+        if !same { continue }
+        clock.write(clock.read() + 1)
+        at.write(Kept { last: clock.read(), ..k })
+        return at
+    }
+    std.ffi.MutPtr.null()
+}
+/// Keeps `plan`, which SPI has just made, in place of the one of its bucket that was used longest ago. Null if all of them are
+/// running: then it ends with SPI.
+priv fn keep_plan(plan: std.ffi.MutPtr<pgsys._SPI_plan>, sql: view str, types: [i32], table: u64) -> std.ffi.MutPtr<Kept> needs { pgsys.Raw } fails { Error } {
+    let hash = text_hash(sql)
+    let (clock, first) = bucket(hash)?
+    let oldest: Option<u64> = .None
+    for i in 0..IN_A_BUCKET {
+        let k = place_in(first, i).read()
+        if k.running > 0 { continue }
+        if oldest is .Some(o) { if place_in(first, o).read().last <= k.last { continue } }
+        oldest = .Some(i)
+    }
+    let .Some(oldest) = oldest else { return std.ffi.MutPtr.null() }
+    let at = place_in(first, oldest)
+    let text = pgsys.MemoryContextAlloc(pgsys.Globals.TopMemoryContext().read(), aligned(sql.len()) + 4 * types.len())?.raw()
+    copy_words(text, bytes_at(sql), sql.len())
+    copy_words(text + aligned(sql.len()), address_of<i32>(types), 4 * types.len())
+    let _ = pgsys.SPI_keepplan(plan)?
+    let old = at.read()
+    clock.write(clock.read() + 1)
+    at.write(Kept { plan: plan.raw(), hash, text, len: sql.len(), types: types.len(), table, last: clock.read(), running: 0 })
+    if old.plan != 0 {
+        let _ = pgsys.SPI_freeplan(std.ffi.MutPtr.from_raw(old.plan))?
+        pgsys.pfree(std.ffi.MutPtr.from_raw(old.text))?
+    }
+    at
+}
+priv fn bytes_at(b: [u8]) -> u64 needs { std.Unsafe, Core } { address_of<u8>(b) }
+priv fn aligned(n: u64) -> u64 { (n + 7) / 8 * 8 }
+/// A plan that runs is not freed. After a trap in a function that its query called, it counts as running until the session ends.
+priv fn plan_starts(at: std.ffi.MutPtr<Kept>) needs { std.Unsafe } { let k = at.read(); at.write(Kept { running: k.running + 1, ..k }) }
+priv fn plan_ends(at: std.ffi.MutPtr<Kept>) needs { std.Unsafe } { let k = at.read(); at.write(Kept { running: k.running - 1, ..k }) }

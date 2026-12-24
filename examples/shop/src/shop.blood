@@ -50,30 +50,30 @@ test "an order goes through every state" {
     while s is .Some(x) { s = next_state(x); n += 1 }
     assert n == 4
 }
-@pg.test pub fn states() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select next_state('paid')")? == "on its way"
-    assert pgood.testing.Server.value("select next_state('delivered')")? == "NULL"
-    assert pgood.testing.Server.value("select open_states()")? == "{open,paid}"
+@pg.test pub fn states() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select next_state('paid')")? == "on its way"
+    assert aorta.testing.Server.value("select next_state('delivered')")? == "NULL"
+    assert aorta.testing.Server.value("select open_states()")? == "{open,paid}"
 }
-@pg.test pub fn lines() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select total(array[one('tea', 2.5), ('cup', 4, 1.0, null)::order_line], 10)")? == "5.85"
-    assert pgood.testing.Server.value("select total('{}', 0)")? == "0"
-    assert pgood.testing.Server.value("select with_note(one('tea', 2.5), 'fragile')")? == "(tea,1,2.5,fragile)"
-    assert pgood.testing.Server.value("select (with_note(with_note(one('tea', 2.5), 'a'), 'b')).note")? == "a; b"
+@pg.test pub fn lines() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select total(array[one('tea', 2.5), ('cup', 4, 1.0, null)::order_line], 10)")? == "5.85"
+    assert aorta.testing.Server.value("select total('{}', 0)")? == "0"
+    assert aorta.testing.Server.value("select with_note(one('tea', 2.5), 'fragile')")? == "(tea,1,2.5,fragile)"
+    assert aorta.testing.Server.value("select (with_note(with_note(one('tea', 2.5), 'a'), 'b')).note")? == "a; b"
     // Stored in a table, and long enough to be compressed.
-    pgood.testing.Server.run("create temp table t as select one(repeat('tea', 10000), 1) as line")?
-    assert pgood.testing.Server.value("select length((with_note(line, 'long')).product) from t")? == "30000"
+    aorta.testing.Server.run("create temp table t as select one(repeat('tea', 10000), 1) as line")?
+    assert aorta.testing.Server.value("select length((with_note(line, 'long')).product) from t")? == "30000"
 }
-@pg.test pub fn what_is_not_there() needs { pgood.testing.Server } fails { pgood.Error } {
-    let e = pgood.testing.Server.error("select total(array[one('tea', 2.5), null], 10)")?
+@pg.test pub fn what_is_not_there() needs { aorta.testing.Server } fails { aorta.Error } {
+    let e = aorta.testing.Server.error("select total(array[one('tea', 2.5), null], 10)")?
     assert e.sqlstate() == "22004" && e.message == "array must not contain nulls"
-    e = pgood.testing.Server.error("select total(array[('tea', null, 1, null)::order_line], 10)")?
+    e = aorta.testing.Server.error("select total(array[('tea', null, 1, null)::order_line], 10)")?
     assert e.sqlstate() == "22004" && e.message == "field \"quantity\" must not be null"
-    assert pgood.testing.Server.error("select total('{}', 101)")?.sqlstate() == "23514"
+    assert aorta.testing.Server.error("select total('{}', 101)")?.sqlstate() == "23514"
 }
 /// Types change after they are made: a new label, and a new field before one that Blood knows.
-@pg.test pub fn types_that_have_grown() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("alter type order_line drop attribute note")?
-    pgood.testing.Server.run("alter type order_line add attribute weight int, add attribute note text")?
-    assert pgood.testing.Server.value("select with_note(('tea', 1, 2.5, 7, null), 'x')")? == "(tea,1,2.5,,x)"
+@pg.test pub fn types_that_have_grown() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("alter type order_line drop attribute note")?
+    aorta.testing.Server.run("alter type order_line add attribute weight int, add attribute note text")?
+    assert aorta.testing.Server.value("select with_note(('tea', 1, 2.5, 7, null), 'x')")? == "(tea,1,2.5,,x)"
 }

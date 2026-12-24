@@ -11,7 +11,7 @@ namespace runtime_tests
     CREATE FUNCTION several() RETURNS SETOF int4 LANGUAGE sql AS 'SELECT 1';
     """)
 
-@pg.test pub fn functions_by_name(cx: pgood.Context) needs { pgood.Mem } fails { pgood.Error } {
+@pg.test pub fn functions_by_name(cx: aorta.Context) needs { aorta.Mem } fails { aorta.Error } {
     let plus = cx.function("plus_one(int4)")?
     let r: Option<i32> = plus.call((41i32,))?
     assert r == .Some(42)
@@ -22,27 +22,27 @@ namespace runtime_tests
     let r: Option<i32> = cx.function("no_answer()")?.call(())?
     assert r == .None
     let _: Option<()> = cx.function("nothing(int4)")?.call((1i32,))?
-    let r: Option<pgood.Text> = cx.function("two_of(int4, text)")?.call((7i32, " eur"))?
+    let r: Option<aorta.Text> = cx.function("two_of(int4, text)")?.call((7i32, " eur"))?
     assert if r is .Some(t) { t.as_str()? == "7 eur" } else { false }
 }
-@pg.fn pub fn call_int(cx: pgood.Context, name: view str, x: Option<i32>) -> Option<i32> needs { pgood.Mem } fails { pgood.Error } { cx.function(name)?.call((x,))? }
-@pg.fn pub fn call_big(cx: pgood.Context, name: view str, x: i64) -> Option<i32> needs { pgood.Mem } fails { pgood.Error } { cx.function(name)?.call((x,))? }
-@pg.fn pub fn call_float(cx: pgood.Context, name: view str, x: i32) -> Option<f64> needs { pgood.Mem } fails { pgood.Error } { cx.function(name)?.call((x,))? }
-@pg.fn pub fn call_two(cx: pgood.Context, name: view str, x: i32) -> Option<i32> needs { pgood.Mem } fails { pgood.Error } { cx.function(name)?.call((x, x))? }
-@pg.fn pub fn upper_in(cx: pgood.Context, s: view str, collation: pgsys.Oid) -> Option<pgood.Text> from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.function("upper(text)")?.collated(collation).call((s,))? }
+@pg.fn pub fn call_int(cx: aorta.Context, name: view str, x: Option<i32>) -> Option<i32> needs { aorta.Mem } fails { aorta.Error } { cx.function(name)?.call((x,))? }
+@pg.fn pub fn call_big(cx: aorta.Context, name: view str, x: i64) -> Option<i32> needs { aorta.Mem } fails { aorta.Error } { cx.function(name)?.call((x,))? }
+@pg.fn pub fn call_float(cx: aorta.Context, name: view str, x: i32) -> Option<f64> needs { aorta.Mem } fails { aorta.Error } { cx.function(name)?.call((x,))? }
+@pg.fn pub fn call_two(cx: aorta.Context, name: view str, x: i32) -> Option<i32> needs { aorta.Mem } fails { aorta.Error } { cx.function(name)?.call((x, x))? }
+@pg.fn pub fn upper_in(cx: aorta.Context, s: view str, collation: pgsys.Oid) -> Option<aorta.Text> from { cx } needs { aorta.Mem } fails { aorta.Error } { cx.function("upper(text)")?.collated(collation).call((s,))? }
 
 /// As docs/server.md has it.
 @pg.fn
-pub fn priced(cx: pgood.Context, amount: f64, currency: view str) -> Option<f64> needs { pgood.Mem } fails { pgood.Error } {
+pub fn priced(cx: aorta.Context, amount: f64, currency: view str) -> Option<f64> needs { aorta.Mem } fails { aorta.Error } {
     let rate = cx.function("public.rate(text)")?
     let r: Option<f64> = rate.call((currency,))?
     r.map { move r => r * amount }
 }
-@pg.test pub fn a_total() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("create function public.rate(text) returns float8 language sql as 'select 1.5::float8'; select priced(3, 'eur')")? == "4.5"
+@pg.test pub fn a_total() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("create function public.rate(text) returns float8 language sql as 'select 1.5::float8'; select priced(3, 'eur')")? == "4.5"
 }
 
-@pg.test pub fn what_a_function_does_not_take() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn what_a_function_does_not_take() needs { aorta.testing.Server } fails { aorta.Error } {
     let wrong = [("call_int('not_there(int4)', 1)", "42883", "function \"not_there(int4)\" does not exist"),
         ("call_int('several()', 1)", "42809", "several() cannot be called in this way: it returns a set"),
         ("call_int('sum(int4)', 1)", "42809", "sum(int4) cannot be called in this way: it is an aggregate or a procedure"),
@@ -50,26 +50,26 @@ pub fn priced(cx: pgood.Context, amount: f64, currency: view str) -> Option<f64>
         ("call_big('plus_one(int4)', 1)", "42804", "argument 1 of the function is integer, not bigint"),
         ("call_float('plus_one(int4)', 1)", "42804", "the result of the function is integer, not double precision"),
         ("call_int('breaks(int4)', 0)", "22012", "division by zero")]
-    for (sql, state, message) in wrong { let e = pgood.testing.Server.error("select $sql")?
+    for (sql, state, message) in wrong { let e = aorta.testing.Server.error("select $sql")?
         assert e.sqlstate() == state && e.message == message }
 }
 /// The executor and `call` agree on NULL and on STRICT, and a function that was made anew is found.
-@pg.test pub fn a_call_is_as_in_sql() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn a_call_is_as_in_sql() needs { aorta.testing.Server } fails { aorta.Error } {
     for f in ["plus_one", "strict_one", "abs"] { for x in ["null", "0", "-7"] {
-        assert pgood.testing.Server.value("select call_int('$f(int4)', $x) is not distinct from $f($x::int4)")? == "t"
+        assert aorta.testing.Server.value("select call_int('$f(int4)', $x) is not distinct from $f($x::int4)")? == "t"
     } }
-    assert pgood.testing.Server.value("select upper_in('straße é', '\"C\"'::regcollation) = upper('straße é' collate \"C\")")? == "t"
+    assert aorta.testing.Server.value("select upper_in('straße é', '\"C\"'::regcollation) = upper('straße é' collate \"C\")")? == "t"
     for n in ["2", "9"] {
-        let _ = pgood.testing.Server.value("drop function if exists made_anew(int4); create function made_anew(int4) returns int4 language sql as 'select $n'; select 1")?
-        assert pgood.testing.Server.value("select call_int('made_anew(int4)', 1)")? == n
+        let _ = aorta.testing.Server.value("drop function if exists made_anew(int4); create function made_anew(int4) returns int4 language sql as 'select $n'; select 1")?
+        assert aorta.testing.Server.value("select call_int('made_anew(int4)', 1)")? == n
     }
 }
 
 // ---- arrays
 
-@pg.fn pub fn call_array(cx: pgood.Context, name: view str, a: Option<pgood.Array<i32>>) -> Option<pgood.Array<i32>> from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.function(name)?.call((a,))? }
-@pg.fn pub fn call_words(cx: pgood.Context, a: pgood.Array<pgood.Text>, between: view str) -> Option<pgood.Text> from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.function("joined(text[], text)")?.call((a, between))? }
-@pg.fn pub fn call_made(cx: pgood.Context, n: i64) -> Option<i64> needs { pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn call_array(cx: aorta.Context, name: view str, a: Option<aorta.Array<i32>>) -> Option<aorta.Array<i32>> from { cx } needs { aorta.Mem } fails { aorta.Error } { cx.function(name)?.call((a,))? }
+@pg.fn pub fn call_words(cx: aorta.Context, a: aorta.Array<aorta.Text>, between: view str) -> Option<aorta.Text> from { cx } needs { aorta.Mem } fails { aorta.Error } { cx.function("joined(text[], text)")?.call((a, between))? }
+@pg.fn pub fn call_made(cx: aorta.Context, n: i64) -> Option<i64> needs { aorta.Mem } fails { aorta.Error } {
     let a = cx.new_array<i64>(n.to_u64())?
     a.fill { xs => for i in 0..xs.len() { xs[i] = i.to_i64() } }
     cx.function("total_of(int8[])")?.call((a.finish(),))?
@@ -78,14 +78,14 @@ pub fn priced(cx: pgood.Context, amount: f64, currency: view str) -> Option<f64>
 create function joined(text[], text) returns text language sql as 'select array_to_string($1, $2, ''null'')';
 create function total_of(int8[]) returns int8 language sql as 'select sum(x)::int8 from unnest($1) x';", name: "for_arrays")
 
-@pg.test pub fn arrays_in_calls() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn arrays_in_calls() needs { aorta.testing.Server } fails { aorta.Error } {
     for a in ["'{1,2,3}'", "'{1,null,3}'", "'{}'", "'{{1,2},{3,4}}'", "null", "array(select generate_series(1, 5000))"] {
-        assert pgood.testing.Server.value("select call_array('turned_round(int4[])', $a) is not distinct from turned_round($a)")? == "t"
+        assert aorta.testing.Server.value("select call_array('turned_round(int4[])', $a) is not distinct from turned_round($a)")? == "t"
     }
-    assert pgood.testing.Server.value("select call_words('{a,null,ü}', '-')")? == "a-null-ü"
-    assert pgood.testing.Server.value("select call_made(1000)")? == "499500"
+    assert aorta.testing.Server.value("select call_words('{a,null,ü}', '-')")? == "a-null-ü"
+    assert aorta.testing.Server.value("select call_made(1000)")? == "499500"
     for (sql, message) in [("call_array('total_of(int8[])', '{1}')", "argument 1 of the function is bigint[], not integer[]"), ("call_array('plus_one(int4)', '{1}')", "argument 1 of the function is integer, not integer[]"), ("call_int('turned_round(int4[])', 1)", "argument 1 of the function is integer[], not integer")] {
-        let e = pgood.testing.Server.error("select $sql")?
+        let e = aorta.testing.Server.error("select $sql")?
         assert e.sqlstate() == "42804" && e.message == message
     }
 }
@@ -93,21 +93,21 @@ create function total_of(int8[]) returns int8 language sql as 'select sum(x)::in
 // ---- found once, and kept between the rows
 
 @pg.fn(name: "kept_call")
-pub fn kept_call(cx: pgood.Context, mut found: pgood.Cache<pgood.Functions>, name: view str, x: i32) -> Option<i32> needs { pgood.Mem } fails { pgood.Error } {
+pub fn kept_call(cx: aorta.Context, mut found: aorta.Cache<aorta.Functions>, name: view str, x: i32) -> Option<i32> needs { aorta.Mem } fails { aorta.Error } {
     let f = found.function(cx, name)?
     f.call((x,))?
 }
-@pg.fn pub fn kept_upper(cx: pgood.Context, mut found: pgood.Cache<pgood.Functions>, s: view str) -> Option<pgood.Text> from { cx } needs { pgood.Mem } fails { pgood.Error } { found.function(cx, "upper(text)")?.call((s,))? }
+@pg.fn pub fn kept_upper(cx: aorta.Context, mut found: aorta.Cache<aorta.Functions>, s: view str) -> Option<aorta.Text> from { cx } needs { aorta.Mem } fails { aorta.Error } { found.function(cx, "upper(text)")?.call((s,))? }
 /// A result lives in the memory of its row, and what the function keeps for itself in that of the query.
-@pg.test pub fn a_function_is_kept_for_a_query() needs { pgood.testing.Server, pgsys.Raw } fails { pgood.Error } {
+@pg.test pub fn a_function_is_kept_for_a_query() needs { aorta.testing.Server, pgsys.Raw } fails { aorta.Error } {
     let rows = rounds(20000)?
-    assert pgood.testing.Server.value("select bool_and(kept_call('plus_one(int4)', i) = i + 1 and kept_call(case when i % 2 = 0 then 'plus_one(int4)' else 'abs(int4)' end, -i) = case when i % 2 = 0 then 1 - i else i end) from generate_series(1, $rows) i")? == "t"
-    assert pgood.testing.Server.value("select count(distinct kept_upper('é' || i)) from generate_series(1, $rows) i")? == "$rows"
+    assert aorta.testing.Server.value("select bool_and(kept_call('plus_one(int4)', i) = i + 1 and kept_call(case when i % 2 = 0 then 'plus_one(int4)' else 'abs(int4)' end, -i) = case when i % 2 = 0 then 1 - i else i end) from generate_series(1, $rows) i")? == "t"
+    assert aorta.testing.Server.value("select count(distinct kept_upper('é' || i)) from generate_series(1, $rows) i")? == "$rows"
     for n in ["3", "8"] {
-        pgood.testing.Server.run("drop function if exists made_later(int4)")?
-        pgood.testing.Server.run("create function made_later(int4) returns int4 language sql as 'select $n'")?
-        assert pgood.testing.Server.value("select kept_call('made_later(int4)', 1)")? == n
+        aorta.testing.Server.run("drop function if exists made_later(int4)")?
+        aorta.testing.Server.run("create function made_later(int4) returns int4 language sql as 'select $n'")?
+        assert aorta.testing.Server.value("select kept_call('made_later(int4)', 1)")? == n
     }
-    let e = pgood.testing.Server.error("select kept_call('not_there(int4)', 1)")?
+    let e = aorta.testing.Server.error("select kept_call('not_there(int4)', 1)")?
     assert e.sqlstate() == "42883"
 }

@@ -21,14 +21,14 @@ priv fn word_of(w: str) -> Word {
     .Major((n.byte(0) - '0').to_u32() * 10 + (n.byte(1) - '0').to_u32())
 }
 
-/// `configured` is `versions` in pgood.toml, in order. A selector outside it is an error, never a filter.
+/// `configured` is `versions` in aorta.toml, in order. A selector outside it is an error, never a filter.
 pub fn select(words: Vec<str>, configured: Vec<u32>, usual: u32) -> Selection fails { BadSelector } {
     let s = Selection { majors: [], filters: [] }
     for w in words {
         match word_of(w) {
             .All => for m in configured { s.add(m) }
             .Default => s.add(usual)
-            .Major(m) => if configured.contains(m) { s.add(m) } else { fail BadSelector { word: w.clone(), why: "pgood.toml does not list Postgres $m" } }
+            .Major(m) => if configured.contains(m) { s.add(m) } else { fail BadSelector { word: w.clone(), why: "aorta.toml does not list Postgres $m" } }
             .Filter => s.filters.push(w.clone())
         }
     }

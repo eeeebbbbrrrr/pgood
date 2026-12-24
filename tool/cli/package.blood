@@ -1,8 +1,8 @@
-/// The `pgood` command. See docs/plan/06-tooling-and-testing.md.
+/// The `aorta` command. See docs/plan/06-tooling-and-testing.md.
 Package {
-    name: "pgood"
+    name: "aorta"
     src: "src"
-    entry: "pgood.main"
+    entry: "aorta.main"
     ffi: Ffi {}
     deps: [
         Dep { name: "base" }

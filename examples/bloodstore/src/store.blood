@@ -4,7 +4,7 @@ namespace bloodstore
 /// A map from text keys to text values: `a=>1, "b c"=>NULL`.
 @pg.type(name: "bloodstore", owned: NewStore, subscript: bloodstore_subscript) @pg.ordered @pg.hashed
 // Keys are unique, and sorted by length and then by bytes, so most steps of a search compare two numbers and read no key.
-// The order of maps, which pgood makes of the two fields, means nothing. An index needs one.
+// The order of maps, which aorta makes of the two fields, means nothing. An index needs one.
 @derive(Copy) pub struct Store {
     /// Where each key ends in `text`, then where each value ends after the last key: u32, little-endian. As bytes they can lie
     /// anywhere. A `[u32]` cannot, so Postgres would have to copy a small map before we see it.
@@ -77,7 +77,7 @@ fn Runs.add(mut r: Runs, s: Store, from: u64, to: u64) {
     r.all.push(Run { s, from, to, keys, values })
 }
 /// All keys come before all values. A run is copied in one piece, and only the places where its words end are counted anew.
-pub fn Runs.store(r: Runs, cx: pgood.Context) -> pgood.Made<Store> from { cx } needs { pgood.Mem } fails { pgood.Error } {
+pub fn Runs.store(r: Runs, cx: aorta.Context) -> aorta.Made<Store> from { cx } needs { aorta.Mem } fails { aorta.Error } {
     let out = Store.builder(cx, 8 * r.count + r.room)?
     out.ends_in_place(8 * r.count) { ends =>
         let (key, value, keys_len, values_len) = (0u64, 4 * r.count, 0u64, 0u64)

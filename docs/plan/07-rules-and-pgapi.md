@@ -1,6 +1,6 @@
 # 07. Rules and pgapi
 
-How PGOOD learns the contracts of Postgres's internal API and generates Blood that states them, so that the compiler refuses misuse. It owns R11, R13 and R14, and serves R4 and R8. It defines what a tool infers, the file of answers for the rest, and the shape of the generated `pgapi`.
+How Aorta learns the contracts of Postgres's internal API and generates Blood that states them, so that the compiler refuses misuse. It owns R11, R13 and R14, and serves R4 and R8. It defines what a tool infers, the file of answers for the rest, and the shape of the generated `pgapi`.
 
 [01-bindings.md](01-bindings.md) reads headers and emits `pgsys`. This document takes the same model, adds the contracts, and emits `pgapi`. [02](02-runtime-safety.md) owns the wrappers and `Held`; [05](05-postgres-api.md) owns the hand-written parts of the server API.
 
@@ -35,7 +35,7 @@ rules/
   core.txt                  the macros that the runtime needs, and its functions without a guard (01, section 7)
   contracts.jsonl           what the analyzer found out, for all majors (2.3): generated, committed, never edited
   reviewed.jsonl            answers to what it leaves open (2.4): written by people and agents
-  instead.txt               what to write in place of a macro that is not bound; `pgood show` prints it
+  instead.txt               what to write in place of a macro that is not bound; `aorta show` prints it
   since.txt                 what each minor release added to the server's symbols: from `tool/linux/since`, a line for each minor
 ```
 
@@ -109,7 +109,7 @@ An answer cites the C files and symbols that were read, and names the C type of 
 
 ## 3. Vocabulary
 
-A contract can say only these things. The keys below are those of the design; the files write them as [`contract.blood`](../../tool/rules/src/contract.blood) documents, and the types are `view T` where the tables say `Ref<T>`. **A misuse is met in one of two ways: a type or signature that makes it fail to compile, or a sentence of documentation.** PGOOD adds no check at run time that Postgres does not make itself ([REQUIREMENTS.md](REQUIREMENTS.md)).
+A contract can say only these things. The keys below are those of the design; the files write them as [`contract.blood`](../../tool/rules/src/contract.blood) documents, and the types are `view T` where the tables say `Ref<T>`. **A misuse is met in one of two ways: a type or signature that makes it fail to compile, or a sentence of documentation.** Aorta adds no check at run time that Postgres does not make itself ([REQUIREMENTS.md](REQUIREMENTS.md)).
 
 ### 3.1 Results
 
@@ -127,10 +127,10 @@ A contract can say only these things. The keys below are those of the design; th
 
 A nullable result that no rule or fact has marked is the most likely wrong wrapper, so the analyzer looks for it (4) and an unmarked pointer result is never silently treated as non-null: without evidence the generated type is `Option`.
 
-- **After false or NULL there is nothing to read.** Outputs, and a row lent by a slot, exist only inside the `Option`. After `index_getnext_slot` returns false, the C slot holds a row that never existed (RAN, [`probes/rules/misuse`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse)); no Blood value leads to it.
+- **After false or NULL there is nothing to read.** Outputs, and a row lent by a slot, exist only inside the `Option`. After `index_getnext_slot` returns false, the C slot holds a row that never existed (RAN, [`probes/rules/misuse`](https://github.com/eeeebbbbrrrr/aorta/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse)); no Blood value leads to it.
 - **A flag that says how to read the result becomes part of its type.** `index_getnext_slot` returns `.Exact(row)` or `.Recheck(row)`, from `status = "scan->xs_recheck"`, so an author has to say what happens in the second case.
 - **An owned object may arrive through an output parameter.** A parameter with `out = true` takes the keys of this table.
-- **Ownership that depends on another output**, such as `shouldFree` of `ExecFetchSlotHeapTuple`, is `raw`. So is a function that returns a pin and a lock together. `pgood` offers the pin and the lock as two handles, and the second borrows the first (05, section 8).
+- **Ownership that depends on another output**, such as `shouldFree` of `ExecFetchSlotHeapTuple`, is `raw`. So is a function that returns a pin and a lock together. `aorta` offers the pin and the lock as two handles, and the second borrows the first (05, section 8).
 
 ### 3.2 Wrapper class
 
@@ -180,7 +180,7 @@ while pgapi.Transaction.systable_getnext(mut s.sysscan, cx)? is .Some(row) { .. 
 An operation of a service cannot say this in Blood 0.0.19. But authors never call one: each function of `pgapi` is a plain function around a private operation, and that one can:
 
 ```blood
-pub fn Transaction.heap_deform_tuple(tuple: HeapTuple, desc: TupleDesc, mut values: view Datum_pointer, isnull: bool_pointer) needs { Transaction } fails { pgood.Error } {
+pub fn Transaction.heap_deform_tuple(tuple: HeapTuple, desc: TupleDesc, mut values: view Datum_pointer, isnull: bool_pointer) needs { Transaction } fails { aorta.Error } {
     if false { values = no_such<HeapTuple, Datum_pointer>(tuple) }
     Transaction_2.heap_deform_tuple(tuple, desc, values, isnull)?
 }
@@ -204,7 +204,7 @@ A callback table is a struct of function pointers that Postgres calls. What ther
 | `obtained` | how Postgres gets it: a SQL handler function, a registration call, a library symbol |
 | `state` | where the author's state is parked: the C member that points at it, and the context that bounds it |
 | `creates`, `ends` | the member that makes the state and the one after which it is gone. A table whose members work on several states, such as an index build, scan and vacuum, lists each. |
-| `wraps` | hand-written `pgood` types that stand in for C parameters, such as `SlotWriter` and `PluginOut` |
+| `wraps` | hand-written `aorta` types that stand in for C parameters, such as `SlotWriter` and `PluginOut` |
 | `groups` | members that must be given together, such as the four direct-modify callbacks |
 
 and for each member: `required` or `optional`, with evidence; every key of 3.1 and 3.3 with the roles reversed, since here Postgres is the caller; which services exist there (5.7); and `default`, what Postgres does when it is NULL.
@@ -236,7 +236,7 @@ One header can hold functions of different groups. Its service is then split by 
 
 ## 4. What the analyzer derives
 
-[`tool/analyze`](../../tool/analyze/README.md) reads Postgres **source** with clang. It runs when PGOOD is developed, once per adopted minor, and its output ships with the tool. A user's machine never runs it. The source tree must be configured and built, with assertions. All numbers here RAN on macOS arm64. Its tests, and how to run them on real source, are in its [README](../../tool/analyze/README.md#tests).
+[`tool/analyze`](../../tool/analyze/README.md) reads Postgres **source** with clang. It runs when Aorta is developed, once per adopted minor, and its output ships with the tool. A user's machine never runs it. The source tree must be configured and built, with assertions. All numbers here RAN on macOS arm64. Its tests, and how to run them on real source, are in its [README](../../tool/analyze/README.md#tests).
 
 Clang turns each file into LLVM IR at `-O1` without inlining. The analyzer joins all files into one graph: 20,271 functions in 861 files for 18.6. A call through a pointer goes to every function that can get there: the analyzer follows what is stored in each struct member and global, and what is handed on as an argument. One major takes about 30 s.
 
@@ -368,7 +368,7 @@ The earlier facts (ownership, borrows, NULL) were measured in the first run of P
 
 ### 4.4 Callbacks
 
-RAN on the five majors, on macOS arm64 and Linux x86-64; the probe was [`callbacks`](https://github.com/eeeebbbbrrrr/pgood/tree/598b238597a49131d28935ab705170858d65c6af/probes/rules/callbacks). For every hook variable, function pointer in a struct and parameter that is a function, `--callbacks` says what Postgres guarantees when it calls and what it expects back. The **calls** are the evidence: what is passed, what is tested, what happens to the result. **Implementations** in core and contrib are habits and count from three on. Everything else is listed as open.
+RAN on the five majors, on macOS arm64 and Linux x86-64; the probe was [`callbacks`](https://github.com/eeeebbbbrrrr/aorta/tree/598b238597a49131d28935ab705170858d65c6af/probes/rules/callbacks). For every hook variable, function pointer in a struct and parameter that is a function, `--callbacks` says what Postgres guarantees when it calls and what it expects back. The **calls** are the evidence: what is passed, what is tested, what happens to the result. **Implementations** in core and contrib are habits and count from three on. Everything else is listed as open.
 
 What 18.6 has, settled with the other majors, and how many of the callbacks that core calls have an answer:
 
@@ -432,7 +432,7 @@ Seven more pairs have one caller each, such as `InitWalRecovery`; those are ques
 
 **What runs after an error, and what does not** (02, section 2.5). An ending *runs* if core calls it in the branch after a caught error, as PL/pgSQL calls `RollbackAndReleaseCurrentSubTransaction`. It *does nothing* while an error waits if such a function also changes its memory back: then the abort does its work. `ReleaseCurrentSubTransaction`, `SPI_finish`, `LWLockRelease` and `PopActiveSnapshot` are of this kind. If neither shows, the function says so as `OPEN`.
 
-**If the ending itself fails**, its handle is gone. Where core then ends the same thing in another way, a second function hands it back: `ReleaseCurrentSubTransaction_or_back(move s) -> Option<(SubTransaction, pgood.Error)>`. The ordinary function does not change, so the ordinary caller pays nothing.
+**If the ending itself fails**, its handle is gone. Where core then ends the same thing in another way, a second function hands it back: `ReleaseCurrentSubTransaction_or_back(move s) -> Option<(SubTransaction, aorta.Error)>`. The ordinary function does not change, so the ordinary caller pays nothing.
 
 **What else needs the thing.** Some functions do nothing unless it was begun. Before any call they ask for its global memory, and return if it is zero, as `_SPI_begin_call` does with `_SPI_current`. Such a function takes a view of the thing, `during` in the claims, in two cases:
 
@@ -455,7 +455,7 @@ On 18.6 those are 17 functions of SPI, such as `SPI_execute` and `SPI_prepare`, 
 
 ## 5. Generated shapes
 
-`pgapi` is one generated file, `src/pgapi.blood`, in the package `pgsys` that is made for each install (01, section 9). It is a namespace of its own, so an author writes `pgapi.table_open`. It is in that package because `pgsys` already contains the `pgood` types that its signatures name. `tool/bindgen` writes it from the headers and `rules/contracts.jsonl` (`plan.blood`, `join.blood`, `typed.blood`).
+`pgapi` is one generated file, `src/pgapi.blood`, in the package `pgsys` that is made for each install (01, section 9). It is a namespace of its own, so an author writes `pgapi.table_open`. It is in that package because `pgsys` already contains the `aorta` types that its signatures name. `tool/bindgen` writes it from the headers and `rules/contracts.jsonl` (`plan.blood`, `join.blood`, `typed.blood`).
 
 **All headers of all five majors compile** (RAN: `blood check` of the whole package, macOS arm64). The calls that extensions need most also run in a server of each major: open and scan a table, look up and copy a catalog row, pin and lock a page, begin and roll back a subtransaction ([`typed.blood`](../../tool/bindgen/tests/src/typed.blood)). 36 known mistakes are refused, nine of them in callbacks, each for the reason that is written above it, and correct programs are accepted, on all five ([`programs`](../../tool/bindgen/tests/programs/)).
 
@@ -523,19 +523,19 @@ Two ending functions that core uses for the same results give one type; two that
 
 ### 5.4 Hooks
 
-**The contract of a callback is a service in `pgapi`, and what an author writes is a layer for it.** Nothing else is needed: `pgood` finds the layer in the source of the project, writes the function that Postgres calls, and installs it when the library loads. [docs/callbacks.md](../callbacks.md) explains it to authors. RAN on five majors ([`callbacks.blood`](../../tool/bindgen/tests/src/callbacks.blood)).
+**The contract of a callback is a service in `pgapi`, and what an author writes is a layer for it.** Nothing else is needed: `aorta` finds the layer in the source of the project, writes the function that Postgres calls, and installs it when the library loads. [docs/callbacks.md](../callbacks.md) explains it to authors. RAN on five majors ([`callbacks.blood`](../../tool/bindgen/tests/src/callbacks.blood)).
 
 ```blood
 // generated, in pgapi
 pub service ExecutorStart_hook {
     /// OPEN: whether the hook that was there before, or standard_ExecutorStart, must run
-    fn call(move h: ExecutorStart) -> Chained fails { pgood.Error };
+    fn call(move h: ExecutorStart) -> Chained fails { aorta.Error };
 }
 pub struct ExecutorStart { pub queryDesc: view QueryDesc, pub eflags: i32, priv before_: Before }
 
 // the author's
 pub layer OnStart: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
-    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { pgood.Error } {
+    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { aorta.Error } {
         look(h.queryDesc)?
         h.next()?
     }
@@ -554,8 +554,8 @@ pub layer OnStart: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
 - **`none` needs a way** from a place without a transaction that a program can go: through direct calls, a table in a global variable, or a pointer that only one function is behind. A test of `IsTransactionState()` counts like an assertion.
 - An error or a trap in the layer becomes a Postgres error. Where none is allowed it becomes a `WARNING`, and the result is zero.
 - A number that the callback has to write through a pointer is part of its result, so `amcostestimate` returns five numbers.
-- The layer must be `pub`. Two layers for one hook, or a missing layer of a table (5.5), are mistakes that `pgood` reports itself (PG0108).
-- The layer may need `pgsys.Raw`, `pgood.Mem`, `pgood.Log`, `pgapi.Backend`, `pgapi.Fields`, `pgapi.Chain` and, if the contract says that a transaction is open, `pgapi.Transaction`. It cannot get services of the author's own.
+- The layer must be `pub`. Two layers for one hook, or a missing layer of a table (5.5), are mistakes that `aorta` reports itself (PG0108).
+- The layer may need `pgsys.Raw`, `aorta.Mem`, `aorta.Log`, `pgapi.Backend`, `pgapi.Fields`, `pgapi.Chain` and, if the contract says that a transaction is open, `pgapi.Transaction`. It cannot get services of the author's own.
 - `x.get()` copies the struct behind any view of `pgapi`, through the service `Fields`. Pointers in the copy stay raw, since no contract says how long they last. `pgapi.put(cx, value)` puts a struct where C can keep it.
 - **`emit_log_hook` is offered, and must not be used yet.** The server calls it with an error in flight, where a call into Postgres loses messages or crashes (02, section 8.1). Its contract allows no error and no transaction, but nothing stops a call through `pgapi.Backend`.
 
@@ -571,7 +571,7 @@ A table has the form of 5.4. Every such struct in the headers has it: 15 has abo
 r.write(pgapi.IndexAmRoutine_table.fill(pgsys.IndexAmRoutine { type: pgsys.T_IndexAmRoutine, amstrategies: 1, ..r.read() }))
 ```
 
-It exists for parameters too, and there **the state has the author's type**. A layer for `callbacks.table_index_build_scan_callback` whose operation takes `mut state: Rows` makes `pgood` write that service and the function `callbacks.table_index_build_scan(.., mut callback_state: Rows)`, which passes both. So the two sides agree or do not compile. A second one gets a name behind it: `callbacks.table_index_build_scan_callback_count` is used by `callbacks.table_index_build_scan_count`. The plain function stays in `pgapi`, with an `OPEN` line. Where a callback must keep what it was given, nothing says so yet.
+It exists for parameters too, and there **the state has the author's type**. A layer for `callbacks.table_index_build_scan_callback` whose operation takes `mut state: Rows` makes `aorta` write that service and the function `callbacks.table_index_build_scan(.., mut callback_state: Rows)`, which passes both. So the two sides agree or do not compile. A second one gets a name behind it: `callbacks.table_index_build_scan_callback_count` is used by `callbacks.table_index_build_scan_count`. The plain function stays in `pgapi`, with an `OPEN` line. Where a callback must keep what it was given, nothing says so yet.
 
 Not done: tables that must exist before the first connection.
 
@@ -593,7 +593,7 @@ What exists at each kind of entry. There is no file for it: `tool/schema` knows 
 | `decode` | normal | `anytime`, `session`, catalog reads |
 | `authentication` | normal | `anytime` |
 | `init` | normal | `anytime`, settings |
-| `worker` | normal | `anytime`; `session` after connecting; `transaction` inside `pgood.transaction` |
+| `worker` | normal | `anytime`; `session` after connecting; `transaction` inside `aorta.transaction` |
 | `xact_event` (other than `pre_commit`), `invalidation`, `exit`, `context_reset` | no-throw | `callback_safe`; never a release of something a resource owner holds |
 | `redo` | normal, but an error ends recovery | page access only (05, section 9) |
 | `error_in_flight` | 02, section 8.1 | none, or `callback_safe` for `finally` |
@@ -614,7 +614,7 @@ F7 compiled one right program and these eight wrong ones. Each is a test for eve
 | 7 | Make a `Ref` from an integer without `std.Unsafe` | `service_wiring` |
 | 8 | Keep a hook's argument in a `Vec` that outlives the call | `convention_mismatch` |
 
-These come from reading callers. Each is beside an accepted program in [`probes/rules/misuse/types`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse/types), checked against signatures only:
+These come from reading callers. Each is beside an accepted program in [`probes/rules/misuse/types`](https://github.com/eeeebbbbrrrr/aorta/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse/types), checked against signatures only:
 
 | # | Wrong program | Rejected with |
 |---|---|---|
@@ -637,7 +637,7 @@ The limits are those of 00 section 4.3: these are catches by an incomplete check
 
 ## 7. Coverage and reports
 
-- `typed.txt` beside the bindings counts what each major has in full, in part and not at all, with a reason for the last (2.1). `pgood show NAME` says the same of one function.
+- `typed.txt` beside the bindings counts what each major has in full, in part and not at all, with a reason for the last (2.1). `aorta show NAME` says the same of one function.
 - From M6 on, every function that `contrib`, `src/pl` and `src/test/modules` use must have a contract that was read from C. Every other one says that it is inferred, or is only in `pgsys` (R14).
 - **A new minor does not break a user's build.** An answer counts as long as the C type is the same. When the new minor was read, the contracts hold on both sides of the change (8.4).
 
@@ -663,7 +663,7 @@ They also write what no type can say: the sentences in `documents` (3.5), and th
 4. **A second agent tries to refute it**, given the rule and the source but not the reasoning. Headers for scans, slots, buffers and pages get two who do not see each other's work. A disagreement goes to an agent that studies every caller.
 5. **A reviewing agent that took no part** checks every overruled claim and a random sample. More than one error in fifty, and the batch is redone. The maintainer is asked about goals, not about Postgres internals that can be looked up.
 
-`reviewed` records who did which. The order of work follows value: what `pgood` uses, hooks and callback tables, the headers that extensions include most, then the rest.
+`reviewed` records who did which. The order of work follows value: what `aorta` uses, hooks and callback tables, the headers that extensions include most, then the rest.
 
 **A service has room for some 4,080 operations**, and `Backend` needs more. Blood 0.0.19 fails with "inconsistent access input" beyond that. No single constant sets the limit, so there is nothing small to change in Blood. So for authors `pgapi.Backend` is a bundle of private services, `Backend_1`, `Backend_2` and so on, with up to 1,000 operations each:
 
@@ -739,7 +739,7 @@ Postgres has new minors every three months. They change what functions do: 15.20
 - `analyze` reads both source trees, and [`minors.blood`](../../tool/analyze/src/minors.blood) joins what it found. This is no vote, as between majors (4.2). Where the two differ, what is safe on both counts: the function can raise, its result can be NULL, an argument is kept, a transaction is needed. If one returns something else than the other, or ends an argument that the other leaves alone, that is an open question.
 - Two signatures in one major are two contracts, and `bindgen` takes the one that fits the headers (5).
 - An answer is written for both. Its documents say "newer minors" where the two differ.
-- `since` and `until` name the minor that added or dropped a function of the server that the caller links to. A macro or an inline function can need a new one too: `heap_getattr` calls `heap_datum_check` from 18.7 on. So an extension that uses it and was built with 18.7 does not load on 18.6, as any C extension. The comment and `pgood show` say so. `pgood package` says for a whole library on which minor it loads ([`since.txt`](../../rules/since.txt); 06, section 12). **Whoever wants one library for all minors of a major builds it with the oldest.**
+- `since` and `until` name the minor that added or dropped a function of the server that the caller links to. A macro or an inline function can need a new one too: `heap_getattr` calls `heap_datum_check` from 18.7 on. So an extension that uses it and was built with 18.7 does not load on 18.6, as any C extension. The comment and `aorta show` say so. `aorta package` says for a whole library on which minor it loads ([`since.txt`](../../rules/since.txt); 06, section 12). **Whoever wants one library for all minors of a major builds it with the oldest.**
 - A release candidate makes no promise about its binary interface. Contracts for 19 hold on 19rc1 and 19.0, but an extension has to be built again: `PlannerInfo` and `vac_estimate_reltuples` changed between the two.
 
 **No answer gets out of date in silence.** [`rules/read.txt`](../../rules/read.txt) has a digest of the C code that each answer was read from, for each major. The code counts without comments and white space. [`reread`](../../tool/reread/README.md) lists the answers whose code is different in a given source tree. It looks at the functions that the answer names as evidence, not at those that they call.
@@ -754,7 +754,7 @@ For the next minor:
 
 ## 9. Probes
 
-Done: F7 (shape), F8 (scale), F9 (analysis), P2 and P8 (section 4). P3 is answered in 9.1: the target was not met. **P7: do these misuses do damage without an error, and can types refuse them? Yes, and mostly (section 6, rows 9 to 18).** Four C programs in [`probes/rules/misuse`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse) return a row that never existed, fetch `k=99` for `k=10`, put an index entry into the wrong index, and empty a page of a table under `AccessShareLock`. Each has the correct use as its control. The C programs RAN on 15 to 19, on macOS with assertions and on Linux x86-64 without. Open, with P3 kept for its repeat in RULES-W9:
+Done: F7 (shape), F8 (scale), F9 (analysis), P2 and P8 (section 4). P3 is answered in 9.1: the target was not met. **P7: do these misuses do damage without an error, and can types refuse them? Yes, and mostly (section 6, rows 9 to 18).** Four C programs in [`probes/rules/misuse`](https://github.com/eeeebbbbrrrr/aorta/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse) return a row that never existed, fetch `k=99` for `k=10`, put an index entry into the wrong index, and empty a page of a table under `AccessShareLock`. Each has the correct use as its control. The C programs RAN on 15 to 19, on macOS with assertions and on Linux x86-64 without. Open, with P3 kept for its repeat in RULES-W9:
 
 | ID | Question | Smallest program | Expected | Fallback |
 |---|---|---|---|---|
@@ -797,9 +797,9 @@ Done: F7 (shape), F8 (scale), F9 (analysis), P2 and P8 (section 4). P3 is answer
 | RULES-W8 | Which services exist at each entry | RULES-W1 | **done**: glue provides the services that the inferred contract allows; asking for another is refused (`service_wiring` in `refused.blood`). There is no table in a file |
 | RULES-W9 | Drafting and refutation workflow, sampling | RULES-W2, RULES-W3 | **Done**: `analyze --reviewed` says where an answer and inference differ, `tool/rules` tests each answer, `reread` finds those that are out of date. Second readers checked 524 answers: 18 unsafe and 2 too strict, 3.8%, before their correction; P3 had 11.3% there. After it, 2 of 100 picked at random were unsafe and none too strict (8), so the target of under 2% is nearly met, by one reader's count |
 | RULES-W10 | The rules themselves, all majors | RULES-W4, RULES-W7, RULES-W8, RULES-W9 | those that `contrib`, `src/pl` and `src/test/modules` use were read from C; the others say that they are inferred. **Done**: all 1,290 functions and 420 macros, in five majors |
-| RULES-W11 | Generated contract tests | RULES-W5, TOOLING-11 | **dropped**: arguments that a program makes up test Postgres more than PGOOD. The examples and the fault sweep run the wrappers |
+| RULES-W11 | Generated contract tests | RULES-W5, TOOLING-11 | **dropped**: arguments that a program makes up test Postgres more than Aorta. The examples and the fault sweep run the wrappers |
 | RULES-W13 | Infer contracts, with proved facts, habits of callers and guesses kept apart. **Done** for signatures on five majors, macOS and Linux x86-64. Callback contracts are in 4.4, and layers fulfill them (5.4), and what begins and must end is in 4.5. **What macOS and Linux x86-64 say is joined**, by what is safe on both (4.1) | RULES-W3 | [`refused.blood`](../../tool/bindgen/tests/programs/refused.blood) passes: a module generated from source alone compiles in five majors and refuses the misuses of section 6 that it covers |
-| RULES-W12 | Reference documentation from contracts | RULES-W10 | **done** as `pgood show NAME`, in place of pages: the signature, the rules in words, what nobody checks, and a call |
+| RULES-W12 | Reference documentation from contracts | RULES-W10 | **done** as `aorta show NAME`, in place of pages: the signature, the rules in words, what nobody checks, and a call |
 
 ## 11. Costs measured
 

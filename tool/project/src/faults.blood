@@ -1,7 +1,7 @@
 /// Mistakes in the author's code, at the author's places (06, section 6.5).
 namespace project
 
-/// `line` is as written, before pgood took the annotations out. `more`: hints and other places.
+/// `line` is as written, before aorta took the annotations out. `more`: hints and other places.
 @derive(Eq, Show) pub struct Fault { pub file: str, pub line: u64, pub col: u64, pub code: str = "", pub why: str, pub more: Vec<str> = [], pub text: str = "", pub majors: Vec<u32> = [] }
 pub struct Faults { pub all: Vec<Fault> }
 
@@ -104,7 +104,7 @@ priv fn with_moved(f: Fault) -> Fault {
     Fault { why: f.why[0..at].clone(), more, ..f.clone() }
 }
 
-/// What a file of `pgood` declares for authors.
+/// What a file of `aorta` declares for authors.
 priv fn names_of(text: str) -> Vec<str> {
     let out: Vec<str> = []
     for l in text.lines() { for word in ["pub fn ", "pub struct ", "pub linear struct ", "pub enum ", "pub service "] { if l.starts_with(word) {
@@ -113,14 +113,14 @@ priv fn names_of(text: str) -> Vec<str> {
     } } }
     out
 }
-/// For a name of `pgood` that is none, Blood proposes names of its own library.
+/// For a name of `aorta` that is none, Blood proposes names of its own library.
 priv fn with_near(f: Fault, own: Vec<str>) -> Fault {
-    if f.code != "unbound_name" || !f.why.starts_with("pgood.") { return f.clone() }
+    if f.code != "unbound_name" || !f.why.starts_with("aorta.") { return f.clone() }
     let words = names_in(f.why)
     if words.len() < 2 || own.contains(words[1]) { return f.clone() }
     let longer = [n.clone() for n in own if n.starts_with(words[1])]
-    let near = if words[1].len() > 2 && longer.len() == 1 { ". Did you mean `pgood.${longer[0]}`?" } else { source.nearest(words[1], own).replace("mean `", "mean `pgood.") }
-    Fault { why: "there is no pgood.${words[1]}${if near.is_empty() { ": `pgood show pgood` lists what there is" } else { near }}", more: [], ..f.clone() }
+    let near = if words[1].len() > 2 && longer.len() == 1 { ". Did you mean `aorta.${longer[0]}`?" } else { source.nearest(words[1], own).replace("mean `", "mean `aorta.") }
+    Fault { why: "there is no aorta.${words[1]}${if near.is_empty() { ": `aorta show aorta` lists what there is" } else { near }}", more: [], ..f.clone() }
 }
 
 /// `path:12:5` in three parts.
@@ -176,7 +176,7 @@ priv fn fault_in(d: str, package: str, glue: str, w: Projected) -> (Fault, bool)
         head = "reaching Postgres's C API needs `ffi: Ffi {}` in package.blood"
         more = []
     }
-    if code == "service_wiring" && (["`pgood.Core`", "`std.Unsafe`", "`pgsys.Headers`", "`pgsys.Globals`"].any { s => head.starts_with("this call needs $s") }) {
+    if code == "service_wiring" && (["`aorta.Core`", "`std.Unsafe`", "`pgsys.Headers`", "`pgsys.Globals`"].any { s => head.starts_with("this call needs $s") }) {
         head = "calling Postgres's C API needs `needs { pgsys.Raw }` in the function's signature"
         more = []
     }
@@ -192,7 +192,7 @@ priv fn fault_in(d: str, package: str, glue: str, w: Projected) -> (Fault, bool)
             let rest = line[at.2 - 1 + start.len()..line.len()].clone()
             let name = rest[0..rest.find("(") ?? continue].clone()
             code = "dot_call"
-            head = "pgapi.$s has no `$name`: `pgood show $name` lists the names like it"
+            head = "pgapi.$s has no `$name`: `aorta show $name` lists the names like it"
             more = []
         }
     }
@@ -206,14 +206,14 @@ priv fn fault_in(d: str, package: str, glue: str, w: Projected) -> (Fault, bool)
     if !line.is_empty() && (w.items.find { i => line.contains("\"${i.symbol()}\"") }) is .Some(i) {
         let quoted = head.split("`")
         let why = if code == "service_wiring" && quoted.len() > 1 { "`${i.name}` needs `${quoted[1]}`, which functions that Postgres calls do not have" }
-            else if head.starts_with("expected `pgood.Error`, found `") { "`${i.name}` fails with `${quoted[3]}`, but Postgres can only be told a `pgood.Error`: catch the other one and make one of it" }
+            else if head.starts_with("expected `aorta.Error`, found `") { "`${i.name}` fails with `${quoted[3]}`, but Postgres can only be told an `aorta.Error`: catch the other one and make one of it" }
             else { "`${i.name}` cannot be called from Postgres: $head" }
         return (fault(i.file, i.line, 1, code, why, w.text(i.file)), false)
     }
     if at.0.is_empty() { return (Fault { file: "blood", line: 0, col: 0, code, why: "Blood refuses this and does not say where: $head", more }, false) }
     // A generic function of Blood's library is compiled with what the author gave it, and refused there.
     if at.0.starts_with("std/") { return (Fault { file: "blood", line: at.1, col: at.2, code, why: "Blood's own library cannot be compiled with what a call gives it, most likely one of yours. It says of ${at.0}: $head", more }, false) }
-    (Fault { file: "pgood", line: at.1, col: at.2, code, why: "this is a bug in PGOOD, not in your code: ${at.0}: $head", more }, false)
+    (Fault { file: "aorta", line: at.1, col: at.2, code, why: "this is a bug in Aorta, not in your code: ${at.0}: $head", more }, false)
 }
 
 /// Those of `pgapi` that are made of several services.
@@ -247,7 +247,7 @@ pub fn origin(script: str, n: u64) -> Option<(str, u64)> {
     .None
 }
 /// The first line from `from` on that reads like `wanted`, and its column. Finds a line of a script in custom SQL; for SQL
-/// that pgood made there is none, and `from` stays.
+/// that aorta made there is none, and `from` stays.
 pub fn same_line(text: str, from: u64, wanted: str) -> (u64, u64) {
     let lines = text.split("\n")
     for i in from - 1..lines.len() { if !wanted.trim().is_empty() && lines[i].trim() == wanted.trim() { return (i + 1, lines[i].skip_bytes(0) { c => c == ' ' || c == '\t' } + 1) } }
@@ -279,7 +279,7 @@ priv fn named_place(head: str, package: str, w: Projected) -> Option<(str, u64, 
     .None
 }
 
-/// The declaration of a setting whose default its own check refuses, if that is what a server says in `text` (`pgood.default_refused`).
+/// The declaration of a setting whose default its own check refuses, if that is what a server says in `text` (`aorta.default_refused`).
 pub fn refused_default(text: str, w: Projected, m: Plan) -> Option<Fault> {
     for s in m.settings {
         let start = "the default of ${s.name} is refused by its own check"
@@ -297,7 +297,7 @@ pub fn refused(e: postgres.Refused, w: Projected, m: Plan) -> Faults fails { bas
     for x in [e.detail.clone(), e.hint.clone()] { if !x.is_empty() { more.push(x.clone()) } }
     let lines = m.script.split("\n")
     if e.line > 0 && e.line <= lines.len() {
-        more.push("in the script that pgood made: ${lines[e.line - 1].trim()}")
+        more.push("in the script that aorta made: ${lines[e.line - 1].trim()}")
         if origin(m.script, e.line) is .Some(at) {
             let text = w.text(at.0)
             let (line, col) = same_line(text, at.1, lines[e.line - 1])
@@ -308,5 +308,5 @@ pub fn refused(e: postgres.Refused, w: Projected, m: Plan) -> Faults fails { bas
             return Faults { all: [f] }
         }
     }
-    fail base.Stop { code: 1, why: "pg${m.major}: Postgres refused to create the extension: ${e.message}${if more.is_empty() { "" } else { "\n  ${std.text.join(more, "\n  ")}" }}\nThe script: pgood expand ${m.major}" }
+    fail base.Stop { code: 1, why: "pg${m.major}: Postgres refused to create the extension: ${e.message}${if more.is_empty() { "" } else { "\n  ${std.text.join(more, "\n  ")}" }}\nThe script: aorta expand ${m.major}" }
 }

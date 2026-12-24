@@ -1,11 +1,11 @@
-/// Functions that Postgres's own parts call: an index method, the planner, the executor of window functions. PGOOD has no API
+/// Functions that Postgres's own parts call: an index method, the planner, the executor of window functions. Aorta has no API
 /// for these yet, so they take addresses, which are `internal` in SQL, or the call itself.
 namespace runtime_tests
 
 
 // ---- a GIN index of the bytes in a text
 
-priv fn letters(s: str, n: std.ffi.MutPtr<i32>) -> std.ffi.MutPtr<pgsys.Datum> needs { pgsys.Raw } fails { pgood.Error } {
+priv fn letters(s: str, n: std.ffi.MutPtr<i32>) -> std.ffi.MutPtr<pgsys.Datum> needs { pgsys.Raw } fails { aorta.Error } {
     let all: Set<u8> = Set.new()
     for i in 0..s.len() { all.insert(s.byte(i)) }
     let out = std.ffi.MutPtr.from_raw<pgsys.Datum>(pgsys.palloc(8 * all.len() + 8)?.raw())
@@ -22,8 +22,8 @@ priv fn letters(s: str, n: std.ffi.MutPtr<i32>) -> std.ffi.MutPtr<pgsys.Datum> n
     for i in 0..b.len() { if !all.contains(b.byte(i)) { return false } }
     true
 }
-@pg.fn(immutable, parallel_safe) pub fn letters_of_value(s: view str, n: std.ffi.MutPtr<i32>) -> std.ffi.MutPtr<pgsys.Datum> needs { pgsys.Raw } fails { pgood.Error } { letters(s, n)? }
-@pg.fn(immutable, parallel_safe) pub fn letters_of_query(s: view str, n: std.ffi.MutPtr<i32>, strategy: i16, partial: std.ffi.MutPtr<()>, extra: std.ffi.MutPtr<()>, nulls: std.ffi.MutPtr<()>, mode: std.ffi.MutPtr<i32>) -> std.ffi.MutPtr<pgsys.Datum> needs { pgsys.Raw } fails { pgood.Error } {
+@pg.fn(immutable, parallel_safe) pub fn letters_of_value(s: view str, n: std.ffi.MutPtr<i32>) -> std.ffi.MutPtr<pgsys.Datum> needs { pgsys.Raw } fails { aorta.Error } { letters(s, n)? }
+@pg.fn(immutable, parallel_safe) pub fn letters_of_query(s: view str, n: std.ffi.MutPtr<i32>, strategy: i16, partial: std.ffi.MutPtr<()>, extra: std.ffi.MutPtr<()>, nulls: std.ffi.MutPtr<()>, mode: std.ffi.MutPtr<i32>) -> std.ffi.MutPtr<pgsys.Datum> needs { pgsys.Raw } fails { aorta.Error } {
     if s.is_empty() { mode.write(pgsys.GIN_SEARCH_MODE_ALL) }
     letters(s, n)?
 }
@@ -42,14 +42,14 @@ priv fn letters(s: str, n: std.ffi.MutPtr<i32>) -> std.ffi.MutPtr<pgsys.Datum> n
         storage int4;
 """, name: "letters", requires: [has_letters, letters_of_value, letters_of_query, letters_are_there])
 
-@pg.test pub fn an_index_calls_blood() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create table words as select n::text || chr(97 + n % 26) as w from generate_series(1, 5000) n")?
+@pg.test pub fn an_index_calls_blood() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create table words as select n::text || chr(97 + n % 26) as w from generate_series(1, 5000) n")?
     let q = "select count(*) from words where w @>> 'z15'"
-    let slow = pgood.testing.Server.value(q)?
-    pgood.testing.Server.run("create index on words using gin (w letters)")?
-    pgood.testing.Server.run("set local enable_seqscan = off")?
-    assert pgood.testing.Server.plan(q)?.contains("Bitmap Index Scan")
-    assert pgood.testing.Server.value(q)? == slow && slow != "0"
+    let slow = aorta.testing.Server.value(q)?
+    aorta.testing.Server.run("create index on words using gin (w letters)")?
+    aorta.testing.Server.run("set local enable_seqscan = off")?
+    assert aorta.testing.Server.plan(q)?.contains("Bitmap Index Scan")
+    assert aorta.testing.Server.value(q)? == slow && slow != "0"
 }
 
 // ---- the planner and window functions
@@ -63,15 +63,15 @@ priv fn letters(s: str, n: std.ffi.MutPtr<i32>) -> std.ffi.MutPtr<pgsys.Datum> n
 @pg.fn(support: few_support) pub fn few(row: i32 -> () fails E) fails { E } { for i in 0..7 { row(i.to_i32())? } }
 
 /// How many rows come after this one.
-@pg.fn(window) pub fn rows_left(call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>) -> i64 needs { pgsys.Raw } fails { pgood.Error } {
+@pg.fn(window) pub fn rows_left(call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>) -> i64 needs { pgsys.Raw } fails { aorta.Error } {
     let w = std.ffi.MutPtr.from_raw(call.read().context.raw())
     pgsys.WinGetPartitionRowCount(w)? - pgsys.WinGetCurrentPosition(w)? - 1
 }
 /// The first that is not NULL, of any type.
 @pg.fn(returns: "anyelement") pub fn first_of(@pg.arg(type: "anyelement") a: Option<pgsys.Datum>, @pg.arg(type: "anyelement") b: Option<pgsys.Datum>) -> Option<pgsys.Datum> { if a is .Some(_) { a } else { b } }
 
-@pg.test pub fn the_planner_and_the_executor_call_blood() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("explain (format json) select * from few()")?.contains("\"Plan Rows\": 7,")
-    assert pgood.testing.Server.value("select string_agg(r::text, ' ') from (select rows_left() over (order by n) r from generate_series(1, 4) n) x")? == "3 2 1 0"
-    assert pgood.testing.Server.value("select first_of(null, 'b'::text) || first_of(1.5, 2.0) || coalesce(first_of(null::int, null), 9)")? == "b1.59"
+@pg.test pub fn the_planner_and_the_executor_call_blood() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("explain (format json) select * from few()")?.contains("\"Plan Rows\": 7,")
+    assert aorta.testing.Server.value("select string_agg(r::text, ' ') from (select rows_left() over (order by n) r from generate_series(1, 4) n) x")? == "3 2 1 0"
+    assert aorta.testing.Server.value("select first_of(null, 'b'::text) || first_of(1.5, 2.0) || coalesce(first_of(null::int, null), 9)")? == "b1.59"
 }

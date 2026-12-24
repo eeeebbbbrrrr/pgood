@@ -5,35 +5,35 @@ namespace SELF
 @pg.fn(name: "SELF_version") pub fn version() -> i32 { 7000 }
 
 /// Goes down through both libraries in turn, `n` calls deep. At the bottom: 'error', 'trap', 'cancel', or the way back.
-@pg.fn(name: "SELF_down") pub fn down(cx: pgood.Context, n: i32, what: view str) -> str needs { pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+@pg.fn(name: "SELF_down") pub fn down(cx: aorta.Context, n: i32, what: view str) -> str needs { aorta.Mem, pgsys.Raw } fails { aorta.Error } {
     if n > 0 {
         let next = cx.function("OTHER_down(int4, text)")?
-        let below: Option<pgood.Text> = next.call((n - 1, what))?
+        let below: Option<aorta.Text> = next.call((n - 1, what))?
         return match below { .Some(t) => "${t.as_str()?} SELF", .None => "nothing" }
     }
     match what {
-        "error" => fail pgood.Error { state: pgood.sqlstate("SELFX"), message: "the bottom of SELF", hint: "a hint of SELF" }
+        "error" => fail aorta.Error { state: aorta.sqlstate("SELFX"), message: "the bottom of SELF", hint: "a hint of SELF" }
         "trap" => { let none: Vec<i32> = []; "${none[n.to_u64()]}" }
         "postgres" => { let _ = pgsys.MemoryContextAlloc(pgsys.Globals.CurrentMemoryContext().read(), 1 << 40)?; "" }
         _ => "up:"
     }
 }
 /// The same, and deals with what comes back.
-@pg.fn(name: "SELF_tries") pub fn tries(cx: pgood.Context, n: i32, what: view str) -> str needs { pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+@pg.fn(name: "SELF_tries") pub fn tries(cx: aorta.Context, n: i32, what: view str) -> str needs { aorta.Mem, pgsys.Raw } fails { aorta.Error } {
     down(cx, n, what) catch { e => {
         let said = "SELF had ${e.sqlstate()} ${e.message}"
-        pgood.recover(move e)?
+        aorta.recover(move e)?
         said
     } }
 }
 
 /// Both watch every plan, and each may refuse one.
-pub layer Watch: pgapi.planner_hook needs { pgapi.Chain, pgapi.Fields, pgood.Log, pgsys.Raw } {
-    fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { pgood.Error } {
+pub layer Watch: pgapi.planner_hook needs { pgapi.Chain, pgapi.Fields, aorta.Log, pgsys.Raw } {
+    fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { aorta.Error } {
         let kind = h.parse.get().commandType
-        if kind == pgsys.CMD_DELETE && "SELF" == "left" { fail pgood.Error.new(pgsys.ERRCODE_CARDINALITY_VIOLATION, "SELF refuses to delete") }
+        if kind == pgsys.CMD_DELETE && "SELF" == "left" { fail aorta.Error.new(pgsys.ERRCODE_CARDINALITY_VIOLATION, "SELF refuses to delete") }
         if kind == pgsys.CMD_UPDATE && "SELF" == "left" { let none: Vec<i32> = []; let _ = none[kind.to_u64()] }
-        if kind == pgsys.CMD_INSERT { pgood.notice("SELF plans")? }
+        if kind == pgsys.CMD_INSERT { aorta.notice("SELF plans")? }
         h.next(cx)?
     }
 }

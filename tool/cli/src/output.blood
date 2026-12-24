@@ -1,5 +1,5 @@
 /// What commands print: results on standard output, as text or as JSON; progress and errors on standard error.
-namespace pgood
+namespace aorta
 
 priv fn say(s: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(s) catch { _ => {} } }
 priv fn note(s: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln(s) }
@@ -27,7 +27,7 @@ priv fn asked_for_json() -> bool needs { std.sys.Env } {
     false
 }
 priv fn gave_up(code: u8, why: str) -> u8 needs { std.sys.Stdio, std.sys.Env } {
-    note("pgood: $why")
+    note("aorta: $why")
     if asked_for_json() { say("${std.json.encode(ErrorEvent { format: FORMAT, event: "error", code, message: why.clone() })}\n") }
     code
 }

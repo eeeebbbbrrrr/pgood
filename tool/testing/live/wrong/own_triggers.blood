@@ -3,9 +3,9 @@ namespace wrong
 @pg.trigger pub fn a(row: str) { }
 @pg.trigger pub fn b(t: pgapi.TriggerData, n: i32) { }
 @pg.trigger pub fn c(t: pgapi.TriggerData) -> i32 { 1 }
-@pg.event_trigger pub fn d(t: pgsys.EventTriggerData) -> pgood.TriggerResult { .Keep }
+@pg.event_trigger pub fn d(t: pgsys.EventTriggerData) -> aorta.TriggerResult { .Keep }
 
-// check src/wrong.blood:3:13: @pg.trigger takes nothing but a `pgapi.TriggerData` and a `pgood.Context` or `pgapi.MemoryContext`. Postgres gives it no arguments: `create trigger .. execute function f('x')` puts 'x' into the `pgapi.TriggerData` [PG0105]
-// check src/wrong.blood:4:13: @pg.trigger takes nothing but a `pgapi.TriggerData` and a `pgood.Context` or `pgapi.MemoryContext`. Postgres gives it no arguments: `create trigger .. execute function f('x')` puts 'x' into the `pgapi.TriggerData` [PG0105]
-// check src/wrong.blood:5:13: a trigger returns a `pgood.TriggerResult`, or nothing if it leaves the row as it is [PG0105]
+// check src/wrong.blood:3:13: @pg.trigger takes nothing but a `pgapi.TriggerData` and an `aorta.Context` or `pgapi.MemoryContext`. Postgres gives it no arguments: `create trigger .. execute function f('x')` puts 'x' into the `pgapi.TriggerData` [PG0105]
+// check src/wrong.blood:4:13: @pg.trigger takes nothing but a `pgapi.TriggerData` and an `aorta.Context` or `pgapi.MemoryContext`. Postgres gives it no arguments: `create trigger .. execute function f('x')` puts 'x' into the `pgapi.TriggerData` [PG0105]
+// check src/wrong.blood:5:13: a trigger returns an `aorta.TriggerResult`, or nothing if it leaves the row as it is [PG0105]
 // check src/wrong.blood:6:19: an event trigger returns nothing [PG0105]

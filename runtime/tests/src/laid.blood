@@ -6,14 +6,14 @@ pub struct NewTrail { pub id: i64, pub closed: bool, pub xs: Vec<f64>, pub steps
 @pg.type(owned: NewTrail) @pg.ordered @pg.hashed
 @derive(Copy) pub struct Trail { pub id: i64, pub closed: bool, pub xs: [f64], pub steps: [i32], pub note: Option<view str>, pub name: view str }
 /// `7 name note`: `7` steps, and as many places.
-impl pgood.Parse for NewTrail {
-    fn parse(text: str) -> NewTrail fails { pgood.Error } {
+impl aorta.Parse for NewTrail {
+    fn parse(text: str) -> NewTrail fails { aorta.Error } {
         let w = text.split(" ")
-        let n = std.num.parse_i64(w[0]) catch { _ => fail pgood.bad_input("trail", text) }
+        let n = std.num.parse_i64(w[0]) catch { _ => fail aorta.bad_input("trail", text) }
         NewTrail { id: -n, closed: n % 2 == 0, xs: [i.to_f64() / 2.0 for i in 0..n.to_u64()], steps: [i.to_i32() * 3 for i in 0..n.to_u64()], note: if w.len() > 2 { .Some(w[2].clone()) } else { .None }, name: if w.len() > 1 { w[1].clone() } else { "" } }
     }
 }
-impl pgood.Print for Trail { fn print(t: Trail) -> str {
+impl aorta.Print for Trail { fn print(t: Trail) -> str {
     let (x, s) = (0.0f64, 0i64)
     for v in t.xs { x += v }
     for v in t.steps { s += v.to_i64() }
@@ -24,29 +24,29 @@ pub struct NewTag { pub at: NewPlace, pub text: str }
 pub struct NewPlace { pub row: i32, pub word: str }
 @derive(Copy) pub struct Place { pub row: i32, pub word: view str }
 /// No list of numbers, and a struct inside: never copied.
-@pg.type(owned: NewTag) @pg.ordered @pg.hashed @pg.cast(binary, from: pgood.Bytea)
+@pg.type(owned: NewTag) @pg.ordered @pg.hashed @pg.cast(binary, from: aorta.Bytea)
 @derive(Copy) pub struct Tag { pub at: Place, pub text: view str }
-impl pgood.Parse for NewTag { fn parse(text: str) -> NewTag fails { pgood.Error } { NewTag { at: NewPlace { row: text.len().to_i32(), word: std.text.upper(text) }, text: text.clone() } } }
-impl pgood.Print for Tag { fn print(t: Tag) -> str { "${t.at.row}${t.at.word}${t.text}" } }
+impl aorta.Parse for NewTag { fn parse(text: str) -> NewTag fails { aorta.Error } { NewTag { at: NewPlace { row: text.len().to_i32(), word: std.text.upper(text) }, text: text.clone() } } }
+impl aorta.Print for Tag { fn print(t: Tag) -> str { "${t.at.row}${t.at.word}${t.text}" } }
 
 @pg.fn pub fn trail_name(t: Trail) -> view str from { t } { t.name }
 @pg.fn pub fn tag_text(t: Option<Tag>) -> Option<view str> from { t } { if t is .Some(x) { .Some(x.text) } else { .None } }
 @pg.fn pub fn same_tag(t: Tag) -> Tag from { t } { t }
 @pg.fn pub fn renamed(t: Trail, name: view str) -> Trail from { t, name } { Trail { name, note: .None, ..t } }
 
-@pg.fn pub fn next_trail(cx: pgood.Context, n: i64, t: Option<Trail>) -> Option<Trail> from { cx, t } { match t { .Some(t) => .Some(Trail { id: t.id + n, ..t }), .None => .None } }
+@pg.fn pub fn next_trail(cx: aorta.Context, n: i64, t: Option<Trail>) -> Option<Trail> from { cx, t } { match t { .Some(t) => .Some(Trail { id: t.id + n, ..t }), .None => .None } }
 @pg.fn pub fn unnoted(t: Trail) -> Trail from { t } { Trail { note: .None, ..t } }
 /// The end of the name, and all of what comes before it.
-@pg.fn pub fn trail_end(cx: pgood.Context, t: pgood.Stored<Trail>, n: i64) -> str needs { pgood.Mem } fails { pgood.Error } { "${pgood.Print.print(t.head)}${t.text(cx, t.len() - n.to_u64(), n.to_u64())?}" }
-@pg.fn pub fn tag_piece(cx: pgood.Context, t: Option<pgood.Stored<Tag>>, from: i64, len: i64) -> Option<view str> from { cx, t } needs { pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn trail_end(cx: aorta.Context, t: aorta.Stored<Trail>, n: i64) -> str needs { aorta.Mem } fails { aorta.Error } { "${aorta.Print.print(t.head)}${t.text(cx, t.len() - n.to_u64(), n.to_u64())?}" }
+@pg.fn pub fn tag_piece(cx: aorta.Context, t: Option<aorta.Stored<Tag>>, from: i64, len: i64) -> Option<view str> from { cx, t } needs { aorta.Mem } fails { aorta.Error } {
     if t is .Some(x) { .Some(x.text(cx, from.to_u64(), len.to_u64())?) } else { .None }
 }
 
 /// The same from a Datum, as a callback has it.
-@pg.fn pub fn tag_piece_of(cx: pgood.Context, @pg.arg(type: "tag") t: pgsys.Datum, from: i64, len: i64) -> view str from { cx } needs { pgood.Mem, pgsys.Raw } fails { pgood.Error } { Tag.stored_from_datum(cx, t)?.text(cx, from.to_u64(), len.to_u64())? }
+@pg.fn pub fn tag_piece_of(cx: aorta.Context, @pg.arg(type: "tag") t: pgsys.Datum, from: i64, len: i64) -> view str from { cx } needs { aorta.Mem, pgsys.Raw } fails { aorta.Error } { Tag.stored_from_datum(cx, t)?.text(cx, from.to_u64(), len.to_u64())? }
 
 /// The same trail, a list element at a time. With `room` 0 it moves as it grows.
-@pg.fn pub fn trail_again(cx: pgood.Context, t: Trail, room: i64) -> pgood.Made<Trail> from { cx } needs { pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn trail_again(cx: aorta.Context, t: Trail, room: i64) -> aorta.Made<Trail> from { cx } needs { aorta.Mem } fails { aorta.Error } {
     let b = Trail.builder(cx, room.to_u64())?
     for x in t.xs { b.xs([x])? }
     b.steps(t.steps[0..t.steps.len() / 2])?
@@ -58,83 +58,83 @@ impl pgood.Print for Tag { fn print(t: Tag) -> str { "${t.at.row}${t.at.word}${t
     b.closed(t.closed)?
     b.finish()?
 }
-@pg.fn pub fn tag_again(cx: pgood.Context, t: Tag, whole: bool) -> Option<pgood.Made<Tag>> from { cx } needs { pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn tag_again(cx: aorta.Context, t: Tag, whole: bool) -> Option<aorta.Made<Tag>> from { cx } needs { aorta.Mem } fails { aorta.Error } {
     let b = Tag.builder(cx, 0)?
     b.at_row(t.at.row)?
     b.at_word(t.at.word)?
     if whole { b.text(t.text)? } 
     if t.text.is_empty() { .None } else { .Some(b.finish()?) }
 }
-@pg.fn pub fn trail_backwards(cx: pgood.Context) -> pgood.Made<Trail> from { cx } needs { pgood.Mem } fails { pgood.Error } { let b = Trail.builder(cx, 0)?
+@pg.fn pub fn trail_backwards(cx: aorta.Context) -> aorta.Made<Trail> from { cx } needs { aorta.Mem } fails { aorta.Error } { let b = Trail.builder(cx, 0)?
     b.name("n")?
     b.xs([1.0])?
     b.finish()? }
 /// Whether `f` gives back the very datum that it is given.
-@pg.fn pub fn gives_back(f: pgsys.Oid, @pg.arg(type: "anyelement") x: pgsys.Datum) -> bool needs { pgsys.Raw } fails { pgood.Error } { pgsys.OidFunctionCall1Coll(f, pgsys.Oid { v: 0 }, x)?.v == x.v }
-@pg.test pub fn an_unchanged_argument_is_returned_as_it_is() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.fn pub fn gives_back(f: pgsys.Oid, @pg.arg(type: "anyelement") x: pgsys.Datum) -> bool needs { pgsys.Raw } fails { aorta.Error } { pgsys.OidFunctionCall1Coll(f, pgsys.Oid { v: 0 }, x)?.v == x.v }
+@pg.test pub fn an_unchanged_argument_is_returned_as_it_is() needs { aorta.testing.Server } fails { aorta.Error } {
     // From a table, because a header of one byte is only there. 126 bytes are the most that it can have.
-    let _ = pgood.testing.Server.value("create temp table w (s text, b bytea, t trail, g tag)")?
-    for c in ["s", "b", "t", "g"] { let _ = pgood.testing.Server.value("alter table w alter $c set storage plain")? }
-    let _ = pgood.testing.Server.value("insert into w select repeat('x', n), repeat('x', n)::bytea, ('3 a ' || repeat('n', n))::trail, repeat('x', n)::tag from unnest(array[0, 1, 50, 60, 61, 62, 63, 125, 126, 127, 128, 1500]) n")?
-    assert pgood.testing.Server.value("select bool_and(gives_back('same_str(text)'::regprocedure, s) and gives_back('same_bytes(bytea)'::regprocedure, b) and gives_back('same_tag(tag)'::regprocedure, g)) from w")? == "t"
-    assert pgood.testing.Server.value("select bool_and(same_str(s) = s and same_bytes(b) = b and same_tag(g) = g) from w")? == "t"
+    let _ = aorta.testing.Server.value("create temp table w (s text, b bytea, t trail, g tag)")?
+    for c in ["s", "b", "t", "g"] { let _ = aorta.testing.Server.value("alter table w alter $c set storage plain")? }
+    let _ = aorta.testing.Server.value("insert into w select repeat('x', n), repeat('x', n)::bytea, ('3 a ' || repeat('n', n))::trail, repeat('x', n)::tag from unnest(array[0, 1, 50, 60, 61, 62, 63, 125, 126, 127, 128, 1500]) n")?
+    assert aorta.testing.Server.value("select bool_and(gives_back('same_str(text)'::regprocedure, s) and gives_back('same_bytes(bytea)'::regprocedure, b) and gives_back('same_tag(tag)'::regprocedure, g)) from w")? == "t"
+    assert aorta.testing.Server.value("select bool_and(same_str(s) = s and same_bytes(b) = b and same_tag(g) = g) from w")? == "t"
     // A short value with lists of numbers was copied to an aligned place, and the copy is returned.
-    assert pgood.testing.Server.value("select bool_and(unnoted(t)::text = '-3 false 3:1.5 3:9 - a' and next_trail(0, t) = t and next_trail(1, t)::text = '-2' || substr(t::text, 3)) from w")? == "t"
-    assert pgood.testing.Server.value("select bool_or(gives_back('unnoted(trail)'::regprocedure, t)) from w")? == "f"
-    assert pgood.testing.Server.value("select gives_back('unnoted(trail)'::regprocedure, ('200 ' || repeat('n', 9))::trail)")? == "t"
-    assert pgood.testing.Server.value("select next_trail(1, null) is null")? == "t"
+    assert aorta.testing.Server.value("select bool_and(unnoted(t)::text = '-3 false 3:1.5 3:9 - a' and next_trail(0, t) = t and next_trail(1, t)::text = '-2' || substr(t::text, 3)) from w")? == "t"
+    assert aorta.testing.Server.value("select bool_or(gives_back('unnoted(trail)'::regprocedure, t)) from w")? == "f"
+    assert aorta.testing.Server.value("select gives_back('unnoted(trail)'::regprocedure, ('200 ' || repeat('n', 9))::trail)")? == "t"
+    assert aorta.testing.Server.value("select next_trail(1, null) is null")? == "t"
 }
-@pg.test pub fn a_value_written_in_place_is_the_same() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn a_value_written_in_place_is_the_same() needs { aorta.testing.Server } fails { aorta.Error } {
     let made = "select (n || ' ab ' || repeat('c', n))::trail as t from generate_series(0, 60) n union all select '5'::trail union all select '4 x'::trail"
-    assert pgood.testing.Server.value("select bool_and(trail_again(t, room) = t and trail_again(t, room)::text = t::text) from ($made) q, unnest(array[0, 40, 5000]) room")? == "t"
-    assert pgood.testing.Server.value("select bool_and(tag_again(repeat('é', n)::tag, true) = repeat('é', n)::tag) from generate_series(1, 200) n")? == "t"
-    assert pgood.testing.Server.value("select format('%s %s', tag_again('abc', false), tag_again('', true) is null)")? == "3ABC t"
+    assert aorta.testing.Server.value("select bool_and(trail_again(t, room) = t and trail_again(t, room)::text = t::text) from ($made) q, unnest(array[0, 40, 5000]) room")? == "t"
+    assert aorta.testing.Server.value("select bool_and(tag_again(repeat('é', n)::tag, true) = repeat('é', n)::tag) from generate_series(1, 200) n")? == "t"
+    assert aorta.testing.Server.value("select format('%s %s', tag_again('abc', false), tag_again('', true) is null)")? == "3ABC t"
 }
-@pg.test(sqlstate: "XX000") pub fn fields_are_written_in_their_order() needs { pgood.testing.Server } fails { pgood.Error } { let _ = pgood.testing.Server.value("select trail_backwards()")? }
-@pg.test pub fn views_of_a_value_in_every_form() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select '3 ab c'::trail")? == "-3 false 3:1.5 3:9 c ab"
-    assert pgood.testing.Server.value("select '0'::trail")? == "0 true 0:0.0 0:0 - "
-    let _ = pgood.testing.Server.value("create temp table t (n int, a trail, b tag)")?
-    for how in ["plain", "main", "external", "extended"] { let _ = pgood.testing.Server.value("alter table t alter a set storage $how, alter b set storage $how; insert into t select n, (n || ' ab c')::trail, repeat('é', n)::tag from unnest('{0,1,5,100,500}'::int[]) n")? }
-    assert pgood.testing.Server.value("select count(*) from t where a::text = (n || ' ab c')::trail::text and trail_name(a) = 'ab' and tag_text(b) = repeat('é', n) and same_tag(b)::text = b::text and same_tag(b) = b and tag_hash(same_tag(b)) = tag_hash(b)")? == "20"
-    assert pgood.testing.Server.value("select string_agg(distinct renamed(a, 'x y')::text, ',') from t where n = 5")? == "-5 false 5:5.0 5:30 - x y"
-    assert pgood.testing.Server.value("select tag_text(null) is null")? == "t"
+@pg.test(sqlstate: "XX000") pub fn fields_are_written_in_their_order() needs { aorta.testing.Server } fails { aorta.Error } { let _ = aorta.testing.Server.value("select trail_backwards()")? }
+@pg.test pub fn views_of_a_value_in_every_form() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select '3 ab c'::trail")? == "-3 false 3:1.5 3:9 c ab"
+    assert aorta.testing.Server.value("select '0'::trail")? == "0 true 0:0.0 0:0 - "
+    let _ = aorta.testing.Server.value("create temp table t (n int, a trail, b tag)")?
+    for how in ["plain", "main", "external", "extended"] { let _ = aorta.testing.Server.value("alter table t alter a set storage $how, alter b set storage $how; insert into t select n, (n || ' ab c')::trail, repeat('é', n)::tag from unnest('{0,1,5,100,500}'::int[]) n")? }
+    assert aorta.testing.Server.value("select count(*) from t where a::text = (n || ' ab c')::trail::text and trail_name(a) = 'ab' and tag_text(b) = repeat('é', n) and same_tag(b)::text = b::text and same_tag(b) = b and tag_hash(same_tag(b)) = tag_hash(b)")? == "20"
+    assert aorta.testing.Server.value("select string_agg(distinct renamed(a, 'x y')::text, ',') from t where n = 5")? == "-5 false 5:5.0 5:30 - x y"
+    assert aorta.testing.Server.value("select tag_text(null) is null")? == "t"
 }
-@pg.test pub fn views_are_ordered_field_by_field() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select string_agg(tag_text(x), ' ' order by x) from unnest('{b,ab,aa,\"\"}'::tag[]) x")? == " b aa ab"
-    assert pgood.testing.Server.value("select '2 a'::trail < '1 a' and '2 a c'::trail < '2 a' and '2 a'::trail < '2 b' and '2 b'::trail = '2 b' and '2 b'::trail <> '2 b x'")? == "t"
+@pg.test pub fn views_are_ordered_field_by_field() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select string_agg(tag_text(x), ' ' order by x) from unnest('{b,ab,aa,\"\"}'::tag[]) x")? == " b aa ab"
+    assert aorta.testing.Server.value("select '2 a'::trail < '1 a' and '2 a c'::trail < '2 a' and '2 a'::trail < '2 b' and '2 b'::trail = '2 b' and '2 b'::trail <> '2 b x'")? == "t"
 }
 /// Values that are inline, compressed and outside the row, whose first fields are shorter and longer than what is fetched at first.
-@pg.test pub fn pieces_of_a_value_in_every_form() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = pgood.testing.Server.value("create temp table p (n int, a trail, b tag)")?
-    let methods: [view str] = if pgood.testing.Server.value("select 'lz4' = any(enumvals) from pg_settings where name = 'default_toast_compression'")? == "t" { ["pglz", "lz4"] } else { ["pglz"] }
+@pg.test pub fn pieces_of_a_value_in_every_form() needs { aorta.testing.Server } fails { aorta.Error } {
+    let _ = aorta.testing.Server.value("create temp table p (n int, a trail, b tag)")?
+    let methods: [view str] = if aorta.testing.Server.value("select 'lz4' = any(enumvals) from pg_settings where name = 'default_toast_compression'")? == "t" { ["pglz", "lz4"] } else { ["pglz"] }
     for m in methods { for how in ["plain", "main", "external", "extended"] { if how != "plain" || m == "pglz" {
-        let _ = pgood.testing.Server.value("alter table p alter a set storage $how, alter b set storage $how, alter a set compression $m, alter b set compression $m")?
-        let _ = pgood.testing.Server.value("insert into p select n, (n || ' ' || repeat('ab', n * 20 + 1) || ' c')::trail, repeat('é', n * 3)::tag from unnest('{0,1,5,100,400}'::int[]) n where '$how' <> 'plain' or n < 200")?
+        let _ = aorta.testing.Server.value("alter table p alter a set storage $how, alter b set storage $how, alter a set compression $m, alter b set compression $m")?
+        let _ = aorta.testing.Server.value("insert into p select n, (n || ' ' || repeat('ab', n * 20 + 1) || ' c')::trail, repeat('é', n * 3)::tag from unnest('{0,1,5,100,400}'::int[]) n where '$how' <> 'plain' or n < 200")?
     } } }
-    assert pgood.testing.Server.value("select bool_and(trail_end(a, 2) = replace(a::text, repeat('ab', n * 20 + 1), 'ab')) from p")? == "t"
-    assert pgood.testing.Server.value("select bool_and(tag_piece(b, 0, n * 6) = tag_text(b) and tag_piece(b, n * 6, 0) = '' and (n = 0 or tag_piece(b, n * 6 - 2, 2) = 'é' and tag_piece(b, 2, 4) = 'éé')) from p")? == "t"
-    assert pgood.testing.Server.value("select bool_and(tag_piece_of(b, n, 2) = tag_piece(b, n, 2)) from p where n % 2 = 0 and n > 0")? == "t"
-    assert pgood.testing.Server.value("select tag_piece(null, 0, 1) is null")? == "t"
-    assert pgood.testing.Server.error("select tag_piece('éa', 0, 1)")?.state == pgsys.ERRCODE_DATA_CORRUPTED
-    assert pgood.testing.Server.error("select tag_piece('éa', 2, 2)")?.state == pgsys.ERRCODE_DATA_CORRUPTED
+    assert aorta.testing.Server.value("select bool_and(trail_end(a, 2) = replace(a::text, repeat('ab', n * 20 + 1), 'ab')) from p")? == "t"
+    assert aorta.testing.Server.value("select bool_and(tag_piece(b, 0, n * 6) = tag_text(b) and tag_piece(b, n * 6, 0) = '' and (n = 0 or tag_piece(b, n * 6 - 2, 2) = 'é' and tag_piece(b, 2, 4) = 'éé')) from p")? == "t"
+    assert aorta.testing.Server.value("select bool_and(tag_piece_of(b, n, 2) = tag_piece(b, n, 2)) from p where n % 2 = 0 and n > 0")? == "t"
+    assert aorta.testing.Server.value("select tag_piece(null, 0, 1) is null")? == "t"
+    assert aorta.testing.Server.error("select tag_piece('éa', 0, 1)")?.state == pgsys.ERRCODE_DATA_CORRUPTED
+    assert aorta.testing.Server.error("select tag_piece('éa', 2, 2)")?.state == pgsys.ERRCODE_DATA_CORRUPTED
 }
 /// `-0.0` for `0.0`, and another NaN.
 @pg.fn pub fn other_bits(t: Trail) -> NewTrail { NewTrail { id: t.id, closed: t.closed, xs: [if x == 0.0 { -0.0f64 } else { std.f64.from_bits(0x7ff8000000000001) } for x in t.xs], steps: t.steps.to_vec(), note: if t.note is .Some(n) { .Some(n.to_owned()) } else { .None }, name: t.name.to_owned() } }
 @pg.fn pub fn not_a_number(t: Trail) -> NewTrail { NewTrail { id: t.id, closed: t.closed, xs: [if x == 0.0 { 0.0f64 } else { 0.0f64 / 0.0f64 } for x in t.xs], steps: t.steps.to_vec(), note: .None, name: t.name.to_owned() } }
-@pg.test pub fn equal_values_have_one_hash() needs { pgood.testing.Server } fails { pgood.Error } {
-    let _ = pgood.testing.Server.value("create temp table z as select not_a_number(t::trail) a, other_bits(t::trail) b, t::trail c from unnest('{0,1 a,2 b,3 ab c}'::text[]) t")?
-    assert pgood.testing.Server.value("select string_agg((a = b)::text || (trail_hash(a) = trail_hash(b))::text, ' ') from z")? == "truetrue truetrue truetrue falsefalse"
-    assert pgood.testing.Server.value("select count(distinct trail_hash(c)) from (select c from z union all select t::trail from unnest('{1 ,3 a bc}'::text[]) t) x")? == "6"
+@pg.test pub fn equal_values_have_one_hash() needs { aorta.testing.Server } fails { aorta.Error } {
+    let _ = aorta.testing.Server.value("create temp table z as select not_a_number(t::trail) a, other_bits(t::trail) b, t::trail c from unnest('{0,1 a,2 b,3 ab c}'::text[]) t")?
+    assert aorta.testing.Server.value("select string_agg((a = b)::text || (trail_hash(a) = trail_hash(b))::text, ' ') from z")? == "truetrue truetrue truetrue falsefalse"
+    assert aorta.testing.Server.value("select count(distinct trail_hash(c)) from (select c from z union all select t::trail from unnest('{1 ,3 a bc}'::text[]) t) x")? == "6"
 }
 
 /// `ab` as a tag: which form it is, the number 2, how long `AB` is, `AB`, `ab`. Then what damage can make of it.
-@pg.test pub fn damage_is_an_error() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn damage_is_an_error() needs { aorta.testing.Server } fails { aorta.Error } {
     let good = "'\\x02020000000200000041426162'::bytea"
-    assert pgood.testing.Server.value("select ($good::tag = 'ab')::text || ($good::tag)::text")? == "true2ABab"
+    assert aorta.testing.Server.value("select ($good::tag = 'ab')::text || ($good::tag)::text")? == "true2ABab"
     let bad: Vec<str> = ["set_byte($good, 0, 1)", "set_byte($good, 0, 3)", "set_byte($good, 5, 5)", "set_byte($good, 5, 255)", "set_byte($good, 8, 128)", "set_byte($good, 8, 255)"]
     for n in 0..11 { bad.push("substr($good, 1, $n)") }
     for b in bad { for f in ["x::text", "tag_text(x)", "tag_piece(x, 0, 0)"] {
-        assert pgood.testing.Server.error("select $f from (select ($b)::tag) t(x)")?.state == pgsys.ERRCODE_DATA_CORRUPTED
+        assert aorta.testing.Server.error("select $f from (select ($b)::tag) t(x)")?.state == pgsys.ERRCODE_DATA_CORRUPTED
     } }
 }

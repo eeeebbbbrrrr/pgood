@@ -1,31 +1,31 @@
 namespace wrong
 
-@pg.fn pub fn an_older_batch(cx: pgood.Context) -> Option<i32> needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn an_older_batch(cx: aorta.Context) -> Option<i32> needs { aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let c = cx.cursor("select 1", ())?
     defer c.close()
     let first = c.fetch(1)?
     let second = c.fetch(1)?
     if second.is_empty() { first[0].get(1)? } else { .None }
 }
-@pg.fn pub fn after_it_moved(cx: pgood.Context) -> Option<i32> needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn after_it_moved(cx: aorta.Context) -> Option<i32> needs { aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let c = cx.scroll_cursor("select 1", ())?
     defer c.close()
     let first = c.fetch(1)?
     c.move_to(0)?
     first[0].get(1)?
 }
-@pg.fn pub fn after_it_closed(cx: pgood.Context) -> Option<i32> needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn after_it_closed(cx: aorta.Context) -> Option<i32> needs { aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let c = cx.cursor("select 1", ())?
     let rows = c.fetch(1) catch { e => { c.close(); fail move e } }
     c.close()
     rows[0].get(1)?
 }
-@pg.fn pub fn never_ended(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn never_ended(cx: aorta.Context) needs { aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let c = cx.cursor("select 1", ())?
 }
-@pg.fn pub fn kept_from_a_loop(cx: pgood.Context) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
-    let all: Vec<pgood.Text> = []
-    cx.each("select 'a'", ()) { r => if r.get<pgood.Text>(1)? is .Some(t) { all.push(t) } }?
+@pg.fn pub fn kept_from_a_loop(cx: aorta.Context) -> i64 needs { aorta.Spi, aorta.Mem } fails { aorta.Error } {
+    let all: Vec<aorta.Text> = []
+    cx.each("select 'a'", ()) { r => if r.get<aorta.Text>(1)? is .Some(t) { all.push(t) } }?
     all.len().to_i64()
 }
 

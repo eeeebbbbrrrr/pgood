@@ -132,55 +132,55 @@ pub fn Owns.sql(o: Owns, t: str) -> Option<Type> {
 }
 
 /// Blood for a `str` that is the text `v`. `keep`: whether it must be a copy. `true`, `false`, or a name for one of them.
-pub fn owned(v: str, keep: str) -> str { if keep == "false" { "pgood.lent($v)" } else if keep == "true" { "$v.to_owned()" } else { "(if $keep { $v.to_owned() } else { pgood.lent($v) })" } }
+pub fn owned(v: str, keep: str) -> str { if keep == "false" { "aorta.lent($v)" } else if keep == "true" { "$v.to_owned()" } else { "(if $keep { $v.to_owned() } else { aorta.lent($v) })" } }
 /// Blood that makes a `t` of the word `w`, which is not NULL. `keep` is for the texts in it.
 pub fn Owns.reads(o: Owns, typ: str, w: str, keep: str) -> str {
     let t = unviewed(typ)
     let lent = typ.starts_with("view ")
     if o.form(t) is .Some(f) {
         let name = joined_name(t)
-        return match f { .Fixed { .. } => "pgood.fixed_in<$t>($w)", .Laid { layout } => o.laid_word(t, layout, w), .Packed { .. } => "pgood.packed_in<$t>(pgood.value<pgood.Bytea>(cx_, $w).as_bytes()?)?", .Enum { .. } => "${name}_in(pgood.label_in(cx_, $w)?)?", .Composite { .. } => "${name}_in(cx_, $w, $keep)?", .Domain { base } => "${name}_in(${o.reads(base, w, keep)})?" }
+        return match f { .Fixed { .. } => "aorta.fixed_in<$t>($w)", .Laid { layout } => o.laid_word(t, layout, w), .Packed { .. } => "aorta.packed_in<$t>(aorta.value<aorta.Bytea>(cx_, $w).as_bytes()?)?", .Enum { .. } => "${name}_in(aorta.label_in(cx_, $w)?)?", .Composite { .. } => "${name}_in(cx_, $w, $keep)?", .Domain { base } => "${name}_in(${o.reads(base, w, keep)})?" }
     }
-    if t == "str" { let v = "pgood.value<pgood.Text>(cx_, $w).as_str()?"
+    if t == "str" { let v = "aorta.value<aorta.Text>(cx_, $w).as_str()?"
         return if lent { v } else { owned(v, keep) } }
-    if t == "[u8]" || t == "Vec<u8>" { return "pgood.value<pgood.Bytea>(cx_, $w).as_bytes()?${if t == "[u8]" { "" } else { ".to_vec()" }}" }
-    if t == "pgood.Name" { return "pgood.Name.from_datum(cx_, pgsys.Datum { v: $w })" }
-    if handle(t) is .Some((_, name, as_)) { return "pgood.value<pgood.$name>(cx_, $w)$as_" }
+    if t == "[u8]" || t == "Vec<u8>" { return "aorta.value<aorta.Bytea>(cx_, $w).as_bytes()?${if t == "[u8]" { "" } else { ".to_vec()" }}" }
+    if t == "aorta.Name" { return "aorta.Name.from_datum(cx_, pgsys.Datum { v: $w })" }
+    if handle(t) is .Some((_, name, as_)) { return "aorta.value<aorta.$name>(cx_, $w)$as_" }
     // SQL keeps 12 bytes of it, and the struct has 16.
-    if t == "pgsys.TimeTzADT" { return "pgood.timetz_in($w)" }
-    if struct_of(t).is_some() { return "pgood.fixed_in<$t>($w)" }
-    if by_value(t).is_some() || moment(t).is_some() { return "pgood.value<$t>(cx_, $w)" }
+    if t == "pgsys.TimeTzADT" { return "aorta.timetz_in($w)" }
+    if struct_of(t).is_some() { return "aorta.fixed_in<$t>($w)" }
+    if by_value(t).is_some() || moment(t).is_some() { return "aorta.value<$t>(cx_, $w)" }
     let e = list_of(t) ?? ""
-    let (one, null) = match inside(e, "Option<", ">") { .Some(x) => (".Some(${o.reads(x, "w", keep)})", ".None"), .None => (o.reads(e, "w", keep), "fail pgood.null_element()") }
-    "{ let a_ = pgood.walk_in($w)?; let l_: Vec<$e> = Vec.with_capacity(a_.len); for _ in 0..a_.len { l_.push(match a_.next() { .Some(w) => $one, .None => $null }) }; l_ }"
+    let (one, null) = match inside(e, "Option<", ">") { .Some(x) => (".Some(${o.reads(x, "w", keep)})", ".None"), .None => (o.reads(e, "w", keep), "fail aorta.null_element()") }
+    "{ let a_ = aorta.walk_in($w)?; let l_: Vec<$e> = Vec.with_capacity(a_.len); for _ in 0..a_.len { l_.push(match a_.next() { .Some(w) => $one, .None => $null }) }; l_ }"
 }
 /// Blood that makes a word of `x`, which is a `t` and not an Option. `oid`: the SQL type that it must have.
 pub fn Owns.writes(o: Owns, typ: str, x: str, oid: str) -> str {
     let t = unviewed(typ)
     if o.made.lookup(t) is .Some(of) { return o.writes(of, x, oid) }
-    if o.form(t) is .Some(f) { return match f { .Domain { base } => o.writes(base, x, oid), .Fixed { .. } => "pgood.fixed_out($x)?", .Laid { layout } => laid_out(layout, x), .Packed { .. } => "pgood.packed_out($x)?", _ => "${joined_name(t)}_out($x, $oid)?" } }
+    if o.form(t) is .Some(f) { return match f { .Domain { base } => o.writes(base, x, oid), .Fixed { .. } => "aorta.fixed_out($x)?", .Laid { layout } => laid_out(layout, x), .Packed { .. } => "aorta.packed_out($x)?", _ => "${joined_name(t)}_out($x, $oid)?" } }
     if handle(t) is .Some((_, _, as_)) { return if as_.is_empty() { "$x.datum().v" } else { "$x.text().datum().v" } }
-    if struct_of(t).is_some() { return "pgood.fixed_out($x)?" }
-    if moment(t).is_some() { return "(pgood.word_of($x)? ?? 0)" }
+    if struct_of(t).is_some() { return "aorta.fixed_out($x)?" }
+    if moment(t).is_some() { return "(aorta.word_of($x)? ?? 0)" }
     match t {
         "i8" => return "($x.to_i64().to_u64() & 255)"
-        "str" => return "pgood.text_out($x)?", "[u8]" | "Vec<u8>" => return "pgood.bytes_out($x)?", "pgsys.Oid" => return "$x.v.to_u64()"
+        "str" => return "aorta.text_out($x)?", "[u8]" | "Vec<u8>" => return "aorta.bytes_out($x)?", "pgsys.Oid" => return "$x.v.to_u64()"
         "bool" => return "(if $x { 1u64 } else { 0u64 })", "f64" => return "$x.to_bits()", "f32" => return "$x.to_bits().to_u64()", "i64" => return "$x.to_u64()", "i16" | "i32" => return "$x.to_i64().to_u64()", _ => {}
     }
     let e = list_of(t) ?? ""
-    "{ let a_ = pgood.items_of($oid)?; for y in $x { ${o.pushes(e)} }; a_.done()? }"
+    "{ let a_ = aorta.items_of($oid)?; for y in $x { ${o.pushes(e)} }; a_.done()? }"
 }
 /// Blood that adds the element `y`, which is an `e`, to `a_`.
 priv fn Owns.pushes(o: Owns, e: str) -> str {
     match inside(e, "Option<", ">") { .Some(y) => "match y { .Some(y) => a_.push(${o.writes(y, "y", "a_.oid")}), .None => a_.push_null() }", .None => "a_.push(${o.writes(e, "y", "a_.oid")})" }
 }
 /// A list of rows, which all have the length that their type says: an array of two dimensions. Only as a result, because an
-/// array that comes from SQL can have any shape: `pgood.Array` tells it.
+/// array that comes from SQL can have any shape: `aorta.Array` tells it.
 pub fn Owns.table(o: Owns, t: str) -> Option<Given> {
     let row = inside(list_of(t)?, "[", "]")?
     let at = row.find(";") catch { _ => return .None }
     let (e, n) = (row[0..at].trim().clone(), row[at + 1..row.len()].trim().clone())
-    let g = word("", "{ let a_ = pgood.items_of(oid_)?; for y in x { for y in y { ${o.pushes(e)} } }; a_.table($n)? }", true)
+    let g = word("", "{ let a_ = aorta.items_of(oid_)?; for y in x { for y in y { ${o.pushes(e)} } }; a_.table($n)? }", true)
     g.sql = o.sql("Vec<$e>")?
     g.typed = true
     .Some(g)
@@ -202,16 +202,16 @@ pub fn Owns.functions(o: Owns) -> str {
     }) } }
     out
 }
-const MAY: str = "needs { pgsys.Raw, pgood.Mem } fails { pgood.Error }"
+const MAY: str = "needs { pgsys.Raw, aorta.Mem } fails { aorta.Error }"
 priv fn enum_functions(p: str, labels: Vec<Label>) -> str {
     let name = joined_name(p)
     let (reads, writes) = ("", "")
-    let rest = "_ => fail pgood.Error.new(pgsys.ERRCODE_INVALID_TEXT_REPRESENTATION, \"`$p` has no variant for the label \\\"$$label\\\"\")"
+    let rest = "_ => fail aorta.Error.new(pgsys.ERRCODE_INVALID_TEXT_REPRESENTATION, \"`$p` has no variant for the label \\\"$$label\\\"\")"
     for l in labels {
         if l.other { rest = "_ => .${l.variant}${if l.field.is_empty() { "" } else { "(label.to_owned())" }}" } else { reads.push("        \"${escaped(l.sql)}\" => .${l.variant}\n") }
         writes.push("        .${l.variant}${if l.field.is_empty() { "" } else { "(label)" }} => ${if l.field.is_empty() { "\"${escaped(l.sql)}\"" } else { "label" }}\n")
     }
-    "\nfn ${name}_in(label: str) -> $p $MAY {\n    match label {\n$reads        $rest\n    }\n}\nfn ${name}_out(x: $p, oid: u32) -> u64 $MAY {\n    pgood.label_out(oid, match x {\n$writes    })?\n}\n"
+    "\nfn ${name}_in(label: str) -> $p $MAY {\n    match label {\n$reads        $rest\n    }\n}\nfn ${name}_out(x: $p, oid: u32) -> u64 $MAY {\n    aorta.label_out(oid, match x {\n$writes    })?\n}\n"
 }
 fn escaped(s: str) -> str { s.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "$$$$") }
 priv fn Owns.composite_functions(o: Owns, p: str, fields: Vec<Field>) -> str {
@@ -224,14 +224,14 @@ priv fn Owns.composite_functions(o: Owns, p: str, fields: Vec<Field>) -> str {
         reads.push("        ${f.name}: $read\n")
         puts.push("    ${o.puts(f.typ, "x.${f.name}", "r", i)}\n")
     }
-    "\nfn ${name}_in(cx_: pgood.Context, w: u64, keep: bool) -> $p $MAY {\n    let r = pgood.row_in(cx_, w, $names)?\n    $p {\n$reads    }\n}\nfn ${name}_put(x: $p, mut r: pgood.Record) $MAY {\n$puts}\nfn ${name}_out(x: $p, oid: u32) -> u64 $MAY {\n    let r = pgood.record_of(oid, $names)?\n    ${name}_put(x, mut r)?\n    r.done()?\n}\n"
+    "\nfn ${name}_in(cx_: aorta.Context, w: u64, keep: bool) -> $p $MAY {\n    let r = aorta.row_in(cx_, w, $names)?\n    $p {\n$reads    }\n}\nfn ${name}_put(x: $p, mut r: aorta.Record) $MAY {\n$puts}\nfn ${name}_out(x: $p, oid: u32) -> u64 $MAY {\n    let r = aorta.record_of(oid, $names)?\n    ${name}_put(x, mut r)?\n    r.done()?\n}\n"
 }
 /// Blood that puts `x`, which can be an Option, into column `i` of the record `r`. A column that gets nothing is NULL.
 pub fn Owns.puts(o: Owns, typ: str, x: str, r: str, i: u64) -> str {
     match inside(typ, "Option<", ">") { .Some(t) => "if $x is .Some(v) { $r.put($i, ${o.writes(t, "v", "$r.oid($i)")}) }", .None => "$r.put($i, ${o.writes(typ, x, "$r.oid($i)")})" }
 }
 priv fn domain_function(p: str, base: str) -> str {
-    "\nfn ${joined_name(p)}_in(x: $base) -> $p fails { pgood.Error } {\n    match $p.check(x) { .Some(x) => x, .None => fail pgood.outside(\"$p\") }\n}\n"
+    "\nfn ${joined_name(p)}_in(x: $base) -> $p fails { aorta.Error } {\n    match $p.check(x) { .Some(x) => x, .None => fail aorta.outside(\"$p\") }\n}\n"
 }
 
 /// The rows that a function gives through its last parameter, `row: (i32, Option<str>) -> () fails E`: the types of
@@ -257,11 +257,11 @@ pub fn Owns.fields(o: Owns, columns: Vec<str>) -> Option<Vec<Field>> { if column
 pub fn Owns.set(o: Owns, columns: Vec<str>) -> (str, str) {
     if o.fields(columns) is .Some(all) {
         let names = std.text.join(["\"${f.name}\"" for f in all], ", ")
-        return ("let s_ = pgood.set_of(set_, [$names], true)?; ", "{ x0 => s_.row(); ${joined_name(columns[0])}_put(x0, mut s_.r)?; s_.push()? }")
+        return ("let s_ = aorta.set_of(set_, [$names], true)?; ", "{ x0 => s_.row(); ${joined_name(columns[0])}_put(x0, mut s_.r)?; s_.push()? }")
     }
     let heavy = columns.any { c => by_value(inside(c, "Option<", ">") ?? c).is_none() }
     let puts = [o.puts(columns[i], "x$i", "s_.r", i) for i in 0..columns.len()]
-    ("let s_ = pgood.set_of(set_, [], $heavy)?; ", "{ ${std.text.join(["x$i" for i in 0..columns.len()], ", ")} => s_.row(); ${std.text.join(puts, "; ")}; s_.push()? }")
+    ("let s_ = aorta.set_of(set_, [], $heavy)?; ", "{ ${std.text.join(["x$i" for i in 0..columns.len()], ", ")} => s_.row(); ${std.text.join(puts, "; ")}; s_.push()? }")
 }
 /// `T` of `Vec<T>` or `[T]`.
 priv fn list_of(t: str) -> Option<str> { if inside(t, "Vec<", ">") is .Some(e) { .Some(e) } else { inside(t, "[", "]") } }

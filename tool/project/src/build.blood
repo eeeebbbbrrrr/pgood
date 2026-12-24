@@ -3,7 +3,7 @@ namespace project
 
 /// `flags`: the C compiler, and what it needs to compile against them. `blood`: Blood, told to use that compiler.
 pub struct Bindings { pub dir: str, pub flags: Vec<str>, pub blood: Vec<str> }
-/// Whether everything is made for AddressSanitizer. PGOOD_ASAN asks for it, with the path of clang's library for that. Ours: 06,
+/// Whether everything is made for AddressSanitizer. AORTA_ASAN asks for it, with the path of clang's library for that. Ours: 06,
 /// section 9.4.
 priv fn Bindings.asan(b: Bindings) -> bool { b.flags.contains(ASAN[0]) }
 priv const ASAN: [str; 2] = ["-fsanitize=address", "-shared-libasan"]
@@ -20,7 +20,7 @@ pub fn bindings(p: base.Paths, i: postgres.Install, more: bindgen.More) -> Bindi
     parts.push(reviewed.clone())
     let macros = base.read("${base.above(p.rules)}/macros.txt")?
     parts.push(macros.clone())
-    let asan = std.sys.Env.var("PGOOD_ASAN") is .Some(_)
+    let asan = std.sys.Env.var("AORTA_ASAN") is .Some(_)
     if asan { parts.push("asan") }
     if more != (bindgen.More {}) {
         for h in more.headers { parts.push(h.clone()) }
@@ -40,8 +40,8 @@ pub fn bindings(p: base.Paths, i: postgres.Install, more: bindgen.More) -> Bindi
             _ => fail base.Stop { code: 4, why: "cannot make bindings for ${i.version}: clang's output is not what was expected; see $dir" }
         } { std.sys.Stdio.eprintln(l) }
         link.compile(b.flags, "$dir/shims.c", "$dir/wrappers.o", [])?
-        link.compile(b.flags, "$dir/pgood.c", "$dir/pgood.o", [])?
-        link.compile(b.flags, "$dir/pgood.c", "$dir/pgood-test.o", ["-DCopyErrorData=pgood_copy", "-Dpgood_trapped=pgood_trapped_once"])?
+        link.compile(b.flags, "$dir/aorta.c", "$dir/aorta.o", [])?
+        link.compile(b.flags, "$dir/aorta.c", "$dir/aorta-test.o", ["-DCopyErrorData=aorta_copy", "-Daorta_trapped=aorta_trapped_once"])?
         link.compile(b.flags, "$dir/fault.c", "$dir/fault.o", [])?
     }?
     b
@@ -61,7 +61,7 @@ priv fn included(clang: str, i: postgres.Install, more: bindgen.More) -> Vec<str
         std.sys.arg(mut c, file)
         c.stdout = .Capture; c.stderr = .Capture
         let r = std.sys.Process.run_status(c)?
-        if !(r.status is .Code(0)) { fail base.Stop { code: 2, why: "pgood.toml: [bindings] headers: $file does not compile\n${r.stderr}" } }
+        if !(r.status is .Code(0)) { fail base.Stop { code: 2, why: "aorta.toml: [bindings] headers: $file does not compile\n${r.stderr}" } }
         for w in r.stdout.replace("\\\n", " ").split_whitespace() { if w.contains("/") && !w.starts_with("${i.include_dir}/") && !out.any({ o => o == w }) { out.push(w.clone()) } }
     }
     out
@@ -168,7 +168,7 @@ pub fn Projected.leave(mut w: Projected, m: Plan, all: Vec<Fault>) -> bool {
     let before = w.plain.len()
     for f in all { for (file, l) in m.compared { if file == f.file && l.from <= f.line && f.line <= l.to { w.plain.push((file.clone(), f.line)) } } }
     // Or something else calls a test, and does not have what its signature got.
-    if w.plain.len() == before && all.any({ f => f.why.contains("pgood.testing.Asserts") }) { for (file, l) in m.compared { w.plain.push((file.clone(), l.from)) } }
+    if w.plain.len() == before && all.any({ f => f.why.contains("aorta.testing.Asserts") }) { for (file, l) in m.compared { w.plain.push((file.clone(), l.from)) } }
     w.plain.len() > before
 }
 pub fn Projected.text(w: Projected, file: str) -> str {
@@ -189,7 +189,7 @@ priv fn callbacks(w: Projected, i: postgres.Install, paths: base.Paths, sources:
 
 /// Everything that is written for one major before any compiler runs. `testing` adds the @pg.test functions.
 pub struct Plan { pub major: u32, pub testing: bool, pub sources: Vec<(str, str)>, pub glue: schema.Glue, pub symbols: Vec<str>, pub script: str, pub control: str, pub compared: Vec<(str, source.Lines)>
-    /// Where what is in the glue comes from, for `pgood expand`.
+    /// Where what is in the glue comes from, for `aorta expand`.
     pub origins: Vec<schema.Origin>
     pub settings: Vec<schema.Setting>
     /// It has hooks, so its library must be loaded where they are to work.
@@ -206,7 +206,7 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
         for l in lines { compared.push((name.clone(), l)) }
     } }
     let j = callbacks(w, i, paths, sources)?
-    if j.callbacks != "" { sources.push(("src/pgood_callbacks.blood", j.callbacks.clone())) }
+    if j.callbacks != "" { sources.push(("src/aorta_callbacks.blood", j.callbacks.clone())) }
     let more = schema.Added { blood: j.blood.clone(), c: j.c.clone(), entries: j.entries.clone(), layers: j.layers.clone(), init: j.init.clone() }
     let here = w.items.filter { e => e.gate.has(i.major.to_u64()) && (testing || e.role != .Test && e.role != .Bench) }
     let items: Vec<source.Item> = []
@@ -247,12 +247,12 @@ priv fn faults_of(all: Vec<schema.Problem>, w: Projected) -> Faults { Faults { a
 /// `debug`: a directory with the line numbers of a `Package`.
 pub struct Built { pub library: str, pub debug: str, pub files: Vec<str>, pub tests: str, pub workspace: str, pub fresh: bool }
 
-priv fn home(p: Project, major: u32) -> str { "${p.root}/.pgood/pg$major" }
+priv fn home(p: Project, major: u32) -> str { "${p.root}/.aorta/pg$major" }
 /// The file to lock around `check`, `build` and any use of what they made. Tests have their own files, so that a test run
-/// does not hold up `pgood run`.
+/// does not hold up `aorta run`.
 pub fn lock_for(p: Project, major: u32, testing: bool) -> str needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
     std.sys.Fs.make_dir_all(home(p, major))?
-    base.put("${p.root}/.pgood/.gitignore", "*\n")?
+    base.put("${p.root}/.aorta/.gitignore", "*\n")?
     "${home(p, major)}/${if testing { "test" } else { "build" }}.lock"
 }
 
@@ -271,7 +271,7 @@ priv fn assemble_in(p: Project, m: Plan, paths: base.Paths, b: Bindings, ws: str
     if m.testing { for f in base.files_in(paths.testing)? { generated.push(("src/$f", base.read("${paths.testing}/$f")?)) } }
     sync("$ws/pgsys", generated)?
     sync("$ws/${p.name}", m.sources)?
-    let manifest = "Package {\n    name: \"glue\"\n    src: \"src\"\n    deps: [Dep { name: \"pgsys\", allow_ffi: true }, Dep { name: \"${p.name}\", allow_ffi: true }]\n    ffi: Ffi { symbols: [\"pgood_*\", \"entry_*\"${std.text.join([", \"$s\"" for s in m.symbols], "")}] }\n}\n"
+    let manifest = "Package {\n    name: \"glue\"\n    src: \"src\"\n    deps: [Dep { name: \"pgsys\", allow_ffi: true }, Dep { name: \"${p.name}\", allow_ffi: true }]\n    ffi: Ffi { symbols: [\"aorta_*\", \"entry_*\"${std.text.join([", \"$s\"" for s in m.symbols], "")}] }\n}\n"
     sync("$ws/glue", [("package.blood", manifest), ("src/glue.blood", m.glue.blood.clone())])?
     let verify = uses_verify(base.read("${p.root}/package.blood")?)
     if verify { sync("$ws/verify", paths.verify()?)? }
@@ -293,7 +293,7 @@ priv fn Plan.extra(m: Plan, c: schema.Control, how: Mode) -> Vec<(str, str)> {
     if m.testing || how == .Dev { for (v, text) in m.past.released { if v != c.version { out.push(("${c.name}--$v.sql", c.installed(text))) } } }
     out
 }
-/// Names all that a stage reads. The bindings' own name covers the install, the runtime and pgood itself.
+/// Names all that a stage reads. The bindings' own name covers the install, the runtime and aorta itself.
 priv fn key(p: Project, m: Plan, b: Bindings, what: str) -> str needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
     let parts: Vec<str> = [what.clone(), b.dir.clone(), m.glue.blood.clone(), m.glue.c.clone(), m.glue.tests.clone(), std.text.join(m.glue.exports, " "), m.script.clone(), m.control.clone()]
     for (name, text) in m.extra(p.settings.control, .Dev) { parts.push(name.clone()); parts.push(text.clone()) }
@@ -317,22 +317,22 @@ priv fn blood(p: Project, w: Projected, m: Plan, b: Bindings, ws: str, args: Vec
     for a in args { argv.push(a.clone()) }
     let c = std.sys.argv_command(argv)
     c.stdout = .Capture; c.stderr = .Capture; c.cwd = ws.clone()
-    let r = std.sys.Process.run_status(c) catch { e => fail base.Stop { code: 3, why: "cannot run blood: ${std.text.show(e)}. tool/blood/README.md says how to get the Blood that PGOOD needs" } }
+    let r = std.sys.Process.run_status(c) catch { e => fail base.Stop { code: 3, why: "cannot run blood: ${std.text.show(e)}. tool/blood/README.md says how to get the Blood that Aorta needs" } }
     if r.status is .Code { code: 0 } { return }
     let all = faults_in(r.stdout, p.name, m.glue.blood, w)
     if all.is_empty() && args[0] == "check" && r.stdout.contains("\"error\":\"empty_selection\"") { return }       // only SQL, and no Blood to look at
     if all.is_empty() { fail base.Stop { code: 4, why: "pg${m.major}: blood ${args[0]} ${no_result(r.status, r.stdout, r.stderr)}" } }
     if all.any({ f => ["linear_not_consumed", "type_mismatch", "dot_call", "argument_arity_mismatch", "trait_impl", "type_argument", "view_escapes", "ownership"].any { c => f.code == c } }) {
-        let (pgapi, pgood) = ("", "")
+        let (pgapi, aorta) = ("", "")
         for f in base.files_in("$ws/pgsys/src") catch { _ => [] } {
             let text = base.read("$ws/pgsys/src/$f")?
-            if f.starts_with("pgapi") { pgapi.push(text) } else if text.contains("namespace pgood\n") { pgood.push(text) }
+            if f.starts_with("pgapi") { pgapi.push(text) } else if text.contains("namespace aorta\n") { aorta.push(text) }
         }
-        all = [with_query(with_wanted(with_call(with_ending(f, pgapi, w), pgapi), pgapi, w.text(f.file)), w.text(f.file), pgood) for f in all]
+        all = [with_query(with_wanted(with_call(with_ending(f, pgapi, w), pgapi), pgapi, w.text(f.file)), w.text(f.file), aorta) for f in all]
     }
-    if all.any({ f => f.code == "unbound_name" && f.why.starts_with("pgood.") }) {
+    if all.any({ f => f.code == "unbound_name" && f.why.starts_with("aorta.") }) {
         let own: Vec<str> = []
-        for f in base.files_in("$ws/pgsys/src") catch { _ => [] } { let text = base.read("$ws/pgsys/src/$f")?; if text.contains("namespace pgood\n") { for n in names_of(text) { own.push(n.clone()) } } }
+        for f in base.files_in("$ws/pgsys/src") catch { _ => [] } { let text = base.read("$ws/pgsys/src/$f")?; if text.contains("namespace aorta\n") { for n in names_of(text) { own.push(n.clone()) } } }
         all = [with_near(f, own) for f in all]
     }
     fail Faults { all: [with_moved(with_commit(f)) for f in all] }
@@ -348,7 +348,7 @@ pub fn check(p: Project, w: Projected, m: Plan, paths: base.Paths, b: Bindings) 
     true
 }
 /// What Blood says about the author's functions when the annotations have mistakes and there is no glue: otherwise it would be
-/// told only when those are gone. What pgood would have added is missing here, so only mistakes that cannot come from that are told,
+/// told only when those are gone. What aorta would have added is missing here, so only mistakes that cannot come from that are told,
 /// and none at a line that has one already.
 pub fn alone(p: Project, w: Projected, major: u32, told: Vec<Fault>, paths: base.Paths, b: Bindings) -> Vec<Fault> needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
     let glue = schema.Glue { blood: "namespace glue\npub fn nothing() { }\n" }      // Blood refuses to check a package with nothing in it
@@ -356,7 +356,7 @@ pub fn alone(p: Project, w: Projected, major: u32, told: Vec<Fault>, paths: base
     let all: Vec<Fault> = []
     try { checked_in(p, w, m, b, assemble_in(p, m, paths, b, "${home(p, major)}/alone-ws")?)? } catch { Faults { all: found } => all = found, base.Stop { .. } => {}, _ => ? }
     let sure: Vec<str> = ["type_mismatch", "convention_mismatch", "unhandled_failure", "view_escapes", "linear_not_consumed", "use_after_move", "argument_arity_mismatch", "invalid_operator", "non_exhaustive_match", "unknown_field", "extra_struct_field"]
-    // What pgood adds is called `Type.name`. So a plain name is the author's, unless it is in a file that is missing here.
+    // What aorta adds is called `Type.name`. So a plain name is the author's, unless it is in a file that is missing here.
     let whole = w.sources.len() + 1 == w.files.len()
     all.filter { f => (sure.contains(f.code) || whole && f.code == "unbound_name" && !f.why.split(" is not bound")[0].contains(".")) && f.file.starts_with("src/") && !(told.any { t => t.file == f.file && t.line == f.line }) }
 }
@@ -392,7 +392,7 @@ priv fn declared(text: str) -> str {
 }
 
 /// The test version, ready to be compiled without its C. `blood check` neither uses a generic function with the types that it
-/// is called with, nor reads the manifest, so `pgood check` compiles too. That takes no longer than the check, and `pgood
+/// is called with, nor reads the manifest, so `aorta check` compiles too. That takes no longer than the check, and `aorta
 /// test` starts from it.
 pub struct Whole { m: Plan, b: Bindings, ws: str, out: str, key: str, pub done: bool }
 pub fn whole_of(p: Project, w: Projected, i: postgres.Install, paths: base.Paths, b: Bindings) -> Whole needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { base.Stop, Faults, std.sys.IoError } {
@@ -448,8 +448,8 @@ pub fn build(p: Project, w: Projected, m: Plan, paths: base.Paths, i: postgres.I
         std.sys.Fs.write(archive, replaced(std.sys.Fs.read(archive)?, std.bytes.of_str(here), std.bytes.of_str(there)))?
     }
     base.put("$out/obj/entries.c", m.glue.c)?
-    link.compile(b.flags, "$out/obj/entries.c", "$out/obj/entries.o", ["-ffile-prefix-map=$out/obj/=", "-ffile-prefix-map=${i.include_dir}/=postgres/", "-ffile-prefix-map=${paths.shared}/=pgood/", "-fdebug-compilation-dir=/${p.name}", if how == .Package { "-g" } else { "-g0" }])?
-    link.link(b.flags[0], "${i.bin}/postgres", m.glue.exports, if m.testing { ["${b.dir}/pgood-test.o", "${b.dir}/fault.o", "${b.dir}/wrappers.o", "$out/obj/entries.o", archive.clone()] } else { ["${b.dir}/pgood.o", "${b.dir}/wrappers.o", "$out/obj/entries.o", archive.clone()] }, library, inlines, if b.asan() { [f.clone() for f in ASAN] } else { [] })?
+    link.compile(b.flags, "$out/obj/entries.c", "$out/obj/entries.o", ["-ffile-prefix-map=$out/obj/=", "-ffile-prefix-map=${i.include_dir}/=postgres/", "-ffile-prefix-map=${paths.shared}/=aorta/", "-fdebug-compilation-dir=/${p.name}", if how == .Package { "-g" } else { "-g0" }])?
+    link.link(b.flags[0], "${i.bin}/postgres", m.glue.exports, if m.testing { ["${b.dir}/aorta-test.o", "${b.dir}/fault.o", "${b.dir}/wrappers.o", "$out/obj/entries.o", archive.clone()] } else { ["${b.dir}/aorta.o", "${b.dir}/wrappers.o", "$out/obj/entries.o", archive.clone()] }, library, inlines, if b.asan() { [f.clone() for f in ASAN] } else { [] })?
     if how == .Package { link.split(library, r.debug)? }
     // A version that was renamed must not stay beside the new one.
     for e in std.sys.Fs.list(out)? { if e.name.ends_with(".sql") || e.name.ends_with(".control") { std.sys.Fs.remove("$out/${e.name}")? } }
@@ -473,7 +473,7 @@ priv fn sync(dir: str, files: Vec<(str, str)>) needs { std.sys.Fs } fails { base
     for f in base.files_in(dir)? { if !wanted.contains(f) { std.sys.Fs.remove("$dir/$f")? } }
 }
 
-/// Whether the author's package has `Dep { name: "verify" }`, without a source. As with `pgsys`, pgood has it.
+/// Whether the author's package has `Dep { name: "verify" }`, without a source. As with `pgsys`, aorta has it.
 priv fn uses_verify(manifest: str) -> bool { manifest.replace(" ", "").replace("\n", "").contains("Dep{name:\"verify\"}") }
 
 /// Fetches the Blood packages that the author's package.lock names, and writes that file if the project has none yet.

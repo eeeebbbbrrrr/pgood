@@ -1,14 +1,14 @@
 namespace wrong
 
-@pg.fn pub fn a_function(mut p: pgood.Procedure) { }
-@pg.fn(procedure, search_path: "pg_catalog") pub fn with_a_path(mut p: pgood.Procedure) { }
-@pg.fn(procedure) pub fn two_contexts(cx: pgood.Context, mut p: pgood.Procedure) { }
-@pg.fn(procedure) pub fn any_value(mut p: pgood.Procedure, a: pgood.Any) { }
-@pg.test pub fn a_test(mut p: pgood.Procedure) { }
+@pg.fn pub fn a_function(mut p: aorta.Procedure) { }
+@pg.fn(procedure, search_path: "pg_catalog") pub fn with_a_path(mut p: aorta.Procedure) { }
+@pg.fn(procedure) pub fn two_contexts(cx: aorta.Context, mut p: aorta.Procedure) { }
+@pg.fn(procedure) pub fn any_value(mut p: aorta.Procedure, a: aorta.Any) { }
+@pg.test pub fn a_test(mut p: aorta.Procedure) { }
 
-// check src/wrong.blood:3:26: only a procedure can commit: write `@pg.fn(procedure)`. A function takes a `pgood.Context` [PG0105]
-// check src/wrong.blood:4:65: Postgres lets no procedure commit that is `security_definer` or has a `search_path`. Take a `pgood.Context`, or write the schemas into the queries [PG0106]
-// check src/wrong.blood:5:58: a `pgood.Procedure` has the context: `p.cx()`. What is read in another one would not end with the transaction [PG0106]
-// check src/wrong.blood:6:60: a procedure that commits takes no `pgood.Any`: its value can be stored in a table that changes meanwhile [PG0105]
-// check src/wrong.blood:7:24: only a procedure can commit: write `@pg.fn(procedure)`. A function takes a `pgood.Context` [PG0105]
+// check src/wrong.blood:3:26: only a procedure can commit: write `@pg.fn(procedure)`. A function takes an `aorta.Context` [PG0105]
+// check src/wrong.blood:4:65: Postgres lets no procedure commit that is `security_definer` or has a `search_path`. Take an `aorta.Context`, or write the schemas into the queries [PG0106]
+// check src/wrong.blood:5:58: an `aorta.Procedure` has the context: `p.cx()`. What is read in another one would not end with the transaction [PG0106]
+// check src/wrong.blood:6:60: a procedure that commits takes no `aorta.Any`: its value can be stored in a table that changes meanwhile [PG0105]
+// check src/wrong.blood:7:24: only a procedure can commit: write `@pg.fn(procedure)`. A function takes an `aorta.Context` [PG0105]
 

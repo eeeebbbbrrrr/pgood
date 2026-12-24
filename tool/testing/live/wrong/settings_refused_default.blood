@@ -1,6 +1,6 @@
 namespace wrong
 
-pub fn even(n: i32) fails { pgood.Error } { if n % 2 != 0 { fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "$n is odd") } }
+pub fn even(n: i32) fails { aorta.Error } { if n % 2 != 0 { fail aorta.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "$n is odd") } }
 @pg.settings pub service S {
     @pg.guc(default: 3, check: even) fn pairs() -> i32;
 }

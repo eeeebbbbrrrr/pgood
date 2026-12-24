@@ -27,7 +27,7 @@ priv fn crossing(m: headers.Model, f: headers.Facts, t: headers.CType, mut need:
 }
 
 pub fn emit_calls(m: headers.Model, f: headers.Facts, exports: Set<str>, umbrella: str, rules: Rules, mut need: Needed) -> Calls {
-    let o = Calls { services: "namespace pgsys\n", wrappers: "namespace pgsys\n", shims: "#include \"$umbrella\"\n#include \"pgood.h\"\n${rules.prototypes}", globals: "namespace pgsys\npub extern service Globals {\n", symbols: [], skipped: [], left_out: [], bound: Map.new() }
+    let o = Calls { services: "namespace pgsys\n", wrappers: "namespace pgsys\n", shims: "#include \"$umbrella\"\n#include \"aorta.h\"\n${rules.prototypes}", globals: "namespace pgsys\npub extern service Globals {\n", symbols: [], skipped: [], left_out: [], bound: Map.new() }
     let ops: Map<str, str> = Map.new()          // service to its operations
     for x in m.functions.values_view() {
         if x.header.is_empty() || x.name.starts_with("__") || x.typ == "Datum (FunctionCallInfo)" { continue }
@@ -120,13 +120,13 @@ priv fn emit_function(m: headers.Model, f: headers.Facts, x: headers.Function, n
     let checked = if x.is_macro { "({ $result v = $call; v; })" } else { call.clone() }
     let service = o.service_with_room(service_of(x.header))
     let q = ident(x.name)
-    let needs = if nothrow { "needs { std.Unsafe, $service }" } else { "needs { std.Unsafe, $service, pgood.Core } fails { pgood.Error }" }
+    let needs = if nothrow { "needs { std.Unsafe, $service }" } else { "needs { std.Unsafe, $service, aorta.Core } fails { aorta.Error }" }
     let status = if nothrow { "" } else { " -> u64" }
     if ret.view() is .Void {
         let run = "$service.$q(${std.text.join(pass, ", ")})"
-        o.wrappers.push("pub fn $q(${std.text.join(author, ", ")}) $needs { ${if nothrow { run } else { "pgood.ok($run)?" }} }\n")
+        o.wrappers.push("pub fn $q(${std.text.join(author, ", ")}) $needs { ${if nothrow { run } else { "aorta.ok($run)?" }} }\n")
         let params = if c_params.is_empty() { "void" } else { std.text.join(c_params, ", ") }
-        o.shims.push(if nothrow { "void pgsys_${x.name}($params) { $call; }\n" } else { "ErrorData *pgsys_${x.name}($params) { PGOOD_WRAP($call); }\n" })
+        o.shims.push(if nothrow { "void pgsys_${x.name}($params) { $call; }\n" } else { "ErrorData *pgsys_${x.name}($params) { AORTA_WRAP($call); }\n" })
     } else {
         let .Some(k) = crossing(m, f, ret.view(), mut need) else { return false }
         let (wt, zero, back, c, store) = match ret.view() {
@@ -144,8 +144,8 @@ priv fn emit_function(m: headers.Model, f: headers.Facts, x: headers.Function, n
             wire.push("mut ret_: $wt")
             pass.push("mut ret_")
             c_params.push("$c *r")
-            o.wrappers.push("pub fn $q(${std.text.join(author, ", ")}) -> ${k.author} $needs {\n    let ret_: $wt = $zero\n    pgood.ok($service.$q(${std.text.join(pass, ", ")}))?\n    $back\n}\n")
-            o.shims.push("ErrorData *pgsys_${x.name}(${std.text.join(c_params, ", ")}) { PGOOD_WRAP($store); }\n")
+            o.wrappers.push("pub fn $q(${std.text.join(author, ", ")}) -> ${k.author} $needs {\n    let ret_: $wt = $zero\n    aorta.ok($service.$q(${std.text.join(pass, ", ")}))?\n    $back\n}\n")
+            o.shims.push("ErrorData *pgsys_${x.name}(${std.text.join(c_params, ", ")}) { AORTA_WRAP($store); }\n")
         }
     }
     o.sizes.insert(service.clone(), (o.sizes.lookup(service) ?? 0) + 1)

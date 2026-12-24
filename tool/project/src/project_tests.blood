@@ -5,14 +5,14 @@ test "settings and their defaults" {
     assert told("[postgres]\nversions = [15, 18]\n") == "2 18 30 0"
     assert told("[postgres]\nversions = [15, 18]\ndefault = 15\n[test]\ntimeout = 5\njobs = 2\n") == "2 15 5 2"
 }
-test "mistakes in pgood.toml are named" {
-    assert told("[postgres]\nversion = 15\n") == "pgood.toml:2: unknown key `postgres.version`. Did you mean `postgres.versions`?"
-    assert told("[postgres]\nversions = [15]\ndefault = 16\n") == "pgood.toml: `default` is not one of `versions`"
-    assert told("[test]\njobs = 0\n") == "pgood.toml:2: `test.jobs` must be a whole number above 0"
-    assert told("# geo\n[postgres]\nversions = [15]\n[extension]\n  superuser = 1\n") == "pgood.toml:5: `extension.superuser` must be true or false"
-    assert told("[packages]\n") == "pgood.toml: unknown key `[packages]`"
-    assert told("pgood = 1\n") == "pgood.toml: `pgood` must be a string"
-    assert told("") == "pgood.toml: [postgres] needs `versions`, such as [17, 18]"
+test "mistakes in aorta.toml are named" {
+    assert told("[postgres]\nversion = 15\n") == "aorta.toml:2: unknown key `postgres.version`. Did you mean `postgres.versions`?"
+    assert told("[postgres]\nversions = [15]\ndefault = 16\n") == "aorta.toml: `default` is not one of `versions`"
+    assert told("[test]\njobs = 0\n") == "aorta.toml:2: `test.jobs` must be a whole number above 0"
+    assert told("# geo\n[postgres]\nversions = [15]\n[extension]\n  superuser = 1\n") == "aorta.toml:5: `extension.superuser` must be true or false"
+    assert told("[packages]\n") == "aorta.toml: unknown key `[packages]`"
+    assert told("aorta = 1\n") == "aorta.toml: `aorta` must be a string"
+    assert told("") == "aorta.toml: [postgres] needs `versions`, such as [17, 18]"
 }
 test "what the extension is, and how its development server runs" {
     let r = try { settings_of("[extension]\nversion = \"1.2\"\nrequires = [\"hstore\"]\nrelocatable = false\n[postgres]\nversions = [18]\n[run]\nconf = { jit = false, work_mem = \"1MB\", max_connections = 9 }\ncreate = [\"citext\"]\n")? } catch { _ => Settings { versions: [], usual: 0 } }
@@ -20,9 +20,9 @@ test "what the extension is, and how its development server runs" {
     assert r.conf == ["jit=off", "work_mem=1MB", "max_connections=9"]
 }
 test "a project for another release says how to get that one" {
-    assert told("pgood = \"${base.VERSION}\"\n[postgres]\nversions = [18]\n") == "1 18 30 0"
-    let other = told("# mine\npgood = \"9.9.9\"\n[postgres]\nversions = [18]\n")
-    assert other.starts_with("pgood.toml:2: this project is for pgood 9.9.9, and this is ${base.VERSION}.") && other.contains("sh -s -- 9.9.9")
+    assert told("aorta = \"${base.VERSION}\"\n[postgres]\nversions = [18]\n") == "1 18 30 0"
+    let other = told("# mine\naorta = \"9.9.9\"\n[postgres]\nversions = [18]\n")
+    assert other.starts_with("aorta.toml:2: this project is for aorta 9.9.9, and this is ${base.VERSION}.") && other.contains("sh -s -- 9.9.9")
 }
 test "the name of a package" { assert package_name("Package {\n    name: \"geo\"\n    src: \"src\" }") == .Some("geo") }
 test "the major of every kind of version" {
@@ -34,7 +34,7 @@ test "a project is found from a directory inside it" {
     provide { std.sys.MemFs } {
         let r = try {
             std.sys.Fs.make_dir_all("/p/src/deep")?
-            std.sys.write_text("/p/pgood.toml", "[postgres]\nversions = [18]\n")?
+            std.sys.write_text("/p/aorta.toml", "[postgres]\nversions = [18]\n")?
             std.sys.write_text("/p/package.blood", "Package { name: \"p\" }")?
             let p = find_project("/p/src/deep")?
             "${p.root} ${p.name}"
@@ -65,5 +65,5 @@ test "[bindings] adds headers and the types of macros" {
     let s = settings_of("[postgres]\nversions = [18]\n[bindings]\nheaders = [\"a/b.h\"]\ninclude_dirs = [\"c\"]\nmacros = { IsOdd = \"bool (int n)\" }\n")?
     assert s.more == bindgen.More { headers: ["a/b.h"], include_dirs: ["c"], macros: [("IsOdd", "bool (int n)")] }
     assert s.more.signatures() == "\tbool IsOdd(int n)\n"
-    assert told("[postgres]\nversions = [18]\n[bindings]\nmacros = { IsOdd = \"bool\" }\n") == "pgood.toml:4: `bindings.macros.IsOdd` must be a result and the arguments with their names, such as \"bool (Page page)\""
+    assert told("[postgres]\nversions = [18]\n[bindings]\nmacros = { IsOdd = \"bool\" }\n") == "aorta.toml:4: `bindings.macros.IsOdd` must be a result and the arguments with their names, such as \"bool (Page page)\""
 }

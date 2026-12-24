@@ -1,16 +1,16 @@
-/// `pgood upgrade` with whole versions: those in upgrades/, and an example of ours from before some of its parts.
+/// `aorta upgrade` with whole versions: those in upgrades/, and an example of ours from before some of its parts.
 namespace live
 
 fn text_of(file: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(file) catch { _ => "" } }
-/// Version 1 released, and 2 in its place. For the majors that this pgood has.
+/// Version 1 released, and 2 in its place. For the majors that this aorta has.
 fn second(name: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
     fresh(name)
-    let (dir, about) = (".try/$name", text_of(".try/$name/pgood.toml"))
+    let (dir, about) = (".try/$name", text_of(".try/$name/aorta.toml"))
     write("$dir/src/$name.blood", text_of("upgrades/$name--1.blood"))
-    write("$dir/pgood.toml", about.replace("version = \"0.1.0\"", "version = \"1\""))
+    write("$dir/aorta.toml", about.replace("version = \"0.1.0\"", "version = \"1\""))
     assert did(["release", "-C", dir.clone()]).contains("sql/released/$name--1.sql")
     write("$dir/src/$name.blood", text_of("upgrades/$name--2.blood"))
-    write("$dir/pgood.toml", about.replace("version = \"0.1.0\"", "version = \"2\""))
+    write("$dir/aorta.toml", about.replace("version = \"0.1.0\"", "version = \"2\""))
     dir
 }
 /// The columns of what psql prints, one row to a line.
@@ -20,10 +20,10 @@ test "everything that Postgres can change is changed, on every major, and users 
     provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
         let dir = second("changed")
         defer { let _ = did(["stop", "-C", dir.clone()]) }
-        assert did(["test", "-C", dir.clone()]).contains("`pgood upgrade` writes it")
+        assert did(["test", "-C", dir.clone()]).contains("`aorta upgrade` writes it")
         let out = did(["upgrade", "-C", dir.clone()])
         std.test.expect(if out.contains("written. An upgrade from 1 with it equals a new 2 on ") && !out.contains("DECIDE") && !out.contains("not finished") { "written" } else { out.clone() }, "written")
-        assert did(["upgrade", "-C", dir.clone()]).contains("there already, and nothing was written.\n`pgood test` runs ")
+        assert did(["upgrade", "-C", dir.clone()]).contains("there already, and nothing was written.\n`aorta test` runs ")
         assert did(["upgrade", "1", "-C", dir.clone()]).contains("is there already")
         assert did(["test", "all", "-C", dir.clone()]).split("upgrade  1 passed, from 1 ").len() > 1
 
@@ -64,15 +64,15 @@ test "bloodstore from a version without GiST and records" {
         let (from, dir) = ("../../../examples/bloodstore", ".try/bloodstore")
         std.sys.Fs.remove_tree(dir) catch { _ => {} }
         std.sys.Fs.make_dir_all("$dir/src") catch { _ => {} }
-        let about = text_of("$from/pgood.toml").replace("[extension]", "[extension]\nversion = \"0.9\"")
+        let about = text_of("$from/aorta.toml").replace("[extension]", "[extension]\nversion = \"0.9\"")
         write("$dir/package.blood", text_of("$from/package.blood"))
-        write("$dir/pgood.toml", about)
+        write("$dir/aorta.toml", about)
         let later: Vec<str> = ["gist.blood", "record.blood", "in_server.blood"]
         let all = [e.name.clone() for e in (std.sys.Fs.list("$from/src") catch { _ => [] })]
         for f in all { if !later.contains(f) { write("$dir/src/$f", text_of("$from/src/$f").replace("@pg.fn(immutable, parallel_safe, rows: 100)", "@pg.fn(immutable, parallel_safe)")) } }
         assert did(["release", "-C", dir.clone()]).contains("sql/released/bloodstore--0.9.sql")
         for f in all { write("$dir/src/$f", text_of("$from/src/$f")) }
-        write("$dir/pgood.toml", about.replace("\"0.9\"", "\"1.0\""))
+        write("$dir/aorta.toml", about.replace("\"0.9\"", "\"1.0\""))
         let out = did(["upgrade", "-C", dir.clone()])
         std.test.expect(if out.contains("written. An upgrade from 0.9 with it equals a new 1.0 on ") { "written" } else { out.clone() }, "written")
     }

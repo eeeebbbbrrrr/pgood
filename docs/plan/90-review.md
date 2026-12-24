@@ -4,7 +4,7 @@ Reviews `REQUIREMENTS.md`, `PROBES.md`, `PACKAGES.md` and specs 00 to 06 as they
 
 **Evidence.** Blood 0.0.19 source at commit `ffbc467`. Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1 source.
 
-- **RAN**: a small C extension, written for this review, executed on assert-enabled 15.19 and 18.6 on macOS arm64. It imitates the shapes the specs describe; no PGOOD code exists to test. Results were the same on both versions unless stated.
+- **RAN**: a small C extension, written for this review, executed on assert-enabled 15.19 and 18.6 on macOS arm64. It imitates the shapes the specs describe; no Aorta code exists to test. Results were the same on both versions unless stated.
 - **VERIFIED**: read at the symbol cited.
 - **REASONED**: follows from the spec text and cited source, not executed.
 
@@ -35,7 +35,7 @@ Everything is still macOS-only. The specs say so, but nothing that depends on th
 - 05 is a hand-designed API: fixed companion names, a struct of accessors per hook, a table of version differences typed by hand. `PACKAGES.md` says this becomes generator output "wherever it can" and does not say where that is.
 - 05 section 5 supports a chosen list of hooks and leaves "all others" raw. 05 section 11.5 leaves table access methods raw. Under R14 both are valid only with a recorded verdict.
 
-`PACKAGES.md` also retires `pgood.Backend`. Every example in 00, 02, 03, 05 and 06 uses it, and 05 section 2.2, the per-entry capability table, is built on it.
+`PACKAGES.md` also retires `aorta.Backend`. Every example in 00, 02, 03, 05 and 06 uses it, and 05 section 2.2, the per-entry capability table, is built on it.
 
 **Fix.** Write a spec for the rules and `pgapi` before any of 05 is built. It must define: the rule file format; the vocabulary of verdicts; what the analyzer can derive and what a reviewer must supply; how one rule spans majors; the generated service, hook and callback-table shapes; and the build's report of unreviewed items. Then mark each part of 05 as generated, hand-written over generated, or dropped. Settle the service names once, in 00.
 
@@ -51,17 +51,17 @@ But 01's answer overrides a recorded decision, puts a 2-second-plus generator an
 
 ### C3. Blood run while Postgres is handling an error destroys that error
 
-**Where:** 02 section 2.4 (`pgood_catch` calls `FlushErrorState`); 05 section 5 (`finally` mode, `emit_log` hook).
+**Where:** 02 section 2.4 (`aorta_catch` calls `FlushErrorState`); 05 section 5 (`finally` mode, `emit_log` hook).
 
 **Evidence.** `FlushErrorState` empties the whole error stack, not one level. 02 notes this as a feature ("clears both errors if there were two"). It is only right when no error was in flight before the frame was entered.
 
 - **`finally` hooks.** 05 calls Blood from `PG_FINALLY`. If any guarded call in that body fails, the original error is gone, and `PG_RE_THROW` has nothing to throw. RAN (V1): the client received `XX000: errstart was not called` in place of the original `22012`.
-- **Worse, the default context is wrong.** Inside `PG_FINALLY`, `CurrentMemoryContext` is `ErrorContext`. `pgood_enter` records it as `entry_cxt`, so `error_cxt` becomes its child, and the flush deletes it with the saved error inside (REASONED from `FlushErrorState` in `elog.c`). A first version of V1 that did not switch away died on `Assert(CurrentMemoryContext != ErrorContext)`.
+- **Worse, the default context is wrong.** Inside `PG_FINALLY`, `CurrentMemoryContext` is `ErrorContext`. `aorta_enter` records it as `entry_cxt`, so `error_cxt` becomes its child, and the flush deletes it with the saved error inside (REASONED from `FlushErrorState` in `elog.c`). A first version of V1 that did not switch away died on `Assert(CurrentMemoryContext != ErrorContext)`.
 - **`emit_log`.** This hook runs inside `EmitErrorReport`, with the message still on the stack. A caught failure inside it frees the message being reported. RAN (V2): 15.19 crashed with a segmentation fault; 18.6 printed an empty message and then failed with `pfree called with invalid pointer`. 05 gives this entry `Mem` and `Log`, both of which have guarded operations.
 
 A body running after an error also has no usable transaction, so `Backend` is wrong for `finally` in any case.
 
-**Fix.** Add a third wrapper class, "error in flight". For `finally`: C saves the error with 02's nested guard, flushes, restores the pre-`PG_TRY` context, runs Blood with `CallbackSafe` only, then rethrows the saved copy. For `emit_log`: provide pure Blood and nothrow shims only, with the output built in a preallocated buffer. Assert in `pgood_enter` that `CurrentMemoryContext != ErrorContext`. Add both to 05's failure matrix.
+**Fix.** Add a third wrapper class, "error in flight". For `finally`: C saves the error with 02's nested guard, flushes, restores the pre-`PG_TRY` context, runs Blood with `CallbackSafe` only, then rethrows the saved copy. For `emit_log`: provide pure Blood and nothrow shims only, with the output built in a preallocated buffer. Assert in `aorta_enter` that `CurrentMemoryContext != ErrorContext`. Add both to 05's failure matrix.
 
 ### C4. `Kept<T>` is a use-after-free in the safe API
 
@@ -74,7 +74,7 @@ A body running after an error also has no usable transaction, so `Backend` is wr
 
 A scan that keeps a value from `row_cx()` hits the first case on its next row. No `std.Unsafe` is involved.
 
-**Fix.** Store a generation as well. On first use of a context, `keep` registers a reset callback holding a per-backend unique id. A reset or delete retires the id, and `view` compares ids. 02 already has this mechanism for `PgoodBound`. Until then `Kept.view` must require `std.Unsafe`. Add both cases to the rejection and runtime suites. No spec tests `Kept` now.
+**Fix.** Store a generation as well. On first use of a context, `keep` registers a reset callback holding a per-backend unique id. A reset or delete retires the id, and `view` compares ids. 02 already has this mechanism for `AortaBound`. Until then `Kept.view` must require `std.Unsafe`. Add both cases to the rejection and runtime suites. No spec tests `Kept` now.
 
 ## 3. Major
 
@@ -82,15 +82,15 @@ A scan that keeps a value from `row_cx()` hits the first case on its next row. N
 
 **Where:** 00 section 3.4 ("the supported way to recover"); 02 section 5.1.
 
-`try { pgood.subxact() { ... }? } catch { _ => 0 }` catches `57014` as well. Postgres has already cleared the pending flag, so a loop over bad rows ignores Ctrl-C and `statement_timeout`. PL/pgSQL excludes `QUERY_CANCELED` and `ASSERT_FAILURE` from `WHEN OTHERS` for this reason (VERIFIED, `exception_matches_conditions` in `pl_exec.c`). REASONED; not run.
+`try { aorta.subxact() { ... }? } catch { _ => 0 }` catches `57014` as well. Postgres has already cleared the pending flag, so a loop over bad rows ignores Ctrl-C and `statement_timeout`. PL/pgSQL excludes `QUERY_CANCELED` and `ASSERT_FAILURE` from `WHEN OTHERS` for this reason (VERIFIED, `exception_matches_conditions` in `pl_exec.c`). REASONED; not run.
 
-**Fix.** On `57014`, `pgood_sub_rollback` rolls back but leaves the frame aborted, so the cancel cannot be swallowed. Provide a named opt-out. Test: a loop of failing `subxact` calls must stop within 100 ms of a cancel.
+**Fix.** On `57014`, `aorta_sub_rollback` rolls back but leaves the frame aborted, so the cancel cannot be swallowed. Provide a named opt-out. Test: a loop of failing `subxact` calls must stop within 100 ms of a cancel.
 
 ### M2. After `COMMIT` in a procedure, a trap or error can leave a subtransaction open
 
 **Where:** 02 section 2.2, rule 4.
 
-`pgood_leave_slow` skips the rollback loop when `PGOOD_LXID != f->lxid`. After `ProcXact.commit`, that is always so. A trap inside a later `subxact` therefore escapes with the subtransaction open. RAN (V4), with an error standing in for the trap: outside any transaction block, the session was left in "current transaction is aborted", and `ROLLBACK` then ended it with `FATAL: UserAbortTransactionBlock: unexpected state STARTED`. RUNTIME-P16 asks about the owner after a commit, and lists refreshing the frame as a fallback.
+`aorta_leave_slow` skips the rollback loop when `AORTA_LXID != f->lxid`. After `ProcXact.commit`, that is always so. A trap inside a later `subxact` therefore escapes with the subtransaction open. RAN (V4), with an error standing in for the trap: outside any transaction block, the session was left in "current transaction is aborted", and `ROLLBACK` then ended it with `FATAL: UserAbortTransactionBlock: unexpected state STARTED`. RUNTIME-P16 asks about the owner after a commit, and lists refreshing the frame as a fallback.
 
 **Fix.** Make that fallback the design: the commit and rollback shims refresh `lxid`, `owner` and `nest_level` in the frame. Add "commit, then `subxact`, then trap" to P16.
 
@@ -108,9 +108,9 @@ The counter is "kept by the C wrapper", and `before` and `after` cost "one entry
 
 - Shims count held LWLock guards, and `subxact` fails while the count is not zero. A trap skips the `defer` that decrements it, and `LWLockReleaseAll` does not know about the count. As written, one trap under a lock makes every later `subxact` in that backend fail. The spec does not say who resets it.
 - Buffer content locks are not mentioned. They are LWLocks through 18 (`BufferDescriptorGetContentLock`), so a subtransaction abort releases them while Blood still holds a `[u8]` view of the page. In 19 they are not LWLocks (`BM_LOCK_*` in `buf_internals.h`), so the rule, and any use of `LWLockHeldByMe`, differs by major.
-- The check covers only `pgood.subxact`. SPI run while a guard is held can reach a PL/pgSQL `EXCEPTION` block, which aborts a subtransaction and releases the lock. `ExclusiveGuard.set` then writes unlocked.
+- The check covers only `aorta.subxact`. SPI run while a guard is held can reach a PL/pgSQL `EXCEPTION` block, which aborts a subtransaction and releases the lock. `ExclusiveGuard.set` then writes unlocked.
 
-**Fix.** Keep the count in `PgoodFrame`, so it dies with the frame. Count page guards too. Make `set`, `update` and page reads fail if the lock is no longer held. Refuse SPI while the count is not zero.
+**Fix.** Keep the count in `AortaFrame`, so it dies with the frame. Count page guards too. Make `set`, `update` and page reads fail if the lock is no longer held. Refuse SPI while the count is not zero.
 
 ### M5. SPI's read-only default cannot see the function's own writes
 
@@ -124,7 +124,7 @@ The counter is "kept by the C wrapper", and `before` and `after` cost "one entry
 
 **Where:** 04 section 9; 02 section 10.3; 05 sections 4, 5 and 7.
 
-Two versions in one backend each define the author's settings. RAN (V6): the second library failed with `attempt to redefine parameter`, already at `CREATE FUNCTION`. So `ALTER EXTENSION UPDATE` fails in any session that has used the extension, and always under `shared_preload_libraries`. Hooks would also be installed twice, and declared shared memory would meet 05's layout-hash error. CODEGEN-P7 did not cover this: no probe under `codegen` defines a setting. 02 handles only PGOOD's own `pgood.blood_memory_limit`.
+Two versions in one backend each define the author's settings. RAN (V6): the second library failed with `attempt to redefine parameter`, already at `CREATE FUNCTION`. So `ALTER EXTENSION UPDATE` fails in any session that has used the extension, and always under `shared_preload_libraries`. Hooks would also be installed twice, and declared shared memory would meet 05's layout-hash error. CODEGEN-P7 did not cover this: no probe under `codegen` defines a setting. 02 handles only Aorta's own `aorta.blood_memory_limit`.
 
 **Fix.** Refuse `versioned_library = true` with settings, hooks, shared memory, workers or preload. Or put those in a small unversioned library. Test the update in a session that has already called the old version.
 
@@ -140,9 +140,9 @@ A leader keeps the library it mapped. A parallel worker opens the file as it is 
 
 **Where:** 02 section 3.2 ("this is the contract with 04"); 04 section 5.1.
 
-02's body has `mut err: u64` and returns the id of the saved error. `pgood_leave(f, rc, id)` needs it to choose among four saved errors. 04's body is `(fcinfo, args, out, isnull)` with no id. With 04's form a function that catches one error and returns another cannot say which. 03 section 3.1 follows 04.
+02's body has `mut err: u64` and returns the id of the saved error. `aorta_leave(f, rc, id)` needs it to choose among four saved errors. 04's body is `(fcinfo, args, out, isnull)` with no id. With 04's form a function that catches one error and returns another cannot say which. 03 section 3.1 follows 04.
 
-**Fix.** Keep 04's signature. `hand_over` records the chosen id in the frame, and `pgood_leave` reads it there. Change 02's listing and `pgood_leave`.
+**Fix.** Keep 04's signature. `hand_over` records the chosen id in the frame, and `aorta_leave` reads it there. Change 02's listing and `aorta_leave`.
 
 ### M9. Three designs for Blood state in C-owned memory
 
@@ -156,7 +156,7 @@ A leader keeps the library it mapped. A parallel worker opens the file as it is 
 
 **Where:** 03 section 9.1; 04 section 11.2.
 
-`bind.Pack` output is on disk. The version byte belongs to PGOOD's encoding, not to the author's struct. 04 makes any change to a stored struct's fields an error. So an author can never add a field to a packed type. pgrx's default CBOR storage names its fields, so an added optional field can still read old rows (expected from serde; not run). No spec mentions it.
+`bind.Pack` output is on disk. The version byte belongs to Aorta's encoding, not to the author's struct. 04 makes any change to a stored struct's fields an error. So an author can never add a field to a packed type. pgrx's default CBOR storage names its fields, so an added optional field can still read old rows (expected from serde; not run). No spec mentions it.
 
 **Fix.** Store an author-level version and generate a decoder for each released shape from the snapshots 04 already keeps, with an author-supplied `upgrade(old) -> new`. Or make tagged CBOR the default for `packed`. Test by reading values written by the previous release.
 
@@ -211,13 +211,13 @@ Not over-designed, though they look it: tombstones, images, per-entry services a
 
 ### Features with no test strategy
 
-`Kept<T>`; `finally` and `emit_log` under failure; `h.depth()` after errors; versioned libraries with settings; library replacement under a live session; `[[library]]`; `pgood vendor`; everything in `pgapi` and `rules/`.
+`Kept<T>`; `finally` and `emit_log` under failure; `h.depth()` after errors; versioned libraries with settings; library replacement under a live session; `[[library]]`; `aorta vendor`; everything in `pgapi` and `rules/`.
 
 ## 5. Probes from this review
 
 | ID | Program | Result |
 |---|---|---|
-| V1 | Raise an error; in `PG_FINALLY`, catch a second one as `pgood_catch` does | Original lost: `errstart was not called` |
+| V1 | Raise an error; in `PG_FINALLY`, catch a second one as `aorta_catch` does | Original lost: `errstart was not called` |
 | V2 | `emit_log_hook` that catches an error the same way | 15.19: segmentation fault. 18.6: blank message, then invalid `pfree` |
 | V3 | Delete a context, create another, compare addresses | Same address |
 | V4 | Procedure: commit, begin an internal subtransaction, fail | Session stuck in an aborted state; `ROLLBACK` is `FATAL` |
@@ -230,8 +230,8 @@ Not over-designed, though they look it: tombstones, images, per-entry services a
 | Scenario | Result |
 |---|---|
 | ERROR in SPI, called from Blood, called by Postgres from another Blood call | **Holds.** The inner wrapper rethrows to the outer guard. The outer trap record is cleared when the outer export returns normally (VERIFIED, header of `cdylib_embed.blood`), so a recovered inner trap is not reported twice. Fails only through M8 when more than one error is saved. |
-| Trap while holding an LWLock or buffer pin | Postgres resources are released by the abort. PGOOD's own count is not (M4). |
-| Hook chain across two PGOOD extensions | Holds for `before`, `after` and `around`, because each library has its own frame stack and every wrapper pops. Breaks for `finally` (C3) and `depth()` (M3). |
+| Trap while holding an LWLock or buffer pin | Postgres resources are released by the abort. Aorta's own count is not (M4). |
+| Hook chain across two Aorta extensions | Holds for `before`, `after` and `around`, because each library has its own frame stack and every wrapper pops. Breaks for `finally` (C3) and `depth()` (M3). |
 | Query cancel in a long loop | Arrives if the loop checks. Can be swallowed by `subxact` (M1). |
 | Set-returning function abandoned early | Materialize: nothing is left. Per call: the state is released (TYPES-P17, RAN). |
 | Cached plan or custom type across an upgrade | M6, M10, M11. The symbol rule and tombstones in 04 cover the rest well. |
@@ -265,7 +265,7 @@ Written while reconciling the specs. **Fixed** means that the affected specs now
 
 | # | Disposition | What changed |
 |---|---|---|
-| C1 | **Fixed** | New spec [07](07-rules-and-pgapi.md) owns `pgapi`, the rules, R11, R13 and R14. 05 section 0 marks each part as generated, hand-written or dropped. `pgood.Backend` is gone from every document; 00 section 5 names the services. The generated shape compiled, ran and refused eight wrong programs (F7), checks at full size in under 3 s (F8), and the source analysis works over all of 18.6 (F9). |
+| C1 | **Fixed** | New spec [07](07-rules-and-pgapi.md) owns `pgapi`, the rules, R11, R13 and R14. 05 section 0 marks each part as generated, hand-written or dropped. `aorta.Backend` is gone from every document; 00 section 5 names the services. The generated shape compiled, ran and refused eight wrong programs (F7), checks at full size in under 3 s (F8), and the source analysis works over all of 18.6 (F9). |
 | C2 | **Fixed another way** | The maintainer settled it with R15: bindings are generated per install and never shipped. The proposed fix, committing most of it and shipping common layouts, is **rejected** for that reason. The finding's evidence, that layouts differ by assertions, ICU and architecture, is what supports R15. A list of each major's API is still committed for review. 00, 01, 06 and PACKAGES agree. |
 | C3 | **Fixed**, RAN (F1, F2) | A third wrapper class for an error in flight: 02 section 8.1. `finally` saves the error first and gets `CallbackSafe` only. `emit_log` gets no services and a fixed buffer. Entering a frame asserts that `ErrorContext` is not current. The Blood form of the log hook is **open** as RUNTIME-P20. |
 | C4 | **Fixed**, RAN (F5) | `Kept<T>` holds a generation that a reset or delete retires: 02 section 6.7, which now owns the type. Later: `Kept<T>` was dropped as a run-time check; 6.7 uses types instead. |
@@ -274,7 +274,7 @@ Written while reconciling the specs. **Fixed** means that the affected specs now
 
 | # | Disposition | What changed |
 |---|---|---|
-| M1 | **Fixed**, RAN (F3, then in Blood in `runtime/cancel`, which found that a loop could ignore the refusals forever) | `57014` rolls back and leaves the frame aborted. `pgood.subxact_any` is the named opt-out. 02 section 5.1; exit criterion of RUNTIME-W6. |
+| M1 | **Fixed**, RAN (F3, then in Blood in `runtime/cancel`, which found that a loop could ignore the refusals forever) | `57014` rolls back and leaves the frame aborted. `aorta.subxact_any` is the named opt-out. 02 section 5.1; exit criterion of RUNTIME-W6. |
 | M2 | **Fixed**, RAN (F4) | A stronger rule than proposed: rollback always runs to the recorded floor, and the owner is restored only if the transaction is still the same one. Refreshing the frame in the commit shim is RUNTIME-P16's fallback. 02 section 2.2. |
 | M3 | **Fixed**, RAN (F10) | As proposed: `PG_FINALLY` around the decrement, only for hooks that call `depth()`. 05 section 5. |
 | M4 | **Fixed another way**, RAN (F6) | No count of our own. `InterruptHoldoffCount` is raised by LWLocks and page locks on every major and is reset by the server's own error handling. `subxact` and SPI refuse while it is not zero, and writes check that the lock is still held. 02 section 5.2, 05 section 2.6. |
@@ -322,7 +322,7 @@ Written while reconciling the specs. **Fixed** means that the affected specs now
 | Versioned libraries with settings | tested on 15 and 18: the update in a session that has used the old version is refused, and works in the next |
 | Library replacement under a live session | RUNTIME-W13 |
 | `[[library]]` | TOOLING-23 |
-| `pgood vendor` | TOOLING-19 |
+| `aorta vendor` | TOOLING-19 |
 | `pgapi` and `rules/` | RULES-W1, W2, W5 to W8, W11; the rejection suite, AR-9 |
 
 ### Declared conflicts between specs

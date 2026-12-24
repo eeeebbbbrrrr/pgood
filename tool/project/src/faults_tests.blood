@@ -25,19 +25,19 @@ test "other places and hints follow" {
 test "a mistake in glue is told at the author's function" {
     let at = "at glue/src/glue.blood:2:1 (expr 1)\n  --> glue/src/glue.blood:2:1"
     assert reported("[check] rejected service_wiring: this call needs `std.sys.Fs` (glue.f_) $at").starts_with("glue src/q.blood:3:1: `f` needs `std.sys.Fs`, which functions that Postgres calls do not have")
-    assert reported("[check] rejected type_mismatch: expected `pgood.Error`, found `q.Bad` (glue.f_) $at").starts_with("glue src/q.blood:3:1: `f` fails with `q.Bad`, but")
+    assert reported("[check] rejected type_mismatch: expected `aorta.Error`, found `q.Bad` (glue.f_) $at").starts_with("glue src/q.blood:3:1: `f` fails with `q.Bad`, but")
 }
 test "a mistake that is nobody's function is ours" {
-    assert reported("[check] rejected odd: what is this (pgood.x) at pgsys/src/a.blood:2:1 (expr 1)\n  --> pgsys/src/a.blood:2:1").contains("this is a bug in PGOOD")
+    assert reported("[check] rejected odd: what is this (aorta.x) at pgsys/src/a.blood:2:1 (expr 1)\n  --> pgsys/src/a.blood:2:1").contains("this is a bug in Aorta")
 }
 test "a place at the end of the line is one, and no place is not a bug of ours" {
     assert reported("[contract] rejected invalid_copy: field `body` holds text (Note) (in q/src/q.blood:3:1)").contains("src/q.blood:3:1: field `body` holds text [invalid_copy]")
     let s = reported("[contract] rejected invalid_copy: field `body` holds text (Note)")
-    assert s.contains("does not say where: field `body` holds text") && !s.contains("bug in PGOOD")
+    assert s.contains("does not say where: field `body` holds text") && !s.contains("bug in Aorta")
 }
 test "a mistake inside Blood's library is not called ours" {
     let s = reported("[access] rejected ownership: must be owned (std.map.f) at std/map/table.blood:4:5 (expr 1)\n  --> std/map/table.blood:4:5")
-    assert s.contains("Blood's own library") && !s.contains("bug in PGOOD")
+    assert s.contains("Blood's own library") && !s.contains("bug in Aorta")
 }
 test "the same mistake in several majors is told once" {
     let f = fault("a", 1, 2, "x", "why", "text")
@@ -46,7 +46,7 @@ test "the same mistake in several majors is told once" {
     assert all[1].show(3).starts_with("a:1:2: why [x] (pg15, pg16)\n") && all[1].show(2).starts_with("a:1:2: why [x]\n")
 }
 test "a line of the script leads back to the author's" {
-    let script = "-- made by pgood\n\n-- src/a.blood:12 geo.f\nCREATE FUNCTION f();\n\n-- sql/b.sql:1 b\nSELECT 1;\n  SELCT 2;"
+    let script = "-- made by aorta\n\n-- src/a.blood:12 geo.f\nCREATE FUNCTION f();\n\n-- sql/b.sql:1 b\nSELECT 1;\n  SELCT 2;"
     assert origin(script, 4) == .Some(("src/a.blood", 12)) && origin(script, 8) == .Some(("sql/b.sql", 1)) && origin(script, 1) == .None
     assert same_line("a\nSELECT 1;\n  SELCT 2;\n", 1, "SELCT 2;") == (3, 3)
     assert same_line("a\nb", 2, "CREATE FUNCTION f();") == (2, 1)
@@ -72,7 +72,7 @@ test "pgapi's parts have no names for the author" {
     // Blood calls an unknown name of a bundle malformed.
     let p = Projected { items: [], files: [("src/q.blood", "namespace q\n\nfn f() { pgapi.Backend.nothing() }\n")], sources: [], more: bindgen.More {}, sql: Map.new() }
     let bad = "{\"diagnostics\":[\"[check] rejected construct: malformed (q.f) at q/src/q.blood:3:10 (expr 1)\\n  --> q/src/q.blood:3:10\"]}"
-    std.test.expect(faults_in(bad, "q", "", p)[0].why, "pgapi.Backend has no `nothing`: `pgood show nothing` lists the names like it")
+    std.test.expect(faults_in(bad, "q", "", p)[0].why, "pgapi.Backend has no `nothing`: `aorta show nothing` lists the names like it")
     assert whole_names("pgapi.Transaction_12 pgapi.Transaction_x pgapi.Fields_1") == "pgapi.Transaction pgapi.Transaction_x pgapi.Fields"
 }
 fn commit_told(code: str, text: str) -> str { std.text.join(with_commit(Fault { more: ["hint: finish it", "note"], ..fault("a", 1, 1, code, "why", text) }).more, "\n") }
@@ -82,12 +82,12 @@ test "what was read before a commit has a hint of its own" {
     assert commit_told("live_view", "    v.push(1)") == "hint: finish it\nnote" && commit_told("type_mismatch", "    p.commit()?") == "hint: finish it\nnote"
 }
 
-test "what was closed has no copy, and the names of pgood are nearer than those of std" {
+test "what was closed has no copy, and the names of aorta are nearer than those of std" {
     let moved = with_moved(Fault { file: "src/a.blood", line: 1, col: 1, code: "use_after_move", why: "use of moved value `r` — `.clone()` `r` before moving it" })
     assert moved.why == "use of moved value `r`" && moved.more.len() == 1 && moved.more[0].starts_with("hint: use `r` before that.")
-    let own = names_of("namespace pgood\npub fn notice(m: str) { }\npub fn warning(m: str) { }\npub struct Error { }\npub fn Error.new(a: i32) -> Error { }\npriv fn hidden() { }")
+    let own = names_of("namespace aorta\npub fn notice(m: str) { }\npub fn warning(m: str) { }\npub struct Error { }\npub fn Error.new(a: i32) -> Error { }\npriv fn hidden() { }")
     assert own == ["notice", "warning", "Error"]
-    for (name, wanted) in [("warn", "there is no pgood.warn. Did you mean `pgood.warning`?"), ("notise", "there is no pgood.notise. Did you mean `pgood.notice`?"), ("print", "there is no pgood.print: `pgood show pgood` lists what there is")] {
-        std.test.expect(with_near(Fault { file: "src/a.blood", line: 1, col: 1, code: "unbound_name", why: "pgood.$name is not bound; did you mean std.Log.warn?" }, own).why, wanted)
+    for (name, wanted) in [("warn", "there is no aorta.warn. Did you mean `aorta.warning`?"), ("notise", "there is no aorta.notise. Did you mean `aorta.notice`?"), ("print", "there is no aorta.print: `aorta show aorta` lists what there is")] {
+        std.test.expect(with_near(Fault { file: "src/a.blood", line: 1, col: 1, code: "unbound_name", why: "aorta.$name is not bound; did you mean std.Log.warn?" }, own).why, wanted)
     }
 }

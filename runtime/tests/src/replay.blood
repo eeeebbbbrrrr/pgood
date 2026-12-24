@@ -3,14 +3,14 @@ namespace runtime_tests
 
 priv const OWN: i32 = 33685634        // 22P02
 priv fn letter(state: i32, message: str) -> str {
-    if state == 33816706 { "P" } else if state == pgood.QUERY_CANCELED { "C" } else if state == OWN { "O" }
+    if state == 33816706 { "P" } else if state == aorta.QUERY_CANCELED { "C" } else if state == OWN { "O" }
     else if message.starts_with("Blood trapped, and again") { "W" } else if message.starts_with("Blood trap") { "T" } else { "?" }
 }
-priv fn text_at(p: std.ffi.MutPtr<u8>) -> str needs { std.Unsafe } { pgood.c_text(p.raw()) }
+priv fn text_at(p: std.ffi.MutPtr<u8>) -> str needs { std.Unsafe } { aorta.c_text(p.raw()) }
 /// What waits, what the program holds, and the warning that came since the last time. Memory only: it runs in the log hook.
 priv fn say(held: str) needs { pgsys.Raw } {
     let k = kept().read()
-    let e = pgood.waiting()
+    let e = aorta.waiting()
     let waits = if e.is_null() { "-" } else { letter(e.read().sqlerrcode, text_at(e.read().message)) }
     let warned = text_at(k.last)
     put(k.last, "")
@@ -21,58 +21,58 @@ priv fn next() -> u8 needs { pgsys.Raw } { let k = kept()
     k.write(Kept { at: k.read().at + 1, ..k.read() })
     c }
 
-priv fn divide() needs { pgsys.Raw } fails { pgood.Error } { let _ = pgsys.OidFunctionCall2Coll(pgsys.Oid { v: 154 }, pgsys.Oid { v: 0 }, pgsys.Datum { v: 1 }, pgsys.Datum { v: 0 })? }      // int4div
+priv fn divide() needs { pgsys.Raw } fails { aorta.Error } { let _ = pgsys.OidFunctionCall2Coll(pgsys.Oid { v: 154 }, pgsys.Oid { v: 0 }, pgsys.Datum { v: 1 }, pgsys.Datum { v: 0 })? }      // int4div
 /// pg_cancel_backend. The signal is there when the call returns.
-priv fn cancel() needs { pgsys.Raw } fails { pgood.Error } {
+priv fn cancel() needs { pgsys.Raw } fails { aorta.Error } {
     let _ = pgsys.OidFunctionCall1Coll(pgsys.Oid { v: 2171 }, pgsys.Oid { v: 0 }, pgsys.Datum { v: pgsys.Globals.MyProcPid().read().to_u64() })?
     pgsys.CHECK_FOR_INTERRUPTS()?
 }
-priv fn call(how: u8) needs { pgsys.Raw, Entries } fails { pgood.Error } {
+priv fn call(how: u8) needs { pgsys.Raw, Entries } fails { aorta.Error } {
     if how == '(' { let _ = pgsys.DirectFunctionCall1Coll(std.ffi.CFn.from_raw(Entries.play().raw()), pgsys.Oid { v: 0 }, pgsys.Datum { v: 0 })? }
     else if how == '[' { pgsys.MemoryContextDelete(context_with(pgsys.Globals.CurrentMemoryContext().read(), Entries.play_in_callback())?)? }
     else { log("replay")? }
 }
 /// A message of level LOG.
-priv fn log(message: str) needs { pgsys.Raw } fails { pgood.Error } {
+priv fn log(message: str) needs { pgsys.Raw } fails { aorta.Error } {
     let d = std.ffi.MutPtr.from_raw<pgsys.ErrorData>(pgsys.MemoryContextAllocZero(pgsys.Globals.CurrentMemoryContext().read(), std.mem.size_of<pgsys.ErrorData>())?.raw())
-    d.write(pgsys.ErrorData { elevel: 15, message: pgood.c_string(message)?, ..d.read() })
+    d.write(pgsys.ErrorData { elevel: 15, message: aorta.c_string(message)?, ..d.read() })
     pgsys.ThrowErrorData(d)?
 }
 
 /// One frame. The script says what to do with an error, so nothing here uses `?` on what it calls.
-priv fn frame() needs { pgsys.Raw, Entries } fails { pgood.Error } {
-    let held: Option<pgood.Error> = .None
+priv fn frame() needs { pgsys.Raw, Entries } fails { aorta.Error } {
+    let held: Option<aorta.Error> = .None
     if kept().read().at > 0 { say("-") }
     loop {
-        pgood.inject(.None)
+        aorta.inject(.None)
         let a = next()
         if a == 'f' { try { divide()? } catch { e => { held = .Some(e) } } }
         else if a == 'c' { try { cancel()? } catch { e => { held = .Some(e) } } }
-        else if a == 'm' { held = .Some(pgood.Error.new(OWN, "the author's own")) }
+        else if a == 'm' { held = .Some(aorta.Error.new(OWN, "the author's own")) }
         else if a == '(' || a == '[' || a == '{' { try { call(a)? } catch { e => { held = .Some(e) } } }
-        else if a == 'R' { let e = held ?? pgood.Error.new(0, "")
+        else if a == 'R' { let e = held ?? aorta.Error.new(0, "")
             held = .None
-            try { pgood.recover(move e)? } catch { e => { held = .Some(e) } } }
-        else if a == 'D' { let e = held ?? pgood.Error.new(0, "")
+            try { aorta.recover(move e)? } catch { e => { held = .Some(e) } } }
+        else if a == 'D' { let e = held ?? aorta.Error.new(0, "")
             held = .None
-            pgood.discard(move e) }
+            aorta.discard(move e) }
         else if a == '!' { if held is .Some(e) { fail e.clone() } }
         else if a == 't' { let _ = [1i32][a.to_u64()] }
-        else if a == 'T' { pgood.inject(.Reporting)
+        else if a == 'T' { aorta.inject(.Reporting)
             let _ = [1i32][a.to_u64()] }
         else { return }
         say(match held { .Some(e) => letter(e.state, e.message), .None => "-" })
     }
 }
 @pg.fn
-pub fn play(_nothing: i32) needs { pgsys.Raw, Entries } fails { pgood.Error } { frame()? }
+pub fn play(_nothing: i32) needs { pgsys.Raw, Entries } fails { aorta.Error } { frame()? }
 @pg.callback(type: "MemoryContextCallbackFunction")
-pub fn play_in_callback(_at: u64) needs { pgsys.Raw, Entries } fails { pgood.Error } { frame()? }
+pub fn play_in_callback(_at: u64) needs { pgsys.Raw, Entries } fails { aorta.Error } { frame()? }
 /// The model lets this frame return or trap, and nothing else.
 pub fn replay_in_hook() needs { pgsys.Raw, Entries } { try { frame()? } catch { _ => {} } }
 
 @pg.test
-pub fn the_real_code_takes_every_step_as_the_model_does() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn the_real_code_takes_every_step_as_the_model_does() needs { pgsys.Raw } fails { aorta.Error } {
     let (lines, _) = crossing.scripts(2)
     assert lines.len() > 5000
     log_hook_does(REPLAY)
@@ -84,10 +84,10 @@ pub fn the_real_code_takes_every_step_as_the_model_does() needs { pgsys.Raw } fa
         k.write(Kept { at: 0, ..k.read() })
         let end = "-"
         try { attempt() { let _ = query("select play(0)")? }? } catch { e => { end = letter(e.state, e.message)
-            pgood.discard(e) } }
-        pgood.inject(.None)
+            aorta.discard(e) } }
+        aorta.inject(.None)
         let script = l[0..l.find(" ") ?? 0]
-        if "$script ${text_at(kept().read().said)} $end" != l { fail pgood.Error { detail: "the real code: ${text_at(kept().read().said)} $end", ..pgood.Error.new(pgood.INTERNAL_ERROR, "the model: $l") } }
+        if "$script ${text_at(kept().read().said)} $end" != l { fail aorta.Error { detail: "the real code: ${text_at(kept().read().said)} $end", ..aorta.Error.new(aorta.INTERNAL_ERROR, "the model: $l") } }
     }
-    assert pgood.saved_errors() == 0
+    assert aorta.saved_errors() == 0
 }

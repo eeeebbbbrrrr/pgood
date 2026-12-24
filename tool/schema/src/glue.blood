@@ -10,29 +10,29 @@ pub struct Twice { pub name: str, pub first: str, pub second: str }
 /// provided around the body in this order, and the body.
 pub struct Added { pub blood: str = "", pub c: str = "", pub entries: Vec<(str, Vec<str>, str)> = [], pub layers: Vec<str> = [], pub init: str = "" }
 
-/// `body` with every service that an author can need. The layers of `pgood` need the others, so they are inside.
+/// `body` with every service that an author can need. The layers of `aorta` need the others, so they are inside.
 pub fn Glue.provided(g: Glue, body: str) -> str {
     let inside = if g.layers.is_empty() { "{ $body }" } else { "{ provide { ${std.text.join(g.layers, ", ")} } { $body } }" }
-    "{ provide { ${g.services} } { provide { pgood.Mem.Live, pgood.Log.Live, pgood.Guc.Live, pgood.testing.Server.Live${g.typed} } $inside } }"
+    "{ provide { ${g.services} } { provide { aorta.Mem.Live, aorta.Log.Live, aorta.Guc.Live, aorta.testing.Server.Live${g.typed} } $inside } }"
 }
 
 /// `index`: what bindgen writes about the headers, for @pg.export.
 /// `about`: the extension's name, and what `shared_preload_libraries` calls its library.
-/// `all`: the items that make types. `testing`: also what `pgood test` asks for: faults, and what a test left behind.
+/// `all`: the items that make types. `testing`: also what `aorta test` asks for: faults, and what a test left behind.
 pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, more: Added = Added {}, index: str = "", settings: Vec<Setting> = [], about: Control = Control { name: "", version: "" }) -> Glue fails { Twice, source.Problem } {
     let seen: Map<str, str> = Map.new()
-    let g = Glue { own: owns(all), services: "std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core", blood: "", c: "", tests: "", exports: ["Pg_magic_func"] }
-    if testing { g.typed.push(", pgood.testing.Asserts.Live") }
-    g.blood = "/// Written by pgood. The exports of the library: C calls these.\nnamespace glue\n\n@export(\"pgood_trapped\") pub fn trapped(code: i32, msg: [u8]) { provide { ${g.services} } { pgood.trapped(code, msg) } }\n@export(\"pgood_report\") pub fn report() { provide { ${g.services} } { pgood.report() } }\n"
-    g.c = "/* Written by pgood. */\n#include \"pgood.h\"\n#include \"funcapi.h\"\n#include \"utils/array.h\"\n#include \"utils/fmgrprotos.h\"\n#include \"utils/lsyscache.h\"\n\nPG_MODULE_MAGIC;\n\nconst char\tpgood_library[] = \"${about.library_file()}\";\n"
-    g.tests = "create schema pgood_tests;\n"
-    if items.any({ i => i.expects.isolated }) { g.services.push(", std.sys.Unix.Live, std.sys.Net.Live, pgood.testing.Descriptors"); g.typed.push(", pgood.testing.Sessions.Live") }
+    let g = Glue { own: owns(all), services: "std.Unsafe, pgsys.Headers, pgsys.Globals, aorta.Core", blood: "", c: "", tests: "", exports: ["Pg_magic_func"] }
+    if testing { g.typed.push(", aorta.testing.Asserts.Live") }
+    g.blood = "/// Written by aorta. The exports of the library: C calls these.\nnamespace glue\n\n@export(\"aorta_trapped\") pub fn trapped(code: i32, msg: [u8]) { provide { ${g.services} } { aorta.trapped(code, msg) } }\n@export(\"aorta_report\") pub fn report() { provide { ${g.services} } { aorta.report() } }\n"
+    g.c = "/* Written by aorta. */\n#include \"aorta.h\"\n#include \"funcapi.h\"\n#include \"utils/array.h\"\n#include \"utils/fmgrprotos.h\"\n#include \"utils/lsyscache.h\"\n\nPG_MODULE_MAGIC;\n\nconst char\taorta_library[] = \"${about.library_file()}\";\n"
+    g.tests = "create schema aorta_tests;\n"
+    if items.any({ i => i.expects.isolated }) { g.services.push(", std.sys.Unix.Live, std.sys.Net.Live, aorta.testing.Descriptors"); g.typed.push(", aorta.testing.Sessions.Live") }
     for i in items { if i.role == .Addresses { g.services.push(", ${i.full_name()}") } }
     if parks(items, all) { g.services.push(", Parked"); g.add_dropper() }
     // The typed bindings are there for those who say that they need them.
     for s in ["pgapi.Transaction", "pgapi.Backend", "pgapi.Fields"] { if all.any({ i => signature(i).needs.contains(s) }) { g.typed.push(", $s") } }
     let define = g.add_settings(settings, about.library_file())
-    for s in ["pgood.Spi", "pgood.Commit"] { if all.any({ i => signature(i).needs.contains(s) }) { g.typed.push(", $s.Live") } }
+    for s in ["aorta.Spi", "aorta.Commit"] { if all.any({ i => signature(i).needs.contains(s) }) { g.typed.push(", $s.Live") } }
     let hook = items.any { i => i.role == .LogHook }
     if !more.entries.is_empty() { g.services.push(", Joined"); g.blood.push(more.blood); g.c.push(more.c); g.layers = more.layers.clone() }
     for (head, around, body) in more.entries {
@@ -63,22 +63,22 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
 }
 
 /// A body that calls the author's function and hands over what it fails with.
-priv fn guarded(i: source.Export, args: str) -> str { if i.fallible { "try { ${i.full_name()}($args)? } catch { e => pgood.hand_over(e) }" } else { "${i.full_name()}($args)" } }
+priv fn guarded(i: source.Export, args: str) -> str { if i.fallible { "try { ${i.full_name()}($args)? } catch { e => aorta.hand_over(e) }" } else { "${i.full_name()}($args)" } }
 
 /// `_PG_init`: a look whether another version is there already, the settings, the author's function, then the hooks, which cannot fail.
 /// A library that does not load leaves none behind.
 priv fn Glue.add_init(mut g: Glue, define: str, own: Option<source.Export>, hook: bool, more: str, about: Control) {
-    let failed = "\n    if !pgood.waiting().is_null() { return }\n    "
-    let body = "try { pgood.only_version(\"${about.name}\", \"${about.library_file()}\")?\n    $define    } catch { e => pgood.hand_over(e) }$failed"
+    let failed = "\n    if !aorta.waiting().is_null() { return }\n    "
+    let body = "try { aorta.only_version(\"${about.name}\", \"${about.library_file()}\")?\n    $define    } catch { e => aorta.hand_over(e) }$failed"
     if own is .Some(i) { body.push("${guarded(i, "")}$failed") }
     if hook {
-        g.blood.push("extern service Hooks { @c_symbol(\"entry_pgood_hook_emit_log\") fn emit_log() -> std.ffi.MutPtr<()>; @c_symbol(\"pgood_prev_emit_log\") fn emit_log_prev() -> std.ffi.MutPtr<u64>; }\n")
+        g.blood.push("extern service Hooks { @c_symbol(\"entry_aorta_hook_emit_log\") fn emit_log() -> std.ffi.MutPtr<()>; @c_symbol(\"aorta_prev_emit_log\") fn emit_log_prev() -> std.ffi.MutPtr<u64>; }\n")
         body.push("\n    let hook = std.ffi.MutPtr.from_raw<u64>(pgsys.Globals.emit_log_hook().raw())\n    Hooks.emit_log_prev().write(hook.read())\n    hook.write(Hooks.emit_log().raw())")
     }
     body.push(more)
     if hook { body = "provide { Hooks } { $body }" }
-    g.blood.push("@export(\"pgood_init\") pub fn init() ${g.provided(body)}\n")
-    g.c.push("\nextern void pgood_init(void);\nvoid\n_PG_init(void)\n{\n\tPGOOD_ENTER(pgood_init(), pgood_raise);\n}\n")
+    g.blood.push("@export(\"aorta_init\") pub fn init() ${g.provided(body)}\n")
+    g.c.push("\nextern void aorta_init(void);\nvoid\n_PG_init(void)\n{\n\tAORTA_ENTER(aorta_init(), aorta_raise);\n}\n")
     g.exports.push("_PG_init")
 }
 
@@ -88,9 +88,9 @@ priv fn Glue.add_callback(mut g: Glue, i: source.Export) {
     let log = i.role == .LogHook
     g.blood.push("@export(\"$symbol\") pub fn $symbol(a0: u64) ${g.provided(guarded(i, "a0"))}\n")
     let typ = if log { "ErrorData *" } else { "void *" }
-    if log { g.c.push("\nemit_log_hook_type pgood_prev_emit_log;") }
-    g.c.push("\nextern void $symbol(uint64);\nextern void entry_$symbol(${typ}arg);\nvoid\nentry_$symbol(${typ}arg)\n{\n\t${if log { "PGOOD_LOG" } else { "PGOOD_CALLBACK" }}($symbol((uint64) arg));\n")
-    if log { g.c.push("\tif (pgood_prev_emit_log)\n\t\tpgood_prev_emit_log(arg);\n") }
+    if log { g.c.push("\nemit_log_hook_type aorta_prev_emit_log;") }
+    g.c.push("\nextern void $symbol(uint64);\nextern void entry_$symbol(${typ}arg);\nvoid\nentry_$symbol(${typ}arg)\n{\n\t${if log { "AORTA_LOG" } else { "AORTA_CALLBACK" }}($symbol((uint64) arg));\n")
+    if log { g.c.push("\tif (aorta_prev_emit_log)\n\t\taorta_prev_emit_log(arg);\n") }
     g.c.push("}\n")
 }
 
@@ -101,7 +101,7 @@ priv fn no_such(t: source.TypeText) -> source.Problem {
 }
 /// The same for a parameter, whose type is `typ` in full.
 pub fn Owns.not_taken(o: Owns, typ: str, t: source.TypeText) -> source.Problem {
-    if inside(typ, "pgood.Stored<", ">") is .Some(of) { if o.form(of) is .Some(.Laid { .. }) {
+    if inside(typ, "aorta.Stored<", ">") is .Some(of) { if o.form(of) is .Some(.Laid { .. }) {
         return source.Problem { span: t.span.clone(), code: "PG0201", why: "`${of[(of.rfind(".") ?? 0) + 1..]}` cannot be read in pieces: the last of its texts and lists must be a `view str` or a `[u8]`" }
     } }
     let .Some(v) = o.viewed_as(typ) else { return no_such(t) }
@@ -122,7 +122,7 @@ priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
     let given = i.params.filter { p => g.own.columns(i.namespace_, p.ty).is_none() }
     let k = g.passed(i.namespace_, given, 0, strict, given.len() < i.params.len() || given.any({ p => p.mode == .Mut }))?
     let Passed { params, types: c_types, gives: c_args, before, args, .. } = k.clone()
-    for (name, null) in k.nulls { setup.push("if $null { pgood.null_argument(\"$name\")? }; ") }
+    for (name, null) in k.nulls { setup.push("if $null { aorta.null_argument(\"$name\")? }; ") }
     setup.push(k.setup)
     let fallible = i.fallible || out.fallible || k.fallible || !setup.is_empty()
     for p in i.params { if g.own.columns(i.namespace_, p.ty) is .Some(columns) {
@@ -140,7 +140,7 @@ priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
     let made = unviewed(inside(result.text, "Option<", ">") ?? result.text)
     let lent = made != "str" || result.viewed || result.text.contains("view str")
     let left = lent && (made == "str" || made == "[u8]") && given.all({ p => p.mode != .Mut && g.own.outlasts(g.own.full(i.namespace_, p.ty.text)) })
-    if left { out.value = out.value.replace("pgood.text_out(", "pgood.text_left(").replace("pgood.bytes_out(", "pgood.bytes_left(") }
+    if left { out.value = out.value.replace("aorta.text_out(", "aorta.text_left(").replace("aorta.bytes_out(", "aorta.bytes_left(") }
     let form = g.own.form(g.own.full(i.namespace_, made))
     let layout: Option<Layout> = match form { .Some(.Laid { layout }) => .Some(layout), _ => .None }
     let next: u64 = 0
@@ -150,31 +150,31 @@ priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
         let n = next
         next += 1
         if unviewed(inside(p.ty.text, "Option<", ">") ?? p.ty.text) != made { continue }
-        let whole = match layout { .Some(l) => laid_whole(l, "x", "a$n"), .None => "pgood.whole(x, a$n, a${n}_1)" }
-        let from = if layout.is_some() { "{ let d_ = pgood.laid_out(" } else if made == "str" { "pgood.text_left(" } else { "pgood.bytes_left(" }
+        let whole = match layout { .Some(l) => laid_whole(l, "x", "a$n"), .None => "aorta.whole(x, a$n, a${n}_1)" }
+        let from = if layout.is_some() { "{ let d_ = aorta.laid_out(" } else if made == "str" { "aorta.text_left(" } else { "aorta.bytes_left(" }
         let at = out.value.find(from) ?? 0
         let old = if layout is .Some(l) { laid_out(l, "x") } else { "${from}x)?" }
-        out.value = "${out.value[0..at]}(if $whole { pgood.datum_around(a$n, a${n}_1) } else { $old })${out.value[at + old.len()..]}"
+        out.value = "${out.value[0..at]}(if $whole { aorta.datum_around(a$n, a${n}_1) } else { $old })${out.value[at + old.len()..]}"
     } }
     if out.value != "x" { call = "let x = $call; ${out.value}" }
     if out.typed { params.push("oid_: u32"); c_types.push("Oid"); c_args.push("get_func_rettype(fcinfo->flinfo->fn_oid)") }
-    let anchors = if args.any({ a => a.contains("cx_") }) { "let h_ = pgood.here(); let cx_ = h_.cx(); " } else { "" }
-    let body = "$anchors${if fallible { "try { $setup$call } catch { e => { pgood.hand_over(e); ${out.zero} } }" } else { call }}"
-    if i.reads && g.typed.contains("pgood.Spi.Live") { body = "provide { pgood.Spi.Within(0, true) } { $body }" }
+    let anchors = if args.any({ a => a.contains("cx_") }) { "let h_ = aorta.here(); let cx_ = h_.cx(); " } else { "" }
+    let body = "$anchors${if fallible { "try { $setup$call } catch { e => { aorta.hand_over(e); ${out.zero} } }" } else { call }}"
+    if i.reads && g.typed.contains("aorta.Spi.Live") { body = "provide { aorta.Spi.Within(0, true) } { $body }" }
     g.blood.push("@export(\"$symbol\") pub fn $symbol(${std.text.join(params, ", ")})${if out.abi == "()" { "" } else { " -> ${out.abi}" }} ${g.provided(body)}\n")
-    g.entry_with(symbol, out.c, c_types, c_args, out.made, before, then, if out.nullable { "; fcinfo->isnull = c_.isnull" } else { "" }, if left { "\tif (ret == 1)\n\t\tret = PointerGetDatum(PGOOD_TEXT());\n" } else { "" })
-    if i.role == .Bench { g.tests.push("create function pgood_tests.\"bench ${i.name}\"(bigint) returns bigint language c as :library, 'entry_$symbol';\n") }
-    if i.role == .Test { g.tests.push("create ${if i.expects.isolated { "procedure" } else { "function" }} pgood_tests.\"${i.name}\"()${if i.expects.isolated { "" } else { " returns void" }} language c as :library, 'entry_$symbol';\n") }
+    g.entry_with(symbol, out.c, c_types, c_args, out.made, before, then, if out.nullable { "; fcinfo->isnull = c_.isnull" } else { "" }, if left { "\tif (ret == 1)\n\t\tret = PointerGetDatum(AORTA_TEXT());\n" } else { "" })
+    if i.role == .Bench { g.tests.push("create function aorta_tests.\"bench ${i.name}\"(bigint) returns bigint language c as :library, 'entry_$symbol';\n") }
+    if i.role == .Test { g.tests.push("create ${if i.expects.isolated { "procedure" } else { "function" }} aorta_tests.\"${i.name}\"()${if i.expects.isolated { "" } else { " returns void" }} language c as :library, 'entry_$symbol';\n") }
 }
 /// Whether what a parameter of this type lends is still there when Blood has returned: it lies in Postgres's memory.
 priv fn Owns.outlasts(o: Owns, typ: str) -> bool {
     let t = unviewed(inside(typ, "Option<", ">") ?? typ)
-    t == "str" || t == "[u8]" || t == "pgood.Context" || t == COLLATION || by_value(t).is_some() || handle(t).is_some() || o.in_pieces(t).is_some() || o.form(t) is .Some(.Laid { .. })
+    t == "str" || t == "[u8]" || t == "aorta.Context" || t == COLLATION || by_value(t).is_some() || handle(t).is_some() || o.in_pieces(t).is_some() || o.form(t) is .Some(.Laid { .. })
 }
 /// Whether a parameter of this type can be a place in another table, from which it is read later.
 priv fn Owns.can_be_elsewhere(o: Owns, typ: str) -> bool {
     let t = unviewed(inside(typ, "Option<", ">") ?? typ)
-    t.starts_with("pgood.Array<") || o.in_pieces(t).is_some() || (handle(t).is_some() && t != "pgood.Name")
+    t.starts_with("aorta.Array<") || o.in_pieces(t).is_some() || (handle(t).is_some() && t != "aorta.Name")
 }
 /// The parameters of an author's function: `params` and `types` of the export, in Blood and in C, `gives` and `before` what C
 /// passes, `args` what Blood calls the function with, `setup` what it does before. `nulls`: the parameters that must not be
@@ -192,23 +192,23 @@ pub fn Glue.passed(mut g: Glue, space: str, all: Vec<source.Param>, from: u64, s
         let typ = g.own.full(space, p.ty.text)
         if typ == source.BENCH {
             out.params.push("rounds_: i64"); out.types.push("int64"); out.gives.push("PG_GETARG_INT64(0)")
-            out.setup.push("let b_ = pgood.testing.Bench.of(rounds_); ")
+            out.setup.push("let b_ = aorta.testing.Bench.of(rounds_); ")
             out.args.push("mut b_")
             continue
         }
         if kept_type(typ) is .Some((home, t)) {
-            if is_bare(t) { fail source.Problem { span: p.ty.span.clone(), code: source.UNFIT, why: "`$t` must be a `pub` type of this namespace, or be written with its own: the code that pgood writes for it is in another package" } }
+            if is_bare(t) { fail source.Problem { span: p.ty.span.clone(), code: source.UNFIT, why: "`$t` must be a `pub` type of this namespace, or be written with its own: the code that aorta writes for it is in another package" } }
             if g.own.lends(t) is .Some((field, typ)) { fail source.Problem { span: p.ty.span.clone(), code: source.UNFIT, why: "`$t` cannot be kept: ${if field.is_empty() { "it" } else { "its `$field`" }} is lent for one call. Keep a copy, which the value owns: ${if owning(typ) != typ { "`${owning(typ)}`" } else { "a `str`, a `Vec` or a struct of them" }} in place of `$typ`" } }
             let i = out.args.len()
-            let find = if home == "Cache" { "pgood.cached(std.ffi.MutPtr.from_raw<pgsys.FmgrInfo>(site_), " } else { "pgood.in_session(" }
+            let find = if home == "Cache" { "aorta.cached(std.ffi.MutPtr.from_raw<pgsys.FmgrInfo>(site_), " } else { "aorta.in_session(" }
             if home == "Cache" && !out.params.contains("site_: u64") { out.params.push("site_: u64"); out.types.push("uint64"); out.gives.push("(uint64) fcinfo->flinfo") }
-            out.setup.push("let h${i}_: pgood.Held<$t> = $find${g.kind(t)}, Parked.dropper().raw())?; let c${i}_ = pgood.$home { value: h${i}_.take()${if home == "Cache" { ", home: pgood.home_of(site_)" } else { "" }} }; defer h${i}_.put(move c${i}_.value); ")
+            out.setup.push("let h${i}_: aorta.Held<$t> = $find${g.kind(t)}, Parked.dropper().raw())?; let c${i}_ = aorta.$home { value: h${i}_.take()${if home == "Cache" { ", home: aorta.home_of(site_)" } else { "" }} }; defer h${i}_.put(move c${i}_.value); ")
             out.args.push("mut c${i}_")
             continue
         }
         if typ == source.PROCEDURE {
             out.params.push("f_: u64"); out.types.push("uint64"); out.gives.push("(uint64) fcinfo")
-            out.setup.push("let p_ = pgood.procedure(f_)?; defer p_.ended(); ")
+            out.setup.push("let p_ = aorta.procedure(f_)?; defer p_.ended(); ")
             out.args.push(if p.mode == .Mut { "mut p_" } else { "p_" })
             continue
         }
@@ -219,7 +219,7 @@ pub fn Glue.passed(mut g: Glue, space: str, all: Vec<source.Param>, from: u64, s
         }
         if typ == COLLATION {
             if !out.params.contains("collation_: u32") { out.params.push("collation_: u32"); out.types.push("Oid"); out.gives.push("PG_GET_COLLATION()") }
-            out.args.push("pgood.Collation { oid: pgsys.Oid { v: collation_ } }")
+            out.args.push("aorta.Collation { oid: pgsys.Oid { v: collation_ } }")
             continue
         }
         if p.mode == .Mut { fail unfit(p.span, source.OWN_COPY) }
@@ -249,15 +249,15 @@ priv fn Glue.entry_with(mut g: Glue, symbol: str, returns: str, types: Vec<str>,
 }
 /// The same with a name of its own.
 pub fn Glue.add_entry(mut g: Glue, entry: str, symbol: str, returns: str, types: Vec<str>, call: str, before: str, then: str, last: str) {
-    g.c.push("\nextern $returns $symbol(${if types.is_empty() { "void" } else { std.text.join(types, ", ") }});\nPG_FUNCTION_INFO_V1($entry);\nDatum\n$entry(PG_FUNCTION_ARGS)\n{\n$before\tDatum\t\tret = 0;\n\n$then\tPGOOD_ENTER($call, pgood_raise);\n$last\treturn ret;\n}\n")
+    g.c.push("\nextern $returns $symbol(${if types.is_empty() { "void" } else { std.text.join(types, ", ") }});\nPG_FUNCTION_INFO_V1($entry);\nDatum\n$entry(PG_FUNCTION_ARGS)\n{\n$before\tDatum\t\tret = 0;\n\n$then\tAORTA_ENTER($call, aorta_raise);\n$last\treturn ret;\n}\n")
     g.exports.push(entry.clone())
     g.exports.push("pg_finfo_$entry")
 }
 
 /// The rest of it is in runtime/c/fault.c.
 priv fn Glue.add_testing(mut g: Glue) {
-    g.blood.push("@export(\"pgood_left_behind\") pub fn left_behind() -> u64 { provide { ${g.services} } { try { pgood.text_out(pgood.left_behind())? } catch { e => { pgood.hand_over(e); 0u64 } } } }\n")
-    g.c.push("\nextern uint64 pgood_left_behind(void);\nPG_FUNCTION_INFO_V1(entry_left_behind);\nDatum\nentry_left_behind(PG_FUNCTION_ARGS)\n{\n\tDatum\t\tret = 0;\n\n\tPGOOD_ENTER(ret = (Datum) pgood_left_behind(), pgood_raise);\n\treturn ret;\n}\n")
+    g.blood.push("@export(\"aorta_left_behind\") pub fn left_behind() -> u64 { provide { ${g.services} } { try { aorta.text_out(aorta.left_behind())? } catch { e => { aorta.hand_over(e); 0u64 } } } }\n")
+    g.c.push("\nextern uint64 aorta_left_behind(void);\nPG_FUNCTION_INFO_V1(entry_left_behind);\nDatum\nentry_left_behind(PG_FUNCTION_ARGS)\n{\n\tDatum\t\tret = 0;\n\n\tAORTA_ENTER(ret = (Datum) aorta_left_behind(), aorta_raise);\n\treturn ret;\n}\n")
     for e in ["entry_left_behind", "entry_fail", "entry_heap"] { g.exports.push(e.clone()); g.exports.push("pg_finfo_$e") }
-    g.tests.push("create function pgood_tests.pgood_left_behind() returns text language c as :library, 'entry_left_behind';\ncreate function pgood_tests.pgood_fail(bigint, bigint) returns text language c volatile as :library, 'entry_fail';\ncreate function pgood_tests.pgood_heap() returns bigint language c volatile as :library, 'entry_heap';\n")
+    g.tests.push("create function aorta_tests.aorta_left_behind() returns text language c as :library, 'entry_left_behind';\ncreate function aorta_tests.aorta_fail(bigint, bigint) returns text language c volatile as :library, 'entry_fail';\ncreate function aorta_tests.aorta_heap() returns bigint language c volatile as :library, 'entry_heap';\n")
 }

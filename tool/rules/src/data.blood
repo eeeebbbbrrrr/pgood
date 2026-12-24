@@ -1,4 +1,4 @@
-/// The file of contracts that ships with PGOOD, `rules/contracts.jsonl` (07, section 2). One JSON object a line:
+/// The file of contracts that ships with Aorta, `rules/contracts.jsonl` (07, section 2). One JSON object a line:
 ///
 /// - first the format, the versions that were read, and the names of the lock modes by number;
 /// - then each function, by name, once for each group of majors that agree about it;

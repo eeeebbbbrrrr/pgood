@@ -138,7 +138,7 @@ pub struct Aggregate {
 }
 
 @derive(Copy, Eq) pub enum Position { Any, First, Last }
-/// `Table` only documents it: PGOOD never needs a table to exist.
+/// `Table` only documents it: Aorta never needs a table to exist.
 pub enum Created { Type { path: str, name: str }, Function { path: str }, Table { name: str } }
 pub struct Custom { pub text: str, pub creates: Vec<Created> = [], pub position: Position = Position.Any }
 

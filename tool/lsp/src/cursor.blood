@@ -137,9 +137,9 @@ test "what a value is" {
         pub linear struct Relation { priv first: u8 }
         pub fn Relation.name(x: Relation) -> str { "" }
         pub fn Table.rel<L>(o: Table<L>) -> view Relation from { o } { o.rel.v }
-        pub fn table_open<L: LockMode + std.Copy>(relationId: pgsys.Oid, lockmode: L) -> Table<L> from {} needs { Transaction } fails { pgood.Error } {
+        pub fn table_open<L: LockMode + std.Copy>(relationId: pgsys.Oid, lockmode: L) -> Table<L> from {} needs { Transaction } fails { aorta.Error } {
         pub service Transaction {
-            fn table_open_any(relationId: pgsys.Oid, lockmode: i32) -> Table<AnyLock> from {} fails { pgood.Error };
+            fn table_open_any(relationId: pgsys.Oid, lockmode: i32) -> Table<AnyLock> from {} fails { aorta.Error };
         }
         """, false)
     let s = Scope { own: index.Names {}, space: "geo" }

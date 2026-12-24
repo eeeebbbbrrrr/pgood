@@ -1,6 +1,6 @@
-# The Blood that PGOOD needs
+# The Blood that Aorta needs
 
-PGOOD needs a build of Blood that is not in a release yet. It adds `blood build --host-trap`, which calls C at the moment of a trap. In released 0.0.19 a trap returns to C through a jump buffer, and every call from Postgres pays for that: up to three times what pgrx costs ([02, section 11](../../docs/plan/02-runtime-safety.md#11-performance)). Without it no extension builds.
+Aorta needs a build of Blood that is not in a release yet. It adds `blood build --host-trap`, which calls C at the moment of a trap. In released 0.0.19 a trap returns to C through a jump buffer, and every call from Postgres pays for that: up to three times what pgrx costs ([02, section 11](../../docs/plan/02-runtime-safety.md#11-performance)). Without it no extension builds.
 
 [`build.sh`](build.sh) builds the commit that [`pin`](pin) names. You need `git`, clang and Blood 0.0.19, which compiles the new one:
 

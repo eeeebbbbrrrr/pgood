@@ -1,0 +1,420 @@
+/// Memory contexts, and how long what is in them can be used (02 section 6).
+///
+///     pub fn longest(cx: aorta.Context, rows: [str]) -> aorta.Text from { cx } needs { aorta.Mem } fails { aorta.Error }
+///
+/// `cx` is the context that was current when Postgres called. What an author makes in a context borrows from it, so the
+/// compiler refuses to use it after the context is reset or deleted, and to return it from a place where it has ended.
+namespace aorta
+
+/// Memory that Postgres frees all at once. There are only views of one, and the address of a view is the C pointer. The
+/// `Cell` says that others change what is there.
+pub linear struct Context { priv unused: std.cell.Cell<u8> }
+/// A context of your own, below another. It must be ended: with `delete`, or with `keep`.
+pub linear struct Child { priv p: u64, priv parent: view Context }
+
+pub service Mem {
+    fn child(cx: Context) -> Child from { cx } fails { Error };
+    fn reset(mut c: Child);
+    fn delete(move c: Child);
+    fn keep(move c: Child, longer: Context) -> view Context from { longer };
+    fn lent(c: Child) -> view Context from { c };
+    fn make_current(cx: Context) -> u64;
+    fn put_back(was: u64);
+    fn used(cx: Context) -> u64;
+    fn text(cx: Context, s: str) -> Text from { cx } fails { Error };
+    fn bytes(cx: Context, b: [u8]) -> Bytea from { cx } fails { Error };
+    fn name(cx: Context, s: str) -> Name from { cx } fails { Error };
+    fn c_string(cx: Context, s: str) -> view pgapi.CString from { cx } fails { Error };
+    fn str_of(move v: Contents) -> view str from { v } fails { Error };
+    fn bytes_of(move v: Contents) -> [u8] from { v } fails { Error };
+    fn size_of(move v: Contents) -> u64 fails { Error };
+    fn slice(cx: Context, move v: Contents, from: u64, len: u64) -> Bytea from { cx } fails { Error };
+    fn copy(cx: Context, move v: Contents) -> Contents from { cx } fails { Error };
+    fn inline(cx: Context, move v: Contents) -> Contents from { cx, v } fails { Error };
+    fn str_of_name(move v: Name) -> view str from { v } fails { Error };
+    fn text_slice(cx: Context, move v: Contents, from: u64, len: u64) -> Contents from { cx } fails { Error };
+    fn elements(move v: Contents, s: Shape) -> Elements from { v } fails { Error };
+    fn element(move v: Contents, s: Shape, i: u64) -> Elements from { v } fails { Error };
+    fn extent(move v: Contents) -> Extent from { v } fails { Error };
+    fn pair(d: u64) -> (u64, u64);
+    /// What jsonb.blood uses. `b` lasts as long as `at`.
+    fn text_of(at: Context, b: [u8]) -> view str from { at, b } fails { Error };
+    fn jsonb(cx: Context, text: view str) -> Contents from { cx } fails { Error };
+    /// `b` is one value as jsonb_new.blood writes it.
+    fn jsonb_of(cx: Context, b: [u8]) -> Contents from { cx } fails { Error };
+    fn json_quoted(s: view str) -> str fails { Error };
+    /// `b` is a list or an object, as `a` and `b` of `json_equal` are.
+    fn json_text(b: [u8]) -> str fails { Error };
+    fn json_equal(a: [u8], b: [u8]) -> bool fails { Error };
+    fn digits_equal(a: [u8], b: [u8]) -> bool fails { Error };
+    // What inet.blood uses. `f` is the number of Postgres's function.
+    fn inet(cx: Context, f: i32, text: view str) -> Contents from { cx } fails { Error };
+    // What call.blood uses.
+    fn function(cx: Context, name: view str) -> Function from { cx } fails { Error };
+    fn kept_function(cx: Context, home: u64, name: view str) -> Function from { cx } fails { Error };
+    fn passed(cx: Context, c: Cell) -> Option<u64> fails { Error };
+    fn called(f: Function, types: [i32], words: [u64], nulls: [bool], returns: i32) -> Option<u64> fails { Error };
+    // What collation.blood uses.
+    fn text_order(a: view str, b: view str, collation: pgsys.Oid) -> i32 fails { Error };
+    // What query.blood uses.
+    fn in_column(move r: Row, n: u64, want: i32) -> Option<u64> fails { Error };
+    fn any_in_column(move r: Row, n: u64) -> Any from { r } fails { Error };
+    fn column_named(move r: Row, name: view str) -> u64 fails { Error };
+    fn columns(move r: Row) -> Vec<Column> from { r } fails { Error };
+    fn quoted(cx: Context, s: view str, literal: bool) -> view str from { cx } fails { Error };
+    // What any.blood uses.
+    fn type_name(oid: u32) -> str fails { Error };
+    fn check_type(oid: u32, want: i32) fails { Error };
+    fn text_of_any(cx: Context, oid: u32, d: u64) -> view str from { cx } fails { Error };
+    fn elements_of_any(move a: Any) -> Option<[Any]> from { a } fails { Error };
+    fn numeric(cx: Context, x: NumericFrom) -> Contents from { cx } fails { Error };
+    /// `f` is the number of Postgres's function.
+    fn numeric_of(cx: Context, f: i32, a: Contents, b: Contents) -> Contents from { cx } fails { Error };
+    fn numeric_round(cx: Context, a: Contents, decimals: i32) -> Contents from { cx } fails { Error };
+    fn numeric_order(a: Contents, b: Contents) -> i32 fails { Error };
+    fn bound(b: [u8], from: u64, s: Shape) -> (Word, u64);
+    fn range(cx: Context, oid: i32, lower: Edge, upper: Edge, empty: bool) -> Contents from { cx } fails { Error };
+    // What laid.blood uses.
+    fn piece(cx: Context, move r: Rest, from: u64, len: u64) -> [u8] from { cx, r } fails { Error };
+    fn piece_of_text(cx: Context, move r: Rest, from: u64, len: u64) -> view str from { cx, r } fails { Error };
+    // What build.blood uses.
+    fn growing(cx: Context, room: u64) -> Growing from { cx } fails { Error };
+    fn append(mut g: Growing, b: [u8]) fails { Error };
+    fn overwrite(mut g: Growing, from: u64, b: [u8]);
+    fn finish_text(move g: Growing) -> Contents from { g } fails { Error };
+    fn finish_bytes(move g: Growing) -> Contents from { g };
+    fn room(cx: Context, s: Shape, n: u64) -> Room from { cx } fails { Error };
+    fn window(mut r: Room, move like: Window) -> Window from {};
+    fn window_back(move w: Window);
+    fn making(cx: Context, fixed: u64, sizes: [u64], room: u64) -> Making from { cx } fails { Error };
+    fn making_part(mut m: Making, sizes: [u64], part: u64, b: [u8]) fails { Error };
+    fn making_room(mut m: Making, sizes: [u64], part: u64, n: u64) -> Room from { m } fails { Error };
+    fn making_numbers(mut m: Making, sizes: [u64], part: u64, n: Numbers) fails { Error };
+    fn making_number(m: Making, at: u64, n: Numbers);
+    fn made(move m: Making, sizes: [u64]) -> u64 fails { Error };
+}
+
+/// A child context, for as long as you want: `let scratch = cx.child()?`, then `defer scratch.delete()`. What has to outlast it
+/// is copied first, with `copy_to(cx)`. The compiler refuses to let it out otherwise.
+pub fn Context.child(cx: Context) -> Child from { cx } needs { Mem } fails { Error } { Mem.child(cx)? }
+/// Runs `body` with a context that is deleted afterwards. What is made there cannot leave it; copy it to `cx` first.
+pub fn Context.scratch<T>(cx: Context, body: Context -> T from { body } fails E) -> T needs { Mem } fails { Error, E } {
+    let c = Mem.child(cx)?
+    defer Mem.delete(move c)
+    body(Mem.lent(c))?
+}
+/// Makes `cx` the current context while `body` runs, for functions of `pgsys` that allocate there.
+pub fn Context.enter<T>(cx: Context, body: () -> T from { body } fails E) -> T needs { Mem } fails { E } {
+    let was = Mem.make_current(cx)
+    defer Mem.put_back(was)
+    body()?
+}
+/// Bytes that Postgres has set aside for this context and its children.
+pub fn Context.used(cx: Context) -> u64 needs { Mem } { Mem.used(cx) }
+/// A `text` in this context: one copy.
+pub fn Context.text(cx: Context, s: str) -> Text from { cx } needs { Mem } fails { Error } { Mem.text(cx, s)? }
+/// A `bytea` in this context: one copy.
+pub fn Context.bytes(cx: Context, b: [u8]) -> Bytea from { cx } needs { Mem } fails { Error } { Mem.bytes(cx, b)? }
+/// A C string in this context, in the server's encoding, for a function of `pgapi`: `pgapi.Transaction.get_namespace_oid(cx.c_string("public")?, false)?`.
+/// A zero byte would end it, so that becomes `\0`.
+pub fn Context.c_string(cx: Context, s: str) -> view pgapi.CString from { cx } needs { Mem } fails { Error } { Mem.c_string(cx, s)? }
+/// A `name` in this context. More than 63 bytes are an error.
+pub fn Context.name(cx: Context, s: str) -> Name from { cx } needs { Mem } fails { Error } { Mem.name(cx, s)? }
+/// The C pointer, for a function of `pgsys` that takes a context.
+pub fn Context.raw(cx: Context) -> std.ffi.MutPtr<pgsys.MemoryContextData> needs { std.Unsafe, Core } { std.ffi.MutPtr.from_raw(address_of_one<Context>(cx)) }
+
+// ---- memory that Postgres gets: for a function whose result or argument is a pointer
+
+/// Copies `x` into the context, for Postgres to keep: `cx.place(pgsys.GISTENTRY { key, ..old })?`.
+pub fn Context.place<T: Copy>(cx: Context, move x: T) -> std.ffi.MutPtr<T> needs { pgsys.Raw } fails { Error } {
+    let p = std.ffi.MutPtr.from_raw<T>(pgsys.MemoryContextAlloc(cx.raw(), std.mem.size_of<T>())?.raw())
+    p.write(move x)
+    p
+}
+/// Copies a list, one element after the other, as C wants an array.
+pub fn Context.place_all<T: Copy>(cx: Context, xs: [T]) -> std.ffi.MutPtr<T> needs { pgsys.Raw } fails { Error } {
+    let p = std.ffi.MutPtr.from_raw<T>(pgsys.MemoryContextAlloc(cx.raw(), std.mem.size_of<T>() * xs.len())?.raw())
+    copy_words(p.raw(), address_of<T>(xs), std.mem.size_of<T>() * xs.len())
+    p
+}
+/// A struct of which every byte is 0.
+pub fn Context.zeroed<T: Copy>(cx: Context) -> std.ffi.MutPtr<T> needs { pgsys.Raw } fails { Error } {
+    std.ffi.MutPtr.from_raw(pgsys.MemoryContextAllocZero(cx.raw(), std.mem.size_of<T>())?.raw())
+}
+
+/// The context itself, to make things in.
+pub fn Child.cx(c: Child) -> view Context from { c } needs { Mem } { Mem.lent(c) }
+/// Frees what is in it, and keeps the context.
+pub fn Child.reset(mut c: Child) needs { Mem } { Mem.reset(mut c) }
+/// Frees the context and all that is in it.
+pub fn Child.delete(move c: Child) needs { Mem } { Mem.delete(move c) }
+/// Puts it under `longer`, with all that is in it. From now on it ends when `longer` does.
+pub fn Child.keep(move c: Child, longer: Context) -> view Context from { longer } needs { Mem } { Mem.keep(move c, longer) }
+
+/// What `cx` borrows from while an entry point runs. Generated code makes it.
+pub struct Here { priv r: view Context }
+pub fn here() -> Here needs { pgsys.Raw } { Here { r: standing<Context>(pgsys.Globals.CurrentMemoryContext().read().raw()) } }
+pub fn Here.cx(h: Here) -> view Context from { h } { h.r }
+
+priv fn pointer(p: u64) -> std.ffi.MutPtr<pgsys.MemoryContextData> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(p) }
+/// Makes `cx` current, and gives what was: `let was = entered(cx)`, then `defer left(was)`.
+priv fn entered(cx: Context) -> u64 needs { pgsys.Raw } {
+    let now = pgsys.Globals.CurrentMemoryContext()
+    let was = now.read()
+    now.write(cx.raw())
+    was.raw()
+}
+priv fn left(was: u64) needs { pgsys.Raw } { pgsys.Globals.CurrentMemoryContext().write(pointer(was)) }
+
+/// A function of SQL that is built in, by its number. None of these looks at a collation.
+priv fn sql1(f: i32, a: u64) -> u64 needs { pgsys.Raw } fails { Error } { pgsys.OidFunctionCall1Coll(pgsys.Oid { v: f.to_u32() }, pgsys.Oid { v: 0 }, pgsys.Datum { v: a })?.v }
+priv fn sql2(f: i32, a: u64, b: u64) -> u64 needs { pgsys.Raw } fails { Error } { pgsys.OidFunctionCall2Coll(pgsys.Oid { v: f.to_u32() }, pgsys.Oid { v: 0 }, pgsys.Datum { v: a }, pgsys.Datum { v: b })?.v }
+
+priv fn new_child(cx: Context) -> Child from { cx } needs { pgsys.Raw } fails { Error } {
+    Child { parent: cx, p: pgsys.AllocSetContextCreateInternal(cx.raw(), std.ffi.MutPtr.from_raw(c"aorta".as_ptr()), 0, 1024, pgsys.ALLOCSET_DEFAULT_MAXSIZE.to_u64())?.raw() }
+}
+priv fn delete_child(move c: Child) needs { pgsys.Raw } { let Child { p, .. } = move c
+    try { pgsys.MemoryContextDelete(pointer(p))? } catch { _ => {} } }
+
+pub layer Mem.Live: Mem needs { pgsys.Raw } {
+    fn child(cx: Context) -> Child fails { Error } { new_child(cx)? }
+    // An error in the next three is as rare as one can be. It waits, and is raised when Blood returns.
+    fn reset(mut c: Child) { try { pgsys.MemoryContextReset(pointer(c.p))? } catch { _ => {} } }
+    fn delete(move c: Child) { delete_child(move c) }
+    fn keep(move c: Child, longer: Context) -> view Context {
+        let Child { p, .. } = move c
+        try { pgsys.MemoryContextSetParent(pointer(p), longer.raw())? } catch { _ => {} }
+        lend<Context, Context>(longer, p)
+    }
+    fn lent(c: Child) -> view Context { lend<Child, Context>(c, c.p) }
+    fn make_current(cx: Context) -> u64 { entered(cx) }
+    fn put_back(was: u64) { left(was) }
+    fn used(cx: Context) -> u64 { try { pgsys.MemoryContextMemAllocated(cx.raw(), true)? } catch { _ => 0 } }
+    fn text(cx: Context, s: str) -> Text fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Text { v: Contents { d: text_out(s)?, at: cx } }
+    }
+    fn bytes(cx: Context, b: [u8]) -> Bytea fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Bytea { v: Contents { d: bytes_out(b)?, at: cx } }
+    }
+    fn name(cx: Context, s: str) -> Name fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Name { d: name_out(s)?, at: cx }
+    }
+    fn c_string(cx: Context, s: str) -> view pgapi.CString fails { Error } { pgapi.CString.lent(cx, if s.is_empty() { std.ffi.MutPtr.from_raw(c"".as_ptr()) } else { c_string_in(cx.raw(), s)? }) }
+    // A copy that the reading operations must make lives as long as what they lend from, whatever context is current.
+    fn str_of(move v: Contents) -> view str fails { Error } {
+        let was = entered(v.at)
+        defer left(was)
+        let (p, n) = opened(v.d)?
+        text_in(v.at, p, n)?
+    }
+    fn bytes_of(move v: Contents) -> [u8] fails { Error } {
+        let was = entered(v.at)
+        defer left(was)
+        let (p, n) = opened(v.d)?
+        lend_slice<Context, u8>(v.at, p, n)
+    }
+    fn size_of(move v: Contents) -> u64 fails { Error } { pgsys.toast_raw_datum_size(pgsys.Datum { v: v.d })? - 4 }
+    fn slice(cx: Context, move v: Contents, from: u64, len: u64) -> Bytea fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Bytea { v: Contents { d: pgsys.pg_detoast_datum_slice(varlena(v.d), from.to_i32(), len.to_i32())?.raw(), at: cx } }
+    }
+    fn copy(cx: Context, move v: Contents) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Contents { d: pgsys.datumCopy(pgsys.Datum { v: v.d }, false, -1)?.v, at: cx }
+    }
+    fn inline(cx: Context, move v: Contents) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Contents { d: pgsys.pg_detoast_datum_packed(varlena(v.d))?.raw(), at: cx }
+    }
+    fn str_of_name(move v: Name) -> view str fails { Error } {
+        let was = entered(v.at)
+        defer left(was)
+        text_in(v.at, v.d, length_at(v.d))?
+    }
+    fn elements(move v: Contents, s: Shape) -> Elements fails { Error } {
+        let was = entered(v.at)
+        defer left(was)
+        elements_of(v, s)?
+    }
+    fn text_slice(cx: Context, move v: Contents, from: u64, len: u64) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        let most: u64 = 1 << 30
+        let (a, b) = (pgsys.Datum { v: std.num.min(from, most) + 1 }, pgsys.Datum { v: std.num.min(len, most) })
+        Contents { d: pgsys.OidFunctionCall3Coll(pgsys.Oid { v: pgsys.F_SUBSTR_TEXT_INT4_INT4.to_u32() }, pgsys.Oid { v: 0 }, pgsys.Datum { v: v.d }, a, b)?.v, at: cx }
+    }
+    fn element(move v: Contents, s: Shape, i: u64) -> Elements fails { Error } {
+        let was = entered(v.at)
+        defer left(was)
+        element_of(v, s, i)?
+    }
+    fn extent(move v: Contents) -> Extent fails { Error } {
+        let was = entered(v.at)
+        defer left(was)
+        extent_of(v)?
+    }
+    fn pair(d: u64) -> (u64, u64) { pair_at(d) }
+    fn text_of(at: Context, b: [u8]) -> view str fails { Error } {
+        let was = entered(at)
+        defer left(was)
+        text_in(at, address_of<u8>(b), b.len())?
+    }
+    fn inet(cx: Context, f: i32, text: view str) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Contents { d: sql1(f, c_string(text)?.raw())?, at: cx }
+    }
+    fn jsonb(cx: Context, text: view str) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Contents { d: pgsys.OidFunctionCall1Coll(pgsys.Oid { v: pgsys.F_JSONB_IN.to_u32() }, pgsys.Oid { v: 0 }, pgsys.Datum { v: c_string(text)?.raw() })?.v, at: cx }
+    }
+    fn jsonb_of(cx: Context, b: [u8]) -> Contents fails { Error } {
+        let c = new_child(cx)?
+        defer delete_child(move c)
+        let was = entered(lend<Child, Context>(c, c.p))
+        defer left(was)
+        let v = std.ffi.MutPtr.from_raw<pgsys.JsonbValue>(pgsys.palloc(std.mem.size_of<pgsys.JsonbValue>())?.raw())
+        let end: u64 = 0
+        lay_out(b, mut end, v)?
+        if end != b.len() { fail not_one_value() }
+        let whole = if pgsys.JsonbValue.r#type(v).read() == pgsys.jbvArray || pgsys.JsonbValue.r#type(v).read() == pgsys.jbvObject { pushed(v)? } else { v }
+        let _ = entered(cx)
+        Contents { d: pgsys.JsonbValueToJsonb(whole)?.raw(), at: cx }
+    }
+    fn json_quoted(s: view str) -> str fails { Error } {
+        let h = here()
+        let c = new_child(h.cx())?
+        defer delete_child(move c)
+        let was = entered(lend<Child, Context>(c, c.p))
+        defer left(was)
+        let to = pgsys.makeStringInfo()?
+        pgsys.escape_json(to, c_string(s)?)?
+        label_at(lend<Child, Context>(c, c.p), pgsys.StringInfoData.data(to).read().raw())?.to_owned()
+    }
+    fn json_text(b: [u8]) -> str fails { Error } {
+        let h = here()
+        let c = new_child(h.cx())?
+        defer delete_child(move c)
+        let was = entered(lend<Child, Context>(c, c.p))
+        defer left(was)
+        let p = pgsys.JsonbToCString(std.ffi.MutPtr.null(), container(b)?.0, b.len().to_i32())?.raw()
+        label_at(lend<Child, Context>(c, c.p), p)?.to_owned()
+    }
+    fn json_equal(a: [u8], b: [u8]) -> bool fails { Error } {
+        let ((p, p_copied), (q, q_copied)) = (container(a)?, container(b)?)
+        let same = pgsys.compareJsonbContainers(p, q)? == 0
+        if p_copied { pgsys.pfree(std.ffi.MutPtr.from_raw(p.raw() - HEADER))? }
+        if q_copied { pgsys.pfree(std.ffi.MutPtr.from_raw(q.raw() - HEADER))? }
+        same
+    }
+    fn digits_equal(a: [u8], b: [u8]) -> bool fails { Error } {
+        let (p, q) = (bytes_out(a)?, bytes_out(b)?)
+        let same = sql2(pgsys.F_NUMERIC_EQ, p, q)? & 255 != 0
+        pgsys.pfree(std.ffi.MutPtr.from_raw(p))?
+        pgsys.pfree(std.ffi.MutPtr.from_raw(q))?
+        same
+    }
+    fn function(cx: Context, name: view str) -> Function fails { Error } { found_function(cx, cx.raw(), name)? }
+    fn kept_function(cx: Context, home: u64, name: view str) -> Function fails { Error } { found_function(cx, pointer(home), name)? }
+    fn passed(cx: Context, c: Cell) -> Option<u64> fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        word_of<Cell>(c)?
+    }
+    fn called(f: Function, types: [i32], words: [u64], nulls: [bool], returns: i32) -> Option<u64> fails { Error } {
+        let was = entered(f.at)
+        defer left(was)
+        called_function(f, types, words, nulls, returns)?
+    }
+    fn in_column(move r: Row, n: u64, want: i32) -> Option<u64> fails { Error } { column_value(r, n, want) catch { e => fail of_row(move e, r)? } }
+    fn any_in_column(move r: Row, n: u64) -> Any fails { Error } { any_column(r, n) catch { e => fail of_row(move e, r)? } }
+    fn column_named(move r: Row, name: view str) -> u64 fails { Error } { column_with_name(r, name) catch { e => fail of_row(move e, r)? } }
+    fn columns(move r: Row) -> Vec<Column> fails { Error } { columns_of(r.at, descriptor(r))? }
+    fn quoted(cx: Context, s: view str, literal: bool) -> view str fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        quoted_in(cx, s, literal)?
+    }
+    fn type_name(oid: u32) -> str fails { Error } { c_text(pgsys.format_type_be(pgsys.Oid { v: oid })?.raw()) }
+    fn check_type(oid: u32, want: i32) fails { Error } { if !reads_as(oid, want)? { fail other_type(oid, want, "a value")? } }
+    fn elements_of_any(move a: Any) -> Option<[Any]> fails { Error } {
+        let was = entered(a.at)
+        defer left(was)
+        any_elements(a)?
+    }
+    fn text_of_any(cx: Context, oid: u32, d: u64) -> view str fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        let p = std.ffi.MutPtr.from_raw<u32>(pgsys.palloc(8)?.raw())
+        pgsys.getTypeOutputInfo(pgsys.Oid { v: oid }, std.ffi.MutPtr.from_raw(p.raw()), std.ffi.MutPtr.from_raw(p.raw() + 4))?
+        label_at(cx, pgsys.OidOutputFunctionCall(pgsys.Oid { v: p.read() }, pgsys.Datum { v: d })?.raw())?
+    }
+    fn numeric(cx: Context, x: NumericFrom) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Contents { d: match x {
+            .Text(s) => pgsys.OidInputFunctionCall(pgsys.Oid { v: pgsys.F_NUMERIC_IN.to_u32() }, c_string(s)?, pgsys.Oid { v: 0 }, -1)?.v
+            .Int(n) => pgsys.int64_to_numeric(n)?.raw()
+            .Float(f) => sql1(pgsys.F_NUMERIC_FLOAT8, f.to_bits())?
+        }, at: cx }
+    }
+    fn numeric_of(cx: Context, f: i32, a: Contents, b: Contents) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Contents { d: sql2(f, a.d, b.d)?, at: cx }
+    }
+    fn numeric_round(cx: Context, a: Contents, decimals: i32) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Contents { d: sql2(pgsys.F_ROUND_NUMERIC_INT4, a.d, decimals.to_i64().to_u64())?, at: cx }
+    }
+    fn text_order(a: view str, b: view str, collation: pgsys.Oid) -> i32 fails { Error } {
+        let ((p, n), (q, m)) = (to_server(a)?, to_server(b)?)
+        let order = pgsys.varstr_cmp(std.ffi.MutPtr.from_raw(p), n.to_i32(), std.ffi.MutPtr.from_raw(q), m.to_i32(), collation)?
+        // What the conversion made, in a database that is not UTF-8. A sort compares often.
+        if p != address_of<u8>(a) { pgsys.pfree(std.ffi.MutPtr.from_raw(p))? }
+        if q != address_of<u8>(b) { pgsys.pfree(std.ffi.MutPtr.from_raw(q))? }
+        order
+    }
+    fn numeric_order(a: Contents, b: Contents) -> i32 fails { Error } { sql2(pgsys.F_NUMERIC_CMP, a.d, b.d)?.to_u32().to_i32() }
+    fn bound(b: [u8], from: u64, s: Shape) -> (Word, u64) { bound_at(b, from, s) }
+    fn range(cx: Context, oid: i32, lower: Edge, upper: Edge, empty: bool) -> Contents fails { Error } {
+        let was = entered(cx)
+        defer left(was)
+        Contents { d: new_range(oid, lower, upper, empty)?, at: cx }
+    }
+    fn growing(cx: Context, room: u64) -> Growing fails { Error } { new_growing(cx, room)? }
+    fn append(mut g: Growing, b: [u8]) fails { Error } { append_to(mut g, b)? }
+    fn overwrite(mut g: Growing, from: u64, b: [u8]) { copy_words(g.p + HEADER + from, address_of<u8>(b), b.len()); g.len = g.len }
+    fn finish_text(move g: Growing) -> Contents fails { Error } {
+        let was = entered(g.at)
+        defer left(was)
+        ended_text(move g)?
+    }
+    fn finish_bytes(move g: Growing) -> Contents { Contents { d: ended(g), at: g.at } }
+    fn room(cx: Context, s: Shape, n: u64) -> Room fails { Error } { new_room(cx, s, n)? }
+    fn window(mut r: Room, move like: Window) -> Window { lent_to(r, like) }
+    fn window_back(move w: Window) { returned_from(move w) }
+    fn making(cx: Context, fixed: u64, sizes: [u64], room: u64) -> Making fails { Error } { new_making(cx, fixed, sizes, room)? }
+    fn making_part(mut m: Making, sizes: [u64], part: u64, b: [u8]) fails { Error } { making_add(mut m, sizes, part, b)? }
+    fn making_room(mut m: Making, sizes: [u64], part: u64, n: u64) -> Room fails { Error } { new_elements(mut m, sizes, part, n)? }
+    fn making_numbers(mut m: Making, sizes: [u64], part: u64, n: Numbers) fails { Error } { making_add(mut m, sizes, part, number_bytes(n))? }
+    fn making_number(m: Making, at: u64, n: Numbers) { put_numbers(m, at, n) }
+    fn made(move m: Making, sizes: [u64]) -> u64 fails { Error } { making_done(mut m, sizes)? }
+    fn piece(cx: Context, move r: Rest, from: u64, len: u64) -> [u8] fails { Error } {
+        lend_slice<Context, u8>(cx, piece_at(cx, r, from, len)?, len)
+    }
+    fn piece_of_text(cx: Context, move r: Rest, from: u64, len: u64) -> view str fails { Error } {
+        lend_str<Context>(cx, text_piece_at(cx, r, from, len)?, len)
+    }
+}

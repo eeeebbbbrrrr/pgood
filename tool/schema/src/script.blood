@@ -137,7 +137,7 @@ priv fn Plan.type_text(mut p: Plan, at: At, t: Type, support: str, mut needs: Ve
             "${qualified(n.schema, n.name)}${brackets(dims)}"
         }
         .Of { extension, name, dims } => {
-            if !p.ext.extensions.contains(extension) { p.wrong("PG0306", at, "the type `$name` is from extension `$extension`: add it to `requires` in pgood.toml") }
+            if !p.ext.extensions.contains(extension) { p.wrong("PG0306", at, "the type `$name` is from extension `$extension`: add it to `requires` in aorta.toml") }
             // 15 does not know this token. There the name relies on search_path, which has the schemas of required extensions.
             "${if p.ext.major >= 16 { "@extschema:$extension@." } else { "" }}${ident(name)}${brackets(dims)}"
         }
@@ -158,7 +158,7 @@ priv fn comment(e: Entity, on: str) -> str { let d = e.doc.trim(); if d.is_empty
 priv fn Plan.add(mut p: Plan, all: Vec<Entity>, e: Entity) {
     match e.what {
         .Schema { external } => {
-            if p.ext.relocatable { p.wrong("PG0311", e.at, "a relocatable extension has all of its objects in one schema: set `relocatable = false` in pgood.toml") }
+            if p.ext.relocatable { p.wrong("PG0311", e.at, "a relocatable extension has all of its objects in one schema: set `relocatable = false` in aorta.toml") }
             let sql = if external { "" } else { "CREATE SCHEMA ${ident(e.name)};${comment(e, "SCHEMA ${ident(e.name)}")}" }
             p.node(all, e, new_node(e, .Schemas, e.name, 0, "schema ${e.name}", sql, [], ["schema ${e.name}"]))
         }
@@ -244,7 +244,7 @@ priv fn Plan.arguments(mut p: Plan, e: Entity, args: [Arg], support: str, mut ne
             optional = true
         } else if optional && !a.variadic { p.wrong("PG0307", e.at, "`${a.name}` has no default, but an argument before it has one") }
         if a.variadic && i + 1 < args.len() { p.wrong("PG0307", e.at, "`${a.name}` is variadic, so it must be the last argument") }
-        if a.variadic && a.ty is .Sql { text: t } && !t.ends_with("[]") && !t.contains("any") { p.wrong("PG0307", e.at, "`${a.name}` is variadic, so it must be an array, such as `[i32]`, or a `[pgood.Any]`") }
+        if a.variadic && a.ty is .Sql { text: t } && !t.ends_with("[]") && !t.contains("any") { p.wrong("PG0307", e.at, "`${a.name}` is variadic, so it must be an array, such as `[i32]`, or an `[aorta.Any]`") }
         out.push(text)
     }
     if args.len() > 100 { p.wrong("PG0307", e.at, "a function takes at most 100 arguments, and this has ${args.len()}") }
@@ -253,7 +253,7 @@ priv fn Plan.arguments(mut p: Plan, e: Entity, args: [Arg], support: str, mut ne
 priv fn Parallel.word(p: Parallel) -> str { match p { .Safe => "SAFE", .Restricted => "RESTRICTED", .Unsafe => "UNSAFE" } }
 priv fn Volatility.word(v: Volatility) -> str { match v { .Immutable => "IMMUTABLE", .Stable => "STABLE", .Volatile => "VOLATILE" } }
 
-/// `written`: by the author, not one that PGOOD adds for a type or an aggregate. Gives the signature.
+/// `written`: by the author, not one that Aorta adds for a type or an aggregate. Gives the signature.
 priv fn Plan.function(mut p: Plan, all: Vec<Entity>, e: Entity, f: Function, name: str, part: Part, owner: str, step: u64, support: str, written: bool) -> str {
     if bad_name(name) is .Some(why) { p.wrong("PG0301", e.at, why) }
     let needs: Vec<Need> = []
@@ -642,7 +642,7 @@ priv fn Plan.sorted(mut p: Plan) -> Vec<u64> {
         }
         if n.part == .First { first = .Some(i) }
         if n.part == .Last { last = .Some(i) }
-        if p.ext.relocatable && n.sql.contains("@extschema@") { twice.push(Problem { code: "PG0311", at: n.at.clone(), why: "Postgres replaces @extschema@ only in an extension that is not relocatable: set `relocatable = false` in pgood.toml" }) }
+        if p.ext.relocatable && n.sql.contains("@extschema@") { twice.push(Problem { code: "PG0311", at: n.at.clone(), why: "Postgres replaces @extschema@ only in an extension that is not relocatable: set `relocatable = false` in aorta.toml" }) }
     }
     for q in p.partners {
         if !gives.contains(q.key) { twice.push(Problem { code: "PG0308", at: q.at.clone(), why: "the ${q.role} of `${q.of}` would be ${q.op}, which this extension does not make", more: ["write `schema.operator` for one that exists elsewhere"] }) }

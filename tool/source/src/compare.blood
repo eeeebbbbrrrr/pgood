@@ -1,4 +1,4 @@
-/// `assert a == b` as `pgood test` compiles it: `assert pgood.testing.eq( a , b )`, which keeps both values for the report
+/// `assert a == b` as `aorta test` compiles it: `assert aorta.testing.eq( a , b )`, which keeps both values for the report
 /// (06, section 8.2). Only in the functions of @pg.test, whose signatures get the service for it, and only comparisons at the top of an assert, or of the parts that `&&` joins.
 namespace source
 
@@ -22,7 +22,7 @@ pub fn compared(file: str, text: str, tests: Vec<str>, plain: Vec<u64>) -> (str,
         if !l.is(body, "{") { return (text.clone(), []) }
         let before = edits.len()
         let at = if l.is(row, "needs") { l.tokens[row + 1].hi } else { l.tokens[row - 1].hi }
-        edits.push(Edit { lo: at, hi: at, text: if l.is(row, "needs") { " pgood.testing.Asserts," } else { " needs { pgood.testing.Asserts }" } })
+        edits.push(Edit { lo: at, hi: at, text: if l.is(row, "needs") { " aorta.testing.Asserts," } else { " needs { aorta.testing.Asserts }" } })
         l.compare_body(body + 1, l.tokens[body].mate, plain, mut edits, mut where_)
         if edits.len() == before + 1 { edits.truncate(before) }
         i = l.tokens[body].mate + 1
@@ -76,7 +76,7 @@ priv fn Lexed.compare_part(l: Lexed, lo: u64, hi: u64, mut edits: Vec<Edit>) {
     }
     let .Some((mark, name)) = found else { return }
     if mark == lo || mark + 1 >= hi { return }
-    edits.push(Edit { lo: l.tokens[lo].lo, hi: l.tokens[lo].lo, text: "pgood.testing.$name(" })
+    edits.push(Edit { lo: l.tokens[lo].lo, hi: l.tokens[lo].lo, text: "aorta.testing.$name(" })
     edits.push(Edit { lo: l.tokens[mark].lo, hi: l.tokens[mark].hi, text: "," })
     edits.push(Edit { lo: l.tokens[hi - 1].hi, hi: l.tokens[hi - 1].hi, text: ")" })
 }

@@ -5,28 +5,28 @@ priv const PG_CLASS: u32 = 1259
 fn pg_class() -> pgsys.Oid { pgsys.Oid { v: PG_CLASS } }
 fn number(n: u32) -> pgsys.Datum { pgsys.Datum { v: n.to_u64() } }
 
-fn blocks(id: pgsys.Oid) -> u32 needs { pgapi.Transaction } fails { pgood.Error } {
+fn blocks(id: pgsys.Oid) -> u32 needs { pgapi.Transaction } fails { aorta.Error } {
     let r = pgapi.table_open(id, pgapi.AccessShareLock {})?
     defer pgapi.table_close(move r, pgapi.AccessShareLock {})
     pgapi.Transaction.RelationGetNumberOfBlocksInFork(r.rel(), 0)?
 }
 @pg.test
-pub fn typed_open_use_close() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn typed_open_use_close() needs { pgsys.Raw } fails { aorta.Error } {
     provide { pgapi.Transaction } { assert blocks(pg_class())? > 0 }
 }
 @pg.test(sqlstate: "XX000", error: "could not open relation with OID 1")
-pub fn typed_error() needs { pgsys.Raw } fails { pgood.Error } { provide { pgapi.Transaction } { let _ = blocks(pgsys.Oid { v: 1 })? } }
+pub fn typed_error() needs { pgsys.Raw } fails { aorta.Error } { provide { pgapi.Transaction } { let _ = blocks(pgsys.Oid { v: 1 })? } }
 
-fn is_there(id: u32) -> bool needs { pgapi.Transaction } fails { pgood.Error } {
+fn is_there(id: u32) -> bool needs { pgapi.Transaction } fails { aorta.Error } {
     let .Some(r) = pgapi.try_table_open(pgsys.Oid { v: id }, pgapi.AnyLock { mode: 1 })? else { return false }
     pgapi.table_close(move r, pgapi.NoLock {})
     true
 }
 @pg.test
-pub fn typed_nothing_there() needs { pgsys.Raw } fails { pgood.Error } { provide { pgapi.Transaction } { assert is_there(PG_CLASS)? && !is_there(1)? } }
+pub fn typed_nothing_there() needs { pgsys.Raw } fails { aorta.Error } { provide { pgapi.Transaction } { assert is_there(PG_CLASS)? && !is_there(1)? } }
 
 /// How many rows a scan of `r` finds, and whether one is `wanted`.
-fn rows(r: view pgapi.Relation, wanted: view pgapi.HeapTuple, cx: view pgapi.MemoryContext) -> (i32, bool) needs { pgsys.Raw, pgapi.Transaction } fails { pgood.Error } {
+fn rows(r: view pgapi.Relation, wanted: view pgapi.HeapTuple, cx: view pgapi.MemoryContext) -> (i32, bool) needs { pgsys.Raw, pgapi.Transaction } fails { aorta.Error } {
     let s = pgapi.Transaction.systable_beginscan(r, pgsys.Oid { v: 0 }, false, .None, 0, .None, cx)?
     defer pgapi.Transaction.systable_endscan(move s)
     let n: i32 = 0
@@ -42,7 +42,7 @@ fn same_place(a: view pgapi.HeapTuple, b: view pgapi.HeapTuple) -> bool needs { 
     let (x, y) = (a.raw().read().t_self, b.raw().read().t_self)
     x.ip_posid == y.ip_posid && x.ip_blkid.bi_lo == y.ip_blkid.bi_lo
 }
-fn is_cached(id: u32) -> bool needs { pgapi.Transaction } fails { pgood.Error } {
+fn is_cached(id: u32) -> bool needs { pgapi.Transaction } fails { aorta.Error } {
     let .Some(t) = pgapi.Transaction.SearchSysCache1(pgsys.RELOID.to_i64().to_i32(), number(id))? else { return false }
     pgapi.Transaction.ReleaseSysCache(move t)
     true
@@ -50,7 +50,7 @@ fn is_cached(id: u32) -> bool needs { pgapi.Transaction } fails { pgood.Error } 
 /// What a look at pg_class's own row, in the cache and in the table, finds. An `assert` cannot stand where something is
 /// still open: it ends the process.
 struct Seen { rows: i32, in_table: bool, copied: bool }
-fn look(cx: view pgapi.MemoryContext) -> Option<Seen> needs { pgsys.Raw, pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+fn look(cx: view pgapi.MemoryContext) -> Option<Seen> needs { pgsys.Raw, pgapi.Transaction, pgapi.Backend } fails { aorta.Error } {
     let .Some(t) = pgapi.Transaction.SearchSysCache1(pgsys.RELOID.to_i64().to_i32(), number(PG_CLASS))? else { return .None }
     defer pgapi.Transaction.ReleaseSysCache(move t)
     let r = pgapi.table_open(pg_class(), pgapi.AccessShareLock {})?
@@ -62,7 +62,7 @@ fn look(cx: view pgapi.MemoryContext) -> Option<Seen> needs { pgsys.Raw, pgapi.T
     .Some(Seen { rows: n, in_table, copied })
 }
 @pg.test
-pub fn typed_a_cached_row_is_in_its_table() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn typed_a_cached_row_is_in_its_table() needs { pgsys.Raw } fails { aorta.Error } {
     provide { pgapi.Transaction, pgapi.Backend } {
         let here = pgapi.here()
         let .Some(s) = look(here.cx())? else { assert false; return }
@@ -72,7 +72,7 @@ pub fn typed_a_cached_row_is_in_its_table() needs { pgsys.Raw } fails { pgood.Er
 }
 
 /// The LSN of block 0 of pg_class, and the number that the buffer has for that block.
-fn first_page() -> (u64, u32) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+fn first_page() -> (u64, u32) needs { pgapi.Transaction, pgapi.Backend } fails { aorta.Error } {
     let r = pgapi.table_open(pg_class(), pgapi.AccessShareLock {})?
     defer pgapi.table_close(move r, pgapi.AccessShareLock {})
     let b = pgapi.Transaction.ReadBuffer(r.rel(), 0)?
@@ -82,13 +82,13 @@ fn first_page() -> (u64, u32) needs { pgapi.Transaction, pgapi.Backend } fails {
     pgapi.Backend.LockBufferUnlockExclusive(move x)
     (at, pgapi.Backend.BufferGetBlockNumber(b)?)
 }
-fn lsn(mut b: pgapi.Buffer) -> u64 needs { pgapi.Backend } fails { pgood.Error } {
+fn lsn(mut b: pgapi.Buffer) -> u64 needs { pgapi.Backend } fails { aorta.Error } {
     let l = pgapi.Backend.LockBufferShare(mut b)?
     defer pgapi.Backend.LockBufferUnlockShare(move l)
     pgapi.Backend.BufferGetLSNAtomic(l)?.v
 }
 @pg.test
-pub fn typed_pin_lock_unlock_release() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn typed_pin_lock_unlock_release() needs { pgsys.Raw } fails { aorta.Error } {
     provide { pgapi.Transaction, pgapi.Backend } {
         let (at, block) = first_page()?
         assert at > 0 && block == 0
@@ -96,14 +96,14 @@ pub fn typed_pin_lock_unlock_release() needs { pgsys.Raw } fails { pgood.Error }
 }
 
 /// Fails inside a subtransaction, which is rolled back on the way out.
-fn fail_inside() needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error } {
+fn fail_inside() needs { pgapi.Transaction, pgsys.Raw } fails { aorta.Error } {
     let s = pgapi.Transaction.BeginInternalSubTransaction(.None)?
     { errdefer { try { pgapi.Transaction.RollbackAndReleaseCurrentSubTransaction(move s)? } catch { _ => {} } }
         let _ = blocks(pgsys.Oid { v: 1 })? }
     pgapi.Transaction.ReleaseCurrentSubTransaction(move s)?
 }
 @pg.test
-pub fn typed_subtransactions() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn typed_subtransactions() needs { pgsys.Raw } fails { aorta.Error } {
     provide { pgapi.Transaction } {
         let depth = pgsys.GetCurrentTransactionNestLevel()
         let s = pgapi.Transaction.BeginInternalSubTransaction(.None)?
@@ -112,7 +112,7 @@ pub fn typed_subtransactions() needs { pgsys.Raw } fails { pgood.Error } {
         assert inside == depth + 1
         let failed = false
         try { fail_inside()? } catch { e => {
-            pgood.recover(e)?
+            aorta.recover(e)?
             failed = true
         } }
         assert failed && pgsys.GetCurrentTransactionNestLevel() == depth

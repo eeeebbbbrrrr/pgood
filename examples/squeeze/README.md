@@ -30,7 +30,7 @@ A value that does not get shorter is kept as it is, and is five bytes longer.
 
 ## What it shows
 
-About PGOOD:
+About Aorta:
 
 - **`bytea` without a copy.** The parameter `b: [u8]` is where Postgres has the bytes, and Postgres's compression reads them there. Only the result is copied, once.
 - **Functions of Postgres that take a pointer and a length.** They are in `pgsys` as C has them. `at` makes the pointer.
@@ -43,37 +43,37 @@ About [Blood](https://blood-lang.org):
 
 ## Before you start
 
-You need `pgood` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
+You need `aorta` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
 
 ```sh
-pgood init 18
+aorta init 18
 ```
 
 ## Run it
 
 ```sh
 cd examples/squeeze
-pgood run
+aorta run
 ```
 
 This builds the extension, creates it in a development server that belongs to this checkout, and opens `psql`. Try the statements above. The first build takes about a minute, later ones seconds.
 
 ```sh
-pgood run -c "select squeeze('short')"  # one statement, without psql
-pgood run 17                            # on another major, after `pgood init 17`
-pgood stop                              # stop the server
+aorta run -c "select squeeze('short')"  # one statement, without psql
+aorta run 17                            # on another major, after `aorta init 17`
+aorta stop                              # stop the server
 ```
 
 ## Test it
 
 ```sh
-pgood test
+aorta test
 ```
 
 This runs the tests at the end of the source file: those marked `test` without a server, and those marked `@pg.test` in a server that is made for the run and removed after it. The development server is not touched.
 
 ```sh
-pgood test lost       # only tests with "lost" in their name
-pgood test all        # on Postgres 15 to 19, after `pgood init all`
-pgood test --release  # with the build that `pgood install` makes
+aorta test lost       # only tests with "lost" in their name
+aorta test all        # on Postgres 15 to 19, after `aorta init all`
+aorta test --release  # with the build that `aorta install` makes
 ```

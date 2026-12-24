@@ -61,10 +61,10 @@ test "a mistake goes when its line is edited, and moves with it otherwise" {
     assert line_in(old, "", 3) is .None
 }
 test "a mistake that is in no file stays, and one in a file that is gone does not" {
-    let all: Vec<Finding> = [Finding { file: "pgood", line: 1, column: 1, code: "", message: "", more: [] }, Finding { file: "a.blood", line: 1, column: 1, code: "", message: "", more: [] }]
+    let all: Vec<Finding> = [Finding { file: "aorta", line: 1, column: 1, code: "", message: "", more: [] }, Finding { file: "a.blood", line: 1, column: 1, code: "", message: "", more: [] }]
     let was: Vec<(str, str)> = [("a.blood", "x")]
     let now: Vec<(str, str)> = [("a.blood", "\nx")]
-    assert [f.file.clone() for f in carried(all, was, [])] == ["pgood"]
+    assert [f.file.clone() for f in carried(all, was, [])] == ["aorta"]
     assert carried(all, was, now)[1].line == 2
 }
 test "a missing name that is declared now is no mistake" {

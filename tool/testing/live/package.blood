@@ -1,2 +1,2 @@
-/// Runs a built `pgood` on a project that goes wrong. Apart from the tool's other tests, because it needs a Postgres.
+/// Runs a built `aorta` on a project that goes wrong. Apart from the tool's other tests, because it needs a Postgres.
 Package { name: "live", src: "src", test_caps: [.Env, .Process, .Fs] }

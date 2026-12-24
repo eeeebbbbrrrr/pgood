@@ -13,7 +13,7 @@ pub fn element(i: i64, ran_defer: i64) -> i32 needs { std.Unsafe } {
 pub fn leaf(n: i32) -> i32 { n }
 
 @pg.test
-pub fn a_trap_is_an_error_that_skips_defer() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn a_trap_is_an_error_that_skips_defer() needs { pgsys.Raw } fails { aorta.Error } {
     let c = counter()?
     assert query("select element(2, $c)")? == "3" && count(c) == 1
     let e = error_of("select element(9, $c)")?
@@ -21,14 +21,14 @@ pub fn a_trap_is_an_error_that_skips_defer() needs { pgsys.Raw } fails { pgood.E
     assert count(c) == 1
 }
 @pg.test
-pub fn a_trap_does_not_stick_to_what_runs_after_it() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn a_trap_does_not_stick_to_what_runs_after_it() needs { pgsys.Raw } fails { aorta.Error } {
     let c = counter()?
     for _ in 0..3 {
         assert error_of("select element(9, $c)")?.message.starts_with(BOUNDS)
         assert query("select leaf(5)")? == "5"
         assert query("select element(0, $c)")? == "1"
     }
-    assert pgood.saved_errors() == 0
+    assert aorta.saved_errors() == 0
 }
 @pg.test(sqlstate: "XX000", error: "Blood trap: assertion_failed")
 pub fn a_failed_assert_fails_the_test() { let one: u64 = 1
@@ -36,16 +36,16 @@ pub fn a_failed_assert_fails_the_test() { let one: u64 = 1
 
 /// The trap comes from a defer, while an error is on its way out.
 @pg.fn
-pub fn trap_in_defer(i: i64) needs { pgsys.Raw } fails { pgood.Error } {
+pub fn trap_in_defer(i: i64) needs { pgsys.Raw } fails { aorta.Error } {
     let v: Vec<i32> = [1, 2, 3]
     defer { let _ = v[i.to_u64()] }
     let _ = query("select 1/0")?
 }
 @pg.test
-pub fn a_trap_in_a_defer_replaces_the_error_in_flight() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn a_trap_in_a_defer_replaces_the_error_in_flight() needs { pgsys.Raw } fails { aorta.Error } {
     let e = error_of("select trap_in_defer(9)")?
     assert state(e)? == "XX000" && e.message.starts_with(BOUNDS)
-    assert pgood.saved_errors() == 0
+    assert aorta.saved_errors() == 0
 }
 
 @pg.fn
@@ -56,7 +56,7 @@ pub fn trap_held(i: i64) needs { pgsys.Raw } {
     let _ = v[i.to_u64()]
 }
 @pg.test
-pub fn a_trap_with_interrupts_held_leaves_none_held() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn a_trap_with_interrupts_held_leaves_none_held() needs { pgsys.Raw } fails { aorta.Error } {
     let _ = query("select trap_held(1)")?
     assert error_of("select trap_held(9)")?.message.starts_with(BOUNDS)
     assert pgsys.InterruptHoldoffCount() == 0 && pgsys.QueryCancelHoldoffCount() == 0
@@ -69,7 +69,7 @@ pub fn allocate(n: i64) -> i64 {
     v.len().to_i64()
 }
 @pg.test
-pub fn an_impossible_allocation_is_out_of_memory() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn an_impossible_allocation_is_out_of_memory() needs { pgsys.Raw } fails { aorta.Error } {
     assert query("select allocate(4)")? == "1"
     let e = error_of("select allocate(1000000000000000)")?
     assert state(e)? == "53200" && e.message.starts_with("Blood trap: arena_out_of_memory")
@@ -78,23 +78,23 @@ pub fn an_impossible_allocation_is_out_of_memory() needs { pgsys.Raw } fails { p
 
 /// Traps in a closure, inside a generic function: Blood names both by a hash.
 @pg.fn
-pub fn trap_named(i: i64) needs { pgsys.Raw } fails { pgood.Error } {
+pub fn trap_named(i: i64) needs { pgsys.Raw } fails { aorta.Error } {
     let v: Vec<i32> = [1, 2, 3]
     let _ = attempt() { v[i.to_u64()] }?
 }
 @pg.test
-pub fn a_user_sees_the_line_and_no_hash() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn a_user_sees_the_line_and_no_hash() needs { pgsys.Raw } fails { aorta.Error } {
     let e = error_of("select trap_named(9)")?
     assert e.message.contains("src/traps.blood:") && e.message.contains("index 9")
     assert !e.message.contains("#")
 }
 
 @pg.test
-pub fn a_trap_while_a_trap_is_reported_is_one_failed_statement() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn a_trap_while_a_trap_is_reported_is_one_failed_statement() needs { pgsys.Raw } fails { aorta.Error } {
     let c = counter()?
-    pgood.inject(.Reporting)
+    aorta.inject(.Reporting)
     let e = error_of("select element(9, $c)")?
-    pgood.inject(.None)
+    aorta.inject(.None)
     assert state(e)? == "XX000" && e.message == "Blood trapped, and again while that was reported"
     assert query("select leaf(5)")? == "5"
     assert error_of("select element(9, $c)")?.message.starts_with(BOUNDS)
@@ -102,7 +102,7 @@ pub fn a_trap_while_a_trap_is_reported_is_one_failed_statement() needs { pgsys.R
 
 /// A trap leaks what its frames owned. An error must not.
 @pg.test
-pub fn recovered_errors_do_not_grow_the_backend() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn recovered_errors_do_not_grow_the_backend() needs { pgsys.Raw } fails { aorta.Error } {
     for _ in 0..rounds(5000)? { let _ = error_of("select 1/0")? }
     let before = std.perf.rss_bytes() ?? 0
     for _ in 0..rounds(50000)? { let _ = error_of("select 1/0")? }

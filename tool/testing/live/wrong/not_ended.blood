@@ -1,6 +1,6 @@
 namespace wrong
 
-@pg.fn pub fn a(relation: pgsys.Oid) needs { pgapi.Transaction } fails { pgood.Error } {
+@pg.fn pub fn a(relation: pgsys.Oid) needs { pgapi.Transaction } fails { aorta.Error } {
     let t = pgapi.table_open(relation, pgapi.AccessShareLock {})?
 }
 

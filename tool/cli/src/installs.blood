@@ -1,5 +1,5 @@
-/// `pgood init` and `pgood pg`: which Postgres installs there are (06, sections 5.1 and 5.2).
-namespace pgood
+/// `aorta init` and `aorta pg`: which Postgres installs there are (06, sections 5.1 and 5.2).
+namespace aorta
 
 @derive(cli.Value) pub enum Switch { On, Off }
 @derive(cli.Command)
@@ -17,7 +17,7 @@ pub struct BuildFlags {
 }
 @derive(cli.Command)
 pub enum PgCmd {
-    /// List the installs that pgood uses.
+    /// List the installs that aorta uses.
     List {
         /// One JSON object for each result, on standard output.
         json: bool
@@ -26,7 +26,7 @@ pub enum PgCmd {
     Install { @cli.Command(positional: true) what: Vec<str>, build: BuildFlags }
     /// Build an install again, for example with other flags.
     Rebuild { @cli.Command(positional: true) what: Vec<str>, build: BuildFlags }
-    /// Delete an install that pgood built, or forget one that it did not.
+    /// Delete an install that aorta built, or forget one that it did not.
     Remove {
         @cli.Command(positional: true) what: Vec<str>
         /// One JSON object for each result, on standard output.
@@ -37,11 +37,11 @@ pub enum PgCmd {
 priv fn config_text(p: base.Paths) -> str needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
     if std.sys.Fs.exists("${p.shared}/config.toml")? { base.read("${p.shared}/config.toml")? } else { "" }
 }
-/// The pg_config programs to use: those given, else PGOOD_PG_CONFIG, else the registered ones that are there.
+/// The pg_config programs to use: those given, else AORTA_PG_CONFIG, else the registered ones that are there.
 priv fn known_configs(given: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { base.Stop, std.sys.IoError } {
     if !given.is_empty() { return given.clone() }
     let out: Vec<str> = []
-    for c in (std.sys.Env.var("PGOOD_PG_CONFIG") ?? "").split(":") { if !c.is_empty() { out.push(c.clone()) } }
+    for c in (std.sys.Env.var("AORTA_PG_CONFIG") ?? "").split(":") { if !c.is_empty() { out.push(c.clone()) } }
     if out.is_empty() { for r in postgres.registered(config_text(base.paths()?)?)? { if std.sys.Fs.exists(r.pg_config)? { out.push(r.pg_config.clone()) } } }
     out
 }
@@ -56,13 +56,13 @@ priv fn change_config(p: base.Paths, major: u32, now: Option<postgres.Registered
     }?
 }
 
-/// `all` is every major that PGOOD supports.
+/// `all` is every major that Aorta supports.
 priv fn releases_in(words: Vec<str>) -> Vec<postgres.Release> fails { base.Stop } {
     let out: Vec<postgres.Release> = []
     for w in words {
         if w == "all" { for major in postgres.majors() { out.push(postgres.Release { major, version: "" }) }; continue }
         let .Some(r) = postgres.release_of(w) else { fail base.Stop { code: 2, why: "`$w` is not a Postgres version. Write 18, 18.6 or all" } }
-        if !postgres.majors().contains(r.major) { fail base.Stop { code: 2, why: "PGOOD supports Postgres 15 to 19, not ${r.major}" } }
+        if !postgres.majors().contains(r.major) { fail base.Stop { code: 2, why: "Aorta supports Postgres 15 to 19, not ${r.major}" } }
         out.push(r)
     }
     out
@@ -109,16 +109,16 @@ priv fn init_command(what: Vec<str>, b: BuildFlags) -> u8 needs { std.sys.Host }
         if !has { obtain_one(p, want, b, false)?; shown.push(want.major) }
     }
     let all = postgres.registered(config_text(p)?)?
-    if all.is_empty() { fail base.Stop { code: 3, why: "found no Postgres on this machine. Build one with `pgood init 18`, or name one that you have: pgood init /path/to/bin/pg_config" } }
+    if all.is_empty() { fail base.Stop { code: 3, why: "found no Postgres on this machine. Build one with `aorta init 18`, or name one that you have: aorta init /path/to/bin/pg_config" } }
     if !b.offline && (all.any { r => !shown.contains(r.major) }) { feed = postgres.feed() }
     let missing: Vec<str> = []
     for r in all {
         if !shown.contains(r.major) { show_install(install_event(p, r, "")?, b.json) }
         if !std.sys.Fs.exists(r.pg_config)? { missing.push("${r.major}"); continue }
-        if postgres.newer(feed, r.major, postgres.installs([r.pg_config.clone()])?[0].release()) is .Some(v) { note("pg${r.major}  $v is out. To build and use it: pgood pg install ${r.major}") }
+        if postgres.newer(feed, r.major, postgres.installs([r.pg_config.clone()])?[0].release()) is .Some(v) { note("pg${r.major}  $v is out. To build and use it: aorta pg install ${r.major}") }
     }
-    if !missing.is_empty() { fail base.Stop { code: 3, why: "gone since they were registered: ${std.text.join(missing, ", ")}. Name the new pg_config, or forget them with: pgood pg remove ${std.text.join(missing, " ")}" } }
-    if std.sys.Stdio.is_tty(1) && !b.json { note("Next, in a project: pgood test, or pgood connect") }
+    if !missing.is_empty() { fail base.Stop { code: 3, why: "gone since they were registered: ${std.text.join(missing, ", ")}. Name the new pg_config, or forget them with: aorta pg remove ${std.text.join(missing, " ")}" } }
+    if std.sys.Stdio.is_tty(1) && !b.json { note("Next, in a project: aorta test, or aorta connect") }
     0
 }
 
@@ -128,7 +128,7 @@ priv fn pg_command(cmd: PgCmd) -> u8 needs { std.sys.Host } fails { base.Stop, s
         .List { json } => {
             let all = postgres.registered(config_text(p)?)?
             for r in all { show_install(install_event(p, r, "")?, json) }
-            if all.is_empty() { note("No Postgres yet. Build one: pgood init 18") }
+            if all.is_empty() { note("No Postgres yet. Build one: aorta init 18") }
         }
         .Install { what, build } => for r in some(releases_in(what)?, "install 18")? { obtain_one(p, r, build, false)? }
         .Rebuild { what, build } => for r in some(releases_in(what)?, "rebuild 18")? {
@@ -142,7 +142,7 @@ priv fn pg_command(cmd: PgCmd) -> u8 needs { std.sys.Host } fails { base.Stop, s
     0
 }
 priv fn some(r: Vec<postgres.Release>, usage: str) -> Vec<postgres.Release> fails { base.Stop } {
-    if r.is_empty() { fail base.Stop { code: 2, why: "name a version, for example: pgood pg $usage" } }
+    if r.is_empty() { fail base.Stop { code: 2, why: "name a version, for example: aorta pg $usage" } }
     r.clone()
 }
 
@@ -153,8 +153,8 @@ priv fn remove_one(p: base.Paths, r: postgres.Release, json: bool) needs { std.s
         if o.major == r.major && (o.pg_config.starts_with("$ours/") || (!o.built && r.version.is_empty())) { known = .Some(o.clone()) }
     }
     let there = std.sys.Fs.exists(ours)?
-    if known.is_none() && !there { fail base.Stop { code: 3, why: "pgood has no Postgres ${if r.version.is_empty() { "${r.major}" } else { r.version.clone() }}. See: pgood pg list" } }
-    if there { for d in postgres.all_devs(p)? { if d.record.major == r.major && d.state is .Running { fail base.Stop { code: 1, why: "a development server of ${if d.record.checkout.is_empty() { d.dir.clone() } else { d.record.checkout.clone() }} uses it. Stop it first: pgood stop ${r.major} --all" } } } }
+    if known.is_none() && !there { fail base.Stop { code: 3, why: "aorta has no Postgres ${if r.version.is_empty() { "${r.major}" } else { r.version.clone() }}. See: aorta pg list" } }
+    if there { for d in postgres.all_devs(p)? { if d.record.major == r.major && d.state is .Running { fail base.Stop { code: 1, why: "a development server of ${if d.record.checkout.is_empty() { d.dir.clone() } else { d.record.checkout.clone() }} uses it. Stop it first: aorta stop ${r.major} --all" } } } }
     let e = match known { .Some(o) => install_event(p, o, if o.built { "deleted" } else { "forgotten; its files stay" })?
         .None => InstallEvent { format: FORMAT, event: "install", major: r.major, version: r.version.clone(), origin: "built", state: "ok", did: "deleted", pg_config: "$ours" } }
     if known.is_some() { change_config(p, r.major, .None)? }

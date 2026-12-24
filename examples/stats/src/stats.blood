@@ -6,8 +6,8 @@ namespace stats
 @pg.aggregate(parallel_safe)
 @derive(Copy) pub struct GeometricMean { count: i64, logs: f64 }
 
-pub fn GeometricMean.step(mut s: GeometricMean, x: f64) fails { pgood.Error } {
-    if x <= 0.0 { fail pgood.Error.new(pgsys.ERRCODE_INVALID_ARGUMENT_FOR_LOG, "the geometric mean is for numbers above 0, not $x") }
+pub fn GeometricMean.step(mut s: GeometricMean, x: f64) fails { aorta.Error } {
+    if x <= 0.0 { fail aorta.Error.new(pgsys.ERRCODE_INVALID_ARGUMENT_FOR_LOG, "the geometric mean is for numbers above 0, not $x") }
     s.count += 1
     s.logs += std.f64.ln(x)
 }
@@ -55,25 +55,25 @@ test "a state is a plain value" {
     s.combine(other)
     assert s.finish() == .Some("milk")
 }
-@pg.test pub fn means() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select round(geometric_mean(x)::numeric, 6) from (values (2.0), (8.0), (null)) v(x)")? == "4.000000"
-    assert pgood.testing.Server.value("select geometric_mean(1.0) filter (where false)")? == "NULL"
-    assert pgood.testing.Server.error("select geometric_mean(x) from (values (1.0), (0.0)) v(x)")?.sqlstate() == "2201E"
+@pg.test pub fn means() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select round(geometric_mean(x)::numeric, 6) from (values (2.0), (8.0), (null)) v(x)")? == "4.000000"
+    assert aorta.testing.Server.value("select geometric_mean(1.0) filter (where false)")? == "NULL"
+    assert aorta.testing.Server.error("select geometric_mean(x) from (values (1.0), (0.0)) v(x)")?.sqlstate() == "2201E"
     let moving = "select array_agg(round(m::numeric, 3)) from (select geometric_mean(x) over (order by i rows 1 preceding) m from (values (1, 1.0), (2, 4.0), (3, 9.0), (4, null), (5, null)) v(i, x)) w"
-    assert pgood.testing.Server.value(moving)? == "{1.000,2.000,6.000,9.000,NULL}"
+    assert aorta.testing.Server.value(moving)? == "{1.000,2.000,6.000,9.000,NULL}"
 }
-@pg.test pub fn words() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select most_common(w) from unnest('{milk,tea,tea,milk,sugar}'::text[]) w")? == "milk"
-    assert pgood.testing.Server.value("select count(*) from (select g, most_common(g::text) w from generate_series(1, 10000) g, generate_series(1, 3) group by g) x where w = g::text")? == "10000"
+@pg.test pub fn words() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select most_common(w) from unnest('{milk,tea,tea,milk,sugar}'::text[]) w")? == "milk"
+    assert aorta.testing.Server.value("select count(*) from (select g, most_common(g::text) w from generate_series(1, 10000) g, generate_series(1, 3) group by g) x where w = g::text")? == "10000"
 }
-@pg.test pub fn percentiles() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select percentile(0.5) within group (order by x) from generate_series(1.0, 9.0) x")? == "5"
-    assert pgood.testing.Server.value("select percentile(null) within group (order by x) from generate_series(1.0, 9.0) x")? == "NULL"
+@pg.test pub fn percentiles() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select percentile(0.5) within group (order by x) from generate_series(1.0, 9.0) x")? == "5"
+    assert aorta.testing.Server.value("select percentile(null) within group (order by x) from generate_series(1.0, 9.0) x")? == "NULL"
 }
 /// The same results from parallel workers.
-@pg.test pub fn in_parallel() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create table numbers as select n % 7 + 1.0 as x, 'w' || n % 3 as w from generate_series(1, 100000) n")?
-    for s in ["parallel_setup_cost = 0", "parallel_tuple_cost = 0", "min_parallel_table_scan_size = 0"] { pgood.testing.Server.run("set local $s")? }
-    assert pgood.testing.Server.plan("select geometric_mean(x), most_common(w) from numbers")?.contains("Partial Aggregate")
-    assert pgood.testing.Server.value("select round(geometric_mean(x)::numeric, 3) || ' ' || most_common(w) from numbers")? == "3.380 w1"
+@pg.test pub fn in_parallel() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create table numbers as select n % 7 + 1.0 as x, 'w' || n % 3 as w from generate_series(1, 100000) n")?
+    for s in ["parallel_setup_cost = 0", "parallel_tuple_cost = 0", "min_parallel_table_scan_size = 0"] { aorta.testing.Server.run("set local $s")? }
+    assert aorta.testing.Server.plan("select geometric_mean(x), most_common(w) from numbers")?.contains("Partial Aggregate")
+    assert aorta.testing.Server.value("select round(geometric_mean(x)::numeric, 3) || ' ' || most_common(w) from numbers")? == "3.380 w1"
 }

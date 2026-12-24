@@ -451,7 +451,7 @@ fn spelled_out(code: str, name: str) -> str {
 }
 
 /// The first lines of each file of the module. Not "do not edit": when a name of an author changes, Blood looks for files with that word in them.
-const HEAD: str = "/// Made by pgood from rules/contracts.jsonl and the headers of this install; do not change.\nnamespace pgapi\n"
+const HEAD: str = "/// Made by aorta from rules/contracts.jsonl and the headers of this install; do not change.\nnamespace pgapi\n"
 /// A file of the module gets no longer than this. Blood 0.0.19 checks everything again after an edit if a file of more than 4 MB may have to do with it.
 const FILE: u64 = 2_000_000
 /// Cuts the module between two of its items.
@@ -635,7 +635,7 @@ priv fn Module.types(mut m: Module, s: Install, modes: Map<str, str>) -> str {
         let (l, mode) = if moded { ("<L>", ", priv mode: Option<L>") } else { ("", "") }
         let held = ""
         for (n, t) in modes.view_of() { held.push(", priv held_$n: view $t") }
-        // `pgood show` says the same of a result.
+        // `aorta show` says the same of a result.
         let ends = [std.text.join([e.clone() for e in g if s.bound.get_view(e) is .Some(_)], ", or ") for g in k.groups if g.any({ e => s.plan.owned(inner, e) == own })]
         if linear && !ends.is_empty() && ends[0] != "" { text.push("/// It has to be ended: ${ends[0]}.\n") }
         if !linear { text.push("/// It is only memory: it is freed with its context${if s.bound.get_view(k.frees) is .Some(_) { ", or earlier by ${k.frees}" } else { "" }}.\n") }

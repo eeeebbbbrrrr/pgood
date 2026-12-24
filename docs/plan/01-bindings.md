@@ -53,7 +53,7 @@ To measure the design at full scale, a small generator in Blood ([`tool/bindgen`
 | Function-like macros | 1,770 | 1,631 | 1,649 | 1,607 | 1,575 |
 | Data globals bound | 606 | 631 | 650 | 705 | 772 |
 
-RAN ([`extract`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/extract)), for macOS arm64 with assertions; other builds differ slightly. On Linux 18.7 gives 11,093 functions, 1,645 records and 712 globals. [PROBES.md](PROBES.md) P5 counts functions with regular expressions over a different header set, so its totals differ by a few percent.
+RAN ([`extract`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/extract)), for macOS arm64 with assertions; other builds differ slightly. On Linux 18.7 gives 11,093 functions, 1,645 records and 712 globals. [PROBES.md](PROBES.md) P5 counts functions with regular expressions over a different header set, so its totals differ by a few percent.
 
 What this says:
 
@@ -72,11 +72,11 @@ What this says:
 | Records common to both whose layout changed | 131 | 94 | 188 | 148 |
 | Fields removed / added in common records | 124 / 241 | 52 / 113 | 110 / 242 | 96 / 199 |
 
-9,372 functions exist in all five majors, and 8,566 of those have one type throughout. 1,349 records exist in all five, and 999 have one layout throughout (RAN, [`majors`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/majors)). So most author code needs no version gate, and the code that does cannot avoid it.
+9,372 functions exist in all five majors, and 8,566 of those have one type throughout. 1,349 records exist in all five, and 999 have one layout throughout (RAN, [`majors`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/majors)). So most author code needs no version gate, and the code that does cannot avoid it.
 
 ### 1.2 Layout depends on more than the major
 
-The same headers with only `USE_ASSERT_CHECKING` turned off give different layouts for `MemoryContextMethods` in every major (72 bytes, not 80, in 18.6), `MemoryChunk` from 16 (8, not 16) and `JumbleState` from 18 (48, not 56). They also declare 13 to 18 fewer or different functions. ICU support changes a record inside `pg_locale_struct` (RAN, [`variants`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/variants)). Architecture matters too: `slock_t` is `unsigned char` on x86-64 and `int` on arm64 (VERIFIED, `storage/s_lock.h`), and structs embed it. Development servers are usually assert builds and packaged ones are not. **One set of bindings per major cannot be right for both.** That is the main reason for B2.
+The same headers with only `USE_ASSERT_CHECKING` turned off give different layouts for `MemoryContextMethods` in every major (72 bytes, not 80, in 18.6), `MemoryChunk` from 16 (8, not 16) and `JumbleState` from 18 (48, not 56). They also declare 13 to 18 fewer or different functions. ICU support changes a record inside `pg_locale_struct` (RAN, [`variants`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/variants)). Architecture matters too: `slock_t` is `unsigned char` on x86-64 and `int` on arm64 (VERIFIED, `storage/s_lock.h`), and structs embed it. Development servers are usually assert builds and packaged ones are not. **One set of bindings per major cannot be right for both.** That is the main reason for B2.
 
 ## 2. Choosing an extractor
 
@@ -148,11 +148,11 @@ pgrx keeps a list of about 500 `#include` lines per major. R13 asks for somethin
 
 The patterns of 2 to 4 come from upstream's sources and are the same for every packager. What a particular machine lacks is found by step 5, never listed. They are in `tool/headers/src/server.blood`.
 
-Compiling every candidate alone gave the lists: one that fails is a fragment, or includes a header that is not installed (RAN, [`headers`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/headers), 7 to 15 s per major). The tests over real bindings fail if step 5 drops a header, which is how a new one that belongs on a list shows.
+Compiling every candidate alone gave the lists: one that fails is a fragment, or includes a header that is not installed (RAN, [`headers`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/headers), 7 to 15 s per major). The tests over real bindings fail if step 5 drops a header, which is how a new one that belongs on a list shows.
 
 This finds every header on pgrx's lists except `jit/jit.h` and `pg_config.h` (which `c.h` includes), and adds about 200 more.
 
-A header that conflicts with the rest and is not on the lists fails PGOOD's tests, and on a user's machine is dropped with a warning. A new minor release must not stop people building.
+A header that conflicts with the rest and is not on the lists fails Aorta's tests, and on a user's machine is dropped with a warning. A new minor release must not stop people building.
 
 **What is bound.** Declarations in the server's include directory, and the types that those refer to. A declaration in any other header, the system's included, is bound only if one of Postgres's needs it. For 18.6 on macOS that is 12 records, such as `sockaddr_storage`, `timeval` and `dirent`, and no function, global or constant (RAN).
 
@@ -160,7 +160,7 @@ A header that conflicts with the rest and is not on the lists fails PGOOD's test
 
 A packaged server is built with other libraries, and some of its headers include theirs. Installing the server's headers does not install those. On Debian `libpq/libpq-be.h` cannot compile without a GSSAPI header, and takes `libpq/auth.h`, `Port` and `ClientAuthentication_hook` with it. An author who never touches that library should not need its headers.
 
-The rule: a symbol that cannot be fully resolved is left out, with a warning, and nothing else is. PGOOD knows no library, header or type of one by name. `bindgen resolve` learns what is missing from clang, and repeats until clang accepts the headers:
+The rule: a symbol that cannot be fully resolved is left out, with a warning, and nothing else is. Aorta knows no library, header or type of one by name. `bindgen resolve` learns what is missing from clang, and repeats until clang accepts the headers:
 
 1. **A header is not found.** Put an empty one in its place, last on the search path (`-idirafter`), so that a real one wins.
 2. **A type name is unknown.** Declare it as a struct without a body. C can point at it, and refuses whatever needs its size.
@@ -191,7 +191,7 @@ A record that only holds a pointer to a missing type keeps its layout, so it is 
 warning: gssapi/gssapi.h is not installed: 3 to 4 left out of the bindings. To get them, install that library's headers. The list is in report.txt.
 ```
 
-If one header of Postgres includes several missing ones, nothing says which would have declared a name, so the count is a range. An author who uses a symbol that was left out gets Blood's `unbound_name` at that line, not the reason. `pgood` could look the name up in `report.txt` and add it; 06 does not plan that yet.
+If one header of Postgres includes several missing ones, nothing says which would have declared a name, so the count is a range. An author who uses a symbol that was left out gets Blood's `unbound_name` at that line, not the reason. `aorta` could look the name up in `report.txt` and add it; 06 does not plan that yet.
 
 **Limits.** These would go unnoticed:
 
@@ -201,7 +201,7 @@ If one header of Postgres includes several missing ones, nothing says which woul
 
 `struct tag *` with a tag nobody declares is legal C, and stays an opaque pointer with or without the library.
 
-[`missing_tests.blood`](../../tool/bindgen/src/missing_tests.blood) tests the rule with an invented library, absent and present. RAN once with the headers of GSSAPI, OpenSSL and ICU hidden from a server configured with all three ([`optional`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/optional)): `Port` stays without its GSSAPI field, and `ClientAuthentication_hook` stays.
+[`missing_tests.blood`](../../tool/bindgen/src/missing_tests.blood) tests the rule with an invented library, absent and present. RAN once with the headers of GSSAPI, OpenSSL and ICU hidden from a server configured with all three ([`optional`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/optional)): `Port` stays without its GSSAPI field, and `ClientAuthentication_hook` stays.
 
 On Debian (RAN, all five majors) `gssapi/gssapi.h`, `gssapi/gssapi_ext.h` (from 16) and `sys/sdt.h` are missing. Left out are `pg_gssinfo`, `Port.gss`, `pg_GSS_error` and, from 16, `pg_store_delegated_credential`; and 114 macros and variables of the server's trace points, whose form depends on a macro that `sys/sdt.h` may define. No header is dropped. This adds about 4 s to a generation.
 
@@ -292,13 +292,13 @@ pub extern service h_access_table {
     fn table_close(relation: u64, lockmode: i32) -> u64 = "pgsys_table_close";
 }
 pub bundle Headers = { h_access_table, h_utils_lsyscache, .. }   // one per header that declares a function
-pub bundle Raw = { std.Unsafe, pgood.Core, Headers, Globals }
+pub bundle Raw = { std.Unsafe, aorta.Core, Headers, Globals }
 ```
 
-A guarded operation returns the address of the caught `ErrorData`, or 0. `pgood.Core` is the short service over `pgood.c`: the current call and the slot (02 section 2).
+A guarded operation returns the address of the caught `ErrorData`, or 0. `aorta.Core` is the short service over `aorta.c`: the current call and the slot (02 section 2).
 
 - A wrapper names only its own header. An author can write `needs { std.Unsafe, pgsys.h_utils_lsyscache }` for a function that only does lookups, and `needs { pgsys.Raw }` when it does not matter. Both forms run in one extension on all five majors.
-- **`Raw` can be needed but not provided.** `provide { pgsys.Raw }` is refused (`unsupported construct: provide`), because the bundle holds `std.Unsafe`. Glue writes `provide { std.Unsafe, pgood.Core, pgsys.Headers, pgsys.Globals }` instead (RAN).
+- **`Raw` can be needed but not provided.** `provide { pgsys.Raw }` is refused (`unsupported construct: provide`), because the bundle holds `std.Unsafe`. Glue writes `provide { std.Unsafe, aorta.Core, pgsys.Headers, pgsys.Globals }` instead (RAN).
 - A function's service is its header in the **newest supported** major that has it, for `pgsys` and `pgapi` alike. The committed index supplies it, so a build for 15 knows where 19 put the function. 115 functions moved between headers across the five majors (RAN), and an author's `needs` row should not break because of that.
 
 ### 5.2 Functions
@@ -307,16 +307,16 @@ A guarded operation returns the address of the caught `ErrorData`, or 0. `pgood.
 /// C: Relation table_open(Oid relationId, LOCKMODE lockmode)
 /// access/table.h; 15 to 19
 pub fn table_open(relationId: Oid, lockmode: i32) -> std.ffi.MutPtr<RelationData>
-    needs { std.Unsafe, h_access_table } fails { pgood.Error } {
+    needs { std.Unsafe, h_access_table } fails { aorta.Error } {
     let ret_: u64 = 0
-    pgood.ok(h_access_table.table_open(relationId, lockmode, mut ret_))?
+    aorta.ok(h_access_table.table_open(relationId, lockmode, mut ret_))?
     std.ffi.MutPtr.from_raw(ret_)
 }
 ```
 
 The doc comment carries the C spelling, because Blood has no plain type aliases and `Relation` becomes `MutPtr<RelationData>`.
 
-**This ran.** An extension over the full generated package opened `pg_class`, read `rd_refcnt` by both methods in 6.2, followed `rd_rel` to `relnatts`, read `work_mem`, received a null from `get_rel_name`, and turned `table_open(1)` into the original `XX000: could not open relation with OID 1` with its Postgres source location. The same author source runs on all five majors, dev and release ([`live`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/live)).
+**This ran.** An extension over the full generated package opened `pg_class`, read `rd_refcnt` by both methods in 6.2, followed `rd_rel` to `relnatts`, read `work_mem`, received a null from `get_rel_name`, and turned `table_open(1)` into the original `XX000: could not open relation with OID 1` with its Postgres source location. The same author source runs on all five majors, dev and release ([`live`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/live)).
 
 ### 5.3 What an author writes (R4)
 
@@ -325,13 +325,13 @@ Package {
     name: "ext"
     src: "src"
     caps: []
-    deps: [Dep { name: "pgood", allow_ffi: true }]
+    deps: [Dep { name: "aorta", allow_ffi: true }]
     ffi: Ffi {}
 }
 ```
 
 ```blood
-priv fn natts(rel: pgsys.Oid) -> i32 needs { pgsys.Raw } fails { pgood.Error } {
+priv fn natts(rel: pgsys.Oid) -> i32 needs { pgsys.Raw } fails { aorta.Error } {
     let r = pgsys.table_open(rel, pgsys.AccessShareLock)?
     let form = pgsys.RelationData.rd_rel(r).read()
     let n = pgsys.FormData_pg_class.relnatts(form).read().to_i32()
@@ -342,7 +342,7 @@ priv fn natts(rel: pgsys.Oid) -> i32 needs { pgsys.Raw } fails { pgood.Error } {
 
 - `ffi: Ffi {}` is required because the function holds `std.Unsafe` (architecture A2).
 - `needs { pgsys.Raw }` is visible at every level up to the glue.
-- Error handling is unchanged. Raw calls return `fails { pgood.Error }` like safe ones.
+- Error handling is unchanged. Raw calls return `fails { aorta.Error }` like safe ones.
 - A null result is a null pointer. Test it with `.is_null()`. Dereferencing null traps with a message; any other bad address is undefined behavior, as in C.
 
 ### 5.4 Names
@@ -494,7 +494,7 @@ RAN, with `let v: Option<std.ffi.MutPtr<Var>> = pgsys.cast(p)` inferring both pa
 - Casts use C's own spelling from the AST, so clang checks every call against the real prototype.
 - Compiled with the install's headers and preprocessor flags, `-O2 -ffunction-sections -fvisibility=hidden`.
 - Only wrappers may use `-fvisibility=hidden`. In 15 `PG_MODULE_MAGIC` does not mark its function as exported, so glue compiled that way has no magic block (RAN). An export list at link time hides what glue should not show.
-- All wrappers for all five majors compiled without an error, over the `pgood.h` and `pgood.c` of 02 (RAN).
+- All wrappers for all five majors compiled without an error, over the `aorta.h` and `aorta.c` of 02 (RAN).
 - A function that can end the transaction needs no special wrapper, since no guard restores a resource owner. The rules still name those functions, because they invalidate anchors (07). The call graph of 7.2 finds 180 bound functions in 18.6 from which one can be reached (RAN), an upper bound that nobody has reviewed.
 
 **Cost for 18.6 (RAN):** 1.3 MB of C, about 4 s in one file at `-O2`, a 5 MB object. Linked into the test extension with `-dead_strip`, only the 5 wrappers it uses remain of 7,925, and the library is 74 KB in release and 79 KB in dev. So compile them once per install, one object per header in `libpgsys_shims.a`, and let the linker discard the rest. On Linux `--gc-sections` leaves the same 5, and the library is 93 KB in release and 108 KB in dev. The one-file compile takes 13 s there (RAN).
@@ -503,7 +503,7 @@ RAN, with `let v: Option<std.ffi.MutPtr<Var>> = pgsys.cast(p)` inferring both pa
 
 A function is guarded unless `rules/core.txt` says `nothrow`. Those are 12 names that the runtime itself needs, for each value or each call. An extension cannot add one.
 
-**How few are safe.** A probe, [`nothrow`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/nothrow), disassembled each server, built the call graph and asked whether a function can reach `errstart`, `errfinish`, `pg_re_throw`, `siglongjmp` or an indirect call. RAN:
+**How few are safe.** A probe, [`nothrow`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/nothrow), disassembled each server, built the call graph and asked whether a function can reach `errstart`, `errfinish`, `pg_re_throw`, `siglongjmp` or an indirect call. RAN:
 
 | | 15.19 | 16.15 | 17.11 | 18.6 | 19rc1 |
 |---|---|---|---|---|---|
@@ -529,20 +529,20 @@ A function is guarded unless `rules/core.txt` says `nothrow`. Those are 12 names
 pgrx-c-macros translates C macros into Rust. It is about 48,000 lines and refuses what it cannot prove. We do not need it. Every Postgres call already goes through C, so a macro becomes a wrapper and clang interprets it:
 
 ```c
-ErrorData *pgsys_PageGetItemId(uint64 a0, uint32 a1, uint64 *ret) { PGOOD_WRAP(*ret = (uint64) PageGetItemId((Page) a0, a1)); }
+ErrorData *pgsys_PageGetItemId(uint64 a0, uint32 a1, uint64 *ret) { AORTA_WRAP(*ret = (uint64) PageGetItemId((Page) a0, a1)); }
 ```
 
 The one missing fact is parameter types. Nobody writes them by hand:
 
 1. **A newer major.** If a macro is an inline function in a later major, that signature counts for the older ones, and one source compiles on all majors.
 2. **The uses in Postgres's own source.** [`tool/macros`](../../tool/macros/README.md) compiles core, contrib and the test modules with changed headers, in which each macro also gives its arguments to a `printf` with a wrong format. Clang's warnings name the type of each argument at each use. The most common type that compiles everywhere is the signature. A second question to clang gives the type of the result and the arguments that the macro changes; those are pointers in Blood.
-3. **The author's own**, in `pgood.toml` under `[bindings] macros`, in the same form, for a macro that no source uses.
+3. **The author's own**, in `aorta.toml` under `[bindings] macros`, in the same form, for a macro that no source uses.
 
 The result is [`rules/macros.txt`](../../rules/macros.txt), one line for each signature with its majors. When bindings are made, clang compiles each one with the headers of that server, and one that does not fit is left out and reported. The wrapper is then generated as for inline functions, and contracts are inferred from a C function whose body is the macro. A macro that cannot raise in any major is marked `quiet`, as 791 of them are, and has no guard: `pgsys.RelationGetRelid(r)`, without `?`. One of the author's own has a guard.
 
-Not bound: macros that declare something, change the flow of control or take the name of a type. [`rules/instead.txt`](../../rules/instead.txt) has what takes their place, and `pgood show` prints it. `makeNode(Query)` is `pgsys.make_node<pgsys.Query>(cx)`.
+Not bound: macros that declare something, change the flow of control or take the name of a type. [`rules/instead.txt`](../../rules/instead.txt) has what takes their place, and `aorta show` prints it. `makeNode(Query)` is `pgsys.make_node<pgsys.Query>(cx)`.
 
-**Cost.** A call per `ItemIdGetOffset` is acceptable for raw code. Tight loops over varlena headers or page items should use a batched wrapper (02) or a field read. If profiles show a need, a macro can be written in Blood in `pgood` and tested against its wrapper. 03 does this for varlena headers.
+**Cost.** A call per `ItemIdGetOffset` is acceptable for raw code. Tight loops over varlena headers or page items should use a batched wrapper (02) or a field read. If profiles show a need, a macro can be written in Blood in `aorta` and tested against its wrapper. 03 does this for varlena headers.
 
 ### 7.4 Calling and supplying function pointers
 
@@ -562,7 +562,7 @@ The question was whether complete bindings are affordable or must be pruned. For
 | Either after an edit to the extension | 0.2 s | 195 MB | |
 | `blood check` of **all of `pgsys`**, cold | 6 to 17 s, by load | 1.2 to 1.3 GB | 200 to 215 MB |
 
-**Blood checks only what is reached.** So bind everything, and never check the whole workspace on a user's machine. `pgood check` must name the author's package and glue. Checking all of `pgsys` belongs in PGOOD's own tests. The same holds with `pgapi` on top: 484 services and 7,365 operations over the real 18.6 signatures check in 2.3 to 2.8 s, and an extension that uses one of them builds in 1.4 s cold and 0.25 s after an edit (F8, RAN).
+**Blood checks only what is reached.** So bind everything, and never check the whole workspace on a user's machine. `aorta check` must name the author's package and glue. Checking all of `pgsys` belongs in Aorta's own tests. The same holds with `pgapi` on top: 484 services and 7,365 operations over the real 18.6 signatures check in 2.3 to 2.8 s, and an extension that uses one of them builds in 1.4 s cold and 0.25 s after an edit (F8, RAN).
 
 One caution: a single generated `test` with 1,500 checks crashes the compiler with a stack overflow, on every major (RAN). Generated functions are limited to 40 statements.
 
@@ -578,9 +578,9 @@ One caution: a single generated `test` with 1,500 checks crashes the compiler wi
 The generator needs only clang, which Blood needs already. Expect a few seconds, mostly compiling wrappers, once per install.
 
 ```text
-~/.pgood/bindings/<key>/
-  src/*.blood                 the package `pgsys`: raw Postgres, `pgapi` and `pgood`
-  shims.c  pgood.c  pgood.h   the wrappers, and the runtime's C, with their objects
+~/.aorta/bindings/<key>/
+  src/*.blood                 the package `pgsys`: raw Postgres, `pgapi` and `aorta`
+  shims.c  aorta.c  aorta.h   the wrappers, and the runtime's C, with their objects
   layout.h                    what C must agree to (section 10)
   callbacks.json              hooks, callback tables and parameters that are functions, for the layers of an author
   index.txt                   every function, struct, field, hook variable and function type of the headers
@@ -588,7 +588,7 @@ The generator needs only clang, which Blood needs already. Expect a few seconds,
   report.txt                  what is not in `pgsys` either, and why
 ```
 
-In the repository, `runtime/c` holds `pgood.h` and `pgood.c`, `runtime/pgood` the Blood side of errors, and `tool/bindgen/base` the base types.
+In the repository, `runtime/c` holds `aorta.h` and `aorta.c`, `runtime/aorta` the Blood side of errors, and `tool/bindgen/base` the base types.
 
 ### 9.1 What changes with a release of Postgres
 
@@ -596,7 +596,7 @@ No index of the API is committed. `rules/contracts.jsonl` has every function of 
 
 ### 9.2 The key
 
-A hash of the install (06, section 5.1), of the tool itself, the runtime, the rules, and of what `[bindings]` in `pgood.toml` adds. A change makes everything again, which takes seconds. Two projects that use the same install share an entry, unless one has `[bindings]`.
+A hash of the install (06, section 5.1), of the tool itself, the runtime, the rules, and of what `[bindings]` in `aorta.toml` adds. A change makes everything again, which takes seconds. Two projects that use the same install share an entry, unless one has `[bindings]`.
 
 ```toml
 [bindings]
@@ -605,7 +605,7 @@ include_dirs = ["/usr/include/postgis"]
 macros = { MY_FLAG_IS_SET = "bool (int flags)" }
 ```
 
-Inline functions, macros, types and constants of an added header are bound. A function that is only declared is bound if the server exports it, and reported otherwise. The files that an added header includes count in the key too. A header with more than 1,000 functions gets further services, `h_big__2`, because Blood fails on one with some 4,085. A type in `macros` that does not compile is an error that names pgood.toml.
+Inline functions, macros, types and constants of an added header are bound. A function that is only declared is bound if the server exports it, and reported otherwise. The files that an added header includes count in the key too. A header with more than 1,000 functions gets further services, `h_big__2`, because Blood fails on one with some 4,085. A type in `macros` that does not compile is an error that names aorta.toml.
 
 ## 10. Verification
 
@@ -671,7 +671,7 @@ P9 is answered: the parser reads all type strings of five majors, and the whole 
 
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
-| BINDINGS-W1 | Tests of the generator, in place of the probes | none | `blood test` in `tool/` and `pgood test` in `tool/bindgen/tests` pass on five majors. **Done** on macOS arm64 and Linux x86-64. |
+| BINDINGS-W1 | Tests of the generator, in place of the probes | none | `blood test` in `tool/` and `aorta test` in `tool/bindgen/tests` pass on five majors. **Done** on macOS arm64 and Linux x86-64. |
 | BINDINGS-W2 | Reading headers: installs, discovery, clang, declarations, C types | none | **done**: `blood test` in `tool/headers` passes, and there are bindings of five majors |
 | BINDINGS-W3 | Integer macros, and numbers from C | W2 | **done**: C itself says which macros are integer constants, and those become constants. Other macros are W9 |
 | BINDINGS-W4 | The model, and the check of what the server exports | W2, W3 | **done**, as the files of section 9. `report.txt` names each function that the headers declare and the server does not have |
@@ -679,20 +679,20 @@ P9 is answered: the parser reads all type strings of five majors, and the whole 
 | BINDINGS-W6 | Emit services, Blood functions, C wrappers | W4, RUNTIME-W3 | **done**: `tool/bindgen/tests` pass on five majors; no function is unguarded but the 12 of 7.2 |
 | BINDINGS-W7 | Nodes and casting | W5 | **done**: every tag with a struct of its own casts; shared tags are compared. `pgsys.make_node<T>(cx)` makes a new one |
 | BINDINGS-W8 | Nothrow audit of the compiled server and wrappers | W6, RULES-W3 | **dropped**: the list is 12 names that only the runtime uses. Needed again if authors may add to it |
-| BINDINGS-W9 | Macros with arguments as functions, with types from clang | W6, W10 | **done**: each macro that contrib, `src/pl` and the test modules use is bound on every major that has it, or `pgood show` names what takes its place |
+| BINDINGS-W9 | Macros with arguments as functions, with types from clang | W6, W10 | **done**: each macro that contrib, `src/pl` and the test modules use is bound on every major that has it, or `aorta show` names what takes its place |
 | BINDINGS-W10 | What a new release of Postgres changes | W4 | **done** by the diff of `rules/contracts.jsonl`, which has every function of five majors (9.1) |
 | BINDINGS-W11 | Cache, key and `[bindings]` | W6, TOOLING-6 | **done**: servers with and without assertions never share bindings; a project adds a header and the types of its macro, and a change of the header is seen |
 | BINDINGS-W12 | Function-pointer callers, `Builtins` | W6 | **dropped**: a previous hook is called by `h.next()`, and an SQL function by name with `cx.function` |
 | BINDINGS-W13 | Linux | W6 | **done** on x86-64: P1 and P7 are closed, with apt and yum packages. On arm64 P1 is closed, and no distribution's own package was tried. A server package does not bring ICU's headers: without them `icu_to_uchar` and `icu_from_uchar` are left out from 17 on, with a warning. Ubuntu's 16.16 has a function that others have from 17 on, `HandleRecoveryConflictInterrupt`. It is bound with the contract of 17, and one test of ours fails there, because its list of names does not know that package |
-| BINDINGS-W14 | What is not bound, and why | W10 | `pgood show NAME` knows every name of the headers: it prints the C definition, the reason, and what takes its place (`rules/instead.txt`). **Done** |
+| BINDINGS-W14 | What is not bound, and why | W10 | `aorta show NAME` knows every name of the headers: it prints the C definition, the reason, and what takes its place (`rules/instead.txt`). **Done** |
 
 ## 15. Conflicts, settled
 
 | # | Was | Settled as |
 |---|---|---|
 | X1 | 00 and 06 shipped bindings for every major | Generated per install (R15). 00 sections 2 and 7 and 06 sections 6 and 12 follow this spec. |
-| X2 | 00 put every bound function in one `Shim` service | There is no such service. Functions go in per-header services, gathered in `Headers` and `Raw`; `pgood.Core` holds the few names of `pgood.c`. |
-| X3 | `pgood check` checked a whole workspace | It names the author's package and glue. |
+| X2 | 00 put every bound function in one `Shim` service | There is no such service. Functions go in per-header services, gathered in `Headers` and `Raw`; `aorta.Core` holds the few names of `aorta.c`. |
+| X3 | `aorta check` checked a whole workspace | It names the author's package and glue. |
 | X4 | Some specs passed typed pointers | Section 4 is a rule for every wrapper: addresses cross as `u64`. |
 | X5 | 05 named a C typedef as a Blood type | A callback is a layer for a service (07 section 5.4), so an author does not name its type. |
 
@@ -700,7 +700,7 @@ P9 is answered: the parser reads all type strings of five majors, and the whole 
 
 | Spec | Need |
 |---|---|
-| 02 | The fixed `pgood.h` and `pgood.c` (RUNTIME-W3) |
+| 02 | The fixed `aorta.h` and `aorta.c` (RUNTIME-W3) |
 | 03 | The varlena operations it wants batched; typed lists |
 | 04 | `Ffi.symbols` in glue must list exported bodies, because an `@export` name not listed there is refused (RAN) |
 | 07 | Rules for every item; required members of each callback table |
@@ -712,7 +712,7 @@ P9 is answered: the parser reads all type strings of five majors, and the whole 
 |---|---|
 | Clang changes its JSON | The reader stops at a key that it misses; C checks every layout and wrapper |
 | A Postgres minor breaks generation for users | A conflicting header is dropped with a warning; minors are tested as they appear |
-| Raw enums let authors mix them up | Documented; `pgood` uses real enums |
+| Raw enums let authors mix them up | Documented; `aorta` uses real enums |
 | `MutPtr` drops `const` | Documented; writing through one is already raw code |
 | Blood changes how records or nulls cross | Section 4 is a conformance probe, and the wire uses only scalars |
 | Someone reads a large struct in a dev-build loop | Field pointers; noted in the raw-access guide |

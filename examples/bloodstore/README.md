@@ -44,7 +44,7 @@ select m from paint where m @> 'color=>red, n=>7';
 
 ## What it shows
 
-About PGOOD:
+About Aorta:
 
 - **A whole extension.** A type, operators, casts, sets, an aggregate, and classes for btree, hash, GIN and GiST, in a few files.
 - **SQL of your own.** `@pg.sql` adds statements to the script, in the right place.
@@ -52,8 +52,8 @@ About PGOOD:
 - **Subscripts.** `@pg.type(subscript: ..)` names the function that tells Postgres about `m['key']`. `subscripts.blood` has the layers for what Postgres then calls: once for a statement, and for each row.
 - **Rows of any type.** `bloodstore(record)` and `#=` in `record.blood` take a `pgsys.Datum` and ask Postgres for its columns.
 - **A type that is read in place.** `Store` in `store.blood` is a struct of two views. A function that takes one reads the map where Postgres has it, and copies nothing. `NewStore` has the same fields and owns them: that is what the parser makes. In SQL both are `bloodstore`.
-- **A result that is made in place.** `||` and `-` find out which pairs of their arguments stay, and write those where Postgres will read them, with the `StoreBuilder` that `pgood` makes for the type (`Runs` in `store.blood`).
-- **Reading a part of a value.** Postgres stores a large map outside its row. `->`, `m['key']`, `?` and `defined` take a `pgood.Stored<Store>`, and fetch the lengths, the keys and one value, not the rest (`lookup.blood`).
+- **A result that is made in place.** `||` and `-` find out which pairs of their arguments stay, and write those where Postgres will read them, with the `StoreBuilder` that `aorta` makes for the type (`Runs` in `store.blood`).
+- **Reading a part of a value.** Postgres stores a large map outside its row. `->`, `m['key']`, `?` and `defined` take an `aorta.Stored<Store>`, and fetch the lengths, the keys and one value, not the rest (`lookup.blood`).
 
 About [Blood](https://blood-lang.org):
 
@@ -63,39 +63,39 @@ About [Blood](https://blood-lang.org):
 
 ## Before you start
 
-You need `pgood` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
+You need `aorta` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
 
 ```sh
-pgood init 18
+aorta init 18
 ```
 
 ## Run it
 
 ```sh
 cd examples/bloodstore
-pgood run
+aorta run
 ```
 
 This builds the extension, creates it in a development server that belongs to this checkout, and opens `psql`. Try the statements above. The first build takes about a minute, later ones seconds.
 
 ```sh
-pgood run -c "select 'a=>1'::bloodstore -> 'a'"  # one statement, without psql
-pgood run 17                                     # on another major, after `pgood init 17`
-pgood stop                                       # stop the server
+aorta run -c "select 'a=>1'::bloodstore -> 'a'"  # one statement, without psql
+aorta run 17                                     # on another major, after `aorta init 17`
+aorta stop                                       # stop the server
 ```
 
 ## Test it
 
 ```sh
-pgood test
+aorta test
 ```
 
 This runs the tests in `src/pure_tests.blood` and `src/in_server.blood`: those marked `test` without a server, and those marked `@pg.test` in a server that is made for the run and removed after it. The development server is not touched. The comparisons with `hstore` run only where Postgres has it.
 
 ```sh
-pgood test parallel   # only tests with "parallel" in their name
-pgood test all        # on Postgres 15 to 19, after `pgood init all`
-pgood test --release  # with the build that `pgood install` makes
+aorta test parallel   # only tests with "parallel" in their name
+aorta test all        # on Postgres 15 to 19, after `aorta init all`
+aorta test --release  # with the build that `aorta install` makes
 ```
 
 ## Benchmarks
@@ -131,7 +131,7 @@ Against `hstore`, with the same maps in both. Medians of nine runs, or of five t
 
 - **Large maps.** `bloodstore` fetches the lengths, the keys and one value, and `hstore` all of the map. With `lz4` Postgres decompresses everything for any part, so little is gained.
 - **Small maps.** Reading 1,000,000 rows without looking into them takes 48 ms of each number. The search is as fast as `hstore`'s. `->` also has to make a text: the first memory that is taken for a row costs Postgres about 20 ns, and `hstore`, which copies every map before it reads it, has paid that already.
-- **Results.** `||`, `-` and the text of a small map take longer, because their code is general: it copies runs of pairs from any number of maps, and checks every place that it writes to. For `||` with one pair these are about 3,600 instructions, and `hstore` needs 1,700. About 600 of them are PGOOD's, for the call and for writing the result in six pieces. With 60 pairs both take the same time, within a tenth.
+- **Results.** `||`, `-` and the text of a small map take longer, because their code is general: it copies runs of pairs from any number of maps, and checks every place that it writes to. For `||` with one pair these are about 3,600 instructions, and `hstore` needs 1,700. About 600 of them are Aorta's, for the call and for writing the result in six pieces. With 60 pairs both take the same time, within a tenth.
 - **GIN.** In the search for two pairs, two keys share their values. `hstore` stores keys and values apart, finds twice as many maps as fit, and reads them all. `bloodstore` stores pairs.
 - **GiST.** `bloodstore` finds fewer maps in vain, and takes longer to look at an entry of the index. For the rare pair, `hstore`'s index excluded no map at all. With another word it can be better.
 
@@ -150,7 +150,7 @@ Subscripts were measured on another machine, an Apple M4 Pro with macOS and Post
 - **Reading** finds the value as `->` does, and then copies it into a text of its own. Each call from Postgres into Blood is guarded, and a subscript has two: one asks whether the subscript is NULL.
 - **Assigning** makes a map of one pair, and then does what `||` does.
 
-To see the first row yourself, run `pgood run --release`, and then:
+To see the first row yourself, run `aorta run --release`, and then:
 
 ```sql
 create extension hstore;

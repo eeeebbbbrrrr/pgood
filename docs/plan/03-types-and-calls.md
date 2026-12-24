@@ -4,9 +4,9 @@ How values cross between Postgres and Blood, what each crossing copies, and how 
 
 **What is written by hand is conversion**: reading a value, and building one. What Postgres can do with a value, such as adding two `numeric`s or comparing two texts, is a function of Postgres's own and comes from the generator (`pgapi`, 07).
 
-**Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. Paths are relative to those repositories. **RAN**: compiled and executed on macOS arm64 and Linux x86-64. **CHECKED**: accepted or rejected by `blood check`, not executed. **VERIFIED**: read at the cited symbol. **ASSUMED**: has a probe in section 14. The programs are deleted; [the last commit that had them](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/types) keeps them, with a stand-in for `pgood` in `common/` (views, handles, builders, flat types, copy counts) that TYPES-W2 to W6 and W13 can start from. Statements about Postgres internals without a mark come from its headers and documented behavior.
+**Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. Paths are relative to those repositories. **RAN**: compiled and executed on macOS arm64 and Linux x86-64. **CHECKED**: accepted or rejected by `blood check`, not executed. **VERIFIED**: read at the cited symbol. **ASSUMED**: has a probe in section 14. The programs are deleted; [the last commit that had them](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/types) keeps them, with a stand-in for `aorta` in `common/` (views, handles, builders, flat types, copy counts) that TYPES-W2 to W6 and W13 can start from. Statements about Postgres internals without a mark come from its headers and documented behavior.
 
-No PGOOD library exists. "RAN" refers to probes with the shapes described here, over generated bindings and entry points.
+No Aorta library exists. "RAN" refers to probes with the shapes described here, over generated bindings and entry points.
 
 ## 1. Decisions
 
@@ -40,7 +40,7 @@ Every server probe runs on the five majors, in dev and release builds. Copies ar
 | 300,000 groups each held a live Blood state with a `Map`; the drop callback ran once for each (RAN, five majors). | T11 |
 | A writable slice cannot be made from a raw pointer (`cannot_mutate_immutable_borrow`; also `compiler/own/mut_slice_tests.blood`). | Section 6.3 works around it. |
 | Blood drops a local after its **last use**, not at the end of its scope. Taking an address and then calling C used freed memory and crashed the first version of the parking code. | Rule in 13.1 |
-| `s.split(" ")` and `std.text.split_views(s, " ")` are refused with `view_escapes` when `s` is a `view str`, and accepted when `s` is a `str` parameter (CHECKED). It happens with no PGOOD type involved. | Section 5.2 |
+| `s.split(" ")` and `std.text.split_views(s, " ")` are refused with `view_escapes` when `s` is a `view str`, and accepted when `s` is a `str` parameter (CHECKED). It happens with no Aorta type involved. | Section 5.2 |
 | `-> view str from { t }` on a function that borrows `t` ties the result to the caller's local `t`, not to what `t` borrows from. A view read through a local handle could then not be returned. With `move t` it can, and wrong uses are still refused (CHECKED, both). | Section 4.1 |
 | `mut` on a parameter ends earlier views only if the body writes the parameter or passes it `mut` to a service operation. Blood reads the body, not the signature (CHECKED, both). | Section 4.5 |
 | `std.bytes.of_str(s)` copies the text. Passing `s` where `[u8]` is expected does not (RAN). | Section 5.2 |
@@ -55,7 +55,7 @@ The entry point belongs to 02 (section 2.1) and the glue body to 04 (section 5).
 
 ### 3.2 `Pass`: how a type crosses
 
-04 resolves each parameter and result to a `SqlShape` before it writes glue. Its `pass` field takes these values. Each has one argument helper and one result helper in `pgood`.
+04 resolves each parameter and result to a `SqlShape` before it writes glue. Its `pass` field takes these values. Each has one argument helper and one result helper in `aorta`.
 
 | `Pass` | Blood spelling | Argument helper | Result helper |
 |---|---|---|---|
@@ -114,37 +114,37 @@ There is no way to read a NULL as a zero datum in the safe API.
 
 ### 3.5 What is built
 
-`bool`, `"char"`, `int2/4/8`, `float4/8`, `oid`, `uuid`, `date`, `time`, `timestamp`, `timestamptz`, `interval`, `text`, `varchar`, `char(n)`, `bytea`, `name`, `void`, NULL for each, and arrays, on five majors. The runtime half is [`runtime/pgood`](../../runtime/pgood/): `mint.blood`, `text.blood`, `array.blood`, `fixed.blood`, `build.blood`. The half that writes glue is one table, [`tool/schema/src/value.blood`](../../tool/schema/src/value.blood). It goes by the text of a type; CODEGEN-W4 puts the `SqlType` trait in its place.
+`bool`, `"char"`, `int2/4/8`, `float4/8`, `oid`, `uuid`, `date`, `time`, `timestamp`, `timestamptz`, `interval`, `text`, `varchar`, `char(n)`, `bytea`, `name`, `void`, NULL for each, and arrays, on five majors. The runtime half is [`runtime/aorta`](../../runtime/aorta/): `mint.blood`, `text.blood`, `array.blood`, `fixed.blood`, `build.blood`. The half that writes glue is one table, [`tool/schema/src/value.blood`](../../tool/schema/src/value.blood). It goes by the text of a type; CODEGEN-W4 puts the `SqlType` trait in its place.
 
 | Author writes | C passes | Blood makes |
 |---|---|---|
 | `i32` and other `Bits` | the value | nothing |
 | `str`, `view str`, `[u8]` | address and length: `PG_GETARG_VARLENA_PP`, `VARDATA_ANY`, `VARSIZE_ANY_EXHDR` | a view, after the check of 5.3 |
 | `[T]` of a fixed `T` | address, number, and `array_contains_nulls` | a view, or error `22004` |
-| `pgood.Text`, `Varchar`, `BpChar`, `Bytea`, `Name`, `Array<T>`, ... | the datum | a handle; nothing is read |
+| `aorta.Text`, `Varchar`, `BpChar`, `Bytea`, `Name`, `Array<T>`, ... | the datum | a handle; nothing is read |
 | `Option<T>` | also `PG_ARGISNULL`, or an address of 0 | `.None` |
-| `std.Uuid`, `pgood.Date`, `Time`, `Timestamp`, `TimestampTz`, `Interval` | the datum; NULL as a flag, because 0 is midnight of 2000-01-01 | the value |
-| `pgood.Jsonb` | the datum | a handle (7.5) |
+| `std.Uuid`, `aorta.Date`, `Time`, `Timestamp`, `TimestampTz`, `Interval` | the datum; NULL as a flag, because 0 is midnight of 2000-01-01 | the value |
+| `aorta.Jsonb` | the datum | a handle (7.5) |
 | a type with `@pg.enum`, `@pg.composite`, `@pg.domain` or `@pg.type` | the datum | the author's enum or struct (7.6, 7.8, 9) |
 | `pgsys.Datum` with `@pg.arg(type: ..)` | the datum | the word itself |
 | `std.ffi.MutPtr<T>` | the address: `internal` | the pointer (7.9) |
 | `[str]`, `[Option<T>]`, `Vec<Option<T>>`, lists of the author's types | the datum | a list made for the call, whose texts are lent |
 
-A result can also be `Vec<[T; 2]>`, an array of two dimensions: the length of a row is in the type, so rows cannot differ. As an argument that is a mistake, because SQL decides the shape there: `pgood.Array` tells it.
+A result can also be `Vec<[T; 2]>`, an array of two dimensions: the length of a row is in the type, so rows cannot differ. As an argument that is a mistake, because SQL decides the shape there: `aorta.Array` tells it.
 
 - **C applies Postgres's own argument macros before any Blood frame of this call exists.** So a compressed argument is fetched without a guard, exactly as in a function written in C. Where that error goes is Postgres's business and not ours.
-- **No text of an argument is copied**: not a `str`, not one in an `Option`, a list or a composite. Where a type of the author's has a `str`, the glue puts a *lent* one (`pgood.lent`): an address and a length with Blood's own mark for bytes that belong to another. Blood never frees those, and `clone` copies them. That is what it makes itself when a `view str` is passed as a `str`. A parameter of a function is borrowed, so the author cannot change or keep it without a `clone`.
+- **No text of an argument is copied**: not a `str`, not one in an `Option`, a list or a composite. Where a type of the author's has a `str`, the glue puts a *lent* one (`aorta.lent`): an address and a length with Blood's own mark for bytes that belong to another. Blood never frees those, and `clone` copies them. That is what it makes itself when a `view str` is passed as a `str`. A parameter of a function is borrowed, so the author cannot change or keep it without a `clone`.
 - **`move` gives the function a copy** of all texts in the argument. `mut` is a mistake that says so: a change would be lost.
 - An argument beside an `Option` is checked in Blood, and the error names it: `argument "b" must not be null`.
-- A NULL result is a flag in `PgoodCall`, which C copies to `fcinfo->isnull`.
+- A NULL result is a flag in `AortaCall`, which C copies to `fcinfo->isnull`.
 - There is no `Cell` for reading: a handle's `to_vec` makes elements with the pure trait `Element`. For writing there is `IntoCell`, the `IntoDatum` of 3.3.
 
 **For the glue: a type that has no row above.** Every type the runtime knows implements `Shaped`, `Element` and `IntoCell`, so one form serves all of them:
 
 | Direction | Blood makes |
 |---|---|
-| a parameter or column, not NULL | `pgood.value<T>(cx, d)` of the datum. C has to fetch nothing |
-| a result, column or parameter for Postgres | `pgood.word_of(x)?`, an `Option<u64>`: the datum, made in the current context, or `.None` for NULL |
+| a parameter or column, not NULL | `aorta.value<T>(cx, d)` of the datum. C has to fetch nothing |
+| a result, column or parameter for Postgres | `aorta.word_of(x)?`, an `Option<u64>`: the datum, made in the current context, or `.None` for NULL |
 
 `uuid` (`std.Uuid`), `Date`, `Time`, `Timestamp`, `TimestampTz` and `Interval` cross this way. For the four that are one number, `[T]` works as for `[i64]`.
 
@@ -178,7 +178,7 @@ The view then borrows from what `t` borrows from. Without `move` it borrows the 
 
 ### 4.2 pgrx's lifetimes, and what replaces them
 
-| pgrx | PGOOD | Difference |
+| pgrx | Aorta | Difference |
 |---|---|---|
 | `&'a str` argument tied to the `fcinfo` | `str` parameter | Same cost. No lifetime to write. |
 | `Array<'a, T>`, `PgHeapTuple<'a, _>` | `Array<T>`, `Tuple` with an anchor field | The lender is a value, so a child context can be one. |
@@ -193,7 +193,7 @@ Where this is weaker than Rust: Blood's own documentation calls its ownership ch
 
 ### 4.3 Reading a value after its lender is gone
 
-The checker is field-sensitive: reading a plain field of a handle after its context is deleted is accepted; using the whole handle is not (CHECKED). `priv` fields can only be read inside `pgood`, but handle code must never offer an accessor that depends on contents without borrowing the handle.
+The checker is field-sensitive: reading a plain field of a handle after its context is deleted is accepted; using the whole handle is not (CHECKED). `priv` fields can only be read inside `aorta`, but handle code must never offer an accessor that depends on contents without borrowing the handle.
 
 ### 4.4 What safe author code can mint
 
@@ -238,9 +238,9 @@ Two rules, each with a rejection program and a control that shows the weak form 
 | external | guarded detoast | 1, or 2 if also compressed; plus buffer reads | same |
 | expanded object | guarded flatten, or read in place | as section 8.3 | as section 8.3 |
 
-The varlena macros for the first two are nothrow wrappers: no guard, no palloc (RAN). `pgood` lends the bytes through the slot of 00 section 4.4. Detoasting is a guarded call and allocates in the argument's context.
+The varlena macros for the first two are nothrow wrappers: no guard, no palloc (RAN). `aorta` lends the bytes through the slot of 00 section 4.4. Detoasting is a guarded call and allocates in the argument's context.
 
-Small arrays read from a table usually arrive with a 1-byte header, because `array` types have `extended` storage. A two-element `float8[]` from a tuple therefore costs a small copy in PGOOD, as it does in C.
+Small arrays read from a table usually arrive with a 1-byte header, because `array` types have `extended` storage. A two-element `float8[]` from a tuple therefore costs a small copy in Aorta, as it does in C.
 
 ### 5.2 `str` or `Text`
 
@@ -249,7 +249,7 @@ Small arrays read from a table usually arrive with a 1-byte header, because `arr
 pub fn slen(s: str) -> i64 { s.len().to_i64() }                 // reads all of it, no effects
 
 @pg.fn(name: "newer", immutable)
-pub fn newer(cx: pgood.Context, a: pgood.Text, b: pgood.Text, pick_b: bool) -> pgood.Text from { cx, a, b } {
+pub fn newer(cx: aorta.Context, a: aorta.Text, b: aorta.Text, pick_b: bool) -> aorta.Text from { cx, a, b } {
     if pick_b { b } else { a }                                  // returns one, reads neither
 }
 ```
@@ -275,7 +275,7 @@ Methods on `Text`; `Bytea` has the same with `as_bytes`:
 
 Three traps for authors, documented with examples:
 
-- A loop that calls `as_str()` on a toasted value detoasts each time. `pgood check` warns when `as_str` is called on a parameter inside a loop.
+- A loop that calls `as_str()` on a toasted value detoasts each time. `aorta check` warns when `as_str` is called on a parameter inside a loop.
 - To keep a borrowed string, write `w.to_owned()`. For a parameter written `w: str`, `w.clone()` is rejected as an escape when the caller passed a view; declare it `w: view str` and use `to_owned()` (CHECKED).
 - To read the bytes of a string, pass it where `[u8]` is expected. `std.bytes.of_str` copies it.
 
@@ -315,12 +315,12 @@ Blood's heap and `palloc` are different allocators, so 02's rule stands: a `Vec`
 ### 6.2 Builders
 
 ```blood
-pub fn initials(cx: pgood.Context, t: pgood.Text) -> pgood.Text from { cx } needs { pgood.Mem } fails { pgood.Error } {
+pub fn initials(cx: aorta.Context, t: aorta.Text) -> aorta.Text from { cx } needs { aorta.Mem } fails { aorta.Error } {
     let b = cx.text_builder(16)?
     add_words(mut b, t.as_str()?)?
     b.finish()?
 }
-fn add_words(mut b: pgood.TextBuilder, s: str) needs { pgood.Mem } fails { pgood.Error } {
+fn add_words(mut b: aorta.TextBuilder, s: str) needs { aorta.Mem } fails { aorta.Error } {
     for w in s.split(" ") { if w.len() > 0 { b.push(w)? } }
 }
 ```
@@ -362,8 +362,8 @@ Blood will not let a slice made from a raw pointer be written: no loan tracks th
 **A borrowed `Vec` header.** An empty `Vec<T>` is `{ ptr, len, cap }`, as Blood's language guide documents. The library aims those three words at the palloc block, lends `view_of_mut()` to the author's closure and resets the words to zero in a `defer` before the `Vec` is dropped. The library must hold that `Vec` as `mut` while it does so: through a shared borrow Blood remembered the old words, and freed Postgres's memory (RAN).
 
 ```blood
-pub fn vadd(cx: pgood.Context, a: [f64], b: [f64]) -> pgood.Array<f64> from { cx } needs { pgood.Mem } fails { pgood.Error } {
-    if a.len() != b.len() { fail pgood.Error.new(pgood.ARRAY_SUBSCRIPT, "length mismatch") }
+pub fn vadd(cx: aorta.Context, a: [f64], b: [f64]) -> aorta.Array<f64> from { cx } needs { aorta.Mem } fails { aorta.Error } {
+    if a.len() != b.len() { fail aorta.Error.new(aorta.ARRAY_SUBSCRIPT, "length mismatch") }
     let r = cx.new_array<f64>(a.len())?
     r.fill() { out => for i in 0..a.len() { out[i] = a[i] + b[i] } }?
     r.finish()
@@ -372,7 +372,7 @@ pub fn vadd(cx: pgood.Context, a: [f64], b: [f64]) -> pgood.Array<f64> from { cx
 
 A service has no generic operations, and a trait cannot need one. So the service lends a `Window`, an enum with one case for each element type, and the trait `Flat` packs and unpacks it. The author gets an ordinary `mut [T]`, which vectorizes and works with any function that takes one. The closure sees only a slice, so it cannot `push` past the end. It depends on a layout the guide describes but does not promise. `MutPtr.view_mut(len)` in Blood (U6 in 00) would replace the trick.
 
-**`fill` is in 1.0** (TYPES-P14). On release servers (Linux x86-64, 15 to 19, 1,000 elements) positional writes took 0.74 ns per element, the lent slice 0.21 and C 0.21. Calls into PGOOD should cost what C costs, and only the slice does.
+**`fill` is in 1.0** (TYPES-P14). On release servers (Linux x86-64, 15 to 19, 1,000 elements) positional writes took 0.74 ns per element, the lent slice 0.21 and C 0.21. Calls into Aorta should cost what C costs, and only the slice does.
 
 What is known about `fill`:
 
@@ -478,25 +478,25 @@ The generator accepts a type as `Pod` only when its `typlen`, `typalign` and the
 
 ### 7.4 `numeric`
 
-`pgood.Numeric` is a handle ([`numeric.blood`](../../runtime/pgood/numeric.blood)).
+`aorta.Numeric` is a handle ([`numeric.blood`](../../runtime/aorta/numeric.blood)).
 
 - **Reading is in place.** `n.read()?` gives the digits over Postgres's own bytes, and `to_i64`, `to_f64` and `text` work them out: no call into Postgres, no allocation for a number that fits. The layout is private to `numeric.c`, but it is on disk in every table and in every `jsonb`, so it cannot change. The `jsonb` reader uses the same code. Tests compare it with what Postgres prints and casts.
 - `to_i64` is `.None` for a fraction, NaN, an infinity, and what does not fit. It never rounds.
 - **Computing is Postgres's.** `plus`, `minus`, `times`, `over`, `round` and `compare` call the functions behind SQL's operators, with their precision and their errors. So do `cx.numeric(text)?`, `cx.numeric_of(i64)?` and `cx.numeric_of_f64(f64)?`.
-- `n.to_owned()?` copies it into a `pgood.OwnedNumeric`, for the state of an aggregate or a cache. `lend(cx)?` gives the handle back.
+- `n.to_owned()?` copies it into an `aorta.OwnedNumeric`, for the state of an aggregate or a cache. `lend(cx)?` gives the handle back.
 - `Decimal` of `pkg/decimal` is not connected. It holds far fewer digits.
 
 ### 7.5 `json` and `jsonb`
 
 **`json`** is text: `@pg.arg(type: "json") s: view str`, and `returns: "json"` with a `str`. `std.json` reads and writes it.
 
-**`jsonb`** is a binary tree that `pg_upgrade` carries between majors unchanged, and `utils/jsonb.h` describes it. `pgood.Jsonb` is a handle, and reads it in plain Blood over Postgres's own bytes ([`jsonb.blood`](../../runtime/pgood/jsonb.blood)): no call into Postgres for each node, no `std.Unsafe`, nothing parsed, nothing allocated.
+**`jsonb`** is a binary tree that `pg_upgrade` carries between majors unchanged, and `utils/jsonb.h` describes it. `aorta.Jsonb` is a handle, and reads it in plain Blood over Postgres's own bytes ([`jsonb.blood`](../../runtime/aorta/jsonb.blood)): no call into Postgres for each node, no `std.Unsafe`, nothing parsed, nothing allocated.
 
 ```blood
 match doc.read()?.get("city")? { .Some(.Text(name)) => .Some(name.to_owned()), _ => .None }
 ```
 
-- `read` gives a `pgood.Json`: `Null`, `Bool`, `Number`, `Text`, `List` or `Object`. It is an enum, so an author matches on it, and the compiler asks for every case.
+- `read` gives an `aorta.Json`: `Null`, `Bool`, `Number`, `Text`, `List` or `Object`. It is an enum, so an author matches on it, and the compiler asks for every case.
 - A key is found by halving, in Postgres's order: by length, then by bytes. Text is a view. In a server that is not UTF-8 it is converted, as every text is (5.3).
 - Numbers are decoded from the bytes of a `numeric`, which is on disk too: `text()` with all decimals, `to_f64()`, and `to_i64()`, which is `.None` for a fraction.
 - Every offset is checked against the length of the value, because that is how Blood reads a slice.
@@ -504,7 +504,7 @@ match doc.read()?.get("city")? { .Some(.Text(name)) => .Some(name.to_owned()), _
 
 - `a.equals(b)?` is `compareJsonbContainers` and `numeric_eq`, and `j.text()?` is `JsonbToCString`. It is not `==`, because Blood's `Eq` can neither fail nor need a service. A comparison in Blood alone would be a second `numeric_eq`.
 
-**Writing** ([`jsonb_new.blood`](../../runtime/pgood/jsonb_new.blood)): `NewObject.put(key, x)` and `NewList.push(x)` take whatever is `IntoJson`, and `cx.jsonb_of(x)?` makes the `jsonb`. An object has only `put` and a list only `push`, so the types refuse a value without a key.
+**Writing** ([`jsonb_new.blood`](../../runtime/aorta/jsonb_new.blood)): `NewObject.put(key, x)` and `NewList.push(x)` take whatever is `IntoJson`, and `cx.jsonb_of(x)?` makes the `jsonb`. An object has only `put` and a list only `push`, so the types refuse a value without a key.
 
 - What is put is copied into a buffer of Blood's, and copied once more for each level that it is nested. This needs no service and cannot fail.
 - `jsonb_of` lays the buffer out as a tree of `JsonbValue`, in a context that is deleted afterwards, and calls `pushJsonbValue` once with all of it. That sorts the keys, keeps the last of equal ones and takes parts of other documents apart. It has another signature in 19, so there is a file for each form.
@@ -518,10 +518,10 @@ match doc.read()?.get("city")? { .Some(.Text(name)) => .Some(name.to_owned()), _
 
 - **Fields are matched to columns by name.** So `ALTER TYPE .. ADD ATTRIBUTE` and `DROP ATTRIBUTE` do not shift them. A column that the struct does not know is ignored in an argument and NULL in a result. A field without a column is an error that names it.
 - A NULL column for a field that is no `Option` is error `22004`, and names the field.
-- The glue has one function for each direction and type, `Order_in` and `Order_out`, which are read with `pgood expand`. They use `pgood.row_in` and `pgood.record_of` ([`rows.blood`](../../runtime/pgood/rows.blood)): `heap_deform_tuple` once for a row, `heap_form_tuple` once for a result.
+- The glue has one function for each direction and type, `Order_in` and `Order_out`, which are read with `aorta expand`. They use `aorta.row_in` and `aorta.record_of` ([`rows.blood`](../../runtime/aorta/rows.blood)): `heap_deform_tuple` once for a row, `heap_form_tuple` once for a result.
 - Texts in fields are lent (3.5). A list of numbers in a field, such as `Vec<f64>`, is copied: Blood has no lent `Vec`.
 
-**A row whose type is not known when compiling**, `record`, is a `pgsys.Datum` with `@pg.arg(type: "record")`, for the functions of Postgres. `pgood.Tuple` opens it: `columns`, `get`, `set`, `text`, `parse`, and `datum` for the way back ([`tuple.blood`](../../runtime/pgood/tuple.blood)). A value of a column is a `pgsys.Datum`; reading it as a Blood type by name belongs to the next version, with safe SPI.
+**A row whose type is not known when compiling**, `record`, is a `pgsys.Datum` with `@pg.arg(type: "record")`, for the functions of Postgres. `aorta.Tuple` opens it: `columns`, `get`, `set`, `text`, `parse`, and `datum` for the way back ([`tuple.blood`](../../runtime/aorta/tuple.blood)). A value of a column is a `pgsys.Datum`; reading it as a Blood type by name belongs to the next version, with safe SPI.
 
 ### 7.7 Ranges
 
@@ -530,7 +530,7 @@ match doc.read()?.get("city")? { .Some(.Text(name)) => .Some(name.to_owned()), _
 @derive(Copy) pub enum RangeOf<T> { Empty, Span { lower: RangeBound<T>, upper: RangeBound<T> } }
 ```
 
-- `pgood.Range<T>` is a handle for `T` = `i32`, `i64`, `pgood.Numeric`, `Date`, `Timestamp` and `TimestampTz`. Each names one SQL type, from `int4range` to `tstzrange`.
+- `aorta.Range<T>` is a handle for `T` = `i32`, `i64`, `aorta.Numeric`, `Date`, `Timestamp` and `TimestampTz`. Each names one SQL type, from `int4range` to `tstzrange`.
 - **`r.read()?` gives the bounds**, read in place, by the layout in `rangetypes.h`. A `Numeric` in them is a handle into the range. No look into a cache of Postgres, which `range_deserialize` needs.
 - **`cx.range(lower, upper)?` and `cx.empty_range()?` make one** with `make_range`, so Postgres checks the bounds and applies the canonical form: `[1,3]` over `int4` comes back as `[1,4)`.
 - `make_range` has one parameter more from 16 on. The runtime has a file for each form (`range_to15.blood`, `range_from16.blood`), and the generator takes the one that fits.
@@ -555,14 +555,14 @@ A result needs no check in the glue: a refined value has passed the Blood rule. 
 - `runtime/tests/src/inward.blood` has a GIN class, a planner support function and a window function in this form.
 - **What Postgres gets by pointer is made with the context**: `cx.place(x)?` for a struct, `cx.place_all(xs)?` for a list, `cx.zeroed<T>()?` for one that Postgres fills. The functions of [`bloodstore`](../../examples/bloodstore) for GIN and GiST use them.
 
-**`pgood.Any`** is a value with its type: `x: pgood.Any` is SQL's `"any"`, and `@pg.arg(type: "anyelement") x: pgood.Any` one of the polymorphic types. `get` compares the type and says both names if they differ. It asks Postgres for the type once for each argument, so a function that does not want to know takes a `pgsys.Datum`. `a.elements()?` takes an `anyarray` apart, so there is no type `AnyArray`.
+**`aorta.Any`** is a value with its type: `x: aorta.Any` is SQL's `"any"`, and `@pg.arg(type: "anyelement") x: aorta.Any` one of the polymorphic types. `get` compares the type and says both names if they differ. It asks Postgres for the type once for each argument, so a function that does not want to know takes a `pgsys.Datum`. `a.elements()?` takes an `anyarray` apart, so there is no type `AnyArray`.
 
 Blood generics do not become SQL polymorphism. A generic Blood function needs one `@pg.fn` for each SQL type.
 
 ### 7.10 Structs of the headers, and addresses
 
 - **A type of a fixed size that has a struct in Postgres's headers is that struct**: `p: pgsys.Point`, with `p.x` and `p.y`. It is copied. SQL stores 12 bytes of a `timetz` and the struct has 16, so its two fields are read one by one.
-- **`pgood.Inet`** is SQL's `inet`: `address()` gives the 4 or 16 bytes and `bits()` the length of the network, both read in place; `text(cx)` is what SQL writes. `cx.inet(text)?` makes one, `cx.cidr(text)?` one that is a `cidr`, for `@pg.fn(returns: "cidr")`. SQL passes a `cidr` for an `inet` by itself. There is no arithmetic: Postgres has it in SQL.
+- **`aorta.Inet`** is SQL's `inet`: `address()` gives the 4 or 16 bytes and `bits()` the length of the network, both read in place; `text(cx)` is what SQL writes. `cx.inet(text)?` makes one, `cx.cidr(text)?` one that is a `cidr`, for `@pg.fn(returns: "cidr")`. SQL passes a `cidr` for an `inet` by itself. There is no arithmetic: Postgres has it in SQL.
 - `bit`, `varbit`, `path`, `polygon` and multiranges are a `pgsys.Datum` with `@pg.arg(type: ..)`.
 
 ## 8. Arrays
@@ -571,7 +571,7 @@ Blood generics do not become SQL polymorphism. A generic Blood function needs on
 
 Given when the array has no nulls and `T` is `Bits` or `Pod`. Multidimensional arrays arrive flattened in storage order; take `Array<T>` to see dimensions. A `[bool]` is one byte per element, as in Postgres. The null bitmap is only consulted if present, so an array with a bitmap and no actual nulls passes.
 
-For `T` by reference and variable in length, such as `text[]`, `[str]` and `[Option<str>]` are lists of lent texts: one allocation of 24 bytes for each element, and the texts stay in the array. `pgood.Walk` finds them, and needs no aligned address for it, so a short array in a row is not copied either. `Array<Text>` with `each` is there for more than one dimension.
+For `T` by reference and variable in length, such as `text[]`, `[str]` and `[Option<str>]` are lists of lent texts: one allocation of 24 bytes for each element, and the texts stay in the array. `aorta.Walk` finds them, and needs no aligned address for it, so a short array in a row is not copied either. `Array<Text>` with `each` is there for more than one dimension.
 
 ### 8.2 `Array<T>`
 
@@ -591,7 +591,7 @@ a.to_vec()? -> Vec<Option<T>> from { a }             // one pass, `Text` element
 PL/pgSQL keeps array variables expanded. Passing one to a function that detoasts flattens it, one full copy per call, so a loop calling `f(arr, i)` is quadratic. That is an old performance bug in many extensions.
 
 ```blood
-pub fn append(cx: pgood.Context, move xs: pgood.Expanded<f64>, x: f64) -> pgood.Expanded<f64> from { cx } ..
+pub fn append(cx: aorta.Context, move xs: aorta.Expanded<f64>, x: f64) -> aorta.Expanded<f64> from { cx } ..
 ```
 
 - `[T]` and `Array<T>` parameters detect an expanded datum and read `dvalues` when it is present and the elements are by value with 8 bytes, or `fvalue` when the flat form is cached. Otherwise they flatten. For `[f64]`: 0 copies, also after PL/pgSQL has assigned an element (RAN, 1,000 calls). **For `[i32]` and other narrow types, every call after such an assignment flattens the array** (RAN: 1,000 calls, 1,000 copies), because an expanded array keeps each element as an 8-byte datum.
@@ -620,8 +620,8 @@ A byte before the fields says which form a value has. Changing the struct after 
 @pg.type(owned: NewPath) @pg.ordered @pg.hashed
 @derive(Copy) pub struct Path { pub closed: bool, pub xs: [f64], pub name: view str }
 pub struct NewPath { pub closed: bool, pub xs: Vec<f64>, pub name: str }
-impl pgood.Parse for NewPath { fn parse(text: str) -> NewPath fails { pgood.Error } { .. } }
-impl pgood.Print for Path { fn print(p: Path) -> str { .. } }
+impl aorta.Parse for NewPath { fn parse(text: str) -> NewPath fails { aorta.Error } { .. } }
+impl aorta.Print for Path { fn print(p: Path) -> str { .. } }
 
 @pg.fn(immutable, parallel_safe)
 pub fn longest(p: Path) -> f64 { .. p.xs[i] .. }
@@ -631,8 +631,8 @@ pub fn doubled(p: Path) -> NewPath { NewPath { xs: [x * 2.0 for x in p.xs], name
 
 - **Two structs, one type in SQL.** Blood has no type that is either a view or owned, so the two are named apart. A function takes a `Path`, which costs nothing. It returns a `Path` or a `NewPath`. A `NewPath` as a parameter is a mistake that says to take a `Path`.
 - **Fields** are numbers, `bool`, dates and times, `Uuid`, `view str`, `[T]` of these except `bool`, an `Option` of any of them, and structs of such fields. Anything else is a mistake at the field that says what to write.
-- **Order, equality and hash** are of the fields, in their order. pgood writes them. `impl std.Ord for Path` replaces the order; `@pg.hashed` then needs a `pgood.HashKey`.
-- **`Path.from_datum(cx, d)`** is there for code that holds a `pgsys.Datum`, such as an index method. `Path.stored_from_datum(cx, d)` gives a `pgood.Stored<Path>`. Both are made for packages with `ffi: Ffi {}`.
+- **Order, equality and hash** are of the fields, in their order. aorta writes them. `impl std.Ord for Path` replaces the order; `@pg.hashed` then needs an `aorta.HashKey`.
+- **`Path.from_datum(cx, d)`** is there for code that holds a `pgsys.Datum`, such as an index method. `Path.stored_from_datum(cx, d)` gives an `aorta.Stored<Path>`. Both are made for packages with `ffi: Ffi {}`.
 
 **The stored form.** After Postgres's header:
 
@@ -647,7 +647,7 @@ So every field is found without reading another. Numbers are read from any addre
 
 **A short header** (one byte) puts a value at an odd address. A type without lists of larger numbers does not care, and is read where it lies. For one with such lists, the glue uses `PG_GETARG_VARLENA_P`, which copies a value with a short header to an aligned place: at most 126 bytes, and what most functions in C do with every argument. An author who wants to avoid it stores small numbers in a `[u8]`, as `bloodstore` does with its lengths.
 
-**Making a value in place.** A function that returns a `NewPath` makes each text and list in Blood's heap, and the glue copies them into one palloc'd value. To save that, pgood makes a `PathBuilder`:
+**Making a value in place.** A function that returns a `NewPath` makes each text and list in Blood's heap, and the glue copies them into one palloc'd value. To save that, aorta makes a `PathBuilder`:
 
 ```blood
 let b = Path.builder(cx, room)?
@@ -655,7 +655,7 @@ b.xs_in_place(n) { xs => for i in 0..n { xs[i] = .. } }?
 b.name(first)?
 b.name(second)?
 b.closed(true)?
-b.finish()?                      // a pgood.Made<Path>, which is a `path` in SQL
+b.finish()?                      // an aorta.Made<Path>, which is a `path` in SQL
 ```
 
 - **One palloc, no heap.** `room` is a guess at the bytes of all texts and lists; one that is too low costs a `repalloc`.
@@ -668,17 +668,17 @@ b.finish()?                      // a pgood.Made<Path>, which is a `path` in SQL
 
 **Damaged values.** The form, and the place and length of every text and list, are compared with the size of the value when it is opened: two comparisons for each field, whatever its size. What does not fit is `XX001`. RAN: a value with single bytes changed, and one cut short at every length. They cost about 8 ns for a `bloodstore`, which has two such fields: a million `->` took 178 ms with them and 170 without, on Debian x86-64 with Postgres 18. What an author stores inside a list, such as offsets into a text, is the author's to check; a bad one traps in a slice, which is an ERROR.
 
-**Large values.** A field can only be a view of something that is in memory, so a parameter `p: Path` fetches a value that Postgres keeps outside its row, all of it, once. `p: pgood.Stored<Path>` does not:
+**Large values.** A field can only be a view of something that is in memory, so a parameter `p: Path` fetches a value that Postgres keeps outside its row, all of it, once. `p: aorta.Stored<Path>` does not:
 
 ```blood
 @pg.fn(immutable, parallel_safe)
-pub fn name_starts(cx: pgood.Context, p: pgood.Stored<Path>) -> Option<view str> from { cx, p } needs { pgood.Mem } fails { pgood.Error } {
+pub fn name_starts(cx: aorta.Context, p: aorta.Stored<Path>) -> Option<view str> from { cx, p } needs { aorta.Mem } fails { aorta.Error } {
     if p.head.closed { .None } else { .Some(p.text(cx, 0, 8)?) }
 }
 ```
 
 - `p.head` is a `Path` whose last text or bytes are empty. All fields before that are read, and so fetched.
-- `p.len()` is the length of the last field, and `p.text(cx, from, len)` or `p.bytes(..)` a piece of it. Only a type that ends in a `view str` has `text`, and only one that ends in a `[u8]` has `bytes`. One that ends in anything else cannot be a `Stored`, and pgood says so.
+- `p.len()` is the length of the last field, and `p.text(cx, from, len)` or `p.bytes(..)` a piece of it. Only a type that ends in a `view str` has `text`, and only one that ends in a `[u8]` has `bytes`. One that ends in anything else cannot be a `Stored`, and aorta says so.
 - A value that is in the row is read there: nothing is fetched or copied, and a piece is only a slice.
 - 2,000 bytes are fetched at first, which is what Postgres keeps in one piece. If the fields before the last need more, that much is fetched.
 - With `lz4`, Postgres decompresses the whole value for any piece of it, so it is done once and kept.
@@ -687,7 +687,7 @@ So the order of fields matters for a type that is searched: what the search need
 
 ### 9.3 Text and binary I/O
 
-A struct of views has these four, each with one function, because what makes a value is another struct: `pgood.Parse` and `pgood.Recv` for the one that owns its fields, `pgood.Print` and `pgood.Send` for the one of views. Types of the other classes have both directions in one trait:
+A struct of views has these four, each with one function, because what makes a value is another struct: `aorta.Parse` and `aorta.Recv` for the one that owns its fields, `aorta.Print` and `aorta.Send` for the one of views. Types of the other classes have both directions in one trait:
 
 ```blood
 pub trait InOut {
@@ -701,21 +701,21 @@ pub trait Binary {
 ```
 
 - Both are pure, so both can be tested without a server.
-- An error of `parse` is what a user sees for a bad literal: `fail pgood.bad_input("version", text)` has the words of Postgres. It is a soft error on 16 and later (02, section 3.2), so `pg_input_is_valid` works.
-- A type with `impl pgood.Binary` gets `RECEIVE` and `SEND`. No word in the annotation is needed. By custom, integers are big-endian.
+- An error of `parse` is what a user sees for a bad literal: `fail aorta.bad_input("version", text)` has the words of Postgres. It is a soft error on 16 and later (02, section 3.2), so `pg_input_is_valid` works.
+- A type with `impl aorta.Binary` gets `RECEIVE` and `SEND`. No word in the annotation is needed. By custom, integers are big-endian.
 - `parse` takes a `str`, which is lent.
-- **A modifier**, as in `vec(3)`, is `impl pgood.Modified`, for a struct of views on the struct that owns its fields. No word in the annotation is needed. `modifier` makes a number of the words in the parentheses, `words` writes them again, and `fit` makes a value fit or fails. pgood writes `vec_typmod_in`, `vec_typmod_out`, and `vec_fit` with the cast from `vec` to `vec` that Postgres applies when a column has a modifier. Input functions call `fit` too. A value without a modifier costs one comparison. `fit` gets a value of its own, so a cast copies: `runtime/tests/src/modifiers.blood`.
+- **A modifier**, as in `vec(3)`, is `impl aorta.Modified`, for a struct of views on the struct that owns its fields. No word in the annotation is needed. `modifier` makes a number of the words in the parentheses, `words` writes them again, and `fit` makes a value fit or fails. aorta writes `vec_typmod_in`, `vec_typmod_out`, and `vec_fit` with the cast from `vec` to `vec` that Postgres applies when a column has a modifier. Input functions call `fit` too. A value without a modifier costs one comparison. `fit` gets a value of its own, so a cast copies: `runtime/tests/src/modifiers.blood`.
 - **Subscripts and statistics.** `@pg.type(subscript: f, analyze: g)` name functions with an `internal` argument (7.9). `f` returns a `pgsys.SubscriptRoutines` that `pgapi.SubscriptRoutines_table.fill` has filled with the author's layers: `runtime/tests/src/subscripts.blood` is a complete one, with its errors.
 
 ### 9.4 Comparison and hashing
 
-All comparison functions come from one, `pgood.compare` over the author's `std.Ord`. What `Ord` calls unordered, such as NaN, comes last and equals itself, as Postgres orders `float8`.
+All comparison functions come from one, `aorta.compare` over the author's `std.Ord`. What `Ord` calls unordered, such as NaN, comes last and equals itself, as Postgres orders `float8`.
 
 **What is hashed** must never change, because hash indexes and partitions keep it. `std.Hash` promises nothing of that kind. So the glue hashes bytes with Postgres's own `hash_bytes` and `hash_bytes_extended`:
 
 - A struct of views hashes the stored bytes, or if it has fractions, its fields as in the next point.
-- For a type with a derived `Ord` over plain fields, `pgood` writes which bytes: all fields in their order, `-0.0` as `0.0`, and every NaN as one.
-- For another type the author says it: `impl pgood.HashKey for Label { fn key(l: Label) -> Vec<u8> { .. } }`. Values that are equal in SQL must have equal keys. Without it, `@pg.hashed` is a mistake at its line.
+- For a type with a derived `Ord` over plain fields, `aorta` writes which bytes: all fields in their order, `-0.0` as `0.0`, and every NaN as one.
+- For another type the author says it: `impl aorta.HashKey for Label { fn key(l: Label) -> Vec<u8> { .. } }`. Values that are equal in SQL must have equal keys. Without it, `@pg.hashed` is a mistake at its line.
 
 A trait of our own with a hasher in Blood was planned, `StableHash`. Postgres's functions are the same bytes with less code.
 
@@ -727,7 +727,7 @@ A trait of our own with a hasher in Blood was planned, `StableHash`. Postgres's 
 
 Version 1 only. 04 owns the entry point. Two things here:
 
-- **Collation.** A parameter `c: pgood.Collation` is no argument in SQL, like a `Context`. It holds `fncollation` of the call, for a function, a set, and each function of an aggregate. `c.compare(a, b)?` is `varstr_cmp`, so the order, equality under a collation that is not deterministic, and the error when Postgres could not decide are its own. `f.collated(c.oid)` passes it on. A trigger is called without one. Blood's `str` order is by bytes, which is the `C` collation.
+- **Collation.** A parameter `c: aorta.Collation` is no argument in SQL, like a `Context`. It holds `fncollation` of the call, for a function, a set, and each function of an aggregate. `c.compare(a, b)?` is `varstr_cmp`, so the order, equality under a collation that is not deterministic, and the error when Postgres could not decide are its own. `f.collated(c.oid)` passes it on. A trigger is called without one. Blood's `str` order is by bytes, which is the `C` collation.
 - **Context.** `cx` is the per-call context, short-lived. Do not free into it.
 
 ### 10.2 Defaults, named and variadic arguments
@@ -737,12 +737,12 @@ Version 1 only. 04 owns the entry point. Two things here:
 pub fn clamp(x: f64, @pg.arg(default: "0") lo: f64, @pg.arg(default: "1") hi: f64) -> f64 { ... }
 
 @pg.fn(name: "join_all", immutable)
-pub fn join_all(sep: str, @pg.arg(variadic) parts: pgood.Array<pgood.Text>) -> str needs { pgood.Mem } fails { pgood.Error } { ... }
+pub fn join_all(sep: str, @pg.arg(variadic) parts: aorta.Array<aorta.Text>) -> str needs { aorta.Mem } fails { aorta.Error } { ... }
 ```
 
 - Defaults are SQL text, evaluated by Postgres. The function receives a value and cannot tell a default from an explicit argument. Blood's own parameter defaults are not used: they would not be visible in SQL. If a Blood default is present on an annotated parameter, that is an error that suggests `@pg.arg`.
 - `variadic` on `[T]` or `Array<T>` makes `VARIADIC t[]`. Postgres builds the array: the caller pays one copy.
-- `VARIADIC "any"` is a last parameter `[pgood.Any]`, without an annotation. Postgres's own `extract_variadic_args` lists the arguments or takes a `VARIADIC` array apart ([`any.blood`](../../runtime/pgood/any.blood)). An `Any` knows its type and whether it is NULL, `a.get<i32>()?` gives the value, and `a.text(cx)?` what SQL writes for it. An `Option<[pgood.Any]>` is `.None` if the array itself is NULL; without the `Option` that is an error.
+- `VARIADIC "any"` is a last parameter `[aorta.Any]`, without an annotation. Postgres's own `extract_variadic_args` lists the arguments or takes a `VARIADIC` array apart ([`any.blood`](../../runtime/aorta/any.blood)). An `Any` knows its type and whether it is NULL, `a.get<i32>()?` gives the value, and `a.text(cx)?` what SQL writes for it. An `Option<[aorta.Any]>` is `.None` if the array itself is NULL; without the `Option` that is an error.
 - `[f64; 3]` as a parameter is an array of just so many elements, read in place. Another length is an error for the caller. The length has to be a number in the source, because glue is in another package. As a result it is not built: return a `Vec<T>`.
 - SQL allows overloading, Blood does not. Two Blood functions may share one `name:`.
 
@@ -782,18 +782,18 @@ pub fn Fibonacci.next(mut f: Fibonacci) -> Option<i64> { .. }
 | Arguments | there for the whole run | gone after `start`: keep what you need |
 | Cost of a row | one wrapper | one entry point |
 
-`pgood.Cache` cannot be a parameter of a series: Postgres keeps the state of the set where the cache would be. That is a mistake at its line.
+`aorta.Cache` cannot be a parameter of a series: Postgres keeps the state of the set where the cache would be. That is a mistake at its line.
 
 ### 10.5 Triggers
 
 ```blood
 @pg.trigger
-pub fn stamp(t: pgapi.TriggerData, cx: pgood.Context) -> pgood.TriggerResult needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } { .. }
+pub fn stamp(t: pgapi.TriggerData, cx: aorta.Context) -> aorta.TriggerResult needs { pgapi.Backend, pgsys.Raw } fails { aorta.Error } { .. }
 ```
 
 `t` is Postgres's own struct, lent for the call. `.Keep` returns the row as it is, `.Skip` leaves it out, and `.Replace(tuple)` returns another. A trigger without a result keeps the row. `@pg.event_trigger` takes a `pgsys.EventTriggerData` and returns nothing. A function that is not called as a trigger fails with `39P01`. That test is Postgres's own convention, and the pointer would be wrong without it.
 
-There is no safe API for the rows yet: [`examples/stamps`](../../examples/stamps) works with `pgapi` and `pgsys`. A `pgood.Trigger` (05, section 10) belongs to the next version.
+There is no safe API for the rows yet: [`examples/stamps`](../../examples/stamps) works with `pgapi` and `pgsys`. An `aorta.Trigger` (05, section 10) belongs to the next version.
 
 ### 10.6 Casts and operators
 
@@ -814,7 +814,7 @@ Both are `@pg.fn` functions; 04 owns the annotations. Nothing special crosses th
 3. Builds the `fcinfo` itself, because `FunctionCall1` and its kin raise an internal error on NULL.
 4. Checks no privileges, as `FunctionCallInvoke` does not. The documentation says so.
 
-A set, an aggregate, a window function and a procedure are refused. The collation is the database's, or that of `f.collated(oid)`. Arrays go in and out as `Array<T>`: the types agree if their elements do. `mut found: pgood.Cache<pgood.Functions>` with `found.function(cx, "..")` looks a name up once for a call site: the `FmgrInfo` is then in `fn_mcxt`, where the cache is. Types of the author's own do not go through it. Blood does not know their OID, which is another in each database and after each `CREATE EXTENSION`, so a call would have to find it by name, in the schema where the extension is now, and keep it no longer than it is true.
+A set, an aggregate, a window function and a procedure are refused. The collation is the database's, or that of `f.collated(oid)`. Arrays go in and out as `Array<T>`: the types agree if their elements do. `mut found: aorta.Cache<aorta.Functions>` with `found.function(cx, "..")` looks a name up once for a call site: the `FmgrInfo` is then in `fn_mcxt`, where the cache is. Types of the author's own do not go through it. Blood does not know their OID, which is another in each database and after each `CREATE EXTENSION`, so a call would have to find it by name, in the schema where the extension is now, and keep it no longer than it is true.
 
 ## 11. Aggregates
 
@@ -838,7 +838,7 @@ A set, an aggregate, a window function and a procedure are refused. The collatio
 Parking puts the value's own bytes in palloc memory instead, with `Held.park`, `take` and `put` of 02.
 
 - The block holds `Option<T>`. `take` swaps its bytes with those of a local `.None`, so at every moment exactly one place owns the value.
-- **A trap between `take` and `put`** leaves `.None`. The value leaks, a later call fails with `pgood.lost()`, and the drop callback finds nothing.
+- **A trap between `take` and `put`** leaves `.None`. The value leaks, a later call fails with `aorta.lost()`, and the drop callback finds nothing.
 - A `MemoryContextCallback` drops it: one C function per library, which switches on the type's number.
 - It needs the address of a value on Blood's side. The code takes it from a `Vec` of one element, inside a function that holds the `Vec` as a parameter (rule in 13.1).
 
@@ -932,13 +932,13 @@ The same runs, in ns per call on short values. An empty call of the author's cos
 | a part of it | 34 |
 | a new short `str` | 45 |
 
-The first `palloc` for a row costs about 20 ns in any language: Postgres then has to reset the context after the row. So a function in C that copies its argument first, as most do with a type of their own, has paid that already, and one of PGOOD's pays it with its result. That is why `->` of `bloodstore` takes longer than hstore's on small maps, though a second `->` on the same row costs the same in both, and `?`, which makes nothing, is faster.
+The first `palloc` for a row costs about 20 ns in any language: Postgres then has to reset the context after the row. So a function in C that copies its argument first, as most do with a type of their own, has paid that already, and one of Aorta's pays it with its result. That is why `->` of `bloodstore` takes longer than hstore's on small maps, though a second `->` on the same row costs the same in both, and `?`, which makes nothing, is faster.
 
 ## 13. Implementation
 
 ### 13.1 Unsafe code
 
-Everything that forms a view, aims a window or takes an address is in one file, `runtime/pgood/mint.blood`: `lend_str`, `lend_slice<T>`, `lend<T>`, `standing<T>`, `address_of<T>`. 02's `Held` will be in the same file. 00 requires one minting file; this is it.
+Everything that forms a view, aims a window or takes an address is in one file, `runtime/aorta/mint.blood`: `lend_str`, `lend_slice<T>`, `lend<T>`, `standing<T>`, `address_of<T>`. 02's `Held` will be in the same file. 00 requires one minting file; this is it.
 
 Rules for that file, each learned from a failure:
 
@@ -962,7 +962,7 @@ Rule 10 is about release builds. Blood tells LLVM what a function may do with th
 | `mut x: T` | `noalias` | only this function writes there |
 | any of these, if `T` has a `Cell`, an `Atomic` or a `Mutex` in it, not behind a pointer | neither | anyone may write there |
 
-The attributes hold for the pointer itself, not for pointers that are read from the struct, and loads carry none that say memory does not change. The way through `pgood_slot` hides nothing: LLVM follows the address back to the parameter. Two things went wrong for handles that were `{ priv first: u8 }` (CHECKED, on the Mac and on Linux, with and without LTO): a write through `x.raw()` was dropped, and a field that was read, changed by C and read again had its old value. `runtime/tests/src/handles.blood` has both. A dev build shows neither, and an offset added to the address can hide them, so run those tests with `--release`.
+The attributes hold for the pointer itself, not for pointers that are read from the struct, and loads carry none that say memory does not change. The way through `aorta_slot` hides nothing: LLVM follows the address back to the parameter. Two things went wrong for handles that were `{ priv first: u8 }` (CHECKED, on the Mac and on Linux, with and without LTO): a write through `x.raw()` was dropped, and a field that was read, changed by C and read again had its old value. `runtime/tests/src/handles.blood` has both. A dev build shows neither, and an offset added to the address can hide them, so run those tests with `--release`.
 
 `Cell` is Blood's own type for this, so nothing had to change in Blood. It costs nothing that can be measured: bloodstore's `->` takes 1245 instructions with it and without it.
 
@@ -1012,7 +1012,7 @@ Author code sees none of these except `oid8`.
 
 ## 14. Probes
 
-[The deleted probes](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/types) produced this section. Each had a control: a copy that must be recognized as one, a drop callback left out, a read past the end, or an accepted weak form.
+[The deleted probes](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/types) produced this section. Each had a control: a copy that must be recognized as one, a drop callback left out, a read past the end, or an accepted weak form.
 
 Done, on 15.19, 16.15, 17.11, 18.6 and 19rc1, dev and release, unless no server is needed:
 
@@ -1040,7 +1040,7 @@ Open:
 | TYPES-P12 | Do combine, serialize, moving and ordered-set forms work with parked state? | `Seen` with two workers; a moving frame; `percentile` | equal to serial and to built-ins | `flat` or `sql` state only for those |
 | TYPES-P15 | Do conversions work in `LATIN1` and `SQL_ASCII` databases? | P1's text cases in each | table 5.3 | bytes only outside UTF-8 |
 | TYPES-P16 | Can `Tuple` keep a pinned descriptor and release it at context reset, with no leak warning on an assert build? | a composite argument in 100,000 rows | no warning | copy the descriptor into `cx` once per call site |
-| TYPES-P18 | Can `pgood` supply a deriver for its own trait, usable from an author's package? | `@derive(pgood.StableHash)` on a struct in another package | compiles; hash equals the hand-written one | the generator writes the impl |
+| TYPES-P18 | Can `aorta` supply a deriver for its own trait, usable from an author's package? | `@derive(aorta.StableHash)` on a struct in another package | compiles; hash equals the hand-written one | the generator writes the impl |
 | TYPES-P19 | Do enum maps and static plans survive drop and recreate of the type or function in one session? | call, `DROP EXTENSION`, `CREATE EXTENSION`, call again | **Right answers**, tried by hand on 18.7: enums, composites and arrays of them, with other types under the next numbers, after a rollback and in another schema. A prepared statement gives Postgres's own `cached plan must not change result type` | resolve by name on every call, or clear all caches on any `TYPEOID` message |
 
 ## 15. Test strategy
@@ -1064,13 +1064,13 @@ Open:
 | TYPES-W3 | By-value types, NULL; then the types of a fixed size | TYPES-W2, CODEGEN-W4 | **done** in the runtime (3.5): the extreme values of each go through unchanged. `timetz`, `macaddr` and `tid` are in 7.10 |
 | TYPES-W4 | `Text`, `Bytea`, encodings, slices | TYPES-W2, RUNTIME-W5 | **done**: every storage form, three encodings, slices |
 | TYPES-W5 | Builders that write in place | TYPES-W4 | **done**: `TextBuilder`, `ByteaBuilder`, `NewArray` (6.2). Speed of `fill` is that of TYPES-P14 and was not measured again |
-| TYPES-W6 | The rest of `Array` (8.2), arrays of any type, expanded arrays | TYPES-W4 | `Array` and `pgood.Any.elements` **done**. `Expanded<T>` is for the next version: on 15 to 17 PL/pgSQL copies the array on every call whatever we do, and on 18 the plain form is linear already (8.3) |
+| TYPES-W6 | The rest of `Array` (8.2), arrays of any type, expanded arrays | TYPES-W4 | `Array` and `aorta.Any.elements` **done**. `Expanded<T>` is for the next version: on 15 to 17 PL/pgSQL copies the array on every call whatever we do, and on 18 the plain form is linear already (8.3) |
 | TYPES-W7 | `Tuple`, `TupleBuilder`, `@pg.composite` support | TYPES-W4, CODEGEN-W5 | `@pg.composite` **done** (7.6): added and dropped columns are tested. `Tuple` opens, changes and makes a row of any type. **Next version:** access to its fields by type, because it is what rows of a query need, and safe SPI comes then |
 | TYPES-W8 | Dates and times | TYPES-W3 | the types and their conversions **done** (7.2), and dates agree with Postgres from year 1 to 9999. **Next version:** arithmetic with time zones. Postgres's own functions for it are in `pgapi`, and an API of ours would only repeat them |
 | TYPES-W9 | `Numeric`: conversions, arithmetic | TYPES-W4 | **done** (7.4): equal to Postgres's own output, casts and order for signs, fractions, extremes, NaN, and values of 80,000 digits |
 | TYPES-W10 | `Json`, `Jsonb` reader and writer | TYPES-W4 | the reader **done**, in place (7.5): equal to what Postgres prints for documents of 1 to 400 keys; the writer **done**, through `pushJsonbValue`: the bytes are those that Postgres makes |
 | TYPES-W11 | Ranges, multiranges, network, geometric, bit types | TYPES-W3, TYPES-W4 | the six built-in ranges **done** (7.7): taken apart and made again, they are the same. Structs of the headers and `inet` **done** (7.10). Not built: `bit`, `varbit`, `path`, `polygon`, multiranges. They stay a `pgsys.Datum` |
-| TYPES-W12 | Enums, domains, `Any` | TYPES-W3 | enums and domains **done** (7.8). `anyelement` is a `pgsys.Datum` or a `pgood.Any` (7.9) |
+| TYPES-W12 | Enums, domains, `Any` | TYPES-W3 | enums and domains **done** (7.8). `anyelement` is a `pgsys.Datum` or an `aorta.Any` (7.9) |
 | TYPES-W13 | Custom types: fixed, laid out, packed, I/O, hashing | TYPES-W5, CODEGEN-W5 | fixed, packed and read in place, text and binary I/O, `HashKey`, subscripts, statistics, results made in place (9) and modifiers (9.3) **done** |
 | TYPES-W14 | Rows, `@pg.series` | TYPES-W4, RUNTIME-W7, CODEGEN-W5 | **done** (10.3, 10.4) |
 | TYPES-W15 | Aggregates: flat and held state, combine, moving, ordered-set | TYPES-W3, RUNTIME-W7, RUNTIME-W9, CODEGEN-W5 | **done** (11.3): parallel and moving results equal those of a plain query, and ordered and hypothetical sets those of `percentile_disc` and `rank` |
@@ -1084,7 +1084,7 @@ Order: W1, W2, W3, W4 first. They unblock 04's glue and 05's SPI.
 | From | What |
 |---|---|
 | 01 | `NullableDatum`; a generated include header that covers `varatt.h` and `tuplestore.h` per major; `typlen`, `typalign` and OIDs of built-in types as constants; the nothrow class for the varlena macros |
-| 02 | `Held<T>`, `Cache`, `Session`; the callback entry point; expression types of a call, which `pgood.Any` reads |
+| 02 | `Held<T>`, `Cache`, `Session`; the callback entry point; expression types of a call, which `aorta.Any` reads |
 | 04 | The extended `Pass` set; `@pg.series`, `@pg.type(flat \| packed)`, `trust_domain`, `space:`, `@pg.other`; generated impls of `Labels`, `FromRow` and `IntoRow`; the `<ext>_drop_state` export |
 | 05 | Syscache invalidation for enums and functions; SPI rows and slots use `FromCell` |
 | 06 | Copy counters in test builds; databases in three encodings; value generators for every type in 7.1 |

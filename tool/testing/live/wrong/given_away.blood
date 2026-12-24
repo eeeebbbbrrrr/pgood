@@ -1,6 +1,6 @@
 namespace wrong
 
-@pg.fn pub fn closed(id: pgsys.Oid) -> i64 needs { pgapi.Transaction } fails { pgood.Error } {
+@pg.fn pub fn closed(id: pgsys.Oid) -> i64 needs { pgapi.Transaction } fails { aorta.Error } {
     let r = pgapi.table_open(id, pgapi.AccessShareLock {})?
     pgapi.table_close(move r, pgapi.AccessShareLock {})
     let other = move r

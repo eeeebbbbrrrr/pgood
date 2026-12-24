@@ -1,5 +1,5 @@
-/// The sweep (06, section 10): each test again and again, and each time another allocation fails. It is for pgood's own
-/// tests, so no command has it; PGOOD_FAULTS=postgres or =blood in the environment of `pgood test` asks for it.
+/// The sweep (06, section 10): each test again and again, and each time another allocation fails. It is for aorta's own
+/// tests, so no command has it; AORTA_FAULTS=postgres or =blood in the environment of `aorta test` asks for it.
 namespace testing
 
 /// Which memory runs out: Postgres's, which is an error in the middle of Postgres, or Blood's heap, which is a trap. A test
@@ -42,7 +42,7 @@ priv fn rolled_back(mut c: pg.Conn, name: str, f: Faults, n: u64) -> Once needs 
     let made: u64 = 0
     let r: Result<(), pg.Error> = try {
         let _ = c.simple_query("begin")?
-        let row = c.simple_query("select pgood_tests.pgood_fail($p, $b), pgood_tests.\"$name\"(), pgood_tests.pgood_fail(0, 0)")?[0].rows[0].clone()
+        let row = c.simple_query("select aorta_tests.aorta_fail($p, $b), aorta_tests.\"$name\"(), aorta_tests.aorta_fail(0, 0)")?[0].rows[0].clone()
         let both = cell(row, 2).split(" ")
         made = std.num.parse_u64(if f.blood { both[1] } else { both[0] }) ?? 0
         ()
@@ -56,7 +56,7 @@ priv fn rolled_back(mut c: pg.Conn, name: str, f: Faults, n: u64) -> Once needs 
         if how is .Lost { .. } { return Once { ending: how, made } }
         if how is .Done { break }
     }
-    let _ = first_cell(mut c, "select pgood_tests.pgood_fail(0, 0)")
+    let _ = first_cell(mut c, "select aorta_tests.aorta_fail(0, 0)")
     Once { ending, made }
 }
 
@@ -64,7 +64,7 @@ priv fn first_cell(mut c: pg.Conn, sql: str) -> str needs { std.sys.Net, std.sys
     let r: Result<str, pg.Error> = try { let all = c.simple_query(sql)?; cell(all[all.len() - 1].rows[0], 0) }
     match r { .Ok(s) => s.clone(), .Err(e) => "a session that cannot go on: ${std.text.show(e)}" }
 }
-const SIZES: str = "select (select sum(total_bytes) from pg_backend_memory_contexts) || ' ' || pgood_tests.pgood_heap()"
+const SIZES: str = "select (select sum(total_bytes) from pg_backend_memory_contexts) || ' ' || aorta_tests.aorta_heap()"
 priv fn short(e: Ending) -> str { match e { .Done => "passed", .Raised { code, message, .. } => "$code ${message.split("\n")[0]}", .Lost { .. } => "the backend died", .Absent => "absent" } }
 
 /// The whole sweep of one test. It is `.Done` if after every failure the session was as before, and the test ran as it does
@@ -75,7 +75,7 @@ pub fn swept(mut c: pg.Conn, index: u64, name: str, leaks: bool, f: Faults, limi
     // A trap skips what would have put things back, and such a test says so.
     if f.blood && leaks { return out }
     let _ = first_cell(mut c, "set application_name = '$name'; set statement_timeout = $limit_ms; select ''")
-    let clean = first_cell(mut c, "select pgood_tests.pgood_left_behind()")
+    let clean = first_cell(mut c, "select aorta_tests.aorta_left_behind()")
     let fresh = once(mut c, name, f, 0)
     let start = std.sys.Clock.now()
     let plain = once(mut c, name, f, 0)
@@ -96,7 +96,7 @@ pub fn swept(mut c: pg.Conn, index: u64, name: str, leaks: bool, f: Faults, limi
         for at in 0..seen.len() { if seen[at].0 == what { seen[at].1 += 1; known = true } }
         if !known { seen.push((what.clone(), 1, n)) }
         if r.ending is .Lost { .. } { out.ending = r.ending; break }
-        let left = first_cell(mut c, "select pgood_tests.pgood_left_behind()")
+        let left = first_cell(mut c, "select aorta_tests.aorta_left_behind()")
         if left != clean && !leaks { out.ending = .Raised { code: "sweep", message: "allocation $n failed ($what), and left behind: $left" }; break }
         if quick || i % 25 == 0 || i + 1 == tried.len() {
             let after = once(mut c, name, f, 0)

@@ -116,7 +116,7 @@ pub fn completions(s: Scope, all: index.Names, text: str, at: u64) -> Completion
     let (owner, typed) = if path.contains(".") { (path[0..dot].clone(), path[dot + 1..path.len()].clone()) } else { ("", path.clone()) }
     // `@pg.` and what is in its brackets.
     if from > 0 && text.byte(from - 1) == '@' {
-        if owner != "pg" { return Completions { incomplete: false, items: [Completion { label: "pg", kind: 9, detail: "PGOOD's annotations", sort: "0" }] } }
+        if owner != "pg" { return Completions { incomplete: false, items: [Completion { label: "pg", kind: 9, detail: "Aorta's annotations", sort: "0" }] } }
         return Completions { incomplete: false, items: [Completion { label: n.clone(), kind: 14, detail: "on: ${source.place_of(n).replace("/", ", ")}", sort: n.clone() } for n in source.known_names()] }
     }
     if note_around(text, at) is .Some(note) {
@@ -133,7 +133,7 @@ pub fn completions(s: Scope, all: index.Names, text: str, at: u64) -> Completion
     let then: Vec<Completion> = []
     let seen: Set<str> = Set.new()
     for space in spaces {
-        let below: Vec<str> = if space.is_empty() { ["pgapi", "pgood", "pgsys", "std"] } else { s.below(all, space) }
+        let below: Vec<str> = if space.is_empty() { ["pgapi", "aorta", "pgsys", "std"] } else { s.below(all, space) }
         for name in below {
             let low = std.text.lower(name)
             let place = low.find(want) ?? continue

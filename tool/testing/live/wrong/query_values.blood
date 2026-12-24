@@ -1,21 +1,21 @@
 namespace wrong
 
-@pg.fn pub fn unsigned(cx: pgood.Context, name: view str) -> Option<i64> needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn unsigned(cx: aorta.Context, name: view str) -> Option<i64> needs { aorta.Spi, aorta.Mem } fails { aorta.Error } {
     cx.value("select length($1) + $2", (name, name.len()))?
 }
-@pg.fn pub fn unsigned_column(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn unsigned_column(cx: aorta.Context) needs { aorta.Spi, aorta.Mem } fails { aorta.Error } {
     for r in cx.rows("select 1", ())? { let _ = r.get<u64>(1)? }
 }
-@pg.fn pub fn text_column(cx: pgood.Context) -> Option<str> needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.value("select 'a'", ())? }
-@pg.fn pub fn no_tuple(cx: pgood.Context, n: i32) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.run("select $1", (n))?.to_i64() }
-@pg.fn pub fn lent(cx: pgood.Context, names: Vec<str>) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn text_column(cx: aorta.Context) -> Option<str> needs { aorta.Spi, aorta.Mem } fails { aorta.Error } { cx.value("select 'a'", ())? }
+@pg.fn pub fn no_tuple(cx: aorta.Context, n: i32) -> i64 needs { aorta.Spi, aorta.Mem } fails { aorta.Error } { cx.run("select $1", (n))?.to_i64() }
+@pg.fn pub fn lent(cx: aorta.Context, names: Vec<str>) needs { aorta.Spi, aorta.Mem } fails { aorta.Error } {
     for name in names { let _ = cx.run("select $1", (name,))? }
 }
-@pg.fn pub fn no_such_cursor(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.open_cursor("select 1", ())?.close() }
-@pg.fn pub fn by_name(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn no_such_cursor(cx: aorta.Context) needs { aorta.Spi, aorta.Mem } fails { aorta.Error } { cx.open_cursor("select 1", ())?.close() }
+@pg.fn pub fn by_name(cx: aorta.Context) needs { aorta.Spi, aorta.Mem } fails { aorta.Error } {
     for r in cx.rows("select 1 as a", ())? { let _ = r.get<i32>("a")? }
 }
-@pg.fn pub fn blocks(rel: pgsys.Oid) -> i64 needs { pgapi.Transaction } fails { pgood.Error } {
+@pg.fn pub fn blocks(rel: pgsys.Oid) -> i64 needs { pgapi.Transaction } fails { aorta.Error } {
     let t = pgapi.table_open(rel, pgapi.AccessShareLock {})?
     defer pgapi.table_close(move t, pgapi.AccessShareLock {})
     pgapi.Transaction.RelationGetNumberOfBlocks(t.rel)?.to_i64()
@@ -26,9 +26,9 @@ namespace wrong
 // check src/wrong.blood:9:116: a column cannot be read as `str` [type_argument]
 // check src/wrong.blood:10:133: the values of a query are a tuple, also if there is only one [trait_impl]
 // check src/wrong.blood:12:54: the tuple would take `name` away from where it is lent from [view_escapes]
-// check src/wrong.blood:14:104: no method `.open_cursor` on `pgood.Context` [dot_call]
+// check src/wrong.blood:14:104: no method `.open_cursor` on `aorta.Context` [dot_call]
 // check src/wrong.blood:16:65: expected `u64`, found `str` [type_mismatch]
 // check src/wrong.blood:21:49: expected `pgapi.Relation`, found `pgapi.Exclusive<pgapi.Relation>` [type_mismatch]
 // also hint: pass an `i64`: `name.len().to_i64()`
-// also hint: `pgood.Context` has `cursor`, `scroll_cursor`, `find_cursor`
+// also hint: `aorta.Context` has `cursor`, `scroll_cursor`, `find_cursor`
 // also hint: `t.rel()` lends it, with the brackets

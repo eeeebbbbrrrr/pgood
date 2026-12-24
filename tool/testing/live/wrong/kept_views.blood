@@ -3,9 +3,9 @@ namespace wrong
 pub struct Kept { n: i32, s: view str }
 pub struct Around { all: Vec<Kept> }
 pub struct Fine { s: str, parts: [i32; 3], more: Vec<Fine> }
-@pg.fn pub fn first(mut k: pgood.Session<Kept>, s: view str) -> i32 { 1 }
-@pg.fn pub fn second(mut k: pgood.Cache<Around>, s: view str) -> i32 { 1 }
-@pg.fn pub fn third(mut k: pgood.Cache<pgood.Text>) -> i32 { 1 }
-@pg.fn pub fn fourth(mut k: pgood.Cache<Fine>) -> i32 { 1 }
+@pg.fn pub fn first(mut k: aorta.Session<Kept>, s: view str) -> i32 { 1 }
+@pg.fn pub fn second(mut k: aorta.Cache<Around>, s: view str) -> i32 { 1 }
+@pg.fn pub fn third(mut k: aorta.Cache<aorta.Text>) -> i32 { 1 }
+@pg.fn pub fn fourth(mut k: aorta.Cache<Fine>) -> i32 { 1 }
 
 // check src/wrong.blood:6:28: `wrong.Kept` cannot be kept: its `s` is lent for one call. Keep a copy, which the value owns: `str` in place of `view str` [PG0105]

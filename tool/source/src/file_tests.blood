@@ -55,7 +55,7 @@ test "an annotation in the wrong place is an error" {
     assert found("namespace a\n@pg.type\npub fn f() { }") == "2:1 @pg.type goes on a struct, not on a function"
     assert found("namespace a\n@pg.fn\npub const X: i32 = 1") == "2:1 @pg.fn goes on a function, not on a const"
     assert found("namespace a\nfn f() {\n    @pg.fn\n    g()\n}") == "3:5 @pg.fn goes on a function, not on this"
-    assert found("namespace a\n@pg.fn\nfn f() { }") == "3:4 `f` must be `pub`: the code that pgood writes for it is in another package"
+    assert found("namespace a\n@pg.fn\nfn f() { }") == "3:4 `f` must be `pub`: the code that aorta writes for it is in another package"
     assert found("namespace a\n@pg.fn @pg.fn pub fn f() { }") == "2:8 @pg.fn is there twice"
     assert found("namespace a\n@pg.operator(name: \"+\") pub fn f() { }") == "2:1 @pg.operator needs @pg.fn on the same function"
     assert found("namespace a\n@pg.fn") == "2:1 @pg.fn goes on a function, not on this"
@@ -72,10 +72,10 @@ test "text that looks like an annotation is not one" {
     assert found("namespace a\n// @pg.test\nfn f() -> str { \"@pg.test $${g(\"@pg.fn }\")} \\\"@pg.fn\" }\nfn q() -> u8 { '\"' }\nfn r() -> str { r#\"@pg.fn \" @pg.fn\"# }\nfn s() -> str { \"\"\"\n    @pg.fn \"\n    \"\"\" }\n@pg.test pub fn t() {}") == "a.t:9"
 }
 test "a signature is read as written" {
-    let i = items("/// First.\n/// Second.\n@pg.fn(immutable)\n@overflow(wrap)\npub fn f(a: view Point, mut out: pgood.Rows<(i32, Option<str>)>,\n    @pg.arg(default: \"0\") move b: Map<str, Vec<u8>>\n    c: [u8]) -> view Option<b.Point> from a\n    needs { std.Unsafe, x.Y<u8, str> } // why\n    fails { E } { .None }")
+    let i = items("/// First.\n/// Second.\n@pg.fn(immutable)\n@overflow(wrap)\npub fn f(a: view Point, mut out: aorta.Rows<(i32, Option<str>)>,\n    @pg.arg(default: \"0\") move b: Map<str, Vec<u8>>\n    c: [u8]) -> view Option<b.Point> from a\n    needs { std.Unsafe, x.Y<u8, str> } // why\n    fails { E } { .None }")
     assert i.len() == 1 && i[0].path == "a.f" && i[0].name() == "f" && i[0].doc == "First.\nSecond." && i[0].notes.len() == 1
     let .Function(s) = i[0].kind else { assert false; return }
-    assert std.text.join(["${p.name}:${std.text.show(p.mode)}:${p.ty.text}" for p in s.params], " ") == "a:Mode.View:Point out:Mode.Mut:pgood.Rows<(i32, Option<str>)> b:Mode.Move:Map<str, Vec<u8>> c:Mode.View:[u8]"
+    assert std.text.join(["${p.name}:${std.text.show(p.mode)}:${p.ty.text}" for p in s.params], " ") == "a:Mode.View:Point out:Mode.Mut:aorta.Rows<(i32, Option<str>)> b:Mode.Move:Map<str, Vec<u8>> c:Mode.View:[u8]"
     assert s.params[2].notes[0].text("default") == "0" && s.params[1].ty.span.line == 6
     assert s.result is .Some(t) && t.text == "Option<b.Point>"
     assert s.origin == "a" && s.needs == ["std.Unsafe", "x.Y<u8, str>"] && s.fails == ["E"] && !s.generic

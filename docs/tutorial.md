@@ -4,36 +4,36 @@ This takes you from a clean machine to an extension that somebody else can insta
 
 Every command and every output here is real. [`tool/tutorial/try`](../tool/tutorial/try) runs this page from its text.
 
-## 1. Install PGOOD
+## 1. Install Aorta
 
-Follow [Installing PGOOD](install.md). Then build a Postgres to develop with. It goes into `~/.pgood` and touches no other Postgres on your machine:
+Follow [Installing Aorta](install.md). Then build a Postgres to develop with. It goes into `~/.aorta` and touches no other Postgres on your machine:
 
 ```sh
-pgood init 18
+aorta init 18
 ```
 ```text
 ...
-pg18  18.7     built       /home/you/.pgood/pg/18/18.7/bin/pg_config   built
+pg18  18.7     built       /home/you/.aorta/pg/18/18.7/bin/pg_config   built
 ```
 
-If something is missing, `pgood doctor` says what, and how to get it.
+If something is missing, `aorta doctor` says what, and how to get it.
 
 ## 2. Make a project and run it
 
 ```sh
-pgood new contacts
+aorta new contacts
 cd contacts
-pgood run -c "select greet('you')"
+aorta run -c "select greet('you')"
 ```
 ```text
 contacts/
   package.blood
-  pgood.toml
+  aorta.toml
   src/contacts.blood
   AGENTS.md
   README.md
   .gitignore
-Next: cd contacts && pgood run
+Next: cd contacts && aorta run
 pg18  building for the first time, which takes a minute
 making bindings for PostgreSQL 18.7
 pg18  built in 25 s, contacts created   postgresql://you@localhost:23593/contacts
@@ -43,10 +43,10 @@ pg18  built in 25 s, contacts created   postgresql://you@localhost:23593/contact
 (1 row)
 ```
 
-`pgood run` compiled the source, wrote the SQL script, started a Postgres server that belongs to this directory, ran `create extension` and then your statement. Without `-c` it opens `psql`. The server keeps running, so the next time is quick. `pgood stop` stops it.
+`aorta run` compiled the source, wrote the SQL script, started a Postgres server that belongs to this directory, ran `create extension` and then your statement. Without `-c` it opens `psql`. The server keeps running, so the next time is quick. `aorta stop` stops it.
 
 - `src/contacts.blood` is the code. The SQL comes from it: you write no `CREATE FUNCTION` and no control file.
-- `pgood.toml` says what the extension is called, its version, and which Postgres majors it is for.
+- `aorta.toml` says what the extension is called, its version, and which Postgres majors it is for.
 - `AGENTS.md` tells a coding agent how to work here. It is a good summary for people too.
 
 ## 3. A function
@@ -76,7 +76,7 @@ test "initials of ordinary and of odd names" {
 ```
 
 ```sh
-pgood run -c "select initials('Ada Lovelace')"
+aorta run -c "select initials('Ada Lovelace')"
 ```
 ```text
 pg18  built in 1.2 s, contacts created again, because its SQL has changed   postgresql://you@localhost:23593/contacts
@@ -88,12 +88,12 @@ pg18  built in 1.2 s, contacts created again, because its SQL has changed   post
 
 `@pg.fn` makes a function one of SQL. The types in its signature decide the types in SQL: `str` is `text`, `i32` is `integer`, and [so on](functions.md). The `///` comment becomes the comment that `\df+` shows. In Blood, the last expression of a function is its result, and `let` makes a variable.
 
-The extension was created again because its SQL changed. Tables that you made stay, and those that belong to the extension start empty again. If a table or a view of yours uses something of the extension, `pgood run` says so and changes nothing; `--fresh` starts over with an empty database. A change inside a function leaves everything as it is.
+The extension was created again because its SQL changed. Tables that you made stay, and those that belong to the extension start empty again. If a table or a view of yours uses something of the extension, `aorta run` says so and changes nothing; `--fresh` starts over with an empty database. A change inside a function leaves everything as it is.
 
 A `test` runs without a server, so it takes no time:
 
 ```sh
-pgood test
+aorta test
 ```
 ```text
 pg18  contacts  dev  seed 63500
@@ -113,10 +113,10 @@ Add this at the end of the file:
 @pg.type @pg.ordered @pg.hashed
 @derive(Eq, Ord, bind.Pack) pub struct Email { pub name: str, pub domain: str }
 
-impl pgood.InOut for Email {
-    fn parse(text: str) -> Email fails { pgood.Error } {
+impl aorta.InOut for Email {
+    fn parse(text: str) -> Email fails { aorta.Error } {
         let parts = text.trim().split("@")
-        if parts.len() != 2 || parts[0].is_empty() || !parts[1].contains(".") { fail pgood.bad_input("email", text) }
+        if parts.len() != 2 || parts[0].is_empty() || !parts[1].contains(".") { fail aorta.bad_input("email", text) }
         Email { name: parts[0].clone(), domain: std.text.lower(parts[1]) }
     }
     fn print(e: Email) -> str { "${e.name}@${e.domain}" }
@@ -128,8 +128,8 @@ pub fn domain(e: Email) -> str { e.domain.clone() }
 ```
 
 ```sh
-pgood run -c "select 'ada@Example.ORG'::email, domain('bob@example.com')"
-pgood run -c "select 'nobody'::email"
+aorta run -c "select 'ada@Example.ORG'::email, domain('bob@example.com')"
+aorta run -c "select 'nobody'::email"
 ```
 ```text
 pg18  built in 1.3 s, contacts created again, because its SQL has changed   postgresql://you@localhost:23593/contacts
@@ -149,10 +149,10 @@ LINE 1: select 'nobody'::email
 **`fails`** says which errors a function can raise. `fail` raises one, and what calls the function must either handle it or let it pass, with a `?` behind the call. Nothing is raised that a signature does not name. An error that leaves your function becomes an ordinary error of Postgres, with a code, and the transaction ends as usual. To raise one with your own words:
 
 ```blood
-fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "what is wrong")
+fail aorta.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "what is wrong")
 ```
 
-To tell users what to do about it, write the fields instead: `fail pgood.Error { state: .., message: .., hint: "Write it as name@host." }`. There is a `detail` as well, and [more](recipes.md#an-error-that-helps).
+To tell users what to do about it, write the fields instead: `fail aorta.Error { state: .., message: .., hint: "Write it as name@host." }`. There is a `detail` as well, and [more](recipes.md#an-error-that-helps).
 
 ## 5. A set
 
@@ -171,7 +171,7 @@ pub fn emails_in(text: str, row: Email -> () fails E) fails { E } {
 ```
 
 ```sh
-pgood run -c "select e, domain(e) from emails_in('write to ada@example.org or bob@example.com') e"
+aorta run -c "select e, domain(e) from emails_in('write to ada@example.org or bob@example.com') e"
 ```
 ```text
 pg18  built in 1.3 s, contacts created again, because its SQL has changed   postgresql://you@localhost:23593/contacts
@@ -204,10 +204,10 @@ Then add this to `src/contacts.blood`:
 ```blood
 /// Refuses a `delete` that has no `where`.
 pub layer Careful: pgapi.planner_hook needs { pgapi.Chain, pgapi.Fields, pgsys.Raw } {
-    fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { pgood.Error } {
+    fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { aorta.Error } {
         let query = h.parse.get()
         if query.commandType == pgsys.CMD_DELETE && query.jointree.read().quals.is_null() {
-            fail pgood.Error.new(pgsys.ERRCODE_CARDINALITY_VIOLATION, "this deletes every row: add a WHERE clause")
+            fail aorta.Error.new(pgsys.ERRCODE_CARDINALITY_VIOLATION, "this deletes every row: add a WHERE clause")
         }
         h.next(cx)?
     }
@@ -220,7 +220,7 @@ There is nothing to register: a `layer` for `pgapi.planner_hook` is found and in
 
 <!-- do: sed 's/Chain, pgapi.Fields/Chain/' src/contacts.blood > new && mv src/contacts.blood kept && mv new src/contacts.blood -->
 ```sh
-pgood check
+aorta check
 ```
 ```text
 src/contacts.blood:49:21: this call needs `pgapi.Fields`, which the enclosing definition does not hold — write `needs { pgapi.Fields }` on it, or provide it at the root [service_wiring]
@@ -234,7 +234,7 @@ src/contacts.blood:49:21: this call needs `pgapi.Fields`, which the enclosing de
 
 <!-- do: sed 's/^        h.next(cx)?$/        let plan = h.next(cx)?;&/' kept | tr ';' '\n' > src/contacts.blood -->
 ```sh
-pgood check
+aorta check
 ```
 ```text
 src/contacts.blood:55:9: use of moved value `h` [use_after_move]
@@ -246,29 +246,29 @@ src/contacts.blood:55:9: use of moved value `h` [use_after_move]
 1 mistake
 ```
 
-Many rules of Postgres's C API are written this way: what must be closed, what may be freed only once, what dies with its memory context. PGOOD reads them from Postgres's source. Undo both changes before you go on.
+Many rules of Postgres's C API are written this way: what must be closed, what may be freed only once, what dies with its memory context. Aorta reads them from Postgres's source. Undo both changes before you go on.
 
 <!-- do: mv kept src/contacts.blood -->
 ```sh
-pgood run -c "create table people (name text, email email unique)"
+aorta run -c "create table people (name text, email email unique)"
 ```
 ```text
 pg18  built in 1.4 s, contacts updated, with its tables and data as they were   postgresql://you@localhost:23593/contacts
 pg18  Hooks work only in sessions that have loaded contacts, by calling one of its functions. To load it in every session,
-      write in pgood.toml under [run]: conf = { session_preload_libraries = "contacts" }
+      write in aorta.toml under [run]: conf = { session_preload_libraries = "contacts" }
 CREATE TABLE
 ```
 
-Do what it says. Add to `pgood.toml`:
+Do what it says. Add to `aorta.toml`:
 
-<!-- add: pgood.toml -->
+<!-- add: aorta.toml -->
 ```toml
 [run]
 conf = { session_preload_libraries = "contacts" }
 ```
 
 ```sh
-pgood run -c "delete from people"
+aorta run -c "delete from people"
 ```
 ```text
 pg18  contacts unchanged   postgresql://you@localhost:23593/contacts
@@ -283,20 +283,20 @@ More about them is in [Hooks and callbacks](callbacks.md).
 
 <!-- add: src/contacts.blood -->
 ```blood
-@pg.test pub fn deleting_everyone_is_refused() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create temp table t as select e from emails_in('ada@example.org bob@example.com') e")?
-    assert pgood.testing.Server.error("delete from t")?.message == "this deletes every row: add a WHERE clause"
-    pgood.testing.Server.run("delete from t where domain(e) = 'example.com'")?
-    assert pgood.testing.Server.value("select string_agg(e::text, ' ') from t")? == "ada@example.org"
+@pg.test pub fn deleting_everyone_is_refused() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create temp table t as select e from emails_in('ada@example.org bob@example.com') e")?
+    assert aorta.testing.Server.error("delete from t")?.message == "this deletes every row: add a WHERE clause"
+    aorta.testing.Server.run("delete from t where domain(e) = 'example.com'")?
+    assert aorta.testing.Server.value("select string_agg(e::text, ' ') from t")? == "ada@example.org"
 }
 
-@pg.test pub fn addresses_differ_only_before_the_at() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select 'a@X.org'::email = 'a@x.ORG' and 'A@x.org'::email <> 'a@x.org'")? == "t"
+@pg.test pub fn addresses_differ_only_before_the_at() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select 'a@X.org'::email = 'a@x.ORG' and 'A@x.org'::email <> 'a@x.org'")? == "t"
 }
 ```
 
 ```sh
-pgood test
+aorta test
 ```
 ```text
 pg18  contacts  dev  seed 73583
@@ -304,29 +304,29 @@ pg18  contacts  dev  seed 73583
   server   2 passed   0.6 s
 ```
 
-The tests have a server of their own, made for the run. An `assert` that fails shows both sides and its line. `pgood test NAME` runs only the tests with `NAME` in their name.
+The tests have a server of their own, made for the run. An `assert` that fails shows both sides and its line. `aorta test NAME` runs only the tests with `NAME` in their name.
 
-`pgood.toml` lists the majors that the extension is for. `pgood init all` builds the others, and then `pgood test all` runs the tests on each of them. What only some majors can do gets `@pg.only(min: 17)` in front, also a whole function. To see how the SQL of two majors differs:
+`aorta.toml` lists the majors that the extension is for. `aorta init all` builds the others, and then `aorta test all` runs the tests on each of them. What only some majors can do gets `@pg.only(min: 17)` in front, also a whole function. To see how the SQL of two majors differs:
 
 ```bash
-diff <(pgood expand 15) <(pgood expand 18)
+diff <(aorta expand 15) <(aorta expand 18)
 ```
 
 ## 8. Give it to others
 
 ```sh
-pgood package
+aorta package
 ```
 ```text
 pg18  the Postgres of others has no assertions, so this builds one without, once
 ...
 /home/you/contacts/dist/contacts-0.1.0-pg18-linux-x86_64.tar.gz
   For Postgres 18 on linux x86_64, glibc 2.34 or later. There: tar xzf contacts-0.1.0-pg18-linux-x86_64.tar.gz && sudo contacts-0.1.0-pg18-linux-x86_64/install.sh
-  When you publish it, run `pgood release`: then later versions are tested as upgrades from 0.1.0.
+  When you publish it, run `aorta release`: then later versions are tested as upgrades from 0.1.0.
   The project has no LICENSE file, so nobody knows whether they may use this.
 ```
 
-The archive has the library, the SQL and an installer. It fits servers with the same major and system, and with a glibc that is not older. If you call functions that Postgres only got in a minor release, `package` says so, such as "loads on 18.7 and newer: heap_datum_check", and the installer refuses an older server. Take it to one, which needs nothing of PGOOD or Blood:
+The archive has the library, the SQL and an installer. It fits servers with the same major and system, and with a glibc that is not older. If you call functions that Postgres only got in a minor release, `package` says so, such as "loads on 18.7 and newer: heap_datum_check", and the installer refuses an older server. Take it to one, which needs nothing of Aorta or Blood:
 
 <!-- part: server -->
 ```sh
@@ -351,14 +351,14 @@ For the hook to work in every session there, put `session_preload_libraries = 'c
 You have given 0.1.0 to others, so record what it was:
 
 ```sh
-pgood release
+aorta release
 ```
 ```text
 sql/released/contacts--0.1.0.sql
-Commit this. For the next release, raise `version` in pgood.toml; `pgood upgrade` then writes the upgrade script.
+Commit this. For the next release, raise `version` in aorta.toml; `aorta upgrade` then writes the upgrade script.
 ```
 
-Then add a function, and raise the version in `pgood.toml` to 0.2.0:
+Then add a function, and raise the version in `aorta.toml` to 0.2.0:
 
 <!-- add: src/contacts.blood -->
 ```blood
@@ -366,9 +366,9 @@ Then add a function, and raise the version in `pgood.toml` to 0.2.0:
 @pg.fn(immutable, parallel_safe)
 pub fn neighbors(a: Email, b: Email) -> bool { a.domain == b.domain }
 ```
-<!-- do: sed 's/^version = .*/version = "0.2.0"/' pgood.toml > new && mv new pgood.toml -->
+<!-- do: sed 's/^version = .*/version = "0.2.0"/' aorta.toml > new && mv new aorta.toml -->
 ```sh
-pgood test
+aorta test
 ```
 ```text
 pg18  contacts  dev  seed 73583
@@ -376,25 +376,25 @@ pg18  contacts  dev  seed 73583
   server   2 passed   0.6 s
   FAIL  no upgrade from 0.1.0 to 0.2.0: write sql/contacts--0.1.0--0.2.0.sql. It has to
         create    function neighbors(email,email)
-        `pgood upgrade` writes it for you.
+        `aorta upgrade` writes it for you.
 ```
 
 So let it:
 
 ```sh
-pgood upgrade
+aorta upgrade
 ```
 ```text
 pg18  comparing 0.1.0 with 0.2.0
 sql/contacts--0.1.0--0.2.0.sql
   written. An upgrade from 0.1.0 with it equals a new 0.2.0 on pg18
-Read it, and commit it. `pgood test` runs it from now on.
+Read it, and commit it. `aorta test` runs it from now on.
 ```
 
-The script creates `neighbors`. It is yours to read and change, and `pgood test` runs it like the rest of your code:
+The script creates `neighbors`. It is yours to read and change, and `aorta test` runs it like the rest of your code:
 
 ```sh
-pgood test
+aorta test
 ```
 ```text
 pg18  contacts  dev  seed 73583
@@ -403,12 +403,12 @@ pg18  contacts  dev  seed 73583
   upgrade  1 passed, from 0.1.0   0.5 s
 ```
 
-pgood created 0.1.0, ran `ALTER EXTENSION contacts UPDATE`, and found the same in the catalogs as after creating 0.2.0. More is in [Releases and upgrades](upgrades.md).
+aorta created 0.1.0, ran `ALTER EXTENSION contacts UPDATE`, and found the same in the catalogs as after creating 0.2.0. More is in [Releases and upgrades](upgrades.md).
 
 You can stop your development server now:
 
 ```sh
-pgood stop
+aorta stop
 ```
 ```text
 pg18  stopped
@@ -420,22 +420,22 @@ pg18  stopped
 - [Hooks and callbacks](callbacks.md): the planner, the executor, index access methods.
 - [Releases and upgrades](upgrades.md): what is written for you, what you decide, and what can go wrong between two versions.
 - [The examples](../examples/README.md): aggregates, triggers, operators, enums, and one large extension.
-- [All commands](../tool/cli/README.md), or `pgood --help`.
+- [All commands](../tool/cli/README.md), or `aorta --help`.
 
 **If you know pgrx:**
 
-| pgrx | PGOOD |
+| pgrx | Aorta |
 |---|---|
-| `cargo pgrx init`, `new`, `run`, `test`, `package` | `pgood init`, `new`, `run`, `test`, `package` |
+| `cargo pgrx init`, `new`, `run`, `test`, `package` | `aorta init`, `new`, `run`, `test`, `package` |
 | `#[pg_extern]` | `@pg.fn` |
 | `#[derive(PostgresType)]` | `@pg.type`; the text form is always yours |
 | `TableIterator`, `SetOfIterator` | a last parameter `row`, or `@pg.series` |
 | `#[pg_aggregate]`, `#[pg_operator]`, `#[pg_trigger]` | `@pg.aggregate`, `@pg.operator`, `@pg.trigger` |
 | `fn_call` | `cx.function("f(int4)")?.call((x,))?` |
-| `AnyElement`, `VariadicArray<T>` | `pgood.Any`, whose `elements()` are the values of an array; `[T]` with `@pg.arg(variadic)`, or `[pgood.Any]` |
-| `AnyNumeric`, `Range<T>`, `JsonB` | `pgood.Numeric`, `pgood.Range<T>`, `pgood.Jsonb`, all read in place |
+| `AnyElement`, `VariadicArray<T>` | `aorta.Any`, whose `elements()` are the values of an array; `[T]` with `@pg.arg(variadic)`, or `[aorta.Any]` |
+| `AnyNumeric`, `Range<T>`, `JsonB` | `aorta.Numeric`, `aorta.Range<T>`, `aorta.Jsonb`, all read in place |
 | `#[pg_test]` | `@pg.test` |
-| `cargo pgrx schema` | `pgood expand` |
+| `cargo pgrx schema` | `aorta expand` |
 | `error!`, `ereport!`, panics | `fail` and `?`, and `fails` in the signature |
 | `pg_sys` and `unsafe` | `pgapi`, whose types state the rules; `pgsys` with `needs { pgsys.Raw }` for the rest |
-| features `pg15` to `pg19` | `versions` in `pgood.toml`; `@pg.only(min: 17)` on what differs |
+| features `pg15` to `pg19` | `versions` in `aorta.toml`; `@pg.only(min: 17)` on what differs |

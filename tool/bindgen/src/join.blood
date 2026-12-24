@@ -65,7 +65,7 @@ pub struct Operation {
 }
 
 priv fn Operation.answer(o: Operation) -> str {
-    if o.back != "" { return "Option<(${o.back}, pgood.Error)>" }
+    if o.back != "" { return "Option<(${o.back}, aorta.Error)>" }
     if o.guard != "" { return if o.guard_if { "Option<${o.guard}>" } else { o.guard.clone() } }
     let a = if o.core == "" { "" } else if o.nullable { "Option<${o.core}>" } else { o.core.clone() }
     if o.filled != "" { a = if o.stands { "Option<Address<${o.filled}>>" } else { "Option<view ${o.filled}>" } }
@@ -80,7 +80,7 @@ pub fn Operation.signature(o: Operation, needs: str, in_layer: bool) -> str {
     let answer = o.answer()
     let own = o.begins != "" || o.back != "" || o.core != "" && o.gives_thing || o.stands
     let from = if in_layer || answer == "" || o.lenders.is_empty() && !own { "" } else if o.lenders.is_empty() { " from {}" } else { " from { ${std.text.join(o.lenders, ", ")} }" }
-    "(${std.text.join([a.text() for a in o.arguments], ", ")})${if answer == "" { "" } else { " -> $answer" }}$from$needs${if o.throws { " fails { pgood.Error }" } else { "" }}"
+    "(${std.text.join([a.text() for a in o.arguments], ", ")})${if answer == "" { "" } else { " -> $answer" }}$from$needs${if o.throws { " fails { aorta.Error }" } else { "" }}"
 }
 
 /// For the service behind it. What a plain function got through `mut` stays exclusive in Blood, so that nothing else could look
@@ -303,7 +303,7 @@ pub fn Operation.body(o: Operation, kinds: Map<str, Held>, b: Below, mut direct:
         if b.fails { wires.push("mut r: bool"); args.push("mut r_") }
         direct.push("    fn ${ident(o.function)}(${std.text.join(wires, ", ")}) -> ${if b.fails { "u64" } else { "bool" }} = \"pgsys_${o.function}\";\n")
         call = "Direct.${ident(o.function)}(${std.text.join(args, ", ")})"
-        if b.fails { call = "{ let r_ = false; pgood.ok($call)?; r_ }" }
+        if b.fails { call = "{ let r_ = false; aorta.ok($call)?; r_ }" }
     }
     let result = b.result != ""
     let answer = ""
@@ -330,9 +330,9 @@ pub fn Operation.body(o: Operation, kinds: Map<str, Held>, b: Below, mut direct:
     if o.back != "" { return "$before        try { ${if result { "let _ = " } else { "" }}$call; .None } catch { e => .Some((${o.back} { ${if o.back_about == "" { "begun: true" } else { "p: ${o.back_about}_" }}, lease: standing<Anchor>(1) }, e)) }\n" }
     if b.fails && !o.throws {
         // Whoever found that it raises nothing was wrong. The error waits, and is raised when Blood returns.
-        let failed = if o.service == 2 { "e => pgood.pass_on(move e)" } else { "_ => {}" }
+        let failed = if o.service == 2 { "e => aorta.pass_on(move e)" } else { "_ => {}" }
         call = if result { "try { $call } catch { _ => wrong<${b.result}>() }" } else { "try { $call } catch { $failed }" }
-        if o.ends && !o.runs && !result && answer == "" { call = "if pgood.waiting().is_null() { $call }" }
+        if o.ends && !o.runs && !result && answer == "" { call = "if aorta.waiting().is_null() { $call }" }
     }
     "$before$within        ${if answer == "" { if result && o.core == "" { "let _ = $call" } else { call } } else if result { "let r_ = $call\n        $answer" } else { "$call\n        $answer" }}\n"
 }
@@ -346,19 +346,19 @@ pub const SUPPORT: str = """
 @derive(Copy) @repr(C) struct Address<T> { v: view T }
 @derive(Copy) @repr(C) struct Span { p: u64, n: u64 }
 /// The object at `p`, for as long as `at` lasts.
-fn at_address<L: ?Discard, T: ?Discard>(at: L, p: u64) -> view T from { at } needs { std.Unsafe, pgood.Core } {
-    let s = pgood.Core.slot().raw()
+fn at_address<L: ?Discard, T: ?Discard>(at: L, p: u64) -> view T from { at } needs { std.Unsafe, aorta.Core } {
+    let s = aorta.Core.slot().raw()
     std.ffi.MutPtr.from_raw<Span>(s).write(Span { p, n: 1 })
     std.ffi.Ptr.from_raw<Address<T>>(s).read().v
 }
 /// The same where only the signature around it says how long it lasts: the method of an owner, or a function of a service.
-fn standing<T: ?Discard>(p: u64) -> view T from {} needs { std.Unsafe, pgood.Core } {
-    let s = pgood.Core.slot().raw()
+fn standing<T: ?Discard>(p: u64) -> view T from {} needs { std.Unsafe, aorta.Core } {
+    let s = aorta.Core.slot().raw()
     std.ffi.MutPtr.from_raw<Span>(s).write(Span { p, n: 1 })
     std.ffi.Ptr.from_raw<Address<T>>(s).read().v
 }
-fn address_of<T: ?Discard>(x: view T) -> u64 needs { std.Unsafe, pgood.Core } {
-    let s = pgood.Core.slot().raw()
+fn address_of<T: ?Discard>(x: view T) -> u64 needs { std.Unsafe, aorta.Core } {
+    let s = aorta.Core.slot().raw()
     std.ffi.MutPtr.from_raw<Address<T>>(s).write(Address { v: x })
     std.ffi.MutPtr.from_raw<u64>(s).read()
 }
@@ -375,7 +375,7 @@ pub struct Here { priv r: view MemoryContext }
 pub fn here() -> Here needs { pgsys.Raw } { Here { r: standing<MemoryContext>(pgsys.Globals.CurrentMemoryContext().read().raw()) } }
 pub fn Here.cx(h: Here) -> view MemoryContext from { h } { h.r }
 /// `value` in memory of `cx`, where C can keep it.
-pub fn put<T: std.Copy>(cx: MemoryContext, move value: T) -> std.ffi.MutPtr<T> needs { pgsys.Raw } fails { pgood.Error } {
+pub fn put<T: std.Copy>(cx: MemoryContext, move value: T) -> std.ffi.MutPtr<T> needs { pgsys.Raw } fails { aorta.Error } {
     let p = std.ffi.MutPtr.from_raw<T>(pgsys.MemoryContextAlloc(MemoryContext.raw(cx), std.mem.size_of<T>())?.raw())
     p.write(move value)
     p

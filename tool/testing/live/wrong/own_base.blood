@@ -6,20 +6,20 @@ namespace wrong
 @pg.type @repr(C) @derive(Copy) pub struct Holds { a: i32, b: str }
 @pg.type @pg.ordered @derive(bind.Pack) pub struct Unread { a: str }
 @pg.type @pg.hashed @derive(Eq, Ord, bind.Pack) pub struct Deep { a: Map<str, i32> }
-impl pgood.InOut for Deep { fn parse(text: str) -> Deep fails { pgood.Error } { Deep { a: Map.new() } } fn print(x: Deep) -> str { "" } }
+impl aorta.InOut for Deep { fn parse(text: str) -> Deep fails { aorta.Error } { Deep { a: Map.new() } } fn print(x: Deep) -> str { "" } }
 @pg.ordered pub struct Alone { a: i32 }
 @pg.enum @pg.cast(inout) pub enum Lamp { On }
 
 // check src/wrong.blood:3:31: `Bare` needs `@derive(Copy)` to be stored as it is in memory [PG0105]
-// check src/wrong.blood:3:31: `Bare` needs `impl pgood.InOut for Bare`: how it is read from text, and written [PG0105]
-// check src/wrong.blood:4:33: `Gap` needs `impl pgood.InOut for Gap`: how it is read from text, and written [PG0105]
+// check src/wrong.blood:3:31: `Bare` needs `impl aorta.InOut for Bare`: how it is read from text, and written [PG0105]
+// check src/wrong.blood:4:33: `Gap` needs `impl aorta.InOut for Gap`: how it is read from text, and written [PG0105]
 // check src/wrong.blood:4:60: 3 unused bytes come before `b`, and Postgres compares all bytes: put the largest fields first, or fill the gap with a field [PG0105]
 // check src/wrong.blood:5:33: 3 unused bytes come after the last field, and Postgres compares all bytes: fill them with a field [PG0105]
-// check src/wrong.blood:5:33: `Tail` needs `impl pgood.InOut for Tail`: how it is read from text, and written [PG0105]
-// check src/wrong.blood:6:33: `Holds` needs `impl pgood.InOut for Holds`: how it is read from text, and written [PG0105]
+// check src/wrong.blood:5:33: `Tail` needs `impl aorta.InOut for Tail`: how it is read from text, and written [PG0105]
+// check src/wrong.blood:6:33: `Holds` needs `impl aorta.InOut for Holds`: how it is read from text, and written [PG0105]
 // check src/wrong.blood:6:63: a `@repr(C)` type of SQL holds numbers, `bool` and arrays of these: `str` needs `@derive(bind.Pack)` in place of `@repr(C)` [PG0105]
-// check src/wrong.blood:7:41: `Unread` needs `impl pgood.InOut for Unread`: how it is read from text, and written [PG0105]
+// check src/wrong.blood:7:41: `Unread` needs `impl aorta.InOut for Unread`: how it is read from text, and written [PG0105]
 // check src/wrong.blood:7:41: @pg.ordered needs an order: add `Ord` and `Eq` to `@derive`, or write `impl std.Ord for Unread` [PG0105]
-// check src/wrong.blood:8:49: @pg.hashed cannot tell which bytes of `Deep` count: write `impl pgood.HashKey for Deep` [PG0105]
+// check src/wrong.blood:8:49: @pg.hashed cannot tell which bytes of `Deep` count: write `impl aorta.HashKey for Deep` [PG0105]
 // check src/wrong.blood:10:13: @pg.ordered needs @pg.type on the same struct [PG0105]
 // check src/wrong.blood:11:26: a cast on a type is `inout` or `binary`, and has `from` or `to`: @pg.cast(inout, to: str) [PG0105]

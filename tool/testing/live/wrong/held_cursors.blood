@@ -1,6 +1,6 @@
 namespace wrong
 
-@pg.fn(procedure) pub fn never_ended(mut p: pgood.Procedure) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn(procedure) pub fn never_ended(mut p: aorta.Procedure) needs { aorta.Commit, aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let c = p.cursor("select 1", ())?
     p.commit()?
 }

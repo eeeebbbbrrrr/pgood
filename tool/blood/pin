@@ -1,4 +1,4 @@
-# The Blood that PGOOD needs, sourced by build.sh. README.md says what else to change with it.
+# The Blood that Aorta needs, sourced by build.sh. README.md says what else to change with it.
 BLOOD_REPOSITORY=https://github.com/eeeebbbbrrrr/blood
 BLOOD_COMMIT=e802aa780b0db0b761096c66302e1f6f0074d692
 BLOOD_SEED=0.0.19      # the release that compiles it

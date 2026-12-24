@@ -8,9 +8,9 @@ The server API beyond data types: SPI, settings, hooks, triggers, workers, share
 
 ## 0. What is generated and what is written by hand
 
-R13 rules out hand-written Blood that tracks Postgres's internal APIs major by major. So hand-written code is limited to things the headers do not describe: PGOOD's own concepts, and operations that combine several C calls. It lives in `pgood`, is written in Blood, and reaches Postgres through `pgsys`. Section 2.10 says what that means for each operation.
+R13 rules out hand-written Blood that tracks Postgres's internal APIs major by major. So hand-written code is limited to things the headers do not describe: Aorta's own concepts, and operations that combine several C calls. It lives in `aorta`, is written in Blood, and reaches Postgres through `pgsys`. Section 2.10 says what that means for each operation.
 
-| Section | Generated in `pgapi` | Hand-written in `pgood` | Dropped |
+| Section | Generated in `pgapi` | Hand-written in `aorta` | Dropped |
 |---|---|---|---|
 | 3 SPI | | all of it. SPI is a stack of connections with its own memory rules, and it changes little. | |
 | 4 Settings | C variables and definitions, by glue | `with_settings`, `set_setting` | |
@@ -39,7 +39,7 @@ Snippets below that call a generated operation use its C name. Where an older fr
 | 7 | Generated `_PG_init` runs no Blood unless the author asks. | Less to go wrong in the postmaster. 02 closed 00's A14 for macOS only. |
 | 8 | Shared memory is read and written by value, or in place through a named function. | A slice minted from an address is read-only (API-P5). |
 | 9 | Table access methods use the same generator as every other callback table. Their signatures follow each major. | R11 and R13. 44 or 45 callbacks, some of which change in every major, so authors gate with `@pg.only`. |
-| 10 | Operations do what the C functions under them do. PGOOD adds no privilege checks and no checks for misuse: a type refuses it, or the documentation names it. | [REQUIREMENTS.md](REQUIREMENTS.md); 2.9 and 07, section 8 |
+| 10 | Operations do what the C functions under them do. Aorta adds no privilege checks and no checks for misuse: a type refuses it, or the documentation names it. | [REQUIREMENTS.md](REQUIREMENTS.md); 2.9 and 07, section 8 |
 
 ## 1. Findings that shape the design
 
@@ -47,7 +47,7 @@ Snippets below that call a generated operation use its C name. Where an older fr
 |---|---|---|
 | Traits are "strictly pure": a method cannot declare `needs`. No associated types. No generic service operations. | RAN; `compiler/resolve/items.blood` | Decision 2. Generic helpers are free functions over plain operations. |
 | `std.hot` keeps an owned value behind a `u64` handle, but its table has 65,535 usable slots, and a trap leaves a box *taken* until an empty value is put back. | RAN: 200,000 trap-and-drop cycles | `Held<T>` instead (02, section 6.4). The probes below ran with boxes; the callback protocol is the same. |
-| The checker ends the borrows of a `mut` argument only if the callee writes to it. It reads a function's body, across packages too, and not the word `mut`. A service operation has no visible body, so its `mut` always counts. | RAN ([`lifetimes`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api/lifetimes)), checked; VERIFIED `check_deferred_mut_acquire` in `compiler/own/check/calls.blood` | A hand-written method that makes earlier results stale must write a field of the handle or pass it `mut` to a service operation. Otherwise stale rows compile. |
+| The checker ends the borrows of a `mut` argument only if the callee writes to it. It reads a function's body, across packages too, and not the word `mut`. A service operation has no visible body, so its `mut` always counts. | RAN ([`lifetimes`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api/lifetimes)), checked; VERIFIED `check_deferred_mut_acquire` in `compiler/own/check/calls.blood` | A hand-written method that makes earlier results stale must write a field of the handle or pass it `mut` to a service operation. Otherwise stale rows compile. |
 | A stored value may not hold views, slices or closures, nor `linear` fields. | RAN, checked | State keeps raw or kept handles, not `Text` or `Relation`. |
 | A boxed value made before `fork` works in the child and is private to it. | RAN on macOS | Agrees with 02, section 10.1. |
 | `ereport(ERROR)` zeroes `InterruptHoldoffCount` before the jump. `LWLockRelease` then asserts, or in a release build underflows and blocks interrupts. | VERIFIED `errfinish` in `elog.c`; RAN: an assert-enabled backend aborts in `lwlock.c` without a fix. The release-build half has not run | A release does nothing while an error waits (02, section 2.5). pgrx does the same (`release_unless_elog_unwinding`). |
@@ -73,9 +73,9 @@ Two more exist only at some roots:
 | Service | Provided to |
 |---|---|
 | `TopXact` | worker mains: start and commit top-level transactions |
-| `Commit` | procedures with a parameter `mut p: pgood.Procedure`: commit and roll back (section 3) |
+| `Commit` | procedures with a parameter `mut p: aorta.Procedure`: commit and roll back (section 3) |
 
-`needs { pgood.TopXact }` in an SQL function is a compile error, where C gives a runtime failure. So is a `pgood.Procedure` as a parameter of a function. Whether a procedure may commit in one call is up to its caller, and only Postgres knows it.
+`needs { aorta.TopXact }` in an SQL function is a compile error, where C gives a runtime failure. So is an `aorta.Procedure` as a parameter of a function. Whether a procedure may commit in one call is up to its caller, and only Postgres knows it.
 
 ### 2.2 What each entry provides
 
@@ -98,28 +98,28 @@ Two more exist only at some roots:
 
 **Releases are not offered in callbacks.** Commit, abort, invalidation, reset and exit callbacks cannot release a pin, a page lock, a relation or anything else that a resource owner holds. Postgres releases those itself, some before the callback and some after it. In an abort callback, releasing a query's pin raises an ERROR, and on 19 unlocking a page corrupts the interrupt counter (RAN). Those services are missing there, so it does not compile. Releases belong in `defer`.
 
-`Spi` and the transaction services are provided to a worker's root, since the closure passed to `transaction` runs in that frame. So using them outside a transaction compiles. PGOOD does not check it; the documentation of `@pg.worker` says so. The author's own services (2.3) are provided everywhere. A package holding `pgsys.Raw` bypasses the whole table.
+`Spi` and the transaction services are provided to a worker's root, since the closure passed to `transaction` runs in that frame. So using them outside a transaction compiles. Aorta does not check it; the documentation of `@pg.worker` says so. The author's own services (2.3) are provided everywhere. A package holding `pgsys.Raw` bypasses the whole table.
 
 ### 2.3 C statics as author services
 
 ```blood
 @pg.shared
 pub service Shared {
-    fn totals() -> pgood.Locked<Stats>;
-    fn hits() -> pgood.AtomicU64;
+    fn totals() -> aorta.Locked<Stats>;
+    fn hits() -> aorta.AtomicU64;
 }
 @pg.session
-pub service Cache { fn regions() -> pgood.Session<Regions>; }
+pub service Cache { fn regions() -> aorta.Session<Regions>; }
 @pg.plans
 pub service Plans {
     @pg.plan("select id, name from places where id = $1", "int8")
-    fn by_id() -> pgood.StaticPlan;
+    fn by_id() -> aorta.StaticPlan;
 }
 ```
 
 For each operation glue emits one C static and a layer returning a handle to it. Handles are `Copy` structs with private fields. A `blood test` provides its own layer, so logic over shared state is tested without a server. A generic handle returned from a glue layer compiled, and a test using a fake lock passed (API-P3).
 
-In an annotation `$` is a plain character (04, section 2.1), so a parameter of `@pg.plan` is written `$1`. In a Blood string it starts interpolation, and there it is `$$1`. That is easy to get wrong, so `pgood check` warns when an SQL literal passed to `query` or `run` interpolates a value.
+In an annotation `$` is a plain character (04, section 2.1), so a parameter of `@pg.plan` is written `$1`. In a Blood string it starts interpolation, and there it is `$$1`. That is easy to get wrong, so `aorta check` warns when an SQL literal passed to `query` or `run` interpolates a value.
 
 ### 2.4 State across callbacks
 
@@ -142,15 +142,15 @@ A trap leaks what the taken value owned.
 @pg.callbacks(FdwRoutine, name: "places_fdw")
 pub struct Places { at: u64, names: Vec<str> }
 
-pub fn Places.BeginForeignScan(cx: pgood.Context, node: pgood.Ref<pgsys.ForeignScanState>, eflags: i32) -> Places
-    needs { pgood.Spi } fails { pgood.Error } { .. }
-pub fn Places.IterateForeignScan(mut s: Places, node: pgood.Ref<pgsys.ForeignScanState>, mut out: pgood.SlotWriter) -> bool
-    needs { pgood.Storage } fails { pgood.Error } { .. }
+pub fn Places.BeginForeignScan(cx: aorta.Context, node: aorta.Ref<pgsys.ForeignScanState>, eflags: i32) -> Places
+    needs { aorta.Spi } fails { aorta.Error } { .. }
+pub fn Places.IterateForeignScan(mut s: Places, node: aorta.Ref<pgsys.ForeignScanState>, mut out: aorta.SlotWriter) -> bool
+    needs { aorta.Storage } fails { aorta.Error } { .. }
 ```
 
 Rules for the generator (04):
 
-- It looks for `pub fn <Struct>.<member>` in the same namespace, where the members come from the C struct in the target's headers. A new major's callbacks therefore appear without a PGOOD change.
+- It looks for `pub fn <Struct>.<member>` in the same namespace, where the members come from the C struct in the target's headers. A new major's callbacks therefore appear without an Aorta change.
 - Missing and required: an error at the annotation. Missing and optional: a NULL slot.
 - A near miss (`Places.IterateForeignScn`) is a warning, since the function would silently never run.
 - A wrong type surfaces when Blood checks glue; 04 maps it to the author's function.
@@ -176,13 +176,13 @@ Commit, abort, invalidation, exit and setting-check callbacks use 02's no-throw 
 
 02 owns the template and its stage bits, since `_PG_init` can run twice. The stages, in order: settings, then `MarkGUCPrefixReserved`; the author's `@pg.init` function, if any; shared memory requests; resource managers; custom scan registration; static workers; transaction and invalidation callbacks; hooks last.
 
-`@pg.extension(preload: "required")` declares that the library must be in `shared_preload_libraries`. It is implied by static workers, resource managers and, on 15 and 16, shared memory. PGOOD does not check it. Postgres raises an ERROR for resource managers and logs a message for workers. Shared memory that was never set up is a null pointer, and its handle returns an error instead of reading through it. `@pg.init` runs through the standard wrapper and may run in the postmaster, so on Linux its use there waits for RUNTIME-P12.
+`@pg.extension(preload: "required")` declares that the library must be in `shared_preload_libraries`. It is implied by static workers, resource managers and, on 15 and 16, shared memory. Aorta does not check it. Postgres raises an ERROR for resource managers and logs a message for workers. Shared memory that was never set up is a null pointer, and its handle returns an error instead of reading through it. `@pg.init` runs through the standard wrapper and may run in the postmaster, so on Linux its use there waits for RUNTIME-P12.
 
 One library registers one relcache callback, one syscache callback per cache and one transaction callback, and calls the declared functions from Blood. Postgres allows only 10 relcache callbacks per backend (`MAX_RELCACHE_CALLBACKS` in `inval.c`) and has no way to unregister them.
 
 ### 2.9 Privileges
 
-**Nothing in PGOOD checks privileges, except where Postgres does.** `table_open`, `FunctionCallInvoke` and the executor's `ExecSimpleRelation*` functions check none, and neither do the operations built on them, row writes in section 8 included. SPI checks everything, because it runs SQL.
+**Nothing in Aorta checks privileges, except where Postgres does.** `table_open`, `FunctionCallInvoke` and the executor's `ExecSimpleRelation*` functions check none, and neither do the operations built on them, row writes in section 8 included. SPI checks everything, because it runs SQL.
 
 The documentation line of each operation says "Checks no privileges". An author who acts for the current user calls `pg_class_aclcheck` and its relatives, which are generated from `utils/acl.h`, or uses SPI.
 
@@ -194,20 +194,20 @@ C is generated: wrappers that pass a call on, and entry points through which Pos
 |---|---|---|
 | Row writes, `bulk_insert` | the whole sequence: make the `EState` and `ResultRelInfo`, open indexes, fill the slot, insert, clean up | nothing |
 | `SlotWriter` | clear, store cells, `ExecStoreVirtualTuple` | nothing |
-| WAL record insertion | enter the critical section, apply the edits, mark dirty, insert, set LSNs, leave. Only `pgood`'s own code runs there, never the author's. A Blood trap in it must become a PANIC (ASSUMED) | wrappers for the macros `START_CRIT_SECTION`, `END_CRIT_SECTION` and `PageSetLSN` |
+| WAL record insertion | enter the critical section, apply the edits, mark dirty, insert, set LSNs, leave. Only `aorta`'s own code runs there, never the author's. A Blood trap in it must become a PANIC (ASSUMED) | wrappers for the macros `START_CRIT_SECTION`, `END_CRIT_SECTION` and `PageSetLSN` |
 | Index build | `ambuild` parks the state, calls `table_index_build_scan`, takes the state back and finishes | the entry point for `row` |
 | `DeadTids.filter` | the loop | one wrapper that calls the function pointer Postgres passed |
 | `walk` and rewriting | collecting children, recursion, substitution | the entry point that `expression_tree_walker` and `expression_tree_mutator` call for each child. One entry into Blood per node; not measured |
 | Read streams | the list of blocks and the function that hands out the next one | the entry point that the stream calls |
 | Cache invalidation, setting assignment | bump a counter; decide who is affected | one entry point each |
-| `Condition.wait_until`, `SharedMap`, `SpinCell` | the sequence of calls. Under a spinlock only `pgood`'s load and store run | wrappers, among them the macros `SpinLockAcquire` and `SpinLockRelease` |
+| `Condition.wait_until`, `SharedMap`, `SpinCell` | the sequence of calls. Under a spinlock only `aorta`'s load and store run | wrappers, among them the macros `SpinLockAcquire` and `SpinLockRelease` |
 | `@pg.in_place` | the author's function | a wrapper that passes the address back in, because Blood cannot make a mutable view from one (API-P5) |
-| `pgood.transaction`, worker start-up | the sequence, the abort included | nothing |
+| `aorta.transaction`, worker start-up | the sequence, the abort included | nothing |
 | Hook modes, `depth()` | `around` and the counter | the entry point, which calls the chain before or after Blood |
 
 ## 3. SPI
 
-For authors: [Queries](../queries.md). The code is `runtime/pgood/query.blood`.
+For authors: [Queries](../queries.md). The code is `runtime/aorta/query.blood`.
 
 **There is no connection to see.** Each call opens SPI, runs the statement, takes the table of the result and closes SPI:
 
@@ -233,7 +233,7 @@ The first design had a linear `SpiConn`. It was dropped, because two of them can
 
 Measured on Linux x86-64 with Postgres 18, a release build, and the same function in C and in pgrx 0.20.1. The machine was busy, so differences of a few percent say nothing:
 
-| | C | PGOOD | pgrx |
+| | C | Aorta | pgrx |
 |---|---|---|---|
 | `select $1 + 1`, one value, for each call | 4.5 µs | 4.9 µs | 4.9 µs |
 | the same with a plan that is kept: in a static variable in C, found by its text here, in a thread-local in pgrx | 1.27 µs | 1.54 µs | 1.57 µs |
@@ -249,21 +249,21 @@ Where the time of 100,000 rows goes (`perf`, amd): about 3.5 ms of C's and 4 of 
 | `cx.cursor(sql, args)?`, `cx.scroll_cursor(sql, args)?`, `cx.find_cursor(name)?` | a linear `Cursor` with `fetch`, `fetch_back`, `move_by`, `move_to`, `close`, and `keep`, which leaves it open and gives its name. A batch is a context of its own that the next fetch empties. The portal is looked up by name each time, because SQL or a rollback can end it |
 | `cx.each(sql, args) { r => .. }?` | a loop over a cursor |
 | `cx.execute(sql, args)?` | an `Outcome`: rows, count, SPI's code, and `columns()?` also without rows |
-| `r.tuple()?` | the row as a `pgood.Tuple` |
+| `r.tuple()?` | the row as an `aorta.Tuple` |
 | transition tables | no API, for `value`, `rows`, `run`, `execute` and kept plans. Glue gives a trigger function the layer `Spi.Within(event, false)`, which registers them with each connection that it opens. A kept plan is found by the trigger's table too, because the same text over another table has other columns. A cursor does not see them: since 15.20, 16.16, 17.12 and 18.7, `SPI_finish` closes every portal that belongs to such a connection (`DropQueryEnvPortals`), because the tables end with it (RAN on 18.7 and 19.0: the portal was gone; before, it read freed memory unless one took care). The error 42P01 has a hint that names `rows` |
-| `mut p: pgood.Procedure` with `p.cx()`, `p.commit()?`, `p.rollback()?`, and both `_and_chain` | commit in procedures, below |
+| `mut p: aorta.Procedure` with `p.cx()`, `p.commit()?`, `p.rollback()?`, and both `_and_chain` | commit in procedures, below |
 | `p.cursor(sql, args)?` | a linear `HeldCursor` with `fetch` and `close`, for a loop that commits. Its portal is pinned, as PL/pgSQL does for `for r in select`, so `SPI_commit` keeps its rows |
 | `p.call(sql, args)?` | `call` and `do` that may commit themselves, and `set transaction` |
 
-The compiler refuses these, in `query_rows.blood` and `cursors.blood` of [`wrong`](../../tool/testing/live/wrong): a row after its context was deleted, a text after a reset, a text kept outside `cx.scratch`, a value of a child context that is returned, and a query in a function that does not say `needs { pgood.Spi }`. Also a batch that is read after the next fetch, after the cursor moved or was closed, a cursor that is never ended, and a text kept outside the block of `cx.each`. For procedures, `commits.blood`, `held_cursors.blood` and `procedures.blood`: a row, a text, a context or a batch that is used after a commit, a cursor of `p.cx()` across one, a held cursor that is never ended, and a `pgood.Procedure` in a function.
+The compiler refuses these, in `query_rows.blood` and `cursors.blood` of [`wrong`](../../tool/testing/live/wrong): a row after its context was deleted, a text after a reset, a text kept outside `cx.scratch`, a value of a child context that is returned, and a query in a function that does not say `needs { aorta.Spi }`. Also a batch that is read after the next fetch, after the cursor moved or was closed, a cursor that is never ended, and a text kept outside the block of `cx.each`. For procedures, `commits.blood`, `held_cursors.blood` and `procedures.blood`: a row, a text, a context or a batch that is used after a commit, a cursor of `p.cx()` across one, a held cursor that is never ended, and an `aorta.Procedure` in a function.
 
 Commit in procedures, compared with the same procedure in PL/pgSQL where that can do the same (`commits.blood` of [`runtime/tests`](../../runtime/tests)):
 
 - **What is unsafe after a commit** is a value that is still stored elsewhere (nobody keeps its table), an ordinary cursor, a relation or lock, and a snapshot. The first two borrow from `p`, and what ends a transaction takes `mut p`, so the compiler refuses them. Numbers, Blood's own memory, `Cache`, `Session` and kept plans stay, and nothing refuses them.
-- **Arguments are fetched whole at the start**, so they outlast the commit without borrowing from `p`. `pgood.Any` is refused, because its type is known only at run time. The context of the transaction is made the current one by the first `p.cx()` and not before: fields of a composite are copied into the current context while the arguments are read, and the first version lost them at the first commit.
+- **Arguments are fetched whole at the start**, so they outlast the commit without borrowing from `p`. `aorta.Any` is refused, because its type is known only at run time. The context of the transaction is made the current one by the first `p.cx()` and not before: fields of a composite are copied into the current context while the arguments are read, and the first version lost them at the first commit.
 - **`p.cx()` is emptied at each commit**, so a loop does not grow: after 1000 commits with 10 kB each, a session has the memory that it had after 500, to within 100 kB.
 - **There is no snapshot after a commit.** `p.cx()` takes one. `p.call` does not, because `set transaction` must come first.
-- **A commit that fails can be caught**, which PL/pgSQL cannot do. The next transaction has begun, and held cursors go on, unless it was the cursor's own query that failed: then it is gone (34000). `PersistHoldablePortal` fails before Postgres has forgotten the snapshot of the CALL, so PGOOD clears `portalSnapshot`. Without that a server with assertions stops at the next query.
+- **A commit that fails can be caught**, which PL/pgSQL cannot do. The next transaction has begun, and held cursors go on, unless it was the cursor's own query that failed: then it is gone (34000). `PersistHoldablePortal` fails before Postgres has forgotten the snapshot of the CALL, so Aorta clears `portalSnapshot`. Without that a server with assertions stops at the next query.
 - **A commit within `with_setting` is refused** (2D000), also one of a procedure that is called there. It would end the level of settings, which `with_setting` then ends again: a server with assertions stopped.
 - **Not refused when compiling: a relation, lock or snapshot that was opened with `pgapi`.** Those handles borrow nothing. Refusing them needs a context or a `Procedure` in each function of `pgapi` that opens something. The page for authors says to close them before.
 - **An error in a subtransaction** that is open after a commit leaves it open, as before one (02, section 4.3).
@@ -291,8 +291,8 @@ Every function of `spi.h` and `spi_priv.h`, in 15 to 19:
 | `SPI_processed`, `SPI_tuptable`, `SPI_result` | read within the call. An author never sees them |
 | `SPI_freetuptable` | the end of the context |
 | `SPI_palloc`, `SPI_repalloc`, `SPI_pfree`, `SPI_copytuple`, `SPI_returntuple`, `SPI_freetuple` | not needed: they allocate outside SPI's memory, where the author always is |
-| `SPI_modifytuple` | `pgood.Tuple`, in triggers |
-| `SPI_getrelname`, `SPI_getnspname` | `pgood.Trigger`, and `pgapi` for any relation |
+| `SPI_modifytuple` | `aorta.Tuple`, in triggers |
+| `SPI_getrelname`, `SPI_getnspname` | `aorta.Trigger`, and `pgapi` for any relation |
 | the parameter `tcount` of the functions that execute | `cx.value` asks for one row. No option for the author: `limit` in the SQL says it, where the planner sees it too, and `c.fetch(n)` of a cursor takes some at a time |
 | `SPI_execute_extended`, `SPI_execute_plan_extended` | `p.call` uses the first, for `allow_nonatomic`. Its receiver of rows would run the author's code inside SPI; a cursor does that better |
 | `SPI_execute_snapshot` | not planned: for foreign keys, with snapshots of the caller |
@@ -303,7 +303,7 @@ Every function of `spi.h` and `spi_priv.h`, in 15 to 19:
 | `SPI_plan_get_plan_sources`, `SPI_plan_get_cached_plan` | not planned: the inside of a plan, for PL/pgSQL's short cuts |
 | `SPI_cursor_open`, `SPI_cursor_open_with_args`, `SPI_cursor_find`, `SPI_cursor_fetch`, `SPI_cursor_move`, `SPI_scroll_cursor_fetch`, `SPI_scroll_cursor_move`, `SPI_cursor_close` | `cx.cursor`, `cx.scroll_cursor`, `cx.find_cursor`. **From 15.20, 16.16, 17.12, 18.7 and 19.0 on, `SPI_finish` closes every cursor of a connection that has transition tables** (`DropQueryEnvPortals`); with older ones it stays open and points at tables that are gone. So a cursor never sees them, in any version |
 | `SPI_register_trigger_data`, `SPI_register_relation`, `SPI_unregister_relation` | `Spi.Within` uses the first, which calls the second. The third: not needed, the connection ends with the call |
-| `SPI_connect_ext`, `SPI_commit`, `SPI_commit_and_chain`, `SPI_rollback`, `SPI_rollback_and_chain`, `SPI_inside_nonatomic_context` | `pgood.Procedure`. The last is not needed: SPI itself refuses |
+| `SPI_connect_ext`, `SPI_commit`, `SPI_commit_and_chain`, `SPI_rollback`, `SPI_rollback_and_chain`, `SPI_inside_nonatomic_context` | `aorta.Procedure`. The last is not needed: SPI itself refuses |
 | `SPI_start_transaction` | not needed: it has been empty since 11 |
 | `SPI_push`, `SPI_pop`, `SPI_push_conditional`, `SPI_pop_conditional`, `SPI_restore_connection` | not needed: empty, and gone in 17 |
 
@@ -313,7 +313,7 @@ What is known for the planned parts:
 
 ## 4. Settings
 
-**Built** (API-5). [recipes.md](../recipes.md#a-setting) is the page for authors. `tool/schema/src/settings.blood` reads the declarations, `settled.blood` writes the glue, and `runtime/pgood/settings.blood` has what runs.
+**Built** (API-5). [recipes.md](../recipes.md#a-setting) is the page for authors. `tool/schema/src/settings.blood` reads the declarations, `settled.blood` writes the glue, and `runtime/aorta/settings.blood` has what runs.
 
 ```blood
 @pg.settings pub service Settings {
@@ -330,24 +330,24 @@ What is known for the planned parts:
 | `unit` | `ms`, `s`, `min` for a `Duration`; `kb`, `byte`, `mb`, `blocks`, `wal_blocks` for a `Size` |
 | `fraction` | keeps a length as a double |
 | flags | `no_show_all`, `superuser_only`, `explain`, `report`, `disallow_in_file`, as bare words |
-| `check` | a `pub fn` that takes the new value, needs nothing and `fails { pgood.Error }` |
+| `check` | a `pub fn` that takes the new value, needs nothing and `fails { aorta.Error }` |
 | `name` | if it cannot be the name of the operation |
 
 The doc comment is the short description, and its further paragraphs the long one.
 
-- **Types**: `bool`, `i32`, `f64`, `str`, `std.time.Duration`, `pgood.Size`, `Vec<str>`, a fieldless enum with `@pg.label`, and `Option` of a number, a length or a `str`. Postgres has no settings of 64 bits in 15 to 19.
+- **Types**: `bool`, `i32`, `f64`, `str`, `std.time.Duration`, `aorta.Size`, `Vec<str>`, a fieldless enum with `@pg.label`, and `Option` of a number, a length or a `str`. Postgres has no settings of 64 bits in 15 to 19.
 - **The unit is in the type.** An `i32` with a unit is refused, because every reader would have to remember it. The limits are read by the rules of `parse_int`, but stricter: a unit is needed, and what the kept unit cannot hold exactly, or in 32 bits, is a mistake at its place. Postgres would round it.
 - **Lengths in blocks** assume pages of 8 kB when limits are read, and use `BLCKSZ` when a value is. In a server built with other pages the default and the limits are other sizes.
 - **`off` is told from the limits.** If there is a gap between `off` and `min`, glue has a check that refuses it with Postgres's own words. If `min` is one more, Postgres's limit does it.
 - **Reading a number is one load**, and for a length a multiplication. **A string returns an owned `str`, one copy**, because a nested `SET` can free the C string while a view is alive. RAN on 16 to 19: the second `SET` in a transaction frees the first one's string, while the value from before the transaction is kept for a rollback.
 - **Lists** have `GUC_LIST_INPUT`. `GUC_LIST_QUOTE` is refused for extensions, so `SET x = a, 'B c'` loses the quotes, as it does for Postgres's own settings without that flag; `SET x = 'a, "B c"'` works. The syntax is checked when it is set.
 - **Check functions need nothing**: they run in the postmaster, in parallel worker startup and outside of transactions. An error becomes `GUC_check_errmsg` and friends. A trap is written as a `WARNING`, and the value is refused.
-- **A default that its own check refuses** would be a `FATAL` in Postgres. Glue calls the check first and raises an error that names the setting. The compiler cannot call the function, so `pgood run` and `pgood test` find it, and show the declaration (PG0319).
+- **A default that its own check refuses** would be a `FATAL` in Postgres. Glue calls the check first and raises an error that names the setting. The compiler cannot call the function, so `aorta run` and `aorta test` find it, and show the declaration (PG0319).
 - **Loaded twice.** After a failed load `_PG_init` runs again, and Postgres refuses to define a setting twice. The library counts what it has defined, and goes on from there.
-- **`postmaster`** needs `shared_preload_libraries`. Whether a user has it there cannot be known when compiling. `pgood run`, `test`, `bench` and `regress` add it. Loaded later, the library raises an error that says so; Postgres's own would be a `FATAL`.
+- **`postmaster`** needs `shared_preload_libraries`. Whether a user has it there cannot be known when compiling. `aorta run`, `test`, `bench` and `regress` add it. Loaded later, the library raises an error that says so; Postgres's own would be a `FATAL`.
 - **No assign hooks.** They must not fail and run during abort. Read the setting where it is needed. An author who needs the hook defines the setting by hand, with a layer for `callbacks.DefineCustom..Variable_assign_hook`, as [`hidden`](../../examples/hidden) does to throw kept plans away. State that is rebuilt when a setting changes (`depends:`) is not built.
 - **Left out**: `internal`, which an extension can only set through a hook; `runtime_computed`, which is for the postmaster; `not_in_sample`, which only matters for Postgres's own file (it comes with `no_show_all`, as Postgres wants).
-- **For a while**: `pgood.with_setting("work_mem", pgood.mb(64)) { .. }?` takes typed values, `with_settings([..])` several as text, and `set_local` lasts until the end of the transaction. They use `NewGUCNestLevel`, `set_config_option` and `AtEOXact_GUC`. After a trap the end of the transaction or subtransaction restores the values.
+- **For a while**: `aorta.with_setting("work_mem", aorta.mb(64)) { .. }?` takes typed values, `with_settings([..])` several as text, and `set_local` lasts until the end of the transaction. They use `NewGUCNestLevel`, `set_config_option` and `AtEOXact_GUC`. After a trap the end of the transaction or subtransaction restores the values.
 
 ## 5. Hooks
 
@@ -357,15 +357,15 @@ Every hook variable in the target's headers gets an argument struct, a `Prev` ty
 
 ```blood
 @pg.hook(post_parse_analyze, before)
-pub fn need_where(h: pgapi.post_parse_analyze) needs { pgood.Peek } fails { pgood.Error } {
+pub fn need_where(h: pgapi.post_parse_analyze) needs { aorta.Peek } fails { aorta.Error } {
     let q = h.query
     if pgapi.Query.commandType(q) == pgsys.CMD_DELETE && !has_where(q)? {
-        fail pgood.Error.new(pgood.FEATURE_NOT_SUPPORTED, "DELETE needs a WHERE clause")
+        fail aorta.Error.new(aorta.FEATURE_NOT_SUPPORTED, "DELETE needs a WHERE clause")
     }
 }
 
 @pg.hook(planner, around)
-pub fn plan(h: pgapi.planner, move prev: pgapi.plannerPrev) -> pgood.Ref<pgsys.PlannedStmt> from { h } needs { pgapi.chain } fails { pgood.Error } {
+pub fn plan(h: pgapi.planner, move prev: pgapi.plannerPrev) -> aorta.Ref<pgsys.PlannedStmt> from { h } needs { pgapi.chain } fails { aorta.Error } {
     prev.call(h)?
 }
 ```
@@ -384,9 +384,9 @@ In all four, generated Blood calls the chain through a wrapper. C makes no choic
 - `prev` is moved into `call`, so calling it twice is `use_after_move` (API-P3). It is not `linear`: raising an error or replacing `planner` outright is legitimate. Returning success without calling it breaks the server for all four executor hooks, `ProcessUtility` and `object_access`; the documentation of those hooks says so.
 - "The chain" is the previous hook, else the `standard_` function. `Prev` is one type per hook, not `Prev<T>`: argument and result types differ, and Blood has no associated types to express that.
 - `around` in `ExecutorRun` puts a Blood frame under the whole query. Traps and errors still work, but `before` and `after` are simpler and are what the documentation shows first.
-- **Nesting counters.** `h.depth()` is a counter in Blood. `prev.call` returns a Postgres error as a failure, so the `defer` that lowers the counter runs. RAN (F10, [`hooks`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/hooks)): after three nested failing queries it was right, and a counter without `defer` was 3 too high. A trap skips the `defer`.
+- **Nesting counters.** `h.depth()` is a counter in Blood. `prev.call` returns a Postgres error as a failure, so the `defer` that lowers the counter runs. RAN (F10, [`hooks`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/hooks)): after three nested failing queries it was right, and a counter without `defer` was 3 too high. A trap skips the `defer`.
 
-**Versions.** The argument is one struct per hook with a field per C parameter, so an added parameter does not break a hook that ignores it. Code that names a parameter some majors lack is gated with `@pg.only`. The table shows what changed; it is information, not something PGOOD maintains by hand.
+**Versions.** The argument is one struct per hook with a field per C parameter, so an added parameter does not break a hook that ignores it. Code that names a parameter some majors lack is gated with `@pg.only`. The table shows what changed; it is information, not something Aorta maintains by hand.
 
 | Hook | 15 to 19 |
 |---|---|
@@ -408,13 +408,13 @@ Coverage is all of them: 29, 30, 30, 33 and 37 hook variables in the installed s
 
 ```blood
 @pg.worker(name: "geo refresher", database: "postgres", stop: "graceful", restart_seconds: 10)
-pub fn refresher(w: pgood.Worker) needs { pgood.Spi, pgood.TopXact, pgood.Log, Settings } fails { pgood.Error } {
+pub fn refresher(w: aorta.Worker) needs { aorta.Spi, aorta.TopXact, aorta.Log, Settings } fails { aorta.Error } {
     loop {
         match w.wait(10000)? {
             .Stop => break ()
             .Reload | .Wake | .Timeout => {}
         }
-        try { pgood.transaction() { cx => refresh(cx)? }? } catch { e => e.log() }
+        try { aorta.transaction() { cx => refresh(cx)? }? } catch { e => e.log() }
     }
 }
 ```
@@ -423,7 +423,7 @@ pub fn refresher(w: pgood.Worker) needs { pgood.Spi, pgood.TopXact, pgood.Log, S
 
 - Generated Blood installs handlers, unblocks signals and connects if `database` is given, then calls the author's function. `SIGHUP` uses `SignalHandlerForConfigReload`. `SIGTERM` uses `die` by default, so a long query cannot delay a shutdown and `wait` never returns `.Stop`. `stop: "graceful"` uses `SignalHandlerForShutdownRequest`, which lets the current round finish. That is what API-P2 ran.
 - `wait` uses `WL_EXIT_ON_PM_DEATH`, reloads configuration on `SIGHUP` and checks interrupts.
-- **`pgood.transaction`** takes a Blood closure (never passed to C). It starts a transaction, pushes a snapshot, lends the transaction's context, and commits. On failure it runs `AbortCurrentTransaction`, drops the waiting error, a cancel's included, and returns it as the failure. RAN: a worker alternated failing and succeeding rounds and kept going.
+- **`aorta.transaction`** takes a Blood closure (never passed to C). It starts a transaction, pushes a snapshot, lends the transaction's context, and commits. On failure it runs `AbortCurrentTransaction`, drops the waiting error, a cancel's included, and returns it as the failure. RAN: a worker alternated failing and succeeding rounds and kept going.
 - An error that leaves the main function ends the worker with status 1, and Postgres restarts it after `restart_seconds`. A trap does the same. Neither restarts the server (RAN).
 - Swallowed errors are invisible in a worker, so `e.log()` writes the original report to the server log.
 
@@ -433,7 +433,7 @@ Dynamic workers are an author service, so the function name is checked at build 
 @pg.workers
 pub service Jobs {
     @pg.start(run: "refresh_one", wait: "startup")
-    fn refresh_one(arg: Job) -> pgood.WorkerHandle fails { pgood.Error };
+    fn refresh_one(arg: Job) -> aorta.WorkerHandle fails { aorta.Error };
 }
 ```
 
@@ -451,11 +451,11 @@ pub struct Stats { pub calls: u64, pub rows: u64 }
 
 @pg.shared(preload: "auto")
 pub service Shared {
-    fn totals() -> pgood.Locked<Stats>;
-    @pg.slots(64) fn per_db() -> pgood.LockedArray<DbStats>;
-    fn hits() -> pgood.AtomicU64;
-    fn changed() -> pgood.Condition;
-    @pg.entries(10000) fn seen() -> pgood.SharedMap<Key, Seen>;
+    fn totals() -> aorta.Locked<Stats>;
+    @pg.slots(64) fn per_db() -> aorta.LockedArray<DbStats>;
+    fn hits() -> aorta.AtomicU64;
+    fn changed() -> aorta.Condition;
+    @pg.entries(10000) fn seen() -> aorta.SharedMap<Key, Seen>;
 }
 ```
 
@@ -500,17 +500,17 @@ Rules for the author, stated in the documentation: do not wait on a latch or con
 
 | Primitive | API | Notes |
 |---|---|---|
-| Spinlocks | **No guard.** `pgood.SpinCell<T>` with `get`, `set`, `add` and `swap`, `T` at most 64 bytes | A trap or error while holding one hangs the server until `PANIC`. No code of the author runs under a spinlock. pgrx lets arbitrary Rust run there. |
+| Spinlocks | **No guard.** `aorta.SpinCell<T>` with `get`, `set`, `add` and `swap`, `T` at most 64 bytes | A trap or error while holding one hangs the server until `PANIC`. No code of the author runs under a spinlock. pgrx lets arbitrary Rust run there. |
 | Atomics | `AtomicU32`, `AtomicU64`, `AtomicBool`: `load`, `store`, `fetch_add`, `fetch_or`, `compare_exchange` | Nothrow wrappers over `pg_atomic_*`. Blood's address-based atomics are closed to packages (RAN), so each is a C call. |
-| Latches | `w.wait(ms)`, `pgood.wait_latch(ms, event)?`, `pgood.set_latch(pid)?` | Own wait-event name through `WaitEventExtensionNew` from 17, the generic one before. |
+| Latches | `w.wait(ms)`, `aorta.wait_latch(ms, event)?`, `aorta.set_latch(pid)?` | Own wait-event name through `WaitEventExtensionNew` from 17, the generic one before. |
 | Condition variables | `Condition.wait_until(ms) { ready() }?`, `signal`, `broadcast` | The predicate is a closure called from Blood; prepare, sleep and cancel are separate wrappers, with cancel in `defer`. |
-| Advisory and heavyweight locks | `pgood.advisory_lock(key, .Transaction)?`, `rel.lock(mode)?` | |
+| Advisory and heavyweight locks | `aorta.advisory_lock(key, .Transaction)?`, `rel.lock(mode)?` | |
 | DSM | `DsmSegment` (linear), `pin`, `attach(handle)`, `ShmToc` | For custom parallel work. |
 | DSA | `Dsa.alloc<T>()? -> DsaPtr<T>`; `area.get(p)?`, `area.set(p, v)?`, `area.free(p)?` | `DsaPtr` is a `Copy` offset that may live in shared memory. Lifetime across processes cannot be checked. |
 | dshash | `SharedMap<K, V>`: `get`, `update`, `insert`, `remove`, `scan` | Each operation takes and releases the partition lock itself, or lends a guard. pgrx has none. |
 | `shm_mq` | `MqSender`, `MqReceiver`, linear | Receives lend bytes until the next receive. |
 
-pgrx keeps `heapless` vectors, deques and maps under one lock. `LockedArray`, `pgood.Ring<T>` (a deque over an array) and `SharedMap` replace them.
+pgrx keeps `heapless` vectors, deques and maps under one lock. `LockedArray`, `aorta.Ring<T>` (a deque over an array) and `SharedMap` replace them.
 
 ## 8. Relations, tuples and storage
 
@@ -525,10 +525,10 @@ pub linear struct TableScan { .., priv rel: view Anchor }
 pub linear struct Slot { .., priv rel: view Anchor }
 pub struct SlotRow { .., priv slot: view Anchor }
 
-pgood.open(oid, AccessShare {})? -> Rel<AccessShare> pgood.try_open(oid, mode)? -> Option<Rel<L>>
-pgood.open_name("public.places", mode)? -> Rel<L>    // RangeVarGetRelidExtended: safe against renames
-pgood.close(move r)                                  // keeps the lock until the transaction ends
-pgood.close_unlock(move r)                           // the type knows the mode
+aorta.open(oid, AccessShare {})? -> Rel<AccessShare> aorta.try_open(oid, mode)? -> Option<Rel<L>>
+aorta.open_name("public.places", mode)? -> Rel<L>    // RangeVarGetRelidExtended: safe against renames
+aorta.close(move r)                                  // keeps the lock until the transaction ends
+aorta.close_unlock(move r)                           // the type knows the mode
 r.oid()  r.name()  r.namespace()  r.kind()  r.desc() -> TupleDesc from { r }  r.indexes()? -> Vec<Oid>
 Storage.scan(r, snapshot, keys)? -> TableScan from { r }
 Storage.index_scan(r, index, snapshot, keys)? -> TableScan from { r }
@@ -538,7 +538,7 @@ Storage.bitmap_scan(index, snapshot: MvccSnapshot, keys)? -> BitmapScan from { i
 Storage.fill(mut b: BitmapScan, mut bitmap)? -> i64                   // index_getbitmap
 ```
 
-API-P3 checked this with the scan as the lender. The slot as lender, lock modes as types, the bitmap scan and `IndexInfo` were checked as signatures in [`probes/rules/misuse`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse), which also shows the damage in C that four of them prevent.
+API-P3 checked this with the scan as the lender. The slot as lender, lock modes as types, the bitmap scan and `IndexInfo` were checked as signatures in [`probes/rules/misuse`](https://github.com/eeeebbbbrrrr/aorta/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse), which also shows the damage in C that four of them prevent.
 
 - **The slot lends the row, not the scan.** The slot has its own pin, so a row that was found stays readable after the scan has ended. When there is no row the result is `None`, and nothing leads to the mixture of two rows that Postgres leaves in the slot.
 - **An index scan's row is `.Exact(row)` or `.Recheck(row)`.** In the second case the author must test the condition again.
@@ -552,7 +552,7 @@ The checker rejects reading a row after the next `next`, collecting rows in a `V
 - **`close` keeps the lock**, as Postgres itself does for user tables. pgrx's `PgRelation::with_lock` releases it on drop. Both forms are named here so the choice is visible.
 - **Rows** read columns through 03's cell reader. `slot.row(..)` deforms once for all requested columns. By-reference columns borrow from the slot: no copy while the row is alive.
 - **`TupleDesc`** iterates `Attr { name, type, typmod, not_null, dropped, .. }`. The attribute array moved in 18; 01 supplies `tuple_desc_attr`.
-- **Writing**: `Storage.insert(r, values)?`, `update(r, tid, values)?`, `delete(r, tid)?` go through the executor's `ExecSimpleRelation*` functions with an index-aware state, so indexes and constraints are maintained. `Storage.bulk_insert(r)?` is a linear handle over multi-insert. They take a `pgood.Ref<pgsys.RelationData>`, which a generated `Relation` lends, and check no privileges (2.9). Raw `heap_insert` stays in `pgsys`. pgrx has none of these.
+- **Writing**: `Storage.insert(r, values)?`, `update(r, tid, values)?`, `delete(r, tid)?` go through the executor's `ExecSimpleRelation*` functions with an index-aware state, so indexes and constraints are maintained. `Storage.bulk_insert(r)?` is a linear handle over multi-insert. They take an `aorta.Ref<pgsys.RelationData>`, which a generated `Relation` lends, and check no privileges (2.9). Raw `heap_insert` stays in `pgsys`. pgrx has none of these.
 - **`Tid`** is a `Copy` struct with `block()`, `offset()`, `to_u64()`, `from_u64()`.
 - Statistics counters: `r.count_scan()` and friends, as pgrx.
 
@@ -575,7 +575,7 @@ Storage.read_stream(r, fork, blocks)? -> ReadStream from { r }                  
 - **`FlushRelationBuffers` takes `mut Rel<AccessExclusive>`.** A weaker lock does not compile, nor does a call while a buffer of the relation is pinned.
 - Releasing a pin while its page is locked does not compile, nor does locking a page twice through one pin. `UnlockReleaseBuffer` is not offered, since one call cannot take both the guard and the pin (`live_view`).
 - **Three deadlocks compile**: locking one page through two pins, scanning a table while holding an exclusive lock on one of its pages, and reading a catalog while holding one on a catalog's page. The backend waits for itself. The documentation of `exclusive` lists them (07, section 8.2).
-- `ReadStream` takes a **list** of blocks per batch, not a callback. A function of `pgood` hands the stream the next one. On 15 and 16 the same API uses `PrefetchBuffer` and `ReadBuffer`.
+- `ReadStream` takes a **list** of blocks per batch, not a callback. A function of `aorta` hands the stream the next one. On 15 and 16 the same API uses `PrefetchBuffer` and `ReadBuffer`.
 - `Smgr` and `bulk_write` are raw only.
 
 ## 9. WAL
@@ -597,13 +597,13 @@ x.commit()?                              // GenericXLogFinish
 ```blood
 @pg.rmgr(id: 128, name: "geo")
 pub struct GeoRmgr {}
-pub fn GeoRmgr.redo(r: pgood.WalRecord) needs { pgood.Redo } fails { pgood.Error } { .. }
-pub fn GeoRmgr.describe(r: pgood.WalRecord, mut out: str) { .. }
+pub fn GeoRmgr.redo(r: aorta.WalRecord) needs { aorta.Redo } fails { aorta.Error } { .. }
+pub fn GeoRmgr.describe(r: aorta.WalRecord, mut out: str) { .. }
 pub fn GeoRmgr.identify(info: u8) -> Option<str> { .. }
 ```
 
 - `redo` runs in the startup process and in every standby. Any error there stops recovery, and a trap is the same. The documentation says so in bold, and `Redo` provides only record access and buffer replay.
-- Emitting: `pgood.WalRecord.build(info).data(bytes).buffer(b, .Standard, bytes).insert_with(changes)?`. `changes` is a list of page edits that `pgood` applies inside the critical section (2.10).
+- Emitting: `aorta.WalRecord.build(info).data(bytes).buffer(b, .Standard, bytes).insert_with(changes)?`. `changes` is a list of page edits that `aorta` applies inside the critical section (2.10).
 - `decode` is available for logical decoding. IDs other than 128 must be reserved with the Postgres community; the generator reminds the author.
 - pgrx has bindings only.
 
@@ -611,7 +611,7 @@ pub fn GeoRmgr.identify(info: u8) -> Option<str> { .. }
 
 ## 10. Transactions, triggers, snapshots and caches
 
-- **Subtransactions** are generated bindings (02, section 5.3). **`pgood.transaction`**, section 6.
+- **Subtransactions** are generated bindings (02, section 5.3). **`aorta.transaction`**, section 6.
 - **Snapshots**: `active_snapshot()? -> MvccSnapshot`, `push_latest()? -> SnapshotGuard` (linear). `register(s)?` returns a linear handle that may be held across `CommandCounterIncrement`. `active_snapshot` and `push_latest` give an `MvccSnapshot`, which every scan accepts: core never makes another kind active outside logical decoding, where these operations do not exist. `Xact.self_snapshot()` and other special kinds give a plain `Snapshot`, which a bitmap scan refuses. After a caught error and before its abort, the active snapshot can be the failed code's.
 - **XIDs**: `current_xid()?`, `current_xid_if_any()`, and `FullXid` as `u64`. pgrx's `xid_to_64bit` computes the epoch itself; use `FullTransactionId` functions.
 
@@ -619,13 +619,13 @@ pub fn GeoRmgr.identify(info: u8) -> Option<str> { .. }
 
 ```blood
 @pg.on_xact(pre_commit)
-pub fn flush() needs { pgood.Spi, Dirty } fails { pgood.Error } { .. }
+pub fn flush() needs { aorta.Spi, Dirty } fails { aorta.Error } { .. }
 
 @pg.on_xact(abort)
 pub fn forget() needs { Dirty } { .. }
 
 @pg.session(lifetime: "transaction")
-pub service Dirty { fn set() -> pgood.Session<DirtySet>; }
+pub service Dirty { fn set() -> aorta.Session<DirtySet>; }
 ```
 
 Events: `pre_commit`, `commit`, `abort`, `prepare`, `pre_prepare`, the parallel variants, and `@pg.on_subxact(start | commit | abort | pre_commit)`. Section 2.2 limits what each may use. Subtransaction rollback of transaction-lifetime state is the author's job, helped by `save_on_subxact: true`, which clones the value at each level.
@@ -642,13 +642,13 @@ Cache.regions().update(rebuild) { mut r => .. }?
 - Lifetimes: `backend`, `transaction`, `portal`.
 - Re-entry returns an error (section 2.4).
 
-`@pg.on_relcache_inval` and `@pg.on_syscache_inval(cache)` exist for other needs. They are pure and may only call `pgood.atomic_note(..)` on declared counters.
+`@pg.on_relcache_inval` and `@pg.on_syscache_inval(cache)` exist for other needs. They are pure and may only call `aorta.atomic_note(..)` on declared counters.
 
 **Triggers.** The first version has the boundary: 03, section 10.5. The typed parameter below is the next one.
 
 ```blood
 @pg.trigger(name: "places_touch")
-pub fn touch(cx: pgood.Context, t: pgood.Trigger) -> pgood.TriggerResult from { cx, t } needs { pgood.Mem } fails { pgood.Error } {
+pub fn touch(cx: aorta.Context, t: aorta.Trigger) -> aorta.TriggerResult from { cx, t } needs { aorta.Mem } fails { aorta.Error } {
     let .Some(row) = t.new_row() else { return .Keep }
     .Replace(row.with(cx, "changed_at", pgapi.Backend.GetCurrentTransactionStartTimestamp())?)
 }
@@ -659,7 +659,7 @@ pub fn touch(cx: pgood.Context, t: pgood.Trigger) -> pgood.TriggerResult from { 
 - `t.op()`, `t.when()`, `t.level()` are enums. `t.relation() -> view Rel`, `t.old_row()`, `t.new_row()`, `t.args()`, `t.name()`, and the transition table names. Everything is anchored to the call.
 - `.Keep` returns the row Postgres would use, `.Skip` returns NULL, `.Replace(tuple)` returns a new one. The wrapper ignores the result where Postgres does: `AFTER` and statement triggers. pgrx authors must return the right tuple themselves.
 - Called outside the trigger manager, the wrapper raises `39P01` before entering Blood.
-- `pgood.EventTrigger` has `event()`, `tag()`, and `commands()?` and `dropped()?` over SPI.
+- `aorta.EventTrigger` has `event()`, `tag()`, and `commands()?` and `dropped()?` over SPI.
 
 **Types the server supplies**, for 04's list: `Context` (first), `Trigger`, `EventTrigger`, `Worker`, `ParallelWorker`, `SupportRequest`, every hook argument and `Prev` type, `ForeignScan`, `CustomScan`, `PlanRel`, `RelPaths`, `SlotWriter`, `PluginOptions`, `DecodedTx`, `Change`, `PluginOut` and `WalRecord`.
 
@@ -671,9 +671,9 @@ pub fn touch(cx: pgood.Context, t: pgood.Trigger) -> pgood.TriggerResult from { 
 
 ### 11.1 Common shape
 
-Companions carry the C member's name and take its parameters, with ownership and nullability from the rules (07, section 5.5). The tables below use shorter names for groups of behavior; `begin` stands for `BeginForeignScan` or `BeginCustomScan`, `next` for the iterate callback, and so on. **They are not separate names an author can write.** Friendlier layers that merge callbacks, such as `estimate` for the three planner callbacks of an FDW, live in `examples/` as ordinary Blood over `pgapi`, where they can be copied and changed. `pgood` cannot hold them, because it sits below `pgapi`.
+Companions carry the C member's name and take its parameters, with ownership and nullability from the rules (07, section 5.5). The tables below use shorter names for groups of behavior; `begin` stands for `BeginForeignScan` or `BeginCustomScan`, `next` for the iterate callback, and so on. **They are not separate names an author can write.** Friendlier layers that merge callbacks, such as `estimate` for the three planner callbacks of an FDW, live in `examples/` as ordinary Blood over `pgapi`, where they can be copied and changed. `aorta` cannot hold them, because it sits below `pgapi`.
 
-State is the annotated struct (2.5). The node argument is a `Ref` to the C node. `pgood.scan_cx(node)` lends the query context and `pgood.row_cx(node)` the per-tuple one.
+State is the annotated struct (2.5). The node argument is a `Ref` to the C node. `aorta.scan_cx(node)` lends the query context and `aorta.row_cx(node)` the per-tuple one.
 
 **Plan-time data** must survive `copyObject` and be serialized to workers. The author writes a `@derive(bind.Pack)` struct; glue packs it into one `bytea` constant in `fdw_private` or `custom_private` and unpacks it at begin. The bytes start with the library's build id. A parallel worker can load a newer file than its leader (V7), and must then fail with a clear error instead of decoding another build's struct. pgrx authors build node lists by hand.
 
@@ -696,25 +696,25 @@ State is the annotated struct (2.5). The node argument is a `Ref` to the C node.
 | `batch_insert`, `truncate`, `async` group | no | tier P2 |
 | join and upper pushdown, direct modify | raw | `GetForeignJoinPaths` and others, with `pgsys` arguments |
 
-`estimate(rel: pgood.PlanRel) -> pgood.Estimate<P>` returns row count, width, costs, pushed-down conditions and the plan data. That covers most wrappers without touching a `Path`. 19 adds `ImportForeignStatistics`, exposed under `@pg.only(min: 19)`.
+`estimate(rel: aorta.PlanRel) -> aorta.Estimate<P>` returns row count, width, costs, pushed-down conditions and the plan data. That covers most wrappers without touching a `Path`. 19 adds `ImportForeignStatistics`, exposed under `@pg.only(min: 19)`.
 
 ### 11.3 Custom scans
 
 ```blood
 @pg.callbacks(CustomExecMethods, name: "geo_near", plan: "NearPlan")
 pub struct Near { heap: Vec<Candidate>, at: u64 }
-pub fn Near.BeginCustomScan(cx: pgood.Context, node: pgood.Ref<pgsys.CustomScanState>, eflags: i32, plan: NearPlan) -> Near ..
-pub fn Near.ExecCustomScan(mut s: Near, node: pgood.Ref<pgsys.CustomScanState>, mut out: pgood.SlotWriter) -> bool ..
+pub fn Near.BeginCustomScan(cx: aorta.Context, node: aorta.Ref<pgsys.CustomScanState>, eflags: i32, plan: NearPlan) -> Near ..
+pub fn Near.ExecCustomScan(mut s: Near, node: aorta.Ref<pgsys.CustomScanState>, mut out: aorta.SlotWriter) -> bool ..
 
 @pg.hook(set_rel_pathlist, after)
-pub fn near_paths(h: pgapi.set_rel_pathlist) needs { pgapi.optimizer_pathnode } fails { pgood.Error } { .. }
+pub fn near_paths(h: pgapi.set_rel_pathlist) needs { pgapi.optimizer_pathnode } fails { aorta.Error } { .. }
 ```
 
 One annotation covers the three custom-scan tables: Glue registers `CustomScanMethods`, builds the plan node and sets `custom_scan_tlist`. Paths are added from an ordinary pathlist hook. The other members are optional. Child plans are available as `scan.child(i).next()? -> Option<SlotRow>`. `slotOps` (from 16) defaults to virtual.
 
 ### 11.4 Index access methods
 
-`@pg.callbacks(IndexAmRoutine, name: "geo_idx", build: "GeoBuild", scan: "GeoScan", vacuum: "GeoVacuum")`. The flags, such as `amcanorder`, come from the `config` companion (07, section 5.5). Three state structs, since build, scan and vacuum have different lifetimes. As above, the names in this table are groups of behavior, except `row`, which is PGOOD's name for the build callback that C passes to `table_index_build_scan`:
+`@pg.callbacks(IndexAmRoutine, name: "geo_idx", build: "GeoBuild", scan: "GeoScan", vacuum: "GeoVacuum")`. The flags, such as `amcanorder`, come from the `config` companion (07, section 5.5). Three state structs, since build, scan and vacuum have different lifetimes. As above, the names in this table are groups of behavior, except `row`, which is Aorta's name for the build callback that C passes to `table_index_build_scan`:
 
 | State | Companions |
 |---|---|
@@ -753,7 +753,7 @@ A provider opts in with `shared: "GeoShared"`, a type under the same rules as 7.
 
 `scan.shared() -> Option<Locked<GeoShared>>` is `None` when Postgres runs a parallel plan without workers, which it may always do. After `shutdown` it is `None` again, and glue clears it, so `explain` and `end` cannot touch freed DSM. pgrx documents that hazard; here it is an `Option`.
 
-Custom parallel jobs use `@pg.parallel pub fn work(p: pgood.ParallelWorker, sh: ..)` and `pgood.run_parallel(..)`, over `ParallelContext`. Tier P2.
+Custom parallel jobs use `@pg.parallel pub fn work(p: aorta.ParallelWorker, sh: ..)` and `aorta.run_parallel(..)`, over `ParallelContext`. Tier P2.
 
 Parallel workers load the library again. `Held` addresses are per process and must never be put in shared memory; the element-type rule in 7.1 refuses the type.
 
@@ -762,12 +762,12 @@ Parallel workers load the library again. `Held` addresses are per process and mu
 ```blood
 @pg.callbacks(OutputPluginCallbacks)
 pub struct JsonOut { with_xids: bool, buf: str }
-pub fn JsonOut.startup_cb(opts: pgood.PluginOptions, is_init: bool) -> JsonOut fails { pgood.Error } { .. }
-pub fn JsonOut.change_cb(mut s: JsonOut, tx: pgood.Ref<pgsys.ReorderBufferTXN>, c: pgood.Change, mut out: pgood.PluginOut)
-    needs { pgood.Mem, pgapi.utils_lsyscache } fails { pgood.Error } { .. }
+pub fn JsonOut.startup_cb(opts: aorta.PluginOptions, is_init: bool) -> JsonOut fails { aorta.Error } { .. }
+pub fn JsonOut.change_cb(mut s: JsonOut, tx: aorta.Ref<pgsys.ReorderBufferTXN>, c: aorta.Change, mut out: aorta.PluginOut)
+    needs { aorta.Mem, pgapi.utils_lsyscache } fails { aorta.Error } { .. }
 ```
 
-Companions are the C members: `startup_cb`, `begin_cb`, `change_cb` and `commit_cb` are required here (Postgres itself lets `startup_cb` be absent; PGOOD needs it to make the state), the rest optional. `PluginOptions`, `Change` and `PluginOut` are hand-written wrappers that the rule for this table names in place of the C parameters. `Change` lends `relation()`, `old()` and `new()` as rows. `out.text(..)` appends without an intermediate copy into the plugin's `StringInfo`; glue calls prepare and write once per callback.
+Companions are the C members: `startup_cb`, `begin_cb`, `change_cb` and `commit_cb` are required here (Postgres itself lets `startup_cb` be absent; Aorta needs it to make the state), the rest optional. `PluginOptions`, `Change` and `PluginOut` are hand-written wrappers that the rule for this table names in place of the C parameters. `Change` lends `relation()`, `old()` and `new()` as rows. `out.text(..)` appends without an intermediate copy into the plugin's `StringInfo`; glue calls prepare and write once per callback.
 
 Decoding uses a historic snapshot in which only catalogs can be read. The entry provides no `Spi`, `Storage` or transaction services beyond catalog reads, so a query there does not compile. One plugin per library, because Postgres looks up `_PG_output_plugin_init` by name.
 
@@ -777,25 +777,25 @@ Decoding uses a historic snapshot in which only catalogs can be read. The entry 
 
 **Interrupts and stack.** Generated: `CHECK_FOR_INTERRUPTS()?`, `check_stack_depth()?` (02, section 7).
 
-**LISTEN and NOTIFY.** `pgood.notify(channel, payload)?`, `listen`, `unlisten`. The coalescing pattern from pgrx's `notify` example is `@pg.on_xact(pre_commit)` with transaction-local state.
+**LISTEN and NOTIFY.** `aorta.notify(channel, payload)?`, `listen`, `unlisten`. The coalescing pattern from pgrx's `notify` example is `@pg.on_xact(pre_commit)` with transaction-local state.
 
 **Trees.** Three things, the first two generated from the node model (01, section 6.5):
 
-1. Views: `pgood.Ref<pgsys.Query>` and the like, anchored to the hook argument that lent them, with one accessor per field.
+1. Views: `aorta.Ref<pgsys.Query>` and the like, anchored to the hook argument that lent them, with one accessor per field.
 2. A closed enum for expressions, with a catch-all, since node types vary by major:
 
    ```blood
    pub enum Expr { Var { .. }, Const { .. }, Param { .. }, OpExpr { .. }, FuncExpr { .. }, BoolExpr { .. }, .., Other { tag: u32 } }
    ```
-3. Walking: `pgood.walk(node) { e => .. }?`. The closure stays in Blood. `pgood` runs Postgres's `expression_tree_walker` with a Blood function as its callback, which collects the immediate children; then it recurses and checks the stack at each level. That covers every node type on every major, with no generated walker to maintain. A recursive function that forwards such a closure compiles (RAN, checked).
+3. Walking: `aorta.walk(node) { e => .. }?`. The closure stays in Blood. `aorta` runs Postgres's `expression_tree_walker` with a Blood function as its callback, which collects the immediate children; then it recurses and checks the stack at each level. That covers every node type on every major, with no generated walker to maintain. A recursive function that forwards such a closure compiles (RAN, checked).
 
 Rewriting works the same way: collect children, transform in Blood, then run `expression_tree_mutator` with a callback that substitutes the results in order (API-P9). Building nodes uses the generated functions of `nodes/makefuncs.h`. `nodeToString` and the `rewriteManip` functions are generated too.
 
-Planner support functions are ordinary `@pg.fn` with `support: "name"` (04) and `@pg.support pub fn f(req: pgood.SupportRequest) -> Option<..>` here: `Simplify`, `Selectivity`, `Cost`, `Rows`, `IndexCondition`, `WFuncMonotonic`, `OptimizeWindowClause`, `ModifyInPlace` (each where the headers have it), and `InlineInFrom` from 19.
+Planner support functions are ordinary `@pg.fn` with `support: "name"` (04) and `@pg.support pub fn f(req: aorta.SupportRequest) -> Option<..>` here: `Simplify`, `Selectivity`, `Cost`, `Rows`, `IndexCondition`, `WFuncMonotonic`, `OptimizeWindowClause`, `ModifyInPlace` (each where the headers have it), and `InlineInFrom` from 19.
 
-**Any other callback** is a layer for a service of `callbacks`, and `pgood` gives its address where the function wants it (07 section 5.5). `@pg.callback` exists only for the callbacks of memory contexts, which the runtime itself needs.
+**Any other callback** is a layer for a service of `callbacks`, and `aorta` gives its address where the function wants it (07 section 5.5). `@pg.callback` exists only for the callbacks of memory contexts, which the runtime itself needs.
 
-**Raw equivalents.** Every handle here converts: `r.addr()`, `conn.raw()`, and `pgood.Ref.mint(..)` under `std.Unsafe`. Nothing in this document hides a `pgsys` function (R4).
+**Raw equivalents.** Every handle here converts: `r.addr()`, `conn.raw()`, and `aorta.Ref.mint(..)` under `std.Unsafe`. Nothing in this document hides a `pgsys` function (R4).
 
 ## 14. Parity with pgrx
 
@@ -803,7 +803,7 @@ Priority orders the hand-written work; it does not limit coverage, which R14 fix
 
 ### Modules
 
-| pgrx module | PGOOD | Owner | Pri |
+| pgrx module | Aorta | Owner | Pri |
 |---|---|---|---|
 | `spi`, `client`, `cursor`, `query`, `tuple` | Section 3; stale results rejected at compile time; explicit read-only | 05 | P0 |
 | `guc` | Section 4; enum, check functions; assign hooks replaced; scoped settings added | 05 | P0 |
@@ -820,17 +820,17 @@ Priority orders the hand-written work; it does not limit coverage, which R14 fix
 | `nodes` | Section 13 | 05, 07 | P1 |
 | `pg_catalog` (`pg_proc` only) | All syscache-backed catalogs, generated | 07, 01 | P1 |
 | `interrupts`, `misc` | the generated `CHECK_FOR_INTERRUPTS`; hashing through `std.hash` | 05 | P0 |
-| `trigger_support` | `pgood.Trigger`, section 10; event triggers added | 05 | P0 |
+| `trigger_support` | `aorta.Trigger`, section 10; event triggers added | 05 | P0 |
 | `aggregate` | | 03, 04 | P0 |
 | `iter` (SRFs) | `Rows<T>` sink | 03 | P0 |
 | `datum`, `array`, `datetime`, `nullable`, `varlena`, `toast`, `stringinfo`, `enum_helper`, `inoutfuncs`, `list`, `layout`, `slice`, `ptr` | | 03 | P0 |
-| `callconv`, `fcinfo`, `fn_call` | Glue; `pgood.call(..)` for dynamic calls | 03, 04 | P0 |
+| `callconv`, `fcinfo`, `fn_call` | Glue; `aorta.call(..)` for dynamic calls | 03, 04 | P0 |
 | `memcxt`, `memcx`, `palloc`, `pgbox` | `Context`; no `PgBox`, since raw pointers and anchors cover it | 02 | P0 |
 | `pg_sys`, `ffi` | `pgsys` | 01 | P0 |
 
 ### Examples
 
-What pgrx shows, and where PGOOD has it. [`examples/`](../../examples/README.md) lists ours. Arrays with strings are in `tags`, `jsonb` in `patch`, and memory contexts in `skim`.
+What pgrx shows, and where Aorta has it. [`examples/`](../../examples/README.md) lists ours. Arrays with strings are in `tags`, `jsonb` in `patch`, and memory contexts in `skim`.
 
 | pgrx example | How | Pri |
 |---|---|---|
@@ -887,7 +887,7 @@ pgrx reaches these only through raw bindings. A search of `pgrx/src` and the exa
 | ID | From | Need |
 |---|---|---|
 | N1 | 02 | Releases that do nothing after an error. **There** (2.5). |
-| N2 | 02 | For a worker's loop: the generated `AbortCurrentTransaction`, restore the context, `pgood.discard`. **Ran** in [`callbacks`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api/callbacks). |
+| N2 | 02 | For a worker's loop: the generated `AbortCurrentTransaction`, restore the context, `aorta.discard`. **Ran** in [`callbacks`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api/callbacks). |
 | N3 | 02 | `Error.log()`; an error level for `FATAL`; `CallbackSafe` extended with atomics and `set_latch`. |
 | N4 | 03 | A cell reader that detoasts in a service operation and hands a **pure** conversion trait the borrowed bytes. A trait method cannot detoast. `SlotWriter`, `Rows` and row deforming use the same trait. |
 | N5 | 04, 07 | Companion lookup, author services backed by C statics, hook wrappers, `_PG_init` ordering, vtable emission from 01's struct table, and error mapping for `service_wiring` in glue. |
@@ -901,7 +901,7 @@ The list stays for its evidence. Items 2 and 3 were about frames that C kept; 02
 1. **Section 3.5, step 3.** "While the nest level is above `nest_level`, call `RollbackAndReleaseCurrentSubTransaction`" is wrong when the frame was entered outside a transaction. A worker that traps inside its own transaction dies with `FATAL: ... unexpected state STARTED` (RAN, all majors). 02 stops at level 1 and lets process exit abort. Calling `AbortCurrentTransaction` when `nest_level` is 0 also works (RAN).
 2. **Section 3.4.** `aborted` holds "the current transaction nest level", with 0 meaning not aborted. Outside a transaction the level is 0, so an error in a worker loop, `ClientAuthentication` or `_PG_init` would not mark the frame. Now an error waits whatever the level is.
 3. **Section 3.3, step 2.** The catch path must also restore the interrupt holdoff counts. Without it, releasing an LWLock in `defer` aborts an assert-enabled server (RAN). Now that release does nothing.
-4. **Section 6.4, step 4.** `pgood.FromDatum` as a trait cannot detoast or allocate, because trait methods cannot declare `needs` (RAN). See N4.
+4. **Section 6.4, step 4.** `aorta.FromDatum` as a trait cannot detoast or allocate, because trait methods cannot declare `needs` (RAN). See N4.
 5. **Section 4.3.** Anchored values cannot be stored in callback state (RAN, checked). A state keeps the `str` or the bytes (02, section 6.4).
 6. **Section 9** assigns SRFs to 05. This document leaves them to 03, following its own brief. Triggers are in section 10.
 
@@ -911,7 +911,7 @@ A15 is answered: anchors hold through `let .Some(x) = .. else`, `Vec`, `Map`, en
 
 ## 17. Probes
 
-The programs tried designs for the next version (M8) and are deleted. [The last commit that had them](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api) keeps them, with their controls.
+The programs tried designs for the next version (M8) and are deleted. [The last commit that had them](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api) keeps them, with their controls.
 
 Done, Blood 0.0.19, macOS arm64:
 
@@ -984,7 +984,7 @@ The generated parts are RULES items in 07. IDs that covered them keep their numb
 |---|---|
 | Moving a value by its bytes, which `Held` needs, is undocumented | One file; a conformance probe (TYPES-P2). Fallback: `std.hot` boxes, with their limit |
 | A trap in state leaks the state's memory | Counted per backend (00); a scan is poisoned, not reused |
-| Companion names feel magic | They are Postgres's own names; near-miss warnings, `pgood expand` shows the glue |
+| Companion names feel magic | They are Postgres's own names; near-miss warnings, `aorta expand` shows the glue |
 | Deep safe APIs lag new majors | Raw access and `@pg.callback` always work first |
 | Locks held through a trap leave half-updated data | `update` stores once; document multi-step updates |
 | The scope is large | Tiers in section 14; P2 and P3 do not block a release |

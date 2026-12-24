@@ -3,5 +3,5 @@ namespace wrong
 @pg.fn pub fn a(x: Vec<[i32; 2]>) { }
 @pg.fn pub fn b() -> Vec<Vec<i32>> { [] }
 
-// check src/wrong.blood:3:20: no SQL type stands for `Vec<[i32; 2]>`. `Vec<[T; 2]>` can only be a result: take a `pgood.Array<T>`, which tells its dimensions [PG0201]
+// check src/wrong.blood:3:20: no SQL type stands for `Vec<[i32; 2]>`. `Vec<[T; 2]>` can only be a result: take an `aorta.Array<T>`, which tells its dimensions [PG0201]
 // check src/wrong.blood:4:22: no SQL type stands for `Vec<Vec<i32>>`. Rows must have one length, as in `Vec<[T; 2]>` [PG0201]

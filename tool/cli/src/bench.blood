@@ -1,5 +1,5 @@
-/// `pgood bench`: how long @pg.bench functions take, in a server, in release.
-namespace pgood
+/// `aorta bench`: how long @pg.bench functions take, in a server, in release.
+namespace aorta
 
 pub struct BenchOptions { compare: Option<str>, save: Option<str>, seconds: u64, list: bool, json: bool }
 @derive(std.Json) priv struct BenchEvent { format: u32, event: str, major: u32, name: str, median_ps: u64, low_ps: u64, high_ps: u64, samples: u64, compared: str }
@@ -14,7 +14,7 @@ priv fn bench_command(words: Vec<str>, o: BenchOptions, directory: Option<str>) 
     for own in j.installs { if !bench_major(mut j, own, chosen, o)? { bad = 1 } }
     bad
 }
-/// The test version of the extension, which has these functions. A change that `pgood` made to a test for its report, and that Blood
+/// The test version of the extension, which has these functions. A change that `aorta` made to a test for its report, and that Blood
 /// refuses, is taken back.
 priv fn built_with_tests(mut j: Job, i: postgres.Install, b: project.Bindings) -> (project.Plan, project.Built) needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
     loop {
@@ -24,14 +24,14 @@ priv fn built_with_tests(mut j: Job, i: postgres.Install, b: project.Bindings) -
     }
 }
 priv fn bench_major(mut j: Job, own: postgres.Install, chosen: Vec<source.Export>, o: BenchOptions) -> bool needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
-    // Assertions make Postgres slower. One that pgood did not build is taken as it is.
+    // Assertions make Postgres slower. One that aorta did not build is taken as it is.
     let asserts = own_with_assertions(j.paths, own)?.is_some()
     let i = if asserts { own.clone() } else { for_others(j.paths, own)? }
-    let home = "${j.p.root}/.pgood/pg${i.major}"
-    let files = "${j.p.root}/.pgood/bench/pg${i.major}"
+    let home = "${j.p.root}/.aorta/pg${i.major}"
+    let files = "${j.p.root}/.aorta/bench/pg${i.major}"
     let before: Option<testing.Saved> = match o.compare {
         .Some(n) => { let f = "$files/$n.json"
-            if !std.sys.Fs.exists(f)? { fail base.Stop { code: 2, why: "pg${i.major}: there is no run called `$n`. Save one with: pgood bench --save $n" } }
+            if !std.sys.Fs.exists(f)? { fail base.Stop { code: 2, why: "pg${i.major}: there is no run called `$n`. Save one with: aorta bench --save $n" } }
             .Some(std.json.decode(base.read(f)?) catch { _ => fail base.Stop { code: 4, why: "cannot read $f" } }) }
         .None => .None
     }

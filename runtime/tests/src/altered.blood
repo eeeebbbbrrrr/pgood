@@ -3,18 +3,18 @@ namespace runtime_tests
 
 @pg.composite pub struct Held { a: i32, b: str, c: i32 }
 @pg.fn pub fn held_struct(h: Held) -> str { "${h.a} ${h.b} ${h.c}" }
-@pg.fn pub fn held_tuple(cx: pgood.Context, @pg.arg(type: "record") row: pgsys.Datum) -> str needs { pgsys.Raw } fails { pgood.Error } {
-    let t = pgood.Tuple.open(cx, row)?
+@pg.fn pub fn held_tuple(cx: aorta.Context, @pg.arg(type: "record") row: pgsys.Datum) -> str needs { pgsys.Raw } fails { aorta.Error } {
+    let t = aorta.Tuple.open(cx, row)?
     let out: Vec<str> = []
-    for c in t.columns()? { out.push("${c.name}=${match t.get(c) { .None => "NULL", .Some(d) => if c.typ.v == pgsys.INT4OID.to_u32() { "${d.v.to_i32()}" } else { pgood.c_text(pgsys.text_to_cstring(std.ffi.MutPtr.from_raw(d.v))?.raw()) } }}") }
+    for c in t.columns()? { out.push("${c.name}=${match t.get(c) { .None => "NULL", .Some(d) => if c.typ.v == pgsys.INT4OID.to_u32() { "${d.v.to_i32()}" } else { aorta.c_text(pgsys.text_to_cstring(std.ffi.MutPtr.from_raw(d.v))?.raw()) } }}") }
     std.text.join(out, " ")
 }
 
 /// What the struct, the tuple and a function of Postgres make of a variable whose type has `change` made to it meanwhile.
-fn after(change: str) -> str needs { pgood.testing.Server } fails { pgood.Error } { pgood.testing.Server.value("select after('$change')")? }
+fn after(change: str) -> str needs { aorta.testing.Server } fails { aorta.Error } { aorta.testing.Server.value("select after('$change')")? }
 
-@pg.test pub fn rows_of_a_changed_type() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create function after(change text) returns text language plpgsql as $$$$
+@pg.test pub fn rows_of_a_changed_type() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create function after(change text) returns text language plpgsql as $$$$
         declare h held := row(7, 'x', 9); all_said text[]; said text; f text;
         begin
             execute change;
@@ -31,7 +31,7 @@ fn after(change: str) -> str needs { pgood.testing.Server } fails { pgood.Error 
     assert after("alter type held drop attribute b")? == "42703 the composite type has no field \"b\" | a=7 c=9 | {\"a\":7,\"c\":9}"
     assert after("alter type held drop attribute a, add attribute a int")? == "22004 field \"a\" must not be null | b=x c=9 a=NULL | {\"b\":\"x\",\"c\":9,\"a\":null}"
     // Another type for an attribute: Postgres notices since 15.20, 16.16, 17.12, 18.7 and 19.0. Before, it reads the old bytes as the new type, in C too.
-    if pgood.testing.Server.value("select current_setting('composite_type_mismatch', true) is null")? == "t" { return }
+    if aorta.testing.Server.value("select current_setting('composite_type_mismatch', true) is null")? == "t" { return }
     let refused = "22P07 row type of datum tuple was altered after the datum's creation"
     for a in ["a", "c"] { assert after("alter type held alter attribute $a type text")? == "$refused | $refused | $refused" }
 }

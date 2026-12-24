@@ -1,0 +1,76 @@
+/// A row whose type is known only when it comes: `record`, `anyelement`, or the row of a trigger. For a type of your own, write
+/// a struct with `@pg.composite` instead.
+///
+///     @pg.fn pub fn names(cx: aorta.Context, @pg.arg(type: "record") row: pgsys.Datum) -> Vec<str> needs { pgsys.Raw } fails { aorta.Error } {
+///         let t = aorta.Tuple.open(cx, row)?
+///         [c.name.to_owned() for c in t.columns()?]
+///     }
+namespace aorta
+
+/// A handle: a copy of it is the same row. Its values can be changed. Nothing happens to the row that it was opened from.
+@derive(Copy) pub struct Tuple { priv desc: std.ffi.MutPtr<pgsys.TupleDescData>, priv words: std.ffi.MutPtr<pgsys.Datum>, priv nulls: std.ffi.MutPtr<bool>, priv at: view Context }
+/// One column of a row: `t.get(c)` and `t.set(c, x)` take it.
+@derive(Copy) pub struct Column { pub place: u64, pub name: view str, pub typ: pgsys.Oid, pub typmod: i32 }
+
+/// Opens a row. `row` must be the datum of one, and last as long as `cx`.
+pub fn Tuple.open(cx: Context, row: pgsys.Datum) -> Tuple from { cx } needs { pgsys.Raw } fails { Error } {
+    let p = opened_row(row.v)?
+    let t = std.ffi.MutPtr.from_raw<pgsys.HeapTupleHeaderData>(p).read().t_choice.t_datum
+    let out = nothing(cx, pgsys.lookup_rowtype_tupdesc_copy(t.datum_typeid, t.datum_typmod)?)?
+    deform(pgsys.palloc0(std.mem.size_of<pgsys.HeapTupleData>())?.raw(), p, out.desc, out.words.raw(), out.nulls.raw())?
+    out
+}
+/// A row of the type `typ` in which every column is NULL. `typ` can be a domain over a composite.
+pub fn Tuple.of(cx: Context, typ: pgsys.Oid) -> Tuple from { cx } needs { pgsys.Raw } fails { Error } {
+    let t = nothing(cx, pgsys.lookup_rowtype_tupdesc_copy(pgsys.getBaseType(typ)?, -1)?)?
+    for i in 0..t.desc.read().natts.to_u64() { t.nulls.write_at(i, true) }
+    t
+}
+priv fn nothing(cx: Context, desc: std.ffi.MutPtr<pgsys.TupleDescData>) -> Tuple from { cx } needs { pgsys.Raw } fails { Error } {
+    let n = desc.read().natts.to_u64()
+    let p = pgsys.palloc0(9 * n)?.raw()
+    Tuple { desc, words: std.ffi.MutPtr.from_raw(p), nulls: std.ffi.MutPtr.from_raw(p + 8 * n), at: cx }
+}
+/// Its columns, without those that were dropped.
+pub fn Tuple.columns(move t: Tuple) -> Vec<Column> from { t } needs { pgsys.Raw } fails { Error } { columns_of(t.at, t.desc)? }
+priv fn columns_of(cx: Context, desc: std.ffi.MutPtr<pgsys.TupleDescData>) -> Vec<Column> from { cx } needs { pgsys.Raw } fails { Error } {
+    let out: Vec<Column> = []
+    for i in 0..desc.read().natts.to_u64() {
+        let p = pgsys.TupleDescAttr(desc, i.to_i32())
+        let a = p.read()
+        if !a.attisdropped { out.push(Column { place: i, name: label_at(cx, pgsys.FormData_pg_attribute.attname(p).raw())?, typ: a.atttypid, typmod: a.atttypmod }) }
+    }
+    out
+}
+/// The value in a column, or `.None` for NULL.
+pub fn Tuple.get(t: Tuple, c: Column) -> Option<pgsys.Datum> needs { std.Unsafe } { if t.nulls.read_at(c.place) { .None } else { .Some(t.words.read_at(c.place)) } }
+/// `x` must be of the column's type.
+pub fn Tuple.set(t: Tuple, c: Column, x: Option<pgsys.Datum>) needs { std.Unsafe } {
+    t.nulls.write_at(c.place, x.is_none())
+    if x is .Some(d) { t.words.write_at(c.place, d) }
+}
+/// The value as SQL prints it.
+pub fn Tuple.text(move t: Tuple, c: Column) -> Option<view str> from { t } needs { pgsys.Raw } fails { Error } {
+    let .Some(d) = t.get(c) else { return .None }
+    let (f, _) = type_function(c.typ, false)?
+    .Some(label_at(t.at, pgsys.OidOutputFunctionCall(f, d)?.raw())?)
+}
+/// Reads the value from text, as SQL reads a literal. The type sees NULL as well, because a domain can refuse it.
+pub fn Tuple.parse(t: Tuple, c: Column, text: Option<view str>) needs { pgsys.Raw } fails { Error } {
+    let (f, param) = type_function(c.typ, true)?
+    let p: std.ffi.MutPtr<u8> = if text is .Some(s) { std.ffi.MutPtr.from_raw(cstring_out(s)?) } else { std.ffi.MutPtr.null() }
+    let d = pgsys.OidInputFunctionCall(f, p, param, c.typmod)?
+    t.set(c, if text.is_some() { .Some(d) } else { .None })
+}
+priv fn type_function(typ: pgsys.Oid, reads: bool) -> (pgsys.Oid, pgsys.Oid) needs { pgsys.Raw } fails { Error } {
+    let p = std.ffi.MutPtr.from_raw<pgsys.Oid>(pgsys.palloc(8)?.raw())
+    let second = p.raw() + 4
+    if reads { pgsys.getTypeInputInfo(typ, p, std.ffi.MutPtr.from_raw(second))? } else { pgsys.getTypeOutputInfo(typ, p, std.ffi.MutPtr.from_raw(second))? }
+    (p.read_at(0), p.read_at(1))
+}
+/// The row as a value of the type `typ`: its own type, or a domain over it, which is checked.
+pub fn Tuple.datum(t: Tuple, typ: pgsys.Oid) -> pgsys.Datum needs { pgsys.Raw } fails { Error } {
+    let row = pgsys.HeapTupleHeaderGetDatum(pgsys.heap_form_tuple(t.desc, t.words, t.nulls)?.read().t_data)?
+    if typ.v != t.desc.read().tdtypeid.v { pgsys.domain_check(row, false, typ, std.ffi.MutPtr.null(), std.ffi.MutPtr.null())? }
+    row
+}

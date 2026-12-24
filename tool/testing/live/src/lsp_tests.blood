@@ -1,4 +1,4 @@
-/// `pgood lsp` as an editor uses it.
+/// `aorta lsp` as an editor uses it.
 namespace live
 
 fn message(body: str) -> str { "Content-Length: ${body.len()}\r\n\r\n$body" }
@@ -26,7 +26,7 @@ test "an editor gets mistakes in place, what a major does not have, and names" {
         let uri = "{\"uri\":\"file://$file\"}"
         let text = "namespace edited\n@pg.fn pub fn one() -> i32 { missing(1) }\n@pg.only(min: 18) fn later() { }\nfn f() { pgapi.table_ }\n"
         for major in ["18", "17"] {
-            let all = std.sys.argv_command([std.sys.Env.var("PGOOD") ?? "pgood", "lsp", major.clone()])
+            let all = std.sys.argv_command([std.sys.Env.var("AORTA") ?? "aorta", "lsp", major.clone()])
             try {
                 let c = std.sys.spawn_io(all, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true })?
                 defer { let _ = c.abort() }

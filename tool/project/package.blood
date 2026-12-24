@@ -1,4 +1,4 @@
-/// pgood.toml, what the author selected, and the build.
+/// aorta.toml, what the author selected, and the build.
 Package {
     name: "project"
     src: "src"

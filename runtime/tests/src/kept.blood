@@ -29,19 +29,19 @@ pub fn put(to: std.ffi.MutPtr<u8>, s: str) needs { std.Unsafe } {
 /// Our own C entry points, for code that has Postgres call them.
 @pg.callback_addresses
 pub extern service Entries {
-    @c_symbol("entry_pgood_fn_element") fn element() -> std.ffi.MutPtr<()>;
-    @c_symbol("entry_pgood_fn_play") fn play() -> std.ffi.MutPtr<()>;
-    @c_symbol("entry_pgood_callback_traps") fn traps() -> std.ffi.MutPtr<()>;
-    @c_symbol("entry_pgood_callback_fails_late") fn fails_late() -> std.ffi.MutPtr<()>;
-    @c_symbol("entry_pgood_callback_next_in_chain") fn next_in_chain() -> std.ffi.MutPtr<()>;
-    @c_symbol("entry_pgood_callback_play_in_callback") fn play_in_callback() -> std.ffi.MutPtr<()>;
-    @c_symbol("entry_pgood_fn_soft") fn soft() -> std.ffi.MutPtr<()>;
-    @c_symbol("entry_pgood_callback_drop_parked") fn drop_parked() -> std.ffi.MutPtr<()>;
-    @c_symbol("pgood_prev_emit_log") fn chain() -> std.ffi.MutPtr<u64>;
+    @c_symbol("entry_aorta_fn_element") fn element() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_aorta_fn_play") fn play() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_aorta_callback_traps") fn traps() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_aorta_callback_fails_late") fn fails_late() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_aorta_callback_next_in_chain") fn next_in_chain() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_aorta_callback_play_in_callback") fn play_in_callback() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_aorta_fn_soft") fn soft() -> std.ffi.MutPtr<()>;
+    @c_symbol("entry_aorta_callback_drop_parked") fn drop_parked() -> std.ffi.MutPtr<()>;
+    @c_symbol("aorta_prev_emit_log") fn chain() -> std.ffi.MutPtr<u64>;
 }
 
 @pg.init
-pub fn start() needs { pgsys.Raw, Entries } fails { pgood.Error } {
+pub fn start() needs { pgsys.Raw, Entries } fails { aorta.Error } {
     let c = pgsys.AllocSetContextCreateInternal(pgsys.Globals.TopMemoryContext().read(), name(), 0, 1024, 8192)?
     let k = std.ffi.MutPtr.from_raw<Kept>(pgsys.MemoryContextAllocZero(c, std.mem.size_of<Kept>())?.raw())
     let text = pgsys.MemoryContextAllocZero(c, 3 * ROOM)?.raw()
@@ -53,9 +53,9 @@ pub fn start() needs { pgsys.Raw, Entries } fails { pgood.Error } {
     }
     pgsys.MemoryContextSetIdentifier(c, std.ffi.MutPtr.from_raw(k.raw()))?
 }
-priv fn early(k: std.ffi.MutPtr<Kept>, move e: pgood.Error) needs { pgsys.Raw } {
-    if e.state == pgood.INTERNAL_ERROR { k.write(Kept { early: k.read().early + 1, ..k.read() }) }
-    pgood.discard(move e)
+priv fn early(k: std.ffi.MutPtr<Kept>, move e: aorta.Error) needs { pgsys.Raw } {
+    if e.state == aorta.INTERNAL_ERROR { k.write(Kept { early: k.read().early + 1, ..k.read() }) }
+    aorta.discard(move e)
 }
 
 pub const COUNT: i32 = 0
@@ -71,7 +71,7 @@ pub fn on_log(e: u64) needs { pgsys.Raw, Entries } {
     if k.is_null() { return }
     let d = std.ffi.MutPtr.from_raw<pgsys.ErrorData>(e).read()
     k.write(Kept { messages: k.read().messages + 1, level: d.elevel, state: d.sqlerrcode, ..k.read() })
-    let text = pgood.c_text(d.message.raw())
+    let text = aorta.c_text(d.message.raw())
     if k.read().hook == REPLAY && text == "replay" { replay_in_hook(); return }
     put(k.read().last, text)
     if k.read().hook == TRAP { let _ = [1i32][text.len() + 1] }

@@ -1,9 +1,9 @@
 /// Released versions, and the upgrades from them (04, section 11).
-namespace pgood
+namespace aorta
 
 @derive(std.Json) priv struct ReleaseEvent { format: u32, event: str, version: str, did: str, file: str }
 
-priv fn other_sql(c: schema.Control) -> str { "${c.version} has been released with other SQL. Raise `version` in pgood.toml, and `pgood upgrade` writes the script for those who have ${c.version}" }
+priv fn other_sql(c: schema.Control) -> str { "${c.version} has been released with other SQL. Raise `version` in aorta.toml, and `aorta upgrade` writes the script for those who have ${c.version}" }
 
 /// The install scripts of this version, one for all majors if they are the same.
 priv fn release_command(directory: Option<str>, json: bool) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
@@ -15,7 +15,7 @@ priv fn release_command(directory: Option<str>, json: bool) -> u8 needs { std.sy
         let m = project.plan(j.p, j.w, i, false, j.paths)?
         match m.past.standing(c.version, m.script) { .Same => {}, .New => known = false, .Other => fail base.Stop { code: 1, why: "pg${i.major}: ${other_sql(c)}" } }
         let missing = m.past.missing(c)
-        if !missing.is_empty() { fail base.Stop { code: 1, why: "${missing[0]} is missing. `pgood upgrade` writes it" } }
+        if !missing.is_empty() { fail base.Stop { code: 1, why: "${missing[0]} is missing. `aorta upgrade` writes it" } }
         if unfinished(m.past, c.version) is .Some(why) { fail base.Stop { code: 1, why } }
         scripts.push((i.major, m.script.clone()))
     }
@@ -29,8 +29,8 @@ priv fn release_command(directory: Option<str>, json: bool) -> u8 needs { std.sy
         base.put("$dir/$file", text)?
         say(if json { "${std.json.encode(ReleaseEvent { format: FORMAT, event: "release", version: c.version.clone(), did: "recorded", file: "sql/released/$file" })}\n" } else { "sql/released/$file\n" })
     }
-    if !json { note("Commit this. For the next release, raise `version` in pgood.toml; `pgood upgrade` then writes the upgrade script.") }
-    if !json { for i in j.installs { if own_with_assertions(j.paths, i)? is .Some(why) { note("To give it to others, `pgood package` needs another Postgres. $why") } } }
+    if !json { note("Commit this. For the next release, raise `version` in aorta.toml; `aorta upgrade` then writes the upgrade script.") }
+    if !json { for i in j.installs { if own_with_assertions(j.paths, i)? is .Some(why) { note("To give it to others, `aorta package` needs another Postgres. $why") } } }
     0
 }
 
@@ -48,8 +48,8 @@ priv fn upgrade_command(only: Option<str>, force: bool, o: InProject) -> u8 need
     let (there, open): (Vec<str>, Option<str>) = ([], .None)
     for i in j.installs {
         let m = project.plan(j.p, j.w, i, true, j.paths)?
-        if m.past.released.is_empty() { fail base.Stop { code: 1, why: "no version of ${c.name} is recorded yet. Do that when you publish one: pgood release" } }
-        if m.past.standing(c.version, m.script) is .Other { fail base.Stop { code: 1, why: "pg${i.major}: ${c.version} has been released with other SQL. Raise `version` in pgood.toml first" } }
+        if m.past.released.is_empty() { fail base.Stop { code: 1, why: "no version of ${c.name} is recorded yet. Do that when you publish one: aorta release" } }
+        if m.past.standing(c.version, m.script) is .Other { fail base.Stop { code: 1, why: "pg${i.major}: ${c.version} has been released with other SQL. Raise `version` in aorta.toml first" } }
         let from = begins(m.past, c, only, force)?
         if from.is_empty() {
             for s in m.past.steps { if s.to == c.version && !there.contains(s.file) { there.push(s.file.clone()) } }
@@ -65,7 +65,7 @@ priv fn upgrade_command(only: Option<str>, force: bool, o: InProject) -> u8 need
         if !o.json {
             note("${std.text.join(there, ", ")} ${if there.len() == 1 { "is" } else { "are" }} there already, and nothing was written.")
             if open is .Some(why) { note("Not finished: $why") }
-            note("`pgood test` runs ${if there.len() == 1 { "it" } else { "them" }} and says whether anything is missing. `pgood upgrade --force` writes anew, and loses what you changed.")
+            note("`aorta test` runs ${if there.len() == 1 { "it" } else { "them" }} and says whether anything is missing. `aorta upgrade --force` writes anew, and loses what you changed.")
         }
         return if open.is_some() { 1 } else { 0 }
     }
@@ -97,7 +97,7 @@ priv fn upgrade_command(only: Option<str>, force: bool, o: InProject) -> u8 need
             for x in wrong { if !x.ran.good() { say("pg${x.major}\n${testing.told(x.ran, c.version, .None)}") } }
         }
     }
-    if !o.json { note(if bad == 0 { "Read it, and commit it. `pgood test` runs it from now on." } else { "Then run `pgood test`, which says what is still different." }) }
+    if !o.json { note(if bad == 0 { "Read it, and commit it. `aorta test` runs it from now on." } else { "Then run `aorta test`, which says what is still different." }) }
     bad
 }
 /// The versions that a script to this one is to begin at.
@@ -106,7 +106,7 @@ priv fn begins(past: project.History, c: schema.Control, only: Option<str>, forc
     if only is .Some(v) {
         let known = v != c.version && ((past.released.any { r => r.0 == v }) || (past.steps.any { s => s.to == v }))
         if !known { fail base.Stop { code: 2, why: "$v is no released version. There is: ${std.text.join([r.0.clone() for r in past.released if r.0 != c.version], ", ")}" } }
-        if there.contains(v) && !force { fail base.Stop { code: 1, why: "sql/${c.name}--$v--${c.version}.sql is there already. To write it anew, and lose what is in it: pgood upgrade $v --force" } }
+        if there.contains(v) && !force { fail base.Stop { code: 1, why: "sql/${c.name}--$v--${c.version}.sql is there already. To write it anew, and lose what is in it: aorta upgrade $v --force" } }
         return [v.clone()]
     }
     let out: Vec<str> = []
@@ -117,7 +117,7 @@ priv fn begins(past: project.History, c: schema.Control, only: Option<str>, forc
 /// Reads both versions in a server, and drafts until nothing more can be done without the author.
 priv fn drafts_for(j: Job, m: project.Plan, i: postgres.Install, from: Vec<str>) -> Vec<Drafted> needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
     let (p, c) = (j.p.clone(), j.p.settings.control.clone())
-    let home = "${p.root}/.pgood/pg${i.major}"
+    let home = "${p.root}/.aorta/pg${i.major}"
     let b = project.bindings(j.paths, i, p.settings.more)?
     std.sys.Fs.with_lock(project.lock_for(p, i.major, true)?, .Exclusive) {
         let built = project.build(p, j.w, m, j.paths, i, b, .Dev)?
@@ -203,7 +203,7 @@ priv fn upgraded_well(p: project.Project, m: project.Plan, paths: base.Paths, i:
         say(testing.told(u, c.version, want))
     }
     // The way of a release can end at a version that is none.
-    for f in missing { if !(from.any { x => f == "sql/${c.name}--${x.0}--${c.version}.sql" }) { bad += 1; say("  FAIL  no upgrade to ${c.version}: write $f\n        `pgood upgrade` writes it for you.\n") } }
+    for f in missing { if !(from.any { x => f == "sql/${c.name}--${x.0}--${c.version}.sql" }) { bad += 1; say("  FAIL  no upgrade to ${c.version}: write $f\n        `aorta upgrade` writes it for you.\n") } }
     if all.len() > bad { say("  upgrade  ${all.len() - bad} passed, from ${std.text.join([from[n].0.clone() for n in 0..all.len() if from[n].1 && all[n].good()], ", ")}   ${seconds((std.sys.Clock.now() - began) / 1_000_000)}\n") }
     if unfinished(m.past, c.version) is .Some(why) { bad += 1; say("  FAIL  $why\n        Then remove the comment.\n") }
     bad == 0

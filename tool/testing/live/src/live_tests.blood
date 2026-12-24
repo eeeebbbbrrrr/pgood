@@ -1,13 +1,13 @@
 namespace live
 
-/// Runs `pgood test` on a project with these arguments: its exit status and what it said.
-fn pgood(project: str, args: Vec<str>) -> (str, str) needs { std.sys.Process, std.sys.Env } {
+/// Runs `aorta test` on a project with these arguments: its exit status and what it said.
+fn aorta(project: str, args: Vec<str>) -> (str, str) needs { std.sys.Process, std.sys.Env } {
     let all: Vec<str> = ["test", "-C", project.clone()]
     for a in args { all.push(a.clone()) }
     command(all)
 }
-/// PGOOD names the program.
-fn command(args: Vec<str>) -> (str, str) needs { std.sys.Process, std.sys.Env } { command_of(std.sys.Env.var("PGOOD") ?? "pgood", args) }
+/// AORTA names the program.
+fn command(args: Vec<str>) -> (str, str) needs { std.sys.Process, std.sys.Env } { command_of(std.sys.Env.var("AORTA") ?? "aorta", args) }
 fn command_of(program: str, args: Vec<str>) -> (str, str) needs { std.sys.Process, std.sys.Env } {
     let argv: Vec<str> = [program.clone()]
     for a in args { argv.push(a.clone()) }
@@ -25,7 +25,7 @@ fn about(report: str, name: str) -> str {
 
 test "each way to go wrong is reported for the test that did" {
     provide { std.sys.SystemProcess, std.sys.SystemEnv } {
-        let (status, out) = pgood("broken", ["--timeout", "1", "-j", "4"])
+        let (status, out) = aorta("broken", ["--timeout", "1", "-j", "4"])
         assert status == "code(1)"
         assert out.contains("server   3 passed, 4 failed, 2 crashed, 2 timed out, 1 not run")
         assert about(out, "fails_with_the_wrong_sqlstate").starts_with("FAILED") && about(out, "fails_with_the_wrong_sqlstate").contains("expected SQLSTATE 22P02, got 22012: division by zero")
@@ -40,15 +40,15 @@ test "each way to go wrong is reported for the test that did" {
 }
 test "tests that pass alone give 0, and what stops at the first failure says so" {
     provide { std.sys.SystemProcess, std.sys.SystemEnv } {
-        assert pgood("broken", ["passes"]).0 == "code(0)"
-        let (status, out) = pgood("broken", ["fails", "-x", "-j", "1"])
+        assert aorta("broken", ["passes"]).0 == "code(0)"
+        let (status, out) = aorta("broken", ["fails", "-x", "-j", "1"])
         assert status == "code(1)" && out.contains("server   0 passed") && out.contains(" not run")
     }
 }
 test "each major has the code that its gates give it" {
     provide { std.sys.SystemProcess, std.sys.SystemEnv } {
         for (major, says) in [("16", "server   2 passed, 3 not for pg16"), ("17", "server   2 passed, 3 not for pg17"), ("18", "server   3 passed, 2 not for pg18")] {
-            let (status, out) = pgood("gated", [major.clone()])
+            let (status, out) = aorta("gated", [major.clone()])
             assert status == "code(0)" && out.contains(says)
             assert out.contains(if major == "17" { "pure     1 passed" } else { "pure     0 passed" })
         }
@@ -82,9 +82,9 @@ fn refused(report: str) -> Vec<str> {
 }
 test "what must not compile does not, for the reason that is written above it" {
     provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
-        assert pgood("misuse", []).0 == "code(0)"            // Blood builds what is used. This has made the workspace.
-        let c = std.sys.argv_command([std.sys.Env.var("PGOOD_BLOOD") ?? "blood", "check", "--all-errors"])
-        c.cwd = "misuse/.pgood/pg18/test-ws"
+        assert aorta("misuse", []).0 == "code(0)"            // Blood builds what is used. This has made the workspace.
+        let c = std.sys.argv_command([std.sys.Env.var("AORTA_BLOOD") ?? "blood", "check", "--all-errors"])
+        c.cwd = "misuse/.aorta/pg18/test-ws"
         c.stdout = .Capture
         c.stderr = .Capture
         let r = try { std.sys.Process.run_status(c)? } catch { _ => { assert false; return } }

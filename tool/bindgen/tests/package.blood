@@ -1,2 +1,2 @@
 /// The bindings of a real server. The generator's own tests, over a few lines of C, are in ../src.
-Package { name: "bindgen_tests", src: "src", ffi: Ffi { symbols: ["pgood_before_needs_fmgr_hook", "get_func_retset", "get_index_isclustered"] }, deps: [Dep { name: "pgsys", allow_ffi: true }] }
+Package { name: "bindgen_tests", src: "src", ffi: Ffi { symbols: ["aorta_before_needs_fmgr_hook", "get_func_retset", "get_index_isclustered"] }, deps: [Dep { name: "pgsys", allow_ffi: true }] }

@@ -133,10 +133,10 @@ test "a contract that does not fit the headers is not used" {
         assert api.contains("/// It never forgets.\npub fn Backend.keeper(a: Lasting<Thing>, b: Option<Lasting<Thing>>) needs { Backend } {")
         assert api.contains("/// The result is a bare address, and may be null: it depends on the weather.\n/// Its contract was read from the C code.\npub fn Backend.depends(a: Thing) -> std.ffi.MutPtr<pgsys.Thing> needs { Backend, pgsys.Raw }")
         // `a` borrows from what it keeps, and from the memory context that is current.
-        assert api.contains("pub fn Backend.holds(mut a: view Thing, b: Thing, cx: MemoryContext) needs { Backend } fails { pgood.Error }")
+        assert api.contains("pub fn Backend.holds(mut a: view Thing, b: Thing, cx: MemoryContext) needs { Backend } fails { aorta.Error }")
         // What only ends the scan cannot fail. What uses it first can, and the error is not lost.
         assert api.lines().any({ l => l.starts_with("pub fn Backend.scan_end(") && !l.contains("fails") })
-        assert api.lines().any({ l => l.starts_with("pub fn Backend.scan_use(") && l.contains("fails { pgood.Error }") })
+        assert api.lines().any({ l => l.starts_with("pub fn Backend.scan_use(") && l.contains("fails { aorta.Error }") })
         assert compile_wrappers(t.path(), s)? == ""
         let report = std.sys.Fs.read_text("${t.path()}/out/report.txt")?
         for (name, why) in [

@@ -8,19 +8,19 @@ root=$(cd "$(dirname "$0")/../.." && pwd); blood=$(cd "$1" && pwd); mkdir -p "$2
 version=$(sed -n 's/^pub const VERSION: str = "\(.*\)"$/\1/p' "$root/tool/base/src/version.blood")
 case $(uname -s)-$(uname -m) in
   Darwin-arm64) host=macos-arm64 ;; Linux-x86_64) host=linux-x86_64 ;; Linux-aarch64) host=linux-arm64 ;;
-  *) echo "there is no PGOOD for $(uname -s) on $(uname -m)" >&2; exit 2 ;; esac
+  *) echo "there is no Aorta for $(uname -s) on $(uname -m)" >&2; exit 2 ;; esac
 [ "$(sed -n 's/^BLOOD_COMMIT=//p' "$root/tool/blood/pin")" = "$(cut -d' ' -f1 "$blood/pin")" ] || { echo "$blood is not the Blood that tool/blood/pin names" >&2; exit 2; }
 
-name=pgood-$version-$host; to=$out/$name; rm -rf "$to"; mkdir -p "$to/bin" "$to/tool/bindgen" "$to/licenses/blood"
+name=aorta-$version-$host; to=$out/$name; rm -rf "$to"; mkdir -p "$to/bin" "$to/tool/bindgen" "$to/licenses/blood"
 # Without BLOOD_CPU the program would need AVX2 on x86-64.
-(cd "$root/tool" && "$blood/blood" pkg fetch >/dev/null && BLOOD_CPU=generic "$blood/blood" build pgood.main --release -o "$to/bin/pgood")
+(cd "$root/tool" && "$blood/blood" pkg fetch >/dev/null && BLOOD_CPU=generic "$blood/blood" build aorta.main --release -o "$to/bin/aorta")
 # Only what git has, so that nothing else of a developer's checkout gets in.
 files() { if [ -e "$root/.git" ]; then git -C "$root" ls-files "$@"; else (cd "$root" && find "$@" -type f); fi; }
-files runtime/c runtime/pgood runtime/testing rules templates tool/bindgen/base | (cd "$root" && tar cf - -T -) | tar xf - -C "$to"
+files runtime/c runtime/aorta runtime/testing rules templates tool/bindgen/base | (cd "$root" && tar cf - -T -) | tar xf - -C "$to"
 # The file times in Blood's store say that it has been checked, so they must stay as they are.
 mkdir "$to/blood"; cp -Rp "$blood/blood" "$blood/std-store" "$blood/share" "$blood/pin" "$to/blood"
 mkdir -p "$to/blood/src/pkg/verify"; cp "$blood"/src/pkg/verify/*.blood "$to/blood/src/pkg/verify"; rm "$to"/blood/src/pkg/verify/*_tests.blood
-cp "$root/LICENSE" "$to/licenses/PGOOD"; cp "$blood/LICENSE" "$blood/THIRD-PARTY-NOTICES.md" "$blood/UNICODE-LICENSE.txt" "$to/licenses/blood"
+cp "$root/LICENSE" "$to/licenses/Aorta"; cp "$blood/LICENSE" "$blood/THIRD-PARTY-NOTICES.md" "$blood/UNICODE-LICENSE.txt" "$to/licenses/blood"
 echo "$version" > "$to/VERSION"
 
 if grep -rlaE "$root/|$blood/|${HOME:-/nowhere}/" "$to"; then echo "these files name a directory of this machine" >&2; exit 1; fi

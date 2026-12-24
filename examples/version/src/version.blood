@@ -8,19 +8,19 @@ namespace version
 @repr(C) @derive(Copy, Eq, Ord, Show) pub struct Version { pub major: i32, pub minor: i32, pub patch: i32 }
 
 /// Missing parts are 0: `2.1` is `2.1.0`.
-impl pgood.InOut for Version {
-    fn parse(text: str) -> Version fails { pgood.Error } {
+impl aorta.InOut for Version {
+    fn parse(text: str) -> Version fails { aorta.Error } {
         let n: Vec<i32> = []
-        for part in text.split(".") { n.push(std.num.parse_i32(part) catch { _ => fail pgood.bad_input("version", text) }) }
-        if n.len() > 3 || (n.any { x => x < 0 }) { fail pgood.bad_input("version", text) }
+        for part in text.split(".") { n.push(std.num.parse_i32(part) catch { _ => fail aorta.bad_input("version", text) }) }
+        if n.len() > 3 || (n.any { x => x < 0 }) { fail aorta.bad_input("version", text) }
         while n.len() < 3 { n.push(0) }
         Version { major: n[0], minor: n[1], patch: n[2] }
     }
     fn print(v: Version) -> str { "${v.major}.${v.minor}.${v.patch}" }
 }
-impl pgood.Binary for Version {
-    fn recv(b: [u8]) -> Version fails { pgood.Error } {
-        if b.len() != 12 { fail pgood.Error.new(pgsys.ERRCODE_INVALID_BINARY_REPRESENTATION, "a version has 12 bytes, not ${b.len()}") }
+impl aorta.Binary for Version {
+    fn recv(b: [u8]) -> Version fails { aorta.Error } {
+        if b.len() != 12 { fail aorta.Error.new(pgsys.ERRCODE_INVALID_BINARY_REPRESENTATION, "a version has 12 bytes, not ${b.len()}") }
         Version { major: std.bytes.load_u32_be(b, 0).to_i32(), minor: std.bytes.load_u32_be(b, 4).to_i32(), patch: std.bytes.load_u32_be(b, 8).to_i32() }
     }
     fn send(v: Version) -> Vec<u8> {
@@ -40,9 +40,9 @@ pub fn fits(v: Version, wanted: Version) -> bool { v.major == wanted.major && !(
 @derive(Eq, Ord, bind.Pack) pub struct Release { pub name: str, pub changes: Vec<str> }
 
 /// `name: change, change`
-impl pgood.InOut for Release {
-    fn parse(text: str) -> Release fails { pgood.Error } {
-        let at = text.find(":") catch { _ => fail pgood.bad_input("release", text) }
+impl aorta.InOut for Release {
+    fn parse(text: str) -> Release fails { aorta.Error } {
+        let at = text.find(":") catch { _ => fail aorta.bad_input("release", text) }
         let list = text[at + 1..text.len()].clone()
         Release { name: text[0..at].trim().clone(), changes: [c.trim().clone() for c in list.split(",")] }
     }
@@ -65,41 +65,41 @@ test "what is printed is read again" {
     assert Version.parse("2.1")?.print() == "2.1.0"
     for t in ["", "1..2", "1.2.3.4", "-1.0", "one"] { assert (try { Version.parse(t)?.print() } catch { e => e.sqlstate() }) == "22P02" }
 }
-@pg.test pub fn order() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select array_agg(v order by v) from unnest('{1.10.2,1.9,2.0}'::version[]) v")? == "{1.9.0,1.10.2,2.0.0}"
-    assert pgood.testing.Server.value("select '1.9'::version < '1.10' and '1.9'::version = '1.9.0' and '2'::version ~> '1.9' is false")? == "t"
+@pg.test pub fn order() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select array_agg(v order by v) from unnest('{1.10.2,1.9,2.0}'::version[]) v")? == "{1.9.0,1.10.2,2.0.0}"
+    assert aorta.testing.Server.value("select '1.9'::version < '1.10' and '1.9'::version = '1.9.0' and '2'::version ~> '1.9' is false")? == "t"
 }
 /// The default classes make indexes, `GROUP BY` and hash joins work.
-@pg.test pub fn indexes() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create temp table t as select ('1.' || n % 100 || '.' || n / 100)::version as v from generate_series(0, 9999) n")?
-    pgood.testing.Server.run("create index on t (v)")?
-    pgood.testing.Server.run("create index on t using hash (v)")?
-    pgood.testing.Server.run("set local enable_seqscan = off")?
-    assert pgood.testing.Server.plan("select from t where v = '1.7.3'")?.contains("Index")
-    assert pgood.testing.Server.value("select count(*) from t where v >= '1.99'")? == "100"
-    assert pgood.testing.Server.value("select count(*) from t where v = '1.7.3'")? == "1"
-    assert pgood.testing.Server.value("select count(distinct v) from t a join t b using (v)")? == "10000"
-    assert pgood.testing.Server.value("select bool_and(amvalidate(oid)) from pg_opclass where opcintype = 'version'::regtype")? == "t"
+@pg.test pub fn indexes() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create temp table t as select ('1.' || n % 100 || '.' || n / 100)::version as v from generate_series(0, 9999) n")?
+    aorta.testing.Server.run("create index on t (v)")?
+    aorta.testing.Server.run("create index on t using hash (v)")?
+    aorta.testing.Server.run("set local enable_seqscan = off")?
+    assert aorta.testing.Server.plan("select from t where v = '1.7.3'")?.contains("Index")
+    assert aorta.testing.Server.value("select count(*) from t where v >= '1.99'")? == "100"
+    assert aorta.testing.Server.value("select count(*) from t where v = '1.7.3'")? == "1"
+    assert aorta.testing.Server.value("select count(distinct v) from t a join t b using (v)")? == "10000"
+    assert aorta.testing.Server.value("select bool_and(amvalidate(oid)) from pg_opclass where opcintype = 'version'::regtype")? == "t"
 }
-@pg.test pub fn binary() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select version_send('1.2.258')")? == "\\x000000010000000200000102"
-    let file = pgood.testing.Server.value("select current_setting('data_directory') || '/version.bin'")?
-    pgood.testing.Server.run("create temp table t as select '1.2.258'::version as v")?
-    pgood.testing.Server.run("copy t to '$file' (format binary)")?
-    pgood.testing.Server.run("copy t from '$file' (format binary)")?
-    assert pgood.testing.Server.value("select array_agg(v) from t")? == "{1.2.258,1.2.258}"
+@pg.test pub fn binary() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select version_send('1.2.258')")? == "\\x000000010000000200000102"
+    let file = aorta.testing.Server.value("select current_setting('data_directory') || '/version.bin'")?
+    aorta.testing.Server.run("create temp table t as select '1.2.258'::version as v")?
+    aorta.testing.Server.run("copy t to '$file' (format binary)")?
+    aorta.testing.Server.run("copy t from '$file' (format binary)")?
+    assert aorta.testing.Server.value("select array_agg(v) from t")? == "{1.2.258,1.2.258}"
 }
-@pg.test pub fn bad_literals() needs { pgood.testing.Server } fails { pgood.Error } {
-    let e = pgood.testing.Server.error("select 'x.1'::version")?
+@pg.test pub fn bad_literals() needs { aorta.testing.Server } fails { aorta.Error } {
+    let e = aorta.testing.Server.error("select 'x.1'::version")?
     assert e.sqlstate() == "22P02" && e.message == "invalid input syntax for type version: \"x.1\""
 }
 /// `pg_input_is_valid` asks without an error, and COPY can skip bad lines.
 @pg.only(min: 16)
-@pg.test pub fn bad_literals_without_an_error() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select pg_input_is_valid('x.1', 'version') or not pg_input_is_valid('1.1', 'version')")? == "f"
+@pg.test pub fn bad_literals_without_an_error() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select pg_input_is_valid('x.1', 'version') or not pg_input_is_valid('1.1', 'version')")? == "f"
 }
-@pg.test pub fn releases() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select 'spring: faster, smaller'::release + 'nicer'")? == "spring: faster, smaller, nicer"
-    pgood.testing.Server.run("create temp table r as select ('big:' || repeat('x', 100000))::release as r")?
-    assert pgood.testing.Server.value("select length((r + 'y')::text) from r")? == "100008"
+@pg.test pub fn releases() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select 'spring: faster, smaller'::release + 'nicer'")? == "spring: faster, smaller, nicer"
+    aorta.testing.Server.run("create temp table r as select ('big:' || repeat('x', 100000))::release as r")?
+    assert aorta.testing.Server.value("select length((r + 'y')::text) from r")? == "100008"
 }

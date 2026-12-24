@@ -2,7 +2,7 @@ namespace wrong
 
 pub struct Rows { pub n: u64 }
 pub layer OnRow: callbacks.table_index_build_scan_callback {
-    fn call(index: pgapi.Relation, tid: pgapi.ItemPointer, values: pgapi.Datum_pointer, isnull: pgapi.bool_pointer, alive: bool) fails { pgood.Error } { }
+    fn call(index: pgapi.Relation, tid: pgapi.ItemPointer, values: pgapi.Datum_pointer, isnull: pgapi.bool_pointer, alive: bool) fails { aorta.Error } { }
 }
 
-// check src/wrong.blood:4:1: table_index_build_scan_callback needs one more parameter at its end, for your own state: `mut state: T`, with a type of yours. pgood takes the type from there [PG0108]
+// check src/wrong.blood:4:1: table_index_build_scan_callback needs one more parameter at its end, for your own state: `mut state: T`, with a type of yours. aorta takes the type from there [PG0108]

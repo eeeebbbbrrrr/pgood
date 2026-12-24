@@ -2,13 +2,13 @@
 namespace bloodstore
 
 @pg.fn(immutable, parallel_safe, strict)
-pub fn bloodstore_subscript(cx: pgood.Context, _unused: std.ffi.MutPtr<()>) -> std.ffi.MutPtr<pgsys.SubscriptRoutines> needs { pgapi.SubscriptRoutines_table, pgsys.Raw } fails { pgood.Error } {
+pub fn bloodstore_subscript(cx: aorta.Context, _unused: std.ffi.MutPtr<()>) -> std.ffi.MutPtr<pgsys.SubscriptRoutines> needs { pgapi.SubscriptRoutines_table, pgsys.Raw } fails { aorta.Error } {
     // Of a map that is NULL every value is NULL, and no key makes reading fail. Assigning to a key that is NULL does.
     cx.place(pgapi.SubscriptRoutines_table.fill(pgsys.SubscriptRoutines { fetch_strict: true, fetch_leakproof: true, ..cx.zeroed<pgsys.SubscriptRoutines>()?.read() }))?
 }
 pub layer Subscript: pgapi.SubscriptRoutines_calls needs { pgapi.SubscriptExecSteps_table, pgsys.Raw } {
     /// There is one subscript, and it is a text. So is what it gives.
-    fn transform(sbsref: pgapi.SubscriptingRef, indirection: pgapi.List, pstate: pgapi.ParseState, isSlice: bool, isAssignment: bool) fails { pgood.Error } {
+    fn transform(sbsref: pgapi.SubscriptingRef, indirection: pgapi.List, pstate: pgapi.ParseState, isSlice: bool, isAssignment: bool) fails { aorta.Error } {
         let (s, p, text) = (sbsref.raw(), pstate.raw(), pgsys.Oid { v: pgsys.TEXTOID.to_u32() })
         if isSlice || indirection.raw().read().length != 1 { fail wrong_at(p, std.ffi.MutPtr.from_raw(indirection.raw().raw()), pgsys.ERRCODE_FEATURE_NOT_SUPPORTED, "bloodstore allows only one subscript")? }
         let written = std.ffi.MutPtr.from_raw<pgsys.A_Indices>(pgsys.list_nth(indirection.raw(), 0)?.raw()).read().uidx
@@ -22,38 +22,38 @@ pub layer Subscript: pgapi.SubscriptRoutines_calls needs { pgapi.SubscriptExecSt
     }
 }
 /// A mistake in the statement, at the place where this expression is.
-fn wrong_at(p: std.ffi.MutPtr<pgsys.ParseState>, e: std.ffi.MutPtr<pgsys.Node>, state: i32, message: view str) -> pgood.Error needs { pgsys.Raw } fails { pgood.Error } {
-    pgood.Error.new(state, message).located(p, pgsys.exprLocation(e)?)?
+fn wrong_at(p: std.ffi.MutPtr<pgsys.ParseState>, e: std.ffi.MutPtr<pgsys.Node>, state: i32, message: view str) -> aorta.Error needs { pgsys.Raw } fails { aorta.Error } {
+    aorta.Error.new(state, message).located(p, pgsys.exprLocation(e)?)?
 }
 
-pub layer Steps: pgapi.SubscriptExecSteps_calls needs { pgsys.Raw, pgood.Mem } {
-    fn sbs_fetch(state: pgapi.ExprState, op: pgapi.ExprEvalStep, econtext: pgapi.ExprContext) fails { pgood.Error } {
-        let ((step, s), here) = (opened_step(op), pgood.here())
+pub layer Steps: pgapi.SubscriptExecSteps_calls needs { pgsys.Raw, aorta.Mem } {
+    fn sbs_fetch(state: pgapi.ExprState, op: pgapi.ExprEvalStep, econtext: pgapi.ExprContext) fails { aorta.Error } {
+        let ((step, s), here) = (opened_step(op), aorta.here())
         let cx = here.cx()
-        match value_of(cx, Store.stored_from_datum(cx, step.resvalue.read())?, pgood.Text.from_datum(cx, s.upperindex.read()).as_str()?)? {
+        match value_of(cx, Store.stored_from_datum(cx, step.resvalue.read())?, aorta.Text.from_datum(cx, s.upperindex.read()).as_str()?)? {
             .Some(value) => step.resvalue.write(cx.text(value)?.datum())
             .None => step.resnull.write(true)
         }
     }
 }
 /// Postgres does without this one if it is not there.
-pub layer Check: pgapi.SubscriptExecSteps_sbs_check_subscripts_calls needs { pgsys.Raw, pgood.Mem } {
+pub layer Check: pgapi.SubscriptExecSteps_sbs_check_subscripts_calls needs { pgsys.Raw, aorta.Mem } {
     /// Whether there is anything to do.
-    fn sbs_check_subscripts(state: pgapi.ExprState, op: pgapi.ExprEvalStep, econtext: pgapi.ExprContext) -> bool fails { pgood.Error } {
+    fn sbs_check_subscripts(state: pgapi.ExprState, op: pgapi.ExprEvalStep, econtext: pgapi.ExprContext) -> bool fails { aorta.Error } {
         let (step, s) = opened_step(op)
         if !s.upperindexnull.read() { return true }
-        if s.isassignment { fail pgood.Error.new(pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, "bloodstore subscript in assignment must not be null") }
+        if s.isassignment { fail aorta.Error.new(pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, "bloodstore subscript in assignment must not be null") }
         step.resnull.write(true)
         false
     }
 }
-pub layer Assign: pgapi.SubscriptExecSteps_sbs_assign_calls needs { pgsys.Raw, pgood.Mem } {
+pub layer Assign: pgapi.SubscriptExecSteps_sbs_assign_calls needs { pgsys.Raw, aorta.Mem } {
     /// A map that is NULL becomes one with this pair.
-    fn sbs_assign(state: pgapi.ExprState, op: pgapi.ExprEvalStep, econtext: pgapi.ExprContext) fails { pgood.Error } {
-        let ((step, s), here) = (opened_step(op), pgood.here())
+    fn sbs_assign(state: pgapi.ExprState, op: pgapi.ExprEvalStep, econtext: pgapi.ExprContext) fails { aorta.Error } {
+        let ((step, s), here) = (opened_step(op), aorta.here())
         let cx = here.cx()
-        let value: Option<view str> = if s.replacenull { .None } else { .Some(pgood.Text.from_datum(cx, s.replacevalue).as_str()?) }
-        let pair = Store.one(pgood.Text.from_datum(cx, s.upperindex.read()).as_str()?, value)
+        let value: Option<view str> = if s.replacenull { .None } else { .Some(aorta.Text.from_datum(cx, s.replacevalue).as_str()?) }
+        let pair = Store.one(aorta.Text.from_datum(cx, s.upperindex.read()).as_str()?, value)
         let old = if step.resnull.read() { Store { ends: [], text: "" } } else { Store.from_datum(cx, step.resvalue.read())? }
         step.resvalue.write(old.with(pair.view()).store(cx)?.datum())
         step.resnull.write(false)

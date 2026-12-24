@@ -26,10 +26,10 @@ select step, number from way_to_one(6) where step < 4;
 
 ## What it shows
 
-About PGOOD:
+About Aorta:
 
 - **Sets on demand.** `@pg.series` goes on a struct with `start` and `next`. In the list of a `SELECT`, `LIMIT 8` makes eight rows and no more. In `FROM`, Postgres collects the whole set first, as it does for any function. For the simpler form, which makes all rows at once, see [`words`](../words).
-- **State between rows** is the struct. PGOOD keeps it from call to call, and drops it after the last row or when the query stops early.
+- **State between rows** is the struct. Aorta keeps it from call to call, and drops it after the last row or when the query stops early.
 - **Default arguments.** `@pg.arg(default: "''")` gives `prefix` one in SQL.
 
 About [Blood](https://blood-lang.org):
@@ -40,37 +40,37 @@ About [Blood](https://blood-lang.org):
 
 ## Before you start
 
-You need `pgood` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
+You need `aorta` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
 
 ```sh
-pgood init 18
+aorta init 18
 ```
 
 ## Run it
 
 ```sh
 cd examples/numbers
-pgood run
+aorta run
 ```
 
 This builds the extension, creates it in a development server that belongs to this checkout, and opens `psql`. Try the statements above. The first build takes about a minute, later ones seconds.
 
 ```sh
-pgood run -c "select fibonacci() limit 8"  # one statement, without psql
-pgood run 17                               # on another major, after `pgood init 17`
-pgood stop                                 # stop the server
+aorta run -c "select fibonacci() limit 8"  # one statement, without psql
+aorta run 17                               # on another major, after `aorta init 17`
+aorta stop                                 # stop the server
 ```
 
 ## Test it
 
 ```sh
-pgood test
+aorta test
 ```
 
 This runs the tests at the end of the source file: those marked `test` without a server, and those marked `@pg.test` in a server that is made for the run and removed after it. The development server is not touched.
 
 ```sh
-pgood test columns    # only tests with "columns" in their name
-pgood test all        # on Postgres 15 to 19, after `pgood init all`
-pgood test --release  # with the build that `pgood install` makes
+aorta test columns    # only tests with "columns" in their name
+aorta test all        # on Postgres 15 to 19, after `aorta init all`
+aorta test --release  # with the build that `aorta install` makes
 ```

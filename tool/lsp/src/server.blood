@@ -1,13 +1,13 @@
-/// `pgood lsp`. One task reads what the editor says, one checks, and one answers, so that a check never holds up an answer.
+/// `aorta lsp`. One task reads what the editor says, one checks, and one answers, so that a check never holds up an answer.
 ///
 /// `blood lsp` was tried first: it knows no `@pg` annotation and completes nothing, and after each change it reads all of
-/// the bindings again, which takes seconds and gigabytes. So mistakes come from `pgood check`, in a copy of the project with
+/// the bindings again, which takes seconds and gigabytes. So mistakes come from `aorta check`, in a copy of the project with
 /// the text that is not saved yet, and names from the bindings themselves.
 namespace lsp
 
 /// A project whose text has changed.
 pub struct Job { root: str, files: Vec<(str, str)> }
-/// What `pgood check --json` prints on a line: a mistake, or why it could not check.
+/// What `aorta check --json` prints on a line: a mistake, or why it could not check.
 @derive(std.Json) priv struct Finding { file: str, line: u64, column: u64, code: str, message: str, more: Vec<str> }
 @derive(std.Json) priv struct Trouble { event: str, message: str }
 pub enum News {
@@ -68,7 +68,7 @@ priv fn talk(news: std.sync.Channel<News>, jobs: std.sync.Channel<Job>, major: O
             .Learned { root, names } => { d.names.insert(root, move names) }
             .Checked { root, files, findings, why } => {
                 // Something that is not a mistake in the code, such as a Postgres that is missing, is said once.
-                if !why.is_empty() && why != told { send(notice("window/showMessage", std.json.encode(Said { kind: 2, message: "pgood: $why" }))) }
+                if !why.is_empty() && why != told { send(notice("window/showMessage", std.json.encode(Said { kind: 2, message: "aorta: $why" }))) }
                 told = why
                 // The text may have changed since the check began.
                 let text = d.files.get_cloned(root) ?? files.clone()
@@ -92,9 +92,9 @@ priv fn talk(news: std.sync.Channel<News>, jobs: std.sync.Channel<Job>, major: O
                 }
                 if m.method.is_empty() { continue }
                 send(match m.method {
-                    "initialize" => answer(m.id, "{\"capabilities\":$ABILITIES,\"serverInfo\":{\"name\":\"pgood\",\"version\":\"${base.VERSION}\"}}")
+                    "initialize" => answer(m.id, "{\"capabilities\":$ABILITIES,\"serverInfo\":{\"name\":\"aorta\",\"version\":\"${base.VERSION}\"}}")
                     "shutdown" => answer(m.id, "null")
-                    _ => match d.answer(m.method, m.params) { .Some(r) => answer(m.id, r), .None => refusal(m.id, -32601, "pgood lsp does not know ${m.method}") }
+                    _ => match d.answer(m.method, m.params) { .Some(r) => answer(m.id, r), .None => refusal(m.id, -32601, "aorta lsp does not know ${m.method}") }
                 })
             }
         }
@@ -140,10 +140,10 @@ priv fn heard(m: Message, mut d: Desk, jobs: std.sync.Channel<Job>) needs { std.
     let path = path_of(uri)
     let folder = std.sys.Fs.resolve(base.above(path)) catch { _ => return }
     let root = folder.clone()
-    while !(std.sys.Fs.exists("$root/pgood.toml") ?? false) { let up = base.above(root); if up == root { return }; root = up }
+    while !(std.sys.Fs.exists("$root/aorta.toml") ?? false) { let up = base.above(root); if up == root { return }; root = up }
     let full = "$folder/${path[(path.rfind("/") ?? 0) + 1..path.len()]}"
     // The bindings and other generated files can be read, and are not the author's.
-    if full.starts_with("$root/.pgood/") { return }
+    if full.starts_with("$root/.aorta/") { return }
     d.open.insert(uri, Open { root: root.clone(), rel: full[root.len() + 1..full.len()].clone(), version, text: t })
     d.gather(root, jobs)
 }
@@ -168,7 +168,7 @@ priv fn Desk.gather(mut d: Desk, root: str, jobs: std.sync.Channel<Job>) needs {
 priv fn by_file(root: str, files: Vec<(str, str)>, findings: Vec<Finding>, d: Desk, major: Option<u32>) -> Vec<(str, Vec<Diagnostic>)> {
     let out: Vec<(str, Vec<Diagnostic>)> = []
     let settings = ""
-    for (rel, text) in files { if rel == "pgood.toml" { settings = text.clone() } }
+    for (rel, text) in files { if rel == "aorta.toml" { settings = text.clone() } }
     let m = match major { .Some(v) => v, .None => (project.settings_of(settings) catch { _ => project.Settings { versions: [], usual: 0 } }).usual }
     for (rel, text) in files {
         let all: Vec<Diagnostic> = []
@@ -252,11 +252,11 @@ priv fn learn(root: str, mut known: Set<str>, news: std.sync.Channel<News>, path
     known.insert(root.clone())
     let _ = news.send(News.Learned { root: root.clone(), names: move names })
 }
-priv fn copy_of(root: str) -> str { "$root/.pgood/editor" }
+priv fn copy_of(root: str) -> str { "$root/.aorta/editor" }
 priv fn check(j: Job, own: str, major: Option<u32>, jobs: std.sync.Channel<Job>, mut waiting: Vec<Job>, can_stop: bool) -> (Vec<Finding>, str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError, Outdated } {
     let copy = copy_of(j.root)
     std.sys.Fs.make_dir_all(copy)?
-    base.put("${j.root}/.pgood/.gitignore", "*\n")?
+    base.put("${j.root}/.aorta/.gitignore", "*\n")?
     let names: Set<str> = Set.new()
     for (rel, text) in j.files { names.insert(rel.clone()); std.sys.Fs.make_dir_all(base.above("$copy/$rel"))?; base.put("$copy/$rel", text)? }
     for f in base.files_in(copy)? { if !names.contains(f) && f != "package.lock" { std.sys.Fs.remove("$copy/$f")? } }
@@ -277,8 +277,8 @@ priv fn check(j: Job, own: str, major: Option<u32>, jobs: std.sync.Channel<Job>,
 }
 /// The names of the bindings in the copy's workspace, and those of `std`.
 priv fn names_for(root: str, paths: base.Paths, major: Option<u32>) -> index.Names needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
-    let m = match major { .Some(v) => v, .None => project.settings_of(base.read("$root/pgood.toml")?)?.usual }
-    let at = "${copy_of(root)}/.pgood/pg$m"
+    let m = match major { .Some(v) => v, .None => project.settings_of(base.read("$root/aorta.toml")?)?.usual }
+    let at = "${copy_of(root)}/.aorta/pg$m"
     // The second is there if the project has had mistakes in its annotations from the start.
     index.names_in("$at/${if std.sys.Fs.exists("$at/ws/pgsys/src")? { "ws" } else { "alone-ws" }}/pgsys/src", paths, true)?
 }

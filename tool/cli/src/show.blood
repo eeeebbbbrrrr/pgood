@@ -1,32 +1,32 @@
-/// `pgood show`: how to use one of the names that an extension can.
-namespace pgood
+/// `aorta show`: how to use one of the names that an extension can.
+namespace aorta
 
 /// How many names it lists when it is not sure.
 priv const LISTED: u64 = 40
 /// Where Blood describes its own library.
-priv const OF_BLOOD: str = "This is of Blood's own library: `pgood show std` prints its everyday part, `pgood show std.text` what a namespace has.\nBlood's guide: https://github.com/anomalyco/blood/tree/HEAD/docs/guide"
+priv const OF_BLOOD: str = "This is of Blood's own library: `aorta show std` prints its everyday part, `aorta show std.text` what a namespace has.\nBlood's guide: https://github.com/anomalyco/blood/tree/HEAD/docs/guide"
 
 priv fn show_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
     let majors = [w.clone() for w in words if major_in(w) is .Some(_)]
     let asked = [w.clone() for w in words if major_in(w) is .None]
-    if asked.is_empty() { fail base.Stop { code: 2, why: "show what? For example: pgood show table_open" } }
+    if asked.is_empty() { fail base.Stop { code: 2, why: "show what? For example: aorta show table_open" } }
     let paths = base.paths()?
     let i = install_to_show(majors, o.directory)?
     let rules_in = base.above(paths.rules)
     let contracts = index.Contracts { inferred: base.read("$rules_in/contracts.jsonl")?, reviewed: base.read("$rules_in/reviewed.jsonl")? }
     // In a project, also what its [bindings] add.
-    let more = if std.sys.Fs.exists("${o.directory ?? "."}/pgood.toml")? { project.find_project(o.directory ?? ".")?.settings.more.clone() } else { bindgen.More {} }
+    let more = if std.sys.Fs.exists("${o.directory ?? "."}/aorta.toml")? { project.find_project(o.directory ?? ".")?.settings.more.clone() } else { bindgen.More {} }
     let dir = "${project.bindings(paths, i, more)?.dir}/src"
     let x = index.names_in(dir, paths, false)?
     let library: Option<index.Names> = .None
     let left = index.Left { macros: base.read("$dir/../macros.txt")?, report: base.read("$dir/../report.txt")?, instead: base.read("$rules_in/instead.txt")? }
     let missing = false
     for a in asked {
-        if a == "pgood" { say(x.reference()); continue }
+        if a == "aorta" { say(x.reference()); continue }
         if index.annotation(a) is .Some(text) { say(text); continue }
         if a == "std" { say("${base.output_of("blood guide", [paths.blood.clone(), "guide", "std"], "")?}\n$OF_BLOOD\n"); continue }
         let these = x.named(a)
-        // `Vec`, `sort_by` or `std.text.join`: Blood's own library, read only for what neither Postgres nor pgood has.
+        // `Vec`, `sort_by` or `std.text.join`: Blood's own library, read only for what neither Postgres nor aorta has.
         if these.is_empty() {
             if library is .None { let l = index.Names {}; l.read_map(index.library_map(dir, paths)?); library = .Some(l) }
             if library is .Some(l) {
@@ -58,10 +58,10 @@ priv fn show_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host }
         }
         let macros = left.like(a)
         if near.is_empty() && macros.len() == 1 { if left.about(macros[0]) is .Some(u) { say(if o.json { "${std.json.encode(u)}\n" } else { u.text() }); continue } }
-        if near.is_empty() && macros.is_empty() { missing = true; let _ = gave_up(1, "Postgres ${i.major} has no `$a`, and neither has pgood. A part of a name is enough: pgood show tuple"); continue }
+        if near.is_empty() && macros.is_empty() { missing = true; let _ = gave_up(1, "Postgres ${i.major} has no `$a`, and neither has aorta. A part of a name is enough: aorta show tuple"); continue }
         list(near, o.json)
         let unknown = [m.clone() for m in macros if !(near.any { n => n.last() == m })]
-        if !unknown.is_empty() && !o.json { note("Not bound, but in the headers: ${std.text.join(unknown[0..std.num.min(unknown.len(), 12)].to_vec(), ", ")}${if unknown.len() > 12 { " and ${unknown.len() - 12} more" } else { "" }}. pgood show NAME says what takes the place of one") }
+        if !unknown.is_empty() && !o.json { note("Not bound, but in the headers: ${std.text.join(unknown[0..std.num.min(unknown.len(), 12)].to_vec(), ", ")}${if unknown.len() > 12 { " and ${unknown.len() - 12} more" } else { "" }}. aorta show NAME says what takes the place of one") }
     }
     if missing { 1 } else { 0 }
 }
@@ -82,9 +82,9 @@ priv fn major_in(w: str) -> Option<u32> { let n = std.num.parse_u64(w.strip_pref
 /// The major that is named, or else that of the project here, or else the newest that is set up.
 priv fn install_to_show(majors: Vec<str>, directory: Option<str>) -> postgres.Install needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
     if !majors.is_empty() { return installs_for([major_in(majors[0]) ?? 0])?[0].clone() }
-    if std.sys.Fs.exists("${directory ?? "."}/pgood.toml")? { return installs_for([project.find_project(directory ?? ".")?.settings.usual])?[0].clone() }
+    if std.sys.Fs.exists("${directory ?? "."}/aorta.toml")? { return installs_for([project.find_project(directory ?? ".")?.settings.usual])?[0].clone() }
     let have = postgres.installs(known_configs([])?)?
-    if have.is_empty() { fail base.Stop { code: 3, why: "no install of Postgres. Build one: pgood init 18" } }
+    if have.is_empty() { fail base.Stop { code: 3, why: "no install of Postgres. Build one: aorta init 18" } }
     let best = have[0].clone()
     for i in have { if i.major > best.major && i.major < 19 { best = i.clone() } }
     best

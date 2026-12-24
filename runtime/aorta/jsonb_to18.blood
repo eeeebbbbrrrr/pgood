@@ -1,0 +1,7 @@
+/// `pushJsonbValue` as it was up to 18.
+namespace aorta
+
+/// The value with its keys sorted, ready for `JsonbValueToJsonb`. It must be a list or an object.
+priv fn pushed(v: std.ffi.MutPtr<pgsys.JsonbValue>) -> std.ffi.MutPtr<pgsys.JsonbValue> needs { pgsys.Raw } fails { Error } {
+    pgsys.pushJsonbValue(std.ffi.MutPtr.from_raw(pgsys.palloc0(8)?.raw()), pgsys.WJB_ELEM, v)?
+}

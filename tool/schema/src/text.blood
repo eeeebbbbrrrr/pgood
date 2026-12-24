@@ -1,4 +1,4 @@
-/// SQL that an author wrote. PGOOD reads quotes, comments, parentheses and statement ends in it, and nothing else.
+/// SQL that an author wrote. Aorta reads quotes, comments, parentheses and statement ends in it, and nothing else.
 namespace schema
 
 /// `depth` is of parentheses at the end. `closed`: the last thing outside comments was a `;`.

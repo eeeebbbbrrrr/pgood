@@ -2,25 +2,25 @@
 namespace runtime_tests
 
 pub struct Seen { pub words: Vec<str> }
-@pg.fn pub fn seen_in_query(mut c: pgood.Cache<Seen>, w: str) -> i32 {
+@pg.fn pub fn seen_in_query(mut c: aorta.Cache<Seen>, w: str) -> i32 {
     let s = std.mem.replace(mut c.value, .None) ?? Seen { words: [] }
     s.words.push(w.clone())
     let n = s.words.len().to_i32()
     c.value = .Some(move s)
     n
 }
-@pg.fn pub fn seen_in_session(mut s: pgood.Session<Seen>, w: Option<str>) -> str fails { pgood.Error } {
-    if w is .Some(x) && x == "bad" { fail pgood.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, "bad word") }
+@pg.fn pub fn seen_in_session(mut s: aorta.Session<Seen>, w: Option<str>) -> str fails { aorta.Error } {
+    if w is .Some(x) && x == "bad" { fail aorta.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, "bad word") }
     s.get() { Seen { words: ["first ${w ?? "none"}"] } }.words[0].clone()
 }
-@pg.test pub fn a_cache_lasts_for_its_place_in_a_query() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn a_cache_lasts_for_its_place_in_a_query() needs { aorta.testing.Server } fails { aorta.Error } {
     let q = "select string_agg(seen_in_query('x') || ':' || seen_in_query('y'), ' ') from generate_series(1, 3)"
-    assert pgood.testing.Server.value(q)? == "1:1 2:2 3:3" && pgood.testing.Server.value(q)? == "1:1 2:2 3:3"
+    assert aorta.testing.Server.value(q)? == "1:1 2:2 3:3" && aorta.testing.Server.value(q)? == "1:1 2:2 3:3"
 }
-@pg.test pub fn a_session_lasts_from_query_to_query_and_through_an_error() needs { pgood.testing.Server } fails { pgood.Error } {
-    let first = pgood.testing.Server.value("select seen_in_session('a')")?
-    assert pgood.testing.Server.error("select seen_in_session('bad')")?.message == "bad word"
-    assert pgood.testing.Server.value("select seen_in_session(null)")? == first
+@pg.test pub fn a_session_lasts_from_query_to_query_and_through_an_error() needs { aorta.testing.Server } fails { aorta.Error } {
+    let first = aorta.testing.Server.value("select seen_in_session('a')")?
+    assert aorta.testing.Server.error("select seen_in_session('bad')")?.message == "bad word"
+    assert aorta.testing.Server.value("select seen_in_session(null)")? == first
 }
 
 /// A large state is changed where it is. `inverse` can say that it cannot, and Postgres starts again.
@@ -32,33 +32,33 @@ pub fn Largest.finish(s: Largest) -> Option<i64> { if s.some { .Some(s.n) } else
 /// The end takes the state itself. The result is a type of the author.
 @pg.aggregate @derive(bind.Pack) pub struct Kinds { all: Vec<str> }
 @pg.enum @derive(Copy) pub enum Amount { None, Few, Many }
-pub fn Kinds.start() -> Kinds fails { pgood.Error } { Kinds { all: [] } }
-pub fn Kinds.step(mut s: Kinds, @pg.arg(name: "thing") w: view str, twice: bool) fails { pgood.Error } {
-    if w == "bad" { fail pgood.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, "bad thing") }
+pub fn Kinds.start() -> Kinds fails { aorta.Error } { Kinds { all: [] } }
+pub fn Kinds.step(mut s: Kinds, @pg.arg(name: "thing") w: view str, twice: bool) fails { aorta.Error } {
+    if w == "bad" { fail aorta.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, "bad thing") }
     s.all.push(w.to_owned())
     if twice { s.all.push(w.to_owned()) }
 }
 pub fn Kinds.finish(move s: Kinds) -> Amount { let Kinds { all } = move s
     if all.is_empty() { .None } else if all.len() < 3 { .Few } else { .Many } }
 
-@pg.test pub fn a_window_goes_on_where_it_cannot_go_back() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn a_window_goes_on_where_it_cannot_go_back() needs { aorta.testing.Server } fails { aorta.Error } {
     let q = "select string_agg(coalesce(m::text, '-'), ' ') from (select largest(x) over (order by i rows 1 preceding) m from (values (1, null), (2, 9), (3, 4), (4, 5), (5, 3)) v(i, x)) w"
-    assert pgood.testing.Server.value(q)? == "- 9 9 5 5"
-    assert pgood.testing.Server.value("select sum(m) from (select largest(n) m from generate_series(1, 20000) n group by n % 5000) x")? == "87502500"
+    assert aorta.testing.Server.value(q)? == "- 9 9 5 5"
+    assert aorta.testing.Server.value("select sum(m) from (select largest(n) m from generate_series(1, 20000) n group by n % 5000) x")? == "87502500"
 }
-@pg.test pub fn an_end_that_takes_the_state() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select kinds(w, w = 'b') from unnest('{a,b}'::text[]) w")? == "many"
-    assert pgood.testing.Server.value("select kinds(w, false) from unnest('{a,NULL}'::text[]) w")? == "few"
-    assert pgood.testing.Server.value("select kinds(null, true) filter (where false)")? == "none"
-    assert pgood.testing.Server.error("select kinds('bad', true)")?.message == "bad thing"
+@pg.test pub fn an_end_that_takes_the_state() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select kinds(w, w = 'b') from unnest('{a,b}'::text[]) w")? == "many"
+    assert aorta.testing.Server.value("select kinds(w, false) from unnest('{a,NULL}'::text[]) w")? == "few"
+    assert aorta.testing.Server.value("select kinds(null, true) filter (where false)")? == "none"
+    assert aorta.testing.Server.error("select kinds('bad', true)")?.message == "bad thing"
 }
 
 /// Rows of a composite, from a state that owns memory, and rows that are NULL.
 @pg.composite pub struct Step { at: i32, word: str }
 @pg.series pub struct Steps { at: i32, words: Vec<str>, fail_at: i32 }
 pub fn Steps.start(words: Vec<str>, fail_at: i32) -> Steps { Steps { at: 0, words: words.clone(), fail_at } }
-pub fn Steps.next(mut s: Steps) -> Option<Step> fails { pgood.Error } {
-    if s.at == s.fail_at { fail pgood.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, "stopped at ${s.at}") }
+pub fn Steps.next(mut s: Steps) -> Option<Step> fails { aorta.Error } {
+    if s.at == s.fail_at { fail aorta.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, "stopped at ${s.at}") }
     if s.at.to_u64() >= s.words.len() { return .None }
     s.at += 1
     .Some(Step { at: s.at, word: s.words[s.at.to_u64() - 1].clone() })
@@ -69,37 +69,37 @@ pub fn Gaps.next(mut s: Gaps) -> Option<Option<i32>> { if s.at == s.to { return 
     s.at += 1
     .Some(if s.at % 2 == 0 { .None } else { .Some(s.at) }) }
 
-@pg.test pub fn a_series_of_a_composite() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select string_agg(at || word, ' ') from steps('{a,b,c}', -1)")? == "1a 2b 3c"
-    assert pgood.testing.Server.value("select string_agg((s).word, ' ') from (select steps(array[x, 'z'], -1) s from unnest('{p,q}'::text[]) x) y")? == "p z q z"
+@pg.test pub fn a_series_of_a_composite() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select string_agg(at || word, ' ') from steps('{a,b,c}', -1)")? == "1a 2b 3c"
+    assert aorta.testing.Server.value("select string_agg((s).word, ' ') from (select steps(array[x, 'z'], -1) s from unnest('{p,q}'::text[]) x) y")? == "p z q z"
 }
-@pg.test pub fn a_series_that_fails_or_ends_early() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.error("select * from steps('{a,b,c}', 2)")?.message == "stopped at 2"
-    assert pgood.testing.Server.value("select string_agg(s::text, ' ') from (select steps('{a,b,c}', 2) s limit 2) x")? == "(1,a) (2,b)"
-    assert pgood.testing.Server.value("select count(*) from generate_series(1, 2000) n where exists (select steps(array_fill(n::text, '{50}'), -1))")? == "2000"
-    assert pgood.testing.Server.error("select 1 where gaps(1) = 1")?.sqlstate() == "0A000"
+@pg.test pub fn a_series_that_fails_or_ends_early() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.error("select * from steps('{a,b,c}', 2)")?.message == "stopped at 2"
+    assert aorta.testing.Server.value("select string_agg(s::text, ' ') from (select steps('{a,b,c}', 2) s limit 2) x")? == "(1,a) (2,b)"
+    assert aorta.testing.Server.value("select count(*) from generate_series(1, 2000) n where exists (select steps(array_fill(n::text, '{50}'), -1))")? == "2000"
+    assert aorta.testing.Server.error("select 1 where gaps(1) = 1")?.sqlstate() == "0A000"
 }
-@pg.test pub fn a_series_with_nulls() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select string_agg(coalesce(g::text, '-'), ' ') from gaps(null) g")? == "1 - 3"
-    assert pgood.testing.Server.value("select count(*) from gaps(5, 1) g")? == "4"
-    assert pgood.testing.Server.error("select * from gaps(5, null)")?.sqlstate() == "22004"
+@pg.test pub fn a_series_with_nulls() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select string_agg(coalesce(g::text, '-'), ' ') from gaps(null) g")? == "1 - 3"
+    assert aorta.testing.Server.value("select count(*) from gaps(5, 1) g")? == "4"
+    assert aorta.testing.Server.error("select * from gaps(5, null)")?.sqlstate() == "22004"
 }
 
 /// A function that says so gets the typed bindings.
-@pg.fn pub fn relation_name(oid: pgsys.Oid) -> Option<str> needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
-    let here = pgood.here()
+@pg.fn pub fn relation_name(oid: pgsys.Oid) -> Option<str> needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw } fails { aorta.Error } {
+    let here = aorta.here()
     let n = pgapi.Transaction.get_rel_name(oid, pgapi.MemoryContext.lent(here.cx(), here.cx().raw()))?
-    match n { .Some(c) => .Some(pgood.label_at(here.cx(), c.raw().raw())?.to_owned()), .None => .None }
+    match n { .Some(c) => .Some(aorta.label_at(here.cx(), c.raw().raw())?.to_owned()), .None => .None }
 }
-@pg.test pub fn typed_bindings_in_a_function() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select relation_name('pg_class'::regclass) || relation_name(1)::text is null")? == "t"
-    assert pgood.testing.Server.value("select relation_name(1259)")? == "pg_class"
+@pg.test pub fn typed_bindings_in_a_function() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select relation_name('pg_class'::regclass) || relation_name(1)::text is null")? == "t"
+    assert aorta.testing.Server.value("select relation_name(1259)")? == "pg_class"
 }
 
-@pg.test pub fn a_test_can_run_read_and_explain() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create temp table t (n int, w text); insert into t values (1, 'a'), (2, null)")?
-    assert pgood.testing.Server.rows("select * from t order by n")? == [["1", "a"], ["2", "NULL"]]
-    assert pgood.testing.Server.rows("select from t")? == [[], []] && pgood.testing.Server.rows("delete from t")?.is_empty()
-    assert pgood.testing.Server.plan("select * from t order by n")?.starts_with("Sort\n  Sort Key: n")
-    assert pgood.testing.Server.value("select * from t")? == "" && pgood.testing.Server.error("select nothing")?.sqlstate() == "42703"
+@pg.test pub fn a_test_can_run_read_and_explain() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create temp table t (n int, w text); insert into t values (1, 'a'), (2, null)")?
+    assert aorta.testing.Server.rows("select * from t order by n")? == [["1", "a"], ["2", "NULL"]]
+    assert aorta.testing.Server.rows("select from t")? == [[], []] && aorta.testing.Server.rows("delete from t")?.is_empty()
+    assert aorta.testing.Server.plan("select * from t order by n")?.starts_with("Sort\n  Sort Key: n")
+    assert aorta.testing.Server.value("select * from t")? == "" && aorta.testing.Server.error("select nothing")?.sqlstate() == "42703"
 }

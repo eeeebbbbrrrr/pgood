@@ -1,0 +1,168 @@
+/// Procedures that commit: `@pg.fn(procedure)` with a parameter `mut p: aorta.Procedure`, in place of an `aorta.Context`.
+///
+///     loop {
+///         if p.cx().run("delete from line where id in (select id from line where old limit 1000)", ())? == 0 { break }
+///         p.commit()?
+///     }
+///
+/// All that is read with `p.cx()` borrows from `p`, and what ends the transaction takes `mut p`. So the compiler refuses to use
+/// it afterwards. That is needed for a value that is stored elsewhere: until it is read, it is only a place in a table, and
+/// after a commit nobody keeps it there. All other memory would last, but it is freed as well, so that a loop does not grow.
+namespace aorta
+
+/// What a procedure gets if it ends transactions. One that does not takes an `aorta.Context`, as any function.
+pub struct Procedure { priv at: view Context, priv outer: view Context, priv atomic: bool }
+/// A cursor that lives past a commit, as a `for` loop over a query does in PL/pgSQL. End it with `close`.
+pub linear struct HeldCursor { priv name: str, priv batch: u64 }
+
+/// To end transactions, in a procedure.
+pub service Commit {
+    // For the functions below.
+    fn cx(p: Procedure) -> view Context from { p };
+    fn end(mut p: Procedure, commits: bool, chain: bool) fails { Error };
+    fn call(mut p: Procedure, sql: view str, move given: Given) fails { Error };
+    fn open(p: Procedure, sql: view str, move given: Given) -> HeldCursor from {} fails { Error };
+    fn fetch(mut c: HeldCursor, p: Procedure, n: i64) -> [Row] from { c, p } fails { Error };
+    fn close(move c: HeldCursor);
+}
+
+/// Where to ask queries and make values, until the transaction ends: `p.cx().rows("select ..", ())?`. To keep something longer,
+/// own it: a number, `t.as_str()?.to_owned()`, a `Vec`.
+pub fn Procedure.cx(p: Procedure) -> view Context from { p } needs { Commit } { Commit.cx(p) }
+/// Commits, and begins the next transaction. If that fails, as with a deferred constraint, all since the last commit is undone,
+/// and the next transaction has begun as well.
+///
+/// The caller decides whether this is allowed. It is not within `begin`, in a function, or in a block with `exception`: then it
+/// is the error 2D000.
+pub fn Procedure.commit(mut p: Procedure) needs { Commit } fails { Error } { Commit.end(mut p, true, false)? }
+/// Undoes all since the last commit, and begins the next transaction. It is allowed where `commit` is.
+pub fn Procedure.rollback(mut p: Procedure) needs { Commit } fails { Error } { Commit.end(mut p, false, false)? }
+/// As `commit`. The next transaction has the same isolation level, and is as this one `read only` and `deferrable` or not.
+pub fn Procedure.commit_and_chain(mut p: Procedure) needs { Commit } fails { Error } { Commit.end(mut p, true, true)? }
+/// As `rollback`, with a next transaction as after `commit_and_chain`.
+pub fn Procedure.rollback_and_chain(mut p: Procedure) needs { Commit } fails { Error } { Commit.end(mut p, false, true)? }
+/// Runs a `call` or a `do` that may end transactions itself: `p.call("call clean($1)", (7i32,))?`. Also what must come first in a
+/// transaction: `p.call("set transaction isolation level serializable", ())?`. All else belongs to `p.cx().run`, which sees what
+/// others have committed meanwhile.
+pub fn Procedure.call<A: Arguments>(mut p: Procedure, sql: view str, args: A) needs { Commit, Mem } fails { Error } { let g = given(p.at, args)?; Commit.call(mut p, sql, move g)? }
+
+/// Opens a cursor that lives past a commit. One from `p.cx().cursor` does not. The first commit or rollback reads all rows that
+/// are left, and Postgres keeps them, on disk if they are many. They are as they were when the cursor was opened.
+pub fn Procedure.cursor<A: Arguments>(p: Procedure, sql: view str, args: A) -> HeldCursor from {} needs { Commit, Mem } fails { Error } { Commit.open(p, sql, given(p.at, args)?)? }
+/// The next `n` rows, or fewer at the end. They are there until the next `fetch`, and until the transaction ends.
+pub fn HeldCursor.fetch(mut c: HeldCursor, p: Procedure, n: u64) -> [Row] from { c, p } needs { Commit } fails { Error } { Commit.fetch(mut c, p, n.to_i64())? }
+/// Ends the query and frees its rows.
+pub fn HeldCursor.close(move c: HeldCursor) needs { Commit } { Commit.close(move c) }
+
+// ---- for generated code
+
+/// What a procedure gets, for the call at `f`. Its context becomes the current one with the first `cx()`, and not here: the
+/// arguments are read after this, and what is copied for them must outlast a commit.
+pub fn procedure(f: u64) -> Procedure from {} needs { pgsys.Raw } fails { Error } {
+    let caller = std.ffi.MutPtr.from_raw<pgsys.FunctionCallInfoBaseData>(f).read().context
+    let atomic = caller.is_null() || std.ffi.MutPtr.from_raw<u32>(caller.raw()).read() != pgsys.T_CallContext || std.ffi.MutPtr.from_raw<pgsys.CallContext>(caller.raw()).read().atomic
+    // Postgres calls it in memory that outlasts a transaction, if it may end one.
+    let outer = pgsys.Globals.CurrentMemoryContext().read()
+    let at = pgsys.AllocSetContextCreateInternal(outer, std.ffi.MutPtr.from_raw(c"procedure".as_ptr()), 0, 8192, 8388608)?
+    Procedure { at: standing<Context>(at.raw()), outer: standing<Context>(outer.raw()), atomic }
+}
+/// The current context is again what it was before the call.
+pub fn Procedure.ended(p: Procedure) needs { pgsys.Raw } {
+    left(p.outer.raw().raw())
+    try { pgsys.MemoryContextDelete(p.at.raw())? } catch { _ => {} }
+}
+
+// ---- for Commit
+
+pub layer Commit.Live: Commit needs { pgsys.Raw } {
+    // After a commit there is no snapshot. SPI takes one for a statement, but not for a cursor, and nothing else does.
+    fn cx(p: Procedure) -> view Context { try { pgsys.EnsurePortalSnapshotExists()? } catch { _ => {} }; pgsys.Globals.CurrentMemoryContext().write(p.at.raw()); p.at }
+    fn end(mut p: Procedure, commits: bool, chain: bool) fails { Error } {
+        nothing_waits()?
+        let _ = pgsys.SPI_connect_ext(p.options()?)?
+        let failed: Option<Error> = try {
+            if commits { if chain { pgsys.SPI_commit_and_chain()? } else { pgsys.SPI_commit()? } } else if chain { pgsys.SPI_rollback_and_chain()? } else { pgsys.SPI_rollback()? }
+            .None
+        } catch { e => .Some(move e) }
+        // Either nothing has happened, or the next transaction has begun. SPI is open in both.
+        let _ = pgsys.SPI_finish()?
+        pgsys.MemoryContextReset(p.at.raw())?
+        if failed is .Some(e) {
+            // A cursor whose rows cannot be read fails before Postgres has forgotten the snapshot of the CALL, which is gone now.
+            // PL/pgSQL cannot go on after that. Here an author can, and the next snapshot needs the place.
+            let portal = pgsys.Globals.ActivePortal().read()
+            if !portal.is_null() && !pgsys.ActiveSnapshotSet()? { pgsys.PortalData.portalSnapshot(portal).write(std.ffi.MutPtr.null()) }
+            fail not_here(e.clone())
+        }
+    }
+    fn call(mut p: Procedure, sql: view str, move given: Given) fails { Error } {
+        nothing_waits()?
+        let was = entered(p.at)
+        defer left(was)
+        given.name_types()?
+        let options = p.at.zeroed<pgsys.SPIExecuteOptions>()?
+        options.write(pgsys.SPIExecuteOptions { params: given.list()?, allow_nonatomic: true, ..options.read() })
+        let text = c_string(sql)?
+        let _ = pgsys.SPI_connect_ext(p.options()?)?
+        let rc = pgsys.SPI_execute_extended(text, options)?
+        let _ = pgsys.SPI_finish()?
+        if rc < 0 { fail of_query(refused_by_spi(rc), sql) }
+        pgsys.MemoryContextReset(p.at.raw())?
+    }
+    fn open(p: Procedure, sql: view str, move given: Given) -> HeldCursor fails { Error } {
+        pgsys.EnsurePortalSnapshotExists()?
+        let was = entered(p.at)
+        defer left(was)
+        let Cursor { name, batch, .. } = open_cursor(0, false, p.outer, sql, move given, false)?
+        // So a commit keeps its rows, and SQL cannot close it.
+        pgsys.PinPortal(portal_named(name)?)?
+        HeldCursor { name, batch }
+    }
+    fn fetch(mut c: HeldCursor, p: Procedure, n: i64) -> [Row] fails { Error } {
+        pgsys.EnsurePortalSnapshotExists()?
+        let was = entered(p.at)
+        defer left(was)
+        let batch = std.ffi.MutPtr.from_raw<pgsys.MemoryContextData>(c.batch)
+        pgsys.MemoryContextReset(batch)?
+        let portal = portal_named(c.name)?
+        let sql = c_text(portal.read().sourceText.raw())
+        let _ = pgsys.SPI_connect()?
+        pgsys.SPI_scroll_cursor_fetch(portal, pgsys.FETCH_FORWARD, n)?
+        let table = pgsys.Globals.SPI_tuptable().read()
+        if !table.is_null() { pgsys.MemoryContextSetParent(table.read().tuptabcxt, batch)? }
+        let _ = pgsys.SPI_finish()?
+        all_rows(lend<HeldCursor, Context>(c, c.batch), table, sql)?
+    }
+    // After an error of Postgres the end of the transaction closes it, pinned or not.
+    fn close(move c: HeldCursor) {
+        let HeldCursor { name, batch } = move c
+        if waiting().is_null() { try {
+            let portal = pgsys.SPI_cursor_find(c_string(name)?)?
+            if !portal.is_null() { pgsys.UnpinPortal(portal)?; pgsys.SPI_cursor_close(portal)? }
+        } catch { _ => {} } }
+        try { pgsys.MemoryContextDelete(std.ffi.MutPtr.from_raw(batch))? } catch { _ => {} }
+    }
+}
+
+/// Whether SPI may end the transaction. That would also end what `with_setting` has begun, which then ends it a second time. A
+/// transaction has the first level of settings. A subtransaction has more, but there SPI has an error of its own.
+fn Procedure.options(p: Procedure) -> i32 needs { pgsys.Raw } fails { Error } {
+    let level = pgsys.NewGUCNestLevel()?
+    pgsys.AtEOXact_GUC(true, level)?
+    if p.atomic || (level > 2 && !pgsys.IsSubTransaction()?) { 0 } else { pgsys.SPI_OPT_NONATOMIC }
+}
+/// After an error the transaction must not go on, and what was done before it must not be committed.
+priv fn nothing_waits() needs { pgsys.Raw } fails { Error } { if !waiting().is_null() { fail read(waiting()) } }
+priv fn not_here(move e: Error) -> Error {
+    if e.state != pgsys.ERRCODE_INVALID_TRANSACTION_TERMINATION { return e }
+    Error { raised: false, hint: "Only a CALL that is a statement of its own may end transactions, or one in a procedure or DO block that may. It must not be within BEGIN or a block with EXCEPTION, nor within `with_setting`, and the procedure must not have SECURITY DEFINER or SET.", ..move e }
+}
+/// The values as Postgres's executor takes them.
+fn Given.list(g: Given) -> std.ffi.MutPtr<pgsys.ParamListInfoData> needs { pgsys.Raw } fails { Error } {
+    if g.types.is_empty() { return std.ffi.MutPtr.null() }
+    let list = pgsys.makeParamList(g.types.len().to_i32())?
+    for i in 0..g.types.len() {
+        pgsys.ParamListInfoData.params(list).write_at(i, pgsys.ParamExternData { value: pgsys.Datum { v: g.words[i] }, isnull: g.nulls[i] == 'n', pflags: pgsys.PARAM_FLAG_CONST.to_u16(), ptype: pgsys.Oid { v: g.types[i].to_u32() } })
+    }
+    list
+}

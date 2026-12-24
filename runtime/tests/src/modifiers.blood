@@ -5,24 +5,24 @@ namespace runtime_tests
 @pg.type(owned: NewVec)
 @derive(Copy) pub struct Vec3 { pub at: Place, pub xs: [f64], pub note: Option<view str> }
 pub struct NewVec { pub at: NewPlace, pub xs: Vec<f64>, pub note: Option<str> }
-impl pgood.Parse for NewVec {
-    fn parse(text: str) -> NewVec fails { pgood.Error } {
+impl aorta.Parse for NewVec {
+    fn parse(text: str) -> NewVec fails { aorta.Error } {
         let xs: Vec<f64> = []
-        for w in text.split(" ") { xs.push(std.num.parse_f64(w) catch { _ => fail pgood.bad_input("vec3", text) }) }
+        for w in text.split(" ") { xs.push(std.num.parse_f64(w) catch { _ => fail aorta.bad_input("vec3", text) }) }
         NewVec { at: NewPlace { row: 7, word: "é" }, xs, note: .Some("n") }
     }
 }
-impl pgood.Print for Vec3 { fn print(v: Vec3) -> str { "${std.text.join(["$x" for x in v.xs], " ")} ${v.at.row}${v.at.word}${v.note ?? "-"}" } }
-impl pgood.Modified for NewVec {
-    fn modifier(words: [str]) -> i32 fails { pgood.Error } {
-        if words.len() != 1 { fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "vec3 takes one number, as in vec3(3)") }
-        std.num.parse_i32(words[0]) catch { _ => fail pgood.bad_input("integer", words[0]) }
+impl aorta.Print for Vec3 { fn print(v: Vec3) -> str { "${std.text.join(["$x" for x in v.xs], " ")} ${v.at.row}${v.at.word}${v.note ?? "-"}" } }
+impl aorta.Modified for NewVec {
+    fn modifier(words: [str]) -> i32 fails { aorta.Error } {
+        if words.len() != 1 { fail aorta.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "vec3 takes one number, as in vec3(3)") }
+        std.num.parse_i32(words[0]) catch { _ => fail aorta.bad_input("integer", words[0]) }
     }
     fn words(m: i32) -> str { "$m" }
     /// Another length is an error, unless the user wrote the cast.
-    fn fit(move v: NewVec, m: i32, explicit: bool) -> NewVec fails { pgood.Error } {
+    fn fit(move v: NewVec, m: i32, explicit: bool) -> NewVec fails { aorta.Error } {
         if v.xs.len() == m.to_u64() { return v }
-        if !explicit { fail pgood.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, "expected $m numbers, not ${v.xs.len()}") }
+        if !explicit { fail aorta.Error.new(pgsys.ERRCODE_DATA_EXCEPTION, "expected $m numbers, not ${v.xs.len()}") }
         let xs: Vec<f64> = []
         for i in 0..m.to_u64() { xs.push(if i < v.xs.len() { v.xs[i] } else { 0.0 }) }
         NewVec { xs, ..v }
@@ -31,41 +31,41 @@ impl pgood.Modified for NewVec {
 
 /// Stored as it is in memory: `rounded(places, name)` keeps two things in one number.
 @pg.type @repr(C) @derive(Copy) pub struct Rounded { pub hundredths: i64 }
-impl pgood.InOut for Rounded {
-    fn parse(text: str) -> Rounded fails { pgood.Error } { Rounded { hundredths: std.num.parse_i64(text) catch { _ => fail pgood.bad_input("rounded", text) } } }
+impl aorta.InOut for Rounded {
+    fn parse(text: str) -> Rounded fails { aorta.Error } { Rounded { hundredths: std.num.parse_i64(text) catch { _ => fail aorta.bad_input("rounded", text) } } }
     fn print(a: Rounded) -> str { "${a.hundredths}" }
 }
-impl pgood.Binary for Rounded {
-    fn recv(bytes: [u8]) -> Rounded fails { pgood.Error } { Rounded { hundredths: bytes[0].to_i64() } }
+impl aorta.Binary for Rounded {
+    fn recv(bytes: [u8]) -> Rounded fails { aorta.Error } { Rounded { hundredths: bytes[0].to_i64() } }
     fn send(a: Rounded) -> Vec<u8> { [a.hundredths.to_u8()] }
 }
-impl pgood.Modified for Rounded {
-    fn modifier(words: [str]) -> i32 fails { pgood.Error } { if words.len() == 2 && words[1] == "up" { 101 } else { 100 } }
+impl aorta.Modified for Rounded {
+    fn modifier(words: [str]) -> i32 fails { aorta.Error } { if words.len() == 2 && words[1] == "up" { 101 } else { 100 } }
     fn words(m: i32) -> str { if m == 101 { "100,up" } else { "100" } }
-    fn fit(move a: Rounded, m: i32, _explicit: bool) -> Rounded fails { pgood.Error } { Rounded { hundredths: (a.hundredths + if m == 101 { 99i64 } else { 0i64 }) / 100 * 100 } }
+    fn fit(move a: Rounded, m: i32, _explicit: bool) -> Rounded fails { aorta.Error } { Rounded { hundredths: (a.hundredths + if m == 101 { 99i64 } else { 0i64 }) / 100 * 100 } }
 }
 
 /// Packed.
 @pg.type @derive(bind.Pack) pub struct Short { pub text: str }
-impl pgood.InOut for Short { fn parse(text: str) -> Short fails { pgood.Error } { Short { text: text.clone() } } fn print(s: Short) -> str { s.text.clone() } }
-impl pgood.Modified for Short {
-    fn modifier(words: [str]) -> i32 fails { pgood.Error } { std.num.parse_i32(words[0]) catch { _ => fail pgood.bad_input("integer", words[0]) } }
+impl aorta.InOut for Short { fn parse(text: str) -> Short fails { aorta.Error } { Short { text: text.clone() } } fn print(s: Short) -> str { s.text.clone() } }
+impl aorta.Modified for Short {
+    fn modifier(words: [str]) -> i32 fails { aorta.Error } { std.num.parse_i32(words[0]) catch { _ => fail aorta.bad_input("integer", words[0]) } }
     fn words(m: i32) -> str { "$m" }
-    fn fit(move s: Short, m: i32, _explicit: bool) -> Short fails { pgood.Error } { if s.text.len() <= m.to_u64() { s } else { Short { text: s.text[0..m.to_u64()].clone() } } }
+    fn fit(move s: Short, m: i32, _explicit: bool) -> Short fails { aorta.Error } { if s.text.len() <= m.to_u64() { s } else { Short { text: s.text[0..m.to_u64()].clone() } } }
 }
 
-@pg.test pub fn a_column_with_a_modifier() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create temp table m (v vec3(2), a rounded(100, up), s short(3), n vec3)")?
-    assert pgood.testing.Server.value("select string_agg(format_type(atttypid, atttypmod), ' ' order by attnum) from pg_attribute where attrelid = 'm'::regclass and attnum > 0")? == "vec3(2) rounded(100,up) short(3) vec3"
-    pgood.testing.Server.run("insert into m values ('1 2', '101', 'abcdef', '1 2 3')")?
-    assert pgood.testing.Server.value("select v || '|' || a || '|' || s || '|' || n from m")? == "1.0 2.0 7én|200|abc|1.0 2.0 3.0 7én"
-    assert pgood.testing.Server.error("insert into m (v) values ('1 2 3')")?.message == "expected 2 numbers, not 3"
-    assert pgood.testing.Server.error("insert into m (v) select n from m")?.message == "expected 2 numbers, not 3"
-    assert pgood.testing.Server.error("create temp table w (v vec3(1, 2))")?.message == "vec3 takes one number, as in vec3(3)"
-    assert pgood.testing.Server.error("create temp table w (v vec3(x))")?.sqlstate() == "22P02"
+@pg.test pub fn a_column_with_a_modifier() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create temp table m (v vec3(2), a rounded(100, up), s short(3), n vec3)")?
+    assert aorta.testing.Server.value("select string_agg(format_type(atttypid, atttypmod), ' ' order by attnum) from pg_attribute where attrelid = 'm'::regclass and attnum > 0")? == "vec3(2) rounded(100,up) short(3) vec3"
+    aorta.testing.Server.run("insert into m values ('1 2', '101', 'abcdef', '1 2 3')")?
+    assert aorta.testing.Server.value("select v || '|' || a || '|' || s || '|' || n from m")? == "1.0 2.0 7én|200|abc|1.0 2.0 3.0 7én"
+    assert aorta.testing.Server.error("insert into m (v) values ('1 2 3')")?.message == "expected 2 numbers, not 3"
+    assert aorta.testing.Server.error("insert into m (v) select n from m")?.message == "expected 2 numbers, not 3"
+    assert aorta.testing.Server.error("create temp table w (v vec3(1, 2))")?.message == "vec3 takes one number, as in vec3(3)"
+    assert aorta.testing.Server.error("create temp table w (v vec3(x))")?.sqlstate() == "22P02"
 }
-@pg.test pub fn a_cast_to_a_modifier() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select v::vec3(1) || '|' || v::vec3(4) || '|' || v::vec3 from (select '1 2'::vec3 v) x")? == "1.0 7én|1.0 2.0 0.0 0.0 7én|1.0 2.0 7én"
-    assert pgood.testing.Server.value("select ('{abcd,NULL,x}'::short[])::short(2)[]")? == "{ab,NULL,x}"
-    assert pgood.testing.Server.value("select '{101,99}'::rounded(100)[]")? == "{100,0}"
+@pg.test pub fn a_cast_to_a_modifier() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select v::vec3(1) || '|' || v::vec3(4) || '|' || v::vec3 from (select '1 2'::vec3 v) x")? == "1.0 7én|1.0 2.0 0.0 0.0 7én|1.0 2.0 7én"
+    assert aorta.testing.Server.value("select ('{abcd,NULL,x}'::short[])::short(2)[]")? == "{ab,NULL,x}"
+    assert aorta.testing.Server.value("select '{101,99}'::rounded(100)[]")? == "{100,0}"
 }

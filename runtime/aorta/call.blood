@@ -1,0 +1,127 @@
+/// Calling a function of SQL by its name, without SPI:
+///
+///     let f = cx.function("public.price(int4, text)")?
+///     let p: Option<f64> = f.call((7i32, "eur"))?
+///
+/// Finding the function is a look into the catalogs, and takes far longer than a call. In a loop, find it once before the
+/// loop. For a function of yours that is called for each row, keep it between the rows:
+///
+///     @pg.fn pub fn price_in(cx: aorta.Context, mut found: aorta.Cache<aorta.Functions>, x: f64) -> .. {
+///         let f = found.function(cx, "public.rate(text)")?
+///         ..
+///     }
+namespace aorta
+
+/// A function that is there, and which this context keeps.
+@derive(Copy) pub struct Function { priv info: u64, priv types: u64, priv count: u64, priv returns: u32, priv collation: u32, priv at: view Context }
+
+/// The arguments of a call: a tuple of up to eight values, `(x,)` for one, or `()`. A NULL is a `.None` of an Option.
+pub trait Arguments { fn each(x: Self, k: (i32, Cell) -> ()); }
+
+/// `name` is written as in `'..'::regprocedure`, with the types of the arguments: `"lower(text)"`. Without a schema, the
+/// `search_path` decides. A function that returns a set, an aggregate and a procedure are refused: they need SPI.
+pub fn Context.function(cx: Context, name: view str) -> Function from { cx } needs { Mem } fails { Error } { Mem.function(cx, name)? }
+/// The functions that `Cache.function` has found.
+pub struct Functions { priv all: Vec<Known> }
+priv struct Known { name: str, info: u64, types: u64, count: u64, returns: u32 }
+/// Like `Context.function`, but each name is looked up once in a query, for each place that calls your function. What a call
+/// gives lives in `cx`, as always.
+pub fn Cache.function(mut c: Cache<Functions>, cx: Context, name: view str) -> Function from { cx } needs { Mem } fails { Error } {
+    if c.value is .Some(f) { for k in f.all { if k.name == name { return Function { info: k.info, types: k.types, count: k.count, returns: k.returns, collation: pgsys.DEFAULT_COLLATION_OID.to_u32(), at: cx } } } }
+    let f = Mem.kept_function(cx, c.home, name)?
+    let had = std.mem.replace(mut c.value, .None) ?? Functions { all: [] }
+    had.all.push(Known { name: name.to_owned(), info: f.info, types: f.types, count: f.count, returns: f.returns })
+    c.value = .Some(move had)
+    f
+}
+/// The same function with another collation than the database's own.
+pub fn Function.collated(move f: Function, collation: pgsys.Oid) -> Function from { f } { Function { collation: collation.v, ..f } }
+/// Calls it. `.None` is NULL; a `STRICT` function is not called for a NULL, as in SQL. If a type is not the one that the
+/// function has, that is an error. Of a function that returns `void`, the result is an `Option<()>`.
+///
+/// Whether the user may call it is not asked. If the name comes from the user, ask with `pgapi.Backend.object_aclcheck`.
+pub fn Function.call<A: Arguments, R: Element + Shaped + Copy>(move f: Function, args: A) -> Option<R> from { f } needs { Mem } fails { Error } {
+    let words: Vec<u64> = []
+    let nulls: Vec<bool> = []
+    let types: Vec<i32> = []
+    let failed: Option<Error> = .None
+    Arguments.each(args) { oid, c =>
+        let w: Option<u64> = Mem.passed(f.at, c) catch { e => { failed = .Some(e); .None } }
+        types.push(oid); words.push(w ?? 0); nulls.push(w is .None)
+    }
+    if failed is .Some(e) { fail e.clone() }
+    let s = shape_of<R>()
+    match Mem.called(f, types, words, nulls, s.oid)? { .Some(d) => .Some(Element.from_word(f.at, opened_word(s, d))), .None => .None }
+}
+
+/// What `Mem.function` does. `home`: where what Postgres says of the function is kept, and what the function keeps.
+priv fn found_function(cx: Context, home: std.ffi.MutPtr<pgsys.MemoryContextData>, name: view str) -> Function from { cx } needs { pgsys.Raw } fails { Error } {
+    let now = pgsys.Globals.CurrentMemoryContext()
+    let was = now.read()
+    now.write(home)
+    defer now.write(was)
+    let oid = pgsys.Oid { v: sql1(pgsys.F_REGPROCEDUREIN, c_string(name)?.raw())?.to_u32() }
+    let kind = pgsys.get_func_prokind(oid)?.to_i32()
+    let info = std.ffi.MutPtr.from_raw<pgsys.FmgrInfo>(pgsys.palloc0(std.mem.size_of<pgsys.FmgrInfo>())?.raw())
+    let out = std.ffi.MutPtr.from_raw<u64>(pgsys.palloc0(16)?.raw())
+    let returns = pgsys.get_func_signature(oid, std.ffi.MutPtr.from_raw(out.raw()), std.ffi.MutPtr.from_raw(out.raw() + 8))?
+    if kind != pgsys.PROKIND_FUNCTION && kind != pgsys.PROKIND_WINDOW { fail refused(name, "it is an aggregate or a procedure") }
+    if kind == pgsys.PROKIND_WINDOW { fail refused(name, "it is a window function") }
+    pgsys.fmgr_info_cxt(oid, info, home)?
+    if pgsys.FmgrInfo.fn_retset(info).read() { fail refused(name, "it returns a set") }
+    Function { info: info.raw(), types: out.read(), count: std.ffi.MutPtr.from_raw<i32>(out.raw() + 8).read().to_u64(), returns: returns.v, collation: pgsys.DEFAULT_COLLATION_OID.to_u32(), at: cx }
+}
+priv fn refused(name: view str, why: view str) -> Error { Error { state: pgsys.ERRCODE_WRONG_OBJECT_TYPE, message: "$name cannot be called in this way: $why", hint: "Use SPI." } }
+/// What `Mem.called` does. `types` and `returns` are what Blood has.
+priv fn called_function(f: Function, types: [i32], words: [u64], nulls: [bool], returns: i32) -> Option<u64> needs { pgsys.Raw } fails { Error } {
+    let info = std.ffi.MutPtr.from_raw<pgsys.FmgrInfo>(f.info)
+    let n = words.len()
+    if n != f.count { fail Error.new(pgsys.ERRCODE_UNDEFINED_FUNCTION, "the call has $n arguments, and the function takes ${f.count}") }
+    let wants = std.ffi.Ptr.from_raw<u32>(f.types)
+    for i in 0..n { agree(wants.read_at(i), types[i], "argument ${i + 1}")? }
+    agree(f.returns, returns, "the result")?
+    if pgsys.FmgrInfo.fn_strict(info).read() { for x in nulls { if x { return .None } } }
+    let space = pgsys.palloc0(std.mem.size_of<pgsys.FunctionCallInfoBaseData>() + n * std.mem.size_of<pgsys.NullableDatum>())?
+    let call = std.ffi.MutPtr.from_raw<pgsys.FunctionCallInfoBaseData>(space.raw())
+    call.write(pgsys.FunctionCallInfoBaseData { flinfo: info, fncollation: pgsys.Oid { v: f.collation }, nargs: n.to_i16(), ..call.read() })
+    let args = pgsys.FunctionCallInfoBaseData.args(call)
+    for i in 0..n { args.write_at(i, pgsys.NullableDatum { value: pgsys.Datum { v: words[i] }, isnull: nulls[i] }) }
+    let d = pgsys.FunctionCallInvoke(call)?
+    let null = pgsys.FunctionCallInfoBaseData.isnull(call).read()
+    pgsys.pfree(space)?
+    if null { .None } else { .Some(d.v) }
+}
+priv fn agree(sql: u32, blood: i32, what: str) needs { pgsys.Raw } fails { Error } { if !same_type(sql, blood)? { fail other_type(sql, blood, "$what of the function")? } }
+/// Blood names an array by its elements, as the number of their type below zero: only the catalogs have the number of the array.
+priv fn same_type(sql: u32, blood: i32) -> bool needs { pgsys.Raw } fails { Error } {
+    if blood >= 0 { sql == blood.to_u32() } else { pgsys.get_element_type(pgsys.Oid { v: sql })?.v == (0 - blood).to_u32() }
+}
+/// Whether a value of the type `sql` is also one of the type that Blood has: a domain over it, or `varchar` for `text`.
+priv fn reads_as(sql: u32, blood: i32) -> bool needs { pgsys.Raw } fails { Error } {
+    if same_type(sql, blood)? { return true }
+    pgsys.IsBinaryCoercible(pgsys.Oid { v: sql }, type_in_sql(blood)?)?
+}
+priv fn type_in_sql(blood: i32) -> pgsys.Oid needs { pgsys.Raw } fails { Error } {
+    if blood < 0 { pgsys.get_array_type(pgsys.Oid { v: (0 - blood).to_u32() })? } else { pgsys.Oid { v: blood.to_u32() } }
+}
+priv fn other_type(sql: u32, blood: i32, what: str) -> Error needs { pgsys.Raw } fails { Error } {
+    Error.new(pgsys.ERRCODE_DATATYPE_MISMATCH, "$what is ${c_text(pgsys.format_type_be(pgsys.Oid { v: sql })?.raw())}, not ${c_text(pgsys.format_type_be(type_in_sql(blood)?)?.raw())}")
+}
+
+impl<T: Shaped> Shaped for Option<T> { fn shape() -> Shape { shape_of<T>() } }
+impl<T: Shaped> Shaped for Array<T> { fn shape() -> Shape { Shape { oid: 0 - shape_of<T>().oid, len: -1, by_value: false, align: 'i' } } }
+impl<T> Element for Array<T> { fn from_word(cx: Context, d: Word) -> Array<T> { Array { v: Contents { d: d.w, at: cx } } } }
+impl<T> IntoCell for Array<T> { fn emit(x: Array<T>, k: Cell -> ()) { k(.Word(x.v.d)) } }
+impl IntoCell for Cell { fn emit(x: Cell, k: Cell -> ()) { k(x) } }
+impl Shaped for () { fn shape() -> Shape { Shape { oid: pgsys.VOIDOID, len: 4, by_value: true, align: 'i' } } }
+impl Element for () { fn from_word(cx: Context, d: Word) -> () { () } }
+priv fn one<T: IntoCell + Shaped>(x: T, k: (i32, Cell) -> ()) { IntoCell.emit(x) { c => k(shape_of<T>().oid, c) } }
+impl Arguments for () { fn each(x: (), k: (i32, Cell) -> ()) {} }
+impl<A: IntoCell + Shaped> Arguments for (A,) { fn each(x: (A,), k: (i32, Cell) -> ()) { one(x.0, k) } }
+impl<A: IntoCell + Shaped, B: IntoCell + Shaped> Arguments for (A, B) { fn each(x: (A, B), k: (i32, Cell) -> ()) { one(x.0, k); one(x.1, k) } }
+impl<A: IntoCell + Shaped, B: IntoCell + Shaped, C: IntoCell + Shaped> Arguments for (A, B, C) { fn each(x: (A, B, C), k: (i32, Cell) -> ()) { one(x.0, k); one(x.1, k); one(x.2, k) } }
+impl<A: IntoCell + Shaped, B: IntoCell + Shaped, C: IntoCell + Shaped, D: IntoCell + Shaped> Arguments for (A, B, C, D) { fn each(x: (A, B, C, D), k: (i32, Cell) -> ()) { one(x.0, k); one(x.1, k); one(x.2, k); one(x.3, k) } }
+impl<A: IntoCell + Shaped, B: IntoCell + Shaped, C: IntoCell + Shaped, D: IntoCell + Shaped, E: IntoCell + Shaped> Arguments for (A, B, C, D, E) { fn each(x: (A, B, C, D, E), k: (i32, Cell) -> ()) { one(x.0, k); one(x.1, k); one(x.2, k); one(x.3, k); one(x.4, k) } }
+impl<A: IntoCell + Shaped, B: IntoCell + Shaped, C: IntoCell + Shaped, D: IntoCell + Shaped, E: IntoCell + Shaped, F: IntoCell + Shaped> Arguments for (A, B, C, D, E, F) { fn each(x: (A, B, C, D, E, F), k: (i32, Cell) -> ()) { one(x.0, k); one(x.1, k); one(x.2, k); one(x.3, k); one(x.4, k); one(x.5, k) } }
+impl<A: IntoCell + Shaped, B: IntoCell + Shaped, C: IntoCell + Shaped, D: IntoCell + Shaped, E: IntoCell + Shaped, F: IntoCell + Shaped, G: IntoCell + Shaped> Arguments for (A, B, C, D, E, F, G) { fn each(x: (A, B, C, D, E, F, G), k: (i32, Cell) -> ()) { one(x.0, k); one(x.1, k); one(x.2, k); one(x.3, k); one(x.4, k); one(x.5, k); one(x.6, k) } }
+impl<A: IntoCell + Shaped, B: IntoCell + Shaped, C: IntoCell + Shaped, D: IntoCell + Shaped, E: IntoCell + Shaped, F: IntoCell + Shaped, G: IntoCell + Shaped, H: IntoCell + Shaped> Arguments for (A, B, C, D, E, F, G, H) { fn each(x: (A, B, C, D, E, F, G, H), k: (i32, Cell) -> ()) { one(x.0, k); one(x.1, k); one(x.2, k); one(x.3, k); one(x.4, k); one(x.5, k); one(x.6, k); one(x.7, k) } }

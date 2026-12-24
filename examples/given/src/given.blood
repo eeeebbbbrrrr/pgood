@@ -3,17 +3,17 @@
 namespace given
 
 @pg.fn(returns: "fdw_handler", strict)
-pub fn given_handler(cx: pgood.Context) -> pgsys.Datum needs { pgapi.FdwRoutine_table, pgsys.Raw } fails { pgood.Error } {
+pub fn given_handler(cx: aorta.Context) -> pgsys.Datum needs { pgapi.FdwRoutine_table, pgsys.Raw } fails { aorta.Error } {
     let r = cx.zeroed<pgsys.FdwRoutine>()?
     r.write(pgapi.FdwRoutine_table.fill(pgsys.FdwRoutine { type: pgsys.T_FdwRoutine, ..r.read() }))
     pgsys.Datum { v: r.raw() }
 }
 /// Postgres shows the options that somebody writes, each as `name=value`, with the catalog of what they belong to.
 @pg.fn(strict)
-pub fn given_validator(options: [str], catalog: pgsys.Oid) fails { pgood.Error } {
+pub fn given_validator(options: [str], catalog: pgsys.Oid) fails { aorta.Error } {
     for o in options {
         if catalog.v == pgsys.ForeignTableRelationId.to_u32() && o.starts_with("rows=") { continue }
-        fail pgood.Error { state: pgsys.ERRCODE_FDW_INVALID_OPTION_NAME, message: "there is no option \"${o[0..o.find("=") ?? o.len()]}\" here", hint: "A foreign table of this server has one: rows." }
+        fail aorta.Error { state: pgsys.ERRCODE_FDW_INVALID_OPTION_NAME, message: "there is no option \"${o[0..o.find("=") ?? o.len()]}\" here", hint: "A foreign table of this server has one: rows." }
     }
 }
 @pg.sql(name: "wrapper", requires: ["given_handler", "given_validator"], """
@@ -25,26 +25,26 @@ pub fn given_validator(options: [str], catalog: pgsys.Oid) fails { pgood.Error }
 /// long as the scan, in the memory of the query.
 @derive(Copy) struct Scan { cells: std.ffi.MutPtr<u64>, rows: u64, columns: u64, next: u64, types: std.ffi.MutPtr<pgsys.AttInMetadata> }
 
-pub layer Table: pgapi.FdwRoutine_calls needs { pgapi.Fields, pgood.Mem, pgsys.Raw } {
+pub layer Table: pgapi.FdwRoutine_calls needs { pgapi.Fields, aorta.Mem, pgsys.Raw } {
     // ---- planning
-    fn GetForeignRelSize(root: pgapi.PlannerInfo, baserel: pgapi.RelOptInfo, foreigntableid: pgsys.Oid) fails { pgood.Error } {
+    fn GetForeignRelSize(root: pgapi.PlannerInfo, baserel: pgapi.RelOptInfo, foreigntableid: pgsys.Oid) fails { aorta.Error } {
         pgsys.RelOptInfo.rows(baserel.raw()).write(lines(rows_of(foreigntableid)?).len().to_f64())
     }
-    fn GetForeignPaths(root: pgapi.PlannerInfo, baserel: pgapi.RelOptInfo, foreigntableid: pgsys.Oid) fails { pgood.Error } {
+    fn GetForeignPaths(root: pgapi.PlannerInfo, baserel: pgapi.RelOptInfo, foreigntableid: pgsys.Oid) fails { aorta.Error } {
         let rel = baserel.raw()
         let cost = rel.read().rows * pgsys.Globals.cpu_tuple_cost().read()
         pgsys.add_path(rel, std.ffi.MutPtr.from_raw(path(root.raw(), rel, cost)?.raw()))?
     }
     /// All of the WHERE clause is left to Postgres, which tests each row.
-    fn GetForeignPlan(root: pgapi.PlannerInfo, baserel: pgapi.RelOptInfo, foreigntableid: pgsys.Oid, best_path: pgapi.ForeignPath, tlist: Option<view pgapi.List>, scan_clauses: Option<view pgapi.List>, outer_plan: Option<view pgapi.Plan>, cx: pgapi.MemoryContext) -> view pgapi.ForeignScan fails { pgood.Error } {
+    fn GetForeignPlan(root: pgapi.PlannerInfo, baserel: pgapi.RelOptInfo, foreigntableid: pgsys.Oid, best_path: pgapi.ForeignPath, tlist: Option<view pgapi.List>, scan_clauses: Option<view pgapi.List>, outer_plan: Option<view pgapi.Plan>, cx: pgapi.MemoryContext) -> view pgapi.ForeignScan fails { aorta.Error } {
         let none: std.ffi.MutPtr<pgsys.List> = std.ffi.MutPtr.null()
         let tests = pgsys.extract_actual_clauses(list(scan_clauses), false)?
         pgapi.ForeignScan.lent(cx, pgsys.make_foreignscan(list(tlist), tests, baserel.get().relid, none, none, none, none, std.ffi.MutPtr.null())?)
     }
     // ---- running
-    fn BeginForeignScan(node: pgapi.ForeignScanState, eflags: i32) fails { pgood.Error } {
+    fn BeginForeignScan(node: pgapi.ForeignScanState, eflags: i32) fails { aorta.Error } {
         if eflags & pgsys.EXEC_FLAG_EXPLAIN_ONLY != 0 { return }
-        let here = pgood.here()
+        let here = aorta.here()
         let table = node.get().ss.ss_currentRelation.read()
         let types = pgsys.TupleDescGetAttInMetadata(table.rd_att)?
         let columns: u64 = 0
@@ -53,14 +53,14 @@ pub layer Table: pgapi.FdwRoutine_calls needs { pgapi.Fields, pgood.Mem, pgsys.R
         let rows = lines(rows_of(table.rd_id)?)
         for n in 0..rows.len() {
             let values = rows[n].split("|")
-            if values.len() != columns { fail pgood.Error.new(pgsys.ERRCODE_FDW_INCONSISTENT_DESCRIPTOR_INFORMATION, "row ${n + 1} has ${values.len()} values, and the table has $columns columns") }
+            if values.len() != columns { fail aorta.Error.new(pgsys.ERRCODE_FDW_INCONSISTENT_DESCRIPTOR_INFORMATION, "row ${n + 1} has ${values.len()} values, and the table has $columns columns") }
             for v in values { let t = v.trim(); cells.push(if t.is_empty() { 0 } else { here.cx().c_string(t)?.raw().raw() }) }
         }
         let scan = here.cx().place(Scan { cells: here.cx().place_all(cells)?, rows: rows.len(), columns, next: 0, types })?
         pgsys.ForeignScanState.fdw_state(node.raw()).write(std.ffi.MutPtr.from_raw(scan.raw()))
     }
     /// The next row in the slot of the scan, or an empty slot at the end.
-    fn IterateForeignScan(node: pgapi.ForeignScanState, cx: pgapi.MemoryContext) -> view pgapi.TupleTableSlot fails { pgood.Error } {
+    fn IterateForeignScan(node: pgapi.ForeignScanState, cx: pgapi.MemoryContext) -> view pgapi.TupleTableSlot fails { aorta.Error } {
         let slot = node.get().ss.ss_ScanTupleSlot
         let _ = pgsys.ExecClearTuple(slot)?
         let scan = state(node)
@@ -85,29 +85,29 @@ pub layer Table: pgapi.FdwRoutine_calls needs { pgapi.Fields, pgood.Mem, pgsys.R
         pgapi.TupleTableSlot.lent(cx, slot)
     }
     /// From the first row again, as for the inner side of a nested loop.
-    fn ReScanForeignScan(node: pgapi.ForeignScanState) fails { pgood.Error } { let scan = state(node); scan.write(Scan { next: 0, ..scan.read() }) }
+    fn ReScanForeignScan(node: pgapi.ForeignScanState) fails { aorta.Error } { let scan = state(node); scan.write(Scan { next: 0, ..scan.read() }) }
     /// All that a scan has is memory of the query, which Postgres frees.
-    fn EndForeignScan(node: pgapi.ForeignScanState) fails { pgood.Error } {}
+    fn EndForeignScan(node: pgapi.ForeignScanState) fails { aorta.Error } {}
 }
 fn state(node: pgapi.ForeignScanState) -> std.ffi.MutPtr<Scan> needs { pgapi.Fields, pgsys.Raw } { std.ffi.MutPtr.from_raw(node.get().fdw_state.raw()) }
 fn list(l: Option<view pgapi.List>) -> std.ffi.MutPtr<pgsys.List> needs { pgsys.Raw } { match l { .Some(l) => l.raw(), .None => std.ffi.MutPtr.null() } }
 
 /// The one way to read the table: from the first row to the last. Two majors added an argument.
-@pg.only(max: 16) fn path(root: std.ffi.MutPtr<pgsys.PlannerInfo>, rel: std.ffi.MutPtr<pgsys.RelOptInfo>, cost: f64) -> std.ffi.MutPtr<pgsys.ForeignPath> needs { pgsys.Raw } fails { pgood.Error } {
+@pg.only(max: 16) fn path(root: std.ffi.MutPtr<pgsys.PlannerInfo>, rel: std.ffi.MutPtr<pgsys.RelOptInfo>, cost: f64) -> std.ffi.MutPtr<pgsys.ForeignPath> needs { pgsys.Raw } fails { aorta.Error } {
     pgsys.create_foreignscan_path(root, rel, std.ffi.MutPtr.null(), rel.read().rows, 0.0, cost, std.ffi.MutPtr.null(), rel.read().lateral_relids, std.ffi.MutPtr.null(), std.ffi.MutPtr.null())?
 }
-@pg.only(min: 17, max: 17) fn path(root: std.ffi.MutPtr<pgsys.PlannerInfo>, rel: std.ffi.MutPtr<pgsys.RelOptInfo>, cost: f64) -> std.ffi.MutPtr<pgsys.ForeignPath> needs { pgsys.Raw } fails { pgood.Error } {
+@pg.only(min: 17, max: 17) fn path(root: std.ffi.MutPtr<pgsys.PlannerInfo>, rel: std.ffi.MutPtr<pgsys.RelOptInfo>, cost: f64) -> std.ffi.MutPtr<pgsys.ForeignPath> needs { pgsys.Raw } fails { aorta.Error } {
     pgsys.create_foreignscan_path(root, rel, std.ffi.MutPtr.null(), rel.read().rows, 0.0, cost, std.ffi.MutPtr.null(), rel.read().lateral_relids, std.ffi.MutPtr.null(), std.ffi.MutPtr.null(), std.ffi.MutPtr.null())?
 }
-@pg.only(min: 18) fn path(root: std.ffi.MutPtr<pgsys.PlannerInfo>, rel: std.ffi.MutPtr<pgsys.RelOptInfo>, cost: f64) -> std.ffi.MutPtr<pgsys.ForeignPath> needs { pgsys.Raw } fails { pgood.Error } {
+@pg.only(min: 18) fn path(root: std.ffi.MutPtr<pgsys.PlannerInfo>, rel: std.ffi.MutPtr<pgsys.RelOptInfo>, cost: f64) -> std.ffi.MutPtr<pgsys.ForeignPath> needs { pgsys.Raw } fails { aorta.Error } {
     pgsys.create_foreignscan_path(root, rel, std.ffi.MutPtr.null(), rel.read().rows, 0, 0.0, cost, std.ffi.MutPtr.null(), rel.read().lateral_relids, std.ffi.MutPtr.null(), std.ffi.MutPtr.null(), std.ffi.MutPtr.null())?
 }
 
 /// The option `rows` of a table, "" if it has none.
-fn rows_of(table: pgsys.Oid) -> str needs { pgsys.Raw } fails { pgood.Error } {
+fn rows_of(table: pgsys.Oid) -> str needs { pgsys.Raw } fails { aorta.Error } {
     let options = pgsys.GetForeignTable(table)?.read().options
     if options.is_null() { return "" }
-    pgood.c_text(pgsys.defGetString(std.ffi.MutPtr.from_raw(pgsys.list_nth(options, 0).raw()))?.raw())
+    aorta.c_text(pgsys.defGetString(std.ffi.MutPtr.from_raw(pgsys.list_nth(options, 0).raw()))?.raw())
 }
 /// A row is a line. Lines with nothing on them are for the eye.
 fn lines(text: str) -> Vec<str> { [l.trim() for l in text.lines() if !l.trim().is_empty()] }
@@ -116,29 +116,29 @@ fn lines(text: str) -> Vec<str> { [l.trim() for l in text.lines() if !l.trim().i
 
 const CITY: str = "create foreign table city (name text, people int) server given options (rows '\n  Oslo | 709000\n  Rome | 2750000\n\n  Atlantis |\n')"
 
-@pg.test pub fn rows_come_out() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run(CITY)?
-    assert pgood.testing.Server.rows("select * from city")? == [["Oslo", "709000"], ["Rome", "2750000"], ["Atlantis", "NULL"]]
-    assert pgood.testing.Server.rows("select name from city where people > 1000000")? == [["Rome"]]
+@pg.test pub fn rows_come_out() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run(CITY)?
+    assert aorta.testing.Server.rows("select * from city")? == [["Oslo", "709000"], ["Rome", "2750000"], ["Atlantis", "NULL"]]
+    assert aorta.testing.Server.rows("select name from city where people > 1000000")? == [["Rome"]]
     // A column that is gone has no values, and one that is new needs them.
-    pgood.testing.Server.run("alter foreign table city drop column name; alter foreign table city options (set rows '7')")?
-    assert pgood.testing.Server.rows("select * from city")? == [["7"]]
-    pgood.testing.Server.run("alter foreign table city options (drop rows)")?
-    assert pgood.testing.Server.value("select count(*) from city")? == "0"
+    aorta.testing.Server.run("alter foreign table city drop column name; alter foreign table city options (set rows '7')")?
+    assert aorta.testing.Server.rows("select * from city")? == [["7"]]
+    aorta.testing.Server.run("alter foreign table city options (drop rows)")?
+    assert aorta.testing.Server.value("select count(*) from city")? == "0"
 }
-@pg.test pub fn joins_read_it_again() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run(CITY)?
-    pgood.testing.Server.run("set enable_hashjoin = off; set enable_mergejoin = off; set enable_material = off")?
-    assert pgood.testing.Server.value("select string_agg(a.name || b.name, ' ' order by a.name, b.name) from city a join city b on a.people < b.people")? == "OsloRome"
-    assert pgood.testing.Server.value("select string_agg((select max(people) from city where people < n)::text, ' ') from (values (1000000), (3000000)) v(n)")? == "709000 2750000"
-    pgood.testing.Server.run("explain select * from city")?
+@pg.test pub fn joins_read_it_again() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run(CITY)?
+    aorta.testing.Server.run("set enable_hashjoin = off; set enable_mergejoin = off; set enable_material = off")?
+    assert aorta.testing.Server.value("select string_agg(a.name || b.name, ' ' order by a.name, b.name) from city a join city b on a.people < b.people")? == "OsloRome"
+    assert aorta.testing.Server.value("select string_agg((select max(people) from city where people < n)::text, ' ') from (values (1000000), (3000000)) v(n)")? == "709000 2750000"
+    aorta.testing.Server.run("explain select * from city")?
 }
-@pg.test pub fn mistakes_are_told() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create foreign table t (a int, b int) server given options (rows '1 | 2 | 3')")?
-    assert pgood.testing.Server.error("select * from t")?.message == "row 1 has 3 values, and the table has 2 columns"
-    pgood.testing.Server.run("alter foreign table t options (set rows '1 | two')")?
-    assert pgood.testing.Server.error("select * from t")?.message == "invalid input syntax for type integer: \"two\""
-    assert pgood.testing.Server.error("alter foreign table t options (color 'red')")?.message == "there is no option \"color\" here"
+@pg.test pub fn mistakes_are_told() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create foreign table t (a int, b int) server given options (rows '1 | 2 | 3')")?
+    assert aorta.testing.Server.error("select * from t")?.message == "row 1 has 3 values, and the table has 2 columns"
+    aorta.testing.Server.run("alter foreign table t options (set rows '1 | two')")?
+    assert aorta.testing.Server.error("select * from t")?.message == "invalid input syntax for type integer: \"two\""
+    assert aorta.testing.Server.error("alter foreign table t options (color 'red')")?.message == "there is no option \"color\" here"
     // What a table cannot do here is Postgres's own error, since no layer is written for it.
-    assert pgood.testing.Server.error("insert into t values (1, 2)")?.message == "cannot insert into foreign table \"t\""
+    assert aorta.testing.Server.error("insert into t values (1, 2)")?.message == "cannot insert into foreign table \"t\""
 }

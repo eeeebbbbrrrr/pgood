@@ -1,6 +1,6 @@
-# What tool/linux/run does in the container. The source is a copy, in /tmp/pgood.
+# What tool/linux/run does in the container. The source is a copy, in /tmp/aorta.
 set -e
-cd /tmp/pgood/tool
+cd /tmp/aorta/tool
 failed=""
 note() { failed="$failed
   $1"; }
@@ -16,17 +16,17 @@ finish() {
 trap finish EXIT
 step="fetching packages"; blood pkg fetch >/dev/null
 step="the tests of tool"
-PGOOD_LIVE= blood test || note "$step"
-[ -z "$PGOOD_LIVE" ] || blood test --tag live --timeout 900 || note "$step, with a server"
-step="building pgood"; blood build pgood.main -o /tmp/pgood/.dev/bin/pgood
-step="pgood init"; /tmp/pgood/.dev/bin/pgood init
-for p in $(find .. -name pgood.toml -not -path "*/testing/live/*"); do      # that one is made to fail; its own test runs it
-  step="${p%/pgood.toml}"; step="${step#../}"
-  echo "== $step"; /tmp/pgood/.dev/bin/pgood test all -C "${p%/pgood.toml}" "$@" || note "$step"
+AORTA_LIVE= blood test || note "$step"
+[ -z "$AORTA_LIVE" ] || blood test --tag live --timeout 900 || note "$step, with a server"
+step="building aorta"; blood build aorta.main -o /tmp/aorta/.dev/bin/aorta
+step="aorta init"; /tmp/aorta/.dev/bin/aorta init
+for p in $(find .. -name aorta.toml -not -path "*/testing/live/*"); do      # that one is made to fail; its own test runs it
+  step="${p%/aorta.toml}"; step="${step#../}"
+  echo "== $step"; /tmp/aorta/.dev/bin/aorta test all -C "${p%/aorta.toml}" "$@" || note "$step"
 done
 # After the others, which made the bindings: Blood gives each test only so long.
 # Apart, because one of the first gives its tests only a second.
 for t in live new upgrade versioned together lsp; do
-  step="testing/live, $t"; PGOOD=/tmp/pgood/.dev/bin/pgood testing/live/run src/${t}_tests.blood || note "$step"
+  step="testing/live, $t"; AORTA=/tmp/aorta/.dev/bin/aorta testing/live/run src/${t}_tests.blood || note "$step"
 done
 step="the end"

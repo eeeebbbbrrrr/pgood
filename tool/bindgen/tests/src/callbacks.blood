@@ -4,29 +4,29 @@
 /// The setting bindgen_tests.act says what each does besides its work: `watch`, or fail in one of three ways at a place.
 namespace bindgen_tests
 
-fn act() -> str needs { pgsys.Raw } fails { pgood.Error } {
+fn act() -> str needs { pgsys.Raw } fails { aorta.Error } {
     let p = pgsys.GetConfigOption(std.ffi.MutPtr.from_raw(c"bindgen_tests.act".as_ptr()), true, false)?
-    if p.is_null() { "" } else { pgood.c_text(p.raw()) }
+    if p.is_null() { "" } else { aorta.c_text(p.raw()) }
 }
-fn fail_at(place: str) needs { pgsys.Raw } fails { pgood.Error } {
+fn fail_at(place: str) needs { pgsys.Raw } fails { aorta.Error } {
     let a = act()?
     if a == "$place 1" { let _ = pgsys.OidFunctionCall2Coll(pgsys.Oid { v: 154 }, pgsys.Oid { v: 0 }, pgsys.Datum { v: 1 }, pgsys.Datum { v: 0 })? }     // int4div
     if a == "$place 2" { let _ = [1i32][a.len()] }
-    if a == "$place 3" { fail pgood.Error.new(pgood.sqlstate("P0001"), "the author gave up") }
+    if a == "$place 3" { fail aorta.Error.new(aorta.sqlstate("P0001"), "the author gave up") }
 }
 /// Postgres keeps this in a setting too, so that this extension has no memory of its own.
-fn seen(what: str) needs { pgsys.Raw } fails { pgood.Error } {
+fn seen(what: str) needs { pgsys.Raw } fails { aorta.Error } {
     if act()? != "watch" { return }
     let name = std.ffi.MutPtr.from_raw<u8>(c"bindgen_tests.seen".as_ptr())
     let p = pgsys.GetConfigOption(name, true, false)?
-    let old = if p.is_null() { "" } else { pgood.c_text(p.raw()) }
-    pgsys.SetConfigOption(name, pgood.c_string("$old$what ")?, pgsys.PGC_USERSET, pgsys.PGC_S_SESSION)?
+    let old = if p.is_null() { "" } else { aorta.c_text(p.raw()) }
+    pgsys.SetConfigOption(name, aorta.c_string("$old$what ")?, pgsys.PGC_USERSET, pgsys.PGC_S_SESSION)?
 }
 
 // ---- hooks
 
 pub layer OnStart: pgapi.ExecutorStart_hook needs { pgapi.Chain, pgsys.Raw } {
-    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { pgood.Error } {
+    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { aorta.Error } {
         fail_at("start before")?
         seen("start")?
         let done = h.next()?
@@ -36,7 +36,7 @@ pub layer OnStart: pgapi.ExecutorStart_hook needs { pgapi.Chain, pgsys.Raw } {
 }
 /// One parameter more in 19 makes no difference here.
 pub layer OnPlan: pgapi.planner_hook needs { pgapi.Chain, pgsys.Raw } {
-    fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { pgood.Error } {
+    fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { aorta.Error } {
         fail_at("plan before")?
         seen("plan")?
         let plan = h.next(cx)?
@@ -50,7 +50,7 @@ pub layer OnPlan: pgapi.planner_hook needs { pgapi.Chain, pgsys.Raw } {
 @derive(Copy) @repr(C) pub struct Entry { pub key: u64, pub block: u32, pub offset: u32 }
 pub struct Rows { pub list: Vec<Entry> }
 pub layer OnRow: callbacks.table_index_build_scan_callback needs { pgsys.Raw } {
-    fn call(index: pgapi.Relation, tid: pgapi.ItemPointer, values: pgapi.Datum_pointer, isnull: pgapi.bool_pointer, alive: bool, mut state: Rows) fails { pgood.Error } {
+    fn call(index: pgapi.Relation, tid: pgapi.ItemPointer, values: pgapi.Datum_pointer, isnull: pgapi.bool_pointer, alive: bool, mut state: Rows) fails { aorta.Error } {
         if state.list.len() == 2 { fail_at("row")? }
         if !pgapi.raw_bool_pointer(isnull).read() { state.list.push(entry(tid, values)) }
     }
@@ -67,21 +67,21 @@ const ROOM: u64 = 500                                   // entries on a page
 @derive(Copy) @repr(C) struct Place { page: u32, at: u32 }
 
 /// PostgreSQL 15 has BufferGetPage as a macro only.
-fn head(b: i32) -> std.ffi.MutPtr<pgsys.PageHeaderData> needs { pgsys.Raw } fails { pgood.Error } { std.ffi.MutPtr.from_raw(pgsys.Globals.BufferBlocks().read().raw() + (b - 1).to_u64() * 8192) }
-fn entries(b: i32) -> std.ffi.MutPtr<Entry> needs { pgsys.Raw } fails { pgood.Error } { std.ffi.MutPtr.from_raw<Entry>(head(b)?.raw() + HEAD) }
-fn count(b: i32) -> u64 needs { pgsys.Raw } fails { pgood.Error } { (head(b)?.read().pd_lower.to_u64() - HEAD) / 16 }
-fn open(r: std.ffi.MutPtr<pgsys.RelationData>, page: u32, write: bool) -> i32 needs { pgsys.Raw } fails { pgood.Error } {
+fn head(b: i32) -> std.ffi.MutPtr<pgsys.PageHeaderData> needs { pgsys.Raw } fails { aorta.Error } { std.ffi.MutPtr.from_raw(pgsys.Globals.BufferBlocks().read().raw() + (b - 1).to_u64() * 8192) }
+fn entries(b: i32) -> std.ffi.MutPtr<Entry> needs { pgsys.Raw } fails { aorta.Error } { std.ffi.MutPtr.from_raw<Entry>(head(b)?.raw() + HEAD) }
+fn count(b: i32) -> u64 needs { pgsys.Raw } fails { aorta.Error } { (head(b)?.read().pd_lower.to_u64() - HEAD) / 16 }
+fn open(r: std.ffi.MutPtr<pgsys.RelationData>, page: u32, write: bool) -> i32 needs { pgsys.Raw } fails { aorta.Error } {
     let b = pgsys.ReadBuffer(r, page)?
     if write { pgsys.LockBuffer(b, pgsys.BUFFER_LOCK_EXCLUSIVE)? } else { pgsys.LockBuffer(b, pgsys.BUFFER_LOCK_SHARE)? }
     b
 }
-fn fresh(r: std.ffi.MutPtr<pgsys.RelationData>) -> i32 needs { pgsys.Raw } fails { pgood.Error } {
+fn fresh(r: std.ffi.MutPtr<pgsys.RelationData>) -> i32 needs { pgsys.Raw } fails { aorta.Error } {
     let b = open(r, pgsys.InvalidBlockNumber, true)?
     pgsys.PageInit(std.ffi.MutPtr.from_raw(head(b)?.raw()), 8192, 0)?
     b
 }
 /// Appends to the last page, or to a new one.
-fn append(index: pgapi.Relation, e: Entry) needs { pgsys.Raw } fails { pgood.Error } {
+fn append(index: pgapi.Relation, e: Entry) needs { pgsys.Raw } fails { aorta.Error } {
     let r = index.raw()
     let n = pgsys.RelationGetNumberOfBlocksInFork(r, 0)?
     let b = if n == 0 { fresh(r)? } else { open(r, n - 1, true)? }
@@ -93,7 +93,7 @@ fn append(index: pgapi.Relation, e: Entry) needs { pgsys.Raw } fails { pgood.Err
     pgsys.MarkBufferDirty(b)?
     pgsys.UnlockReleaseBuffer(b)?
 }
-fn matches(s: pgsys.IndexScanDescData, key: u64) -> bool needs { pgsys.Raw } fails { pgood.Error } {
+fn matches(s: pgsys.IndexScanDescData, key: u64) -> bool needs { pgsys.Raw } fails { aorta.Error } {
     for i in 0..s.numberOfKeys.to_u64() {
         let k = s.keyData.add(i)
         if k.read().sk_flags != 0 { return false }      // a NULL
@@ -103,22 +103,22 @@ fn matches(s: pgsys.IndexScanDescData, key: u64) -> bool needs { pgsys.Raw } fai
 }
 
 pub layer ListIndex: pgapi.IndexAmRoutine_calls needs { pgapi.Transaction, pgapi.Fields, callbacks.table_index_build_scan_callback_given, pgsys.Raw } {
-    fn ambuild(heap: pgapi.Relation, index: pgapi.Relation, info: pgapi.IndexInfo, cx: pgapi.MemoryContext) -> view pgapi.IndexBuildResult fails { pgood.Error } {
+    fn ambuild(heap: pgapi.Relation, index: pgapi.Relation, info: pgapi.IndexInfo, cx: pgapi.MemoryContext) -> view pgapi.IndexBuildResult fails { aorta.Error } {
         let rows = Rows { list: [] }
         let n = callbacks.table_index_build_scan(heap, index, info, true, false, mut rows, .None)?
         for e in rows.list { append(index, e)? }
         pgapi.IndexBuildResult.lent(cx, pgapi.put(cx, pgsys.IndexBuildResult { heap_tuples: n, index_tuples: rows.list.len().to_f64() })?)
     }
-    fn ambuildempty(index: pgapi.Relation) fails { pgood.Error } { fail pgood.Error.new(pgood.sqlstate("0A000"), "no unlogged tables") }
-    fn aminsert(index: pgapi.Relation, values: pgapi.Datum_pointer, isnull: pgapi.bool_pointer, tid: pgapi.ItemPointer, heap: Option<view pgapi.Relation>, unique: u32, unchanged: bool, info: Option<view pgapi.IndexInfo>) -> bool fails { pgood.Error } {
+    fn ambuildempty(index: pgapi.Relation) fails { aorta.Error } { fail aorta.Error.new(aorta.sqlstate("0A000"), "no unlogged tables") }
+    fn aminsert(index: pgapi.Relation, values: pgapi.Datum_pointer, isnull: pgapi.bool_pointer, tid: pgapi.ItemPointer, heap: Option<view pgapi.Relation>, unique: u32, unchanged: bool, info: Option<view pgapi.IndexInfo>) -> bool fails { aorta.Error } {
         if !pgapi.raw_bool_pointer(isnull).read() { append(index, entry(tid, values))? }
         false
     }
-    fn ambulkdelete(info: pgapi.IndexVacuumInfo, stats: Option<view pgapi.IndexBulkDeleteResult>, callback: std.ffi.CFn<fn(std.ffi.MutPtr<pgsys.ItemPointerData>, std.ffi.MutPtr<()>) -> bool>, state: Option<view pgapi.Pointer>, cx: pgapi.MemoryContext) -> view pgapi.IndexBulkDeleteResult fails { pgood.Error } { fail pgood.Error.new(pgood.sqlstate("0A000"), "no vacuum") }
+    fn ambulkdelete(info: pgapi.IndexVacuumInfo, stats: Option<view pgapi.IndexBulkDeleteResult>, callback: std.ffi.CFn<fn(std.ffi.MutPtr<pgsys.ItemPointerData>, std.ffi.MutPtr<()>) -> bool>, state: Option<view pgapi.Pointer>, cx: pgapi.MemoryContext) -> view pgapi.IndexBulkDeleteResult fails { aorta.Error } { fail aorta.Error.new(aorta.sqlstate("0A000"), "no vacuum") }
     fn amvacuumcleanup(info: pgapi.IndexVacuumInfo, stats: Option<view pgapi.IndexBulkDeleteResult>, cx: pgapi.MemoryContext) -> Option<view pgapi.IndexBulkDeleteResult> { stats }
     fn amcostestimate(root: pgapi.PlannerInfo, path: pgapi.IndexPath, loops: f64) -> (f64, f64, f64, f64, f64) { (0.0, 1.0, 0.01, 0.0, 1.0) }
     fn amoptions(options: pgsys.Datum, validate: bool, cx: pgapi.MemoryContext) -> Option<view pgapi.bytea> { .None }
-    fn ambeginscan(index: pgapi.Relation, nkeys: i32, norderbys: i32, cx: pgapi.MemoryContext) -> view pgapi.IndexScanDesc fails { pgood.Error } {
+    fn ambeginscan(index: pgapi.Relation, nkeys: i32, norderbys: i32, cx: pgapi.MemoryContext) -> view pgapi.IndexScanDesc fails { aorta.Error } {
         let s = pgsys.RelationGetIndexScan(index.raw(), nkeys, norderbys)?
         pgsys.IndexScanDescData.opaque(s).write(std.ffi.MutPtr.from_raw(pgapi.put(cx, Place { page: 0, at: 0 })?.raw()))
         pgapi.IndexScanDesc.lent(cx, s)
@@ -133,7 +133,7 @@ pub layer ListIndex: pgapi.IndexAmRoutine_calls needs { pgapi.Transaction, pgapi
         !bad }
 }
 pub layer ListScan: pgapi.IndexAmRoutine_amgettuple_calls needs { pgsys.Raw } {
-    fn amgettuple(scan: pgapi.IndexScanDesc, dir: i32) -> bool fails { pgood.Error } {
+    fn amgettuple(scan: pgapi.IndexScanDesc, dir: i32) -> bool fails { aorta.Error } {
         let p = scan.raw()
         let s = p.read()
         let at = std.ffi.MutPtr.from_raw<Place>(s.opaque.raw())
@@ -158,7 +158,7 @@ pub layer ListScan: pgapi.IndexAmRoutine_amgettuple_calls needs { pgsys.Raw } {
 }
 /// The handler, as the number that a Datum is. `list_index` below gives it its type in SQL.
 @pg.fn
-pub fn list_table() -> i64 needs { pgapi.IndexAmRoutine_table, pgsys.Raw } fails { pgood.Error } {
+pub fn list_table() -> i64 needs { pgapi.IndexAmRoutine_table, pgsys.Raw } fails { aorta.Error } {
     let r = std.ffi.MutPtr.from_raw<pgsys.IndexAmRoutine>(pgsys.MemoryContextAllocZero(pgsys.Globals.TopMemoryContext().read(), std.mem.size_of<pgsys.IndexAmRoutine>())?.raw())
     r.write(pgapi.IndexAmRoutine_table.fill(pgsys.IndexAmRoutine { type: pgsys.T_IndexAmRoutine, amstrategies: 1, amoptionalkey: true, ..r.read() }))
     r.raw().to_i64()
@@ -166,34 +166,34 @@ pub fn list_table() -> i64 needs { pgapi.IndexAmRoutine_table, pgsys.Raw } fails
 
 // ---- tests
 
-fn query(sql: str) -> str needs { pgsys.Raw } fails { pgood.Error } {
+fn query(sql: str) -> str needs { pgsys.Raw } fails { aorta.Error } {
     let v = ""
     let _ = pgsys.SPI_connect()?
-    let _ = pgsys.SPI_execute(pgood.c_string(sql)?, false, 0)?
+    let _ = pgsys.SPI_execute(aorta.c_string(sql)?, false, 0)?
     if pgsys.Globals.SPI_processed().read() > 0 && !pgsys.Globals.SPI_tuptable().read().is_null() {
         let t = pgsys.Globals.SPI_tuptable().read().read()
-        v = pgood.c_text(pgsys.SPI_getvalue(t.vals.read(), t.tupdesc, 1)?.raw())
+        v = aorta.c_text(pgsys.SPI_getvalue(t.vals.read(), t.tupdesc, 1)?.raw())
     }
     let _ = pgsys.SPI_finish()?
     v
 }
 /// Until the end of the test.
-fn now(what: str) needs { pgsys.Raw } fails { pgood.Error } { let _ = query("select set_config('bindgen_tests.act', '$what', true), set_config('bindgen_tests.seen', '', true)")? }
+fn now(what: str) needs { pgsys.Raw } fails { aorta.Error } { let _ = query("select set_config('bindgen_tests.act', '$what', true), set_config('bindgen_tests.seen', '', true)")? }
 
 @pg.test
-pub fn both_hooks_run_and_so_does_the_query() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn both_hooks_run_and_so_does_the_query() needs { pgsys.Raw } fails { aorta.Error } {
     now("watch")?
     assert query("select 6 * 7")? == "42"
     assert query("select current_setting('bindgen_tests.seen')")? == "plan start plan start "
 }
 @pg.test(sqlstate: "22012", error: "division by zero")
-pub fn a_hook_raises_a_postgres_error_before_the_rest() needs { pgsys.Raw } fails { pgood.Error } { now("start before 1")?; let _ = query("select 1")? }
+pub fn a_hook_raises_a_postgres_error_before_the_rest() needs { pgsys.Raw } fails { aorta.Error } { now("start before 1")?; let _ = query("select 1")? }
 @pg.test(sqlstate: "XX000", error: "Blood trap: bounds_check")
-pub fn a_hook_traps_after_the_rest() needs { pgsys.Raw } fails { pgood.Error } { now("plan after 2")?; let _ = query("select 1")? }
+pub fn a_hook_traps_after_the_rest() needs { pgsys.Raw } fails { aorta.Error } { now("plan after 2")?; let _ = query("select 1")? }
 @pg.test(sqlstate: "P0001", error: "the author gave up")
-pub fn a_hook_fails_with_its_own_error() needs { pgsys.Raw } fails { pgood.Error } { now("plan before 3")?; let _ = query("select 1")? }
+pub fn a_hook_fails_with_its_own_error() needs { pgsys.Raw } fails { aorta.Error } { now("plan before 3")?; let _ = query("select 1")? }
 @pg.test
-pub fn failures_of_hooks_can_be_caught_again_and_again() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn failures_of_hooks_can_be_caught_again_and_again() needs { pgsys.Raw } fails { aorta.Error } {
     let _ = query("do $$$$ declare n int := 0; places text[] := '{start before,start after,plan before,plan after}'; begin
   for i in 0..119 loop
     begin perform set_config('bindgen_tests.act', places[i % 4 + 1] || ' ' || i / 4 % 3 + 1, true); execute 'select ' || i; exception when others then n := n + 1; end;
@@ -202,7 +202,7 @@ pub fn failures_of_hooks_can_be_caught_again_and_again() needs { pgsys.Raw } fai
     assert query("select current_setting('bindgen_tests.seen')")? == "120"
 }
 
-fn list_index() needs { pgsys.Raw } fails { pgood.Error } {
+fn list_index() needs { pgsys.Raw } fails { aorta.Error } {
     let _ = query("do $$$$ begin execute (select format('create function list_index(internal) returns index_am_handler language c as %L, %L', probin, prosrc) from pg_proc where proname = 'list_table'); end $$$$;
 create access method list type index handler list_index;
 create operator class int4_list default for type int4 using list as operator 1 =(int4, int4);
@@ -211,7 +211,7 @@ insert into t values (null, 0);
 set local enable_seqscan = off; set local enable_bitmapscan = off")?
 }
 @pg.test
-pub fn an_index_in_blood_finds_its_rows() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn an_index_in_blood_finds_its_rows() needs { pgsys.Raw } fails { aorta.Error } {
     list_index()?
     let _ = query("create index t_k on t using list(k)")?
     assert query("select reltuples from pg_class where relname = 't_k'")? == "2000"
@@ -221,9 +221,9 @@ pub fn an_index_in_blood_finds_its_rows() needs { pgsys.Raw } fails { pgood.Erro
     assert query("select count(*) || ' ' || sum(i) from t where k = 7")? == "21 19141"
 }
 @pg.test(sqlstate: "XX000", error: "Blood trap: bounds_check")
-pub fn a_row_of_an_index_build_traps() needs { pgsys.Raw } fails { pgood.Error } { list_index()?; now("row 2")?; let _ = query("create index t_k on t using list(k)")? }
+pub fn a_row_of_an_index_build_traps() needs { pgsys.Raw } fails { aorta.Error } { list_index()?; now("row 2")?; let _ = query("create index t_k on t using list(k)")? }
 @pg.test(sqlstate: "22012", error: "division by zero")
-pub fn a_step_of_an_index_scan_fails() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn a_step_of_an_index_scan_fails() needs { pgsys.Raw } fails { aorta.Error } {
     list_index()?
     let _ = query("create index t_k on t using list(k)")?
     now("scan 1")?
@@ -239,11 +239,11 @@ pub layer Emptied: pgapi.MemoryContextCallback_calls_anytime needs { pgsys.Raw }
 }
 /// C reports a trap where no error is allowed, and goes on.
 @pg.test
-pub fn a_callback_that_may_not_raise_does_not() needs { pgapi.MemoryContextCallback_table, pgsys.Raw } fails { pgood.Error } {
+pub fn a_callback_that_may_not_raise_does_not() needs { pgapi.MemoryContextCallback_table, pgsys.Raw } fails { aorta.Error } {
     let here = pgsys.Globals.CurrentMemoryContext().read()
     let called = std.ffi.MutPtr.from_raw<i32>(pgsys.palloc0(4)?.raw())
     now("empty 2")?
-    let its = pgsys.AllocSetContextCreateInternal(here, pgood.c_string("emptied")?, 0, 1024, 8192)?
+    let its = pgsys.AllocSetContextCreateInternal(here, aorta.c_string("emptied")?, 0, 1024, 8192)?
     let cb = std.ffi.MutPtr.from_raw<pgsys.MemoryContextCallback>(pgsys.MemoryContextAllocZero(its, std.mem.size_of<pgsys.MemoryContextCallback>())?.raw())
     cb.write(pgapi.MemoryContextCallback_table.fill(pgsys.MemoryContextCallback { arg: std.ffi.MutPtr.from_raw(called.raw()), ..cb.read() }))
     pgsys.MemoryContextRegisterResetCallback(its, cb)?
@@ -253,7 +253,7 @@ pub fn a_callback_that_may_not_raise_does_not() needs { pgapi.MemoryContextCallb
 
 /// Before a subtransaction ends well, Postgres takes an error and there is a transaction to work in.
 pub layer Kept: callbacks.RegisterSubXactCallback_callback_pre_commit_sub needs { pgapi.Transaction, pgsys.Raw } {
-    fn call(mine: u32, parent: u32, arg: Option<view pgapi.Pointer>) fails { pgood.Error } { tick(arg, 0); pgapi.Transaction.CommandCounterIncrement()?; fail_at("sub")? }
+    fn call(mine: u32, parent: u32, arg: Option<view pgapi.Pointer>) fails { aorta.Error } { tick(arg, 0); pgapi.Transaction.CommandCounterIncrement()?; fail_at("sub")? }
 }
 /// While one is aborted there is neither. The other events have no layer, and nothing happens at them.
 pub layer GivenUp: callbacks.RegisterSubXactCallback_callback_abort_sub needs { pgsys.Raw } {
@@ -265,7 +265,7 @@ fn tick(arg: Option<view pgapi.Pointer>, which: u64) needs { pgsys.Raw } {
     n.write(n.read() + 1)
 }
 @pg.test
-pub fn each_event_has_its_own_layer() needs { callbacks.RegisterSubXactCallback_callback_given, pgsys.Raw } fails { pgood.Error } {
+pub fn each_event_has_its_own_layer() needs { callbacks.RegisterSubXactCallback_callback_given, pgsys.Raw } fails { aorta.Error } {
     let counts = std.ffi.MutPtr.from_raw<i32>(pgsys.MemoryContextAllocZero(pgsys.Globals.TopMemoryContext().read(), 8)?.raw())
     let called = std.ffi.CFn.from_raw(callbacks.RegisterSubXactCallback_callback_given.address())
     pgsys.RegisterSubXactCallback(called, std.ffi.MutPtr.from_raw(counts.raw()))?

@@ -1,0 +1,84 @@
+/// The one place where an address becomes a view, and a view an address (00 section 4.4, 03 section 13.1). `at` lends the
+/// view: it cannot be used once `at` is gone. That is all the compiler knows, so the caller must be right about it.
+///
+/// Blood has no function for this. A view in a C struct is an address and a length, so both are written to `aorta_slot`
+/// and read back as a view. Nothing may come between the two.
+namespace aorta
+
+@derive(Copy) @repr(C) priv struct Span { p: u64, n: u64 }
+@derive(Copy) @repr(C) priv struct Slice<T> { v: [T] }
+@derive(Copy) @repr(C) priv struct Str { v: view str }
+@derive(Copy) @repr(C) priv struct Ref<T> { v: view T }
+
+@inline(always) priv fn aim(p: u64, n: u64) -> u64 needs { std.Unsafe, Core } {
+    let s = Core.slot().raw()
+    std.ffi.MutPtr.from_raw<Span>(s).write(Span { p, n })
+    s
+}
+@inline(always) pub fn lend_slice<L: ?Discard, T: Copy>(at: L, p: u64, n: u64) -> [T] from { at } needs { std.Unsafe, Core } { std.ffi.Ptr.from_raw<Slice<T>>(aim(p, n)).read().v }
+/// The bytes must be UTF-8.
+@inline(always) pub fn lend_str<L: ?Discard>(at: L, p: u64, n: u64) -> view str from { at } needs { std.Unsafe, Core } { std.ffi.Ptr.from_raw<Str>(aim(p, n)).read().v }
+/// If anyone can change what is there while it is lent, `T` needs a `std.cell.Cell` in it (see `address_of`).
+@inline(always) pub fn lend<L: ?Discard, T: ?Discard>(at: L, p: u64) -> view T from { at } needs { std.Unsafe, Core } { std.ffi.Ptr.from_raw<Ref<T>>(aim(p, 1)).read().v }
+/// For the private field of an owner, whose own methods say how long it lasts.
+@inline(always) pub fn standing<T: ?Discard>(p: u64) -> view T from {} needs { std.Unsafe, Core } { std.ffi.Ptr.from_raw<Ref<T>>(aim(p, 1)).read().v }
+
+/// The same bytes as a `str`, for a parameter of the author that is one or has one. Blood marks a `str` that points at bytes
+/// of another: they are never freed, and `clone` copies them. It must only be lent, because no lender is known for it.
+@inline pub fn lent(s: str) -> str needs { std.Unsafe, Core } {
+    let w: [str; 1] = [""]
+    point_str_at(mut w, Header { p: address_of_one<str>(s), n: s.len(), room: BORROWED })
+    std.mem.take(mut w[0])
+}
+priv fn point_str_at(mut w: [str], h: Header) needs { std.Unsafe, Core } { std.ffi.MutPtr.from_raw<Header>(address_in(w)).write(h) }
+@derive(Copy) @repr(C) priv struct Header { p: u64, n: u64, room: u64 }
+/// Blood's `std.rt.STR_CAP_BORROWED`, which a package cannot name. `what_is_kept_outlasts_its_argument` fails if it changes.
+const BORROWED: u64 = 0xB000_0000_0000_0000
+
+/// Where the elements are. Use it while their owner is a parameter: Blood drops a local after its last use, which can be
+/// before a call that was given only the address.
+///
+/// These addresses are for reading. Blood tells the optimizer that nobody changes what a parameter shows, unless it is `mut`
+/// or its type has a `std.cell.Cell` in it, as every handle has. A write through the address of anything else is dropped in
+/// a release build, and what C changes there is not seen (03 section 13.1).
+@inline(always) pub fn address_of<T: Copy>(v: [T]) -> u64 needs { std.Unsafe, Core } {
+    let s = Core.slot().raw()
+    std.ffi.MutPtr.from_raw<Slice<T>>(s).write(Slice { v })
+    std.ffi.MutPtr.from_raw<Span>(s).read().p
+}
+@inline(always) pub fn address_of_one<T: ?Discard>(x: view T) -> u64 needs { std.Unsafe, Core } {
+    let s = Core.slot().raw()
+    std.ffi.MutPtr.from_raw<Ref<T>>(s).write(Ref { v: x })
+    std.ffi.MutPtr.from_raw<Span>(s).read().p
+}
+/// The same for elements that cannot be copied. Their bytes may be moved, never doubled.
+@inline(always) pub fn address_in<T>(v: [T]) -> u64 needs { std.Unsafe, Core } {
+    let s = Core.slot().raw()
+    std.ffi.MutPtr.from_raw<Slice<T>>(s).write(Slice { v })
+    std.ffi.MutPtr.from_raw<Span>(s).read().p
+}
+@inline(always) priv fn copy_words(to: u64, from: u64, n: u64) needs { std.Unsafe } {
+    // Pieces of bytes may lie at any address, unlike numbers. The last one overlaps the one before it.
+    if n >= 16 {
+        let (x, y) = (std.ffi.MutPtr.from_raw<[u8; 16]>(to), std.ffi.Ptr.from_raw<[u8; 16]>(from))
+        for i in 0..n / 16 { x.write_at(i, y.read_at(i)) }
+        if n % 16 != 0 { std.ffi.MutPtr.from_raw<[u8; 16]>(to + n - 16).write(std.ffi.Ptr.from_raw<[u8; 16]>(from + n - 16).read()) }
+    } else if n >= 8 {
+        let last = std.ffi.Ptr.from_raw<[u8; 8]>(from + n - 8).read()
+        std.ffi.MutPtr.from_raw<[u8; 8]>(to).write(std.ffi.Ptr.from_raw<[u8; 8]>(from).read())
+        std.ffi.MutPtr.from_raw<[u8; 8]>(to + n - 8).write(last)
+    } else if n >= 4 {
+        let last = std.ffi.Ptr.from_raw<[u8; 4]>(from + n - 4).read()
+        std.ffi.MutPtr.from_raw<[u8; 4]>(to).write(std.ffi.Ptr.from_raw<[u8; 4]>(from).read())
+        std.ffi.MutPtr.from_raw<[u8; 4]>(to + n - 4).write(last)
+    } else {
+        let (x, y) = (std.ffi.MutPtr.from_raw<u8>(to), std.ffi.Ptr.from_raw<u8>(from))
+        for i in 0..n { x.write_at(i, y.read_at(i)) }
+    }
+}
+priv fn swap_words(a: u64, b: u64, n: u64) needs { std.Unsafe } {
+    let (x, y) = (std.ffi.MutPtr.from_raw<u64>(a), std.ffi.MutPtr.from_raw<u64>(b))
+    for i in 0..n / 8 { let t = x.read_at(i); x.write_at(i, y.read_at(i)); y.write_at(i, t) }
+    let (c, d) = (std.ffi.MutPtr.from_raw<u8>(a), std.ffi.MutPtr.from_raw<u8>(b))
+    for i in n / 8 * 8..n { let t = c.read_at(i); c.write_at(i, d.read_at(i)); d.write_at(i, t) }
+}

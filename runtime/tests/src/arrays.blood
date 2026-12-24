@@ -13,19 +13,19 @@ namespace runtime_tests
 @pg.fn pub fn words(s: str) -> Vec<str> { [w.to_owned() for w in std.text.split_views(s, " ")] }
 @pg.fn pub fn halves(b: [u8]) -> Vec<Vec<u8>> { let m = b.len() / 2
     [b[0..m].to_vec(), b[m..b.len()].to_vec()] }
-@pg.fn pub fn without_empty(xs: pgood.Array<pgood.Text>) -> Vec<Option<pgood.Text>> needs { pgood.Mem } fails { pgood.Error } {
-    let out: Vec<Option<pgood.Text>> = []
+@pg.fn pub fn without_empty(xs: aorta.Array<aorta.Text>) -> Vec<Option<aorta.Text>> needs { aorta.Mem } fails { aorta.Error } {
+    let out: Vec<Option<aorta.Text>> = []
     for x in xs.to_vec()? { if x is .Some(t) && t.size()? == 0 { out.push(.None) } else { out.push(x.clone()) } }
     out
 }
-@pg.fn pub fn count_nulls(xs: pgood.Array<i32>) -> i32 needs { pgood.Mem } fails { pgood.Error } { let n = 0
+@pg.fn pub fn count_nulls(xs: aorta.Array<i32>) -> i32 needs { aorta.Mem } fails { aorta.Error } { let n = 0
     for x in xs.to_vec()? { if x is .None { n += 1 } }
     n }
-@pg.fn pub fn dimensions(xs: pgood.Array<i32>) -> [i32] needs { pgood.Mem } fails { pgood.Error } { xs.dims()? }
-@pg.fn pub fn same_array(xs: pgood.Array<pgood.Bytea>) -> pgood.Array<pgood.Bytea> { xs }
+@pg.fn pub fn dimensions(xs: aorta.Array<i32>) -> [i32] needs { aorta.Mem } fails { aorta.Error } { xs.dims()? }
+@pg.fn pub fn same_array(xs: aorta.Array<aorta.Bytea>) -> aorta.Array<aorta.Bytea> { xs }
 
 @pg.test
-pub fn elements_are_read_in_place_and_written() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn elements_are_read_in_place_and_written() needs { pgsys.Raw } fails { aorta.Error } {
     assert query("select format('%s %s %s', total('{1.5,2.5}'), total('{}'), total('{{1,2},{3,4}}'))")? == "4 0 10"
     assert query("select format('%s %s', doubled('{1,2,3}'), doubled('{}'))")? == "{2,4,6} {}"
     assert query("select total(array_agg(i)) from generate_series(1, 100000) i")? == "5000050000"
@@ -33,7 +33,7 @@ pub fn elements_are_read_in_place_and_written() needs { pgsys.Raw } fails { pgoo
     assert query("select format('%s %s', same_float4s('{0.1,nan}'), same_oids('{1,4294967295}'))")? == "{0.1,NaN} {1,4294967295}"
 }
 @pg.test
-pub fn elements_of_any_length_and_null() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn elements_of_any_length_and_null() needs { pgsys.Raw } fails { aorta.Error } {
     assert query("select words('one twö three')")? == "{one,twö,three}"
     assert query("select halves('abcd') = array['ab', 'cd']::bytea[]")? == "t"
     assert query("select without_empty('{a,\"\",NULL,bcd}')")? == "{a,NULL,NULL,bcd}"
@@ -43,8 +43,8 @@ pub fn elements_of_any_length_and_null() needs { pgsys.Raw } fails { pgood.Error
     assert query("select same_array(array['a', null]::bytea[]) = array['a', null]::bytea[]")? == "t"
 }
 @pg.test
-pub fn a_bitmap_without_nulls_is_no_null() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn a_bitmap_without_nulls_is_no_null() needs { pgsys.Raw } fails { aorta.Error } {
     assert query("select total((array[null, 1, 2]::float8[])[2:3])")? == "3"
 }
 @pg.test(sqlstate: "22004", error: "array must not contain nulls")
-pub fn a_slice_has_no_nulls() needs { pgsys.Raw } fails { pgood.Error } { let _ = query("select total('{1,null}')")? }
+pub fn a_slice_has_no_nulls() needs { pgsys.Raw } fails { aorta.Error } { let _ = query("select total('{1,null}')")? }

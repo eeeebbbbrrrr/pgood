@@ -1,18 +1,18 @@
-/// Two functions for triggers on tables and one for events. PGOOD has no trigger API of its own yet: a function gets the struct that Postgres fills, and says
+/// Two functions for triggers on tables and one for events. Aorta has no trigger API of its own yet: a function gets the struct that Postgres fills, and says
 /// what shall happen to the row.
 namespace stamps
 
 /// `create trigger .. before insert or update on t for each row execute function stamp('changed')`: puts the time of the
 /// transaction into the column `changed`, which must be a timestamptz.
 @pg.trigger
-pub fn stamp(t: pgapi.TriggerData, cx: pgapi.MemoryContext) -> pgood.TriggerResult from { cx } needs { pgapi.Transaction, pgapi.Backend, pgapi.Fields, pgsys.Raw } fails { pgood.Error } {
+pub fn stamp(t: pgapi.TriggerData, cx: pgapi.MemoryContext) -> aorta.TriggerResult from { cx } needs { pgapi.Transaction, pgapi.Backend, pgapi.Fields, pgsys.Raw } fails { aorta.Error } {
     let d = t.get()
-    if !has(d.tg_event, pgsys.TRIGGER_EVENT_TIMINGMASK, pgsys.TRIGGER_EVENT_BEFORE) || !has(d.tg_event, pgsys.TRIGGER_EVENT_ROW, pgsys.TRIGGER_EVENT_ROW) { fail pgood.Error.new(pgsys.ERRCODE_E_R_I_E_TRIGGER_PROTOCOL_VIOLATED, "stamp must be a trigger before each row") }
+    if !has(d.tg_event, pgsys.TRIGGER_EVENT_TIMINGMASK, pgsys.TRIGGER_EVENT_BEFORE) || !has(d.tg_event, pgsys.TRIGGER_EVENT_ROW, pgsys.TRIGGER_EVENT_ROW) { fail aorta.Error.new(pgsys.ERRCODE_E_R_I_E_TRIGGER_PROTOCOL_VIOLATED, "stamp must be a trigger before each row") }
     let g = d.tg_trigger.read()
-    if g.tgnargs != 1 { fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "stamp takes the name of one column") }
+    if g.tgnargs != 1 { fail aorta.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "stamp takes the name of one column") }
     let columns = pgapi.TupleDesc.lent(t, d.tg_relation.read().rd_att)
     let n = pgapi.Backend.SPI_fnumber(columns, pgapi.CString.lent(t, g.tgargs.read()))
-    if n <= 0 { fail pgood.Error.new(pgsys.ERRCODE_UNDEFINED_COLUMN, "the table has no such column to stamp") }
+    if n <= 0 { fail aorta.Error.new(pgsys.ERRCODE_UNDEFINED_COLUMN, "the table has no such column to stamp") }
     let row = pgapi.HeapTuple.lent(t, if has(d.tg_event, pgsys.TRIGGER_EVENT_OPMASK, pgsys.TRIGGER_EVENT_UPDATE) { d.tg_newtuple } else { d.tg_trigtuple })
     let which: Vec<i32> = [n]
     let values: Vec<pgsys.Datum> = [pgsys.Datum { v: pgapi.Backend.GetCurrentTransactionStartTimestamp().to_u64() }]
@@ -20,16 +20,16 @@ pub fn stamp(t: pgapi.TriggerData, cx: pgapi.MemoryContext) -> pgood.TriggerResu
     .Replace(pgapi.Transaction.heap_modify_tuple_by_cols(row, columns, 1, pgapi.lent_int_pointer(which, first(which)), pgapi.Datum_pointer.lent(values, first(values)), pgapi.lent_bool_pointer(nulls, first(nulls)), cx)?)
 }
 priv fn has(event: u32, mask: i32, x: i32) -> bool { event & mask.to_u32() == x.to_u32() }
-priv fn first<T: Copy>(all: Vec<T>) -> std.ffi.MutPtr<T> needs { pgsys.Raw } { std.ffi.MutPtr.from_raw(pgood.address_of<T>(all)) }
+priv fn first<T: Copy>(all: Vec<T>) -> std.ffi.MutPtr<T> needs { pgsys.Raw } { std.ffi.MutPtr.from_raw(aorta.address_of<T>(all)) }
 
 /// Rows that this one is for cannot be deleted. The change of the others goes on.
 @pg.trigger
-pub fn stay(t: pgapi.TriggerData) -> pgood.TriggerResult needs { pgapi.Fields } { if has(t.get().tg_event, pgsys.TRIGGER_EVENT_OPMASK, pgsys.TRIGGER_EVENT_DELETE) { .Skip } else { .Keep } }
+pub fn stay(t: pgapi.TriggerData) -> aorta.TriggerResult needs { pgapi.Fields } { if has(t.get().tg_event, pgsys.TRIGGER_EVENT_OPMASK, pgsys.TRIGGER_EVENT_DELETE) { .Skip } else { .Keep } }
 
 /// Says that the schema changed.
 @pg.event_trigger
-pub fn announce(e: pgsys.EventTriggerData, cx: pgood.Context) needs { pgood.Log, pgsys.Raw } fails { pgood.Error } {
-    pgood.notice("schema changed: ${pgood.label_at(cx, e.event.raw())?}")?
+pub fn announce(e: pgsys.EventTriggerData, cx: aorta.Context) needs { aorta.Log, pgsys.Raw } fails { aorta.Error } {
+    aorta.notice("schema changed: ${aorta.label_at(cx, e.event.raw())?}")?
 }
 
 // ---- tests
@@ -39,22 +39,22 @@ test "what happened is in the bits of the event" {
     assert has(before_update, pgsys.TRIGGER_EVENT_OPMASK, pgsys.TRIGGER_EVENT_UPDATE) && has(before_update, pgsys.TRIGGER_EVENT_TIMINGMASK, pgsys.TRIGGER_EVENT_BEFORE)
     assert !has(before_update, pgsys.TRIGGER_EVENT_OPMASK, pgsys.TRIGGER_EVENT_DELETE)
 }
-@pg.test pub fn stamps() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create table t (n int, old int, changed timestamptz)")?
-    pgood.testing.Server.run("alter table t drop column old")?
-    pgood.testing.Server.run("create trigger s before insert or update on t for each row execute function stamp('changed')")?
-    assert pgood.testing.Server.value("insert into t values (1, null) returning changed = now()")? == "t"
-    assert pgood.testing.Server.value("update t set n = 2, changed = null returning n || ' ' || (changed = now())")? == "2 true"
-    pgood.testing.Server.run("create trigger k before delete or update on t for each row execute function stay()")?
-    pgood.testing.Server.run("delete from t")?
-    assert pgood.testing.Server.value("update t set n = 3 returning n")? == "3"
+@pg.test pub fn stamps() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create table t (n int, old int, changed timestamptz)")?
+    aorta.testing.Server.run("alter table t drop column old")?
+    aorta.testing.Server.run("create trigger s before insert or update on t for each row execute function stamp('changed')")?
+    assert aorta.testing.Server.value("insert into t values (1, null) returning changed = now()")? == "t"
+    assert aorta.testing.Server.value("update t set n = 2, changed = null returning n || ' ' || (changed = now())")? == "2 true"
+    aorta.testing.Server.run("create trigger k before delete or update on t for each row execute function stay()")?
+    aorta.testing.Server.run("delete from t")?
+    assert aorta.testing.Server.value("update t set n = 3 returning n")? == "3"
 }
-@pg.test pub fn a_trigger_used_wrongly() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.error("select stamp()")?.sqlstate() == "39P01"
-    assert pgood.testing.Server.error("create table u (n int); create trigger s before insert on u for each row execute function stamp('x'); insert into u values (1)")?.message == "the table has no such column to stamp"
+@pg.test pub fn a_trigger_used_wrongly() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.error("select stamp()")?.sqlstate() == "39P01"
+    assert aorta.testing.Server.error("create table u (n int); create trigger s before insert on u for each row execute function stamp('x'); insert into u values (1)")?.message == "the table has no such column to stamp"
 }
-@pg.test pub fn an_event() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create event trigger a on ddl_command_end execute function announce()")?
-    pgood.testing.Server.run("create table v (n int)")?
-    assert pgood.testing.Server.error("select announce()")?.sqlstate() == "39P01"
+@pg.test pub fn an_event() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create event trigger a on ddl_command_end execute function announce()")?
+    aorta.testing.Server.run("create table v (n int)")?
+    assert aorta.testing.Server.error("select announce()")?.sqlstate() == "39P01"
 }

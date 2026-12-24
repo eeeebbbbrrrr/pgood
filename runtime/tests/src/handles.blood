@@ -6,25 +6,25 @@ namespace runtime_tests
 @inline(never) fn mark(x: pgapi.StringInfo) needs { pgsys.Raw } { x.raw().write(pgsys.StringInfoData { data: std.ffi.MutPtr.from_raw(0), len: 0, maxlen: 0, cursor: 7 }) }
 @inline(never) fn mark_exclusive(x: pgapi.Exclusive<pgapi.StringInfo>) needs { pgsys.Raw } { mark(x.it()) }
 /// The length before and after C has added to it. C has the address from somewhere else: the compiler cannot see that it is the same.
-@inline(never) fn lengths(x: pgapi.StringInfo, p: std.ffi.MutPtr<pgsys.StringInfoData>) -> (i32, i32) needs { pgsys.Raw } fails { pgood.Error } {
+@inline(never) fn lengths(x: pgapi.StringInfo, p: std.ffi.MutPtr<pgsys.StringInfoData>) -> (i32, i32) needs { pgsys.Raw } fails { aorta.Error } {
     let before = x.raw().read()
     pgsys.appendStringInfoChar(p, 'c')?
     (before.len, x.raw().read().len)
 }
-@inline(never) fn names(cx: pgood.Context, p: std.ffi.MutPtr<pgsys.MemoryContextData>, name: std.ffi.MutPtr<u8>) -> (u64, u64) needs { pgsys.Raw } fails { pgood.Error } {
+@inline(never) fn names(cx: aorta.Context, p: std.ffi.MutPtr<pgsys.MemoryContextData>, name: std.ffi.MutPtr<u8>) -> (u64, u64) needs { pgsys.Raw } fails { aorta.Error } {
     let before = cx.raw().read()
     pgsys.MemoryContextSetIdentifier(p, name)?
     (before.ident.raw(), cx.raw().read().ident.raw())
 }
 /// What C finds there.
 @inline(never) fn found(p: std.ffi.MutPtr<pgsys.StringInfoData>) -> i32 needs { pgsys.Raw } { p.read().cursor }
-fn three(cx: pgood.Context) -> std.ffi.MutPtr<pgsys.StringInfoData> needs { pgsys.Raw } fails { pgood.Error } {
+fn three(cx: aorta.Context) -> std.ffi.MutPtr<pgsys.StringInfoData> needs { pgsys.Raw } fails { aorta.Error } {
     let p = pgsys.makeStringInfo()?
     for i in 0u8..3u8 { pgsys.appendStringInfoChar(p, 'a' + i)? }
     p
 }
 
-@pg.test pub fn c_sees_what_is_written_through_a_handle(cx: pgood.Context) needs { pgsys.Raw } fails { pgood.Error } {
+@pg.test pub fn c_sees_what_is_written_through_a_handle(cx: aorta.Context) needs { pgsys.Raw } fails { aorta.Error } {
     let p = three(cx)?
     mark(pgapi.StringInfo.lent(cx, p))
     assert found(p) == 7
@@ -34,7 +34,7 @@ fn three(cx: pgood.Context) -> std.ffi.MutPtr<pgsys.StringInfoData> needs { pgsy
     pgapi.done(move x)
     assert found(q) == 7
 }
-@pg.test pub fn what_c_changes_is_read_again(cx: pgood.Context) needs { pgsys.Raw } fails { pgood.Error } {
+@pg.test pub fn what_c_changes_is_read_again(cx: aorta.Context) needs { pgsys.Raw } fails { aorta.Error } {
     let p = three(cx)?
     assert lengths(pgapi.StringInfo.lent(cx, p), p)? == (3, 4)
     let name = pgsys.pstrdup(p.read().data)?

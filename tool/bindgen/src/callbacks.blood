@@ -119,7 +119,7 @@ priv fn chain_of(base: str, k: rules.CallbackClaim, o: Operation, fields: Vec<st
     let why = if !alone { "" } else if !choice { "/// If nothing ran here before, this does nothing.\n" } else if answer == "Chained" { "/// `.None` if nothing ran here before. Postgres would do work of its own then, which a hook replaces: do it, and return\n/// `Chained.by_hand()`.\n" } else { "/// `.None` if nothing ran here before: say what the answer is then.\n" }
     if answer == "Chained" { call.push("\n    ${if choice { ".Some(Chained { went_on: true })" } else { "Chained { went_on: true }" }}") } else if choice { call = ".Some($call)" }
     if alone { call = "if before_.p.is_null() { return ${if choice { ".None" } else { "Chained { went_on: true }" }} }\n    $call" }
-    out.push("/// Runs the rest, with the parameters as they are now.\n${why}pub fn $base.next(move h: $base$cx) -> $gives${if o.in_context { " from { cx }" } else { "" }} needs { Chain }${if raises { " fails { pgood.Error }" } else { "" }} {\n    let $base { before_$taken } = move h\n    $call\n}\n")
+    out.push("/// Runs the rest, with the parameters as they are now.\n${why}pub fn $base.next(move h: $base$cx) -> $gives${if o.in_context { " from { cx }" } else { "" }} needs { Chain }${if raises { " fails { aorta.Error }" } else { "" }} {\n    let $base { before_$taken } = move h\n    $call\n}\n")
     if answer == "Chained" { out.push("/// This hook does all of the work, and nothing else runs.\npub fn $base.skip(move h: $base) -> Chained { Chained { went_on: false } }\n") }
     out
 }
@@ -299,7 +299,7 @@ fn Module.callback(mut m: Module, s: Install, h: headers.Model, f: headers.Facts
     if k.error == "must not" && k.events.is_empty() { about.push("    /// Postgres cannot take an error here: it is called ${if k.why == "" { "where an error would do more harm" } else { k.why }}.\n") }
     for q in k.open { about.push("    /// OPEN: $q.\n") }
     let lent = if o.gives_thing && hook { " from { cx }" } else if o.gives_thing { " from { ${std.text.join(o.lenders, ", ")} }" } else { "" }
-    let line = "$about    fn $operation(${std.text.join(own, ", ")})${if answer == "" { "" } else { " -> $answer" }}$lent${if raises { " fails { pgood.Error }" } else { "" }};\n"
+    let line = "$about    fn $operation(${std.text.join(own, ", ")})${if answer == "" { "" } else { " -> $answer" }}$lent${if raises { " fails { aorta.Error }" } else { "" }};\n"
     if !k.events.is_empty() {
         let names = event_names(h, f, types[k.events[0].param], k.events)
         if names.is_empty() { return "its ${types[k.events[0].param]} has values without a name" }
@@ -308,9 +308,9 @@ fn Module.callback(mut m: Module, s: Install, h: headers.Model, f: headers.Facts
             let e = k.events[i]
             let may = e.error == "may"
             let told = "    /// Postgres calls it with ${names[i].0}.\n$about${if may { "" } else { "    /// Postgres cannot take an error here: it is called ${e.why}.\n" }}"
-            let line = "$told    fn call(${std.text.join(own, ", ")})${if may { " fails { pgood.Error }" } else { "" }};\n"
+            let line = "$told    fn call(${std.text.join(own, ", ")})${if may { " fails { aorta.Error }" } else { "" }};\n"
             let run = "${before}callbacks.@EVENT@.call(${std.text.join(passed, ", ")})${if may { "?" } else { "" }}"
-            events.push(Event { name: names[i].1.clone(), value: e.value, transaction: e.state == "transaction", body: "let here_ = pgapi.here(); ${if may { "try { $run } catch { e => pgood.hand_over(e) }" } else { "{ $run }" }}", typed: "pub service @EVENT@ {\n${m.outside(line)}}\n" })
+            events.push(Event { name: names[i].1.clone(), value: e.value, transaction: e.state == "transaction", body: "let here_ = pgapi.here(); ${if may { "try { $run } catch { e => aorta.hand_over(e) }" } else { "{ $run }" }}", typed: "pub service @EVENT@ {\n${m.outside(line)}}\n" })
         }
         let raising = std.text.join(["a${k.events[0].param} == ${names[i].0}" for i in 0..names.len() if k.events[i].error == "may"], " || ")
         all.pieces.push(Piece {
@@ -336,7 +336,7 @@ fn Module.callback(mut m: Module, s: Install, h: headers.Model, f: headers.Facts
     let call = "${if k.kind == "parameter" { "callbacks" } else { "pgapi" }}.$service.$operation(${std.text.join(passed, ", ")})${if raises { "?" } else { "" }}"
     let run = "$before${if answer == "" { call } else if answer == "Chained" { "let _ = $call" } else { "let r_ = $call; $writes${if wire == "" { "" } else { "out_ = $back" }}" }}"
     let zero = if wire == "bool" { "false" } else if wire.starts_with("f") { "0.0" } else { "0" }
-    let body = "let here_ = pgapi.here(); ${if wire == "" { "" } else { "let out_: $wire = $zero; " }}${if raises { "try { $run } catch { e => pgood.hand_over(e) }" } else { "{ $run }" }}${if wire == "" { "" } else { "; out_" }}"
+    let body = "let here_ = pgapi.here(); ${if wire == "" { "" } else { "let out_: $wire = $zero; " }}${if raises { "try { $run } catch { e => aorta.hand_over(e) }" } else { "{ $run }" }}${if wire == "" { "" } else { "; out_" }}"
     all.pieces.push(Piece {
         callback: k.callback.clone(), kind: k.kind.clone(), required: k.needed == "required", transaction: k.state == "transaction", default: k.default.clone(), state, body
         service
@@ -354,13 +354,13 @@ priv fn or_void(v: Vec<str>) -> str { if v.is_empty() { "void" } else { std.text
 priv fn entry_in_c(k: rules.CallbackClaim, table: str, result: str, wire: str, types: Vec<str>, named: Vec<str>, given: Vec<str>, raising: str) -> str {
     let answer = if wire == "" { "void" } else { c_wire(wire) }
     let head = "entry_@NAME@(${or_void(named)})"
-    let call = "${if wire == "" { "" } else { "ret = " }}pgood_on_@NAME@(${std.text.join(given, ", ")})"
-    let out = "\nextern $answer pgood_on_@NAME@(${or_void(types)});\nextern $result $head;\n$result\n$head\n{\n"
+    let call = "${if wire == "" { "" } else { "ret = " }}aorta_on_@NAME@(${std.text.join(given, ", ")})"
+    let out = "\nextern $answer aorta_on_@NAME@(${or_void(types)});\nextern $result $head;\n$result\n$head\n{\n"
     if wire != "" { out.push("\t$answer\t\tret = 0;\n\n") }
-    if raising != "" { out.push("\tif ($raising)\n\t{\n\t\tPGOOD_ENTER($call, pgood_raise);\n\t}\n\telse\n\t{\n\t\tPGOOD_CALLBACK($call);\n\t}\n}\n") }
-    else { out.push("\t${if k.error == "may" { "PGOOD_ENTER($call, pgood_raise)" } else { "${if k.kind == "hook" { "PGOOD_HOOK" } else { "PGOOD_CALLBACK" }}($call)" }};\n${if wire == "" { "" } else { "\treturn ($result) ret;\n" }}}\n") }
+    if raising != "" { out.push("\tif ($raising)\n\t{\n\t\tAORTA_ENTER($call, aorta_raise);\n\t}\n\telse\n\t{\n\t\tAORTA_CALLBACK($call);\n\t}\n}\n") }
+    else { out.push("\t${if k.error == "may" { "AORTA_ENTER($call, aorta_raise)" } else { "${if k.kind == "hook" { "AORTA_HOOK" } else { "AORTA_CALLBACK" }}($call)" }};\n${if wire == "" { "" } else { "\treturn ($result) ret;\n" }}}\n") }
     let sides = k.callback.split(".")
-    if k.kind == "hook" { out.push("uint64\t\tpgood_before_@NAME@;\n") }
+    if k.kind == "hook" { out.push("uint64\t\taorta_before_@NAME@;\n") }
     if k.kind != "parameter" { out.push("static __typeof__(${if k.kind == "hook" { k.callback.clone() } else { "(($table *) 0)->${sides[1]}" }}) const check_@NAME@ __attribute__((unused)) = entry_@NAME@;\n") }
     out
 }

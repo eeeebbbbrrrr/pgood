@@ -17,7 +17,7 @@ pub struct Request {
     pub reviewed: str = ""      // the text of rules/reviewed.jsonl: answers to what the contracts leave open
 }
 
-/// What an author adds in `[bindings]` of pgood.toml.
+/// What an author adds in `[bindings]` of aorta.toml.
 @derive(Eq, Show) pub struct More {
     pub headers: Vec<str> = []          // as `#include` has them: of Postgres, or in one of `include_dirs`
     pub include_dirs: Vec<str> = []
@@ -31,7 +31,7 @@ pub fn More.places(m: More, server: str) -> headers.Places needs { std.sys.Fs } 
         for d in m.include_dirs { dirs.push(d.clone()) }
         let found = false
         for d in dirs { if std.sys.Fs.exists("$d/$h")? { found = true; if d != server { out.more.push(("$d/$h", h.clone())) }; break } }
-        if !found { fail headers.Stuck { why: "pgood.toml: [bindings] headers: `$h` is not in ${std.text.join(dirs, " or ")}" } }
+        if !found { fail headers.Stuck { why: "aorta.toml: [bindings] headers: `$h` is not in ${std.text.join(dirs, " or ")}" } }
     }
     out
 }
@@ -90,8 +90,8 @@ pub fn bind(r: Request) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails 
     let report = std.sys.Fs.read_text("${r.out}/report.txt")?
     let bound = std.sys.Fs.read_text("${r.out}/index.txt")?
     for (name, t) in r.more.macros {
-        if report.contains("\n$name: its signature does not fit") { fail headers.Stuck { why: "pgood.toml: [bindings] macros: `$name` does not compile as `$t`" } }
-        if !bound.contains("\nfn\t$name\t") { warnings.push("pgood.toml: [bindings] macros: the headers of Postgres ${r.major} have no macro `$name` with arguments") }
+        if report.contains("\n$name: its signature does not fit") { fail headers.Stuck { why: "aorta.toml: [bindings] macros: `$name` does not compile as `$t`" } }
+        if !bound.contains("\nfn\t$name\t") { warnings.push("aorta.toml: [bindings] macros: the headers of Postgres ${r.major} have no macro `$name` with arguments") }
     }
     warnings
 }

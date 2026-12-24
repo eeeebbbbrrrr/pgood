@@ -1,14 +1,14 @@
 # Reference
 
-<!-- Made from the sources of pgood by `pgood show pgood`. Do not edit. -->
+<!-- Made from the sources of aorta by `aorta show aorta`. Do not edit. -->
 
-All that `pgood` itself offers. A `?` behind a signature says that the call can fail, so that it needs a `?` in your code too. `pgood show NAME` prints everything about one of these, with what the calling function `needs`, and knows Postgres's own functions as well. How things are used together is in the [other pages](README.md), and in the [recipes](recipes.md).
+All that `aorta` itself offers. A `?` behind a signature says that the call can fail, so that it needs a `?` in your code too. `aorta show NAME` prints everything about one of these, with what the calling function `needs`, and knows Postgres's own functions as well. How things are used together is in the [other pages](README.md), and in the [recipes](recipes.md).
 
-`Vec`, `Map`, `str`, sorting, numbers and JSON are not here: they are of Blood's own library, `std`. `pgood show std` prints its everyday part, `pgood show Vec` or `pgood show std.text` one type or namespace, and [Blood's guide](https://github.com/anomalyco/blood/tree/HEAD/docs/guide) explains the language.
+`Vec`, `Map`, `str`, sorting, numbers and JSON are not here: they are of Blood's own library, `std`. `aorta show std` prints its everyday part, `aorta show Vec` or `aorta show std.text` one type or namespace, and [Blood's guide](https://github.com/anomalyco/blood/tree/HEAD/docs/guide) explains the language.
 
 ## Memory, and values made in it
 
-**`pgood.Context`** Memory that Postgres frees all at once. There are only views of one, and the address of a view is the C pointer. The `Cell` says that others change what is there.
+**`aorta.Context`** Memory that Postgres frees all at once. There are only views of one, and the address of a view is the C pointer. The `Cell` says that others change what is there.
 
 - `Context.text_builder(cx: Context, room: u64) -> TextBuilder` ?: `room` is a guess at its length in bytes. A guess that is too low costs a move or two.
 - `Context.bytea_builder(cx: Context, room: u64) -> ByteaBuilder` ?: The same for bytes: `room` is a guess at their number.
@@ -47,7 +47,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Context.range<T: Ranged + IntoCell + Copy>(cx: Context, lower: RangeBound<T>, upper: RangeBound<T>) -> Range<T>` ?: Makes a range. It is empty if nothing lies between the bounds. A lower bound above the upper one is Postgres's error.
 - `Context.empty_range<T: Ranged>(cx: Context) -> Range<T>` ?: The range in which nothing lies.
 
-**`pgood.Child`** A context of your own, below another. It must be ended: with `delete`, or with `keep`.
+**`aorta.Child`** A context of your own, below another. It must be ended: with `delete`, or with `keep`.
 
 - `Child.cx(c: Child) -> view Context`: The context itself, to make things in.
 - `Child.reset(mut c: Child)`: Frees what is in it, and keeps the context.
@@ -56,7 +56,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 
 ## Errors
 
-**`pgood.Error`** An error, with the fields that Postgres has for one. Most need two of them: `Error.new(pgsys.ERRCODE_CHECK_VIOLATION, "...")`. For more, write `Error { state: .., message: .., hint: .. }`. Every SQLSTATE is in `pgsys` under the name that it has in C. An error that comes from Postgres is a copy, and `raised`. The original waits, and goes back unchanged if the copy does.
+**`aorta.Error`** An error, with the fields that Postgres has for one. Most need two of them: `Error.new(pgsys.ERRCODE_CHECK_VIOLATION, "...")`. For more, write `Error { state: .., message: .., hint: .. }`. Every SQLSTATE is in `pgsys` under the name that it has in C. An error that comes from Postgres is a copy, and `raised`. The original waits, and goes back unchanged if the copy does.
 
 - `state: i32`
 - `raised: bool = false`
@@ -84,7 +84,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Error.during(move e: Error, line: view str) -> Error`: Adds a line that says what was going on: `catch { e => fail e.during("while reading row $n") }`. Users see it as CONTEXT.
 - `Error.located(move e: Error, p: std.ffi.MutPtr<pgsys.ParseState>, location: i32) -> Error` ?: Says where in the statement the mistake is, so that psql points at it. `location` is that of a node, such as `pgsys.exprLocation(e)?`; one that is not known is -1, and then nothing is said.
 - `sqlstate(code: str) -> i32`: The number for an SQLSTATE of your own, such as "MY001".
-- `bad_input(name: view str, text: view str) -> Error`: For a literal that `parse` cannot read, with the words of Postgres: `fail pgood.bad_input("version", text)`.
+- `bad_input(name: view str, text: view str) -> Error`: For a literal that `parse` cannot read, with the words of Postgres: `fail aorta.bad_input("version", text)`.
 - `recover(move e: Error)` ?: Says that the caller has dealt with `e`, so nothing is raised when Blood returns. A cancel stays, and comes back as the failure, so that `?` ends a loop that recovers from bad rows.
 - `discard(move e: Error)`: Drops the waiting error, whatever it is: for the top of a worker's loop, once its transaction has been aborted.
 - `c_text(p: u64) -> str`: The text at `p`, which may be NULL. After an error it is not safe to ask Postgres for a conversion, which may read catalogs: what is not UTF-8 becomes U+FFFD. Only the copy has it; the original keeps its bytes.
@@ -92,14 +92,14 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 
 ## Messages
 
-- `notice(m: str)` ?: A NOTICE: `pgood.notice("$n rows")?`.
+- `notice(m: str)` ?: A NOTICE: `aorta.notice("$n rows")?`.
 - `warning(m: str)` ?: A WARNING.
 - `info(m: str)` ?: A message of level INFO, which the client always gets.
 - `debug(m: str)` ?: A message of level DEBUG1.
 - `log(level: Level, r: Error)` ?: Every field of `r` reaches the client or the log, as with an error.
 - `logs(level: Level) -> bool`: Whether anybody would see it. Ask first if the message is expensive to make.
 
-**`pgood.Level`** There is no `Fatal`: it would end the process with Blood's frames still on the stack.
+**`aorta.Level`** There is no `Fatal`: it would end the process with Blood's frames still on the stack.
 
 - `Debug5`
 - `Debug4`
@@ -114,7 +114,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 
 ## Text and bytes
 
-**`pgood.Text`** SQL `text`.
+**`aorta.Text`** SQL `text`.
 
 - `Text.as_str(move t: Text) -> view str` ?: The text itself, without a copy if it is inline. If it is not, each call fetches it again: use `inline` to do so once.
 - `Text.size(move t: Text) -> u64` ?: Its length in bytes, for which nothing is fetched or decompressed.
@@ -127,21 +127,21 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Text.from_datum(cx: Context, d: pgsys.Datum) -> Text`: `d` must be of this SQL type, and last as long as `cx`.
 - `Text.datum(t: Text) -> pgsys.Datum`: As a Datum, for the functions of `pgsys` and `pgapi`.
 
-**`pgood.Varchar`** SQL `varchar`. `t.varchar()` makes one of a `Text`, and `v.text()` is the way back.
+**`aorta.Varchar`** SQL `varchar`. `t.varchar()` makes one of a `Text`, and `v.text()` is the way back.
 
 - `Varchar.text(move t: Varchar) -> Text`: The same value as a `text`.
 
-**`pgood.BpChar`** SQL `char(n)`, with its padding.
+**`aorta.BpChar`** SQL `char(n)`, with its padding.
 
 - `BpChar.text(move t: BpChar) -> Text`: The same value as a `text`, with its padding.
 
-**`pgood.Name`** SQL `name`: an identifier of at most 63 bytes.
+**`aorta.Name`** SQL `name`: an identifier of at most 63 bytes.
 
 - `Name.as_str(move n: Name) -> view str` ?: The identifier as text.
 - `Name.from_datum(cx: Context, d: pgsys.Datum) -> Name`: `d` must be a `name`, and last as long as `cx`.
 - `Name.datum(n: Name) -> pgsys.Datum`: As a Datum, for the functions of `pgsys` and `pgapi`.
 
-**`pgood.Bytea`** SQL `bytea`.
+**`aorta.Bytea`** SQL `bytea`.
 
 - `Bytea.as_bytes(move b: Bytea) -> [u8]` ?: The bytes, without a copy if they are inline. If they are not, each call fetches them again: use `inline` to do so once.
 - `Bytea.size(move b: Bytea) -> u64` ?: Its length in bytes, for which nothing is fetched or decompressed.
@@ -151,21 +151,21 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Bytea.from_datum(cx: Context, d: pgsys.Datum) -> Bytea`: `d` must be a `bytea`, and last as long as `cx`.
 - `Bytea.datum(b: Bytea) -> pgsys.Datum`: As a Datum, for the functions of `pgsys` and `pgapi`.
 
-**`pgood.TextBuilder`** A `text` still being written: `let b = cx.text_builder(64)?`, then `b.push("..")?`, and `b.finish()?`.
+**`aorta.TextBuilder`** A `text` still being written: `let b = cx.text_builder(64)?`, then `b.push("..")?`, and `b.finish()?`.
 
 - `TextBuilder.push(mut b: TextBuilder, s: str)` ?: Adds text at the end.
 - `TextBuilder.push_int(mut b: TextBuilder, n: i64)` ?: Adds a number, in decimal digits.
 - `TextBuilder.len(b: TextBuilder) -> u64`: Its length in bytes so far.
 - `TextBuilder.finish(move b: TextBuilder) -> Text` ?: The finished value, which is not copied again.
 
-**`pgood.ByteaBuilder`** A `bytea` still being written.
+**`aorta.ByteaBuilder`** A `bytea` still being written.
 
 - `ByteaBuilder.push(mut b: ByteaBuilder, x: [u8])` ?: Adds bytes at the end.
 - `ByteaBuilder.set_at(mut b: ByteaBuilder, from: u64, x: [u8])`: Writes over what is there, for a length or a checksum that is known only later. It must lie within what was pushed.
 - `ByteaBuilder.len(b: ByteaBuilder) -> u64`: Its length in bytes so far.
 - `ByteaBuilder.finish(move b: ByteaBuilder) -> Bytea`: The finished value, which is not copied again.
 
-**`pgood.Collation`** As a parameter of a function, a set or an aggregate it is no argument in SQL. `oid` is 0 if Postgres could not decide, or if no argument has a type with a collation. For a function of SQL: `f.collated(c.oid)`.
+**`aorta.Collation`** As a parameter of a function, a set or an aggregate it is no argument in SQL. `oid` is 0 if Postgres could not decide, or if no argument has a type with a collation. For a function of SQL: `f.collated(c.oid)`.
 
 - `oid: pgsys.Oid`
 - `Collation.database() -> Collation`: That of the database, for a place where Postgres gives none, such as a trigger.
@@ -173,7 +173,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 
 ## Numbers
 
-**`pgood.Numeric`** A `numeric` as Postgres passed it: a handle, which costs nothing to pass on.
+**`aorta.Numeric`** A `numeric` as Postgres passed it: a handle, which costs nothing to pass on.
 
 - `Numeric.from_datum(cx: Context, d: pgsys.Datum) -> Numeric`: `d` must be a `numeric`, and last as long as `cx`.
 - `Numeric.datum(move n: Numeric) -> pgsys.Datum`: As a Datum, for the functions of `pgsys` and `pgapi`.
@@ -186,7 +186,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Numeric.over(a: Numeric, b: Numeric, cx: Context) -> Numeric` ?: With as many decimals as SQL's `/` gives. Division by zero is an error.
 - `Numeric.round(a: Numeric, decimals: i32, cx: Context) -> Numeric` ?: To so many decimals, halves away from zero.
 
-**`pgood.Digits`** What a `numeric` says, over its own bytes. Nothing is computed until it is asked for.
+**`aorta.Digits`** What a `numeric` says, over its own bytes. Nothing is computed until it is asked for.
 
 - `Digits.to_i64(n: Digits) -> Option<i64>`: `.None` if it has a fraction, or does not fit.
 - `Digits.to_f64(n: Digits) -> f64`: The nearest `f64`.
@@ -195,13 +195,13 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Digits.special(n: Digits) -> Option<str>`: The three values that are no number, as Postgres writes them.
 - `Digits.is_nan(n: Digits) -> bool`: Whether it is `NaN`.
 
-**`pgood.OwnedNumeric`** A `numeric` that owns its bytes, for what outlives a call: the state of an aggregate, a cache, a type of your own.
+**`aorta.OwnedNumeric`** A `numeric` that owns its bytes, for what outlives a call: the state of an aggregate, a cache, a type of your own.
 
 - `OwnedNumeric.lend(n: OwnedNumeric, cx: Context) -> Numeric` ?: The value again, to compute with: one copy into `cx`.
 
 ## Dates and times
 
-**`pgood.Date`** SQL `date`: days since 2000-01-01.
+**`aorta.Date`** SQL `date`: days since 2000-01-01.
 
 - `days: i32`
 - `Date.to_std(d: Date) -> Option<std.time.Date>`: `.None` for an infinity.
@@ -210,11 +210,11 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Date.infinity() -> Date`: SQL's `infinity`.
 - `Date.minus_infinity() -> Date`: SQL's `-infinity`.
 
-**`pgood.Time`** SQL `time`: microseconds since midnight.
+**`aorta.Time`** SQL `time`: microseconds since midnight.
 
 - `us: i64`
 
-**`pgood.Timestamp`** SQL `timestamp`, without a time zone: microseconds since 2000-01-01.
+**`aorta.Timestamp`** SQL `timestamp`, without a time zone: microseconds since 2000-01-01.
 
 - `us: i64`
 - `Timestamp.to_std(t: Timestamp) -> Option<std.time.Timestamp>`: `.None` for an infinity, and outside the years 1677 to 2262, which are all that Blood's nanoseconds reach.
@@ -224,7 +224,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Timestamp.infinity() -> Timestamp`: SQL's `infinity`.
 - `Timestamp.minus_infinity() -> Timestamp`: SQL's `-infinity`.
 
-**`pgood.TimestampTz`** SQL `timestamptz`: microseconds since 2000-01-01 in UTC.
+**`aorta.TimestampTz`** SQL `timestamptz`: microseconds since 2000-01-01 in UTC.
 
 - `us: i64`
 - `TimestampTz.to_std(t: TimestampTz) -> Option<std.time.Timestamp>`: `.None` for an infinity, and outside the years 1677 to 2262.
@@ -233,7 +233,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `TimestampTz.infinity() -> TimestampTz`: SQL's `infinity`.
 - `TimestampTz.minus_infinity() -> TimestampTz`: SQL's `-infinity`.
 
-**`pgood.Interval`** SQL `interval`. It has no order and no `==`, because in SQL a month equals 30 days.
+**`aorta.Interval`** SQL `interval`. It has no order and no `==`, because in SQL a month equals 30 days.
 
 - `us: i64 = 0`
 - `days: i32 = 0`
@@ -241,7 +241,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 
 ## Arrays
 
-**`pgood.Array`** An array as Postgres passed it.
+**`aorta.Array`** An array as Postgres passed it.
 
 - `Array.len<T>(move a: Array<T>) -> u64` ?: How many elements it has, in all dimensions together.
 - `Array.dims<T>(move a: Array<T>) -> [i32]` ?: The length of each dimension. An empty array has none.
@@ -252,7 +252,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Array.to_vec<T: Element + Shaped + Copy>(move a: Array<T>) -> Vec<Option<T>>` ?: The same as a list. Elements such as `Text` stay where they are, in the array.
 - `Array.datum<T>(a: Array<T>) -> pgsys.Datum`: As a Datum, for the functions of `pgsys` and `pgapi`.
 
-**`pgood.NewArray`** An array still being written: `n` elements, all zero at first, and none of them NULL.
+**`aorta.NewArray`** An array still being written: `n` elements, all zero at first, and none of them NULL.
 
 ```blood
 let out = cx.new_array<f64>(a.len())?
@@ -263,12 +263,12 @@ out.finish()
 - `NewArray.fill<T: Flat + std.Storable>(mut a: NewArray<T>, body: (mut [T]) -> () fails E)` ?: Lends the array as `mut [T]`.
 - `NewArray.finish<T>(move a: NewArray<T>) -> Array<T>`: The finished value, which is not copied again.
 
-**`pgood.Elements`** The elements of an array, in the order in which they are stored: one word each, and which are NULL.
+**`aorta.Elements`** The elements of an array, in the order in which they are stored: one word each, and which are NULL.
 
 - `words: [u64]`
 - `nulls: [bool]`
 
-**`pgood.Extent`** How many elements it has, and in each dimension its length and where its subscripts begin.
+**`aorta.Extent`** How many elements it has, and in each dimension its length and where its subscripts begin.
 
 - `len: u64`
 - `dims: [i32]`
@@ -276,17 +276,17 @@ out.finish()
 
 ## Ranges
 
-**`pgood.Range`** A range as Postgres passed it: a handle.
+**`aorta.Range`** A range as Postgres passed it: a handle.
 
 - `Range.datum<T>(r: Range<T>) -> pgsys.Datum`: As a Datum, for the functions of `pgsys` and `pgapi`.
 - `Range.read<T: Element + Shaped + Copy>(move r: Range<T>) -> RangeOf<T>` ?: The bounds. A `Numeric` in them is a handle into the range. If the range is compressed or stored elsewhere, each call fetches it again: call it once.
 
-**`pgood.RangeOf`** What is in a range. Postgres writes a range of `i32`, `i64` or `Date` as `[lower, upper)`, however it was made.
+**`aorta.RangeOf`** What is in a range. Postgres writes a range of `i32`, `i64` or `Date` as `[lower, upper)`, however it was made.
 
 - `Empty`
 - `Span { lower: RangeBound<T>, upper: RangeBound<T> }`
 
-**`pgood.RangeBound`** One end of a range.
+**`aorta.RangeBound`** One end of a range.
 
 - `Unbounded`
 - `Inclusive(T)`
@@ -294,13 +294,13 @@ out.finish()
 
 ## JSON
 
-**`pgood.Jsonb`** SQL `jsonb`, as Postgres passed it. `read` tells what is in it.
+**`aorta.Jsonb`** SQL `jsonb`, as Postgres passed it. `read` tells what is in it.
 
 - `Jsonb.from_datum(cx: Context, d: pgsys.Datum) -> Jsonb`: `d` must be a `jsonb`, and last as long as `cx`.
 - `Jsonb.datum(j: Jsonb) -> pgsys.Datum`: As a Datum, for the functions of `pgsys` and `pgapi`.
 - `Jsonb.read(move j: Jsonb) -> Json` ?: The value itself. If it is compressed or stored elsewhere, each call fetches it again: call it once.
 
-**`pgood.Json`** One value in a `jsonb`. It lives as long as the `Jsonb`, and text in it is a view.
+**`aorta.Json`** One value in a `jsonb`. It lives as long as the `Jsonb`, and text in it is a view.
 
 - `Null`
 - `Bool(bool)`
@@ -308,7 +308,7 @@ out.finish()
 - `Text(view str)`
 - `List(JsonList)`
 - `Object(JsonObject)`
-- `Json.jsonb(j: Json, cx: Context) -> Jsonb` ?: Any part of a document as a `jsonb` of its own, or one that you make: `pgood.Json.Text("new").jsonb(cx)?`.
+- `Json.jsonb(j: Json, cx: Context) -> Jsonb` ?: Any part of a document as a `jsonb` of its own, or one that you make: `aorta.Json.Text("new").jsonb(cx)?`.
 - `Json.text(j: Json) -> str` ?: The JSON text, as SQL prints it.
 - `Json.equals(a: Json, b: Json) -> bool` ?: Whether the two are equal, as with SQL's `=`: 1.0 equals 1. It is no `==`, because Postgres compares, and that can fail.
 - `Json.get(move j: Json, key: view str) -> Option<Json>` ?: The value of `key`, or `.None` if this is no object or has no such key.
@@ -318,38 +318,38 @@ out.finish()
 - `Json.as_i64(j: Json) -> Option<i64>`: The number, or `.None` if it is something else, has a fraction or does not fit.
 - `Json.as_f64(j: Json) -> Option<f64>`: The number, or `.None` if it is something else.
 
-**`pgood.JsonObject`** An object in a `jsonb`. Nothing of it is read until it is asked for.
+**`aorta.JsonObject`** An object in a `jsonb`. Nothing of it is read until it is asked for.
 
 - `JsonObject.len(o: JsonObject) -> u64`: How many keys it has.
 - `JsonObject.entry(move o: JsonObject, i: u64) -> Option<(view str, Json)>` ?: Key and value number `i`. Postgres keeps short keys before long ones, and those of one length in the order of their bytes.
 - `JsonObject.get(move o: JsonObject, key: view str) -> Option<Json>` ?: The value of a key, found by halving.
 - `JsonObject.jsonb(o: JsonObject, cx: Context) -> Jsonb` ?: The same object as a `jsonb` of its own: one copy.
 
-**`pgood.JsonList`** A list in a `jsonb`. Nothing of it is read until it is asked for.
+**`aorta.JsonList`** A list in a `jsonb`. Nothing of it is read until it is asked for.
 
 - `JsonList.len(l: JsonList) -> u64`: How many elements it has.
 - `JsonList.at(move l: JsonList, i: u64) -> Option<Json>` ?: Element `i`, counted from 0, or `.None` behind the last.
 - `JsonList.jsonb(l: JsonList, cx: Context) -> Jsonb` ?: The same list or object as a `jsonb` of its own: one copy.
 
-**`pgood.NewObject`** An object to be. `put` takes everything that is `IntoJson`.
+**`aorta.NewObject`** An object to be. `put` takes everything that is `IntoJson`.
 
 - `NewObject.new() -> NewObject`: An empty object.
 - `NewObject.put<T: IntoJson>(mut o: NewObject, key: view str, x: T)`: Copies a key and its value. Of two with the same key, the last counts.
 
-**`pgood.NewList`** A list to be. `push` takes everything that is `IntoJson`.
+**`aorta.NewList`** A list to be. `push` takes everything that is `IntoJson`.
 
 - `NewList.new() -> NewList`: An empty list.
 - `NewList.push<T: IntoJson>(mut l: NewList, x: T)`: Copies a value to the end.
 
-**`pgood.NewJson`** One value of any kind on its way to `jsonb`: `NewJson.of(5i64)`.
+**`aorta.NewJson`** One value of any kind on its way to `jsonb`: `NewJson.of(5i64)`.
 
 - `NewJson.of<T: IntoJson>(x: T) -> NewJson`: The value by itself, for a function that may give an object, a list, or anything else.
 
-**`pgood.IntoJson`** What can be put into an object or a list: `bool`, whole numbers, `f64`, `str`, `Option` of them with null for `.None`, any part of another `jsonb`, and objects and lists. For a type of your own, build one of these, and `IntoJson.write` that. Write one value.
+**`aorta.IntoJson`** What can be put into an object or a list: `bool`, whole numbers, `f64`, `str`, `Option` of them with null for `.None`, any part of another `jsonb`, and objects and lists. For a type of your own, build one of these, and `IntoJson.write` that. Write one value.
 
 ## Addresses
 
-**`pgood.Inet`** SQL `inet`, as Postgres passed it. A `cidr` is stored in the same way, and SQL makes an `inet` of it by itself.
+**`aorta.Inet`** SQL `inet`, as Postgres passed it. A `cidr` is stored in the same way, and SQL makes an `inet` of it by itself.
 
 - `Inet.address(move a: Inet) -> [u8]` ?: The bytes of the address, 4 or 16 of them, where Postgres has them.
 - `Inet.bits(move a: Inet) -> i32` ?: How many bits are the network's: 24 in `10.1.2.0/24`, and all of them if SQL shows no number.
@@ -359,17 +359,17 @@ out.finish()
 
 ## Values of any type, and rows
 
-**`pgood.Any`** A value whose type the caller of the function decided. It can be NULL.
+**`aorta.Any`** A value whose type the caller of the function decided. It can be NULL.
 
 - `oid: pgsys.Oid`
 - `Any.from_datum(cx: Context, oid: pgsys.Oid, d: Option<pgsys.Datum>) -> Any`: A value from anywhere, such as a column of a query: `.None` is NULL. `d` must be of the type `oid`, and last as long as `cx`.
 - `Any.is_null(a: Any) -> bool`: Whether it is NULL.
 - `Any.datum(a: Any) -> Option<pgsys.Datum>`: The Datum itself, or `.None` for NULL.
-- `Any.get<T: Element + Shaped + Copy>(move a: Any) -> Option<T>` ?: The value as a `T`, or `.None` for NULL: `a.get<i32>()?`, `a.get<pgood.Text>()?`. If it is of another type, that is an error.
+- `Any.get<T: Element + Shaped + Copy>(move a: Any) -> Option<T>` ?: The value as a `T`, or `.None` for NULL: `a.get<i32>()?`, `a.get<aorta.Text>()?`. If it is of another type, that is an error.
 - `Any.text(move a: Any, cx: Context) -> Option<view str>` ?: The value as SQL writes it, whatever its type is, or `.None` for NULL.
-- `Any.elements(move a: Any) -> Option<[Any]>` ?: The elements of an array of any type, with their type, in the order in which they are stored: for `a: pgood.Any` that is SQL's `anyarray`. `.None` if the array itself is NULL. Any other value is an error.
+- `Any.elements(move a: Any) -> Option<[Any]>` ?: The elements of an array of any type, with their type, in the order in which they are stored: for `a: aorta.Any` that is SQL's `anyarray`. `.None` if the array itself is NULL. Any other value is an error.
 
-**`pgood.Tuple`** A handle: a copy of it is the same row. Its values can be changed. Nothing happens to the row that it was opened from.
+**`aorta.Tuple`** A handle: a copy of it is the same row. Its values can be changed. Nothing happens to the row that it was opened from.
 
 - `Tuple.open(cx: Context, row: pgsys.Datum) -> Tuple` ?: Opens a row. `row` must be the datum of one, and last as long as `cx`.
 - `Tuple.of(cx: Context, typ: pgsys.Oid) -> Tuple` ?: A row of the type `typ` in which every column is NULL. `typ` can be a domain over a composite.
@@ -380,7 +380,7 @@ out.finish()
 - `Tuple.parse(t: Tuple, c: Column, text: Option<view str>)` ?: Reads the value from text, as SQL reads a literal. The type sees NULL as well, because a domain can refuse it.
 - `Tuple.datum(t: Tuple, typ: pgsys.Oid) -> pgsys.Datum` ?: The row as a value of the type `typ`: its own type, or a domain over it, which is checked.
 
-**`pgood.Column`** One column of a row: `t.get(c)` and `t.set(c, x)` take it.
+**`aorta.Column`** One column of a row: `t.get(c)` and `t.set(c, x)` take it.
 
 - `place: u64`
 - `name: view str`
@@ -389,38 +389,38 @@ out.finish()
 
 ## Settings
 
-**`pgood.Size`** An amount of memory or disk.
+**`aorta.Size`** An amount of memory or disk.
 
 - `bytes: i64`
 - `Size.kb(s: Size) -> i64`: Whole kilobytes. What is left over is cut off.
 - `Size.blocks(s: Size) -> i64`: Whole pages of a table or an index.
-- `kb(n: i64) -> Size`: For 64 kB: `pgood.kb(64)`.
-- `mb(n: i64) -> Size`: For 64 MB: `pgood.mb(64)`.
-- `gb(n: i64) -> Size`: For 2 GB: `pgood.gb(2)`.
+- `kb(n: i64) -> Size`: For 64 kB: `aorta.kb(64)`.
+- `mb(n: i64) -> Size`: For 64 MB: `aorta.mb(64)`.
+- `gb(n: i64) -> Size`: For 2 GB: `aorta.gb(2)`.
 - `millis(d: std.time.Duration) -> i32` ?: A length of time as Postgres's own functions take it, such as `WaitLatch`: in milliseconds. A part of one counts as a whole, so that a short wait is not none at all. It ends at 24.8 days, and more is an error.
 - `with_setting<V: IntoSetting, T>(name: view str, value: V, body: () -> T from { body } fails E) -> T` ?: Runs `body` with another value of one setting. The old value is back afterwards, also after an error or a trap.
 - `with_settings<T>(changes: [(view str, view str)], body: () -> T from { body } fails E) -> T` ?: The same for several, as text: `[("work_mem", "64MB"), ("jit", "off")]`.
 - `set_local<V: IntoSetting>(name: view str, value: V)` ?: Changes a setting until the end of the transaction, as `SET LOCAL` does.
 
-**`pgood.IntoSetting`** What a setting can be set to: a `bool`, a number, a text, a `std.time.Duration`, or a `Size`.
+**`aorta.IntoSetting`** What a setting can be set to: a `bool`, a number, a text, a `std.time.Duration`, or a `Size`.
 
 ## Queries
 
-**`pgood.Row`** One row of what a query found, with `cx.rows` in a function that `needs { pgood.Spi }`. It is there as long as the context that the query was asked of.
+**`aorta.Row`** One row of what a query found, with `cx.rows` in a function that `needs { aorta.Spi }`. It is there as long as the context that the query was asked of.
 
 - `Row.get<T: Element + Shaped + Copy>(move r: Row, n: u64) -> Option<T>` ?: The value in a column, counted from 1, or `.None` for NULL: `r.get<i64>(1)?`. If the column is of another type, that is an error. A domain is read as the type below it, and a `varchar` also as a `Text`.
-- `Row.named<T: Element + Shaped + Copy>(move r: Row, name: view str) -> Option<T>` ?: The same for the first column with this name: `r.named<pgood.Text>("name")?`.
+- `Row.named<T: Element + Shaped + Copy>(move r: Row, name: view str) -> Option<T>` ?: The same for the first column with this name: `r.named<aorta.Text>("name")?`.
 - `Row.any(move r: Row, n: u64) -> Any` ?: A column of any type, from 1, for a query that is only known when it runs.
 - `Row.columns(move r: Row) -> Vec<Column>` ?: The names and types of the columns.
 - `Row.tuple(move r: Row) -> Tuple` ?: The whole row, whose columns `t.get(c)` and `t.text(c)` give.
 
-**`pgood.Prepared`** A statement to run often: `cx.prepared("select name from thing where id = $1").value((id,))?`.
+**`aorta.Prepared`** A statement to run often: `cx.prepared("select name from thing where id = $1").value((id,))?`.
 
 - `Prepared.value<A: Arguments, T: Element + Shaped + Copy>(move p: Prepared, args: A) -> Option<T>` ?: As `cx.value`.
 - `Prepared.rows<A: Arguments>(move p: Prepared, args: A) -> [Row]` ?: As `cx.rows`.
 - `Prepared.run<A: Arguments>(move p: Prepared, args: A) -> u64` ?: As `cx.run`.
 
-**`pgood.Cursor`** A query that gives its rows when they are asked for. End it with `close` or with `keep`.
+**`aorta.Cursor`** A query that gives its rows when they are asked for. End it with `close` or with `keep`.
 
 - `Cursor.fetch(mut c: Cursor, n: u64) -> [Row]` ?: The next `n` rows, or fewer at the end. They are there until the next call for this cursor: `copy_to` keeps a text longer.
 - `Cursor.fetch_back(mut c: Cursor, n: u64) -> [Row]` ?: The `n` rows before the place where the cursor is, the nearest first.
@@ -429,7 +429,7 @@ out.finish()
 - `Cursor.close(move c: Cursor)`: Ends the query and frees its rows.
 - `Cursor.keep(move c: Cursor) -> str`: Leaves the query open, and gives its name, for a function that returns a `refcursor`. Whoever gets the name closes it, with `close` in SQL or `find_cursor` here; else the end of the transaction does.
 
-**`pgood.Outcome`** What a statement did, of which nobody knew what it is: `cx.execute`.
+**`aorta.Outcome`** What a statement did, of which nobody knew what it is: `cx.execute`.
 
 - `rows: [Row]`: Its rows, if it gives some.
 - `count: u64`: How many rows it gave or changed.
@@ -438,7 +438,7 @@ out.finish()
 
 ## Procedures that commit
 
-**`pgood.Procedure`** What a procedure gets if it ends transactions. One that does not takes a `pgood.Context`, as any function.
+**`aorta.Procedure`** What a procedure gets if it ends transactions. One that does not takes an `aorta.Context`, as any function.
 
 - `Procedure.cx(p: Procedure) -> view Context`: Where to ask queries and make values, until the transaction ends: `p.cx().rows("select ..", ())?`. To keep something longer, own it: a number, `t.as_str()?.to_owned()`, a `Vec`.
 - `Procedure.commit(mut p: Procedure)` ?: Commits, and begins the next transaction. If that fails, as with a deferred constraint, all since the last commit is undone, and the next transaction has begun as well. The caller decides whether this is allowed. It is not within `begin`, in a function, or in a block with `exception`: then it is the error 2D000.
@@ -449,19 +449,19 @@ out.finish()
 - `Procedure.cursor<A: Arguments>(p: Procedure, sql: view str, args: A) -> HeldCursor` ?: Opens a cursor that lives past a commit. One from `p.cx().cursor` does not. The first commit or rollback reads all rows that are left, and Postgres keeps them, on disk if they are many. They are as they were when the cursor was opened.
 - `Procedure.ended(p: Procedure)`: The current context is again what it was before the call.
 
-**`pgood.HeldCursor`** A cursor that lives past a commit, as a `for` loop over a query does in PL/pgSQL. End it with `close`.
+**`aorta.HeldCursor`** A cursor that lives past a commit, as a `for` loop over a query does in PL/pgSQL. End it with `close`.
 
 - `HeldCursor.fetch(mut c: HeldCursor, p: Procedure, n: u64) -> [Row]` ?: The next `n` rows, or fewer at the end. They are there until the next `fetch`, and until the transaction ends.
 - `HeldCursor.close(move c: HeldCursor)`: Ends the query and frees its rows.
 
 ## Calling functions of SQL
 
-**`pgood.Function`** A function that is there, and which this context keeps.
+**`aorta.Function`** A function that is there, and which this context keeps.
 
 - `Function.collated(move f: Function, collation: pgsys.Oid) -> Function`: The same function with another collation than the database's own.
 - `Function.call<A: Arguments, R: Element + Shaped + Copy>(move f: Function, args: A) -> Option<R>` ?: Calls it. `.None` is NULL; a `STRICT` function is not called for a NULL, as in SQL. If a type is not the one that the function has, that is an error. Of a function that returns `void`, the result is an `Option<()>`. Whether the user may call it is not asked. If the name comes from the user, ask with `pgapi.Backend.object_aclcheck`.
 
-**`pgood.Functions`** The functions that `Cache.function` has found.
+**`aorta.Functions`** The functions that `Cache.function` has found.
 
 ## For Postgres to find this library
 
@@ -469,45 +469,45 @@ out.finish()
 
 ## What stays between calls
 
-**`pgood.Cache`** What the function kept from its last call in this place of this query. `.None` the first time, and after a trap.
+**`aorta.Cache`** What the function kept from its last call in this place of this query. `.None` the first time, and after a trap.
 
 - `Cache.function(mut c: Cache<Functions>, cx: Context, name: view str) -> Function` ?: Like `Context.function`, but each name is looked up once in a query, for each place that calls your function. What a call gives lives in `cx`, as always.
 - `value: Option<T>`
 - `home: u64 = 0`: Where `Cache.function` keeps what it finds. Not for you.
 - `Cache.get<T: std.Storable>(mut c: Cache<T>, make: () -> T fails E) -> view T` ?: The value, which `make` makes if there is none.
 
-**`pgood.Session`** The same for the whole session, and for every function that names the same type.
+**`aorta.Session`** The same for the whole session, and for every function that names the same type.
 
 - `value: Option<T>`
 - `Session.get<T: std.Storable>(mut s: Session<T>, make: () -> T fails E) -> view T` ?: The value, which `make` makes if there is none.
 
 ## A type of your own
 
-**`pgood.InOut`** A type as text. What `print` writes, `parse` must read. An error of `parse` is what the user sees for a bad literal.
+**`aorta.InOut`** A type as text. What `print` writes, `parse` must read. An error of `parse` is what the user sees for a bad literal.
 
 - `parse(text: str) -> Self` ?: The value that a literal stands for.
 - `print(x: Self) -> str`: The value as a literal.
 
-**`pgood.Binary`** A type in the binary protocol, for drivers and `COPY ... (FORMAT binary)`. By custom, numbers are big-endian.
+**`aorta.Binary`** A type in the binary protocol, for drivers and `COPY ... (FORMAT binary)`. By custom, numbers are big-endian.
 
 - `recv(bytes: [u8]) -> Self` ?: The value that these bytes stand for.
 - `send(x: Self) -> Vec<u8>`: The value as bytes.
 
-**`pgood.Parse`** The `parse` of `InOut` alone, for a struct of views: it is a trait of the struct that owns the fields, as only that can be made from text.
+**`aorta.Parse`** The `parse` of `InOut` alone, for a struct of views: it is a trait of the struct that owns the fields, as only that can be made from text.
 
-**`pgood.Print`** The `print` of `InOut` alone, for the struct of views.
+**`aorta.Print`** The `print` of `InOut` alone, for the struct of views.
 
-**`pgood.Recv`** The `recv` of `Binary` alone, for the struct that owns the fields.
+**`aorta.Recv`** The `recv` of `Binary` alone, for the struct that owns the fields.
 
-**`pgood.Send`** The `send` of `Binary` alone, for the struct of views.
+**`aorta.Send`** The `send` of `Binary` alone, for the struct of views.
 
-**`pgood.Modified`** A type with a modifier, as in `vec(3)`. For a struct of views, it is a trait of the struct that owns its fields.
+**`aorta.Modified`** A type with a modifier, as in `vec(3)`. For a struct of views, it is a trait of the struct that owns its fields.
 
 ```blood
-impl pgood.Modified for NewVec {
-    fn modifier(words: [str]) -> i32 fails { pgood.Error } { ... }
+impl aorta.Modified for NewVec {
+    fn modifier(words: [str]) -> i32 fails { aorta.Error } { ... }
     fn words(m: i32) -> str { "$m" }
-    fn fit(move v: NewVec, m: i32, explicit: bool) -> NewVec fails { pgood.Error } { if v.xs.len() == m.to_u64() { v } else { fail ... } }
+    fn fit(move v: NewVec, m: i32, explicit: bool) -> NewVec fails { aorta.Error } { if v.xs.len() == m.to_u64() { v } else { fail ... } }
 }
 ```
 
@@ -515,13 +515,13 @@ impl pgood.Modified for NewVec {
 - `words(m: i32) -> str`: And back, without the parentheses.
 - `fit(move x: Self, m: i32, explicit: bool) -> Self` ?: The value as the modifier wants it, or an error. `explicit`: the user wrote a cast, so SQL allows that something is lost.
 
-**`pgood.HashKey`** What `@pg.hashed` hashes. Values that are equal in SQL must have equal keys. The key must never change: hashes are stored in indexes, and decide which partition holds a row. pgood writes this for a derived `Ord` over plain fields.
+**`aorta.HashKey`** What `@pg.hashed` hashes. Values that are equal in SQL must have equal keys. The key must never change: hashes are stored in indexes, and decide which partition holds a row. aorta writes this for a derived `Ord` over plain fields.
 
-**`pgood.Made`** A stored value of the type `T` that `T.builder(cx, room)?` made.
+**`aorta.Made`** A stored value of the type `T` that `T.builder(cx, room)?` made.
 
 - `Made.datum<T>(move m: Made<T>) -> pgsys.Datum`: As a Datum, for the functions of `pgsys` and `pgapi`.
 
-**`pgood.Stored`** A stored value of which the last field, a text or bytes, is read in pieces. The other fields are in `head`, where the last one is empty. Of a value that Postgres keeps outside the row, only these fields and the pieces are fetched. A struct that is searched has first what a search needs, so that a parameter `m: pgood.Stored<Store>` finds one thing in a large value fast.
+**`aorta.Stored`** A stored value of which the last field, a text or bytes, is read in pieces. The other fields are in `head`, where the last one is empty. Of a value that Postgres keeps outside the row, only these fields and the pieces are fetched. A struct that is searched has first what a search needs, so that a parameter `m: aorta.Stored<Store>` finds one thing in a large value fast.
 
 - `head: T`
 - `Stored.len<T>(m: Stored<T>) -> u64`: How many bytes the last field has.
@@ -533,7 +533,7 @@ impl pgood.Modified for NewVec {
 
 ## Triggers
 
-**`pgood.TriggerResult`** What shall happen to the row. Postgres asks only before the change of a row, and instead of one.
+**`aorta.TriggerResult`** What shall happen to the row. Postgres asks only before the change of a row, and instead of one.
 
 - `Keep`: The change goes on with the row as it is.
 - `Skip`: This row is not changed.
@@ -541,36 +541,36 @@ impl pgood.Modified for NewVec {
 
 ## In tests
 
-**`pgood.testing.Server`** SQL as the test's own session runs it.
+**`aorta.testing.Server`** SQL as the test's own session runs it.
 
 - `run(sql: str)` ?: Runs statements for what they do.
 - `value(sql: str) -> str` ?: The first column of the first row, as text. "NULL" for NULL, and "" for no rows.
 - `rows(sql: str) -> Vec<Vec<str>>` ?: Every row, each with its columns as text. "NULL" for NULL.
 - `plan(sql: str) -> str` ?: How Postgres would run a query: what `explain (costs off)` prints, one line for each node.
-- `error(sql: str) -> pgood.Error` ?: The error that a statement ends with. What the statement did is undone. No error is an error.
+- `error(sql: str) -> aorta.Error` ?: The error that a statement ends with. What the statement did is undone. No error is an error.
 - `session() -> Session` ?: As the user, and in the database, of the test.
 
-**`pgood.testing.Session`** One connection, which ends when the test does.
+**`aorta.testing.Session`** One connection, which ends when the test does.
 
 - `Session.run(mut s: Session, sql: str)` ?: Runs statements for what they do. Several in one text are one transaction, as from any client.
 - `Session.rows(mut s: Session, sql: str) -> Vec<Vec<str>>` ?: Every row of the last statement, each with its columns as text. "NULL" for NULL.
 - `Session.value(mut s: Session, sql: str) -> str` ?: The first column of the first row, as text. "NULL" for NULL, and "" for no rows.
-- `Session.error(mut s: Session, sql: str) -> pgood.Error` ?: The error that a statement ends with. No error is an error. The session goes on.
+- `Session.error(mut s: Session, sql: str) -> aorta.Error` ?: The error that a statement ends with. No error is an error. The session goes on.
 - `Session.until(mut s: Session, sql: str)` ?: Asks again and again until the answer is `t`, for what others do in their own time. The end is the time that a test may take.
 - `Session.start(mut s: Session, sql: str)` ?: Starts a statement and does not wait for it: it may have to wait for another session. `finish` gives its rows.
 - `Session.finish(mut s: Session) -> Vec<Vec<str>>` ?: Waits for the statement that `start` sent, and gives its rows.
 - `Session.notifications(mut s: Session) -> Vec<Notification>` ?: What `LISTEN` has brought since the last time. A session is told when it has done a statement, so this does an empty one.
-- `Session.notices(mut s: Session) -> Vec<pgood.Error>`: The messages that the server has sent since the last time: notices, warnings and what else `client_min_messages` lets through.
+- `Session.notices(mut s: Session) -> Vec<aorta.Error>`: The messages that the server has sent since the last time: notices, warnings and what else `client_min_messages` lets through.
 
-**`pgood.testing.Notification`** What a `NOTIFY` said.
+**`aorta.testing.Notification`** What a `NOTIFY` said.
 
 - `channel: str`
 - `payload: str`
 
-**`pgood.testing.Bench`** What a `@pg.bench` function measures with. What is between two calls of `next` is timed, and what is before the loop is not:
+**`aorta.testing.Bench`** What a `@pg.bench` function measures with. What is between two calls of `next` is timed, and what is before the loop is not:
 
 ```blood
-@pg.bench pub fn greets(cx: pgood.Context, mut b: pgood.testing.Bench) needs { pgood.Mem } fails { pgood.Error } {
+@pg.bench pub fn greets(cx: aorta.Context, mut b: aorta.testing.Bench) needs { aorta.Mem } fails { aorta.Error } {
     while b.next() { b.keep(greet("you").len()) }
 }
 ```
@@ -578,10 +578,10 @@ impl pgood.Modified for NewVec {
 - `left: u64`
 - `from: u64 = 0`
 - `ns: Option<u64> = .None`
-- `Bench.of(rounds: i64) -> Bench`: For the code that pgood writes.
-- `Bench.next(mut b: Bench) -> bool`: True as often as the round has to run. `pgood bench` decides how often that is.
+- `Bench.of(rounds: i64) -> Bench`: For the code that aorta writes.
+- `Bench.next(mut b: Bench) -> bool`: True as often as the round has to run. `aorta bench` decides how often that is.
 - `Bench.keep(b: Bench, n: u64)`: Uses a number that came out of the work. Work whose result nobody uses is left out of a release.
-- `Bench.took(b: Bench) -> i64` ?: For the code that pgood writes: how long it all took. A function that leaves the loop early has not measured anything.
+- `Bench.took(b: Bench) -> i64` ?: For the code that aorta writes: how long it all took. A function that leaves the loop early has not measured anything.
 
 ## Annotations
 

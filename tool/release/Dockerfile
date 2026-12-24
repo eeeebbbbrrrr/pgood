@@ -1,4 +1,4 @@
-# Makes PGOOD's Linux archives. AlmaLinux 9 has glibc 2.34, so they also run on Debian 12, Ubuntu 22.04 and all later ones.
+# Makes Aorta's Linux archives. AlmaLinux 9 has glibc 2.34, so they also run on Debian 12, Ubuntu 22.04 and all later ones.
 FROM almalinux:9
 RUN dnf install -y -q clang lld llvm binutils git tar gzip glibc-devel perl-interpreter findutils diffutils which && dnf clean all
 COPY blood /tmp/blood

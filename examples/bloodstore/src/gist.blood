@@ -5,15 +5,15 @@ namespace bloodstore
 const SIGLEN: i32 = 16
 
 /// What an entry of the index stores. One of a leaf that was not compressed yet has a map in this place.
-fn bits(cx: pgood.Context, e: std.ffi.MutPtr<pgsys.GISTENTRY>) -> [u8] from { cx } needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } { pgood.Bytea.from_datum(cx, e.read().key).as_bytes()? }
+fn bits(cx: aorta.Context, e: std.ffi.MutPtr<pgsys.GISTENTRY>) -> [u8] from { cx } needs { pgsys.Raw, aorta.Mem } fails { aorta.Error } { aorta.Bytea.from_datum(cx, e.read().key).as_bytes()? }
 
 /// Makes `siglen` known: Postgres stores it after the four bytes of a length.
 @pg.fn(immutable, parallel_safe)
-pub fn bloodstore_gist_options(options: std.ffi.MutPtr<pgsys.local_relopts>) needs { pgsys.Raw } fails { pgood.Error } {
+pub fn bloodstore_gist_options(options: std.ffi.MutPtr<pgsys.local_relopts>) needs { pgsys.Raw } fails { aorta.Error } {
     pgsys.init_local_reloptions(options, 8)?
-    pgsys.add_local_int_reloption(options, std.ffi.MutPtr.from_raw(pgood.cstring_out("siglen")?), std.ffi.MutPtr.from_raw(pgood.cstring_out("signature length in bytes")?), SIGLEN, 1, pgsys.GISTMaxIndexTupleSize.to_i32() - 32, 4)?
+    pgsys.add_local_int_reloption(options, std.ffi.MutPtr.from_raw(aorta.cstring_out("siglen")?), std.ffi.MutPtr.from_raw(aorta.cstring_out("signature length in bytes")?), SIGLEN, 1, pgsys.GISTMaxIndexTupleSize.to_i32() - 32, 4)?
 }
-fn siglen(call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>) -> u64 needs { pgsys.Raw } fails { pgood.Error } {
+fn siglen(call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>) -> u64 needs { pgsys.Raw } fails { aorta.Error } {
     let f = call.read().flinfo
     if !pgsys.has_fn_opclass_options(f)? { return SIGLEN.to_u64() }
     std.ffi.MutPtr.from_raw<i32>(pgsys.get_fn_opclass_options(f)?.raw() + 4).read().to_u64()
@@ -21,7 +21,7 @@ fn siglen(call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>) -> u64 needs { p
 
 /// From a map to its signature.
 @pg.fn(immutable, parallel_safe)
-pub fn bloodstore_gist_compress(cx: pgood.Context, call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>, e: std.ffi.MutPtr<pgsys.GISTENTRY>) -> std.ffi.MutPtr<pgsys.GISTENTRY> needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
+pub fn bloodstore_gist_compress(cx: aorta.Context, call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>, e: std.ffi.MutPtr<pgsys.GISTENTRY>) -> std.ffi.MutPtr<pgsys.GISTENTRY> needs { pgsys.Raw, aorta.Mem } fails { aorta.Error } {
     let old = e.read()
     if !old.leafkey { return e }
     let key = cx.bytes(signature(Store.from_datum(cx, old.key)?, siglen(call)?))?.datum()
@@ -29,7 +29,7 @@ pub fn bloodstore_gist_compress(cx: pgood.Context, call: std.ffi.MutPtr<pgsys.Fu
 }
 /// Whether there can be a map below that fits.
 @pg.fn(immutable, parallel_safe)
-pub fn bloodstore_gist_consistent(cx: pgood.Context, e: std.ffi.MutPtr<pgsys.GISTENTRY>, @pg.arg(type: "bloodstore") right: pgsys.Datum, operator: i16, subtype: pgsys.Oid, recheck: std.ffi.MutPtr<bool>) -> bool needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
+pub fn bloodstore_gist_consistent(cx: aorta.Context, e: std.ffi.MutPtr<pgsys.GISTENTRY>, @pg.arg(type: "bloodstore") right: pgsys.Datum, operator: i16, subtype: pgsys.Oid, recheck: std.ffi.MutPtr<bool>) -> bool needs { pgsys.Raw, aorta.Mem } fails { aorta.Error } {
     recheck.write(true)
     let has = bits(cx, e)?
     let entries = wanted(cx, right, operator)?
@@ -37,7 +37,7 @@ pub fn bloodstore_gist_consistent(cx: pgood.Context, e: std.ffi.MutPtr<pgsys.GIS
 }
 /// The bits of all of them.
 @pg.fn(immutable, parallel_safe)
-pub fn bloodstore_gist_union(cx: pgood.Context, entries: std.ffi.MutPtr<pgsys.GistEntryVector>, size: std.ffi.MutPtr<i32>) -> Vec<u8> needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
+pub fn bloodstore_gist_union(cx: aorta.Context, entries: std.ffi.MutPtr<pgsys.GistEntryVector>, size: std.ffi.MutPtr<i32>) -> Vec<u8> needs { pgsys.Raw, aorta.Mem } fails { aorta.Error } {
     let first = pgsys.GistEntryVector.vector(entries)
     let out = bits(cx, first)?.to_vec()
     for i in 1..entries.read().n.to_u64() { add_bits(mut out, bits(cx, first.add(i))?) }
@@ -46,7 +46,7 @@ pub fn bloodstore_gist_union(cx: pgood.Context, entries: std.ffi.MutPtr<pgsys.Gi
 }
 /// How many bits a page gets with a new entry. The fewer, the better it fits there.
 @pg.fn(immutable, parallel_safe)
-pub fn bloodstore_gist_penalty(cx: pgood.Context, page: std.ffi.MutPtr<pgsys.GISTENTRY>, added: std.ffi.MutPtr<pgsys.GISTENTRY>, penalty: std.ffi.MutPtr<f32>) -> std.ffi.MutPtr<f32> needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
+pub fn bloodstore_gist_penalty(cx: aorta.Context, page: std.ffi.MutPtr<pgsys.GISTENTRY>, added: std.ffi.MutPtr<pgsys.GISTENTRY>, penalty: std.ffi.MutPtr<f32>) -> std.ffi.MutPtr<f32> needs { pgsys.Raw, aorta.Mem } fails { aorta.Error } {
     penalty.write(new_bits(bits(cx, page)?, bits(cx, added)?).to_f32())
     penalty
 }
@@ -55,7 +55,7 @@ pub fn bloodstore_gist_same(a: [u8], b: [u8], same: std.ffi.MutPtr<bool>) -> std
     same }
 /// Divides a full page. Entries count from 1.
 @pg.fn(immutable, parallel_safe)
-pub fn bloodstore_gist_picksplit(cx: pgood.Context, entries: std.ffi.MutPtr<pgsys.GistEntryVector>, split: std.ffi.MutPtr<pgsys.GIST_SPLITVEC>) -> std.ffi.MutPtr<pgsys.GIST_SPLITVEC> needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
+pub fn bloodstore_gist_picksplit(cx: aorta.Context, entries: std.ffi.MutPtr<pgsys.GistEntryVector>, split: std.ffi.MutPtr<pgsys.GIST_SPLITVEC>) -> std.ffi.MutPtr<pgsys.GIST_SPLITVEC> needs { pgsys.Raw, aorta.Mem } fails { aorta.Error } {
     let first = pgsys.GistEntryVector.vector(entries)
     let all: Vec<Vec<u8>> = []
     for i in 1..entries.read().n.to_u64() { all.push(bits(cx, first.add(i))?.to_vec()) }
@@ -66,7 +66,7 @@ pub fn bloodstore_gist_picksplit(cx: pgood.Context, entries: std.ffi.MutPtr<pgsy
     split
 }
 /// One of the two pages: which entries, how many, and the bits of all of them.
-fn half(cx: pgood.Context, all: Vec<Vec<u8>>, second: Vec<bool>, which: bool) -> (std.ffi.MutPtr<u16>, i32, pgsys.Datum) needs { pgsys.Raw, pgood.Mem } fails { pgood.Error } {
+fn half(cx: aorta.Context, all: Vec<Vec<u8>>, second: Vec<bool>, which: bool) -> (std.ffi.MutPtr<u16>, i32, pgsys.Datum) needs { pgsys.Raw, aorta.Mem } fails { aorta.Error } {
     let numbers: Vec<u16> = []
     let of_all = Vec.filled(all[0].len(), 0u8)
     for i in 0..all.len() { if second[i] == which {
@@ -92,11 +92,11 @@ CREATE OPERATOR CLASS bloodstore_gist_ops DEFAULT FOR TYPE bloodstore USING gist
     STORAGE bytea;
 """)
 
-fn gist_agrees(options: str) needs { pgood.testing.Server } fails { pgood.Error } { index_and_scan_agree("gist (m bloodstore_gist_ops $options)", ["@>", "?", "?|", "?&"])? }
-@pg.test pub fn gist_finds_what_a_scan_finds() needs { pgood.testing.Server } fails { pgood.Error } { gist_agrees("")? }
-@pg.test pub fn gist_with_the_shortest_signature() needs { pgood.testing.Server } fails { pgood.Error } { gist_agrees("(siglen = 1)")? }
-@pg.test pub fn gist_with_a_long_signature() needs { pgood.testing.Server } fails { pgood.Error } { gist_agrees("(siglen = 500)")? }
-@pg.test pub fn gist_refuses_a_signature_of_nothing() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create temp table t (m bloodstore)")?
+fn gist_agrees(options: str) needs { aorta.testing.Server } fails { aorta.Error } { index_and_scan_agree("gist (m bloodstore_gist_ops $options)", ["@>", "?", "?|", "?&"])? }
+@pg.test pub fn gist_finds_what_a_scan_finds() needs { aorta.testing.Server } fails { aorta.Error } { gist_agrees("")? }
+@pg.test pub fn gist_with_the_shortest_signature() needs { aorta.testing.Server } fails { aorta.Error } { gist_agrees("(siglen = 1)")? }
+@pg.test pub fn gist_with_a_long_signature() needs { aorta.testing.Server } fails { aorta.Error } { gist_agrees("(siglen = 500)")? }
+@pg.test pub fn gist_refuses_a_signature_of_nothing() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create temp table t (m bloodstore)")?
     assert error("create index on t using gist (m bloodstore_gist_ops (siglen = 0))")? == "22023 value 0 out of bounds for option \"siglen\""
 }

@@ -2,7 +2,7 @@ namespace wrong
 
 @pg.fn pub fn a(x: pgsys.Datum) { }
 @pg.fn pub fn b(n: i32) -> pgsys.Datum { pgsys.Datum { v: 0 } }
-@pg.fn pub fn c(@pg.arg(type: "int4") b: pgood.Bytea) -> i32 { 1 }
+@pg.fn pub fn c(@pg.arg(type: "int4") b: aorta.Bytea) -> i32 { 1 }
 @pg.fn pub fn d(@pg.arg(type: "text") n: Option<i32>) { }
 @pg.fn(returns: "jsonb") pub fn e() -> str { "{}" }
 @pg.fn(returns: "text") pub fn f(@pg.arg(type: "numeric[]") n: [f64]) -> i64 { 1 }
@@ -10,7 +10,7 @@ namespace wrong
 
 // check src/wrong.blood:3:17: a pgsys.Datum can be of any SQL type: say which with @pg.arg(type: "..") [PG0106]
 // check src/wrong.blood:4:1: a pgsys.Datum can be of any SQL type: say which with @pg.fn(returns: "..") [PG0106]
-// check src/wrong.blood:5:17: Postgres does not store a value of `int4` the way Blood reads and writes a `pgood.Bytea`. With a `pgsys.Datum` there you decide what is in it [PG0106]
+// check src/wrong.blood:5:17: Postgres does not store a value of `int4` the way Blood reads and writes an `aorta.Bytea`. With a `pgsys.Datum` there you decide what is in it [PG0106]
 // check src/wrong.blood:6:17: Postgres does not store a value of `text` the way Blood reads and writes an `Option<i32>`. With a `pgsys.Datum` there you decide what is in it [PG0106]
 // check src/wrong.blood:7:1: Postgres does not store a value of `jsonb` the way Blood reads and writes a `str`. With a `pgsys.Datum` there you decide what is in it [PG0106]
 // check src/wrong.blood:8:1: Postgres does not store a value of `text` the way Blood reads and writes a `i64`. With a `pgsys.Datum` there you decide what is in it [PG0106]

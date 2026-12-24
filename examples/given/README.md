@@ -26,7 +26,7 @@ select a.name, b.name as larger from city a join city b on a.people < b.people;
 
 ## What it shows
 
-About PGOOD:
+About Aorta:
 
 - **A table of functions that Postgres calls.** `FdwRoutine` has seven functions that no wrapper can do without. They are the service `pgapi.FdwRoutine_calls`, and `Table` is the layer for it: leave one out, and it does not compile. For writing, `ANALYZE` and the rest there are services of their own, and without a layer Postgres says that the table cannot do it.
 - **A handler.** `given_handler` gives Postgres the table, filled by `pgapi.FdwRoutine_table.fill`. `returns: "fdw_handler"` is its type in SQL.
@@ -41,37 +41,37 @@ About [Blood](https://blood-lang.org):
 
 ## Before you start
 
-You need `pgood` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
+You need `aorta` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
 
 ```sh
-pgood init 18
+aorta init 18
 ```
 
 ## Run it
 
 ```sh
 cd examples/given
-pgood run
+aorta run
 ```
 
 This builds the extension, creates it in a development server that belongs to this checkout, and opens `psql`. Try the statements above. The first build takes about a minute, later ones seconds.
 
 ```sh
-pgood run -c "select * from pg_foreign_server"     # one statement, without psql
-pgood run 17                                       # on another major, after `pgood init 17`
-pgood stop                                         # stop the server
+aorta run -c "select * from pg_foreign_server"     # one statement, without psql
+aorta run 17                                       # on another major, after `aorta init 17`
+aorta stop                                         # stop the server
 ```
 
 ## Test it
 
 ```sh
-pgood test
+aorta test
 ```
 
 This runs the tests at the end of the source file, in a server that is made for the run and removed after it. The development server is not touched.
 
 ```sh
-pgood test mistakes   # only tests with "mistakes" in their name
-pgood test all        # on Postgres 15 to 19, after `pgood init all`
-pgood test --release  # with the build that `pgood install` makes
+aorta test mistakes   # only tests with "mistakes" in their name
+aorta test all        # on Postgres 15 to 19, after `aorta init all`
+aorta test --release  # with the build that `aorta install` makes
 ```

@@ -1,31 +1,31 @@
 namespace wrong
 
-@pg.fn pub fn after_its_context(cx: pgood.Context) -> Option<i32> needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn after_its_context(cx: aorta.Context) -> Option<i32> needs { aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let c = cx.child()?
     let rows = c.cx().rows("select 1", ())?
     c.delete()
     rows[0].get(1)?
 }
-@pg.fn pub fn after_a_reset(cx: pgood.Context) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn after_a_reset(cx: aorta.Context) -> i64 needs { aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let c = cx.child()?
     defer c.delete()
-    let t: Option<pgood.Text> = c.cx().value("select 'a'", ())?
+    let t: Option<aorta.Text> = c.cx().value("select 'a'", ())?
     c.reset()
     if t is .Some(t) { t.size()?.to_i64() } else { 0 }
 }
-@pg.fn pub fn kept_outside(cx: pgood.Context) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
-    let all: Vec<pgood.Text> = []
+@pg.fn pub fn kept_outside(cx: aorta.Context) -> i64 needs { aorta.Spi, aorta.Mem } fails { aorta.Error } {
+    let all: Vec<aorta.Text> = []
     cx.scratch() { s => { let rows = s.rows("select 1", ())?
-        if rows[0].get<pgood.Text>(1)? is .Some(t) { all.push(t) } } }?
+        if rows[0].get<aorta.Text>(1)? is .Some(t) { all.push(t) } } }?
     all.len().to_i64()
 }
-@pg.fn pub fn returned(cx: pgood.Context) -> Option<pgood.Text> from { cx } needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn returned(cx: aorta.Context) -> Option<aorta.Text> from { cx } needs { aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let c = cx.child()?
     defer c.delete()
     c.cx().value("select 'a'", ())?
 }
-@pg.fn pub fn reads_a_text(cx: pgood.Context) -> view str from { cx } needs { pgood.Mem } fails { pgood.Error } {
-    let t: Option<pgood.Text> = cx.value("select 'a'", ())?
+@pg.fn pub fn reads_a_text(cx: aorta.Context) -> view str from { cx } needs { aorta.Mem } fails { aorta.Error } {
+    let t: Option<aorta.Text> = cx.value("select 'a'", ())?
     if t is .Some(t) { t.as_str()? } else { "" }
 }
 
@@ -33,4 +33,4 @@ namespace wrong
 // check src/wrong.blood:13:5: cannot mutate or move `c` while a view of it is still live — finish the view or `.clone()` it [live_view]
 // check src/wrong.blood:18:27: borrowed view [view_escapes]
 // check src/wrong.blood:24:11: cannot mutate or move `c` while a view of it is still live — finish the view or `.clone()` it [live_view]
-// check src/wrong.blood:28:33: this call needs `pgood.Spi`, which the enclosing definition does not hold — write `needs { pgood.Spi }` on it, or provide it at the root [service_wiring]
+// check src/wrong.blood:28:33: this call needs `aorta.Spi`, which the enclosing definition does not hold — write `needs { aorta.Spi }` on it, or provide it at the root [service_wiring]

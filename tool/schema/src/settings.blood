@@ -86,7 +86,7 @@ pub fn settings(items: Vec<source.Item>, extension: str, major: u32) -> Vec<Sett
     for i in items {
         let .Some(n) = i.note("settings") else { continue }
         let .Service { operations, external } = i.kind else { continue }
-        if external { own.wrong(i.span, source.MISPLACED, "@pg.settings goes on a service without `extern`: pgood writes the layer for it"); continue }
+        if external { own.wrong(i.span, source.MISPLACED, "@pg.settings goes on a service without `extern`: aorta writes the layer for it"); continue }
         let given = n.get("prefix").is_some()
         let prefix = if given { n.text("prefix") } else { extension.clone() }
         if !one_word(prefix) { own.wrong(n.span, source.UNFIT, if given { "the prefix of a setting is one word of letters, digits and `_`, such as \"shop\"" } else { "`$prefix` cannot be the prefix of a setting: write another, as in @pg.settings(prefix: \"${prefix.replace("-", "_")}\")" }); continue }
@@ -130,7 +130,7 @@ priv fn one(mut own: Owns, items: Vec<source.Item>, i: source.Item, o: source.Me
         "min" | "max" => if !number { own.wrong(a.span, source.UNFIT, "`${a.key}` is only for a number or a length") }
         "off" => if !number || !optional { own.wrong(a.span, source.UNFIT, "`off` is the number that means `.None`: return an `Option` of a number or a length") }
         "unit" => if unit_of(s.kept) is .Some(u) { s.flags.push("UNIT_${u.flag}") } else { let of_time = a.value is .Name(w) && ["ms", "s", "min"].any { x => x == w }
-            own.wrong(a.span, source.UNFIT, "the unit goes with the type, so that nobody has to remember it: return `${if of_time { "std.time.Duration" } else { "pgood.Size" }}`") }
+            own.wrong(a.span, source.UNFIT, "the unit goes with the type, so that nobody has to remember it: return `${if of_time { "std.time.Duration" } else { "aorta.Size" }}`") }
         "check" => if a.value is .Name(w) { s.check = own.check_of(w, i.namespace_, inside(typ, "Option<", ">") ?? typ, a.span) }
         "" => if a.value is .Name(w) {
             if CONTEXTS.split(" ").contains(w) {
@@ -140,7 +140,7 @@ priv fn one(mut own: Owns, items: Vec<source.Item>, i: source.Item, o: source.Me
             } else if FLAGS.split(" ").contains(w) { s.flags.push(std.text.upper(w))
                 // Postgres insists on both.
                 if w == "no_show_all" { s.flags.push("NOT_IN_SAMPLE") } }
-            else if w == "fraction" && unit_of(s.kept).is_none() { own.wrong(a.span, source.UNFIT, "`fraction` is for a `std.time.Duration` or a `pgood.Size`") }
+            else if w == "fraction" && unit_of(s.kept).is_none() { own.wrong(a.span, source.UNFIT, "`fraction` is for a `std.time.Duration` or an `aorta.Size`") }
         }
         _ => {}
     } }
@@ -204,7 +204,7 @@ priv fn Owns.kept(mut own: Owns, items: Vec<source.Item>, path: str, optional: b
     if t.viewed || path.starts_with("view ") { own.wrong(t.span, source.UNFIT, "a setting can change while you hold a view of it: return `str`, which is a copy of your own"); return .None }
     match path { "i32" => return .Some(.Int), "f64" => return .Some(.Real), "str" => return .Some(.Text), "bool" if !optional => return .Some(.Bool), "Vec<str>" if !optional => return .Some(.List), _ => {} }
     let time = path == "std.time.Duration"
-    if time || path == "pgood.Size" {
+    if time || path == "aorta.Size" {
         let unit = units(time)[0].word.clone()
         if n.get("unit") is .Some(.Name(w)) {
             if !(units(time).any { u => u.word == w }) { own.wrong(arg_at(n, "unit"), source.UNKNOWN, "a `$path` can be kept in ${unit_words(time)}, not in `$w`"); return .None }
@@ -220,8 +220,8 @@ priv fn Owns.kept(mut own: Owns, items: Vec<source.Item>, path: str, optional: b
         for l in labels { for x in l.spellings() { if !seen.insert(std.text.lower(x)) { own.wrong(t.span, source.CONTRADICTION, "\"$x\" is there twice in `$path`: Postgres takes capital letters for small ones here") } } }
         return .Some(.Enum { path: path.clone(), labels })
     } }
-    own.wrong(t.span, source.UNFIT, if path == "i64" { "Postgres has no settings of 64 bits: return `i32`, or `f64`, which is exact up to 2^53. A length of time is a `std.time.Duration`, and one of memory a `pgood.Size`" }
-        else { "`${t.text}` cannot be a setting. These can: `bool`, `i32`, `f64`, `str`, `std.time.Duration`, `pgood.Size`, `Vec<str>`, a `pub enum` of yours without fields, and an `Option` of a number, a length or a `str`" })
+    own.wrong(t.span, source.UNFIT, if path == "i64" { "Postgres has no settings of 64 bits: return `i32`, or `f64`, which is exact up to 2^53. A length of time is a `std.time.Duration`, and one of memory an `aorta.Size`" }
+        else { "`${t.text}` cannot be a setting. These can: `bool`, `i32`, `f64`, `str`, `std.time.Duration`, `aorta.Size`, `Vec<str>`, a `pub enum` of yours without fields, and an `Option` of a number, a length or a `str`" })
     .None
 }
 priv fn sample(k: Kept) -> str { match k { .Bool => "false", .Int => "100", .Real => "1.5", .Time { .. } => "\"30s\"", .Size { .. } => "\"64MB\"", .Text => "\"\"", .List => "[]", .Enum { labels, .. } => ".${labels[0].variant}" } }
@@ -281,8 +281,8 @@ priv fn Owns.check_of(mut own: Owns, w: str, space: str, typ: str, at: source.Sp
     let near = [k[(k.rfind(".") ?? 0) + 1..k.len()].clone() for k in own.functions.keys() if k.starts_with("$space.")]
     let .Some(f) = own.functions.lookup(path) else { own.wrong(at, source.UNKNOWN, "there is no `pub fn $w`${source.nearest(w, near)}"); return "" }
     let .Function(s) = f.kind else { return "" }
-    if s.params.len() != 1 || s.generic || s.result.is_some() || s.fails != ["pgood.Error"] || (s.params.any { p => p.mode != .View || own.full(f.namespace_, p.ty.text) != typ }) {
-        own.wrong(at, source.UNFIT, "a check is a function like this: pub fn $w(new: ${if typ == "str" { "view str" } else { typ.clone() }}) fails { pgood.Error }")
+    if s.params.len() != 1 || s.generic || s.result.is_some() || s.fails != ["aorta.Error"] || (s.params.any { p => p.mode != .View || own.full(f.namespace_, p.ty.text) != typ }) {
+        own.wrong(at, source.UNFIT, "a check is a function like this: pub fn $w(new: ${if typ == "str" { "view str" } else { typ.clone() }}) fails { aorta.Error }")
         return ""
     }
     if !s.needs.is_empty() { own.wrong(at, source.UNFIT, "a check needs nothing, but `$w` needs `${s.needs[0]}`: Postgres also calls it outside of a transaction, and in the process that starts the server"); return "" }

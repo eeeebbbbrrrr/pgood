@@ -8,9 +8,9 @@ pub fn Glue.add_trigger(mut g: Glue, i: source.Export) fails { source.Problem } 
     for p in i.params { args.push(if p.ty.text == "$own.$typ" { "t" } else { (g.own.taken(p.ty.text, 0, false, p.mode == .Move) ?? fail no_such(p.ty)).value.clone() }) }
     let call = "${i.full_name()}(${std.text.join(args, ", ")})${if i.fallible { "?" } else { "" }}"
     // Its transition tables are for its queries alone.
-    if i.role == .Trigger && g.typed.contains("pgood.Spi.Live") { call = "provide { pgood.Spi.Within(p_.raw(), false) } { $call }" }
+    if i.role == .Trigger && g.typed.contains("aorta.Spi.Live") { call = "provide { aorta.Spi.Within(p_.raw(), false) } { $call }" }
     // Whoever may call functions can call this one without an event.
-    let body = "let p_ = pgood.fired<pgsys.$typ>(t_, pgsys.T_$typ)?; let t = ${if own == "pgapi" { "pgapi.$typ.lent(cx_, p_)" } else { "pgood.lend<pgood.Context, pgsys.$typ>(cx_, p_.raw())" }}; ${if i.role == .EventTrigger { "$call; 0" } else if i.result.is_some() { "pgood.row_of(p_, $call)" } else { "$call; pgood.row_of(p_, .Keep)" }}"
-    g.body(symbol, "t_: u64", "u64", body, "pgood.hand_over(e); 0")
+    let body = "let p_ = aorta.fired<pgsys.$typ>(t_, pgsys.T_$typ)?; let t = ${if own == "pgapi" { "pgapi.$typ.lent(cx_, p_)" } else { "aorta.lend<aorta.Context, pgsys.$typ>(cx_, p_.raw())" }}; ${if i.role == .EventTrigger { "$call; 0" } else if i.result.is_some() { "aorta.row_of(p_, $call)" } else { "$call; aorta.row_of(p_, .Keep)" }}"
+    g.body(symbol, "t_: u64", "u64", body, "aorta.hand_over(e); 0")
     g.entry(symbol, "uint64", ["uint64"], ["(uint64) fcinfo->context"], "(Datum) ", "", "", "")
 }

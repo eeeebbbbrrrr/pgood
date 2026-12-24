@@ -18,9 +18,9 @@ create index on shirt using gin (tags);
 
 ## What it shows
 
-About PGOOD:
+About Aorta:
 
-- **Arrays, in two ways.** `tidy` takes a `[Option<str>]`: a list of texts that is made for the call. That is the simplest. `shared` and `alike` take a `pgood.Array<pgood.Text>`: a handle, whose texts are read where Postgres has them.
+- **Arrays, in two ways.** `tidy` takes a `[Option<str>]`: a list of texts that is made for the call. That is the simplest. `shared` and `alike` take an `aorta.Array<aorta.Text>`: a handle, whose texts are read where Postgres has them.
 - **NULL in an array** is `.None`. A parameter `[str]` would refuse it with an error.
 - **A `Vec<str>` as a result** is a `text[]`.
 
@@ -31,37 +31,37 @@ About [Blood](https://blood-lang.org):
 
 ## Before you start
 
-You need `pgood` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
+You need `aorta` on your `PATH` ([how to build it](../../tool/cli/README.md)) and a Postgres that it knows. This downloads and builds one, once:
 
 ```sh
-pgood init 18
+aorta init 18
 ```
 
 ## Run it
 
 ```sh
 cd examples/tags
-pgood run
+aorta run
 ```
 
 This builds the extension, creates it in a development server that belongs to this checkout, and opens `psql`. Try the statements above. The first build takes about a minute, later ones seconds.
 
 ```sh
-pgood run -c "select tags('cotton, Red')"  # one statement, without psql
-pgood run 17                               # on another major, after `pgood init 17`
-pgood stop                                 # stop the server
+aorta run -c "select tags('cotton, Red')"  # one statement, without psql
+aorta run 17                               # on another major, after `aorta init 17`
+aorta stop                                 # stop the server
 ```
 
 ## Test it
 
 ```sh
-pgood test
+aorta test
 ```
 
 This runs the tests at the end of the source file: those marked `test` without a server, and those marked `@pg.test` in a server that is made for the run and removed after it. The development server is not touched.
 
 ```sh
-pgood test column     # only tests with "column" in their name
-pgood test all        # on Postgres 15 to 19, after `pgood init all`
-pgood test --release  # with the build that `pgood install` makes
+aorta test column     # only tests with "column" in their name
+aorta test all        # on Postgres 15 to 19, after `aorta init all`
+aorta test --release  # with the build that `aorta install` makes
 ```

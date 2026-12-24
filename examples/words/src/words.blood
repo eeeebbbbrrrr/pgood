@@ -39,19 +39,19 @@ test "rows can be looked at without a server" {
     numbered_words("to be  or") { n, w, before => got.push("$n $w ${before ?? "-"}") }
     assert got == ["1 to -", "2 be to", "3 or be"]
 }
-@pg.test pub fn sets() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select array_agg(w) from words('to be  or not') w")? == "{to,be,or,not}"
-    assert pgood.testing.Server.rows("select * from numbered_words('to be')")? == [["1", "to", "NULL"], ["2", "be", "to"]]
-    assert pgood.testing.Server.value("select string_agg(c::text, ' ') from count_words('{to be, or not to be}') c")? == "(be,2) (not,1) (or,1) (to,2)"
-    assert pgood.testing.Server.value("select count(*) from words(null)")? == "0"
+@pg.test pub fn sets() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select array_agg(w) from words('to be  or not') w")? == "{to,be,or,not}"
+    assert aorta.testing.Server.rows("select * from numbered_words('to be')")? == [["1", "to", "NULL"], ["2", "be", "to"]]
+    assert aorta.testing.Server.value("select string_agg(c::text, ' ') from count_words('{to be, or not to be}') c")? == "(be,2) (not,1) (or,1) (to,2)"
+    assert aorta.testing.Server.value("select count(*) from words(null)")? == "0"
     // In the list of a SELECT, where Postgres asks for the set in the same way.
-    assert pgood.testing.Server.value("select array_agg(w) from (select words(t) from (values ('a b'), ('c')) v(t)) s(w)")? == "{a,b,c}"
+    assert aorta.testing.Server.value("select array_agg(w) from (select words(t) from (values ('a b'), ('c')) v(t)) s(w)")? == "{a,b,c}"
 }
 /// More rows than fit in work_mem. What each row needs is freed.
-@pg.test(conf: "work_mem=64kB") pub fn many_rows() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select count(*) || ' ' || sum(length(w)) from words(repeat('0123456789 ', 200000)) w")? == "200000 2000000"
+@pg.test(conf: "work_mem=64kB") pub fn many_rows() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select count(*) || ' ' || sum(length(w)) from words(repeat('0123456789 ', 200000)) w")? == "200000 2000000"
 }
-@pg.test pub fn a_set_where_there_can_be_none() needs { pgood.testing.Server } fails { pgood.Error } {
-    let e = pgood.testing.Server.error("select * from generate_series(1, 2) i where i = words('a')::int")?
+@pg.test pub fn a_set_where_there_can_be_none() needs { aorta.testing.Server } fails { aorta.Error } {
+    let e = aorta.testing.Server.error("select * from generate_series(1, 2) i where i = words('a')::int")?
     assert e.sqlstate() == "0A000"
 }

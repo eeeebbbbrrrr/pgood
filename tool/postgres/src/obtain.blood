@@ -1,4 +1,4 @@
-/// Downloads, checks, builds and installs Postgres into ~/.pgood/pg (06, section 5.2).
+/// Downloads, checks, builds and installs Postgres into ~/.aorta/pg (06, section 5.2).
 namespace postgres
 
 /// `again` builds also when the version is there already. `beside` is added to the name of its directory, for a second build of the same version.
@@ -12,11 +12,11 @@ priv const SITE: str = "https://ftp.postgresql.org/pub/source"
 /// Leaves nothing in place unless everything worked. What a killed build leaves is swept by the next one of that major.
 pub fn obtain(p: base.Paths, w: Wish) -> Obtained needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
     let major = w.release.major
-    if p.shared.contains(" ") { fail base.Stop { code: 2, why: "Postgres cannot be built below a path with a space: ${p.shared}. Set PGOOD_HOME to another directory" } }
+    if p.shared.contains(" ") { fail base.Stop { code: 2, why: "Postgres cannot be built below a path with a space: ${p.shared}. Set AORTA_HOME to another directory" } }
     let root = "${p.shared}/pg/$major"
     std.sys.Fs.make_dir_all(root)?
     let lock = lock_file(p, "pg-$major")?
-    if busy(lock)? { tell("pg$major  waiting: another pgood is building it") }
+    if busy(lock)? { tell("pg$major  waiting: another aorta is building it") }
     std.sys.Fs.with_lock(lock, .Exclusive) {
         for e in std.sys.Fs.list(root)? { if e.name.starts_with(".") { std.sys.Fs.remove_tree("$root/${e.name}")? } }
         let version = if w.release.version.is_empty() { newest(p, w)? } else { w.release.version.clone() }
@@ -173,7 +173,7 @@ priv fn step(argv: Vec<str>, dir: str, log: str, version: str) needs { std.sys.H
     c.cwd = dir.clone()
     c.stdout = .File { path: log.clone(), append: true }
     c.stderr = .MergeStdout
-    // A pgood that was started by make must not hand its flags on.
+    // An aorta that was started by make must not hand its flags on.
     c.env = .Some(child_env().filter { v => !v.starts_with("MAKE") && !v.starts_with("MFLAGS=") && !v.starts_with("DESTDIR=") })
     let r = std.sys.Process.run_status(c)?
     if r.status is .Code { code: 0 } { return }

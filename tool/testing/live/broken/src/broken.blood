@@ -1,20 +1,20 @@
 /// Each test is named after what the report must say about it.
 namespace broken
 
-priv fn run(sql: str) needs { pgsys.Raw } fails { pgood.Error } {
+priv fn run(sql: str) needs { pgsys.Raw } fails { aorta.Error } {
     let _ = pgsys.SPI_connect()?
-    let _ = pgsys.SPI_execute(pgood.c_string(sql)?, false, 0)?
+    let _ = pgsys.SPI_execute(aorta.c_string(sql)?, false, 0)?
     let _ = pgsys.SPI_finish()?
 }
 
 @pg.test
-pub fn passes() needs { pgsys.Raw } fails { pgood.Error } { run("select 1")? }
+pub fn passes() needs { pgsys.Raw } fails { aorta.Error } { run("select 1")? }
 @pg.test(sqlstate: "22012")
-pub fn passes_with_an_error() needs { pgsys.Raw } fails { pgood.Error } { run("select 1/0")? }
+pub fn passes_with_an_error() needs { pgsys.Raw } fails { aorta.Error } { run("select 1/0")? }
 @pg.test(sqlstate: "22P02")
-pub fn fails_with_the_wrong_sqlstate() needs { pgsys.Raw } fails { pgood.Error } { run("select 1/0")? }
+pub fn fails_with_the_wrong_sqlstate() needs { pgsys.Raw } fails { aorta.Error } { run("select 1/0")? }
 @pg.test(error: "zero")
-pub fn fails_for_want_of_an_error() needs { pgsys.Raw } fails { pgood.Error } { run("select 1")? }
+pub fn fails_for_want_of_an_error() needs { pgsys.Raw } fails { aorta.Error } { run("select 1")? }
 @pg.test
 pub fn fails_with_a_trap() { let two: i32 = 2
     assert two == 3
@@ -28,11 +28,11 @@ pub fn crashes() needs { std.Unsafe } { std.ffi.MutPtr.from_raw<i32>(8).write(1)
 @pg.test
 pub fn crashes_too() needs { std.Unsafe } { std.ffi.MutPtr.from_raw<i32>(16).write(1) }
 @pg.test
-pub fn hangs() needs { pgsys.Raw } fails { pgood.Error } { run("select pg_sleep(60)")? }
+pub fn hangs() needs { pgsys.Raw } fails { aorta.Error } { run("select pg_sleep(60)")? }
 @pg.test
 pub fn hangs_without_a_check() needs { pgsys.Raw } { while pgsys.InterruptHoldoffCount() < 1000 { } }
 
 @pg.test(conf: "work_mem=1234kB")
-pub fn passes_with_a_setting() needs { pgsys.Raw } fails { pgood.Error } { assert pgsys.Globals.work_mem().read() == 1234 }
+pub fn passes_with_a_setting() needs { pgsys.Raw } fails { aorta.Error } { assert pgsys.Globals.work_mem().read() == 1234 }
 @pg.test(conf: "work_mem=nonsense")
 pub fn not_run() { }

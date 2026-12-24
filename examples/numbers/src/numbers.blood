@@ -21,8 +21,8 @@ priv fn sum(x: i64, y: Option<i64>) -> Option<i64> { let y = y?
 @pg.series(name: "way_to_one", returns_table: "step, number, text", immutable, parallel_safe)
 pub struct Way { step: i32, number: Option<i64>, prefix: str }
 
-pub fn Way.start(from: i64, @pg.arg(default: "''") prefix: str) -> Way fails { pgood.Error } {
-    if from < 1 { fail pgood.Error.new(pgsys.ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE, "the way begins at a number above 0, not $from") }
+pub fn Way.start(from: i64, @pg.arg(default: "''") prefix: str) -> Way fails { aorta.Error } {
+    if from < 1 { fail aorta.Error.new(pgsys.ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE, "the way begins at a number above 0, not $from") }
     Way { step: 0, number: .Some(from), prefix: prefix.clone() }
 }
 pub fn Way.next(mut s: Way) -> Option<(i32, i64, str)> {
@@ -41,13 +41,13 @@ test "a series is a plain value" {
     while s.next() is .Some(_) { n += 1 }
     assert n == 9
 }
-@pg.test pub fn as_many_as_are_wanted() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select string_agg(f::text, ' ') from (select fibonacci() f limit 8) x")? == "0 1 1 2 3 5 8 13"
-    assert pgood.testing.Server.value("select max(f) from fibonacci() f")? == "7540113804746346429"
+@pg.test pub fn as_many_as_are_wanted() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select string_agg(f::text, ' ') from (select fibonacci() f limit 8) x")? == "0 1 1 2 3 5 8 13"
+    assert aorta.testing.Server.value("select max(f) from fibonacci() f")? == "7540113804746346429"
 }
-@pg.test pub fn rows_of_several_columns() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select string_agg(number::text, ' ' order by step) from way_to_one(6)")? == "6 3 10 5 16 8 4 2 1"
-    assert pgood.testing.Server.value("select string_agg(w.text, ' ') from generate_series(1, 3) n, way_to_one(n, n || ':') w where w.step < 2")? == "1:1 2:2 2:1 3:3 3:10"
-    assert pgood.testing.Server.value("select count(*) from way_to_one(null)")? == "0"
-    assert pgood.testing.Server.error("select * from way_to_one(0)")?.sqlstate() == "22003"
+@pg.test pub fn rows_of_several_columns() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select string_agg(number::text, ' ' order by step) from way_to_one(6)")? == "6 3 10 5 16 8 4 2 1"
+    assert aorta.testing.Server.value("select string_agg(w.text, ' ') from generate_series(1, 3) n, way_to_one(n, n || ':') w where w.step < 2")? == "1:1 2:2 2:1 3:3 3:10"
+    assert aorta.testing.Server.value("select count(*) from way_to_one(null)")? == "0"
+    assert aorta.testing.Server.error("select * from way_to_one(0)")?.sqlstate() == "22003"
 }

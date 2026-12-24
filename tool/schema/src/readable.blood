@@ -1,11 +1,11 @@
-/// The glue as `pgood expand` shows it. What Blood compiles has one line for each function, because a mistake is traced back
+/// The glue as `aorta expand` shows it. What Blood compiles has one line for each function, because a mistake is traced back
 /// by its line. Here the same words have one line for each statement, and above each function is where it comes from.
 namespace schema
 
 /// How long a line may get before a block that could stay in it is opened.
 priv const WIDTH: u64 = 90
 priv const LEGEND: str = """
-// How to read this. Postgres calls a function in C (`pgood expand --c`), and that calls one of these.
+// How to read this. Postgres calls a function in C (`aorta expand --c`), and that calls one of these.
 // a0, a1:     the arguments, as Postgres passes them. a0_1 comes with a0, such as the length of a text.
 // s_, agg_:   the state of an aggregate, and the context in which it lives.
 // cx_:        the memory context of the call. What is made there lasts until Postgres has used the result.

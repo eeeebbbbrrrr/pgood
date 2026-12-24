@@ -1,4 +1,0 @@
-/// `make_range` as it is from 16 on, with a place for soft errors. We want none.
-namespace pgood
-
-priv fn make_range(info: std.ffi.MutPtr<pgsys.TypeCacheEntry>, lower: std.ffi.MutPtr<pgsys.RangeBound>, upper: std.ffi.MutPtr<pgsys.RangeBound>, empty: bool) -> u64 needs { pgsys.Raw } fails { Error } { pgsys.make_range(info, lower, upper, empty, std.ffi.MutPtr.null())?.raw() }

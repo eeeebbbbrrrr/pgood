@@ -28,4 +28,4 @@ Each is a complete extension with its tests. Its README says what it does, what 
 | [`given`](given) | a foreign data wrapper, for reading |
 | [`bloodstore`](bloodstore) | all of it together: a map type like `hstore` |
 
-To learn how one is made, follow [the tutorial](../docs/tutorial.md). To begin one of your own: `pgood new my_extension`.
+To learn how one is made, follow [the tutorial](../docs/tutorial.md). To begin one of your own: `aorta new my_extension`.

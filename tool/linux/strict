@@ -3,7 +3,7 @@
 #   tool/linux/strict caches [PROJECT...]     Postgres forgets its caches whenever it may (debug_discard_caches=1)
 #   tool/linux/strict asan [PROJECT...]       Blood, the wrappers and the glue with AddressSanitizer
 #   tool/linux/strict faults [PROJECT...]     each allocation of a test fails once
-# PROJECT is a directory such as examples/words. PGOOD_MAJOR is 18 if it is not set.
+# PROJECT is a directory such as examples/words. AORTA_MAJOR is 18 if it is not set.
 case ${1:-} in caches|asan|faults) ;; *) sed -n '2,6s/^# //p' "$0"; exit 2 ;; esac
 what=$1; shift
-PGOOD_INSIDE=strict-inside exec "$(dirname "$0")/run" "$what" "${PGOOD_MAJOR:-18}" "$@"
+AORTA_INSIDE=strict-inside exec "$(dirname "$0")/run" "$what" "${AORTA_MAJOR:-18}" "$@"

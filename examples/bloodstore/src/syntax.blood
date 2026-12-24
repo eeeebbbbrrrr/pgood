@@ -1,8 +1,8 @@
 /// A map as text in the syntax of hstore, as JSON, and in the binary protocol.
 namespace bloodstore
 
-impl pgood.Parse for NewStore { fn parse(text: str) -> NewStore fails { pgood.Error } { parsed(text)? } }
-impl pgood.Print for Store {
+impl aorta.Parse for NewStore { fn parse(text: str) -> NewStore fails { aorta.Error } { parsed(text)? } }
+impl aorta.Print for Store {
     fn print(s: Store) -> str {
         // Quotes, an arrow, a comma and perhaps NULL: at most 10 bytes for a pair, if nothing needs a backslash.
         let out = std.text.with_capacity(s.text.len() + 10 * s.len())
@@ -27,7 +27,7 @@ fn push_word(mut out: str, word: view str, plain: bool) {
 
 /// `a=>1, "b c"=>"say \"x\"", d=>NULL`. A word needs quotes for spaces, commas and `=`, for no characters at all, and for the
 /// text "null". `\` takes the next character as it is.
-fn parsed(text: str) -> NewStore fails { pgood.Error } {
+fn parsed(text: str) -> NewStore fails { aorta.Error } {
     let p = Parser { text }
     let pairs: Vec<(str, Option<str>)> = []
     while p.word('=')? is .Some(key) {
@@ -51,14 +51,14 @@ fn Parser.ended(p: Parser) -> bool { p.at == p.text.len() }
 fn Parser.sees(p: Parser, c: u8) -> bool { !p.ended() && p.text.byte(p.at) == c }
 fn Parser.sees_space(p: Parser) -> bool { !p.ended() && std.bytes.is_space(p.text.byte(p.at)) }
 fn Parser.skip_spaces(mut p: Parser) { while p.sees_space() { p.at += 1 } }
-fn Parser.expect(mut p: Parser, c: u8) fails { pgood.Error } { if p.sees(c) { p.at += 1 } else { fail p.wrong() } }
-fn Parser.wrong(p: Parser) -> pgood.Error {
-    if p.ended() { return pgood.Error.new(pgsys.ERRCODE_SYNTAX_ERROR, "syntax error in bloodstore: unexpected end of string") }
+fn Parser.expect(mut p: Parser, c: u8) fails { aorta.Error } { if p.sees(c) { p.at += 1 } else { fail p.wrong() } }
+fn Parser.wrong(p: Parser) -> aorta.Error {
+    if p.ended() { return aorta.Error.new(pgsys.ERRCODE_SYNTAX_ERROR, "syntax error in bloodstore: unexpected end of string") }
     let near: view str = p.text[p.at..p.at + std.text.decode_char(p.text, p.at).len]
-    pgood.Error.new(pgsys.ERRCODE_SYNTAX_ERROR, "syntax error in bloodstore, near \"$near\" at position ${p.at}")
+    aorta.Error.new(pgsys.ERRCODE_SYNTAX_ERROR, "syntax error in bloodstore, near \"$near\" at position ${p.at}")
 }
 /// The next word, or `.None` at the end. Without quotes it ends at a space or at `stop`. As in hstore, a comma can begin one.
-fn Parser.word(mut p: Parser, stop: u8) -> Option<Word> fails { pgood.Error } {
+fn Parser.word(mut p: Parser, stop: u8) -> Option<Word> fails { aorta.Error } {
     p.skip_spaces()
     if p.ended() { return .None }
     let quoted = p.sees('"')
@@ -80,7 +80,7 @@ fn Parser.word(mut p: Parser, stop: u8) -> Option<Word> fails { pgood.Error } {
 
 /// The binary form of hstore, so what reads one reads the other: how many pairs, then for each the length and the bytes of its
 /// key and of its value, with -1 for NULL. Numbers are i32, big-endian.
-impl pgood.Send for Store {
+impl aorta.Send for Store {
     fn send(s: Store) -> Vec<u8> {
         let out: Vec<u8> = []
         out.push_u32_be(s.len().to_u32())
@@ -95,26 +95,26 @@ impl pgood.Send for Store {
         out
     }
 }
-impl pgood.Recv for NewStore {
-    fn recv(bytes: [u8]) -> NewStore fails { pgood.Error } {
+impl aorta.Recv for NewStore {
+    fn recv(bytes: [u8]) -> NewStore fails { aorta.Error } {
         let r = std.bytes.Reader.new(bytes)
         let pairs: Vec<(str, Option<str>)> = []
         for _ in 0..number(mut r)?.to_u32() {
-            let .Some(key) = received(mut r)? else { fail pgood.Error.new(pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, "null value not allowed for bloodstore key") }
+            let .Some(key) = received(mut r)? else { fail aorta.Error.new(pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, "null value not allowed for bloodstore key") }
             pairs.push((key, received(mut r)?))
         }
         if !r.is_empty() { fail malformed() }
         Store.of(move pairs)
     }
 }
-fn malformed() -> pgood.Error { pgood.Error.new(pgsys.ERRCODE_INVALID_BINARY_REPRESENTATION, "malformed binary bloodstore") }
-fn number(mut r: std.bytes.Reader) -> i32 fails { pgood.Error } { match r.u32_be() { .Some(n) => n.to_i32(), .None => fail malformed() } }
-fn received(mut r: std.bytes.Reader) -> Option<str> fails { pgood.Error } {
+fn malformed() -> aorta.Error { aorta.Error.new(pgsys.ERRCODE_INVALID_BINARY_REPRESENTATION, "malformed binary bloodstore") }
+fn number(mut r: std.bytes.Reader) -> i32 fails { aorta.Error } { match r.u32_be() { .Some(n) => n.to_i32(), .None => fail malformed() } }
+fn received(mut r: std.bytes.Reader) -> Option<str> fails { aorta.Error } {
     let n = number(mut r)?
     if n < 0 { return .None }
     let .Some(bytes) = r.take(n.to_u64()) else { fail malformed() }
-    let text = std.text.from_utf8_slice(bytes) catch { _ => fail pgood.Error.new(pgsys.ERRCODE_CHARACTER_NOT_IN_REPERTOIRE, "text in a binary bloodstore is not UTF-8") }
-    if text.contains("\0") { fail pgood.Error.new(pgsys.ERRCODE_CHARACTER_NOT_IN_REPERTOIRE, "text in a binary bloodstore has a zero byte") }
+    let text = std.text.from_utf8_slice(bytes) catch { _ => fail aorta.Error.new(pgsys.ERRCODE_CHARACTER_NOT_IN_REPERTOIRE, "text in a binary bloodstore is not UTF-8") }
+    if text.contains("\0") { fail aorta.Error.new(pgsys.ERRCODE_CHARACTER_NOT_IN_REPERTOIRE, "text in a binary bloodstore has a zero byte") }
     .Some(text)
 }
 

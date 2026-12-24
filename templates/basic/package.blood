@@ -1,4 +1,4 @@
-/// The Blood package. What Postgres sees of it is in pgood.toml.
+/// The Blood package. What Postgres sees of it is in aorta.toml.
 Package {
     name: "my_extension"
     src: "src"

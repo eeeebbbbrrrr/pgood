@@ -1,0 +1,12 @@
+[extension]
+version = "0.1.0"
+comment = "Hides rows that are marked as deleted"
+
+[postgres]
+# In 15 Postgres does not say what it gives to the function that walks a tree, so Aorta has no type for it.
+versions = [16, 17, 18, 19]
+default = 18
+
+[run]
+# Every session has to load the library, or it sees all rows.
+conf = { session_preload_libraries = "hidden" }

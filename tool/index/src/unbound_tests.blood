@@ -7,7 +7,7 @@ fn left() -> Left {
 test "a macro is told with its C code, the reason, and what takes its place" {
     let x = left()
     let .Some(a) = x.about("RelationGetRelid") else { std.test.expect("nothing", "RelationGetRelid"); return }
-    assert a.text() == "RelationGetRelid   not bound, from utils/rel.h\n\n    #define RelationGetRelid(relation) ((relation)->rd_id)\n\nPgood has no `RelationGetRelid`: it is a macro, and C does not say of which types its arguments are. What stands above can be written out with names that are bound.\n"
+    assert a.text() == "RelationGetRelid   not bound, from utils/rel.h\n\n    #define RelationGetRelid(relation) ((relation)->rd_id)\n\nAorta has no `RelationGetRelid`: it is a macro, and C does not say of which types its arguments are. What stands above can be written out with names that are bound.\n"
     assert (x.about("PG_GETARG_INT32") ?? a).instead == "an argument"
     assert (x.about("Min") ?? a).instead == "`std.num.min`"
     assert (x.about("REL_H") ?? a).why.contains("no value")

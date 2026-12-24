@@ -143,8 +143,8 @@ A second agent, that did not read these functions, gets the answers and the sour
 2. `./reread.out TREE.. --accept NAME` for each function that was read, on the trees that it was read from. **Never `--accept all` for what nobody read.**
 3. In `tool/`: `blood test rules`. It refuses unknown words, a wrong `c_type`, and answers without a digest.
 4. For a mistake that would have been dangerous, add a program that must not compile to [`refused.blood`](../tool/bindgen/tests/programs/refused.blood), and correct code that must to `accepted.blood`. Watch the new one fail with the old rule first.
-5. All of `blood test` in `tool/`, then `pgood test -C tool/bindgen/tests` on every major. If something is no longer offered, the test of `names.txt` says so: **nothing may vanish**, `raw` and `bare` still offer it.
-6. Read what came out: `pgood show NAME` for some of them. Would you know how to call it?
+5. All of `blood test` in `tool/`, then `aorta test -C tool/bindgen/tests` on every major. If something is no longer offered, the test of `names.txt` says so: **nothing may vanish**, `raw` and `bare` still offer it.
+6. Read what came out: `aorta show NAME` for some of them. Would you know how to call it?
 
 `./analyze.out --reviewed ../rules/reviewed.jsonl -o ../rules/contracts.jsonl` prints where answers and inference differ, one line for each claim that both make. Filter it: it prints some 100,000.
 

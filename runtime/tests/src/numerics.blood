@@ -1,44 +1,44 @@
 /// `numeric` and ranges (03, sections 7.4 and 7.7).
 namespace runtime_tests
 
-priv fn ask(sql: str) -> str needs { pgood.testing.Server } fails { pgood.Error } { pgood.testing.Server.value(sql)? }
+priv fn ask(sql: str) -> str needs { aorta.testing.Server } fails { aorta.Error } { aorta.testing.Server.value(sql)? }
 
-@pg.fn(immutable) pub fn num_text(n: pgood.Numeric) -> str needs { pgood.Mem } fails { pgood.Error } { n.read()?.text() }
-@pg.fn(immutable) pub fn num_int(n: pgood.Numeric) -> Option<i64> needs { pgood.Mem } fails { pgood.Error } { n.read()?.to_i64() }
-@pg.fn(immutable) pub fn num_float(n: pgood.Numeric) -> f64 needs { pgood.Mem } fails { pgood.Error } { n.read()?.to_f64() }
-@pg.fn(immutable) pub fn num_of(cx: pgood.Context, n: i64, x: f64, s: view str) -> Vec<pgood.Numeric> from { cx } needs { pgood.Mem } fails { pgood.Error } { [cx.numeric_of(n)?, cx.numeric_of_f64(x)?, cx.numeric(s)?] }
-@pg.fn(immutable) pub fn num_sums(cx: pgood.Context, a: pgood.Numeric, b: pgood.Numeric) -> Vec<pgood.Numeric> from { cx } needs { pgood.Mem } fails { pgood.Error } { [a.plus(b, cx)?, a.minus(b, cx)?, a.times(b, cx)?, a.over(b, cx)?, a.round(1, cx)?] }
-@pg.fn(immutable) pub fn num_order(a: pgood.Numeric, b: pgood.Numeric) -> i32 needs { pgood.Mem } fails { pgood.Error } { match a.compare(b)? { .Less => -1, .Equal => 0, .Greater => 1 } }
+@pg.fn(immutable) pub fn num_text(n: aorta.Numeric) -> str needs { aorta.Mem } fails { aorta.Error } { n.read()?.text() }
+@pg.fn(immutable) pub fn num_int(n: aorta.Numeric) -> Option<i64> needs { aorta.Mem } fails { aorta.Error } { n.read()?.to_i64() }
+@pg.fn(immutable) pub fn num_float(n: aorta.Numeric) -> f64 needs { aorta.Mem } fails { aorta.Error } { n.read()?.to_f64() }
+@pg.fn(immutable) pub fn num_of(cx: aorta.Context, n: i64, x: f64, s: view str) -> Vec<aorta.Numeric> from { cx } needs { aorta.Mem } fails { aorta.Error } { [cx.numeric_of(n)?, cx.numeric_of_f64(x)?, cx.numeric(s)?] }
+@pg.fn(immutable) pub fn num_sums(cx: aorta.Context, a: aorta.Numeric, b: aorta.Numeric) -> Vec<aorta.Numeric> from { cx } needs { aorta.Mem } fails { aorta.Error } { [a.plus(b, cx)?, a.minus(b, cx)?, a.times(b, cx)?, a.over(b, cx)?, a.round(1, cx)?] }
+@pg.fn(immutable) pub fn num_order(a: aorta.Numeric, b: aorta.Numeric) -> i32 needs { aorta.Mem } fails { aorta.Error } { match a.compare(b)? { .Less => -1, .Equal => 0, .Greater => 1 } }
 /// The largest of an array, without NULLs.
-@pg.fn(immutable) pub fn num_max(all: pgood.Array<pgood.Numeric>) -> Option<pgood.Numeric> from { all } needs { pgood.Mem } fails { pgood.Error } {
-    let best: Option<pgood.Numeric> = .None
+@pg.fn(immutable) pub fn num_max(all: aorta.Array<aorta.Numeric>) -> Option<aorta.Numeric> from { all } needs { aorta.Mem } fails { aorta.Error } {
+    let best: Option<aorta.Numeric> = .None
     for x in all.to_vec()? { if x is .Some(n) { if best is .Some(b) { if n.compare(b)? == .Greater { best = .Some(n) } } else { best = .Some(n) } } }
     best
 }
-@pg.fn(returns_table: "n, half") pub fn num_halves(cx: pgood.Context, to: i32, row: (i32, pgood.Numeric) -> () fails E) needs { pgood.Mem } fails { pgood.Error, E } {
+@pg.fn(returns_table: "n, half") pub fn num_halves(cx: aorta.Context, to: i32, row: (i32, aorta.Numeric) -> () fails E) needs { aorta.Mem } fails { aorta.Error, E } {
     for i in 1..to + 1 { row(i, cx.numeric_of(i.to_i64())?.over(cx.numeric_of(2)?, cx)?)? }
 }
 /// A sum that outlives each call.
-@pg.aggregate @derive(bind.Pack) pub struct num_sum { all: Option<pgood.OwnedNumeric> }
+@pg.aggregate @derive(bind.Pack) pub struct num_sum { all: Option<aorta.OwnedNumeric> }
 pub fn num_sum.start() -> num_sum { num_sum { all: .None } }
-pub fn num_sum.step(mut s: num_sum, cx: pgood.Context, x: pgood.Numeric) needs { pgood.Mem } fails { pgood.Error } { s.all = .Some(if s.all is .Some(a) { a.lend(cx)?.plus(x, cx)?.to_owned()? } else { x.to_owned()? }) }
-pub fn num_sum.finish(s: num_sum, cx: pgood.Context) -> Option<pgood.Numeric> from { cx } needs { pgood.Mem } fails { pgood.Error } { if s.all is .Some(a) { .Some(a.lend(cx)?) } else { .None } }
+pub fn num_sum.step(mut s: num_sum, cx: aorta.Context, x: aorta.Numeric) needs { aorta.Mem } fails { aorta.Error } { s.all = .Some(if s.all is .Some(a) { a.lend(cx)?.plus(x, cx)?.to_owned()? } else { x.to_owned()? }) }
+pub fn num_sum.finish(s: num_sum, cx: aorta.Context) -> Option<aorta.Numeric> from { cx } needs { aorta.Mem } fails { aorta.Error } { if s.all is .Some(a) { .Some(a.lend(cx)?) } else { .None } }
 
-@pg.test pub fn numeric_says_what_postgres_says() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn numeric_says_what_postgres_says() needs { aorta.testing.Server } fails { aorta.Error } {
     let some = "(values (0::numeric), (0.00), (1), (-1), (10000), (99999999.99990), (-0.0001), (1e-20), (1e30), (-12345678901234567890.123), ('NaN'), ('Infinity'), ('-Infinity'), (9223372036854775807), (-9223372036854775808), (9223372036854775808), (0.5)) v(n)"
     assert ask("select count(*) from $some where num_text(n) is distinct from n::text")? == "0"
     assert ask("select count(*) from $some where num_float(n) is distinct from n::float8")? == "0"
     assert ask("select count(*) from $some where num_int(n) is distinct from (case when n = trunc(n) and n between -9223372036854775808 and 9223372036854775807 then n::int8 end)")? == "0"
     assert ask("select count(*) from $some, (select * from $some) w(m) where num_order(n, m) <> (n > m)::int - (n < m)::int")? == "0"
     // From a table, with a short header, and compressed or stored elsewhere.
-    pgood.testing.Server.run("create table nums as select (repeat('123456789', i * i) || '.5')::numeric n from generate_series(1, 90) i")?
+    aorta.testing.Server.run("create table nums as select (repeat('123456789', i * i) || '.5')::numeric n from generate_series(1, 90) i")?
     assert ask("select count(*) from nums where num_text(n) <> n::text")? == "0"
 }
-@pg.test pub fn numeric_is_computed_by_postgres() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn numeric_is_computed_by_postgres() needs { aorta.testing.Server } fails { aorta.Error } {
     assert ask("select num_of(-7, 0.1::float8 + 0.2::float8, '1.50')")? == "{-7,0.3,1.50}"
     assert ask("select num_sums(7.25, 2) = array[7.25 + 2, 7.25 - 2, 7.25 * 2, 7.25 / 2, 7.3]")? == "t"
-    assert pgood.testing.Server.error("select num_sums(1, 0)")?.sqlstate() == "22012"
-    assert pgood.testing.Server.error("select num_of(1, 1, 'x')")?.sqlstate() == "22P02"
+    assert aorta.testing.Server.error("select num_sums(1, 0)")?.sqlstate() == "22012"
+    assert aorta.testing.Server.error("select num_of(1, 1, 'x')")?.sqlstate() == "22P02"
     assert ask("select num_max(array[1.5, null, 22, 3])")? == "22"
     assert ask("select string_agg(half::text, ' ') from num_halves(3)")? == "0.50000000000000000000 1.00000000000000000000 1.5000000000000000"
     assert ask("select num_sum(i + 0.1) = sum(i + 0.1) and num_sum(i) filter (where false) is null from generate_series(1, 1000) i")? == "t"
@@ -46,32 +46,32 @@ pub fn num_sum.finish(s: num_sum, cx: pgood.Context) -> Option<pgood.Numeric> fr
 
 // ---- ranges
 
-priv fn shown<T: Show + Copy>(b: pgood.RangeBound<T>) -> str { match b { .Unbounded => "-", .Inclusive(x) => "=$x", .Exclusive(x) => "<$x" } }
-@pg.fn(immutable) pub fn span32(r: pgood.Range<i32>) -> str needs { pgood.Mem } fails { pgood.Error } { match r.read()? { .Empty => "empty", .Span { lower, upper } => "${shown(lower)} ${shown(upper)}" } }
-@pg.fn(immutable) pub fn span64(r: pgood.Range<i64>) -> str needs { pgood.Mem } fails { pgood.Error } { match r.read()? { .Empty => "empty", .Span { lower, upper } => "${shown(lower)} ${shown(upper)}" } }
+priv fn shown<T: Show + Copy>(b: aorta.RangeBound<T>) -> str { match b { .Unbounded => "-", .Inclusive(x) => "=$x", .Exclusive(x) => "<$x" } }
+@pg.fn(immutable) pub fn span32(r: aorta.Range<i32>) -> str needs { aorta.Mem } fails { aorta.Error } { match r.read()? { .Empty => "empty", .Span { lower, upper } => "${shown(lower)} ${shown(upper)}" } }
+@pg.fn(immutable) pub fn span64(r: aorta.Range<i64>) -> str needs { aorta.Mem } fails { aorta.Error } { match r.read()? { .Empty => "empty", .Span { lower, upper } => "${shown(lower)} ${shown(upper)}" } }
 /// Taken apart and put together again: the same range, for every type.
-priv fn again<T: pgood.Ranged + pgood.IntoCell + pgood.Element + pgood.Shaped + Copy>(cx: pgood.Context, r: pgood.Range<T>) -> pgood.Range<T> from { cx } needs { pgood.Mem } fails { pgood.Error } { match r.read()? { .Empty => cx.empty_range<T>()?, .Span { lower, upper } => cx.range(lower, upper)? } }
-@pg.fn(immutable, name: "again") pub fn again32(cx: pgood.Context, r: pgood.Range<i32>) -> pgood.Range<i32> from { cx } needs { pgood.Mem } fails { pgood.Error } { again(cx, r)? }
-@pg.fn(immutable, name: "again") pub fn again64(cx: pgood.Context, r: pgood.Range<i64>) -> pgood.Range<i64> from { cx } needs { pgood.Mem } fails { pgood.Error } { again(cx, r)? }
-@pg.fn(immutable, name: "again") pub fn again_num(cx: pgood.Context, r: pgood.Range<pgood.Numeric>) -> pgood.Range<pgood.Numeric> from { cx } needs { pgood.Mem } fails { pgood.Error } { again(cx, r)? }
-@pg.fn(immutable, name: "again") pub fn again_date(cx: pgood.Context, r: pgood.Range<pgood.Date>) -> pgood.Range<pgood.Date> from { cx } needs { pgood.Mem } fails { pgood.Error } { again(cx, r)? }
-@pg.fn(immutable, name: "again") pub fn again_ts(cx: pgood.Context, r: pgood.Range<pgood.Timestamp>) -> pgood.Range<pgood.Timestamp> from { cx } needs { pgood.Mem } fails { pgood.Error } { again(cx, r)? }
-@pg.fn(immutable, name: "again") pub fn again_tz(cx: pgood.Context, r: pgood.Range<pgood.TimestampTz>) -> pgood.Range<pgood.TimestampTz> from { cx } needs { pgood.Mem } fails { pgood.Error } { again(cx, r)? }
-@pg.fn(immutable) pub fn from_to(cx: pgood.Context, a: i32, b: i32) -> Vec<Option<pgood.Range<i32>>> from { cx } needs { pgood.Mem } fails { pgood.Error } { [.Some(cx.range(.Inclusive(a), .Inclusive(b))?), .None, .Some(cx.range(.Unbounded, .Exclusive(b))?)] }
+priv fn again<T: aorta.Ranged + aorta.IntoCell + aorta.Element + aorta.Shaped + Copy>(cx: aorta.Context, r: aorta.Range<T>) -> aorta.Range<T> from { cx } needs { aorta.Mem } fails { aorta.Error } { match r.read()? { .Empty => cx.empty_range<T>()?, .Span { lower, upper } => cx.range(lower, upper)? } }
+@pg.fn(immutable, name: "again") pub fn again32(cx: aorta.Context, r: aorta.Range<i32>) -> aorta.Range<i32> from { cx } needs { aorta.Mem } fails { aorta.Error } { again(cx, r)? }
+@pg.fn(immutable, name: "again") pub fn again64(cx: aorta.Context, r: aorta.Range<i64>) -> aorta.Range<i64> from { cx } needs { aorta.Mem } fails { aorta.Error } { again(cx, r)? }
+@pg.fn(immutable, name: "again") pub fn again_num(cx: aorta.Context, r: aorta.Range<aorta.Numeric>) -> aorta.Range<aorta.Numeric> from { cx } needs { aorta.Mem } fails { aorta.Error } { again(cx, r)? }
+@pg.fn(immutable, name: "again") pub fn again_date(cx: aorta.Context, r: aorta.Range<aorta.Date>) -> aorta.Range<aorta.Date> from { cx } needs { aorta.Mem } fails { aorta.Error } { again(cx, r)? }
+@pg.fn(immutable, name: "again") pub fn again_ts(cx: aorta.Context, r: aorta.Range<aorta.Timestamp>) -> aorta.Range<aorta.Timestamp> from { cx } needs { aorta.Mem } fails { aorta.Error } { again(cx, r)? }
+@pg.fn(immutable, name: "again") pub fn again_tz(cx: aorta.Context, r: aorta.Range<aorta.TimestampTz>) -> aorta.Range<aorta.TimestampTz> from { cx } needs { aorta.Mem } fails { aorta.Error } { again(cx, r)? }
+@pg.fn(immutable) pub fn from_to(cx: aorta.Context, a: i32, b: i32) -> Vec<Option<aorta.Range<i32>>> from { cx } needs { aorta.Mem } fails { aorta.Error } { [.Some(cx.range(.Inclusive(a), .Inclusive(b))?), .None, .Some(cx.range(.Unbounded, .Exclusive(b))?)] }
 /// How many of them are empty.
-@pg.fn(immutable) pub fn empties(all: pgood.Array<pgood.Range<i64>>) -> i32 needs { pgood.Mem } fails { pgood.Error } { let n = 0
+@pg.fn(immutable) pub fn empties(all: aorta.Array<aorta.Range<i64>>) -> i32 needs { aorta.Mem } fails { aorta.Error } { let n = 0
     for r in all.to_vec()? { if r is .Some(r) { if r.read()? is .Empty { n += 1 } } }
     n }
 
-@pg.test pub fn ranges_are_read() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn ranges_are_read() needs { aorta.testing.Server } fails { aorta.Error } {
     assert ask("select concat_ws(', ', span32('[1,3]'), span32('(,3)'), span32('[1,)'), span32('(,)'), span32('empty'))")? == "=1 <4, - <3, =1 -, - -, empty"
     assert ask("select concat_ws(', ', span64('[1,3]'), span64('(,3)'), span64('[-1,)'))")? == "=1 <4, - <3, =-1 -"
     assert ask("select empties(array['empty', '[1,2)', null, '(1,2)']::int8range[])")? == "2"
     // In a table the header is short, and nothing is aligned.
-    pgood.testing.Server.run("create table spans as select i, int4range(i, i * 2) a, int8range(-i, i) b, numrange(i / 7.0, null, '()') c, numrange(i, i + repeat('9', i * 40)::numeric, '(]') d, daterange('2000-01-01', '2000-01-01'::date + i) e, tsrange('2000-01-01', '2000-01-01'::timestamp + i * interval '1.5 h') f, tstzrange(null, now(), '(]') g from generate_series(1, 200) i")?
+    aorta.testing.Server.run("create table spans as select i, int4range(i, i * 2) a, int8range(-i, i) b, numrange(i / 7.0, null, '()') c, numrange(i, i + repeat('9', i * 40)::numeric, '(]') d, daterange('2000-01-01', '2000-01-01'::date + i) e, tsrange('2000-01-01', '2000-01-01'::timestamp + i * interval '1.5 h') f, tstzrange(null, now(), '(]') g from generate_series(1, 200) i")?
     assert ask("select count(*) from spans where again(a) = a and again(b) = b and again(c) = c and again(d) = d and again(e) = e and again(f) = f and again(g) = g")? == "200"
 }
-@pg.test pub fn ranges_are_made() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn ranges_are_made() needs { aorta.testing.Server } fails { aorta.Error } {
     assert ask("select from_to(1, 3)")? == "{\"[1,4)\",NULL,\"(,3)\"}"
-    assert pgood.testing.Server.error("select from_to(3, 1)")?.message == "range lower bound must be less than or equal to range upper bound"
+    assert aorta.testing.Server.error("select from_to(3, 1)")?.message == "range lower bound must be less than or equal to range upper bound"
 }

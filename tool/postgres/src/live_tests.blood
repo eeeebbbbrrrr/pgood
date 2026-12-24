@@ -1,5 +1,5 @@
 /// Builds a Postgres and runs real servers. Only on request, because the first run downloads and compiles for a minute
-/// or more: PGOOD_LIVE=/an/empty/directory blood test --tag live. The directory keeps the build for the next run.
+/// or more: AORTA_LIVE=/an/empty/directory blood test --tag live. The directory keeps the build for the next run.
 namespace postgres
 
 priv fn names_and_sizes(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -77,7 +77,7 @@ priv fn live(home: str) needs { std.sys.Host } fails { base.Stop, std.sys.IoErro
 
 @tag("live")
 test "live: a build, and two checkouts with a server each" { provide { std.sys.Host } {
-    let .Some(home) = std.sys.Env.var_non_empty("PGOOD_LIVE") else { return }
+    let .Some(home) = std.sys.Env.var_non_empty("AORTA_LIVE") else { return }
     let why = try { live(home)?; "" } catch { base.Stop { why, .. } => why, std.sys.IoError { kind, path } => "$path: ${std.text.show(kind)}" }
     assert why == ""
 } }

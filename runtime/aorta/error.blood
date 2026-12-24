@@ -1,0 +1,142 @@
+/// The part of 02 sections 2 and 3 that generated wrappers use: a caught error becomes a value, and waits.
+namespace aorta
+
+/// `AortaCall` in aorta.h: one call from Postgres into Blood.
+@derive(Copy) @repr(C) pub struct Call { pub outer: u64, pub error: std.ffi.MutPtr<pgsys.ErrorData>, pub isnull: bool, pub back: u64, pub trapped: bool, pub passed: bool }
+
+pub extern service Core {
+    @c_symbol("aorta_call") fn current() -> std.ffi.MutPtr<std.ffi.MutPtr<Call>>;
+    @c_symbol("aorta_fault") fn injected() -> std.ffi.MutPtr<u32>;      // in the test build only
+    @c_symbol("aorta_said") fn said() -> std.ffi.MutPtr<std.ffi.MutPtr<u8>>;      // the same
+    @c_symbol("pgsys_session") fn session() -> std.ffi.MutPtr<u64>;
+    @c_symbol("aorta_slot") fn slot() -> std.ffi.MutPtr<u64>;
+    @c_symbol("aorta_library") fn library_name() -> std.ffi.MutPtr<u8>;
+    fn open_row(d: u64, mut to: u64) -> u64 = "aorta_open_row";
+    fn throw(e: u64) -> u64 = "pgsys_ThrowErrorData";
+    fn context_delete(c: u64) -> u64 = "pgsys_MemoryContextDelete";
+    fn context_below(c: u64, parent: u64) -> u64 = "pgsys_MemoryContextSetParent";
+}
+
+pub const QUERY_CANCELED: i32 = 67371461
+
+/// An error, with the fields that Postgres has for one. Most need two of them: `Error.new(pgsys.ERRCODE_CHECK_VIOLATION, "...")`.
+/// For more, write `Error { state: .., message: .., hint: .. }`. Every SQLSTATE is in `pgsys` under the name that it has in C.
+///
+/// An error that comes from Postgres is a copy, and `raised`. The original waits, and goes back unchanged if the copy does.
+pub struct Error {
+    pub state: i32
+    pub raised: bool = false
+    pub message: str, pub detail: str = "", pub detail_log: str = "", pub hint: str = "", pub context: str = ""
+    pub schema: str = "", pub table: str = "", pub column: str = "", pub datatype: str = "", pub constraint: str = ""
+    pub query: str = "", pub file: str = "", pub function: str = ""
+    pub line: i32 = 0, pub cursor: i32 = 0, pub position: i32 = 0
+    pub hide_stmt: bool = false, pub hide_ctx: bool = false
+    /// What `during` added to an error from Postgres.
+    pub added: str = ""
+}
+/// An error with an SQLSTATE and a message. `pgsys` has the states: `pgsys.ERRCODE_CHECK_VIOLATION`.
+pub fn Error.new(state: i32, message: view str) -> Error { Error { state, message: message.to_owned() } }
+/// The SQLSTATE as users see it: "22012".
+pub fn Error.sqlstate(e: Error) -> str {
+    let b: Vec<u8> = []
+    for i in 0u32..5u32 { b.push((((e.state.to_u32() >> (i * 6)) & 63) + 48).to_u8()) }
+    std.text.from_utf8_lossy(b)
+}
+/// The number for an SQLSTATE of your own, such as "MY001".
+pub fn sqlstate(code: str) -> i32 {
+    let n: u32 = 0
+    for i in 0..std.num.min(code.len(), 5) { n = n | (((code.byte(i).to_u32() - 48) & 63) << (i.to_u32() * 6)) }
+    n.to_i32()
+}
+/// Adds a line that says what was going on: `catch { e => fail e.during("while reading row $n") }`. Users see it as CONTEXT.
+pub fn Error.during(move e: Error, line: view str) -> Error {
+    if e.raised { e.added = joined(e.added, line) }
+    e.context = joined(e.context, line)
+    e
+}
+/// Says where in the statement the mistake is, so that psql points at it. `location` is that of a node, such as
+/// `pgsys.exprLocation(e)?`; one that is not known is -1, and then nothing is said.
+pub fn Error.located(move e: Error, p: std.ffi.MutPtr<pgsys.ParseState>, location: i32) -> Error needs { pgsys.Raw } fails { Error } {
+    if location < 0 || p.is_null() || p.read().p_sourcetext.is_null() { return e }
+    e.cursor = pgsys.pg_mbstrlen_with_len(p.read().p_sourcetext, location)? + 1
+    e
+}
+priv fn joined(a: view str, b: view str) -> str { if a.is_empty() { b.to_owned() } else { "$a\n$b" } }
+
+/// The text at `p`, which may be NULL. After an error it is not safe to ask Postgres for a conversion, which may read
+/// catalogs: what is not UTF-8 becomes U+FFFD. Only the copy has it; the original keeps its bytes.
+pub fn c_text(p: u64) -> str needs { std.Unsafe } {
+    let b: Vec<u8> = Vec.new()
+    if p == 0 { return "" }
+    let at = std.ffi.Ptr.from_raw<u8>(p)
+    let i: u64 = 0
+    loop { let c = at.read_at(i)
+        if c == 0u8 { break }
+        b.push(c)
+        i += 1 }
+    std.text.from_utf8_lossy(b)
+}
+
+pub fn read(p: std.ffi.MutPtr<pgsys.ErrorData>) -> Error needs { std.Unsafe } {
+    let e = p.read()
+    Error {
+        state: e.sqlerrcode, raised: true
+        message: c_text(e.message.raw()), detail: c_text(e.detail.raw()), detail_log: c_text(e.detail_log.raw()), hint: c_text(e.hint.raw()), context: c_text(e.context.raw())
+        schema: c_text(e.schema_name.raw()), table: c_text(e.table_name.raw()), column: c_text(e.column_name.raw()), datatype: c_text(e.datatype_name.raw()), constraint: c_text(e.constraint_name.raw())
+        query: c_text(e.internalquery.raw()), file: c_text(e.filename.raw()), function: c_text(e.funcname.raw())
+        line: e.lineno, cursor: e.cursorpos, position: e.internalpos, hide_stmt: e.hide_stmt, hide_ctx: e.hide_ctx
+    }
+}
+
+/// The result of this call is NULL.
+pub fn set_null() needs { std.Unsafe, Core } { let c = Core.current().read()
+    c.write(Call { isnull: true, ..c.read() }) }
+pub fn null_argument(name: str) fails { Error } { fail Error.new(pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, "argument \"$name\" must not be null") }
+
+/// The error that will be raised when Blood returns, or null.
+pub fn waiting() -> std.ffi.MutPtr<pgsys.ErrorData> needs { std.Unsafe, Core } { Core.current().read().read().error }
+pub fn set_waiting(e: std.ffi.MutPtr<pgsys.ErrorData>) needs { std.Unsafe, Core } { let c = Core.current().read()
+    c.write(Call { error: e, ..c.read() }) }
+pub fn release(e: std.ffi.MutPtr<pgsys.ErrorData>) needs { std.Unsafe, Core } {
+    let c = e.read().assoc_context.raw()
+    if c != 0 { let _ = Core.context_delete(c) }
+}
+/// A query cancel or a statement timeout: Postgres raises it once, and then forgets it.
+pub fn is_cancel(e: std.ffi.MutPtr<pgsys.ErrorData>) -> bool needs { std.Unsafe } { !e.is_null() && e.read().sqlerrcode == QUERY_CANCELED }
+
+/// Drops the waiting error, whatever it is: for the top of a worker's loop, once its transaction has been aborted.
+pub fn discard(move e: Error) needs { std.Unsafe, Core } { let _ = move e
+    let now = waiting()
+    if !now.is_null() { set_waiting(std.ffi.MutPtr.null())
+        release(now) }
+}
+/// Says that the caller has dealt with `e`, so nothing is raised when Blood returns. A cancel stays, and comes back as
+/// the failure, so that `?` ends a loop that recovers from bad rows.
+pub fn recover(move e: Error) needs { std.Unsafe, Core } fails { Error } {
+    if is_cancel(waiting()) { fail read(waiting()) }
+    discard(move e)
+}
+
+/// The error came from the hook that was there before, so Postgres gets it although this hook must not raise one.
+pub fn pass_on(move e: Error) needs { std.Unsafe, Core } { let _ = move e
+    let c = Core.current().read()
+    c.write(Call { passed: true, ..c.read() }) }
+
+/// Turns the result of a wrapper into a failure. The first error waits, and a cancel takes its place.
+pub fn ok(e: u64) needs { std.Unsafe, Core } fails { Error } { if e != 0 { caught(e)? } }
+/// Reading it takes Blood's heap, which can trap. The report of a trap frees what waits: by then the error is there, or in a
+/// context below it.
+@cold priv fn caught(e: u64) needs { std.Unsafe, Core } fails { Error } {
+    let p = std.ffi.MutPtr.from_raw<pgsys.ErrorData>(e)
+    let now = waiting()
+    if now.is_null() || is_cancel(p) && !is_cancel(now) {
+        set_waiting(p)
+        if !now.is_null() { release(now) }
+        fail read(p)
+    }
+    let (above, own) = (now.read().assoc_context.raw(), p.read().assoc_context.raw())
+    if above != 0 && own != 0 { let _ = Core.context_below(own, above) }
+    let error = read(p)
+    release(p)
+    fail move error
+}

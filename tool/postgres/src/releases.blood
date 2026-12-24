@@ -1,7 +1,7 @@
 /// Postgres releases: what a word such as `18` or `18.6` asks for, and which one is the latest (06, section 5.2).
 namespace postgres
 
-/// The majors that PGOOD supports; `all` means these.
+/// The majors that Aorta supports; `all` means these.
 pub fn majors() -> Vec<u32> { [15, 16, 17, 18, 19] }
 
 /// `version` is empty for the latest minor.

@@ -20,38 +20,38 @@ namespace runtime_tests
 @pg.composite pub struct Marker { pub name: str, pub at: pgsys.Point }
 @pg.fn(immutable) pub fn moved(p: Marker) -> Marker { Marker { name: p.name.clone(), at: pgsys.Point { x: p.at.x + 1.0, y: p.at.y } } }
 
-@pg.test pub fn structs_of_postgres() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select turned('(1,2)')")? == "(-2,1)"
+@pg.test pub fn structs_of_postgres() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select turned('(1,2)')")? == "(-2,1)"
     let all = [("same_lseg", "lseg", "[(1,2),(3,4)]"), ("same_box", "box", "(3,4),(1,2)"), ("same_line", "line", "{1,2,3}"), ("same_circle", "circle", "<(1,2),3>"),
         ("same_mac", "macaddr", "08:00:2b:01:02:03"), ("same_mac8", "macaddr8", "08:00:2b:01:02:03:04:05"), ("same_timetz", "timetz", "13:14:15.5+05:30"), ("same_tid", "tid", "(70000,7)")]
-    for (f, t, x) in all { assert pgood.testing.Server.value("select $f('$x'::$t)")? == x }
-    assert pgood.testing.Server.value("select same_circle(null)")? == "NULL"
-    assert pgood.testing.Server.value("select corners('(3,4),(1,2)')::text")? == "{\"(1,2)\",\"(3,4)\"}"
-    assert pgood.testing.Server.value("select centre(array[point(0, 0), point(2, 4)])")? == "(1,2)"
-    assert pgood.testing.Server.value("select moved(row('home', point(1, 2)))")? == "(home,\"(2,2)\")"
+    for (f, t, x) in all { assert aorta.testing.Server.value("select $f('$x'::$t)")? == x }
+    assert aorta.testing.Server.value("select same_circle(null)")? == "NULL"
+    assert aorta.testing.Server.value("select corners('(3,4),(1,2)')::text")? == "{\"(1,2)\",\"(3,4)\"}"
+    assert aorta.testing.Server.value("select centre(array[point(0, 0), point(2, 4)])")? == "(1,2)"
+    assert aorta.testing.Server.value("select moved(row('home', point(1, 2)))")? == "(home,\"(2,2)\")"
     // From a table, where nothing is aligned for a struct.
-    assert pgood.testing.Server.value("create temp table t (a bool, m macaddr, z timetz, i tid); insert into t values (true, '08:00:2b:01:02:03', '01:02:03+00', '(1,2)'); select concat_ws(' ', same_mac(m), same_timetz(z), same_tid(i)) from t")? == "08:00:2b:01:02:03 01:02:03+00 (1,2)"
+    assert aorta.testing.Server.value("create temp table t (a bool, m macaddr, z timetz, i tid); insert into t values (true, '08:00:2b:01:02:03', '01:02:03+00', '(1,2)'); select concat_ws(' ', same_mac(m), same_timetz(z), same_tid(i)) from t")? == "08:00:2b:01:02:03 01:02:03+00 (1,2)"
 }
 
 // What has no type here is a word for the functions of Postgres.
 @pg.fn(immutable, returns: "varbit") pub fn same_bits(@pg.arg(type: "varbit") x: pgsys.Datum) -> pgsys.Datum { x }
 @pg.fn(immutable, returns: "int4multirange") pub fn same_ranges(@pg.arg(type: "int4multirange") x: pgsys.Datum) -> pgsys.Datum { x }
-@pg.test pub fn other_types_as_words() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select same_bits('1011') || same_bits(null)")? == "NULL"
-    assert pgood.testing.Server.value("select same_bits('1011')::text || same_ranges('{[1,3),[5,8)}')::text")? == "1011{[1,3),[5,8)}"
+@pg.test pub fn other_types_as_words() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select same_bits('1011') || same_bits(null)")? == "NULL"
+    assert aorta.testing.Server.value("select same_bits('1011')::text || same_ranges('{[1,3),[5,8)}')::text")? == "1011{[1,3),[5,8)}"
 }
 
-@pg.fn(immutable) pub fn parts(a: pgood.Inet) -> str needs { pgood.Mem } fails { pgood.Error } { "${a.address()?.len()} ${a.address()?[0]} ${a.bits()?}" }
-@pg.fn(immutable) pub fn told_inet(a: pgood.Inet, cx: pgood.Context) -> str needs { pgood.Mem } fails { pgood.Error } { a.text(cx)?.to_owned() }
-@pg.fn(immutable) pub fn an_inet(s: view str, cx: pgood.Context) -> pgood.Inet from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.inet(s)? }
-@pg.fn(immutable, returns: "cidr") pub fn a_cidr(s: view str, cx: pgood.Context) -> pgood.Inet from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.cidr(s)? }
-@pg.test pub fn addresses() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.value("select parts('10.1.2.3/24') || ', ' || parts('::1') || ', ' || parts('192.0.2.0/25'::cidr)")? == "4 10 24, 16 0 128, 4 192 25"
+@pg.fn(immutable) pub fn parts(a: aorta.Inet) -> str needs { aorta.Mem } fails { aorta.Error } { "${a.address()?.len()} ${a.address()?[0]} ${a.bits()?}" }
+@pg.fn(immutable) pub fn told_inet(a: aorta.Inet, cx: aorta.Context) -> str needs { aorta.Mem } fails { aorta.Error } { a.text(cx)?.to_owned() }
+@pg.fn(immutable) pub fn an_inet(s: view str, cx: aorta.Context) -> aorta.Inet from { cx } needs { aorta.Mem } fails { aorta.Error } { cx.inet(s)? }
+@pg.fn(immutable, returns: "cidr") pub fn a_cidr(s: view str, cx: aorta.Context) -> aorta.Inet from { cx } needs { aorta.Mem } fails { aorta.Error } { cx.cidr(s)? }
+@pg.test pub fn addresses() needs { aorta.testing.Server } fails { aorta.Error } {
+    assert aorta.testing.Server.value("select parts('10.1.2.3/24') || ', ' || parts('::1') || ', ' || parts('192.0.2.0/25'::cidr)")? == "4 10 24, 16 0 128, 4 192 25"
     for x in ["10.1.2.3/24", "10.1.2.3", "2001:db8::1/64", "::1"] {
-        assert pgood.testing.Server.value("select told_inet('$x')")? == x
-        assert pgood.testing.Server.value("select an_inet('$x') = inet '$x'")? == "t"
+        assert aorta.testing.Server.value("select told_inet('$x')")? == x
+        assert aorta.testing.Server.value("select an_inet('$x') = inet '$x'")? == "t"
     }
-    assert pgood.testing.Server.value("select a_cidr('10.1.0.0/16') = cidr '10.1.0.0/16'")? == "t"
-    assert pgood.testing.Server.error("select an_inet('10.1')")?.sqlstate() == "22P02"
-    assert pgood.testing.Server.error("select a_cidr('10.1.2.3/16')")?.sqlstate() == "22P02"
+    assert aorta.testing.Server.value("select a_cidr('10.1.0.0/16') = cidr '10.1.0.0/16'")? == "t"
+    assert aorta.testing.Server.error("select an_inet('10.1')")?.sqlstate() == "22P02"
+    assert aorta.testing.Server.error("select a_cidr('10.1.2.3/16')")?.sqlstate() == "22P02"
 }

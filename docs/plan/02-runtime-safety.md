@@ -28,26 +28,26 @@ What stands between Postgres and Blood: how errors cross in each direction, what
 
 ## 2. The C core
 
-**The generators write the C.** Nobody writes any by hand, for PGOOD or for an extension. There are three kinds:
+**The generators write the C.** Nobody writes any by hand, for Aorta or for an extension. There are three kinds:
 
 | C | Written by | Decides anything? |
 |---|---|---|
 | Wrappers of functions, macros and globals | bindgen, from the headers ([01](01-bindings.md)) | no |
 | Entry points | the glue generator, from annotations ([04](04-codegen-and-schema.md)) | no |
-| `pgood.h` and `pgood.c` | emitted unchanged with every extension | only how to catch and raise |
+| `aorta.h` and `aorta.c` | emitted unchanged with every extension | only how to catch and raise |
 
-[`pgood.h` and `pgood.c`](../../runtime/c/) are about 110 lines with comments. All of it RAN, over bindings made by the prototype generator.
+[`aorta.h` and `aorta.c`](../../runtime/c/) are about 110 lines with comments. All of it RAN, over bindings made by the prototype generator.
 
 ### 2.1 Wrappers and entry points
 
 **A wrapper** is this, for each Postgres function, macro or global that can raise:
 
 ```c
-ErrorData *pgsys_table_open(uint32 a0, int32 a1, uint64 *ret) { PGOOD_WRAP(*ret = (uint64) table_open(a0, a1)); }
+ErrorData *pgsys_table_open(uint32 a0, int32 a1, uint64 *ret) { AORTA_WRAP(*ret = (uint64) table_open(a0, a1)); }
 
-#define PGOOD_WRAP(...) \
+#define AORTA_WRAP(...) \
     MemoryContext const cxt_ = CurrentMemoryContext; \
-    PG_TRY(); { __VA_ARGS__; } PG_CATCH(); { return pgood_catch(cxt_); } PG_END_TRY(); \
+    PG_TRY(); { __VA_ARGS__; } PG_CATCH(); { return aorta_catch(cxt_); } PG_END_TRY(); \
     return NULL
 ```
 
@@ -55,7 +55,7 @@ ErrorData *pgsys_table_open(uint32 a0, int32 a1, uint64 *ret) { PGOOD_WRAP(*ret 
 - **Nothrow**: what is proved unable to raise (01 section 7.2) gets a plain call that returns its value. So does a macro or a `volatile` global that only reads.
 - `MemoryContextDelete` is guarded. It runs reset callbacks, and those are arbitrary code (VERIFIED, `MemoryContextCallResetCallbacks`).
 
-**An entry point** is this, for each function or callback that Postgres calls. It is the template for CODEGEN-W4 and W5. `tool/schema` writes those of annotated functions, and `tool/bindgen` those of hooks and other callbacks (07, section 5.4), where the inferred answer to "may it raise?" picks `PGOOD_ENTER` or `PGOOD_CALLBACK`.
+**An entry point** is this, for each function or callback that Postgres calls. It is the template for CODEGEN-W4 and W5. `tool/schema` writes those of annotated functions, and `tool/bindgen` those of hooks and other callbacks (07, section 5.4), where the inferred answer to "may it raise?" picks `AORTA_ENTER` or `AORTA_CALLBACK`.
 
 ```c
 extern int32 sql_add(int32, int64);                 /* the Blood export */
@@ -65,45 +65,45 @@ add(PG_FUNCTION_ARGS)
 {
     Datum ret = 0;
 
-    PGOOD_ENTER(ret = Int32GetDatum(sql_add(DatumGetInt32(fcinfo->args[0].value), DatumGetInt64(fcinfo->args[1].value))), pgood_raise);
+    AORTA_ENTER(ret = Int32GetDatum(sql_add(DatumGetInt32(fcinfo->args[0].value), DatumGetInt64(fcinfo->args[1].value))), aorta_raise);
     return ret;
 }
 
-void entry_dropped(void *arg) { PGOOD_CALLBACK(callback_dropped((uint64) arg)); }   /* must not raise */
-void _PG_init(void)           { PGOOD_ENTER(pg_init(), pgood_raise); }
-PGDLLEXPORT void worker_main(Datum arg) { PGOOD_ENTER(main_worker_main(arg), pgood_raise); }
+void entry_dropped(void *arg) { AORTA_CALLBACK(callback_dropped((uint64) arg)); }   /* must not raise */
+void _PG_init(void)           { AORTA_ENTER(pg_init(), aorta_raise); }
+PGDLLEXPORT void worker_main(Datum arg) { AORTA_ENTER(main_worker_main(arg), aorta_raise); }
 ```
 
 - **Arguments and results go by value.** Each SQL type has one C conversion. A type held by reference goes as its `Datum`, and Blood detoasts it, because `CALL` must not raise.
 - A nullable argument adds its flag, `fcinfo->args[i].isnull`. A nullable result adds an `int32 *` that is copied to `fcinfo->isnull`. The probes needed neither.
 - A Blood body that reads `fcinfo` itself, or calls Postgres, pays for more of Blood's export boundary (section 11).
-- **Every Blood export is in the glue package.** Blood emits the exports of the package it builds and not those of its dependencies, and Blood code may not call an export (`service_wiring`; RAN). So `pgood` supplies plain functions, and glue holds the exports, `pgood_trapped` and `pgood_report` included.
+- **Every Blood export is in the glue package.** Blood emits the exports of the package it builds and not those of its dependencies, and Blood code may not call an export (`service_wiring`; RAN). So `aorta` supplies plain functions, and glue holds the exports, `aorta_trapped` and `aorta_report` included.
 
 ```c
-typedef struct PgoodCall {      /* one call from Postgres into Blood */
-    struct PgoodCall *outer;
+typedef struct AortaCall {      /* one call from Postgres into Blood */
+    struct AortaCall *outer;
     ErrorData *error;           /* raised when Blood returns */
     sigjmp_buf *back;           /* where a trap goes in an entry point that must not raise */
     bool trapped;               /* a trap here is not reported, or not again */
-} PgoodCall;
+} AortaCall;
 
-#define PGOOD_ENTER(CALL, FAILED) \
-    PgoodCall c_ = {pgood_call}; \
-    pgood_call = &c_; \
+#define AORTA_ENTER(CALL, FAILED) \
+    AortaCall c_ = {aorta_call}; \
+    aorta_call = &c_; \
     CALL; \
     if (unlikely(c_.error)) { FAILED(); } \
-    pgood_call = c_.outer
+    aorta_call = c_.outer
 ```
 
-Blood decides what waits in `error`, and C only raises it. `PGOOD_CALLBACK` is the same with `pgood_report`, a Blood export, in place of `pgood_raise`. It also puts back the two interrupt counts (8), and a trap in it jumps back to it instead of raising (2.3). `PGOOD_LOG` is for `emit_log_hook` alone (8.1).
+Blood decides what waits in `error`, and C only raises it. `AORTA_CALLBACK` is the same with `aorta_report`, a Blood export, in place of `aorta_raise`. It also puts back the two interrupt counts (8), and a trap in it jumps back to it instead of raising (2.3). `AORTA_LOG` is for `emit_log_hook` alone (8.1).
 
-`pgood.c` also holds `uint64 pgood_slot[3]`. Through its first two words Blood borrows bytes at an address (00 section 4.4). The third is 1 once Postgres has said that the database is UTF-8, so that it is asked once for each process.
+`aorta.c` also holds `uint64 aorta_slot[3]`. Through its first two words Blood borrows bytes at an address (00 section 4.4). The third is 1 once Postgres has said that the database is UTF-8, so that it is asked once for each process.
 
 ### 2.2 Catching
 
 ```c
 ErrorData *
-pgood_catch(MemoryContext cxt)
+aorta_catch(MemoryContext cxt)
 {
     static ErrorData lost = { .elevel = ERROR, .message = "error detail was lost ...", ... };
     ErrorData *volatile e = &lost;
@@ -111,7 +111,7 @@ pgood_catch(MemoryContext cxt)
     lost.sqlerrcode = geterrcode();
     PG_TRY();
     {
-        MemoryContextSwitchTo(AllocSetContextCreate(ErrorContext, "pgood error", ...));
+        MemoryContextSwitchTo(AllocSetContextCreate(ErrorContext, "aorta error", ...));
         e = CopyErrorData();
         MemoryContextSetParent(e->assoc_context, TopMemoryContext);
     }
@@ -139,24 +139,24 @@ pgood_catch(MemoryContext cxt)
 void
 blood_host_trap(int32 code, const char *msg)         /* Blood calls this on a trap */
 {
-    PgoodCall *c = pgood_call;
+    AortaCall *c = aorta_call;
 
     if (!c->trapped) {
         c->trapped = true;
-        pgood_trapped(code, msg, strlen(msg));      /* Blood */
+        aorta_trapped(code, msg, strlen(msg));      /* Blood */
     } else if (!c->error)               /* it trapped as well */
         c->error = &twice;              /* a static ErrorData */
     if (c->back)
         siglongjmp(*c->back, 1);
-    pgood_raise();
+    aorta_raise();
 }
 
 void
-pgood_raise(void)
+aorta_raise(void)
 {
-    ErrorData *e = pgood_call->error;
+    ErrorData *e = aorta_call->error;
 
-    pgood_call = pgood_call->outer;
+    aorta_call = aorta_call->outer;
     if (e->assoc_context)               /* freed with the copy that ReThrowError makes */
         MemoryContextSetParent(e->assoc_context, ErrorContext);
     ReThrowError(e);
@@ -165,10 +165,10 @@ pgood_raise(void)
 
 The questions that could have forced more C, each answered by a program that ran. [`runtime/tests`](../../runtime/tests/) keeps the checks of our own code:
 
-- **After a trap, can C call Blood again?** Yes. Blood has unwound its own records up to the entry point before it calls C (VERIFIED, `__blood_export_unwind`). `pgood_trapped` is ordinary Blood: it chooses the SQLSTATE, builds the text and leaves an error.
+- **After a trap, can C call Blood again?** Yes. Blood has unwound its own records up to the entry point before it calls C (VERIFIED, `__blood_export_unwind`). `aorta_trapped` is ordinary Blood: it chooses the SQLSTATE, builds the text and leaves an error.
 - **What if that traps too?** Blood calls `blood_host_trap` again, which finds `trapped` set and takes a fixed error (RAN, forced, in a function and in a callback).
-- **What if the entry must not raise?** `PGOOD_CALLBACK` and `PGOOD_LOG` set `back`, and the trap jumps there. A callback then reports the error at `WARNING`. If that report traps as well, the callback ends. The log hook reports nothing (RAN, all of them; [`hooks.blood`](../../runtime/tests/src/hooks.blood)).
-- **Can Blood do the work of `pgood_raise` before it returns?** No. The context must move under `ErrorContext` last, because any flush in between would free it. An error that the body swallowed reaches no Blood code at the end.
+- **What if the entry must not raise?** `AORTA_CALLBACK` and `AORTA_LOG` set `back`, and the trap jumps there. A callback then reports the error at `WARNING`. If that report traps as well, the callback ends. The log hook reports nothing (RAN, all of them; [`hooks.blood`](../../runtime/tests/src/hooks.blood)).
+- **Can Blood do the work of `aorta_raise` before it returns?** No. The context must move under `ErrorContext` last, because any flush in between would free it. An error that the body swallowed reaches no Blood code at the end.
 - **Is a live Blood frame ever below a jump?** No. Wrappers jump only to themselves. An error is raised after Blood has returned. A trap abandons the frames of its own entry point, which are dead, and lands in the wrapper that called it or in `back`.
 - **What if `ReThrowError` runs out of memory?** Postgres keeps a reserve in `ErrorContext` for that, and no Blood frame is there to be harmed.
 
@@ -176,7 +176,7 @@ The questions that could have forced more C, each answered by a program that ran
 
 ### 2.4 What Blood does
 
-Everything else is about 150 lines of Blood, [`error.blood`](../../runtime/pgood/error.blood), which generated wrappers use, and [`raise.blood`](../../runtime/pgood/raise.blood), over the same generated bindings that anyone can call.
+Everything else is about 150 lines of Blood, [`error.blood`](../../runtime/aorta/error.blood), which generated wrappers use, and [`raise.blood`](../../runtime/aorta/raise.blood), over the same generated bindings that anyone can call.
 
 - `ok(e)` turns a wrapper's result into `fail Error`, and leaves the `ErrorData` waiting.
 - **The first error waits, and only a cancel replaces it.** A `defer` can fail while an error is on its way out. If the newer error took over, the reason for the cleanup would be lost. A cancel must win, or a translated cancel would be swallowed by a caller's `WHEN OTHERS` (RAN, both, as controls).
@@ -200,7 +200,7 @@ Six broken variants are each caught. The model then writes a script for each of 
 Between a caught error and the abort, Postgres's state is what the failed code left. Page locks may be held, the resource owner may be another one, and the interrupt count is 0. **So a release that the abort would do anyway does nothing while an error waits:**
 
 ```blood
-fn unpin(b: Buffer) needs { std.Unsafe, pgsys.Headers, pgood.Core } { if !failed() { try { pgsys.ReleaseBuffer(b.id)? } catch { _ => {} } } }   // a failure here waits, like any other
+fn unpin(b: Buffer) needs { std.Unsafe, pgsys.Headers, aorta.Core } { if !failed() { try { pgsys.ReleaseBuffer(b.id)? } catch { _ => {} } } }   // a failure here waits, like any other
 ```
 
 `failed` is one load behind a call. The alternative was to call through, as C and pgrx do. It is wrong for ordinary code with one pin and one lock (RAN, each as a control):
@@ -210,7 +210,7 @@ fn unpin(b: Buffer) needs { std.Unsafe, pgsys.Headers, pgood.Core } { if !failed
 
 **This is for releases only.** A function that is itself an abort, such as `RollbackAndReleaseCurrentSubTransaction` or `AbortCurrentTransaction`, must run while an error waits. The generator has to tell the two apart (07).
 
-[`leftovers`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/leftovers) checked that nothing leaks, for 11 kinds of handle: buffer pin, page lock, relation, syscache tuple, table scan, active and registered snapshot, row type, file, SPI connection and LWLock. Each was held in a failing statement, in a subtransaction that failed, and outside one that failed, also after errors that leave another resource owner current or a page locked. A background worker with no transaction did the same, where the exit releases. There were no leak warnings.
+[`leftovers`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/leftovers) checked that nothing leaks, for 11 kinds of handle: buffer pin, page lock, relation, syscache tuple, table scan, active and registered snapshot, row type, file, SPI connection and LWLock. Each was held in a failing statement, in a subtransaction that failed, and outside one that failed, also after errors that leave another resource owner current or a page locked. A background worker with no transaction did the same, where the exit releases. There were no leak warnings.
 
 **What still runs after an error:** all Blood code, `MemoryContextDelete` and `pfree`, and any release that no abort does. The last kind is few: kept SPI plans, session-level advisory locks, and wait event sets on 15 and 16.
 
@@ -233,11 +233,11 @@ This compares every step of `AbortTransaction`, `AbortSubTransaction` and the er
 
 ### 3.1 Types
 
-Built, in [`runtime/pgood`](../../runtime/pgood/) (`error.blood`, `raise.blood`, `log.blood`).
+Built, in [`runtime/aorta`](../../runtime/aorta/) (`error.blood`, `raise.blood`, `log.blood`).
 
 ```blood
-fail pgood.Error.new(pgsys.ERRCODE_CHECK_VIOLATION, "a circle needs a radius")
-fail pgood.Error { state: pgsys.ERRCODE_CHECK_VIOLATION, message: "a circle needs a radius", hint: "Write <(x,y),r>.", column: "area" }
+fail aorta.Error.new(pgsys.ERRCODE_CHECK_VIOLATION, "a circle needs a radius")
+fail aorta.Error { state: pgsys.ERRCODE_CHECK_VIOLATION, message: "a circle needs a radius", hint: "Write <(x,y),r>.", column: "area" }
 ```
 
 `Error` is one plain struct with every field that Postgres has: message, detail, hint, context, the names of schema, table, column, type and constraint, query, positions and source location. Only `state` and `message` have no default. There is no separate `Report` and no `SqlState` type: a state is the `i32` that Postgres packs, so **every SQLSTATE has the name that it has in C**, `pgsys.ERRCODE_*`, and nobody writes a list of them.
@@ -246,12 +246,12 @@ fail pgood.Error { state: pgsys.ERRCODE_CHECK_VIOLATION, message: "a circle need
 |---|---|---|
 | `Error.new(state, message)` | nothing | The common case. |
 | `e.sqlstate()` | nothing | `"22012"`, as users see it. |
-| `pgood.sqlstate("MY001")` | nothing | The number for a state of your own. |
+| `aorta.sqlstate("MY001")` | nothing | The number for a state of your own. |
 | `e.during(line)` | nothing | Adds a `CONTEXT` line. |
-| `pgood.recover(e)?`, `pgood.discard(e)` | `pgsys.Raw` | See 5. |
-| `pgood.notice(m)?`, `debug`, `info`, `warning` | `Log` | A message and nothing else. |
-| `pgood.log(level, e)?` | `Log` | Every field, at a level from `.Debug5` to `.Warning`. |
-| `pgood.logs(level)` | `Log` | Whether anybody would see it. |
+| `aorta.recover(e)?`, `aorta.discard(e)` | `pgsys.Raw` | See 5. |
+| `aorta.notice(m)?`, `debug`, `info`, `warning` | `Log` | A message and nothing else. |
+| `aorta.log(level, e)?` | `Log` | Every field, at a level from `.Debug5` to `.Warning`. |
+| `aorta.logs(level)` | `Log` | Whether anybody would see it. |
 
 A caught error is copied into Blood in full, table and constraint names included (RAN). So an `Error` stays valid after its `ErrorData` is gone, and no id or slot is needed.
 
@@ -270,7 +270,7 @@ A closure form, `context(|| "...") { ... }`, is not available. Blood closures fo
 Glue ends every fallible body the same way:
 
 ```blood
-        try { geo.places(a0)? } catch { e => { pgood.hand_over(e); 0 } }
+        try { geo.places(a0)? } catch { e => { aorta.hand_over(e); 0 } }
 ```
 
 The body needs no status to return: the waiting error is the status.
@@ -279,7 +279,7 @@ The body needs no status to return: the waiting error is the status.
 
 If there is no memory to build the error, that failure waits in its place.
 
-**Soft errors.** When an input function was called with an `ErrorSaveContext` in `fcinfo->context` (16 and later) and no Postgres error waits, glue ends with `pgood.hand_over_softly(e, soft)` instead of `hand_over`, where C passes `soft` as `PGOOD_SOFT()`. That notes the error where the caller looks for it, and returns NULL. An error that Postgres raised is never soft, because something was interrupted. Built and tested against that struct; `pg_input_is_valid` and `COPY ... ON_ERROR ignore` need glue for an input function.
+**Soft errors.** When an input function was called with an `ErrorSaveContext` in `fcinfo->context` (16 and later) and no Postgres error waits, glue ends with `aorta.hand_over_softly(e, soft)` instead of `hand_over`, where C passes `soft` as `AORTA_SOFT()`. That notes the error where the caller looks for it, and returns NULL. An error that Postgres raised is never soft, because something was interrupted. Built and tested against that struct; `pg_input_is_valid` and `COPY ... ON_ERROR ignore` need glue for an input function.
 
 ### 3.3 Text encoding
 
@@ -305,7 +305,7 @@ So the smallest state is **one pointer per call**.
 
 ### 3.5 FATAL and PANIC
 
-`FATAL` runs `proc_exit` on top of the live Blood frames and never returns. Exit callbacks may re-enter Blood, which is safe because the stack below is intact. `defer` does not run. `pgood.log` has no `Fatal` level.
+`FATAL` runs `proc_exit` on top of the live Blood frames and never returns. Exit callbacks may re-enter Blood, which is safe because the stack below is intact. `defer` does not run. `aorta.log` has no `Fatal` level.
 
 ## 4. Traps
 
@@ -313,7 +313,7 @@ So the smallest state is **one pointer per call**.
 
 1. Blood records a code and a message of up to 1 KiB.
 2. The runtime unwinds its own records first: held mutexes, box leases, arena scratch, interrupt mask. It does not run `defer` and does not free owned values.
-3. It calls `blood_host_trap`, which calls `pgood_trapped`. That leaves an error, and C raises it (2.3).
+3. It calls `blood_host_trap`, which calls `aorta_trapped`. That leaves an error, and C raises it (2.3).
 
 ```text
 ERROR:  XX000: Blood trap: bounds_check: index 9 out of bounds for len 3
@@ -321,20 +321,20 @@ DETAIL:  in geo.nearest at src/geo.blood:142
 HINT:  This is a bug in the extension, not in the query.
 ```
 
-The raw message is `trap: bounds_check in rtp:rtp.state_add#fb57dc75... at src/rtp.blood:142: index 9 ...` (RAN). `pgood_trapped` removes every `#` followed by 64 hexadecimal digits, because a closure or a generic function is named by such a hash and it means nothing to a user (RAN, with the unstripped text as the control). Splitting the rest into the three lines above is not yet written. If it does not parse, the stripped text is used.
+The raw message is `trap: bounds_check in rtp:rtp.state_add#fb57dc75... at src/rtp.blood:142: index 9 ...` (RAN). `aorta_trapped` removes every `#` followed by 64 hexadecimal digits, because a closure or a generic function is named by such a hash and it means nothing to a user (RAN, with the unstripped text as the control). Splitting the rest into the three lines above is not yet written. If it does not parse, the stripped text is used.
 
 | Blood trap code | SQLSTATE |
 |---|---|
 | 7 `arena_out_of_memory`, 11 `heap_budget_exceeded`, 13 `host_memory_limit` | `53200` out_of_memory |
 | all others (1 to 21 in `std/rt/mem.blood`) | `XX000` internal_error |
 
-Integer overflow is deliberately not mapped to `22003`. A trap leaks and skips `defer`, so it must not look like a normal data error. Authors who expect overflow use checked arithmetic and fail with `pgood.NUMERIC_OUT_OF_RANGE`.
+Integer overflow is deliberately not mapped to `22003`. A trap leaks and skips `defer`, so it must not look like a normal data error. Authors who expect overflow use checked arithmetic and fail with `aorta.NUMERIC_OUT_OF_RANGE`.
 
 ### 4.2 Traps that are not contained
 
 | Case | Result | Defense |
 |---|---|---|
-| Trap in a closure passed to C | exit 101, and the postmaster restarts every session | D7: never pass one. `pgood check` rejects a closure argument to any `extern service`. |
+| Trap in a closure passed to C | exit 101, and the postmaster restarts every session | D7: never pass one. `aorta check` rejects a closure argument to any `extern service`. |
 | Trap while unwinding another trap | exit 101 (VERIFIED, `__blood_export_unwind_marked` clears the boundary first) | None. Unwinding runs only runtime code. |
 | A trap flagged `TRAP_FLAG_FATAL` | exit 101 (VERIFIED) | None. The runtime's own invariants are broken. |
 | Stack overflow | `SIGSEGV` | Section 7.2. |
@@ -348,7 +348,7 @@ Integer overflow is deliberately not mapped to `22003`. A trap leaks and skips `
 
 > A trap inside a subtransaction that you began leaves it open, as an error raised there by C code would: inside `BEGIN` the end of the transaction repairs that, and outside it the session must be closed.
 
-This is what happens, on every major, and it is the same for a C function that calls `BeginInternalSubTransaction` and then `ereport` (RAN, [`subtransactions`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/runtime/subtransactions)):
+This is what happens, on every major, and it is the same for a C function that calls `BeginInternalSubTransaction` and then `ereport` (RAN, [`subtransactions`](https://github.com/eeeebbbbrrrr/aorta/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/runtime/subtransactions)):
 
 | Where the function was called | Afterwards |
 |---|---|
@@ -362,7 +362,7 @@ This is what happens, on every major, and it is the same for a C function that c
 
 ```blood
 for row in rows {
-    try { load(row)? } catch { e => { pgood.recover(e)?
+    try { load(row)? } catch { e => { aorta.recover(e)?
         skipped = skipped + 1 } }
 }
 ```
@@ -379,7 +379,7 @@ This is all that error handling itself needs. It says only that the author has d
 
 A loop that skips bad rows must not skip Ctrl-C or `statement_timeout`, and Postgres has already cleared its flag when it raises the cancel. That is why `recover` treats `57014` differently from other errors. It is the only SQLSTATE the runtime knows.
 
-- Nine kinds of loop ended 1 to 3 ms after the timeout (RAN, [`cancel`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/cancel); [`cancels.blood`](../../runtime/tests/src/cancels.blood) keeps the loops that differ).
+- Nine kinds of loop ended 1 to 3 ms after the timeout (RAN, [`cancel`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/cancel); [`cancels.blood`](../../runtime/tests/src/cancels.blood) keeps the loops that differ).
 - **A loop that drops every error with `_`** runs to its own end, and then the cancel is raised. That is the programmer's decision. It can still be terminated if it checks for interrupts.
 
 ### 5.3 Rolling back
@@ -411,11 +411,11 @@ ReleaseCurrentSubTransaction(move s)?
 
 ### 6.1 API
 
-Built, in `runtime/pgood/memory.blood`. A function that wants a context takes it as a parameter, which is no SQL argument:
+Built, in `runtime/aorta/memory.blood`. A function that wants a context takes it as a parameter, which is no SQL argument:
 
 ```blood
 @pg.fn
-pub fn joined(cx: pgood.Context, a: str, b: str) -> pgood.Text from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.text("$a$b")? }
+pub fn joined(cx: aorta.Context, a: str, b: str) -> aorta.Text from { cx } needs { aorta.Mem } fails { aorta.Error } { cx.text("$a$b")? }
 ```
 
 `Context` is the context that was current when Postgres called. There are only views of one. `Child` is a context of the author's own; it is `linear`, so forgetting it does not compile.
@@ -470,21 +470,21 @@ RAN: a hundred rows of 100 kB never hold more than one. Keeping `label` past the
 
 ### 6.4 Blood state that outlives a call
 
-Built, in `runtime/pgood/held.blood`. A compiled regex, a parsed model, a scan's position or an aggregate's map must survive between calls.
+Built, in `runtime/aorta/held.blood`. A compiled regex, a parsed model, a scan's position or an aggregate's map must survive between calls.
 
 ```blood
 pub struct Model { weights: Vec<f64>, names: Vec<str> }
 
 @pg.fn
-pub fn score(mut model: pgood.Cache<Model>, x: f64) -> f64 fails { pgood.Error } { model.get() { load_model()? }?.predict(x) }
+pub fn score(mut model: aorta.Cache<Model>, x: f64) -> f64 fails { aorta.Error } { model.get() { load_model()? }?.predict(x) }
 ```
 
 **The author sees a `mut` parameter.** It is no SQL argument. Glue takes the value out before the call and puts it back afterwards, so the author needs no service and no annotation on the type, and Blood's ordinary rules cover the rest. An accessor such as `site.state<Model>()` cannot be offered to safe code: a service has no generic operations, and moving a value by its bytes needs `std.Unsafe` (RAN, `syntax_error`).
 
 | Author writes | Lives as long as | Typical use |
 |---|---|---|
-| `mut c: pgood.Cache<T>` | the query's own memory of this call site (`fn_extra`, `fn_mcxt`) | something compiled or loaded once per query |
-| `mut s: pgood.Session<T>` | the session; every function that names the same `T` shares it | caches for the backend |
+| `mut c: aorta.Cache<T>` | the query's own memory of this call site (`fn_extra`, `fn_mcxt`) | something compiled or loaded once per query |
+| `mut s: aorta.Session<T>` | the session; every function that names the same `T` shares it | caches for the backend |
 | the state of an aggregate, a set or a callback table | the context that glue parks it in | 03 section 11, 05 |
 
 `value` is an `Option<T>`; `get` fills it. If the function fails, what it changed stays.
@@ -500,7 +500,7 @@ pub fn score(mut model: pgood.Cache<Model>, x: f64) -> f64 fails { pgood.Error }
 | `kind_at(p)`, `Held.at<T>(p).drop()` | For the dropper. |
 | `lost()` | The error for a state that a trap has taken, where a new one would give a wrong answer. |
 
-- **Dropping needs the concrete type**, and Blood can neither export a generic function nor store the address of one (RAN). So glue numbers the types that a library parks, and writes one callback per library: `match pgood.kind_at(p) { 0 => pgood.Held.at<Model>(p).drop(), .. }`. The address of its C entry point is the `dropper`. The number of the type is also what `cached` looks for.
+- **Dropping needs the concrete type**, and Blood can neither export a generic function nor store the address of one (RAN). So glue numbers the types that a library parks, and writes one callback per library: `match aorta.kind_at(p) { 0 => aorta.Held.at<Model>(p).drop(), .. }`. The address of its C entry point is the `dropper`. The number of the type is also what `cached` looks for.
 - The block is in palloc memory: a `MemoryContextCallback`, the number, and the bytes of an `Option<T>`. There is no limit on how many. A `std.hot` box was rejected because it has 65,536 slots per process.
 - **After a trap** between `take` and `put` the block is empty and the value leaks. The callback finds nothing, so nothing is freed twice (RAN).
 - **The state borrows nothing.** `std.Storable` excludes views, so a `Text` cannot be kept by accident. Keep its `str`.
@@ -517,13 +517,13 @@ pub fn score(mut model: pgood.Cache<Model>, x: f64) -> f64 fails { pgood.Error }
 | palloc memory | Freed by its context. |
 | Anything when Blood trapped | Blood owners leak (section 4.3). Contexts are still cleaned up. |
 
-No PGOOD code needs a transaction callback to clean up Blood memory. Architecture P1 measured no growth in backend memory over 300,000 caught errors. P5 adds that no contexts are left behind.
+No Aorta code needs a transaction callback to clean up Blood memory. Architecture P1 measured no growth in backend memory over 300,000 caught errors. P5 adds that no contexts are left behind.
 
 ## 7. Interrupts, stack and signals
 
 ### 7.1 Interrupts
 
-`CHECK_FOR_INTERRUPTS()?` is a generated binding, and so are `HOLD_INTERRUPTS` and `RESUME_INTERRUPTS`. PGOOD adds nothing by hand.
+`CHECK_FOR_INTERRUPTS()?` is a generated binding, and so are `HOLD_INTERRUPTS` and `RESUME_INTERRUPTS`. Aorta adds nothing by hand.
 
 - In a tight loop, test `INTERRUPTS_PENDING_CONDITION()` first. It cannot raise, so it costs one plain C call, about 1 ns (section 11).
 - Cancellation can also arrive in any guarded call that checks for it. It is an ordinary error, and it stays waiting (5.2).
@@ -555,7 +555,7 @@ Every entry from C has a generated entry point. Two kinds:
 
 07 says which is which, from Postgres's own code. `pub bundle CallbackSafe = { Log }`: a callback that calls a binding which runs SQL does not compile, because nothing provides it (RAN).
 
-The second kind uses `PGOOD_CALLBACK`. In place of `pgood_raise` it calls a Blood export that writes the error or trap at `WARNING` through an ordinary wrapper. RAN (P15), for a context callback that traps and one that fails, during a successful statement and during an abort, and for one that traps again while its trap is reported.
+The second kind uses `AORTA_CALLBACK`. In place of `aorta_raise` it calls a Blood export that writes the error or trap at `WARNING` through an ordinary wrapper. RAN (P15), for a context callback that traps and one that fails, during a successful statement and during an abort, and for one that traps again while its trap is reported.
 
 **It puts the two interrupt counts back.** This is the one value that C restores. Raising an error sets both counts to 0, even if it is caught at once, and `AbortTransaction` calls such callbacks while it holds interrupts. Without the restore its own `RESUME_INTERRUPTS` fails an assertion (RAN, found by this probe). A trap skips every `defer`, so Blood cannot do it.
 
@@ -563,18 +563,18 @@ The reason for the split: an `ERROR` raised after the commit record is written b
 
 ### 8.1 While an error is in flight
 
-**`finally` hooks need no C.** The rest of the hook chain is called through a wrapper, so its error reaches Blood as a value and waits. The body then runs with `CallbackSafe` only. An error of its own does not replace the first (2.4). Running such a body inside `PG_FINALLY` would lose the original error, because `pgood_catch` empties the error stack (V1). RAN (F1, [`hooks`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/hooks)).
+**`finally` hooks need no C.** The rest of the hook chain is called through a wrapper, so its error reaches Blood as a value and waits. The body then runs with `CallbackSafe` only. An error of its own does not replace the first (2.4). Running such a body inside `PG_FINALLY` would lose the original error, because `aorta_catch` empties the error stack (V1). RAN (F1, [`hooks`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/hooks)).
 
-**`emit_log_hook`** runs inside `EmitErrorReport` with the message still on the stack, so nothing may be flushed there, and it may be called with no memory left. The body gets no Postgres service at all: it is pure Blood over a borrowed `LogEvent` and writes to a fixed buffer. No guarded wrapper is reachable, so `FlushErrorState` cannot run. Its entry point, `PGOOD_LOG`, touches nothing of Postgres's. A trap in it jumps back there and is not reported. The rest of the chain is called after Blood has returned, because a later hook may raise. RAN (P20). A hook that calls Postgres through a guard loses messages or crashes the backend (RAN, as the control).
+**`emit_log_hook`** runs inside `EmitErrorReport` with the message still on the stack, so nothing may be flushed there, and it may be called with no memory left. The body gets no Postgres service at all: it is pure Blood over a borrowed `LogEvent` and writes to a fixed buffer. No guarded wrapper is reachable, so `FlushErrorState` cannot run. Its entry point, `AORTA_LOG`, touches nothing of Postgres's. A trap in it jumps back there and is not reported. The rest of the chain is called after Blood has returned, because a later hook may raise. RAN (P20). A hook that calls Postgres through a guard loses messages or crashes the backend (RAN, as the control).
 
 ### 8.2 Re-entry
 
-Nested entries form a stack of `PgoodCall`s through `outer`. Each is popped before anything is raised, so no jump leaves a dead one behind. Hooks and their chains are generated (07 section 5.4). An error from further down a chain arrives in Blood as a value, because the chain is called through a wrapper.
+Nested entries form a stack of `AortaCall`s through `outer`. Each is popped before anything is raised, so no jump leaves a dead one behind. Hooks and their chains are generated (07 section 5.4). An error from further down a chain arrives in Blood as a value, because the chain is called through a wrapper.
 
 ## 9. `_PG_init`
 
 ```c
-void _PG_init(void) { PGOOD_ENTER(pg_init(), pgood_raise); }
+void _PG_init(void) { AORTA_ENTER(pg_init(), aorta_raise); }
 ```
 
 The body is generated Blood. It runs the author's `@pg.init` function and installs hooks, through wrappers.
@@ -604,16 +604,16 @@ Two rules follow. Blood code in the postmaster must not start threads, and it mu
 A backend is single-threaded. `elog` and `palloc` assume it.
 
 - `caps: []` keeps the author from holding `.Scheduler`, so `std.tasks` is unavailable. A root that provides `PoolTasks` under `caps: []` is refused with `service_wiring` (RAN, P11).
-- No service of `pgood` or `pgsys` is declared `shareable`, and Blood lets workers reach only `shareable` services. So only pure code could run on a worker.
+- No service of `aorta` or `pgsys` is declared `shareable`, and Blood lets workers reach only `shareable` services. So only pure code could run on a worker.
 - Threads started by a third-party C library must block all signals. Otherwise a Postgres handler runs on them.
 
-### 10.3 Several PGOOD extensions in one backend
+### 10.3 Several Aorta extensions in one backend
 
-Each library links its own copy of the runtime and of `pgood.c`, with its own `pgood_call`. The export list hides all of it. [A test](../../tool/testing/live/src/together_tests.blood) runs two in one session: values, errors and traps four calls deep through both, a planner hook in each, in both orders of loading. It does so again with one of them made by a pgood whose `PgoodCall` has another layout.
+Each library links its own copy of the runtime and of `aorta.c`, with its own `aorta_call`. The export list hides all of it. [A test](../../tool/testing/live/src/together_tests.blood) runs two in one session: values, errors and traps four calls deep through both, a planner hook in each, in both orders of loading. It does so again with one of them made by an aorta whose `AortaCall` has another layout.
 
-- **`--rt-prefix` is not needed.** It renames five host functions (VERIFIED, `cdylib_host_hooks_for`). The export list hides those and about 100 more. Using both would only mean a different `pgood.c` per extension.
+- **`--rt-prefix` is not needed.** It renames five host functions (VERIFIED, `cdylib_host_hooks_for`). The export list hides those and about 100 more. Using both would only mean a different `aorta.c` per extension.
 - **State cannot be confused.** A `Held` block carries the kind number of the library that made it and is reached only through that library's statics or callbacks.
-- **Settings.** PGOOD defines none of its own in the first release, so two libraries cannot collide. An extension that ships versioned libraries can collide with itself; so such a library refuses to load where another version is loaded (04 section 9, V6).
+- **Settings.** Aorta defines none of its own in the first release, so two libraries cannot collide. An extension that ships versioned libraries can collide with itself; so such a library refuses to load where another version is loaded (04 section 9, V6).
 - **Cost.** Each library carries its own runtime. 06 measures the size.
 - **On Linux**, a leaked symbol would bind across libraries because Postgres loads with `RTLD_GLOBAL` (VERIFIED, `dfmgr.c`). The final link must use a version script and `-Bsymbolic`. The export audit in architecture section 10 is what proves it.
 
@@ -626,7 +626,7 @@ Each library links its own copy of the runtime and of `pgood.c`, with its own `p
 
 ## 11. Performance
 
-P9 ([`cost`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/runtime/cost)), release build, best of five runs of 20 million calls. The Mac is a laptop with assertion-enabled servers, the Linux machine an x86-64 server without. Both cover five majors, and both were shared. RUNTIME-W14 measures properly.
+P9 ([`cost`](https://github.com/eeeebbbbrrrr/aorta/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/runtime/cost)), release build, best of five runs of 20 million calls. The Mac is a laptop with assertion-enabled servers, the Linux machine an x86-64 server without. Both cover five majors, and both were shared. RUNTIME-W14 measures properly.
 
 | Path, ns per call | C frames, before (macOS, 18.6) | macOS | Linux |
 |---|---|---|---|
@@ -638,11 +638,11 @@ P9 ([`cost`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c
 | One nothrow call | 1.0 | 1.1 | 1.5 |
 | One interrupt check with nothing pending | 1.0 | 0.8 | 1.2 to 1.4 |
 
-A hook that only calls the rest of its chain adds about 7 ns on macOS (18.6 and 19rc1). The same hook in C adds about 0.1, or 4 with a `PG_TRY` ([`callbacks`](https://github.com/eeeebbbbrrrr/pgood/tree/598b238597a49131d28935ab705170858d65c6af/probes/bindings/callbacks), assertion-enabled servers). It is the third row and one guarded call.
+A hook that only calls the rest of its chain adds about 7 ns on macOS (18.6 and 19rc1). The same hook in C adds about 0.1, or 4 with a `PG_TRY` ([`callbacks`](https://github.com/eeeebbbbrrrr/aorta/tree/598b238597a49131d28935ab705170858d65c6af/probes/bindings/callbacks), assertion-enabled servers). It is the third row and one guarded call.
 
 **The third row is what real functions pay.** The first two are for bodies that provably call nothing outside Blood (VERIFIED, `export_is_pure_leaf`).
 
-**Against C and pgrx.** x86-64 Linux, Postgres 18.7 without assertions, one pinned core of a shared machine, through fmgr. Each number is the lower quartile of 31 sessions, with the four versions taking turns. The first three columns are [`cost`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/cost); pgrx is a port of the same functions.
+**Against C and pgrx.** x86-64 Linux, Postgres 18.7 without assertions, one pinned core of a shared machine, through fmgr. Each number is the lower quartile of 31 sessions, with the four versions taking turns. The first three columns are [`cost`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/cost); pgrx is a port of the same functions.
 
 | ns per call | C | Blood 0.0.19 | pinned Blood, `--host-trap` | pgrx 0.20.1 |
 |---|---|---|---|---|
@@ -666,9 +666,9 @@ A hook that only calls the rest of its chain adds about 7 ns on macOS (18.6 and 
 
 **The goal of costing no more than pgrx is met, except in one row.** A function that could call Postgres and does not pays 0.7 ns more. A second run put the pinned Blood and pgrx in the same order in every row. Between the runs, the pinned Blood's times per call moved by up to 0.6 ns (1.2 for 100 calls) and its times per row by up to 4. So the 0.7 ns, seen in both runs with quartiles that do not overlap, is small but real. Per row, the first two rows do not tell the pinned Blood from C.
 
-**Through `@pg.fn`, with the conversions of 03.** C, PGOOD and pgrx 0.20.1 on one server and one pinned core, x86-64 Linux, Postgres 18.7, a UTF-8 database, lower quartile of 15 sessions. The loop that times calls is another one than above and adds about 1.8 ns to each.
+**Through `@pg.fn`, with the conversions of 03.** C, Aorta and pgrx 0.20.1 on one server and one pinned core, x86-64 Linux, Postgres 18.7, a UTF-8 database, lower quartile of 15 sessions. The loop that times calls is another one than above and adds about 1.8 ns to each.
 
-| Function | ns per call: C | PGOOD | pgrx | ns per row: C | PGOOD | pgrx |
+| Function | ns per call: C | Aorta | pgrx | ns per row: C | Aorta | pgrx |
 |---|---|---|---|---|---|---|
 | Return an `int4` | 3.5 | 5.2 | 8.5 | 143 | 144 | 150 |
 | Return an `int8` | 3.5 | 5.2 | 8.4 | 142 | 144 | 148 |
@@ -679,13 +679,13 @@ A hook that only calls the rest of its chain adds about 7 ns on macOS (18.6 and 
 | Return a text that Blood owns | | 40.3 | 49.6 | | 206 | 200 |
 | Sum `[f64]`, four elements | 10.0 | 13.1 | 76.7 | 158 | 160 | 226 |
 
-Per call, PGOOD costs less than pgrx in every row but one. Per row, returning a text costs about the same: a second run gave 191 and 189 ns for the argument, and 196 and 203 for the owned text. The other rows repeated within 3 percent, `Option<i32>` within 5.
+Per call, Aorta costs less than pgrx in every row but one. Per row, returning a text costs about the same: a second run gave 191 and 189 ns for the argument, and 196 and 203 for the owned text. The other rows repeated within 3 percent, `Option<i32>` within 5.
 
 **The row that costs more is Blood's.** A body that can fail gets an export frame which saves and restores Blood's arena base, its watermark, the call depth and the jump target. A body that cannot fail has none. That is the 5 ns between the first row and the third, and the same finding as in the table before.
 
 **What profiling removed.** Blood returns a view through memory as two halves, and the caller reads it as one 16-byte value. The processor cannot forward that and waits: 17 percent of returning a text. So the short path of `text_in` and `text_out` is inline. In a `SQL_ASCII` database each text is scanned as well, because its bytes may be anything: returning one then costs 62 ns, and pgrx 38.
 
-**A text that Blood only lends** (`-> view str`, `-> Option<view str>`) is not copied by Blood. It lies in an argument or a memory context, so it is still there when Blood has returned: Blood leaves its address and length in `pgood_slot`, returns 1, and the C entry makes the `text` of them (`PGOOD_TEXT`). A `[u8]` goes the same way. No frame of Blood is left then, so an error of `palloc` can go its way without a guard. That saves 9 ns. If a parameter's value may lie in Blood's memory (a `mut` one, or a list of texts), Blood makes the copy as before.
+**A text that Blood only lends** (`-> view str`, `-> Option<view str>`) is not copied by Blood. It lies in an argument or a memory context, so it is still there when Blood has returned: Blood leaves its address and length in `aorta_slot`, returns 1, and the C entry makes the `text` of them (`AORTA_TEXT`). A `[u8]` goes the same way. No frame of Blood is left then, so an error of `palloc` can go its way without a guard. That saves 9 ns. If a parameter's value may lie in Blood's memory (a `mut` one, or a list of texts), Blood makes the copy as before.
 
 Generating the bindings costs a build about 6 s for this umbrella of 22 headers: generator 2, bindgen 1, compiling the wrappers 2 to 3. For all headers, compiling takes 4 to 6 s. The result can be cached per server.
 
@@ -707,7 +707,7 @@ A guard costs four to five times a plain call. So:
 | H5 | Recursion without a stack check crashes | Documented: call `check_stack_depth`. Upstream U5. |
 | H6 | A function wrongly listed as nothrow jumps over Blood | The default is guarded, and the list is 12 names (01 section 7.2). |
 | H7 | Code with `std.Unsafe` can call a Postgres function by address, through a `CFn`, without a guard | Not caught. Hooks have `h.next()`, and SQL functions `cx.function`, so nothing in an extension needs it. |
-| H8 | An author's own C source can throw through Blood | Include `pgood.h` and use `PGOOD_WRAP`. Documented, not enforced. |
+| H8 | An author's own C source can throw through Blood | Include `aorta.h` and use `AORTA_WRAP`. Documented, not enforced. |
 | H9 | Raw pointers can outlive their context | Inherent in R4. `CLOBBER_FREED_MEMORY` in assert builds finds many. |
 | H10 | Blood's ownership checker is documented as incomplete | The rejection suite pins what we rely on. |
 | H11 | An unrelated call can free memory behind a view | Every such API takes its lender by `move`, or by `mut` and passes it on as `mut` to a service operation (6.1, 03, 05). `mut` alone is not enough. |
@@ -720,29 +720,29 @@ A guard costs four to five times a plain call. So:
 
 ## 13. Probes
 
-The programs are gone. What they checked about our own code is in [`runtime/tests`](../../runtime/tests/), run by `pgood test`; the links go to the last commit that had the rest. Each had controls that turned one rule off and showed the failure it prevents. The kept tests were tried the same way: seven rules of the runtime were broken, one at a time, and the tests caught each (RAN, macOS).
+The programs are gone. What they checked about our own code is in [`runtime/tests`](../../runtime/tests/), run by `aorta test`; the links go to the last commit that had the rest. Each had controls that turned one rule off and showed the failure it prevents. The kept tests were tried the same way: seven rules of the runtime were broken, one at a time, and the tests caught each (RAN, macOS).
 
 Done, on five majors, macOS arm64 with assertions and Linux x86-64 without, with the pinned Blood:
 
 | ID | Question | Result, and program |
 |---|---|---|
-| RUNTIME-P1 | Does the runtime survive preload and `fork`, including a trap in the postmaster? | RAN: yes, and in 20 backends at once. [`fork`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/fork), now in [`runtime/tests`](../../runtime/tests/) |
-| RUNTIME-P2 | What happens if saving an error fails? | RAN: contained with the nested guard. Control: without it, `defer` is skipped and the SQLSTATE is lost. [`errors`](https://github.com/eeeebbbbrrrr/pgood/tree/7059b96316ba5693135105c230ae15ccf6b9c20c/probes/runtime/errors), now in [`runtime/tests`](../../runtime/tests/) |
+| RUNTIME-P1 | Does the runtime survive preload and `fork`, including a trap in the postmaster? | RAN: yes, and in 20 backends at once. [`fork`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/fork), now in [`runtime/tests`](../../runtime/tests/) |
+| RUNTIME-P2 | What happens if saving an error fails? | RAN: contained with the nested guard. Control: without it, `defer` is skipped and the SQLSTATE is lost. [`errors`](https://github.com/eeeebbbbrrrr/aorta/tree/7059b96316ba5693135105c230ae15ccf6b9c20c/probes/runtime/errors), now in [`runtime/tests`](../../runtime/tests/) |
 | RUNTIME-P3 | Do nested subtransactions through bindings alone keep data, owner and context right? | RAN: yes. Three ways to leave one open or end it twice do not compile. `subtransactions` |
 | RUNTIME-P4 | What does a trap in an open subtransaction leave? | RAN: the same as an `ereport` there in C (4.3). `subtransactions` |
 | RUNTIME-P5 | Do recovered errors leak? | RAN: no stray contexts, in one call or in many. [`runtime/tests`](../../runtime/tests/) |
 | RUNTIME-P6 | Do Blood-raised detail and hint survive, with no format injection? | RAN: yes. [`runtime/tests`](../../runtime/tests/) |
-| RUNTIME-P7 | Can Blood state live across calls and be freed by a context? | RAN: yes, also after an error or a cancel. A trap inside strands the box. [`state`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/state) |
+| RUNTIME-P7 | Can Blood state live across calls and be freed by a context? | RAN: yes, also after an error or a cancel. A trap inside strands the box. [`state`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/state) |
 | RUNTIME-P8 | Can `malloc` be interposed at the final link? | RAN: yes. Slab blocks bypass it through `mmap`. `malloc` |
-| RUNTIME-P9 | Cancel, stack limit, impossible allocation, call costs | RAN: `57014`, `54001`, `53200`; costs in section 11. Controls: unchecked recursion, and a 4 MiB local under `max_stack_depth = 7MB` (H4), kill the backend. [`cancel`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/cancel), `stack`, [`traps`](https://github.com/eeeebbbbrrrr/pgood/tree/7059b96316ba5693135105c230ae15ccf6b9c20c/probes/runtime/traps), `cost` |
-| RUNTIME-P10 | Do the API shapes type-check, and is misuse refused? | RAN without a server: yes, with the expected codes, also for 3.4 and 5.1. Control: a `reset` that hands on only the address is accepted (6.1). [`api`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/api) |
+| RUNTIME-P9 | Cancel, stack limit, impossible allocation, call costs | RAN: `57014`, `54001`, `53200`; costs in section 11. Controls: unchecked recursion, and a 4 MiB local under `max_stack_depth = 7MB` (H4), kill the backend. [`cancel`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/cancel), `stack`, [`traps`](https://github.com/eeeebbbbrrrr/aorta/tree/7059b96316ba5693135105c230ae15ccf6b9c20c/probes/runtime/traps), `cost` |
+| RUNTIME-P10 | Do the API shapes type-check, and is misuse refused? | RAN without a server: yes, with the expected codes, also for 3.4 and 5.1. Control: a `reset` that hands on only the address is accepted (6.1). [`api`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/api) |
 | RUNTIME-P11 | Does `caps: []` block the thread pool? | RAN (checked): yes. With the cap, the same program compiles. `library` |
 | RUNTIME-P15 | Is a no-throw callback safe during abort, including a trap in it? | RAN: yes, a `WARNING` each. It found that the interrupt counts must be put back (8). [`runtime/tests`](../../runtime/tests/) |
 | RUNTIME-P16 | Does `COMMIT` in a procedure leave the call usable? | RAN: a trap after it gives the trap's error and a working session. `subtransactions` |
 | RUNTIME-P20 | Can a Blood body serve `emit_log_hook` safely? | RAN: yes, with a trap in it as well, also while another trap is reported. Control: a guarded call in the hook loses messages or crashes. [`runtime/tests`](../../runtime/tests/) |
-| F1, F10 | Does the first error survive a cleanup that fails, and a nesting counter an error? | RAN: yes, with a `defer` around the call of the chain. [`hooks`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/hooks) |
-| RUNTIME-P21 | If releases do nothing after an error, does the abort release everything? | RAN: yes, 11 kinds of handle in three situations, and in a worker without a transaction. Controls: calling through crashes, or loses a page on 19. [`leftovers`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/leftovers) |
-| R17 | Does a cancel end loops that recover from errors? | RAN: within 3 ms on macOS, unless `_` drops it. [`cancel`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/cancel), now in [`runtime/tests`](../../runtime/tests/) |
+| F1, F10 | Does the first error survive a cleanup that fails, and a nesting counter an error? | RAN: yes, with a `defer` around the call of the chain. [`hooks`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/hooks) |
+| RUNTIME-P21 | If releases do nothing after an error, does the abort release everything? | RAN: yes, 11 kinds of handle in three situations, and in a worker without a transaction. Controls: calling through crashes, or loses a page on 19. [`leftovers`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/leftovers) |
+| R17 | Does a cancel end loops that recover from errors? | RAN: within 3 ms on macOS, unless `_` drops it. [`cancel`](https://github.com/eeeebbbbrrrr/aorta/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/runtime/cancel), now in [`runtime/tests`](../../runtime/tests/) |
 | AR-12 | Is any error lost, invented, or hidden from a cancel, in any state? | RAN: no, in all states of the model, and the real code agrees with it at every step of two nested calls, callbacks and the log hook included. [`runtime/tests`](../../runtime/tests/) |
 
 Open:
@@ -762,8 +762,8 @@ Open:
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
 | RUNTIME-W1 | Clean up P1 to P11 and move them to `probes/runtime/` with negative controls | AR-1 | **done**; the probes have since become [`runtime/tests`](../../runtime/tests/) or were deleted (13) |
-| RUNTIME-W2 | `pgood.h`, `pgood.c`: wrap, enter, catch, raise. In the generator's prototype already | W1 | **done**: [`crossing`](../../runtime/tests/src/crossing.blood) is the state machine, and `replay` has the real code take each step, on five majors |
-| RUNTIME-W3 | `pgood_trapped` in Blood: message parser and SQLSTATE map | W2 | **done**: every trap is an `XX000` with Blood's own text, file and line, so there is no map. Tests: a bounds check, a failed assert, a trap in a `defer`, and one while a trap is reported |
+| RUNTIME-W2 | `aorta.h`, `aorta.c`: wrap, enter, catch, raise. In the generator's prototype already | W1 | **done**: [`crossing`](../../runtime/tests/src/crossing.blood) is the state machine, and `replay` has the real code take each step, on five majors |
+| RUNTIME-W3 | `aorta_trapped` in Blood: message parser and SQLSTATE map | W2 | **done**: every trap is an `XX000` with Blood's own text, file and line, so there is no map. Tests: a bounds check, a failed assert, a trap in a `defer`, and one while a trap is reported |
 | RUNTIME-W4 | `Error`, `hand_over`, `recover`, `discard`, `Log`, encoding rules | W2, BINDINGS-W5 | **done**: every field arrives, and text in UTF-8, LATIN1 and SQL_ASCII. The model of AR-12 still agrees |
 | RUNTIME-W5 | `Mem`, children, `scratch`, `keep`, anchors (replaces AR-6) | W2, BINDINGS-W6 | **done**: the rejection table is a test ([`misuse`](../../tool/testing/live/misuse/)), and leaked contexts are counted after every test. One kind of context |
 | RUNTIME-W6 | Take subtransactions out of the runtime | W1 | **done**: no file of the runtime names them, and `pgapi` has the three functions of 5.3 |
@@ -772,14 +772,14 @@ Open:
 | RUNTIME-W9 | No-throw entry point, `CallbackSafe` | W2 | **done** (`hooks`): P15 and P20 through the real entry points. What may run in a callback is a service of `pgapi`, so one that must not run SQL cannot (07) |
 | RUNTIME-W10 | `_PG_init` body with steps | W2, CODEGEN-W5 | the entry point, and hooks after all that can fail: **done**. That a load which failed starts from the beginning when it is tried again is how it works, not a gap (9, `docs/server.md`) |
 | RUNTIME-W11 | Soft errors from input functions | W4 | **done**: input functions fail softly from 16 on (P14) |
-| RUNTIME-W13 | Two-library, parallel-worker and replaced-library suites | W2, TOOLING-9 | parallel workers **done** (`bloodstore`, `stats`, `hits`); two libraries in one session, also of different versions of pgood, and a replaced library **done** (10.3, 10.4) |
+| RUNTIME-W13 | Two-library, parallel-worker and replaced-library suites | W2, TOOLING-9 | parallel workers **done** (`bloodstore`, `stats`, `hits`); two libraries in one session, also of different versions of aorta, and a replaced library **done** (10.3, 10.4) |
 | RUNTIME-W14 | Benchmarks for section 11 on a quiet machine, server without assertions | W2 | the costs of a call are those of section 11, and of values those of 03 section 12, each measured once. **Next version:** a run for each release that compares them |
 | RUNTIME-W15 | Fault injection: fail each allocation of every test, Postgres's and Blood's | W2, TOOLING-12 | **done** (06, section 10): about 200,000 failures in `runtime/tests` and 14,000 in `bloodstore` on 18, and a sample of these on 15 to 19, macOS and Linux. The session lives, the test then runs as before, and nothing stays behind |
 
 ### Test strategy
 
 - **Every behavior has a negative control** where one is possible, as in P2. A suite that cannot fail proves nothing.
-- **State check after each test**: nest level, `CurrentMemoryContext`, `CurrentResourceOwner`, `pgood_call == NULL`, holdoff counts, and no `pgood` contexts left.
+- **State check after each test**: nest level, `CurrentMemoryContext`, `CurrentResourceOwner`, `aorta_call == NULL`, holdoff counts, and no `aorta` contexts left.
 - **W15 was the most important test here.** It found two mistakes that no other test had: an error stayed in memory for good if Blood's heap ran out while it was read or built; and a subtransaction stayed open if releasing it failed, also in the recipe that we gave to authors.
 - Runs use assert builds with `BLOOD_RT_SCRUB=1`, and one run uses Valgrind on Linux.
 
@@ -787,7 +787,7 @@ Open:
 
 | Spec | Need |
 |---|---|
-| 01 | Wrappers written with `PGOOD_WRAP`; which functions are nothrow; C accessors for `volatile` globals; SQLSTATE constants |
+| 01 | Wrappers written with `AORTA_WRAP`; which functions are nothrow; C accessors for `volatile` globals; SQLSTATE constants |
 | 03 | Reads and builders over generated wrappers; lender rules for every borrowed type |
 | 04 | The entry point templates in 2.1, and the ending in 3.2; `<ext>_drop_state`; `Cache` and `Session` as parameters, and the dropper (6.4); `hand_over_softly` in input functions |
 | 07 | Which functions release and which abort (2.5); which callbacks may not raise; linear results for what must be ended (5.3) |

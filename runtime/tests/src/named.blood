@@ -13,9 +13,9 @@ pub layer Changes: pgapi.OutputPluginCallbacks_calls {
     fn commit_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN, commit_lsn: pgsys.XLogRecPtr) { }
 }
 
-@pg.test(conf: "wal_level=logical, output_plugin_libraries=runtime_tests") pub fn decodes_with_a_plugin() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("SELECT pg_create_logical_replication_slot('named', 'runtime_tests', true)")?
-    let n = pgood.testing.Server.value("SELECT count(*) FROM pg_logical_slot_get_binary_changes('named', NULL, NULL)")?
+@pg.test(conf: "wal_level=logical, output_plugin_libraries=runtime_tests") pub fn decodes_with_a_plugin() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("SELECT pg_create_logical_replication_slot('named', 'runtime_tests', true)")?
+    let n = aorta.testing.Server.value("SELECT count(*) FROM pg_logical_slot_get_binary_changes('named', NULL, NULL)")?
     assert n == "0"
 }
 
@@ -23,7 +23,7 @@ pub layer Changes: pgapi.OutputPluginCallbacks_calls {
 // passes the table in, and for later versions, which want its address
 
 @pg.export(name: "_PG_archive_module_init", type: "ArchiveModuleInit")
-pub fn archiver(cx: pgood.Context) -> pgsys.ArchiveModuleCallbacks needs { pgapi.ArchiveModuleCallbacks_table, pgsys.Raw } fails { pgood.Error } {
+pub fn archiver(cx: aorta.Context) -> pgsys.ArchiveModuleCallbacks needs { pgapi.ArchiveModuleCallbacks_table, pgsys.Raw } fails { aorta.Error } {
     pgapi.ArchiveModuleCallbacks_table.fill(cx.zeroed<pgsys.ArchiveModuleCallbacks>()?.read())
 }
 @pg.only(max: 15)
@@ -31,15 +31,15 @@ pub layer Archive: pgapi.ArchiveModuleCallbacks_archive_file_cb_calls { fn archi
 @pg.only(min: 16)
 pub layer Archive: pgapi.ArchiveModuleCallbacks_archive_file_cb_calls { fn archive_file_cb(state: Option<view pgapi.ArchiveModuleState>, file: pgapi.CString, path: pgapi.CString) -> bool { true } }
 
-@pg.test(conf: "archive_mode=on, archive_library=runtime_tests, stats_fetch_consistency=none") pub fn archives_with_a_module() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("CREATE TABLE some_wal (n int); SELECT pg_switch_wal()")?
+@pg.test(conf: "archive_mode=on, archive_library=runtime_tests, stats_fetch_consistency=none") pub fn archives_with_a_module() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("CREATE TABLE some_wal (n int); SELECT pg_switch_wal()")?
     for _ in 0..100 {
-        let n = pgood.testing.Server.value("SELECT archived_count + failed_count FROM pg_stat_archiver")?
+        let n = aorta.testing.Server.value("SELECT archived_count + failed_count FROM pg_stat_archiver")?
         if n != "0" { break }
-        pgood.testing.Server.run("SELECT pg_sleep(0.1)")?
+        aorta.testing.Server.run("SELECT pg_sleep(0.1)")?
     }
-    let failed = pgood.testing.Server.value("SELECT failed_count FROM pg_stat_archiver")?
-    let done = pgood.testing.Server.value("SELECT archived_count FROM pg_stat_archiver")?
+    let failed = aorta.testing.Server.value("SELECT failed_count FROM pg_stat_archiver")?
+    let done = aorta.testing.Server.value("SELECT archived_count FROM pg_stat_archiver")?
     assert failed == "0"
     assert done != "0"
 }

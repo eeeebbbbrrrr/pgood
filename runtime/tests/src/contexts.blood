@@ -1,10 +1,10 @@
 /// Memory contexts (02 section 6).
 namespace runtime_tests
 
-@pg.fn pub fn joined(cx: pgood.Context, a: pgood.Text, b: str) -> pgood.Text from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.text("${a.as_str()?}$b")? }
+@pg.fn pub fn joined(cx: aorta.Context, a: aorta.Text, b: str) -> aorta.Text from { cx } needs { aorta.Mem } fails { aorta.Error } { cx.text("${a.as_str()?}$b")? }
 
 @pg.test
-pub fn values_are_made_in_a_context(cx: pgood.Context) needs { pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+pub fn values_are_made_in_a_context(cx: aorta.Context) needs { aorta.Mem, pgsys.Raw } fails { aorta.Error } {
     assert cx.text("héllo")?.as_str()? == "héllo"
     let bytes: [u8] = [1u8, 0u8, 255u8]
     assert cx.bytes(bytes)?.as_bytes()? == bytes
@@ -12,7 +12,7 @@ pub fn values_are_made_in_a_context(cx: pgood.Context) needs { pgood.Mem, pgsys.
     assert query("select joined(joined('a', 'b'), 'c')")? == "abc"
 }
 /// The most that a context held while each row was made in it, and what it holds in the end.
-priv fn reset_for_each(cx: pgood.Context, row: str) -> (u64, u64) needs { pgood.Mem } fails { pgood.Error } {
+priv fn reset_for_each(cx: aorta.Context, row: str) -> (u64, u64) needs { aorta.Mem } fails { aorta.Error } {
     let scratch = cx.child()?
     defer scratch.delete()
     let most: u64 = 0
@@ -24,18 +24,18 @@ priv fn reset_for_each(cx: pgood.Context, row: str) -> (u64, u64) needs { pgood.
     (most, scratch.cx().used())
 }
 @pg.test
-pub fn a_child_can_be_reset_for_each_row(cx: pgood.Context) needs { pgood.Mem } fails { pgood.Error } {
+pub fn a_child_can_be_reset_for_each_row(cx: aorta.Context) needs { aorta.Mem } fails { aorta.Error } {
     let (most, last) = reset_for_each(cx, "x".repeat(100000))?
     assert most > 100000 && most < 400000 && last < 10000
 }
 @pg.test
-pub fn what_is_made_in_scratch_is_gone_afterwards(cx: pgood.Context) needs { pgood.Mem } fails { pgood.Error } {
+pub fn what_is_made_in_scratch_is_gone_afterwards(cx: aorta.Context) needs { aorta.Mem } fails { aorta.Error } {
     let before = cx.used()
     let n = cx.scratch() { c => c.text("y".repeat(1000000))?.size()? }?
     assert n == 1000000 && cx.used() == before
 }
 @pg.test
-pub fn a_child_can_be_kept(cx: pgood.Context) needs { pgood.Mem } fails { pgood.Error } {
+pub fn a_child_can_be_kept(cx: aorta.Context) needs { aorta.Mem } fails { aorta.Error } {
     let c = cx.child()?
     {
         errdefer c.delete()
@@ -46,7 +46,7 @@ pub fn a_child_can_be_kept(cx: pgood.Context) needs { pgood.Mem } fails { pgood.
     assert kept.text("more")?.as_str()? == "more"
 }
 @pg.test
-pub fn a_copy_outlives_its_context(cx: pgood.Context) needs { pgood.Mem } fails { pgood.Error } {
+pub fn a_copy_outlives_its_context(cx: aorta.Context) needs { aorta.Mem } fails { aorta.Error } {
     let c = cx.child()?
     let t = {
         defer c.delete()
@@ -55,37 +55,37 @@ pub fn a_copy_outlives_its_context(cx: pgood.Context) needs { pgood.Mem } fails 
     assert t.as_str()? == "moved out"
 }
 @pg.test
-pub fn raw_code_can_enter_a_context(cx: pgood.Context) needs { pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+pub fn raw_code_can_enter_a_context(cx: aorta.Context) needs { aorta.Mem, pgsys.Raw } fails { aorta.Error } {
     let was = pgsys.Globals.CurrentMemoryContext().read().raw()
     let entered = cx.scratch() { c => c.enter() { pgsys.Globals.CurrentMemoryContext().read().raw() } == c.raw().raw() }?
     assert entered && pgsys.Globals.CurrentMemoryContext().read().raw() == was
 }
-@pg.fn pub fn read_in_scratch(cx: pgood.Context, t: pgood.Text) -> bool needs { pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn read_in_scratch(cx: aorta.Context, t: aorta.Text) -> bool needs { aorta.Mem } fails { aorta.Error } {
     let c = cx.child()?
     let s = {
         defer c.delete()
-        let was = pgood.Mem.make_current(c.cx())
-        defer pgood.Mem.put_back(was)
+        let was = aorta.Mem.make_current(c.cx())
+        defer aorta.Mem.put_back(was)
         t.as_str()?
     }
     let _ = cx.text("z".repeat(s.len()))?
     s.starts_with("ab") && s.ends_with("ab")
 }
 @pg.test
-pub fn a_view_does_not_depend_on_the_context_that_was_current() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn a_view_does_not_depend_on_the_context_that_was_current() needs { pgsys.Raw } fails { aorta.Error } {
     let _ = query("create temp table toasted as select repeat('ab', 100000) as x")?
     assert query("select read_in_scratch(x) from toasted")? == "t"
 }
 @pg.test(sqlstate: "XX000", error: "out of it")
-pub fn an_error_leaves_scratch_and_enter_tidy(cx: pgood.Context) needs { pgood.Mem } fails { pgood.Error } {
-    cx.scratch() { c => c.enter() { fail pgood.Error.new(pgood.INTERNAL_ERROR, "out of it") }? }?
+pub fn an_error_leaves_scratch_and_enter_tidy(cx: aorta.Context) needs { aorta.Mem } fails { aorta.Error } {
+    cx.scratch() { c => c.enter() { fail aorta.Error.new(aorta.INTERNAL_ERROR, "out of it") }? }?
 }
 @pg.test
-pub fn c_strings_are_made_in_a_context(cx: pgood.Context) needs { pgood.Mem, pgsys.Raw } fails { pgood.Error } {
-    assert pgood.c_text(cx.c_string("héllo")?.raw().raw()) == "héllo" && pgood.c_text(cx.c_string("")?.raw().raw()) == ""
+pub fn c_strings_are_made_in_a_context(cx: aorta.Context) needs { aorta.Mem, pgsys.Raw } fails { aorta.Error } {
+    assert aorta.c_text(cx.c_string("héllo")?.raw().raw()) == "héllo" && aorta.c_text(cx.c_string("")?.raw().raw()) == ""
     assert room_for(cx, "x".repeat(100000))? > 90000
 }
-priv fn room_for(cx: pgood.Context, s: str) -> u64 needs { pgood.Mem } fails { pgood.Error } {
+priv fn room_for(cx: aorta.Context, s: str) -> u64 needs { aorta.Mem } fails { aorta.Error } {
     let own = cx.child()?
     defer own.delete()
     let _ = own.cx().c_string(s)?

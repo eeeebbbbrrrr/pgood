@@ -3,4 +3,4 @@
 namespace gated
 
 @pg.test
-pub fn runs_on_17() needs { pgsys.Raw } fails { pgood.Error } { server_is(17, 17)? }
+pub fn runs_on_17() needs { pgsys.Raw } fails { aorta.Error } { server_is(17, 17)? }

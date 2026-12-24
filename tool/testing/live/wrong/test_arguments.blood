@@ -3,4 +3,4 @@ namespace wrong
 @pg.test pub fn a_test(n: i32) { }
 @pg.test(sqlstate: "2201") pub fn another() { }
 
-// check src/wrong.blood:3:10: @pg.test takes nothing but a `pgood.Context`, and returns nothing [PG0105]
+// check src/wrong.blood:3:10: @pg.test takes nothing but an `aorta.Context`, and returns nothing [PG0105]

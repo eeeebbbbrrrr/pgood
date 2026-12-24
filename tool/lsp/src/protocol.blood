@@ -1,4 +1,4 @@
-/// The Language Server Protocol, as far as `pgood lsp` speaks it.
+/// The Language Server Protocol, as far as `aorta lsp` speaks it.
 namespace lsp
 
 /// A request has an `id`, a notification has none. `params` stays as JSON until it is known what it should hold.
@@ -18,7 +18,7 @@ namespace lsp
 @derive(std.Json) priv struct At { @std.Json(rename: "textDocument") document: Document, position: Position = Position { line: 0, character: 0 } }
 @derive(std.Json) priv struct Query { query: str = "" }
 
-@derive(std.Json, Eq, Show) pub struct Diagnostic { range: Range, severity: u32, @std.Json(omit_empty: true) code: str, source: str = "pgood", message: str, @std.Json(omit_empty: true) tags: Vec<u32> = [] }
+@derive(std.Json, Eq, Show) pub struct Diagnostic { range: Range, severity: u32, @std.Json(omit_empty: true) code: str, source: str = "aorta", message: str, @std.Json(omit_empty: true) tags: Vec<u32> = [] }
 /// `version` is that of the text in which the places are.
 @derive(std.Json) priv struct Published { uri: str, @std.Json(omit_empty: true) version: Option<i64>, diagnostics: Vec<Diagnostic> }
 @derive(std.Json) priv struct Said { @std.Json(rename: "type") kind: u32, message: str }

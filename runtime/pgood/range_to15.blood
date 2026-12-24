@@ -1,4 +1,0 @@
-/// `make_range` as it was up to 15.
-namespace pgood
-
-priv fn make_range(info: std.ffi.MutPtr<pgsys.TypeCacheEntry>, lower: std.ffi.MutPtr<pgsys.RangeBound>, upper: std.ffi.MutPtr<pgsys.RangeBound>, empty: bool) -> u64 needs { pgsys.Raw } fails { Error } { pgsys.make_range(info, lower, upper, empty)?.raw() }

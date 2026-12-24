@@ -1,6 +1,6 @@
 #!/bin/sh
 # Does what a page tells its reader to do, and compares what comes out with what the page shows.
-#   tool/tutorial/run PAGE [PART]          in an empty directory, with pgood on PATH
+#   tool/tutorial/run PAGE [PART]          in an empty directory, with aorta on PATH
 # A block marked sh is run, and a text block behind it is its output; `...` there stands for any lines. A comment before
 # a block says where it goes: <!-- file: F --> makes the file, <!-- add: F --> adds to it, and <!-- do: COMMAND --> makes
 # a change that the page describes in words. Blocks after <!-- part: P --> belong to that part; the first is `author`.

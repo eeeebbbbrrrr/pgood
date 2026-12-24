@@ -1,10 +1,10 @@
 namespace project
 
-priv const PGOOD: str = "pub fn Context.value<A: Arguments, T: Element + Shaped + Copy>(cx: Context, sql: view str, args: A) -> Option<T> { }\npub fn Context.run<A: Arguments>(cx: Context, sql: view str, args: A) -> u64 { }\npub fn Context.scroll_cursor<A: Arguments>(cx: Context) { }\npub fn Context.prepared(cx: Context, sql: view str) -> Prepared { }\npub fn Row.get<T: Element + Shaped + Copy>(move r: Row, n: u64) -> Option<T> { }\npub fn Row.named<T: Element + Shaped + Copy>(move r: Row, name: view str) -> Option<T> { }\npub fn Tuple.get(t: Tuple) { }\n"
+priv const Aorta: str = "pub fn Context.value<A: Arguments, T: Element + Shaped + Copy>(cx: Context, sql: view str, args: A) -> Option<T> { }\npub fn Context.run<A: Arguments>(cx: Context, sql: view str, args: A) -> u64 { }\npub fn Context.scroll_cursor<A: Arguments>(cx: Context) { }\npub fn Context.prepared(cx: Context, sql: view str) -> Prepared { }\npub fn Row.get<T: Element + Shaped + Copy>(move r: Row, n: u64) -> Option<T> { }\npub fn Row.named<T: Element + Shaped + Copy>(move r: Row, name: view str) -> Option<T> { }\npub fn Tuple.get(t: Tuple) { }\n"
 /// The fault at `mark` in a line, as column, message and hint.
 fn asked_told(code: str, why: str, line: str, mark: str) -> str {
     let text = "fn f(many: u64) {\n$line\n}\n"
-    let f = with_query(Fault { ..fault("a", 2, (line.find(mark) ?? 0) + 1, code, why, text) }, text, PGOOD)
+    let f = with_query(Fault { ..fault("a", 2, (line.find(mark) ?? 0) + 1, code, why, text) }, text, Aorta)
     "${f.line}:${f.col}: ${f.why}; ${std.text.join(f.more, "; ")}"
 }
 test "which value of a query has no type in SQL" {
@@ -23,8 +23,8 @@ test "what is lent does not go into a tuple" {
     assert asked_told("ownership", "BIR", "other((l.name, l.n))", "l.name") == "2:8: BIR; "
 }
 test "a method that is not there" {
-    assert asked_told("dot_call", "no method `.open_cursor` on `pgood.Context`", "cx.open_cursor()", "cx").ends_with("; hint: `pgood.Context` has `scroll_cursor`")
-    assert asked_told("dot_call", "no method `.query` on `pgood.Context`", "cx.query()", "cx").ends_with("; hint: `pgood show pgood.Context` lists what it has")
-    assert asked_told("dot_call", "dot call: get_by_name", "r.get_by_name(1)", "r") == "2:1: there is no method `.get_by_name`; hint: `pgood.Row` has `get`, `named`"
+    assert asked_told("dot_call", "no method `.open_cursor` on `aorta.Context`", "cx.open_cursor()", "cx").ends_with("; hint: `aorta.Context` has `scroll_cursor`")
+    assert asked_told("dot_call", "no method `.query` on `aorta.Context`", "cx.query()", "cx").ends_with("; hint: `aorta show aorta.Context` lists what it has")
+    assert asked_told("dot_call", "dot call: get_by_name", "r.get_by_name(1)", "r") == "2:1: there is no method `.get_by_name`; hint: `aorta.Row` has `get`, `named`"
     assert asked_told("dot_call", "no method `.a` on `str`", "s.a()", "s") == "2:1: no method `.a` on `str`; "
 }

@@ -1,7 +1,7 @@
 /// Statements of any kind, whole rows, and the transition tables of a trigger.
 namespace runtime_tests
 
-@pg.fn pub fn tells(cx: pgood.Context, sql: view str) -> str needs { pgood.Spi, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+@pg.fn pub fn tells(cx: aorta.Context, sql: view str) -> str needs { aorta.Spi, aorta.Mem, pgsys.Raw } fails { aorta.Error } {
     let o = cx.execute(sql, ())?
     let out = "${o.code} ${o.count} ${o.rows.len()}"
     for c in o.columns()? { out.push(" ${c.name}") }
@@ -13,8 +13,8 @@ namespace runtime_tests
     }
     out
 }
-@pg.test pub fn what_a_statement_was() needs { pgood.testing.Server, pgsys.Raw } fails { pgood.Error } {
-    pgood.testing.Server.run("create table told (n int, word text)")?
+@pg.test pub fn what_a_statement_was() needs { aorta.testing.Server, pgsys.Raw } fails { aorta.Error } {
+    aorta.testing.Server.run("create table told (n int, word text)")?
     for (sql, want) in [
         ("select n, word from told", "${pgsys.SPI_OK_SELECT} 0 0 n word"),
         ("insert into told values (1, 'a'), (2, null)", "${pgsys.SPI_OK_INSERT} 2 0"),
@@ -24,16 +24,16 @@ namespace runtime_tests
         ("select * into told_three from told", "${pgsys.SPI_OK_SELINTO} 1 0"),
         ("comment on table told is 'x'", "${pgsys.SPI_OK_UTILITY} 0 0"),
         ("explain (costs off) select 1", "${pgsys.SPI_OK_UTILITY} 1 1 QUERY PLAN (Result,)"),
-    ] { assert pgood.testing.Server.value("select tells(${quoted(sql)})")? == want }
+    ] { assert aorta.testing.Server.value("select tells(${quoted(sql)})")? == want }
     // A row of a composite, an array and a domain, whole.
-    assert pgood.testing.Server.value("select tells('select row(1, ''x'')::told as t, array[1, 2] as a')")? == "${pgsys.SPI_OK_SELECT} 1 1 t a ((1,x),{1,2},)"
+    assert aorta.testing.Server.value("select tells('select row(1, ''x'')::told as t, array[1, 2] as a')")? == "${pgsys.SPI_OK_SELECT} 1 1 t a ((1,x),{1,2},)"
 }
 priv fn quoted(s: str) -> str { "'${s.replace("'", "''")}'" }
 
 // ---- transition tables
 
 /// Writes what changed into `heard`, with a query, a kept plan, and rows that are read here.
-@pg.trigger pub fn hears(t: pgapi.TriggerData, cx: pgood.Context) needs { pgood.Spi, pgood.Mem, pgapi.Fields, pgsys.Raw } fails { pgood.Error } {
+@pg.trigger pub fn hears(t: pgapi.TriggerData, cx: aorta.Context) needs { aorta.Spi, aorta.Mem, pgapi.Fields, pgsys.Raw } fails { aorta.Error } {
     let what = t.get().tg_event & pgsys.TRIGGER_EVENT_OPMASK.to_u32()
     if what != pgsys.TRIGGER_EVENT_DELETE.to_u32() { let _ = cx.run("insert into heard select 'new ' || string_agg(n::text, ',' order by n) from fresh", ())? }
     if what != pgsys.TRIGGER_EVENT_INSERT.to_u32() { let _ = cx.prepared("insert into heard select 'old ' || string_agg(n::text, ',' order by n) from stale").run(())? }
@@ -45,41 +45,41 @@ priv fn quoted(s: str) -> str { "'${s.replace("'", "''")}'" }
         let _ = cx.run("select sees_fresh()", ())?
     }
 }
-@pg.fn pub fn sees_fresh(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+@pg.fn pub fn sees_fresh(cx: aorta.Context) needs { aorta.Spi, aorta.Mem } fails { aorta.Error } {
     let _ = cx.run("insert into heard select 'inner ' || (to_regclass('fresh') is null)", ())?
 }
-@pg.fn pub fn asks_fresh(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { let _ = cx.run("select * from fresh", ())? }
+@pg.fn pub fn asks_fresh(cx: aorta.Context) needs { aorta.Spi, aorta.Mem } fails { aorta.Error } { let _ = cx.run("select * from fresh", ())? }
 /// Postgres closes a cursor over them when the connection to SPI ends, so none can be opened. Over anything else it can.
-@pg.trigger pub fn opens(t: pgapi.TriggerData, cx: pgood.Context) needs { pgood.Spi, pgood.Mem, pgapi.Fields, pgsys.Raw } fails { pgood.Error } {
+@pg.trigger pub fn opens(t: pgapi.TriggerData, cx: aorta.Context) needs { aorta.Spi, aorta.Mem, pgapi.Fields, pgsys.Raw } fails { aorta.Error } {
     let sum: i64 = 0
-    let from = pgood.label_at(cx, t.get().tg_trigger.read().tgargs.read().raw())?
+    let from = aorta.label_at(cx, t.get().tg_trigger.read().tgargs.read().raw())?
     cx.each("select n from $from", ()) { r => sum += (r.get<i32>(1)? ?? 0).to_i64() }?
     let _ = cx.run("insert into heard values ($1)", ("$from $sum",))?
 }
-@pg.test pub fn a_cursor_in_a_trigger() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create table heard (word text); create table one (n int); create table other as select generate_series(1, 250) n;
+@pg.test pub fn a_cursor_in_a_trigger() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create table heard (word text); create table one (n int); create table other as select generate_series(1, 250) n;
         create trigger a after insert on one referencing new table as fresh for each statement execute function opens('other'); insert into one values (1)")?
-    assert pgood.testing.Server.value("select word from heard")? == "other 31375"
-    pgood.testing.Server.run("create or replace trigger a after insert on one referencing new table as fresh for each statement execute function opens('fresh')")?
-    let e = pgood.testing.Server.error("insert into one values (2)")?
+    assert aorta.testing.Server.value("select word from heard")? == "other 31375"
+    aorta.testing.Server.run("create or replace trigger a after insert on one referencing new table as fresh for each statement execute function opens('fresh')")?
+    let e = aorta.testing.Server.error("insert into one values (2)")?
     assert e.sqlstate() == "42P01" && e.hint.contains("Use `rows`")
 }
-@pg.test pub fn the_tables_of_a_trigger() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create table heard (word text); create table one (id int, n int); create table two (note text, id int, more text, n int)")?
+@pg.test pub fn the_tables_of_a_trigger() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create table heard (word text); create table one (id int, n int); create table two (note text, id int, more text, n int)")?
     for t in ["one", "two"] {
-        pgood.testing.Server.run("create trigger a after insert on $t referencing new table as fresh for each statement execute function hears();
+        aorta.testing.Server.run("create trigger a after insert on $t referencing new table as fresh for each statement execute function hears();
             create trigger b after update on $t referencing new table as fresh old table as stale for each statement execute function hears();
             create trigger c after delete on $t referencing old table as stale for each statement execute function hears()")?
         // Twice, so that the second finds the plan that was kept.
         for _ in 0..2 {
-            pgood.testing.Server.run("truncate heard; insert into $t (id, n) values (1, 10), (2, 20); update $t set n = n * 2; delete from $t")?
-            assert pgood.testing.Server.value("select string_agg(word, ' ') from heard")? == "new 10,20 new 20,40 old 10,20 grew 30 inner true old 20,40"
+            aorta.testing.Server.run("truncate heard; insert into $t (id, n) values (1, 10), (2, 20); update $t set n = n * 2; delete from $t")?
+            assert aorta.testing.Server.value("select string_agg(word, ' ') from heard")? == "new 10,20 new 20,40 old 10,20 grew 30 inner true old 20,40"
         }
     }
 }
 /// PL/pgSQL beside ours: the trigger sees the tables, and a function that it calls with SQL does not, in either language.
-@pg.test pub fn the_tables_as_in_plpgsql() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create table heard (word text); create table ours (id int, n int); create table theirs (id int, n int);
+@pg.test pub fn the_tables_as_in_plpgsql() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create table heard (word text); create table ours (id int, n int); create table theirs (id int, n int);
         create function theirs_hears() returns trigger language plpgsql as ' begin
             if tg_op <> ''DELETE'' then insert into heard select ''new '' || string_agg(n::text, '','' order by n) from fresh; end if;
             if tg_op <> ''INSERT'' then insert into heard select ''old '' || string_agg(n::text, '','' order by n) from stale; end if;
@@ -89,23 +89,23 @@ priv fn quoted(s: str) -> str { "'${s.replace("'", "''")}'" }
         create function theirs_asks() returns void language plpgsql as ' begin perform * from fresh; end '")?
     let heard: Vec<str> = []
     for (t, f) in [("ours", "hears"), ("theirs", "theirs_hears")] {
-        pgood.testing.Server.run("create trigger a after insert on $t referencing new table as fresh for each statement execute function $f();
+        aorta.testing.Server.run("create trigger a after insert on $t referencing new table as fresh for each statement execute function $f();
             create trigger b after update on $t referencing new table as fresh old table as stale for each statement execute function $f();
             create trigger c after delete on $t referencing old table as stale for each statement execute function $f();
             truncate heard; insert into $t (id, n) values (1, 10), (2, 20); update $t set n = n * 2; delete from $t")?
-        heard.push(pgood.testing.Server.value("select string_agg(word, ' ') from heard")?)
+        heard.push(aorta.testing.Server.value("select string_agg(word, ' ') from heard")?)
     }
     assert heard[0] == heard[1]
     // The called function fails alike, whether the trigger is PL/pgSQL's and it is ours, or both are PL/pgSQL's.
     for (t, f) in [("ours", "asks_fresh"), ("theirs", "theirs_asks")] {
-        pgood.testing.Server.run("create function calls_$f() returns trigger language plpgsql as ' begin perform $f(); return null; end ';
+        aorta.testing.Server.run("create function calls_$f() returns trigger language plpgsql as ' begin perform $f(); return null; end ';
             create trigger d after insert on $t referencing new table as fresh for each statement execute function calls_$f()")?
-        assert pgood.testing.Server.error("insert into $t values (3, 30)")?.sqlstate() == "42P01"
+        assert aorta.testing.Server.error("insert into $t values (3, 30)")?.sqlstate() == "42P01"
     }
 }
 /// Types of an extension and of SQL, read whole, and printed only after others have run on a server that overwrites what it frees.
-@pg.test pub fn own_types_stay(cx: pgood.Context) needs { pgood.Spi, pgood.Mem, pgood.testing.Server, pgsys.Raw } fails { pgood.Error } {
-    pgood.testing.Server.run("create type hue as enum ('red', 'green'); create type pair as (h hue, words text[]); create domain long as text check (length(value) > 5000);
+@pg.test pub fn own_types_stay(cx: aorta.Context) needs { aorta.Spi, aorta.Mem, aorta.testing.Server, pgsys.Raw } fails { aorta.Error } {
+    aorta.testing.Server.run("create type hue as enum ('red', 'green'); create type pair as (h hue, words text[]); create domain long as text check (length(value) > 5000);
         create table owned (h hue, p pair, l long, a amount, all_h hue[], b label, m measure);
         insert into owned select 'green', row('red'::hue, array[repeat('x', 9000), null])::pair, repeat('y', 9000), 'few', array['red', 'green']::hue[], repeat('z', 9000)::label, '2.5'::measure")?
     let r = cx.rows("select * from owned", ())?[0]
@@ -114,15 +114,15 @@ priv fn quoted(s: str) -> str { "'${s.replace("'", "''")}'" }
     for _ in 0..3 { assert counted(cx, "select busy()")? == 2000 }
     let theirs = cx.rows("select h::text, p::text, l::text, a::text, all_h::text, b::text, m::text from owned", ())?[0]
     for c in t.columns()? {
-        let want: Option<pgood.Text> = theirs.get(c.place + 1)?
+        let want: Option<aorta.Text> = theirs.get(c.place + 1)?
         let same = if want is .Some(w) { if t.text(c)? is .Some(mine) { mine == w.as_str()? } else { false } } else { false }
         assert same
     }
     assert any.text(cx)? == t.text(t.columns()?[1])?
 }
 /// `value` with a statement that writes, beside `into` in PL/pgSQL: the same value, the same error, and the same rows afterwards.
-@pg.fn pub fn value_of(cx: pgood.Context, sql: view str) -> Option<i32> needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.value(sql, ())? }
-@pg.fn pub fn value_of_kept(cx: pgood.Context, sql: view str) -> Option<i32> needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.prepared(sql).value(())? }
+@pg.fn pub fn value_of(cx: aorta.Context, sql: view str) -> Option<i32> needs { aorta.Spi, aorta.Mem } fails { aorta.Error } { cx.value(sql, ())? }
+@pg.fn pub fn value_of_kept(cx: aorta.Context, sql: view str) -> Option<i32> needs { aorta.Spi, aorta.Mem } fails { aorta.Error } { cx.prepared(sql).value(())? }
 @pg.sql(name: "to_write", """
     CREATE TABLE few (n int4 PRIMARY KEY);
     CREATE TABLE hushed (n int4);
@@ -144,10 +144,10 @@ priv fn quoted(s: str) -> str { "'${s.replace("'", "''")}'" }
         EXCEPTION WHEN others THEN r := sqlstate; END;
         RETURN r || ': ' || (SELECT coalesce(string_agg(n::text, ' ' ORDER BY n), '') FROM few); END $$;
     """)
-@pg.test pub fn a_value_of_a_write() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn a_value_of_a_write() needs { aorta.testing.Server } fails { aorta.Error } {
     let told: Vec<Vec<str>> = []
     for how in ["null", "'value_of'", "'value_of_kept'"] {
-        pgood.testing.Server.run("truncate few; insert into few values (0)")?
+        aorta.testing.Server.run("truncate few; insert into few values (0)")?
         let all: Vec<str> = []
         for s in [
             "insert into few values (1) returning n", "insert into few select 2 where false returning n",
@@ -156,7 +156,7 @@ priv fn quoted(s: str) -> str { "'${s.replace("'", "''")}'" }
             "insert into ruled values (1) returning n", "insert into ruled values (2), (3) returning n", "insert into nowhere values (1) returning n",
             "update few set n = n + 10 where n = 1 returning n", "update few set n = n + 1000 returning n", "delete from few where n = 11 returning n", "delete from few returning n",
             "with w as (insert into few select generate_series(20, 22) returning few.n) select n from w", "select n from few order by n", "\n  Select 1; insert into few values (30), (31) returning n",
-        ] { if how != "null" || !s.contains(";") { all.push(pgood.testing.Server.value("select outcome($how, '$s')")?) } }
+        ] { if how != "null" || !s.contains(";") { all.push(aorta.testing.Server.value("select outcome($how, '$s')")?) } }
         if how != "null" { assert (all.pop() ?? "") == "P0003: 0 2 20 21 22 101" }
         told.push(all)
     }
@@ -164,18 +164,18 @@ priv fn quoted(s: str) -> str { "'${s.replace("'", "''")}'" }
     assert told[0][0] == "1: 0 1" && told[0][1] == "none: 0 1" && told[0][2] == "P0003: 0 1" && told[0][3] == "none: 0 1" && told[0][4] == "2: 0 1 2"
 }
 /// An empty text is a statement that does nothing, and no cursor has an empty name.
-@pg.test pub fn empty_texts(cx: pgood.Context) needs { pgood.Spi, pgood.Mem, pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn empty_texts(cx: aorta.Context) needs { aorta.Spi, aorta.Mem, aorta.testing.Server } fails { aorta.Error } {
     assert cx.run("", ())? == 0
-    assert pgood.testing.Server.error("select next_of('')")?.sqlstate() == "34000"
+    assert aorta.testing.Server.error("select next_of('')")?.sqlstate() == "34000"
 }
 /// Triggers that do not ask what happened. They are triggers all the same: nobody else can call them.
-@pg.trigger pub fn hears_little(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { let _ = cx.run("insert into heard values ('one')", ())? }
+@pg.trigger pub fn hears_little(cx: aorta.Context) needs { aorta.Spi, aorta.Mem } fails { aorta.Error } { let _ = cx.run("insert into heard values ('one')", ())? }
 @pg.trigger pub fn hears_nothing() { }
-@pg.event_trigger pub fn hears_of_schemas(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { let _ = cx.run("insert into heard values ('schema')", ())? }
-@pg.test pub fn triggers_without_their_data() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create table heard (word text); create table t (n int);
+@pg.event_trigger pub fn hears_of_schemas(cx: aorta.Context) needs { aorta.Spi, aorta.Mem } fails { aorta.Error } { let _ = cx.run("insert into heard values ('schema')", ())? }
+@pg.test pub fn triggers_without_their_data() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create table heard (word text); create table t (n int);
         create trigger a before insert on t for each row execute function hears_little(); create trigger b before insert on t for each row execute function hears_nothing();
         insert into t values (1), (2); create event trigger e on ddl_command_end execute function hears_of_schemas(); create table u (); drop event trigger e")?
-    assert pgood.testing.Server.value("select string_agg(word, ' ') || (select sum(n) from t) from heard")? == "one one schema3"
-    assert pgood.testing.Server.error("select hears_nothing()")?.sqlstate() == "39P01"
+    assert aorta.testing.Server.value("select string_agg(word, ' ') || (select sum(n) from t) from heard")? == "one one schema3"
+    assert aorta.testing.Server.error("select hears_nothing()")?.sqlstate() == "39P01"
 }

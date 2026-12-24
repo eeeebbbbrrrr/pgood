@@ -11,19 +11,19 @@ namespace runtime_tests
 @pg.fn pub fn same_oid(x: pgsys.Oid) -> pgsys.Oid { x }
 @pg.fn pub fn same_str(x: view str) -> view str { x }
 @pg.fn pub fn same_bytes(x: [u8]) -> [u8] { x }
-@pg.fn pub fn same_text(x: pgood.Text) -> pgood.Text { x }
-@pg.fn pub fn same_varchar(x: pgood.Varchar) -> pgood.Varchar { x }
-@pg.fn pub fn same_bpchar(x: pgood.BpChar) -> pgood.BpChar { x }
-@pg.fn pub fn same_bytea(x: pgood.Bytea) -> pgood.Bytea { x }
-@pg.fn pub fn same_name(x: pgood.Name) -> pgood.Name { x }
+@pg.fn pub fn same_text(x: aorta.Text) -> aorta.Text { x }
+@pg.fn pub fn same_varchar(x: aorta.Varchar) -> aorta.Varchar { x }
+@pg.fn pub fn same_bpchar(x: aorta.BpChar) -> aorta.BpChar { x }
+@pg.fn pub fn same_bytea(x: aorta.Bytea) -> aorta.Bytea { x }
+@pg.fn pub fn same_name(x: aorta.Name) -> aorta.Name { x }
 
 /// `$f(x)` is `x` for each of `values`.
-priv fn unchanged(f: str, typ: str, values: str) needs { pgsys.Raw } fails { pgood.Error } {
+priv fn unchanged(f: str, typ: str, values: str) needs { pgsys.Raw } fails { aorta.Error } {
     let bad = query("select string_agg(v::text, ' ') from unnest(array[$values]::$typ[]) v where $f(v) is distinct from v or $f(null) is not null")?
-    if bad != "" { fail pgood.Error.new(pgood.INTERNAL_ERROR, "$f changes $bad") }
+    if bad != "" { fail aorta.Error.new(aorta.INTERNAL_ERROR, "$f changes $bad") }
 }
 @pg.test
-pub fn each_type_goes_through_unchanged() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn each_type_goes_through_unchanged() needs { pgsys.Raw } fails { aorta.Error } {
     unchanged("same_bool", "bool", "true, false")?
     unchanged("same_char", "\"char\"", "'a', '\\200', '\\377', ''")?
     unchanged("same_int2", "int2", "-32768, -1, 0, 32767")?
@@ -41,14 +41,14 @@ pub fn each_type_goes_through_unchanged() needs { pgsys.Raw } fails { pgood.Erro
 }
 
 @pg.fn pub fn length_of(s: str) -> i64 { s.len().to_i64() }
-@pg.fn pub fn length_of_handle(s: pgood.Text) -> i64 needs { pgood.Mem } fails { pgood.Error } { s.as_str()?.len().to_i64() }
-@pg.fn pub fn size_of_handle(s: pgood.Text) -> i64 needs { pgood.Mem } fails { pgood.Error } { s.size()?.to_i64() }
+@pg.fn pub fn length_of_handle(s: aorta.Text) -> i64 needs { aorta.Mem } fails { aorta.Error } { s.as_str()?.len().to_i64() }
+@pg.fn pub fn size_of_handle(s: aorta.Text) -> i64 needs { aorta.Mem } fails { aorta.Error } { s.size()?.to_i64() }
 @pg.fn pub fn sum_of_bytes(b: [u8]) -> i64 { let n: i64 = 0
     for x in b { n += x.to_i64() }
     n }
 /// Compressed, stored elsewhere, both, and with a short header.
 @pg.test
-pub fn values_are_read_however_they_are_stored() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn values_are_read_however_they_are_stored() needs { pgsys.Raw } fails { aorta.Error } {
     let _ = query("create temp table t (how text, x text)")?
     let kinds: Vec<(str, i64)> = [("plain", 10), ("extended", 3000), ("extended", 1000000), ("external", 100000), ("main", 100000)]
     for (how, len) in kinds {
@@ -65,10 +65,10 @@ pub fn values_are_read_however_they_are_stored() needs { pgsys.Raw } fails { pgo
 @pg.fn pub fn or_none_lent(s: Option<view str>) -> i32 { match s { .Some(s) => s.len().to_i32(), .None => -1 } }
 @pg.fn pub fn null_if_empty(s: view str) -> Option<view str> { if s.is_empty() { .None } else { .Some(s) } }
 @pg.fn pub fn null_if_zero(x: i64) -> Option<i64> { if x == 0 { .None } else { .Some(x) } }
-@pg.fn pub fn first_not_null(a: Option<pgood.Text>, b: Option<pgood.Text>) -> Option<pgood.Text> { if a is .Some(_) { a } else { b } }
+@pg.fn pub fn first_not_null(a: Option<aorta.Text>, b: Option<aorta.Text>) -> Option<aorta.Text> { if a is .Some(_) { a } else { b } }
 @pg.fn pub fn count_or(a: Option<[f64]>, otherwise: i32) -> i32 { match a { .Some(a) => a.len().to_i32(), .None => otherwise } }
 @pg.test
-pub fn null_is_none() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn null_is_none() needs { pgsys.Raw } fails { aorta.Error } {
     assert query("select format('%s %s', or_zero(null, 1), or_zero(2, 1))")? == "1 3"
     assert query("select format('%s %s %s', or_none(null), or_none(''), or_none('abc'))")? == "-1 0 3"
     assert query("select format('%s %s %s', or_none_lent(null), or_none_lent(''), or_none_lent('abc'))")? == "-1 0 3"
@@ -79,34 +79,34 @@ pub fn null_is_none() needs { pgsys.Raw } fails { pgood.Error } {
     assert query("select count(*) from generate_series(1, 10) i where null_if_zero(i % 2) is null")? == "5"
 }
 @pg.test(sqlstate: "22004", error: "argument \"b\" must not be null")
-pub fn an_argument_beside_an_option_must_not_be_null() needs { pgsys.Raw } fails { pgood.Error } { let _ = query("select or_zero(1, null)")? }
+pub fn an_argument_beside_an_option_must_not_be_null() needs { pgsys.Raw } fails { aorta.Error } { let _ = query("select or_zero(1, null)")? }
 
 @pg.fn pub fn has_zero_byte() -> str { "a\0b" }
 @pg.test(sqlstate: "22021", error: "cannot contain a zero byte")
-pub fn text_cannot_have_a_zero_byte() needs { pgsys.Raw } fails { pgood.Error } { let _ = query("select has_zero_byte()")? }
+pub fn text_cannot_have_a_zero_byte() needs { pgsys.Raw } fails { aorta.Error } { let _ = query("select has_zero_byte()")? }
 /// A text of `len` characters, of two bytes each if `wide`, with a zero byte after `zero` of them.
 @pg.fn pub fn with_zero(len: i32, zero: i32, wide: bool) -> str { let s = ""
     for i in 0..len { s.push(if i == zero { "\0" } else if wide { "é" } else { "\u{1}" }) }
     s }
 @pg.fn pub fn lent_zero(ok: bool) -> view str { if ok { "no zero" } else { "a zero\0" } }
 @pg.test
-pub fn a_zero_byte_is_found_wherever_it_is() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn a_zero_byte_is_found_wherever_it_is() needs { pgsys.Raw } fails { aorta.Error } {
     let _ = query("create function pg_temp.refused(q text) returns bool language plpgsql as 'declare x text; begin execute q into x; return false; exception when sqlstate ''22021'' then return true; end'")?
     assert query("select bool_and(pg_temp.refused(format('select with_zero(%s, %s, %L)', n, i, w))) from generate_series(1, 40) n, generate_series(0, n - 1) i, unnest(array[true, false]) w")? == "t"
     assert query("select bool_and(octet_length(with_zero(n, -1, w)) = n * (1 + w::int)) from generate_series(0, 40) n, unnest(array[true, false]) w")? == "t"
     assert query("select lent_zero(true) || pg_temp.refused('select lent_zero(false)')")? == "no zerotrue"
 }
 
-@pg.fn pub fn as_name(cx: pgood.Context, s: str) -> pgood.Name from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.name(s)? }
-@pg.fn pub fn name_length(n: pgood.Name) -> i32 needs { pgood.Mem } fails { pgood.Error } { n.as_str()?.len().to_i32() }
+@pg.fn pub fn as_name(cx: aorta.Context, s: str) -> aorta.Name from { cx } needs { aorta.Mem } fails { aorta.Error } { cx.name(s)? }
+@pg.fn pub fn name_length(n: aorta.Name) -> i32 needs { aorta.Mem } fails { aorta.Error } { n.as_str()?.len().to_i32() }
 @pg.test(sqlstate: "42622", error: "longer than 63 bytes")
-pub fn a_name_is_not_cut_short() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn a_name_is_not_cut_short() needs { pgsys.Raw } fails { aorta.Error } {
     assert query("select as_name(repeat('n', 63)) = repeat('n', 63) and name_length('pg_class') = 8")? == "t"
     let _ = query("select as_name(repeat('n', 64))")?
 }
 
-@pg.fn pub fn middle(cx: pgood.Context, b: pgood.Bytea, from_: i32, len: i32) -> pgood.Bytea from { cx } needs { pgood.Mem } fails { pgood.Error } { b.slice(cx, from_.to_u64(), len.to_u64())? }
+@pg.fn pub fn middle(cx: aorta.Context, b: aorta.Bytea, from_: i32, len: i32) -> aorta.Bytea from { cx } needs { aorta.Mem } fails { aorta.Error } { b.slice(cx, from_.to_u64(), len.to_u64())? }
 @pg.test
-pub fn a_part_of_a_value() needs { pgsys.Raw } fails { pgood.Error } {
+pub fn a_part_of_a_value() needs { pgsys.Raw } fails { aorta.Error } {
     assert query("select format('%s %s %s', middle('abcdef', 1, 3), middle('abc', 2, 10), middle('abc', 5, 1) = '')")? == "\\x626364 \\x63 t"
 }

@@ -1,5 +1,5 @@
-/// `pgood regress`: runs SQL files and compares what they print with what is expected.
-namespace pgood
+/// `aorta regress`: runs SQL files and compares what they print with what is expected.
+namespace aorta
 
 pub struct RegressOptions { accept: bool, release: bool, timeout: u64, keep: bool }
 priv const AT: str = "tests/regress"
@@ -9,7 +9,7 @@ priv fn regress_command(words: Vec<str>, o: RegressOptions, directory: Option<st
     let root = "${j.p.root}/$AT"
     let names: Vec<str> = []
     if std.sys.Fs.exists("$root/sql")? { for f in base.files_in("$root/sql")? { if f.ends_with(".sql") { names.push(f[0..f.len() - 4].clone()) } } }
-    if names.is_empty() { fail base.Stop { code: 2, why: "no SQL files in $AT/sql. Write one, such as $AT/sql/basics.sql, and run: pgood regress --accept" } }
+    if names.is_empty() { fail base.Stop { code: 2, why: "no SQL files in $AT/sql. Write one, such as $AT/sql/basics.sql, and run: aorta regress --accept" } }
     names.sort()
     let chosen = names.filter { n => j.rest.is_empty() || (j.rest.any { r => n.contains(r) }) }
     if chosen.is_empty() { fail base.Stop { code: 2, why: "no file in $AT/sql has `${std.text.join(j.rest, "` or `")}` in its name. There are: ${std.text.join(names, ", ")}" } }
@@ -20,7 +20,7 @@ priv fn regress_command(words: Vec<str>, o: RegressOptions, directory: Option<st
         say("pg$major  ${j.p.name}  ${mode(o.release).name()}\n")
         let printed = printed_by(j, m, chosen, o)?
         // The server has stopped. What the files printed stays.
-        if !o.keep && printed.all({ p => p.broken.is_empty() }) { std.sys.Fs.remove_tree("${j.p.root}/.pgood/pg$major/regress/1") catch { _ => {} } }
+        if !o.keep && printed.all({ p => p.broken.is_empty() }) { std.sys.Fs.remove_tree("${j.p.root}/.aorta/pg$major/regress/1") catch { _ => {} } }
         for n in 0..chosen.len() {
             let (name, p) = (chosen[n].clone(), printed[n].clone())
             let wanted = testing.expected_file(there, name, major)
@@ -37,7 +37,7 @@ priv fn regress_command(words: Vec<str>, o: RegressOptions, directory: Option<st
     let wrote = if o.accept { accept(root, there, chosen, all)? } else { 0u64 }
     let broken = all.filter({ x => !x.2.broken.is_empty() }).len()
     say("\n${all.len() - bad} as expected, ${if o.accept { "$wrote files written" } else { "$bad not" }}\n")
-    if bad > broken && !o.accept { say("If what they print now is right: pgood regress ${std.text.join(words, " ")}${if words.is_empty() { "" } else { " " }}--accept\n") }
+    if bad > broken && !o.accept { say("If what they print now is right: aorta regress ${std.text.join(words, " ")}${if words.is_empty() { "" } else { " " }}--accept\n") }
     if bad == 0 || o.accept && broken == 0 { 0 } else { 1 }
 }
 priv fn indented(text: str) -> str {
@@ -46,7 +46,7 @@ priv fn indented(text: str) -> str {
 }
 /// What each file prints on one major, in a server of its own with the extension that `make` built.
 priv fn printed_by(j: Job, m: Made, chosen: Vec<str>, o: RegressOptions) -> Vec<testing.Printed> needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
-    let home = "${j.p.root}/.pgood/pg${m.install.major}"
+    let home = "${j.p.root}/.aorta/pg${m.install.major}"
     let psql = "${m.install.bin}/psql"
     if !std.sys.Fs.exists(psql)? { psql = "psql" }
     std.sys.Fs.with_lock("$home/regress.lock", .Exclusive) {

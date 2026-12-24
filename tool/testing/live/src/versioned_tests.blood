@@ -1,7 +1,7 @@
 /// Several versions of an extension on one server, each with a library of its own, and the way from one version to the next.
 namespace live
 
-const SHOP: str = "namespace shop\n\n/// Says which library this is.\n@pg.fn pub fn which() -> i32 { VERSION }\n/// The name of this library.\n@pg.fn pub fn named() -> str needs { pgsys.Raw } { pgood.library() }\n"
+const SHOP: str = "namespace shop\n\n/// Says which library this is.\n@pg.fn pub fn which() -> i32 { VERSION }\n/// The name of this library.\n@pg.fn pub fn named() -> str needs { pgsys.Raw } { aorta.library() }\n"
 const SHOP_SETTINGS: str = "@pg.settings pub service Settings {\n    /// The most rows.\n    @pg.guc(default: 10) fn max_rows() -> i32;\n}\n"
 
 fn shell(line: str) -> str needs { std.sys.Process, std.sys.Env } {
@@ -44,9 +44,9 @@ fn installed(bin: str, version: u32, settings: bool, flag: str) needs { std.test
     like(did(["install", "--pg-config", "$bin/pg_config", flag.clone(), "-C", ".try/shop"]), library)
 }
 fn shop_version(version: u32) needs { std.sys.Fs } {
-    let about = text_of(".try/shop/pgood.toml")
+    let about = text_of(".try/shop/aorta.toml")
     let old = about.split("\nversion = \"")[1].split("\"")[0].clone()
-    write(".try/shop/pgood.toml", about.replace("\nversion = \"$old\"", "\nversion = \"$version\""))
+    write(".try/shop/aorta.toml", about.replace("\nversion = \"$old\"", "\nversion = \"$version\""))
 }
 fn like(got: str, wanted: str) needs { std.test.Asserts } { std.test.expect(if got.contains(wanted) { wanted.clone() } else { got.clone() }, wanted) }
 
@@ -102,8 +102,8 @@ test "versions with libraries of their own, on 15 and 18" {
         for n in 1..7 { write(".try/shop/sql/shop--$n--${n + 1}.sql", "-- Only the library differs.\n") }
         versions_together(15)
         versions_together(18)
-        // The same from pgood.toml, compared with a new install.
-        write(".try/shop/pgood.toml", text_of(".try/shop/pgood.toml").replace("[extension]", "[extension]\nversioned_library = true"))
+        // The same from aorta.toml, compared with a new install.
+        write(".try/shop/aorta.toml", text_of(".try/shop/aorta.toml").replace("[extension]", "[extension]\nversioned_library = true"))
         shop_version(1)
         like(did(["release", "-C", ".try/shop"]), "sql/released/shop--1.sql")
         assert text_of(".try/shop/sql/released/shop--1.sql").contains("MODULE_PATHNAME")

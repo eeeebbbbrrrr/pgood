@@ -1,4 +1,4 @@
-/// What lives longer than a call: the states of `@pg.aggregate`, and the `pgood.Cache` and `pgood.Session` of a function
+/// What lives longer than a call: the states of `@pg.aggregate`, and the `aorta.Cache` and `aorta.Session` of a function
 /// (03, section 11; 02, section 6.4).
 ///
 /// The functions of an aggregate are methods of its state: `step`, `finish`, and if there is a use for them `start`, `combine` and
@@ -7,8 +7,8 @@ namespace schema
 
 /// `Cache` or `Session`, and the type that it keeps.
 priv fn kept_type(t: str) -> Option<(str, str)> {
-    if inside(t, "pgood.Cache<", ">") is .Some(x) { return .Some(("Cache", x)) }
-    if inside(t, "pgood.Session<", ">") is .Some(x) { return .Some(("Session", x)) }
+    if inside(t, "aorta.Cache<", ">") is .Some(x) { return .Some(("Cache", x)) }
+    if inside(t, "aorta.Session<", ">") is .Some(x) { return .Some(("Session", x)) }
     .None
 }
 /// A name such as `Model`, which only its own namespace knows. `Owns.full` has given the others theirs.
@@ -34,13 +34,13 @@ pub fn Glue.kind(mut g: Glue, t: str) -> u64 {
 }
 /// Postgres frees the memory in which a value is parked, and tells this function first.
 pub fn Glue.add_dropper(mut g: Glue) {
-    g.blood.push("extern service Parked { @c_symbol(\"entry_pgood_drop\") fn dropper() -> std.ffi.MutPtr<()>; }\n@export(\"pgood_drop\") pub fn drop_parked(p: u64) { provide { ${g.services} } { drop_kind(p) } }\n")
-    g.c.push("\nextern void pgood_drop(uint64);\nextern void entry_pgood_drop(void *);\nvoid\nentry_pgood_drop(void *p)\n{\n\tPGOOD_CALLBACK(pgood_drop((uint64) p));\n}\n")
+    g.blood.push("extern service Parked { @c_symbol(\"entry_aorta_drop\") fn dropper() -> std.ffi.MutPtr<()>; }\n@export(\"aorta_drop\") pub fn drop_parked(p: u64) { provide { ${g.services} } { drop_kind(p) } }\n")
+    g.c.push("\nextern void aorta_drop(uint64);\nextern void entry_aorta_drop(void *);\nvoid\nentry_aorta_drop(void *p)\n{\n\tAORTA_CALLBACK(aorta_drop((uint64) p));\n}\n")
 }
 pub fn Glue.add_kinds(mut g: Glue) {
     if g.kinds.is_empty() { return }
-    let arms = std.text.join(["$i => { let h: pgood.Held<${g.kinds[i]}> = pgood.Held.at(p); h.drop() }" for i in 0..g.kinds.len()], ", ")
-    g.blood.push("fn drop_kind(p: u64) needs { pgsys.Raw } { match pgood.kind_at(p) { $arms, _ => {} } }\n")
+    let arms = std.text.join(["$i => { let h: aorta.Held<${g.kinds[i]}> = aorta.Held.at(p); h.drop() }" for i in 0..g.kinds.len()], ", ")
+    g.blood.push("fn drop_kind(p: u64) needs { pgsys.Raw } { match aorta.kind_at(p) { $arms, _ => {} } }\n")
 }
 
 /// An aggregate as its methods describe it. `flat`: its state is one block that owns nothing. `start`: Blood that makes the first.
@@ -111,15 +111,15 @@ pub fn Reader.aggregate(mut r: Reader, i: source.Item, n: source.Note) {
     e.after = r.needed(i, n)
     r.out.push(e)
 }
-priv fn aggregate_symbol(path: str) -> str { "pgood_aggregate_${joined_name(path)}" }
+priv fn aggregate_symbol(path: str) -> str { "aorta_aggregate_${joined_name(path)}" }
 
 pub fn Glue.add_aggregate(mut g: Glue, i: source.Item, _n: source.Note) fails { source.Problem } {
     let t = g.own.totals(i)?
     let s = aggregate_symbol(i.path)
     let kind = if t.flat { "" } else { "${g.kind(t.path)}, Parked.dropper().raw()" }
     // The state that is there, or the first one, in the memory of the aggregate.
-    let begin = if t.flat { "let p_ = if s_ == 0 { pgood.new_state<${t.path}>(agg_, ${t.start})? } else { s_ }; " }
-        else { "let p_ = if s_ == 0 { pgood.new_held<${t.path}>(agg_, $kind, ${t.start})? } else { s_ }; " }
+    let begin = if t.flat { "let p_ = if s_ == 0 { aorta.new_state<${t.path}>(agg_, ${t.start})? } else { s_ }; " }
+        else { "let p_ = if s_ == 0 { aorta.new_held<${t.path}>(agg_, $kind, ${t.start})? } else { s_ }; " }
     let both: Vec<(str, source.Item)> = [("step", t.step.clone())]
     if t.inverse is .Some(f) { both.push(("inverse", f.clone())) }
     for (name, f) in both {
@@ -130,7 +130,7 @@ pub fn Glue.add_aggregate(mut g: Glue, i: source.Item, _n: source.Note) fails { 
         let run = "${k.setup}${changing(t, "p_", called(f, args), undo)}"
         // A row with a NULL that the function does not take changes nothing.
         if !k.nulls.is_empty() { run = "if !(${std.text.join([null.clone() for (_, null) in k.nulls], " || ")}) { $run }${if undo { " else { true }" } else { "" }}" }
-        let end = if undo { "let done_ = $run; if done_ { p_ } else { pgood.set_null(); 0 }" } else { "$run; p_" }
+        let end = if undo { "let done_ = $run; if done_ { p_ } else { aorta.set_null(); 0 }" } else { "$run; p_" }
         g.stateful("${s}_$name", "s_: u64, agg_: u64", ["uint64", "uint64"], [STATE, "(uint64) agg_"], k, "$begin$end", "${k.before}$AGGREGATE")
     }
     g.add_finish(t, s)?
@@ -140,8 +140,8 @@ priv const STATE: str = "PG_ARGISNULL(0) ? 0 : (uint64) PG_GETARG_POINTER(0)"
 priv const AGGREGATE: str = "\tMemoryContext agg_ = NULL;\n"
 /// Blood that lets `call` change the state at `p`, which it calls `s`.
 priv fn changing(t: Totals, p: str, call: str, answers: bool) -> str {
-    if t.flat { return "pgood.in_place<${t.path}, ${if answers { "bool" } else { "()" }}>($p) { s => $call }${if call.contains("?") { "?" } else { "" }}" }
-    if answers { "{ let s = pgood.held_at<${t.path}>($p)?; let x_ = $call; pgood.hold($p, move s); x_ }" } else { "{ let s = pgood.held_at<${t.path}>($p)?; $call; pgood.hold($p, move s) }" }
+    if t.flat { return "aorta.in_place<${t.path}, ${if answers { "bool" } else { "()" }}>($p) { s => $call }${if call.contains("?") { "?" } else { "" }}" }
+    if answers { "{ let s = aorta.held_at<${t.path}>($p)?; let x_ = $call; aorta.hold($p, move s); x_ }" } else { "{ let s = aorta.held_at<${t.path}>($p)?; $call; aorta.hold($p, move s) }" }
 }
 /// An export that is given the state first, and the C for it.
 pub fn Glue.stateful(mut g: Glue, symbol: str, first: str, types: Vec<str>, gives: Vec<str>, k: Passed, body: str, before: str) {
@@ -163,18 +163,18 @@ priv fn Glue.add_finish(mut g: Glue, t: Totals, s: str) fails { source.Problem }
     let call = "let x = ${called(t.finish, args)}; ${out.value}"
     // A group without rows has no state yet.
     let empty = "{ let s = ${t.start}; $call }"
-    let there = if t.flat { if f.params[0].mode == .View { "{ let s = pgood.lend<pgood.Context, ${t.path}>(cx_, s_); $call }" } else { "{ let s = pgood.fixed_in<${t.path}>(s_); $call }" } }
-        else if f.params[0].mode == .Move { "{ let s = pgood.held_at<${t.path}>(s_)?; $call }" }
-        else { "{ let s = pgood.held_at<${t.path}>(s_)?; let w_ = { $call }; pgood.hold(s_, move s); w_ }" }
+    let there = if t.flat { if f.params[0].mode == .View { "{ let s = aorta.lend<aorta.Context, ${t.path}>(cx_, s_); $call }" } else { "{ let s = aorta.fixed_in<${t.path}>(s_); $call }" } }
+        else if f.params[0].mode == .Move { "{ let s = aorta.held_at<${t.path}>(s_)?; $call }" }
+        else { "{ let s = aorta.held_at<${t.path}>(s_)?; let w_ = { $call }; aorta.hold(s_, move s); w_ }" }
     let body = "${k.setup}if s_ == 0 $empty else $there"
-    if !k.nulls.is_empty() { body = "if ${std.text.join([null.clone() for (_, null) in k.nulls], " || ")} { pgood.set_null(); ${out.zero} } else { $body }" }
+    if !k.nulls.is_empty() { body = "if ${std.text.join([null.clone() for (_, null) in k.nulls], " || ")} { aorta.set_null(); ${out.zero} } else { $body }" }
     let params: Vec<str> = ["s_: u64"]
     let (types, gives): (Vec<str>, Vec<str>) = (["uint64"], [STATE])
     for p in k.params { params.push(p.clone()) }
     for x in k.types { types.push(x.clone()) }
     for x in k.gives { gives.push(x.clone()) }
     if out.typed { params.push("oid_: u32"); types.push("Oid"); gives.push("get_func_rettype(fcinfo->flinfo->fn_oid)") }
-    g.body("${s}_finish", std.text.join(params, ", "), out.abi, body, "pgood.hand_over(e); ${out.zero}")
+    g.body("${s}_finish", std.text.join(params, ", "), out.abi, body, "aorta.hand_over(e); ${out.zero}")
     g.entry("${s}_finish", out.c, types, gives, out.made, k.before, "", "; fcinfo->isnull = c_.isnull")
 }
 /// Workers of a parallel query each make a state. They send them as bytes, and one process combines them.
@@ -183,14 +183,14 @@ priv fn Glue.add_combine(mut g: Glue, t: Totals, s: str, f: source.Item, begin: 
     let types: Vec<str> = ["uint64", "uint64", "uint64"]
     let gives: Vec<str> = [STATE, STATE.replace("(0)", "(1)"), "(uint64) agg_"]
     let moved = signature(f).params[1].mode == .Move
-    let add = if t.flat { changing(t, "p_", called(f, ["mut s", "pgood.lend<pgood.Context, ${t.path}>(cx_, o_)"]), false) }
-        else { "{ let o = pgood.held_at<${t.path}>(o_)?; ${changing(t, "p_", called(f, ["mut s", if moved { "move o" } else { "o" }]), false)}${if moved { "" } else { "; pgood.hold(o_, move o)" }} }" }
+    let add = if t.flat { changing(t, "p_", called(f, ["mut s", "aorta.lend<aorta.Context, ${t.path}>(cx_, o_)"]), false) }
+        else { "{ let o = aorta.held_at<${t.path}>(o_)?; ${changing(t, "p_", called(f, ["mut s", if moved { "move o" } else { "o" }]), false)}${if moved { "" } else { "; aorta.hold(o_, move o)" }} }" }
     // Nothing to add: the state stays as it is. Nothing there yet: it begins as before a first row.
-    let all = "if o_ == 0 { if s_ == 0 { pgood.set_null() }; s_ } else { ${begin}$add; p_ }"
+    let all = "if o_ == 0 { if s_ == 0 { aorta.set_null() }; s_ } else { ${begin}$add; p_ }"
     g.stateful("${s}_combine", two, types, gives, Passed {}, all, AGGREGATE)
-    let bytes = if t.flat { "pgood.state_out(${t.mark}, pgood.bytes_of<${t.path}>(pgood.lend<pgood.Context, ${t.path}>(cx_, s_)))?" } else { "{ let s = pgood.held_at<${t.path}>(s_)?; let w_ = pgood.packed_state_out(${t.mark}, s)?; pgood.hold(s_, move s); w_ }" }
+    let bytes = if t.flat { "aorta.state_out(${t.mark}, aorta.bytes_of<${t.path}>(aorta.lend<aorta.Context, ${t.path}>(cx_, s_)))?" } else { "{ let s = aorta.held_at<${t.path}>(s_)?; let w_ = aorta.packed_state_out(${t.mark}, s)?; aorta.hold(s_, move s); w_ }" }
     g.stateful("${s}_serialize", "s_: u64", ["uint64"], ["(uint64) PG_GETARG_POINTER(0)"], Passed {}, bytes, "")
-    let read = "pgood.value<pgood.Bytea>(cx_, b_).as_bytes()?"
-    let state = if t.flat { "pgood.state_in<${t.path}>(${t.mark}, $read)?" } else { "pgood.new_held<${t.path}>(pgsys.Globals.CurrentMemoryContext().read().raw(), $kind, pgood.packed_state_in<${t.path}>(${t.mark}, $read)?)?" }
+    let read = "aorta.value<aorta.Bytea>(cx_, b_).as_bytes()?"
+    let state = if t.flat { "aorta.state_in<${t.path}>(${t.mark}, $read)?" } else { "aorta.new_held<${t.path}>(pgsys.Globals.CurrentMemoryContext().read().raw(), $kind, aorta.packed_state_in<${t.path}>(${t.mark}, $read)?)?" }
     g.stateful("${s}_deserialize", "b_: u64", ["uint64"], ["(uint64) PG_GETARG_DATUM(0)"], Passed {}, state, "")
 }

@@ -1,5 +1,5 @@
 /// The commands for a checkout's development servers (06, section 5.5).
-namespace pgood
+namespace aorta
 
 @derive(cli.Value, Eq) pub enum Mode { Smart, Fast, Immediate }
 priv fn signal_of(m: Mode) -> i32 { match m { .Smart => postgres.SIGTERM, .Fast => postgres.SIGINT, .Immediate => postgres.SIGQUIT } }
@@ -26,7 +26,7 @@ priv fn aim(p: base.Paths, words: Vec<str>, w: Where) -> Aim needs { std.sys.Fs 
         .Some(name) => {
             for r in postgres.registered(config_text(p)?)? { versions.push(r.major); usual = r.major }
             if versions.is_empty() { versions = postgres.majors(); usual = versions[versions.len() - 1] }
-            // In a project, its default, as for `pgood run`.
+            // In a project, its default, as for `aorta run`.
             let here: Option<project.Project> = try { .Some(project.find_project(w.directory ?? ".")?) } catch { base.Stop { .. } => .None, _ => ? }
             if here is .Some(j) { if versions.contains(j.settings.usual) { usual = j.settings.usual }
                 database = .Some(database_of(j)) }
@@ -67,7 +67,7 @@ priv fn installs_for(majors: Vec<u32>) -> Vec<postgres.Install> needs { std.sys.
         let these = have.filter { i => i.major == m }
         if these.is_empty() { missing.push("$m") } else { out.push(these[0].clone()) }
     }
-    if !missing.is_empty() { fail base.Stop { code: 3, why: "no install of Postgres ${std.text.join(missing, ", ")}. Build it: pgood init ${std.text.join(missing, " ")}" } }
+    if !missing.is_empty() { fail base.Stop { code: 3, why: "no install of Postgres ${std.text.join(missing, ", ")}. Build it: aorta init ${std.text.join(missing, " ")}" } }
     out
 }
 
@@ -82,7 +82,7 @@ priv fn devs_of(at: postgres.Place) -> Vec<postgres.Dev> needs { std.sys.Fs, std
 
 priv fn start_these(p: base.Paths, at: postgres.Place, majors: Vec<u32>, conf: Vec<str>, json: bool) needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
     for s in postgres.start_devs(p, at, installs_for(majors)?, conf)? { show_server(s.dev, if s.fresh { "started" } else { "already running" }, json) }
-    if !json && std.sys.Stdio.is_tty(1) { note("Next: pgood connect ${majors[0]}") }
+    if !json && std.sys.Stdio.is_tty(1) { note("Next: aorta connect ${majors[0]}") }
 }
 priv fn start_command(words: Vec<str>, conf: Vec<str>, w: Where) -> u8 needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {
     let p = base.paths()?
@@ -143,7 +143,7 @@ priv fn status_command(words: Vec<str>, all: bool, w: Where) -> u8 needs { std.s
         }
         show_server(d, "", w.json)
     }
-    if found.is_empty() && !w.json { note("No server yet. Start one: pgood start") }
+    if found.is_empty() && !w.json { note("No server yet. Start one: aorta start") }
     0
 }
 
@@ -161,16 +161,16 @@ priv fn connect_command(words: Vec<str>, sql: Vec<str>, psql: Option<str>, w: Wh
 /// which in a script nobody sees.
 priv fn other_psql(psql: Option<str>, command: str) -> Option<str> needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
     let program = psql.clone() ?? return .None
-    if program.is_empty() || program.starts_with("-") { fail base.Stop { code: 2, why: "--psql takes the path of a psql program, not `$program`. Arguments for psql go after `--`: pgood $command -- ${if program.is_empty() { "-X" } else { program }}" } }
+    if program.is_empty() || program.starts_with("-") { fail base.Stop { code: 2, why: "--psql takes the path of a psql program, not `$program`. Arguments for psql go after `--`: aorta $command -- ${if program.is_empty() { "-X" } else { program }}" } }
     if program.contains("/") && !std.sys.Fs.exists(program)? { fail base.Stop { code: 2, why: "--psql: there is no `$program`" } }
     .Some(program)
 }
-/// psql takes the place of pgood, so the terminal and signals behave as they should.
+/// psql takes the place of aorta, so the terminal and signals behave as they should.
 priv fn open_psql(i: postgres.Install, d: postgres.Dev, database: str, psql: Option<str>, sql: Vec<str>, more: Vec<str>) -> u8 needs { std.sys.Host, std.sys.ProcSys } fails { base.Stop, std.sys.IoError } {
     let program = psql.clone() ?? "${i.bin}/psql"
     if program.contains("/") && !std.sys.Fs.exists(program)? { program = "psql" }
     let argv: Vec<str> = ["env"]
-    for (k, _) in std.sys.Env.vars() { if k.starts_with("PG") && !k.starts_with("PGOOD") && k != "PGPASSFILE" { argv.push("-u"); argv.push(k.clone()) } }
+    for (k, _) in std.sys.Env.vars() { if k.starts_with("PG") && !k.starts_with("Aorta") && k != "PGPASSFILE" { argv.push("-u"); argv.push(k.clone()) } }
     for x in [program, "-h", d.host(), "-p", "${d.record.port}", "-U", d.record.user.clone(), "-d", database.clone()] { argv.push(x.clone()) }
     for q in sql { argv.push("-c"); argv.push(q.clone()) }
     for x in more { argv.push(x.clone()) }
@@ -185,8 +185,8 @@ priv fn env_command(words: Vec<str>, w: Where) -> u8 needs { std.sys.Host } fail
     only_majors(a)?
     if a.majors.len() > 1 { fail base.Stop { code: 2, why: "one major at a time" } }
     let m = a.majors[0]
-    let .Some(d) = postgres.look("${a.at.dir}/$m")? else { fail base.Stop { code: 1, why: "pg$m has not been started yet: pgood start $m" } }
-    if !(d.state is .Running) { note("pg$m is not running: pgood start $m") }
+    let .Some(d) = postgres.look("${a.at.dir}/$m")? else { fail base.Stop { code: 1, why: "pg$m has not been started yet: aorta start $m" } }
+    if !(d.state is .Running) { note("pg$m is not running: aorta start $m") }
     let r = d.record.clone()
     r.database = a.database ?? r.database
     if w.json { say("${std.json.encode(EnvEvent { format: FORMAT, event: "env", PGHOST: d.host(), PGPORT: "${r.port}", PGUSER: r.user.clone(), PGDATABASE: r.database.clone() })}\n") }
@@ -195,7 +195,7 @@ priv fn env_command(words: Vec<str>, w: Where) -> u8 needs { std.sys.Host } fail
 }
 test "a flag for psql is not taken for the program" {
     provide { std.sys.SystemFs } {
-        for (given, answer) in [("-X", "Arguments for psql go after `--`: pgood run -- -X"), ("-X -f /path/t.sql", "pgood run -- -X -f /path/t.sql"), ("./no/such/psql", "there is no"), ("psql", "")] {
+        for (given, answer) in [("-X", "Arguments for psql go after `--`: aorta run -- -X"), ("-X -f /path/t.sql", "aorta run -- -X -f /path/t.sql"), ("./no/such/psql", "there is no"), ("psql", "")] {
             let said = try { let _ = other_psql(.Some(given.clone()), "run")?; "" } catch { base.Stop { why, .. } => why, std.sys.IoError { .. } => "io" }
             assert if answer.is_empty() { said.is_empty() } else { said.contains(answer) }
         }

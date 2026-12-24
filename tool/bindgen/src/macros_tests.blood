@@ -49,7 +49,7 @@ test "macros are functions, and so is what a project adds" {
         std.sys.write_text("$dir/ext/list/list.h", LIST_H)?
         let more = More { headers: ["list/list.h"], include_dirs: ["$dir/ext"], macros: [("ListIsLong", "bool (List *l)"), ("NoSuch", "int (int a)")] }
         let s = Small { headers: [("page.h", PAGE_H)], macros: "18\tchar *NameStr(Name &name)\n\tint Twice(int n)\n18\tint Taken(int n)\n18\tName Same(Name *n)\tquiet\n18\tchar *First(Name *n)\tquiet\n18\tint Half(int a)\tquiet\n", more: more.clone() }
-        assert bind_small(dir, s)? == ["pgood.toml: [bindings] macros: the headers of Postgres 18 have no macro `NoSuch` with arguments"]
+        assert bind_small(dir, s)? == ["aorta.toml: [bindings] macros: the headers of Postgres 18 have no macro `NoSuch` with arguments"]
         assert compile_wrappers(dir, s)? == ""
         assert blood("check", dir)? == ""
         let calls = std.sys.Fs.read_text("$dir/out/src/calls.blood")?
@@ -73,8 +73,8 @@ priv fn refusal(more: More) -> str needs { std.sys.Fs, std.sys.Process, std.sys.
 }
 test "what is wrong in [bindings]" {
     provide { std.sys.Host } {
-        assert refusal(More { headers: ["gone.h"], include_dirs: ["/nowhere"] })? == "pgood.toml: [bindings] headers: `gone.h` is not in DIR/inc or /nowhere"
-        assert refusal(More { macros: [("Unknown", "int (Name *a, Name *b)")] })? == "pgood.toml: [bindings] macros: `Unknown` does not compile as `int (Name *a, Name *b)`"
+        assert refusal(More { headers: ["gone.h"], include_dirs: ["/nowhere"] })? == "aorta.toml: [bindings] headers: `gone.h` is not in DIR/inc or /nowhere"
+        assert refusal(More { macros: [("Unknown", "int (Name *a, Name *b)")] })? == "aorta.toml: [bindings] macros: `Unknown` does not compile as `int (Name *a, Name *b)`"
     }
 }
 /// Blood fails on a service with some 4,085 operations.

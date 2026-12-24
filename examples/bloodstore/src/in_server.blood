@@ -1,12 +1,12 @@
 namespace bloodstore
 
-fn ask(query: str) -> str needs { pgood.testing.Server } fails { pgood.Error } { pgood.testing.Server.value(query)? }
-fn error(query: str) -> str needs { pgood.testing.Server } fails { pgood.Error } { let e = pgood.testing.Server.error(query)?
+fn ask(query: str) -> str needs { aorta.testing.Server } fails { aorta.Error } { aorta.testing.Server.value(query)? }
+fn error(query: str) -> str needs { aorta.testing.Server } fails { aorta.Error } { let e = aorta.testing.Server.error(query)?
     "${e.sqlstate()} ${e.message}" }
 /// How many rows a test makes: `n`, or a tenth and at most 500 where the server keeps no caches and is a hundred times slower.
-fn rows(n: i64) -> i64 needs { pgood.testing.Server } fails { pgood.Error } { if ask("show debug_discard_caches")? == "0" { n } else { std.num.min(n / 10, 500) } }
+fn rows(n: i64) -> i64 needs { aorta.testing.Server } fails { aorta.Error } { if ask("show debug_discard_caches")? == "0" { n } else { std.num.min(n / 10, 500) } }
 
-@pg.test pub fn made_from_arrays() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn made_from_arrays() needs { aorta.testing.Server } fails { aorta.Error } {
     for (query, want) in [
         ("bloodstore('a', 'b')", "\"a\"=>\"b\""), ("bloodstore('a', null)", "\"a\"=>NULL"), ("bloodstore(null, 'b')", "NULL"),
         ("bloodstore('{a,b}'::text[], '{1,NULL}')", "\"a\"=>\"1\", \"b\"=>NULL"), ("bloodstore('{a}'::text[], null)", "\"a\"=>NULL"),
@@ -21,8 +21,8 @@ fn rows(n: i64) -> i64 needs { pgood.testing.Server } fails { pgood.Error } { if
         ("'a'::bloodstore", "42601 syntax error in bloodstore: unexpected end of string")
     ] { assert "$query = ${error("select $query")?}" == "$query = $want" }
 }
-@pg.test pub fn turned_into_rows_and_records() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create type pair as (a int, b text)")?
+@pg.test pub fn turned_into_rows_and_records() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create type pair as (a int, b text)")?
     for (query, want) in [
         ("%# 'a=>1, b=>NULL'::bloodstore", "{{a,1},{b,NULL}}"), ("%# ''::bloodstore", "{}"),
         ("'a=>1, b=>t'::bloodstore::jsonb", "{\"a\": \"1\", \"b\": \"t\"}"), ("bloodstore_to_jsonb_loose('a=>1, b=>t')", "{\"a\": 1, \"b\": true}"),
@@ -31,21 +31,21 @@ fn rows(n: i64) -> i64 needs { pgood.testing.Server } fails { pgood.Error } { if
 }
 
 /// Every function and operator that both have, on the same maps and in the same words. `T` stands for the type's name.
-@pg.test pub fn like_hstore() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn like_hstore() needs { aorta.testing.Server } fails { aorta.Error } {
     if ask("select count(*) from pg_available_extensions where name = 'hstore'")? == "0" { return }
-    pgood.testing.Server.run("create extension hstore")?
-    pgood.testing.Server.run("create type three as (a text, b text, aa text)")?
-    pgood.testing.Server.run("create type many as (a text, n numeric(8, 2), yes bool, d date, j json, l int[], r three)")?
-    pgood.testing.Server.run("create domain named as three check ((value).a is not null)")?
-    pgood.testing.Server.run("select setseed(0.5)")?
-    pgood.testing.Server.run("create temp table word as select n, w from unnest(array['', 'a', 'b', 'é', 'aa', 'ab', '\"', 'null', 'a b', '\\', '=>', ',', '1', '-0.5e3', 't', repeat('long', 100)]) with ordinality u(w, n)")?
+    aorta.testing.Server.run("create extension hstore")?
+    aorta.testing.Server.run("create type three as (a text, b text, aa text)")?
+    aorta.testing.Server.run("create type many as (a text, n numeric(8, 2), yes bool, d date, j json, l int[], r three)")?
+    aorta.testing.Server.run("create domain named as three check ((value).a is not null)")?
+    aorta.testing.Server.run("select setseed(0.5)")?
+    aorta.testing.Server.run("create temp table word as select n, w from unnest(array['', 'a', 'b', 'é', 'aa', 'ab', '\"', 'null', 'a b', '\\', '=>', ',', '1', '-0.5e3', 't', repeat('long', 100)]) with ordinality u(w, n)")?
     let n = rows(3000)?
     // Six keys of sixteen, each once, with values that are NULL now and then.
-    pgood.testing.Server.run("create temp table pairs as select i, array_agg(w) keys, array_agg((select w from word where n = v)) vals
+    aorta.testing.Server.run("create temp table pairs as select i, array_agg(w) keys, array_agg((select w from word where n = v)) vals
         from (select i, w, 1 + floor(random() * 20) v, row_number() over (partition by i order by random()) place from generate_series(1, $n) i, word) x
         where place <= i % 7 group by i")?
     for name in ["hstore", "bloodstore"] {
-        pgood.testing.Server.run("create temp table t_$name as select a.i, $name(a.keys, a.vals) x, $name(b.keys, b.vals) y, b.keys k, a.keys[1] one from pairs a join pairs b on b.i = a.i % ${n - 100} + 7")?
+        aorta.testing.Server.run("create temp table t_$name as select a.i, $name(a.keys, a.vals) x, $name(b.keys, b.vals) y, b.keys k, a.keys[1] one from pairs a join pairs b on b.i = a.i % ${n - 100} + 7")?
     }
     for e in [
         "x::text", "x::text::T", "T_send(x)", "%% x", "%# x", "T(%% x)", "T(%# x)", "akeys(x)", "avals(x)", "array(select skeys(x))", "array(select svals(x))",
@@ -61,20 +61,20 @@ fn rows(n: i64) -> i64 needs { pgood.testing.Server } fails { pgood.Error } { if
 }
 fn of(name: str, e: str) -> str { "select i, (${e.replace("T", name)})::text r from t_$name" }
 /// Assigning to subscripts, on the same maps, and the same mistakes in the same words.
-@pg.test pub fn subscripts_like_hstore() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn subscripts_like_hstore() needs { aorta.testing.Server } fails { aorta.Error } {
     if ask("select count(*) from pg_available_extensions where name = 'hstore'")? == "0" { return }
-    pgood.testing.Server.run("create extension hstore")?
-    pgood.testing.Server.run("select setseed(0.5)")?
-    pgood.testing.Server.run("create temp table input as select i, case when i % 50 > 0 then (select array_agg(array['k' || floor(random() * 12), 'v' || i || n]) from generate_series(1, i % 9) n) end pairs,
+    aorta.testing.Server.run("create extension hstore")?
+    aorta.testing.Server.run("select setseed(0.5)")?
+    aorta.testing.Server.run("create temp table input as select i, case when i % 50 > 0 then (select array_agg(array['k' || floor(random() * 12), 'v' || i || n]) from generate_series(1, i % 9) n) end pairs,
         repeat('k', (i % 3 > 0)::int) || floor(random() * 12) k, nullif('w' || floor(random() * 5), 'w1') w from generate_series(1, ${rows(2000)?}) i")?
     let all: Vec<str> = []
     for name in ["hstore", "bloodstore"] {
         // Of two pairs with one key, hstore does not say which it keeps.
-        pgood.testing.Server.run("create temp table u_$name as select i, k, w, (select $name(array_agg(a), array_agg(b)) from (select distinct on (pairs[n][1]) pairs[n][1] a, pairs[n][2] b from generate_series(1, cardinality(pairs) / 2) n order by pairs[n][1], n) p where pairs is not null) m from input")?
-        pgood.testing.Server.run("update u_$name set m[k] = w, m['both'] = m['k3'] || 'é', m['n'] = i where i % 7 > 0")?
-        pgood.testing.Server.run("update u_$name set m[k] = null, m[k] = 'last' where i % 7 = 0")?
+        aorta.testing.Server.run("create temp table u_$name as select i, k, w, (select $name(array_agg(a), array_agg(b)) from (select distinct on (pairs[n][1]) pairs[n][1] a, pairs[n][2] b from generate_series(1, cardinality(pairs) / 2) n order by pairs[n][1], n) p where pairs is not null) m from input")?
+        aorta.testing.Server.run("update u_$name set m[k] = w, m['both'] = m['k3'] || 'é', m['n'] = i where i % 7 > 0")?
+        aorta.testing.Server.run("update u_$name set m[k] = null, m[k] = 'last' where i % 7 = 0")?
         all.push(ask("select md5(string_agg(coalesce(m::text, 'none'), ';' order by i)) || count(m) || count(m['both']) || count(m[k]) from u_$name")?)
-        pgood.testing.Server.run("create function set_$name() returns text language plpgsql as $$$$ declare h $name; begin h['a'] := 'b'; h['c'] := h['a'] || 1; return h; end $$$$")?
+        aorta.testing.Server.run("create function set_$name() returns text language plpgsql as $$$$ declare h $name; begin h['a'] := 'b'; h['c'] := h['a'] || 1; return h; end $$$$")?
         assert ask("select set_$name()")? == "\"a\"=>\"b\", \"c\"=>\"b1\""
     }
     assert all[0] == all[1]
@@ -84,56 +84,56 @@ fn of(name: str, e: str) -> str { "select i, (${e.replace("T", name)})::text r f
     }
 }
 /// A mistake and the character at which it is, counted from the end, because the names of the types are not equally long.
-fn told_and_where(query: str) -> str needs { pgood.testing.Server } fails { pgood.Error } { let e = pgood.testing.Server.error(query)?
+fn told_and_where(query: str) -> str needs { aorta.testing.Server } fails { aorta.Error } { let e = aorta.testing.Server.error(query)?
     "${e.sqlstate()} ${e.message}, ${if e.cursor == 0 { 0 } else { query.char_count().to_i32() - e.cursor }}" }
 /// A part of a large map is fetched, and all of it is written again.
-@pg.test pub fn subscripts_of_large_maps() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create temp table big (m bloodstore)")?
+@pg.test pub fn subscripts_of_large_maps() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create temp table big (m bloodstore)")?
     for how in ["external", "extended"] {
-        pgood.testing.Server.run("alter table big alter m set storage $how")?
-        pgood.testing.Server.run("insert into big select bloodstore(array_agg('key' || n), array_agg(repeat('é' || n, 300))) from generate_series(1, 1000) n")?
+        aorta.testing.Server.run("alter table big alter m set storage $how")?
+        aorta.testing.Server.run("insert into big select bloodstore(array_agg('key' || n), array_agg(repeat('é' || n, 300))) from generate_series(1, 1000) n")?
     }
     assert ask("select bool_and(m['key500'] = repeat('é500', 300) and m['key1001'] is null) from big")? == "t"
-    pgood.testing.Server.run("update big set m['key500'] = 'x', m['key0'] = null")?
+    aorta.testing.Server.run("update big set m['key500'] = 'x', m['key0'] = null")?
     assert ask("select bool_and(m['key500'] = 'x' and exist(m, 'key0') and cardinality(akeys(m)) = 1001 and m['key501'] = repeat('é501', 300)) from big")? == "t"
 }
 /// Text made of what the syntax is made of: both read it, or both refuse it in the same words.
 @pg.only(min: 16)
-@pg.test pub fn reads_like_hstore() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn reads_like_hstore() needs { aorta.testing.Server } fails { aorta.Error } {
     if ask("select count(*) from pg_available_extensions where name = 'hstore'")? == "0" { return }
-    pgood.testing.Server.run("create extension hstore")?
-    pgood.testing.Server.run("select setseed(0.5)")?
+    aorta.testing.Server.run("create extension hstore")?
+    aorta.testing.Server.run("select setseed(0.5)")?
     let n = rows(20000)?
-    pgood.testing.Server.run("create temp table input as select string_agg(c, '' order by n) s from (
+    aorta.testing.Server.run("create temp table input as select string_agg(c, '' order by n) s from (
         select i, n, (array['a', 'b', '\"', '\\', '=', '>', '=>', ',', ' ', 'é', 'null', e'\\t', '1'])[1 + floor(random() * 13)] c
         from generate_series(1, $n) i, generate_series(1, 9) n where n <= i % 10) x group by i")?
-    pgood.testing.Server.run("create function told(s text, type text) returns text begin atomic select replace(message, type, 'T') from pg_input_error_info(s, type); end")?
+    aorta.testing.Server.run("create function told(s text, type text) returns text begin atomic select replace(message, type, 'T') from pg_input_error_info(s, type); end")?
     assert ask("select count(*) from input where told(s, 'hstore') is distinct from told(s, 'bloodstore')")? == "0"
     assert ask("select bool_and(s::hstore::text = s::bloodstore::text) and count(*) > ${n / 20} from input where told(s, 'hstore') is null")? == "t"
 }
 
 /// Maps with many equals, in every index and join that compares or hashes them.
-@pg.test pub fn sorted_and_hashed() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn sorted_and_hashed() needs { aorta.testing.Server } fails { aorta.Error } {
     assert ask("select bool_and(amvalidate(oid)) and count(*) > 3 from pg_opclass where opcintype = 'bloodstore'::regtype")? == "t"
     let n = rows(5000)?
-    pgood.testing.Server.run("create temp table t as select i, bloodstore(array['n', 'long'], array[(i % ${n / 10})::text, repeat('x', i % 50)]) m from generate_series(1, $n) i")?
-    pgood.testing.Server.run("create index by_order on t (m)")?
-    pgood.testing.Server.run("create index by_hash on t using hash (m)")?
+    aorta.testing.Server.run("create temp table t as select i, bloodstore(array['n', 'long'], array[(i % ${n / 10})::text, repeat('x', i % 50)]) m from generate_series(1, $n) i")?
+    aorta.testing.Server.run("create index by_order on t (m)")?
+    aorta.testing.Server.run("create index by_hash on t using hash (m)")?
     if ask("select count(*) from pg_available_extensions where name = 'amcheck'")? == "1" {
-        pgood.testing.Server.run("create extension amcheck")?
-        pgood.testing.Server.run("select bt_index_parent_check('by_order', true)")?
+        aorta.testing.Server.run("create extension amcheck")?
+        aorta.testing.Server.run("select bt_index_parent_check('by_order', true)")?
     }
     for off in ["enable_indexscan, enable_bitmapscan, enable_indexonlyscan", "enable_seqscan", "enable_hashjoin, enable_hashagg", "enable_mergejoin, enable_sort"] {
-        for s in off.split(", ") { pgood.testing.Server.run("select set_config('$s', 'off', true)")? }
+        for s in off.split(", ") { aorta.testing.Server.run("select set_config('$s', 'off', true)")? }
         assert ask("select count(*) from t where m = 'long=>xxx, n=>3'")? == "10"
         assert ask("select count(distinct m) from t")? == "${n / 10}"
         assert ask("select count(*) from (select m from t group by m) g")? == "${n / 10}"
         assert ask("select count(*) from t a join t b using (m)")? == "${n * 10}"
         assert ask("select count(*) from t where m < 'long=>xxx, n=>3' or m >= 'long=>xxx, n=>3'")? == "$n"
-        for s in off.split(", ") { pgood.testing.Server.run("select set_config('$s', 'on', true)")? }
+        for s in off.split(", ") { aorta.testing.Server.run("select set_config('$s', 'on', true)")? }
     }
 }
-@pg.test pub fn collected() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn collected() needs { aorta.testing.Server } fails { aorta.Error } {
     assert ask("select bloodstore_agg(k, v order by k) from (values ('b', null), ('a', '1'), ('a', '1')) r(k, v)")? == "\"a\"=>\"1\", \"b\"=>NULL"
     assert ask("select bloodstore_agg('a', 'b') filter (where false)")? == "NULL"
     assert error("select bloodstore_agg(null, 'b')")? == "22004 null value not allowed for bloodstore key"
@@ -141,20 +141,20 @@ fn told_and_where(query: str) -> str needs { pgood.testing.Server } fails { pgoo
 }
 /// Workers that each see some of the rows make the same maps as one that sees all.
 @pg.test(conf: "min_parallel_table_scan_size=0, parallel_setup_cost=0, parallel_tuple_cost=0, max_parallel_workers_per_gather=2")
-pub fn collected_in_parallel() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create table many as select i, i % 10 part from generate_series(1, ${rows(50000)?}) i")?
-    pgood.testing.Server.run("analyze many")?
+pub fn collected_in_parallel() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create table many as select i, i % 10 part from generate_series(1, ${rows(50000)?}) i")?
+    aorta.testing.Server.run("analyze many")?
     let query = "select part, bloodstore_agg(i::text, (i * 2)::text) m from many group by part"
-    pgood.testing.Server.run("create temp table shared as $query")?
-    assert pgood.testing.Server.plan(query)?.contains("Partial")
-    pgood.testing.Server.run("set local max_parallel_workers_per_gather = 0")?
+    aorta.testing.Server.run("create temp table shared as $query")?
+    assert aorta.testing.Server.plan(query)?.contains("Partial")
+    aorta.testing.Server.run("set local max_parallel_workers_per_gather = 0")?
     assert ask("select bool_and(a.m = b.m) and count(*) = 10 from shared a join ($query) b using (part)")? == "t"
 }
 /// Lookups in maps that lie outside the row, in pieces, compressed and not. One has more keys than the first piece holds.
-@pg.test pub fn lookups_in_large_maps() needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("create temp table large (n int, plain bloodstore, packed bloodstore)")?
-    pgood.testing.Server.run("alter table large alter plain set storage external")?
-    pgood.testing.Server.run("insert into large select n, m, m from (select n, bloodstore(array_agg('é' || i), array_agg(case when i % 10 > 0 then i || repeat('ü', 100000 / n) end)) m from (values (3), (200), (1000)) s(n), generate_series(1, n) i group by n) x")?
+@pg.test pub fn lookups_in_large_maps() needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("create temp table large (n int, plain bloodstore, packed bloodstore)")?
+    aorta.testing.Server.run("alter table large alter plain set storage external")?
+    aorta.testing.Server.run("insert into large select n, m, m from (select n, bloodstore(array_agg('é' || i), array_agg(case when i % 10 > 0 then i || repeat('ü', 100000 / n) end)) m from (values (3), (200), (1000)) s(n), generate_series(1, n) i group by n) x")?
     assert ask("select bool_and(pg_column_size(plain) > 100000) from large")? == "t"
     for m in ["plain", "packed"] {
         assert ask("select bool_and($m -> ('é' || i) is not distinct from v) and count(*) = 1203 from (select n, $m, (each($m)).* from large) l(n, $m, key, v), lateral substr(key, 2) i")? == "t"
@@ -162,32 +162,32 @@ pub fn collected_in_parallel() needs { pgood.testing.Server } fails { pgood.Erro
     }
 }
 /// The rows of generated maps that a search finds are the same with an index and without. `index` is what follows `using`.
-fn index_and_scan_agree(index: str, operators: [str]) needs { pgood.testing.Server } fails { pgood.Error } {
-    pgood.testing.Server.run("select setseed(0.5)")?
-    pgood.testing.Server.run("create temp table word as select n, w from unnest(array['', 'a', 'b', 'é', 'aa', 'ab', 'null', 'a b', '=>', '1', repeat('long', 100), repeat('long', 100) || '!']) with ordinality u(w, n)")?
+fn index_and_scan_agree(index: str, operators: [str]) needs { aorta.testing.Server } fails { aorta.Error } {
+    aorta.testing.Server.run("select setseed(0.5)")?
+    aorta.testing.Server.run("create temp table word as select n, w from unnest(array['', 'a', 'b', 'é', 'aa', 'ab', 'null', 'a b', '=>', '1', repeat('long', 100), repeat('long', 100) || '!']) with ordinality u(w, n)")?
     let n = rows(1500)?
-    pgood.testing.Server.run("create temp table t as select i, bloodstore(array_agg(w), array_agg((select w from word where n = v))) m, array_agg(w) k
+    aorta.testing.Server.run("create temp table t as select i, bloodstore(array_agg(w), array_agg((select w from word where n = v))) m, array_agg(w) k
         from (select i, w, 1 + floor(random() * 14) v, row_number() over (partition by i order by random()) place from generate_series(1, $n) i, word) x where place <= i % 6 group by i")?
-    pgood.testing.Server.run("insert into t values (0, '', '{}')")?
-    pgood.testing.Server.run("create index on t using $index")?
+    aorta.testing.Server.run("insert into t values (0, '', '{}')")?
+    aorta.testing.Server.run("create index on t using $index")?
     // What to look for: parts of maps that are there, and maps that are not.
-    pgood.testing.Server.run("create temp table wanted as select row_number() over () n, m, k, k[1] one from (
+    aorta.testing.Server.run("create temp table wanted as select row_number() over () n, m, k, k[1] one from (
         select m, k from t where i % 40 = 1 union all select slice(m, k[1:1]), k[1:2] from t where i % 40 = 8 union all select slice(m, k[2:3]) || 'a=>b', k || null from t where i % 60 = 9
         union all values (''::bloodstore, '{}'::text[]), ('', '{NULL}'), ('a=>NULL', '{a,NULL}'), ('none=>1', '{none}'), ('none=>1', '{none,a}')) x")?
     for o in operators {
         let right = match o { "@>" => "w.m", "?" => "w.one", _ => "w.k" }
         let query = "select w.n, array_agg(t.i order by t.i) found from wanted w join t on t.m $o $right group by w.n"
-        pgood.testing.Server.run("set local enable_indexscan = off")?
-        pgood.testing.Server.run("set local enable_bitmapscan = off")?
-        pgood.testing.Server.run("create temp table scanned as $query")?
-        pgood.testing.Server.run("set local enable_bitmapscan = on")?
-        pgood.testing.Server.run("set local enable_seqscan = off")?
+        aorta.testing.Server.run("set local enable_indexscan = off")?
+        aorta.testing.Server.run("set local enable_bitmapscan = off")?
+        aorta.testing.Server.run("create temp table scanned as $query")?
+        aorta.testing.Server.run("set local enable_bitmapscan = on")?
+        aorta.testing.Server.run("set local enable_seqscan = off")?
         assert "$index $o: ${ask("explain (format json) $query")?}".contains("Bitmap Index Scan")
-        pgood.testing.Server.run("create temp table looked_up as $query")?
+        aorta.testing.Server.run("create temp table looked_up as $query")?
         assert "$o: ${ask("select count(*) from scanned full join looked_up using (n, found) where scanned is null or looked_up is null")?}" == "$o: 0"
         assert ask("select count(*) > ${n / 30} from scanned")? == "t"
-        pgood.testing.Server.run("set local enable_seqscan = on")?
-        pgood.testing.Server.run("drop table scanned, looked_up")?
+        aorta.testing.Server.run("set local enable_seqscan = on")?
+        aorta.testing.Server.run("drop table scanned, looked_up")?
     }
-    pgood.testing.Server.run("drop table t, word, wanted")?
+    aorta.testing.Server.run("drop table t, word, wanted")?
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Blood that PGOOD needs, from the commit in ./pin, with a released Blood.
+# Builds the Blood that Aorta needs, from the commit in ./pin, with a released Blood.
 #   SEED=/path/to/blood tool/blood/build.sh [DIR]
 # DIR defaults to .dev/blood-<commit> in this repository. SEED defaults to the `blood` on PATH. BLOOD_JOBS limits the
 # cores. The source stays in DIR/src.

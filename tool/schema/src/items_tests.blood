@@ -17,7 +17,7 @@ priv fn flat(s: str) -> str { std.text.join(s.split("\n").filter { l => !l.start
 
 test "a function with its options, its doc and its arguments" {
     let s = flat(sql_for("/// Twice as much.\n@pg.fn(name: \"double\", immutable, parallel_safe, cost: 5)\npub fn twice(@pg.arg(name: \"value\", default: \"1\") n: i32) -> i64 { 0 }"))
-    assert s.contains("value int4 DEFAULT 1") && s.contains("IMMUTABLE") && s.contains("PARALLEL SAFE") && s.contains("COST 5") && s.contains("STRICT") && s.contains("'entry_pgood_fn_twice'")
+    assert s.contains("value int4 DEFAULT 1") && s.contains("IMMUTABLE") && s.contains("PARALLEL SAFE") && s.contains("COST 5") && s.contains("STRICT") && s.contains("'entry_aorta_fn_twice'")
     assert s.contains("'Twice as much.'")
 }
 test "a function belongs to the schema of its namespace, and to the majors of its gate" {
@@ -41,7 +41,7 @@ test "mistakes have the place of what is wrong" {
     assert sql_for("@pg.fn pub fn a(p: point) { }").starts_with("src/geo.blood:2:20: ")
 }
 test "types, contexts and NULL" {
-    let s = flat(sql_for("@pg.fn pub fn f(cx: pgood.Context, a: [f64], b: pgood.Array<pgood.Text>) -> Vec<Option<str>> { [] }\n@pg.fn pub fn g(a: i32, b: Option<i32>) { }"))
+    let s = flat(sql_for("@pg.fn pub fn f(cx: aorta.Context, a: [f64], b: aorta.Array<aorta.Text>) -> Vec<Option<str>> { [] }\n@pg.fn pub fn g(a: i32, b: Option<i32>) { }"))
     assert s.contains("f(a float8[], b text[]) RETURNS text[]") && s.contains("STRICT")
     assert s.contains("g(a int4, b int4) RETURNS void") && s.split("STRICT").len() == 2
 }
@@ -55,29 +55,29 @@ test "a set is what the last parameter takes" {
     assert s.contains("f(a int4) RETURNS TABLE (n int4, word text)") && s.contains("ROWS 10") && s.contains("g() RETURNS SETOF int8")
 }
 test "a custom type, its classes and its casts" {
-    let made = "@repr(C) @derive(Copy, Ord) pub struct V { a: i64, b: [i16; 3], c: u8, d: bool }\nimpl pgood.InOut for V { }"
+    let made = "@repr(C) @derive(Copy, Ord) pub struct V { a: i64, b: [i16; 3], c: u8, d: bool }\nimpl aorta.InOut for V { }"
     let s = flat(sql_for("@pg.type(name: \"ver\", category: \"V\") @pg.ordered @pg.hashed @pg.cast(inout, from: str, implicit) $made"))
     assert s.contains("CREATE TYPE ver ( INPUT = ver_in, OUTPUT = ver_out, INTERNALLENGTH = 16, ALIGNMENT = double, STORAGE = plain, CATEGORY = 'V' )")
-    assert s.contains("AS 'MODULE_PATHNAME', 'entry_pgood_type_geo_V_in'") && s.contains("DEFAULT FOR TYPE ver USING btree") && s.contains("DEFAULT FOR TYPE ver USING hash")
+    assert s.contains("AS 'MODULE_PATHNAME', 'entry_aorta_type_geo_V_in'") && s.contains("DEFAULT FOR TYPE ver USING btree") && s.contains("DEFAULT FOR TYPE ver USING hash")
     assert s.contains("CREATE CAST (text AS ver) WITH INOUT AS IMPLICIT;")
-    let packed = flat(sql_for("@pg.type @derive(bind.Pack) pub struct P { a: str }\nimpl pgood.InOut for P { }\nimpl pgood.Binary for P { }"))
+    let packed = flat(sql_for("@pg.type @derive(bind.Pack) pub struct P { a: str }\nimpl aorta.InOut for P { }\nimpl aorta.Binary for P { }"))
     assert packed.contains("RECEIVE = p_recv, SEND = p_send, INTERNALLENGTH = VARIABLE, ALIGNMENT = int4, STORAGE = extended")
 }
 priv const TOTAL: str = "pub fn T.step(mut s: T, @pg.arg(name: \"x\") y: f64) { }\npub fn T.combine(mut s: T, o: T) { }\npub fn T.finish(s: T) -> Option<f64> { .None }"
 test "an aggregate is its state and that state's methods" {
     let s = flat(sql_for("@pg.aggregate(name: \"total\", parallel_safe, space: 64) @derive(Copy) pub struct T { n: i64, sum: [f64; 2] }\n$TOTAL"))
     assert s.contains("CREATE AGGREGATE total(x float8) ( SFUNC = total_step, STYPE = internal, SSPACE = 64, FINALFUNC = total_finish, COMBINEFUNC = total_combine, SERIALFUNC = total_serialize, DESERIALFUNC = total_deserialize, PARALLEL = SAFE )")
-    assert s.contains("'entry_pgood_aggregate_geo_T_step'")
+    assert s.contains("'entry_aorta_aggregate_geo_T_step'")
     let ordered = flat(sql_for("@pg.aggregate @derive(Copy) pub struct P { n: i64 }\npub fn P.step(mut s: P, x: i32) { }\npub fn P.finish(move s: P, part: f64) -> i32 { 1 }\npub fn P.inverse(mut s: P, x: i32) { }"))
     assert ordered.contains("an ordered-set aggregate cannot have an `inverse`")
 }
 test "a series is a function that returns a set" {
     let s = flat(sql_for("@pg.series(returns_table: \"n, word\", stable, rows: 9) pub struct WordList { n: i32 }\npub fn WordList.start(line: str) -> WordList { WordList { n: 0 } }\npub fn WordList.next(mut s: WordList) -> Option<(i32, str)> { .None }"))
-    assert s.contains("CREATE FUNCTION word_list(line text) RETURNS TABLE (n int4, word text)") && s.contains("STABLE") && s.contains("ROWS 9") && s.contains("'entry_pgood_series_geo_WordList'")
+    assert s.contains("CREATE FUNCTION word_list(line text) RETURNS TABLE (n int4, word text)") && s.contains("STABLE") && s.contains("ROWS 9") && s.contains("'entry_aorta_series_geo_WordList'")
 }
 test "a trigger function takes nothing in SQL" {
-    let s = flat(sql_for("@pg.trigger(name: \"touch\") pub fn t(e: pgapi.TriggerData, cx: pgood.Context) -> pgood.TriggerResult { .Keep }\n@pg.event_trigger pub fn u(e: pgsys.EventTriggerData) { }"))
-    assert s.contains("CREATE FUNCTION touch() RETURNS trigger LANGUAGE c") && s.contains("'entry_pgood_trigger_t'") && s.contains("CREATE FUNCTION u() RETURNS event_trigger")
+    let s = flat(sql_for("@pg.trigger(name: \"touch\") pub fn t(e: pgapi.TriggerData, cx: aorta.Context) -> aorta.TriggerResult { .Keep }\n@pg.event_trigger pub fn u(e: pgsys.EventTriggerData) { }"))
+    assert s.contains("CREATE FUNCTION touch() RETURNS trigger LANGUAGE c") && s.contains("'entry_aorta_trigger_t'") && s.contains("CREATE FUNCTION u() RETURNS event_trigger")
 }
 
 test "two types of one name are told alone, with both places" {

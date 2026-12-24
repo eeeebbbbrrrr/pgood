@@ -1,14 +1,14 @@
-/// The `pgood` command (06, section 2.2).
-namespace pgood
+/// The `aorta` command (06, section 2.2).
+namespace aorta
 
 @derive(cli.Command)
-@cli.Command(name: "pgood", about: "PostgreSQL extensions in Blood")
+@cli.Command(name: "aorta", about: "PostgreSQL extensions in Blood")
 pub enum Cmd {
     /// Start an extension: a directory with a function, its tests, and what to do next.
     New {
         /// The name of the extension, which is also that of the directory.
         @cli.Command(positional: true) name: str
-        /// The majors that it is for. The default is what `pgood init` has set up.
+        /// The majors that it is for. The default is what `aorta init` has set up.
         @cli.Command(positional: true) majors: Vec<str>
         /// The directory to make it in.
         @cli.Command(short: "C") directory: Option<str>
@@ -36,14 +36,14 @@ pub enum Cmd {
         @cli.Command(positional: true) majors: Vec<str>
         project: InProject
     }
-    /// Build the extension: its library, control file and SQL script, in .pgood/pgNN/out.
+    /// Build the extension: its library, control file and SQL script, in .aorta/pgNN/out.
     Build {
         /// Majors: `17`, `pg17`, `all`, `default`.
         @cli.Command(positional: true) majors: Vec<str>
         release: bool
         project: InProject
     }
-    /// Print what pgood makes from the source: the SQL script, or other parts.
+    /// Print what aorta makes from the source: the SQL script, or other parts.
     Expand {
         /// A major, and parts of the names to show, in any order. Without a name: everything.
         @cli.Command(positional: true) words: Vec<str>
@@ -63,9 +63,9 @@ pub enum Cmd {
         @cli.Command(positional: true) majors: Vec<str>
         /// The pg_config program of the install to use, in place of a registered one.
         pg_config: Option<str>
-        /// Put the version into the library's name, whatever pgood.toml says, so that several versions can be on one server.
+        /// Put the version into the library's name, whatever aorta.toml says, so that several versions can be on one server.
         versioned: bool
-        /// Leave it out, whatever pgood.toml says.
+        /// Leave it out, whatever aorta.toml says.
         no_versioned: bool
         /// Copy with sudo. The build does not use it.
         sudo: bool
@@ -75,15 +75,15 @@ pub enum Cmd {
         dry_run: bool
         project: InProject
     }
-    /// Make an archive for people without pgood: the extension, a script that installs it, and the licenses.
+    /// Make an archive for people without aorta: the extension, a script that installs it, and the licenses.
     Package {
         /// Majors: `17`, `pg17`, `all`, `default`.
         @cli.Command(positional: true) majors: Vec<str>
         /// The pg_config program of the install to build for, in place of a registered one.
         pg_config: Option<str>
-        /// Put the version into the library's name, whatever pgood.toml says, so that several versions can be on one server.
+        /// Put the version into the library's name, whatever aorta.toml says, so that several versions can be on one server.
         versioned: bool
-        /// Leave it out, whatever pgood.toml says.
+        /// Leave it out, whatever aorta.toml says.
         no_versioned: bool
         /// Where the archives go. The default is dist/ in the project.
         @cli.Command(short: "o") out: Option<str>
@@ -140,7 +140,7 @@ pub enum Cmd {
         psql: Option<str>
         at: Where
     }
-    /// Print the variables that lead psql and other clients to this checkout's server, for `eval "$(pgood env)"`.
+    /// Print the variables that lead psql and other clients to this checkout's server, for `eval "$(aorta env)"`.
     Env {
         @cli.Command(positional: true) major: Vec<str>
         at: Where
@@ -151,19 +151,19 @@ pub enum Cmd {
         @cli.Command(positional: true) words: Vec<str>
         /// Show the tests and stop.
         list: bool
-        /// Sessions at once. The default is 4, or `jobs` in pgood.toml.
+        /// Sessions at once. The default is 4, or `jobs` in aorta.toml.
         @cli.Command(short: "j") jobs: Option<u16>
         /// Stop at the first test that does not pass.
         @cli.Command(short: "x") first: bool
         /// The order of the tests. A report prints the seed that it used.
         seed: Option<u32>
-        /// Seconds that one test may take. The default is 30, or `timeout` in pgood.toml.
+        /// Seconds that one test may take. The default is 30, or `timeout` in aorta.toml.
         timeout: Option<u32>
         release: bool
         /// Keep the server's files after the run, also when all is well.
         keep: bool
-        /// A pg_config program. Repeat it for more majors. The default is PGOOD_PG_CONFIG, separated by colons,
-        /// then what `pgood init` registered.
+        /// A pg_config program. Repeat it for more majors. The default is AORTA_PG_CONFIG, separated by colons,
+        /// then what `aorta init` registered.
         pg_config: Vec<str>
         /// The project, in place of the current directory.
         @cli.Command(short: "C") directory: Option<str>
@@ -214,9 +214,9 @@ pub enum Cmd {
         force: bool
         project: InProject
     }
-    /// Show how to use a function, type or constant of Postgres or pgood: its signature, its rules in words, and a call.
+    /// Show how to use a function, type or constant of Postgres or aorta: its signature, its rules in words, and a call.
     Show {
-        /// Names, whole (`table_open`) or in part (`syscache`), or `pgood` for all that it has itself. Also a major.
+        /// Names, whole (`table_open`) or in part (`syscache`), or `aorta` for all that it has itself. Also a major.
         @cli.Command(positional: true) words: Vec<str>
         project: InProject
     }
@@ -225,14 +225,14 @@ pub enum Cmd {
         /// The major whose bindings and mistakes it shows. The default is the project's.
         @cli.Command(positional: true) major: Option<str>
     }
-    /// Look at what pgood needs from this machine, and say how to get what is missing. Its output belongs in bug reports.
+    /// Look at what aorta needs from this machine, and say how to get what is missing. Its output belongs in bug reports.
     Doctor {
         /// One JSON object for each finding, on standard output.
         json: bool
     }
     /// Remove what was built in this project. The next build makes it again.
     Clean {
-        /// In ~/.pgood instead: bindings, downloads, and the servers of checkouts that are gone.
+        /// In ~/.aorta instead: bindings, downloads, and the servers of checkouts that are gone.
         shared: bool
         /// Show what would go, and stop.
         dry_run: bool
@@ -243,15 +243,15 @@ pub enum Cmd {
 pub fn main() -> u8 {
     provide { std.sys.Host, std.sys.ProcSys, std.tasks.PoolTasks } {
         if std.sys.Env.arg(0) is .Some(a) && a == "help" { return help() }
-        cli.run_as<Cmd>("pgood", "pgood ${base.VERSION}") { cmd => dispatch(cmd) }
+        cli.run_as<Cmd>("aorta", "aorta ${base.VERSION}") { cmd => dispatch(cmd) }
     }
 }
-/// `pgood help test` is `pgood test --help`.
+/// `aorta help test` is `aorta test --help`.
 priv fn help() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let all = std.os.args_bytes()
     let words = all[1..all.len()].to_vec()
     let flag = std.bytes.Bytes.new(); flag.push_str("--help"); words.push(flag)
-    try { let _ = cli.parse_versioned_bytes<Cmd>("pgood", "pgood ${base.VERSION}", words)?; 0 } catch { u => cli.report(u) }
+    try { let _ = cli.parse_versioned_bytes<Cmd>("aorta", "aorta ${base.VERSION}", words)?; 0 } catch { u => cli.report(u) }
 }
 
 /// What follows `--` is for psql. The parser puts it at the end of the words.
@@ -326,11 +326,11 @@ priv fn test_command(p: project.Project, s: project.Selection, o: Options, confi
     let ended: Vec<(u32, bool)> = []
     for m in s.majors {
         let these = found.filter { i => i.major == m }
-        if these.is_empty() { fail base.Stop { code: 3, why: "no install of Postgres $m: set it up with: pgood init $m" } }
+        if these.is_empty() { fail base.Stop { code: 3, why: "no install of Postgres $m: set it up with: aorta init $m" } }
         // A major that does not build is a failure like others: the rest still run.
         let instead = ""
         let good = one_major(p, mut w, chosen, s, o, paths, these[0]) catch {
-            base.Stop { code: 1, why } => { note("pgood: $why"); instead = "did not run"; false }
+            base.Stop { code: 1, why } => { note("aorta: $why"); instead = "did not run"; false }
             project.Faults { all } => {
                 instead = if (all.any { f => f.why.starts_with("Postgres refused this") }) { "cannot be created" } else { "does not compile" }
                 for f in all { faults.push((m, f.clone())) }
@@ -373,7 +373,7 @@ priv fn one_major(p: project.Project, mut w: project.Projected, chosen: Vec<u64>
     }
 }
 priv fn tested(p: project.Project, w: project.Projected, m: project.Plan, chosen: Vec<u64>, s: project.Selection, o: Options, paths: base.Paths, i: postgres.Install) -> bool needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, project.Faults, std.sys.IoError } {
-    let home = "${p.root}/.pgood/pg${i.major}"
+    let home = "${p.root}/.aorta/pg${i.major}"
     let bindings = project.bindings(paths, i, p.settings.more)?
     std.sys.Fs.with_lock(project.lock_for(p, i.major, true)?, .Exclusive) {
         let ws = project.assemble(p, m, paths, bindings)?
@@ -398,17 +398,17 @@ priv fn tested(p: project.Project, w: project.Projected, m: project.Plan, chosen
         let _ = image.prepare(i)?
         image.add(b.library, b.files)?
         let tests = b.tests.replace(":library", "'$$libdir/${p.settings.control.library_file()}'")
-        let faults = testing.faults_of(std.sys.Env.var("PGOOD_FAULTS") ?? "")          // ours: 06, section 10
+        let faults = testing.faults_of(std.sys.Env.var("AORTA_FAULTS") ?? "")          // ours: 06, section 10
         // One server after the other, so that memory use stays bounded.
         let n: u64 = 0
         for (wanted_conf, some_tests) in testing.groups(w.items, order, i.major) {
             n += 1
             let conf = wanted_conf.clone()
-            for s in (std.sys.Env.var("PGOOD_CONF") ?? "").split_whitespace() { conf.push(s.clone()) }      // ours: 06, section 14
+            for s in (std.sys.Env.var("AORTA_CONF") ?? "").split_whitespace() { conf.push(s.clone()) }      // ours: 06, section 14
             // The other groups still run. What this one has is reported as not run.
             let server = postgres.start(paths, i, image, "$home/test/$n", o.sessions, conf) catch { base.Stop { why, .. } => {
                 if project.refused_default(why, w, m) is .Some(f) { fail project.Faults { all: [f] } }
-                note("pgood: $why")
+                note("aorta: $why")
                 continue
             }, _ => ? }
             defer server.stop()

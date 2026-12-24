@@ -119,17 +119,17 @@ test "functions, macros, globals and constants" {
         assert std.sys.Fs.read_text("${t.path()}/out/src/constants.blood")? == "namespace pgsys\npub const BIG: i64 = 4294967296\npub const LIMIT: i32 = 5\npub const NEGATIVE: i32 = -3\npub const SHIFTED: i32 = 20\npub const RED: u32 = 1\npub const BLUE: u32 = 2\n"
         assert missing(std.sys.Fs.read_text("${t.path()}/out/shims.c")?, """
             extern void author(Oid table);
-            ErrorData *pgsys_by_value(const Pair *a0, Oid a1, uint64 *r) { PGOOD_WRAP(static Pair v; v = by_value(*a0, a1); *r = (uint64) &v); }
-            ErrorData *pgsys_find(uint64 a0, uint64 a1, uint64 *r) { PGOOD_WRAP(*r = (uint64) find((const Pair *) a0, (const char *) a1)); }
-            ErrorData *pgsys_go(void) { PGOOD_WRAP(go()); }
-            ErrorData *pgsys_half(float a0, bool a1, double *r) { PGOOD_WRAP(*r = half((float) a0, (bool) a1)); }
+            ErrorData *pgsys_by_value(const Pair *a0, Oid a1, uint64 *r) { AORTA_WRAP(static Pair v; v = by_value(*a0, a1); *r = (uint64) &v); }
+            ErrorData *pgsys_find(uint64 a0, uint64 a1, uint64 *r) { AORTA_WRAP(*r = (uint64) find((const Pair *) a0, (const char *) a1)); }
+            ErrorData *pgsys_go(void) { AORTA_WRAP(go()); }
+            ErrorData *pgsys_half(float a0, bool a1, double *r) { AORTA_WRAP(*r = half((float) a0, (bool) a1)); }
             uint32 pgsys_small(int32 a0) { return small((int) a0); }
             int32 pgsys_pending(void) { return pending; }
-            ErrorData *pgsys_TWICE(int32 a0, int32 *r) { PGOOD_WRAP(*r = TWICE(((int) a0))); }
-            ErrorData *pgsys_LENGTH(uint64 a0, uint32 *r) { PGOOD_WRAP(*r = LENGTH(((Bits *) a0))); }
-            ErrorData *pgsys_NOTHING(void) { PGOOD_WRAP(NOTHING()); }
-            ErrorData *pgsys_COUNTER(uint64 *r) { PGOOD_WRAP(*r = (uint64) ({ int * v = COUNTER; v; })); }
-            ErrorData *pgsys_author(Oid a0) { PGOOD_WRAP(author(a0)); }
+            ErrorData *pgsys_TWICE(int32 a0, int32 *r) { AORTA_WRAP(*r = TWICE(((int) a0))); }
+            ErrorData *pgsys_LENGTH(uint64 a0, uint32 *r) { AORTA_WRAP(*r = LENGTH(((Bits *) a0))); }
+            ErrorData *pgsys_NOTHING(void) { AORTA_WRAP(NOTHING()); }
+            ErrorData *pgsys_COUNTER(uint64 *r) { AORTA_WRAP(*r = (uint64) ({ int * v = COUNTER; v; })); }
+            ErrorData *pgsys_author(Oid a0) { AORTA_WRAP(author(a0)); }
         """) == []
         assert missing(std.sys.Fs.read_text("${t.path()}/out/src/globals.blood")?, """
             @c_symbol("counter") fn counter() -> std.ffi.MutPtr<i32>;

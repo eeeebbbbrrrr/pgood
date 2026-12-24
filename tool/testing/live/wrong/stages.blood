@@ -4,7 +4,7 @@ namespace wrong
 @pg.fn pub fn second(n: i32) -> i64 { n }
 @pg.type(owned: NewWord) @derive(Copy) pub struct Word { pub a: view str }
 pub struct NewWord { pub a: str }
-fn builds(cx: pgood.Context) -> bool needs { pgood.Mem } fails { pgood.Error } { let b = Word.builder(cx, 8)?; b.finish()?; true }
+fn builds(cx: aorta.Context) -> bool needs { aorta.Mem } fails { aorta.Error } { let b = Word.builder(cx, 8)?; b.finish()?; true }
 @pg.fn pub fn third(n: i32) -> i32 { missing(n) }
 
 // check src/wrong.blood:3:8: @pg.fn has no `stabel`. Did you mean `stable`? [PG0102]

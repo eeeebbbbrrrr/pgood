@@ -137,10 +137,10 @@ priv fn one(mut c: pg.Conn, index: u64, name: str, isolated: bool, limit_ms: u64
         let r: Result<(), pg.Error> = try {
             let _ = c.simple_query("set application_name = '$name'; set statement_timeout = $limit_ms")?
             // The query that asks can itself be in a hook of the extension, so what counts is what the test adds.
-            first = cell(c.simple_query("select pgood_tests.pgood_left_behind()")?[0].rows[0], 0)
-            if isolated { let _ = c.simple_query("call pgood_tests.\"$name\"()")? } else {
+            first = cell(c.simple_query("select aorta_tests.aorta_left_behind()")?[0].rows[0], 0)
+            if isolated { let _ = c.simple_query("call aorta_tests.\"$name\"()")? } else {
                 let _ = c.simple_query("begin")?
-                let _ = c.simple_query("select pgood_tests.\"$name\"()")?
+                let _ = c.simple_query("select aorta_tests.\"$name\"()")?
             }
             ()
         }
@@ -151,7 +151,7 @@ priv fn one(mut c: pg.Conn, index: u64, name: str, isolated: bool, limit_ms: u64
     if !(ending is .Lost { .. }) {
         let r: Result<str, pg.Error> = try {
             let _ = c.simple_query("rollback")?
-            let r = c.simple_query("select pgood_tests.pgood_left_behind()")?
+            let r = c.simple_query("select aorta_tests.aorta_left_behind()")?
             cell(r[0].rows[0], 0)
         }
         match r {

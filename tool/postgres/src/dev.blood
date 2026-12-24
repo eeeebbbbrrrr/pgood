@@ -1,4 +1,4 @@
-/// The development servers of a checkout, one for each major: ~/.pgood/instances/NAME-ID/MAJOR (06, section 5.5).
+/// The development servers of a checkout, one for each major: ~/.aorta/instances/NAME-ID/MAJOR (06, section 5.5).
 /// Each has its own image, data, log and port, so two checkouts of one extension never see each other.
 namespace postgres
 
@@ -73,7 +73,7 @@ pub fn join_conf(old: Vec<str>, new: Vec<str>) -> Vec<str> fails { base.Stop } {
         let good = !name.is_empty()
         for c in std.bytes.of_str(name) { if !letter(c) && c != '.' { good = false } }
         if !good { fail base.Stop { code: 2, why: "`$s` is not a setting: write it as name=value" } }
-        if name == "port" || name == "data_directory" || name == "unix_socket_directories" { fail base.Stop { code: 2, why: "pgood chooses `$name` itself" } }
+        if name == "port" || name == "data_directory" || name == "unix_socket_directories" { fail base.Stop { code: 2, why: "aorta chooses `$name` itself" } }
         out = out.filter { o => !o.starts_with("$name=") }
         let value = s[at + 1..s.len()].trim().clone()
         if !value.is_empty() { out.push("$name=$value") }
@@ -82,7 +82,7 @@ pub fn join_conf(old: Vec<str>, new: Vec<str>) -> Vec<str> fails { base.Stop } {
 }
 /// The server's own configuration file. It reads the one in the data directory first; ALTER SYSTEM still wins over both.
 pub fn conf_text(dir: str, r: Record) -> str {
-    let out = "# Written by pgood at every start. Change it with: pgood restart --conf name=value\ninclude ${quoted("$dir/data/postgresql.conf")}\n"
+    let out = "# Written by aorta at every start. Change it with: aorta restart --conf name=value\ninclude ${quoted("$dir/data/postgresql.conf")}\n"
     let all: Vec<str> = ["listen_addresses=${if r.tcp { "localhost" } else { "" }}", "port=${r.port}", "unix_socket_directories=${r.socket}", "unix_socket_permissions=0700", "fsync=off", "log_line_prefix=%m [%p] "]
     for s in r.conf { all.push(s.clone()) }
     for s in all { let at = s.find("=") ?? 0; out.push("${s[0..at]} = ${quoted(s[at + 1..s.len()])}\n") }
@@ -117,7 +117,7 @@ priv fn free(port: u16, again: bool) -> bool needs { std.sys.Net } {
 /// A socket's path has room for 103 bytes.
 priv fn socket_dir(p: base.Paths) -> str needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
     let near = "${p.shared}/run"
-    let dir = if near.len() + "/.s.PGSQL.27999".len() <= 103 { near } else { "/tmp/pgood-${std.os.current_euid() ?? 0}" }
+    let dir = if near.len() + "/.s.PGSQL.27999".len() <= 103 { near } else { "/tmp/aorta-${std.os.current_euid() ?? 0}" }
     if !std.sys.Fs.exists(dir)? { std.sys.Fs.create_dir_mode(dir, 0o700) catch { std.sys.IoError { kind: .Exists, .. } => {}, _ => ? } }
     // In /tmp someone else could have made it. Only its owner can list a directory with this mode.
     let s = std.sys.Fs.lstat(dir)?
@@ -126,7 +126,7 @@ priv fn socket_dir(p: base.Paths) -> str needs { std.sys.Fs } fails { base.Stop,
     dir
 }
 
-/// What to give join_conf so that settings which came from pgood.toml go when they leave it. `names`: those it had.
+/// What to give join_conf so that settings which came from aorta.toml go when they leave it. `names`: those it had.
 pub fn renewed(names: Vec<str>, now: Vec<str>) -> Vec<str> {
     let out = now.clone()
     for n in names { if !(now.any { s => s.starts_with("$n=") }) { out.push("$n=") } }
@@ -152,7 +152,7 @@ priv fn launch(p: base.Paths, at: Place, i: Install, conf: Vec<str>, avoid: Vec<
         let was = look(dir)?
         match was {
             .Some(d) if d.state is .Running => {
-                if !conf.is_empty() && join_conf(d.record.conf, conf)? != d.record.conf { fail base.Stop { code: 2, why: "pg${i.major} is running with other settings. To apply yours: pgood restart ${i.major} --conf name=value" } }
+                if !conf.is_empty() && join_conf(d.record.conf, conf)? != d.record.conf { fail base.Stop { code: 2, why: "pg${i.major} is running with other settings. To apply yours: aorta restart ${i.major} --conf name=value" } }
                 (Started { dev: d.clone(), fresh: false }, d.record.conf.clone())
             }
             _ => begin(p, at, i, conf, avoid, dir, was)?
@@ -163,7 +163,7 @@ priv fn begin(p: base.Paths, at: Place, i: Install, conf: Vec<str>, avoid: Vec<u
     let before: Vec<str> = []
     let port: u16 = 0
     match was { .Some(d) => { before = d.record.conf.clone(); port = d.record.port }, .None => {} }
-    if was.is_none() && std.sys.Fs.exists("$dir/data")? { fail base.Stop { code: 2, why: "$dir/data was not made by pgood, so pgood does not start it. Move it away" } }
+    if was.is_none() && std.sys.Fs.exists("$dir/data")? { fail base.Stop { code: 2, why: "$dir/data was not made by aorta, so aorta does not start it. Move it away" } }
     let image = image_of(i, "$dir/image")
     let _ = image.prepare(i)?
     let config = if std.sys.Fs.exists("${p.shared}/config.toml")? { base.read("${p.shared}/config.toml")? } else { "" }
@@ -229,7 +229,7 @@ priv fn settle(p: base.Paths, at: Place, i: Install, conf: Vec<str>, first: Star
         let r = s.dev.record.clone()
         r.conf = before.clone()
         std.sys.Fs.write_atomic("${s.dev.dir}/server.json", std.json.encode(r))?
-        fail base.Stop { code: 1, why: "pg${i.major} did not start. The end of ${s.dev.log()}:\n${last_lines(log, 8)}${if conf.is_empty() { "" } else { "\nThe new settings are not kept: pgood start ${i.major} goes on with the old ones" }}" }
+        fail base.Stop { code: 1, why: "pg${i.major} did not start. The end of ${s.dev.log()}:\n${last_lines(log, 8)}${if conf.is_empty() { "" } else { "\nThe new settings are not kept: aorta start ${i.major} goes on with the old ones" }}" }
     }
     if s.fresh { furnish(s.dev) catch { e => fail base.Stop { code: 1, why: "pg${i.major}: ${std.text.show(e)}" } } }
     s
@@ -263,7 +263,7 @@ pub fn stop_dev(dir: str, signal: i32) -> Option<Dev> needs { std.sys.Host } fai
             std.sys.Process.kill(d.pid.to_u64(), signal) catch { _ => {} }
             let n: u64 = 0
             while is_ours(d.pid, dir) {
-                if n == 1200 { fail base.Stop { code: 1, why: "pg${d.record.major} (PID ${d.pid}) still runs after a minute. Try: pgood stop ${d.record.major} --mode immediate" } }
+                if n == 1200 { fail base.Stop { code: 1, why: "pg${d.record.major} (PID ${d.pid}) still runs after a minute. Try: aorta stop ${d.record.major} --mode immediate" } }
                 n += 1
                 std.sys.Clock.sleep(std.time.millis(50))
             }
@@ -272,7 +272,7 @@ pub fn stop_dev(dir: str, signal: i32) -> Option<Dev> needs { std.sys.Host } fai
     }?
 }
 
-/// For `pgood run`: puts a built extension into this checkout's own image. Sessions that start from now on load it. A
+/// For `aorta run`: puts a built extension into this checkout's own image. Sessions that start from now on load it. A
 /// library in shared_preload_libraries needs a restart.
 pub fn add_to_dev(at: Place, i: Install, library: str, extension: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
     let dir = "${at.dir}/${i.major}"

@@ -3,18 +3,18 @@ namespace index
 test "docs/reference.md is what the sources say, and leaves nothing out" {
     provide { std.sys.Host } {
         let x = Names {}
-        for f in base.files_in("../runtime/pgood")? { x.read(f, base.read("../runtime/pgood/$f")?, false) }
+        for f in base.files_in("../runtime/aorta")? { x.read(f, base.read("../runtime/aorta/$f")?, false) }
         // A new name goes into SECTIONS or INNER, in reference.blood.
         assert std.text.join(x.unlisted(), " ") == ""
         assert std.text.join(x.untold(), " ") == ""
-        // If this fails: `pgood show pgood > docs/reference.md`
+        // If this fails: `aorta show aorta > docs/reference.md`
         assert base.read("../docs/reference.md")?.trim() == x.reference().trim()
     }
 }
 test "a signature on the page has its closures, and code in a comment stays code" {
     let x = Names {}
     x.read("a.blood", """
-        namespace pgood
+        namespace aorta
         /// Runs it:
         ///
         ///     cx.scratch() { a => () }?

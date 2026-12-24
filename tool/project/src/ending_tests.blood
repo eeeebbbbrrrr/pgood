@@ -2,17 +2,17 @@ namespace project
 
 priv const PGAPI: str = """
     pub service Transaction {
-        fn SPI_connect() -> (i32, Spi) from {} fails { pgood.Error };
-        fn SPI_finish(move spi: Spi) -> i32 fails { pgood.Error };
-        fn SearchSysCache1(id: i32, key: pgsys.Datum) -> Option<SysCache> fails { pgood.Error };
+        fn SPI_connect() -> (i32, Spi) from {} fails { aorta.Error };
+        fn SPI_finish(move spi: Spi) -> i32 fails { aorta.Error };
+        fn SearchSysCache1(id: i32, key: pgsys.Datum) -> Option<SysCache> fails { aorta.Error };
         fn ReleaseSysCache(move tuple: SysCache);
         fn table_close_any(move relation: Table<AnyLock>, lockmode: i32);
     }
     pub layer Transaction.Live for Transaction {
-        fn SPI_finish(move spi: Spi) -> i32 fails { pgood.Error } {
+        fn SPI_finish(move spi: Spi) -> i32 fails { aorta.Error } {
         }
     }
-    pub fn table_open<L: LockMode + std.Copy>(relationId: pgsys.Oid, lockmode: L) -> Table<L> from {} needs { Transaction } fails { pgood.Error } {
+    pub fn table_open<L: LockMode + std.Copy>(relationId: pgsys.Oid, lockmode: L) -> Table<L> from {} needs { Transaction } fails { aorta.Error } {
     pub fn table_close<L: std.Copy, M: LockMode + std.Copy>(move relation: Table<L>, lockmode: M) needs { Transaction } {
     pub fn count(a: i32) -> i64 {
     """
@@ -35,8 +35,8 @@ priv const PARTS: str = """
     pub bundle Backend = { Backend_1.Live }
     pub fn Backend.begin(n: i32) -> Batch from {} needs { Backend } { Backend_1.begin(n) }
     pub fn Backend.end(move batch: Batch) needs { Backend } { Backend_1.end(move batch) }
-    pub fn Transaction.SPI_connect() -> (i32, Spi) from {} needs { Transaction } fails { pgood.Error } { Transaction_1.SPI_connect()? }
-    pub fn Transaction.SPI_execute(src: CString, tcount: i64, spi: Spi) -> i32 needs { Transaction } fails { pgood.Error } { Transaction_1.SPI_execute(src, tcount, spi)? }
+    pub fn Transaction.SPI_connect() -> (i32, Spi) from {} needs { Transaction } fails { aorta.Error } { Transaction_1.SPI_connect()? }
+    pub fn Transaction.SPI_execute(src: CString, tcount: i64, spi: Spi) -> i32 needs { Transaction } fails { aorta.Error } { Transaction_1.SPI_execute(src, tcount, spi)? }
     """
 priv fn worded(move code: str, move why: str, move text: str) -> Fault { with_call(Fault { file: "src/a.blood", line: 1, col: (text.find("pgapi") ?? 0) + 1, code, why, text }, PARTS) }
 

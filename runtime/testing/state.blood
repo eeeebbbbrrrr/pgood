@@ -1,9 +1,9 @@
 /// What the runner asks after each test: whether anything that belongs to the call was left behind.
-namespace pgood
+namespace aorta
 
-/// Memory contexts under `c` whose name starts with "pgood".
+/// Memory contexts under `c` whose name starts with "aorta".
 pub fn contexts_under(c: std.ffi.MutPtr<pgsys.MemoryContextData>) -> i64 needs { std.Unsafe } {
-    let n: i64 = if c_text(c.read().name.raw()).starts_with("pgood") { 1 } else { 0 }
+    let n: i64 = if c_text(c.read().name.raw()).starts_with("aorta") { 1 } else { 0 }
     let child = c.read().firstchild
     while !child.is_null() { n = n + contexts_under(child)
         child = child.read().nextchild }

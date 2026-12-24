@@ -158,7 +158,7 @@ priv fn Reading.declaration(mut r: Reading, run: Run, doc: str, gate: Gate) {
     }
     let inside = match kind { .Function(s) => s.params.any { p => !p.notes.is_empty() }, .Struct { fields: m, .. } | .Enum { variants: m, .. } | .Service { operations: m, .. } => m.any { x => !x.notes.is_empty() }, _ => false }
     if notes.is_empty() && !inside && !(public && place != "service") { return }
-    if !public { r.wrong(k + 1, UNFIT, "`$name` must be `pub`: the code that pgood writes for it is in another package") }
+    if !public { r.wrong(k + 1, UNFIT, "`$name` must be `pub`: the code that aorta writes for it is in another package") }
     r.items.push(Item { path: "${r.space}.$name", namespace_: r.space.clone(), kind, doc: doc.clone(), gate, notes, span: head, attributes: r.attributes(run) })
 }
 priv fn Reading.attributes(r: Reading, run: Run) -> Vec<str> {
@@ -170,7 +170,7 @@ priv fn Reading.attributes(r: Reading, run: Run) -> Vec<str> {
     }
     out
 }
-/// `impl pgood.InOut for Point`, from the token `impl`.
+/// `impl aorta.InOut for Point`, from the token `impl`.
 priv fn Reading.implementation(mut r: Reading, i: u64, gate: Gate) {
     let (of, at) = r.path(i + 1)
     if r.l.is(at, "<") { at = (r.l.type_arguments(at) ?? at) + 1 }
@@ -307,4 +307,4 @@ pub fn Reading.leftovers(mut r: Reading) {
     }
 }
 /// Whether a function with such a parameter is called for a NULL.
-pub fn TypeText.sees_null(t: TypeText) -> bool { t.text.starts_with("Option<") || t.text == "pgood.Any" || t.text == "[pgood.Any]" }
+pub fn TypeText.sees_null(t: TypeText) -> bool { t.text.starts_with("Option<") || t.text == "aorta.Any" || t.text == "[aorta.Any]" }

@@ -1,4 +1,4 @@
-namespace pgood
+namespace aorta
 
 test "each finding has its fix below it" {
     assert line_for(seen("ok", "clang", "17", "")) == "ok       clang      17\n"

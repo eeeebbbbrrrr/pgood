@@ -1,17 +1,17 @@
 /// Correct uses of Postgres that the compiler has to accept. ../src/typed.blood has more, which also run.
 namespace refused
 
-pub fn insert_under_its_lock(oid: pgsys.Oid, t: view pgapi.HeapTuple) needs { pgapi.Transaction } fails { pgood.Error } {
+pub fn insert_under_its_lock(oid: pgsys.Oid, t: view pgapi.HeapTuple) needs { pgapi.Transaction } fails { aorta.Error } {
     let r = pgapi.table_open(oid, pgapi.RowExclusiveLock {})?
     defer pgapi.table_close(move r, pgapi.RowExclusiveLock {})
     pgapi.Transaction.CatalogTupleInsert(r.row_exclusive(), t)?
 }
-pub fn insert_under_a_stronger_lock(oid: pgsys.Oid, t: view pgapi.HeapTuple) needs { pgapi.Transaction } fails { pgood.Error } {
+pub fn insert_under_a_stronger_lock(oid: pgsys.Oid, t: view pgapi.HeapTuple) needs { pgapi.Transaction } fails { aorta.Error } {
     let r = pgapi.table_open(oid, pgapi.AccessExclusiveLock {})?
     defer pgapi.table_close(move r, pgapi.NoLock {})
     pgapi.Transaction.CatalogTupleInsert(r.row_exclusive(), t)?
 }
-pub fn change_a_page(r: view pgapi.Relation) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+pub fn change_a_page(r: view pgapi.Relation) needs { pgapi.Transaction, pgapi.Backend } fails { aorta.Error } {
     let b = pgapi.Transaction.ReadBuffer(r, 0)?
     defer pgapi.Transaction.ReleaseBuffer(move b)
     let l = pgapi.Backend.LockBufferExclusive(mut b)?
@@ -20,24 +20,24 @@ pub fn change_a_page(r: view pgapi.Relation) needs { pgapi.Transaction, pgapi.Ba
     let _ = pgapi.Backend.BufferGetLSNAtomic(l.share())?
     let _ = pgapi.Backend.BufferGetBlockNumber(l.buffer())?
 }
-pub fn a_strategy(kind: u32, cx: view pgapi.MemoryContext, r: view pgapi.Relation) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+pub fn a_strategy(kind: u32, cx: view pgapi.MemoryContext, r: view pgapi.Relation) needs { pgapi.Transaction, pgapi.Backend } fails { aorta.Error } {
     let .Some(s) = pgapi.Backend.GetAccessStrategy(kind, cx)? else { return }
     defer pgapi.Backend.FreeAccessStrategy(move s)
     let b = pgapi.Transaction.ReadBufferExtended(r, 0, 0, 0, .Some(s.strategy()))?
     pgapi.Transaction.ReleaseBuffer(move b)
 }
-pub fn all_rows(s: view pgapi.TableScanDesc, mut slot: pgapi.Exclusive<pgapi.TupleTableSlot>, null: view pgapi.bool_pointer) -> i32 needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+pub fn all_rows(s: view pgapi.TableScanDesc, mut slot: pgapi.Exclusive<pgapi.TupleTableSlot>, null: view pgapi.bool_pointer) -> i32 needs { pgapi.Transaction, pgapi.Backend } fails { aorta.Error } {
     let n: i32 = 0
     while pgapi.Transaction.table_scan_getnextslot(s, 1, mut slot)? is .Some(row) { let _ = pgapi.Backend.slot_getattr(row, 1, null)?
         n += 1 }
     n
 }
-pub fn roll_back_if_the_release_fails() needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error } {
+pub fn roll_back_if_the_release_fails() needs { pgapi.Transaction, pgsys.Raw } fails { aorta.Error } {
     let s = pgapi.Transaction.BeginInternalSubTransaction(.None)?
     if pgapi.Transaction.ReleaseCurrentSubTransaction_or_back(move s) is .Some((back, e)) { pgapi.Transaction.RollbackAndReleaseCurrentSubTransaction(move back)?
-        pgood.recover(e)? }
+        aorta.recover(e)? }
 }
-pub fn a_record(mut b: pgapi.Buffer) needs { pgapi.Backend } fails { pgood.Error } {
+pub fn a_record(mut b: pgapi.Buffer) needs { pgapi.Backend } fails { aorta.Error } {
     let locked = pgapi.Backend.LockBufferExclusive(mut b)?
     {
         errdefer pgapi.Backend.LockBufferUnlockExclusive(move locked)
@@ -51,25 +51,25 @@ pub fn a_record(mut b: pgapi.Buffer) needs { pgapi.Backend } fails { pgood.Error
 }
 /// Blood 0.0.19 refuses to end what a pattern took out of a borrowing answer, unless a function got the whole answer.
 fn unlocked(move page: Option<pgapi.BufferExclusive>) -> bool needs { pgapi.Backend } { match move page { .Some(l) => { pgapi.Backend.LockBufferUnlockExclusive(move l); true }, .None => false } }
-pub fn page_if_nobody_has_it(mut b: pgapi.Buffer) -> bool needs { pgapi.Backend } fails { pgood.Error } { unlocked(pgapi.Backend.ConditionalLockBuffer(mut b)?) }
-pub fn only_if_it_got_the_lock(lock: view pgapi.LWLock) -> bool needs { pgapi.Backend } fails { pgood.Error } {
+pub fn page_if_nobody_has_it(mut b: pgapi.Buffer) -> bool needs { pgapi.Backend } fails { aorta.Error } { unlocked(pgapi.Backend.ConditionalLockBuffer(mut b)?) }
+pub fn only_if_it_got_the_lock(lock: view pgapi.LWLock) -> bool needs { pgapi.Backend } fails { aorta.Error } {
     let .Some(held) = pgapi.Backend.LWLockConditionalAcquire(lock, 0)? else { return false }
     pgapi.Backend.LWLockRelease(move held)?
     true
 }
-pub fn queries(sql: view pgapi.CString) -> i32 needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+pub fn queries(sql: view pgapi.CString) -> i32 needs { pgapi.Transaction, pgapi.Backend } fails { aorta.Error } {
     let (_, spi) = pgapi.Transaction.SPI_connect()?
     defer pgapi.Backend.SPI_finish(move spi)?
     pgapi.Transaction.SPI_execute(sql, true, 0, spi)? + pgapi.Transaction.SPI_execute_with_args(sql, 0, .None, .None, .None, true, 0, spi)?
 }
 /// A worker has no transaction until it starts one.
-pub fn a_worker(name: view pgapi.CString) needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+pub fn a_worker(name: view pgapi.CString) needs { pgapi.Backend, pgsys.Raw } fails { aorta.Error } {
     pgapi.Backend.BackgroundWorkerInitializeConnection(.Some(name), .None, 0)?
     let begun = pgapi.Backend.StartTransactionCommand()?
     pgapi.Backend.CommitTransactionCommand(move begun)?
 }
-pub fn waits(latch: pgapi.Lasting<pgapi.Latch>) -> i32 needs { pgapi.Backend } fails { pgood.Error } { pgapi.Backend.WaitLatch(.Some(latch), 1, 0, 0)? }
-pub fn all_catalog_rows(oid: pgsys.Oid, cx: view pgapi.MemoryContext) -> i32 needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+pub fn waits(latch: pgapi.Lasting<pgapi.Latch>) -> i32 needs { pgapi.Backend } fails { aorta.Error } { pgapi.Backend.WaitLatch(.Some(latch), 1, 0, 0)? }
+pub fn all_catalog_rows(oid: pgsys.Oid, cx: view pgapi.MemoryContext) -> i32 needs { pgapi.Transaction, pgapi.Backend } fails { aorta.Error } {
     let r = pgapi.table_open(oid, pgapi.AccessShareLock {})?
     defer pgapi.table_close(move r, pgapi.AccessShareLock {})
     let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None, cx)?
@@ -80,13 +80,13 @@ pub fn all_catalog_rows(oid: pgsys.Oid, cx: view pgapi.MemoryContext) -> i32 nee
     }
     n
 }
-pub fn all_heap_rows(mut s: pgapi.Exclusive<pgapi.TableScanDesc>) -> i32 needs { pgapi.Transaction } fails { pgood.Error } {
+pub fn all_heap_rows(mut s: pgapi.Exclusive<pgapi.TableScanDesc>) -> i32 needs { pgapi.Transaction } fails { aorta.Error } {
     let n: i32 = 0
     while pgapi.Transaction.heap_getnext(mut s, 1)? is .Some(_) { n += 1 }
     n
 }
 /// Not caught yet: this flush needs a stronger lock.
-pub fn a_flush_under_a_weak_lock(oid: pgsys.Oid) needs { pgapi.Transaction } fails { pgood.Error } {
+pub fn a_flush_under_a_weak_lock(oid: pgsys.Oid) needs { pgapi.Transaction } fails { aorta.Error } {
     let r = pgapi.table_open(oid, pgapi.AccessShareLock {})?
     defer pgapi.table_close(move r, pgapi.AccessShareLock {})
     pgapi.Transaction.FlushRelationBuffers(r.rel())?
@@ -94,8 +94,8 @@ pub fn a_flush_under_a_weak_lock(oid: pgsys.Oid) needs { pgapi.Transaction } fai
 
 /// A hook that raises an error on one path. Nothing has to be said about the rest of the chain then.
 pub layer RaisesFirst: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
-    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { pgood.Error } {
-        if h.eflags == 1 { fail pgood.Error.new(1, "no") }
+    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { aorta.Error } {
+        if h.eflags == 1 { fail aorta.Error.new(1, "no") }
         h.next()?
     }
 }
@@ -103,20 +103,20 @@ pub layer RaisesFirst: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
 pub layer Replaces: pgapi.ExecutorStart_hook { fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained { h.skip() } }
 /// The rest of the chain gets another number, and the plan that it makes is looked at.
 pub layer Changes: pgapi.planner_hook needs { pgapi.Chain, pgapi.Fields } {
-    fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { pgood.Error } {
+    fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { aorta.Error } {
         h.cursorOptions += 1
         let plan = h.next(cx)?
-        if plan.get().parallelModeNeeded { fail pgood.Error.new(1, "no") }
+        if plan.get().parallelModeNeeded { fail aorta.Error.new(1, "no") }
         plan
     }
 }
 /// `lappend` takes the list and gives it back.
-pub fn a_list_that_grows(cx: view pgapi.MemoryContext) -> Option<pgapi.OwnedList> from { cx } needs { pgapi.Backend } fails { pgood.Error } {
+pub fn a_list_that_grows(cx: view pgapi.MemoryContext) -> Option<pgapi.OwnedList> from { cx } needs { pgapi.Backend } fails { aorta.Error } {
     let all = pgapi.Backend.lappend_int_from_none(0, cx)?
     for i in 1i32..3i32 { all = pgapi.Backend.lappend_int(move all, i, cx)? }
     .Some(all)
 }
-pub fn a_set_that_grows(cx: view pgapi.MemoryContext) -> bool needs { pgapi.Backend } fails { pgood.Error } {
+pub fn a_set_that_grows(cx: view pgapi.MemoryContext) -> bool needs { pgapi.Backend } fails { aorta.Error } {
     let set = pgapi.Backend.bms_add_member_from_none(1, cx)?
     set = pgapi.Backend.bms_add_member(move set, 200, cx)?
     let some = pgapi.Backend.bms_del_member(move set, 1)?
@@ -124,14 +124,14 @@ pub fn a_set_that_grows(cx: view pgapi.MemoryContext) -> bool needs { pgapi.Back
 }
 
 /// A change to a page that goes to the WAL through the generic interface.
-pub fn a_generic_record(r: view pgapi.Relation, b: view pgapi.BufferExclusive, cx: view pgapi.MemoryContext) -> u64 needs { pgapi.Backend } fails { pgood.Error } {
+pub fn a_generic_record(r: view pgapi.Relation, b: view pgapi.BufferExclusive, cx: view pgapi.MemoryContext) -> u64 needs { pgapi.Backend } fails { aorta.Error } {
     let state = pgapi.Backend.GenericXLogStart(r, cx)?
     let free = pgapi.Backend.PageGetFreeSpace(pgapi.Backend.GenericXLogRegisterBuffer(state.state(), b, 0)?)
     let _ = pgapi.Backend.GenericXLogFinish(move state)?
     free
 }
 /// What holds more than memory is ended; what is only memory can be left to its context.
-pub fn ended_and_left(library: view pgapi.CString, function: view pgapi.CString, cx: view pgapi.MemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+pub fn ended_and_left(library: view pgapi.CString, function: view pgapi.CString, cx: view pgapi.MemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { aorta.Error } {
     let p = pgapi.Transaction.CreateParallelContext(library, function, 2)?
     pgapi.Transaction.DestroyParallelContext(move p)
     let _ = pgapi.Backend.makeStringInfo(cx)?

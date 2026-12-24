@@ -1,8 +1,0 @@
-[extension]
-version = "0.1.0"
-comment = ""
-
-[postgres]
-# To add a major, such as 17: pgood init 17, then put 17 in this list.
-versions = [15, 16, 17, 18, 19]
-default = 18
