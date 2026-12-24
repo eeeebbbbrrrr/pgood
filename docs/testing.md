@@ -1,6 +1,6 @@
 # Tests
 
-`pgood test` runs three kinds, all from your sources. `pgood test NAME` runs those with `NAME` in their name, `pgood test all` runs them on every major.
+`pgood test` runs three kinds, all from your sources. `pgood test NAME` runs those with `NAME` in their name, `pgood test all` runs them on every major. The last line then says where they passed and where not, and a major for which the code does not compile counts as failed.
 
 | Write | For | Runs |
 |---|---|---|

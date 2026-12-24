@@ -252,7 +252,7 @@ priv fn before_dashes(words: Vec<str>) -> Vec<str> needs { std.sys.Env } { let n
 priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.tasks.Tasks } {
     try { match cmd {
         .New { name, majors, directory, json } => new_command(name, majors, directory ?? ".", json)?
-        .Run { words, command, no_psql, psql, fresh, release, at } => run_command(before_dashes(words), RunOptions { sql: command.clone(), more: after_dashes(), stay: no_psql, psql: psql.clone(), fresh, release }, at)?
+        .Run { words, command, no_psql, psql, fresh, release, at } => run_command(before_dashes(words), RunOptions { sql: command.clone(), more: after_dashes(), stay: no_psql, psql: other_psql(psql, "run")?, fresh, release }, at)?
         .Check { majors, project: j } => check_command(majors, j)?
         .Build { majors, release, project: j } => build_command(majors, release, j)?
         .Expand { words, sql, source, glue, c_code, project: j } => expand_command(words, Parts { sql: sql || !(source || glue || c_code), source, glue, c_code }, j)?
@@ -266,7 +266,7 @@ priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.task
         .Stop { majors, mode, all, at } => stop_command(majors, mode, all, at)?
         .Restart { majors, conf, mode, at } => restart_command(majors, conf, mode, at)?
         .Status { majors, all, at } => status_command(majors, all, at)?
-        .Connect { words, command, psql, at } => connect_command(before_dashes(words), command, psql, at)?
+        .Connect { words, command, psql, at } => connect_command(before_dashes(words), command, other_psql(psql, "connect")?, at)?
         .Show { words, project: o } => show_command(words, o)?
         .Regress { words, accept, timeout, release, keep, directory } => regress_command(words, RegressOptions { accept, release, keep, timeout: (timeout ?? 60).to_u64() }, directory)?
         .Bench { words, compare, save, seconds, list, json, directory } => bench_command(words, BenchOptions { compare: compare.clone(), save: save.clone(), seconds: (seconds ?? 1).to_u64(), list, json }, directory)?
@@ -305,19 +305,42 @@ priv fn test_command(p: project.Project, s: project.Selection, o: Options, confi
     let paths = base.paths()?
     let bad: u8 = 0
     let faults: Vec<(u32, project.Fault)> = []
+    let ended: Vec<(u32, bool)> = []
     for m in s.majors {
         let these = found.filter { i => i.major == m }
         if these.is_empty() { fail base.Stop { code: 3, why: "no install of Postgres $m: set it up with: pgood init $m" } }
         // A major that does not build is a failure like others: the rest still run.
+        let instead = ""
         let good = one_major(p, mut w, chosen, s, o, paths, these[0]) catch {
-            base.Stop { code: 1, why } => { note("pgood: $why"); false }
-            project.Faults { all } => { for f in all { faults.push((m, f.clone())) }; false }
+            base.Stop { code: 1, why } => { note("pgood: $why"); instead = "did not run"; false }
+            project.Faults { all } => {
+                instead = if (all.any { f => f.why.starts_with("Postgres refused this") }) { "cannot be created" } else { "does not compile" }
+                for f in all { faults.push((m, f.clone())) }
+                false
+            }
             _ => ?
         }
+        if !instead.is_empty() { say("pg$m  ${p.name}  ${if o.release { "release" } else { "dev" }}  $instead\n") }
+        ended.push((m, good))
         if !good { bad = 1; if o.first { break } }
     }
     show_faults(project.merged(faults), s.majors.len(), false)
+    if s.majors.len() > 1 { say("\n${p.name}: ${over_all(s.majors, ended)}\n") }
     bad
+}
+/// How the majors ended, for a person or a script that reads only the last line.
+priv fn over_all(asked: Vec<u32>, ended: Vec<(u32, bool)>) -> str {
+    let list = [
+        ("passed on", [m for m in asked if (ended.any { e => e.0 == m && e.1 })]),
+        ("FAILED on", [m for m in asked if (ended.any { e => e.0 == m && !e.1 })]),
+        ("not run on", [m for m in asked if !(ended.any { e => e.0 == m })]),
+    ]
+    std.text.join(["${l.0} ${std.text.join(["$m" for m in l.1], ", ")}" for l in list if !l.1.is_empty()], "; ")
+}
+test "the last line names every major" {
+    assert over_all([15, 16, 17], [(15, false), (16, true), (17, true)]) == "passed on 16, 17; FAILED on 15"
+    assert over_all([15, 16], [(15, false)]) == "FAILED on 15; not run on 16"
+    assert over_all([15, 16], [(15, true), (16, true)]) == "passed on 15, 16"
 }
 
 priv fn ordinary_tests(blood: Vec<str>, ws: str, files: Vec<(str, str)>, filters: Vec<str>, release: bool, timeout: u64) -> Result<testing.Pure, base.Stop> needs { std.sys.Process } {

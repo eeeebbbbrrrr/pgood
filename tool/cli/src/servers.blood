@@ -149,6 +149,14 @@ priv fn connect_command(words: Vec<str>, sql: Vec<str>, psql: Option<str>, w: Wh
     if s.fresh { note("pg${i.major}  started on port ${s.dev.record.port}") }
     open_psql(i, s.dev, if a.rest.is_empty() { s.dev.record.database.clone() } else { a.rest[0].clone() }, psql, sql, after_dashes())?
 }
+/// The program of `--psql`. The parser takes what follows, also a flag that was meant for psql: then psql would open and wait,
+/// which in a script nobody sees.
+priv fn other_psql(psql: Option<str>, command: str) -> Option<str> needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
+    let program = psql.clone() ?? return .None
+    if program.is_empty() || program.starts_with("-") { fail base.Stop { code: 2, why: "--psql takes the path of a psql program, not `$program`. Arguments for psql go after `--`: pgood $command -- ${if program.is_empty() { "-X" } else { program }}" } }
+    if program.contains("/") && !std.sys.Fs.exists(program)? { fail base.Stop { code: 2, why: "--psql: there is no `$program`" } }
+    .Some(program)
+}
 /// psql takes the place of pgood, so the terminal and signals behave as they should.
 priv fn open_psql(i: postgres.Install, d: postgres.Dev, database: str, psql: Option<str>, sql: Vec<str>, more: Vec<str>) -> u8 needs { std.sys.Host, std.sys.ProcSys } fails { base.Stop, std.sys.IoError } {
     let program = psql.clone() ?? "${i.bin}/psql"
@@ -175,4 +183,12 @@ priv fn env_command(words: Vec<str>, w: Where) -> u8 needs { std.sys.Host } fail
     if w.json { say("${std.json.encode(EnvEvent { format: FORMAT, event: "env", PGHOST: d.host(), PGPORT: "${r.port}", PGUSER: r.user.clone(), PGDATABASE: r.database.clone() })}\n") }
     else { say("export PGHOST=${quoted(d.host())} PGPORT=${r.port} PGUSER=${quoted(r.user)} PGDATABASE=${quoted(r.database)}\n") }
     0
+}
+test "a flag for psql is not taken for the program" {
+    provide { std.sys.SystemFs } {
+        for (given, answer) in [("-X", "Arguments for psql go after `--`: pgood run -- -X"), ("-X -f /path/t.sql", "pgood run -- -X -f /path/t.sql"), ("./no/such/psql", "there is no"), ("psql", "")] {
+            let said = try { let _ = other_psql(.Some(given.clone()), "run")?; "" } catch { base.Stop { why, .. } => why, std.sys.IoError { .. } => "io" }
+            assert if answer.is_empty() { said.is_empty() } else { said.contains(answer) }
+        }
+    }
 }

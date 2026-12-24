@@ -1,16 +1,32 @@
 # What tool/linux/run does in the container. The source is a copy, in /tmp/pgood.
 set -e
 cd /tmp/pgood/tool
-blood pkg fetch >/dev/null
-bad=0
-PGOOD_LIVE= blood test || bad=1
-[ -z "$PGOOD_LIVE" ] || blood test --tag live --timeout 900 || bad=1
-blood build pgood.main -o /tmp/pgood/.dev/bin/pgood
-/tmp/pgood/.dev/bin/pgood init
+failed=""
+note() { failed="$failed
+  $1"; }
+# The last lines say how it went, also if it stops before the end.
+finish() {
+  code=$?
+  echo
+  if [ -z "$failed" ] && [ $code = 0 ]; then echo "all passed"; exit 0; fi
+  [ -z "$failed" ] || echo "FAILED:$failed"
+  [ $code = 0 ] || echo "stopped before the end, at: $step"
+  exit 1
+}
+trap finish EXIT
+step="fetching packages"; blood pkg fetch >/dev/null
+step="the tests of tool"
+PGOOD_LIVE= blood test || note "$step"
+[ -z "$PGOOD_LIVE" ] || blood test --tag live --timeout 900 || note "$step, with a server"
+step="building pgood"; blood build pgood.main -o /tmp/pgood/.dev/bin/pgood
+step="pgood init"; /tmp/pgood/.dev/bin/pgood init
 for p in $(find .. -name pgood.toml -not -path "*/testing/live/*"); do      # that one is made to fail; its own test runs it
-  echo "== ${p%/pgood.toml}"; /tmp/pgood/.dev/bin/pgood test all -C "${p%/pgood.toml}" "$@" || bad=1
+  step="${p%/pgood.toml}"; step="${step#../}"
+  echo "== $step"; /tmp/pgood/.dev/bin/pgood test all -C "${p%/pgood.toml}" "$@" || note "$step"
 done
 # After the others, which made the bindings: Blood gives each test only so long.
 # Apart, because one of the first gives its tests only a second.
-for t in live new upgrade; do (cd testing/live && PGOOD=/tmp/pgood/.dev/bin/pgood blood test src/${t}_tests.blood --timeout 900) || bad=1; done
-exit $bad
+for t in live new upgrade; do
+  step="testing/live, $t"; (cd testing/live && PGOOD=/tmp/pgood/.dev/bin/pgood blood test src/${t}_tests.blood --timeout 900) || note "$step"
+done
+step="the end"
