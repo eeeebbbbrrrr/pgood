@@ -1,0 +1,74 @@
+/// Lists of tags in a `text[]`: tidied, so that two lists with the same tags are equal, and compared.
+///
+/// `[Option<str>]` as a parameter is a list that is made for the call. `pgood.Array<pgood.Text>` stays where Postgres has it,
+/// and its elements are read there.
+namespace tags
+
+/// The tags of a list, each once, in small letters and sorted. NULL and empty ones are left out.
+@pg.fn(immutable, parallel_safe)
+pub fn tidy(tags: [Option<str>]) -> Vec<str> { tidied([t.clone() for t in tags if t is .Some(t)]) }
+/// The tags of a text such as `red, light blue`.
+@pg.fn(immutable, parallel_safe)
+pub fn tags(list: str) -> Vec<str> { tidied([t.to_owned() for t in std.text.split_views(list, ",")]) }
+/// The tidy list with another word for one of its tags. If it has that already, it is there once.
+@pg.fn(immutable, parallel_safe)
+pub fn retag(tags: [Option<str>], old: str, new: str) -> Vec<str> { tidied([if t == old { new.clone() } else { t.clone() } for t in tidy(tags)]) }
+fn tidied(words: Vec<str>) -> Vec<str> {
+    let all = [std.text.lower(w.trim()) for w in words]
+    all.retain { w => !w.is_empty() }
+    all.sort()
+    all.dedup()
+    all
+}
+
+/// The tags of `a` that `b` has too, in the order of `a`. NULL is not a tag.
+@pg.fn(immutable, parallel_safe)
+pub fn shared(a: pgood.Array<pgood.Text>, b: pgood.Array<pgood.Text>) -> Vec<str> needs { pgood.Mem } fails { pgood.Error } {
+    let theirs = words(b)?
+    [w.to_owned() for w in words(a)? if theirs.contains(w)]
+}
+/// How alike two lists are, from 0 to 1: the tags that both have, as a part of all. Two empty lists are alike.
+@pg.fn(immutable, parallel_safe)
+pub fn alike(a: pgood.Array<pgood.Text>, b: pgood.Array<pgood.Text>) -> f64 needs { pgood.Mem } fails { pgood.Error } {
+    let (ours, theirs) = (words(a)?, words(b)?)
+    let both: u64 = 0
+    for w in ours { if theirs.contains(w) { both += 1 } }
+    let all = ours.len() + theirs.len() - both
+    if all == 0 { 1.0 } else { both.to_f64() / all.to_f64() }
+}
+/// Each word of a list once. The words are views of the array.
+fn words(a: pgood.Array<pgood.Text>) -> Vec<view str> from { a } needs { pgood.Mem } fails { pgood.Error } {
+    let out: Vec<view str> = []
+    for t in a.to_vec()? { if t is .Some(t) { let w = t.as_str()?
+        if !out.contains(w) { out.push(w) } } }
+    out
+}
+
+// ---- tests
+
+test "a list is tidied" {
+    assert tidy([.Some("Red"), .None, .Some("  light blue "), .Some("red"), .Some(" "), .Some("ÉCRU")]) == ["light blue", "red", "écru"]
+    assert tags("b, a,, B ,") == ["a", "b"] && tags("") == []
+    assert retag([.Some("a"), .Some("b"), .None], "a", "b") == ["b"] && retag([.Some("a")], "x", "y") == ["a"]
+}
+@pg.test pub fn lists_in_sql() needs { pgood.testing.Server } fails { pgood.Error } {
+    for (query, want) in [
+        ("tidy('{Red,NULL,\" light blue \",red,\"\"}')", "{\"light blue\",red}"), ("tidy('{}')", "{}"), ("tidy('{{b,a},{a,c}}')", "{a,b,c}"), ("tidy(null)", "NULL"),
+        ("tags('Red, light blue')", "{\"light blue\",red}"), ("retag('{a,b}', 'a', 'c')", "{b,c}"),
+        ("shared('{c,b,NULL,a,b}', '{b,c,d,NULL}')", "{c,b}"), ("shared('{a}', '{}')", "{}"),
+        ("alike('{a,b}', '{b,c}')", "0.3333333333333333"), ("alike('{a,a}', '{a}')", "1"), ("alike('{}', '{}')", "1"), ("alike('{NULL}', '{a}')", "0")
+    ] { assert "$query = ${pgood.testing.Server.value("select $query")?}" == "$query = $want" }
+}
+/// A generated column takes only functions that are immutable, and an index finds what it has.
+@pg.test pub fn a_column_that_is_always_tidy() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("create table shirt (id int, written text, tags text[] generated always as (tags(written)) stored)")?
+    pgood.testing.Server.run("insert into shirt values (1, 'Red, cotton'), (2, 'cotton,red'), (3, 'Blue')")?
+    pgood.testing.Server.run("create index on shirt using gin (tags)")?
+    assert pgood.testing.Server.value("select count(*) from shirt a join shirt b using (tags) where a.id < b.id")? == "1"
+    assert pgood.testing.Server.value("select string_agg(id::text, ',' order by id) from shirt where tags @> '{red}'")? == "1,2"
+}
+/// A list that is stored outside its row and compressed.
+@pg.test pub fn long_lists() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("create temp table l as select array_agg('tag' || n) a, array_agg('tag' || n * 2) b from generate_series(1, 2000) n")?
+    assert pgood.testing.Server.value("select cardinality(shared(a, b)) || ' ' || alike(a, b)::numeric(4, 3) from l")? == "1000 0.333"
+}

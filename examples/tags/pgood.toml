@@ -1,0 +1,7 @@
+[extension]
+version = "0.1.0"
+comment = "Keeps lists of tags tidy, and compares them"
+
+[postgres]
+versions = [15, 16, 17, 18, 19]
+default = 18

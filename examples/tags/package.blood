@@ -1,0 +1,6 @@
+/// Keeps lists of tags tidy, and compares them.
+Package {
+    name: "tags"
+    src: "src"
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}
