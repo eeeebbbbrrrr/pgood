@@ -8,7 +8,7 @@ Blood's unit of code is a **package** (a crate, in Rust terms). A **workspace** 
 
 ```text
 runtime/                 linked into every extension
-  pgood/                 the core, four things only: errors, SQL values, memory contexts, SQL generation
+  pgood/                 the core, six things only: errors, SQL values, memory contexts, SQL generation, queries, settings
   testing/               what a test build adds: faults, and a check for what a test left behind
   tests/                 the tests of the runtime, a PGOOD project like any other
   c/                     one small C helper that catches a Postgres error; no logic

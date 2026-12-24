@@ -184,7 +184,7 @@ Each package may use any package below it, not only the next one.
 | Package | Written by | `ffi` | May hold `std.Unsafe` | Contents |
 |---|---|---|---|---|
 | `pgsys` | bindgen (01) | yes | yes | `@repr(C)` types, constants, one `extern service` per header, guarded calls, `bundle Raw`, C wrappers, `pgood.h` and `pgood.c` |
-| `pgood` | hand (02, 03, 05) | yes | in layers | errors, SQL value conversion, memory contexts, and nothing else that names a part of Postgres. SPI, settings, workers and shared memory (05) join in the next version |
+| `pgood` | hand (02, 03, 05) | yes | in layers | errors, SQL value conversion, memory contexts, queries and settings, and nothing else that names a part of Postgres. Workers and shared memory (05) join in the next version |
 | `pgapi` | bindgen from `rules/` (07) | yes | in layers | one service per header, owned handles, borrowed references, hooks, callback tables |
 | author's | author | optional | only with `ffi` | the extension |
 | `<ext>_glue` | generator (04) | yes | yes, at roots | one `@export` per entry, plus the C entry points beside it |
@@ -450,7 +450,7 @@ pub service Mem   { .. }   // contexts, palloc, detoast, datum reads
 pub service Errors { .. }  // recover, discard
 pub service Log   { .. }   // messages below ERROR
 pub service Peek  { .. }   // typed loads behind generated field accessors; for generated code
-                           // the next version adds Spi, Storage and Ipc (05)
+                           // also Spi (API-4); the next version adds Storage and Ipc (05)
 
 // pgapi: generated from the headers and the rules (07)
 pub service access_table { .. }       // access/table.h

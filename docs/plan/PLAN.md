@@ -73,7 +73,7 @@ pgood test all             # pure tests and in-server tests, on every major
 pgood package 17           # files for the Postgres on this machine
 ```
 
-*(Illustrative: `pgood.Spi` is a safe API of the next version. Today a query goes through `pgapi`, as in [`survey`](../../examples/survey). `pgood init` does not install Blood: it comes with PGOOD.)*
+*(Illustrative: `pgood.Spi` is being built (API-4). Today a query goes through `pgapi`, as in [`survey`](../../examples/survey). `pgood init` does not install Blood: it comes with PGOOD.)*
 
 What an author gets that is worth the trouble:
 
@@ -139,7 +139,7 @@ On the way out, a `fails` value or a trap returns through glue to the C entry po
 
 ## 4. Milestones
 
-M0 to M7 make the first version: Blood code calls any Postgres function, and Postgres calls Blood through hooks and callbacks, with the compiler checking both ways. Safe APIs designed by hand around SPI, settings, workers and the like are the next version (M8). Each ends with something that can be demonstrated, and the riskiest assumptions come first. There are no dates. Each milestone below has its state: what is done, what is not, and what was dropped.
+M0 to M7 make the first version: Blood code calls any Postgres function, and Postgres calls Blood through hooks and callbacks, with the compiler checking both ways. Queries and settings get safe APIs too. Those around workers, WAL and the like are the next version (M8). Each ends with something that can be demonstrated, and the riskiest assumptions come first. There are no dates. Each milestone below has its state: what is done, what is not, and what was dropped.
 
 ### M0. Evidence
 
@@ -223,7 +223,7 @@ What SQL can hand to a function and take back: arrays, rows, sets, custom types 
 
 Upgrades, packaging and proof on machines that are not ours.
 
-**Items:** CODEGEN-W11, 12, 13, 14, 15; TOOLING-13, 18, 19, 20, 21, 22; API-22.
+**Items:** CODEGEN-W11, 12, 13, 14, 15; TOOLING-13, 18, 19, 20, 21, 22; API-4, 5, 22.
 
 **Exit:** the pgrx examples that 05 §14 wants pass on every major. A tar package built in Debian, Ubuntu and RHEL-family containers installs, loads, upgrades and is removed. `ALTER EXTENSION UPDATE` from each earlier version equals a fresh install. A clean machine follows the tutorial with only the documented prerequisites.
 
@@ -235,20 +235,20 @@ The checklists are [06, section 2.1](06-tooling-and-testing.md#21-coming-from-ca
 
 Designed by hand on top of a boundary that works. Until then, extensions reach all of this through generated bindings.
 
-**Items:** API-4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20; CODEGEN-W10; TOOLING-8b, 14, 15, 16b, 18b, 23; AR-10; TOOLING-2; RUNTIME-W8; BINDINGS-W8, 12; RULES-W11.
+**Items:** API-4b, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20; CODEGEN-W10; TOOLING-8b, 14, 15, 16b, 18b, 23; AR-10; TOOLING-2; RUNTIME-W8; BINDINGS-W8, 12; RULES-W11.
 
 The last six, from AR-10 on, are dropped or closed. They are here so that no milestone waits for them; their rows say why.
 
 **State: not begun as safe APIs.** Triggers came early, as `@pg.trigger`. The others are used through `pgapi` and `pgsys`, and the examples show how: SPI, subtransactions, a worker with settings, shared memory, transaction callbacks, logical decoding, planner trees.
 
-That is: SPI, settings, triggers, workers, shared memory, WAL and row writes, caches, planner trees, foreign data wrappers, custom scans, access methods, decoding and parallel scans. Also postponed: a launcher that picks the pinned release, editor extensions, `.deb`, `.rpm` and PGXN output, `[[library]]`, headers and macros of an author's own (`[bindings]` in `pgood.toml`), a fixed port for a development server, and `pgood install --remove`, `run --wait-debugger` and `symbolize`.
+That is: triggers, workers, shared memory, WAL and row writes, caches, planner trees, foreign data wrappers, custom scans, access methods, decoding and parallel scans. Also postponed: a launcher that picks the pinned release, editor extensions, `.deb`, `.rpm` and PGXN output, `[[library]]`, headers and macros of an author's own (`[bindings]` in `pgood.toml`), a fixed port for a development server, and `pgood install --remove`, `run --wait-debugger` and `symbolize`.
 
 ### Order of work
 
-1. What the milestones above leave open and authors would meet first: the common macros, the remaining examples.
+1. What the milestones above leave open and authors would meet first: the common macros, queries and settings (API-4, API-5), the remaining examples.
 2. The contracts that inference leaves open (M6). The functions that extensions use most have answers. This is most of the work that is left.
 3. A first release, when the maintainer wants one.
-4. Safe APIs (M8), beginning with SPI and settings, where the examples need the most code.
+4. The other safe APIs (M8).
 
 ### Critical path
 
@@ -346,7 +346,7 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 - **Linux arm64 is tested now and then**, in a virtual machine and not on a server of that kind. The last time all suites passed on five majors, and so did the archive in Debian 12, Ubuntu 24.04 and AlmaLinux 9, and the tutorial in Debian 13.
 - **No musl and no Intel Macs.** Blood does not support musl, and has no toolchain for Intel Macs, so neither does PGOOD.
 - **Inferred contracts are incomplete.** 83 to 85% of internal functions have nothing open, but where the tool says nothing, something may be missing: half of the silences sampled hid a requirement, mostly a page lock, and those accept bad code (07 §1). 1,290 functions have an answer that was read from the C code (M6).
-- **No safe APIs for SPI, settings, workers and shared memory.** Extensions that need them work, as the examples show, but with more code and more to know than in pgrx.
+- **No safe APIs yet for SPI and settings, which are being built, nor for workers and shared memory, which are for the next version.** Extensions that need them work, as the examples show, but with more code and more to know than in pgrx.
 - **No Valgrind or sanitizer mode.** `pgood test` has no `--json` yet.
 - **Drop-and-recreate of an extension's types within one session** has a design (05 §3) and no test yet (TYPES-P19).
 - **No equivalent of Cargo's features.** Code is gated by major only. That is left to Blood.
