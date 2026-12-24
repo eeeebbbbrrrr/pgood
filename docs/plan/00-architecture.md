@@ -401,6 +401,8 @@ What one would write in their place is refused, as it should be: `pick` with `fr
 
 **There is no lint, on purpose.** All three need a child context that the author made, a value made in it, and one of these calls. Nothing in the runtime, the examples or the templates does that. A lint works on the source and does not know the type of an element, so it would refuse `append_copy` on numbers, which is right and common. The place to close them is Blood (U12). Until then the comment of `Context.child` tells authors to copy first.
 
+Both holes have a fix on the fork, not merged yet: [H1](https://github.com/eeeebbbbrrrr/blood/pull/13) and [H2](https://github.com/eeeebbbbrrrr/blood/pull/12). H1 was not about joining two sources: reading a local of type `T` dropped what the callback that made it had captured. So that fix covers `get_or_insert_with` too, and the one for H2 covers `copy_from_slice`. H1 with a clone in place of the callback stays open in `check`, because the rule that closes it refuses right code.
+
 Five such programs [were accepted and read freed memory](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/arch/lifetimes) when this section was first written.
 
 Other holes may exist. So the documentation says that the checker *catches* use after free. It does not say that it rules it out.
