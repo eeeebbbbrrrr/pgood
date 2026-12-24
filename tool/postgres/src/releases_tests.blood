@@ -13,6 +13,10 @@ test "the latest minor comes from the list" {
     assert newest_in(FEED, 20).contains("lists no release of Postgres 20")
     assert newest_in("<html>", 18).contains("Name the exact version")
 }
+test "a newer minor is found, and silence without a list" {
+    assert newer(FEED, 18, "18.6") == .Some("18.7") && newer(FEED, 18, "18rc1") == .Some("18.7")
+    assert newer(FEED, 18, "18.7").is_none() && newer(FEED, 18, "18.8").is_none() && newer(FEED, 20, "20beta1").is_none() && newer("", 18, "18.6").is_none()
+}
 test "versions of a major have an order" { assert rank("19beta2") < rank("19rc1") && rank("19rc1") < rank("19.0") && rank("19.9") < rank("19.10") }
 test "a checksum file" {
     let sum = known_checksum("18.6") ?? ""

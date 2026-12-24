@@ -14,7 +14,7 @@ priv const FILE_TIME: i64 = 946684800
 /// Why no package can be built with this install, which is not one of pgood's. `release` and `doctor` say it before that is needed.
 priv fn own_with_assertions(p: base.Paths, i: postgres.Install) -> Option<str> needs { std.sys.Process } fails { base.Stop } {
     if i.bin.starts_with("${p.shared}/pg/") || !base.output_of("pg_config", ["${i.bin}/pg_config", "--configure"], "")?.contains("--enable-cassert") { return .None }
-    .Some("pg${i.major}: ${i.bin} was built with assertions, for development, and a package must fit the Postgres of others.\n  Name one that was not: pgood package --pg-config /path/to/pg_config\n  Or let pgood build one, and use that from now on: pgood init ${i.major}")
+    .Some("pg${i.major}: ${i.bin} was built with assertions, for development, and a package must fit the Postgres of others.\n  Name one that was not: pgood package --pg-config /path/to/pg_config\n  Or let pgood build one, and use that from now on: pgood pg install ${i.major}")
 }
 /// The install to build a package with. Headers with assertions make a library that needs functions which other servers do
 /// not have. For a Postgres that pgood built with them, there is a second one without.

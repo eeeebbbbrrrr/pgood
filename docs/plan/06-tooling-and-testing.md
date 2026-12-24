@@ -280,7 +280,7 @@ An install's identity is its version, its preprocessor flags, and the size and t
 
 ### 5.2 Obtaining Postgres
 
-1. Resolve `17` to a minor from `https://www.postgresql.org/versions.json`. pgrx found that feed wrong in the past (`cargo-pgrx/src/command/version.rs`), so an archive that does not exist is an error that names its address. A full version such as `17.11`, or `19rc1`, skips the lookup.
+1. Resolve `17` to a minor from `https://www.postgresql.org/versions.json`. pgrx found that feed wrong in the past (`cargo-pgrx/src/command/version.rs`), so an archive that does not exist is an error that names its address. A full version such as `17.11`, or `19rc1`, skips the lookup. `pgood init 17` keeps a 17 that is registered. If a newer minor is out, `init` and `doctor` say so, with the command: `pgood pg install 17`.
 2. Download `postgresql-<v>.tar.gz` and its `.sha256` from `ftp.postgresql.org` with `curl -q --proto =https --tlsv1.2 --fail --location`. `-q` first ignores the user's `.curlrc`, as Blood's own installer does.
 3. Verify with `std.crypto.sha256`. PGOOD also carries known hashes for the minors that existed when it was written; a mismatch with those is fatal. A checksum from the same server only detects damage, and the documentation says so.
 4. Refuse the archive if any name in it lies outside its own directory. Unpack it with `tar` into `~/.pgood/pg/17/.build`.
@@ -352,7 +352,7 @@ Stop: check that the PID in `postmaster.pid` is our server: its arguments must n
 
 ### 5.6 `doctor`
 
-One line for each thing that pgood needs, with the command that gets what is missing below it. In order: this release and where it is; its Blood; clang; binutils on Linux; each registered Postgres (runs, is still that major, has server headers, is not for Intel on a Mac); free disk below 2 GB; servers of checkouts that are gone. If all is well, it compiles a small program and runs it, which finds what the list does not think of, such as a processor without AVX2. Exit status 3 if something is missing. The whole takes a second, home is written `~`, and the output is what a bug report should have. `install.sh` ends with it.
+One line for each thing that pgood needs, with the command that gets what is missing below it. In order: this release and where it is; its Blood; clang; binutils on Linux; each registered Postgres (runs, is still that major, has server headers, is not for Intel on a Mac, is the latest minor; without a network that last one is left out); free disk below 2 GB; servers of checkouts that are gone. If all is well, it compiles a small program and runs it, which finds what the list does not think of, such as a processor without AVX2. Exit status 3 if something is missing. The whole takes a second, home is written `~`, and the output is what a bug report should have. `install.sh` ends with it.
 
 
 ## 6. Building
@@ -725,7 +725,7 @@ A package is built from an empty workspace, always for any processor of its kind
 
 **Licenses.** Blood's runtime is linked into every extension, and Blood is MIT, so its notice and those of what it contains go along. A project without a LICENSE file gets a remark.
 
-**Left out.** `deb`, `rpm` and PGXN are TOOLING-18b. A tree of absolute paths, because `install.sh` works for every layout. `--cpu`, because code for newer processors needs a check at load and nobody has asked. Headers of the oldest minor: Postgres keeps its ABI within a major, and pgxs extensions are built the same way.
+**Left out.** `deb`, `rpm` and PGXN are TOOLING-18b. A tree of absolute paths, because `install.sh` works for every layout. `--cpu`, because code for newer processors needs a check at load and nobody has asked. Headers of the oldest minor: Postgres keeps its ABI within a major, and pgxs extensions are built the same way. The one known exception is Postgres's own: since 15.20, 16.16, 17.12, 18.7 and 19.0 `DatumGetHeapTupleHeader` is a function, not a macro. An extension that reads rows and is built with one of these does not load in an older minor, whether it is written in C or with PGOOD. Built with the older one, it loads in both.
 
 ### 12.3 Portability
 

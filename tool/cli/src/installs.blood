@@ -100,6 +100,7 @@ priv fn init_command(what: Vec<str>, b: BuildFlags) -> u8 needs { std.sys.Host }
     }
     for i in postgres.installs(programs)? { change_config(p, i.major, .Some(postgres.Registered { major: i.major, pg_config: "${i.bin}/pg_config" }))? }
     let shown: Vec<u32> = []
+    let feed = ""
     for want in releases {
         let has = false
         for r in before { if r.major == want.major && std.sys.Fs.exists(r.pg_config)? {
@@ -109,10 +110,12 @@ priv fn init_command(what: Vec<str>, b: BuildFlags) -> u8 needs { std.sys.Host }
     }
     let all = postgres.registered(config_text(p)?)?
     if all.is_empty() { fail base.Stop { code: 3, why: "found no Postgres on this machine. Build one with `pgood init 18`, or name one that you have: pgood init /path/to/bin/pg_config" } }
+    if !b.offline && (all.any { r => !shown.contains(r.major) }) { feed = postgres.feed() }
     let missing: Vec<str> = []
     for r in all {
         if !shown.contains(r.major) { show_install(install_event(p, r, "")?, b.json) }
-        if !std.sys.Fs.exists(r.pg_config)? { missing.push("${r.major}") }
+        if !std.sys.Fs.exists(r.pg_config)? { missing.push("${r.major}"); continue }
+        if postgres.newer(feed, r.major, postgres.installs([r.pg_config.clone()])?[0].release()) is .Some(v) { note("pg${r.major}  $v is out. To build and use it: pgood pg install ${r.major}") }
     }
     if !missing.is_empty() { fail base.Stop { code: 3, why: "gone since they were registered: ${std.text.join(missing, ", ")}. Name the new pg_config, or forget them with: pgood pg remove ${std.text.join(missing, " ")}" } }
     if std.sys.Stdio.is_tty(1) && !b.json { note("Next, in a project: pgood test, or pgood connect") }

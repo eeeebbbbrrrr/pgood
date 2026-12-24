@@ -30,9 +30,15 @@ pub fn obtain(p: base.Paths, w: Wish) -> Obtained needs { std.sys.Host } fails {
     }?
 }
 
+/// postgresql.org's list of versions, for a remark only: empty if it is not there within seconds.
+pub fn feed() -> str needs { std.sys.Process } {
+    base.output_of("", ["curl", "-q", "--proto", "=https", "--tlsv1.2", "--fail", "--location", "--silent", "--max-time", "4", VERSIONS], "") catch { _ => "" }
+}
+priv const VERSIONS: str = "https://www.postgresql.org/versions.json"
+
 priv fn newest(p: base.Paths, w: Wish) -> str needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
     let major = w.release.major
-    if !w.offline { return latest(fetch("https://www.postgresql.org/versions.json", "", "looking up the latest Postgres $major")?, major)? }
+    if !w.offline { return latest(fetch(VERSIONS, "", "looking up the latest Postgres $major")?, major)? }
     let best = ""
     let dir = "${p.shared}/cache/downloads"
     if std.sys.Fs.exists(dir)? { for e in std.sys.Fs.list(dir)? {

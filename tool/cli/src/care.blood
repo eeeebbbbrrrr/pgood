@@ -60,15 +60,17 @@ priv fn postgres_checks(p: base.Paths) -> Vec<Check> needs { std.sys.Host } fail
     if all.is_empty() { return [seen("note", "postgres", "none yet", "Build one: pgood init 18")] }
     let mac = std.os.target() is .MacOs
     let out: Vec<Check> = []
+    let feed = postgres.feed()
     for r in all {
-        let again = if r.built { "pgood pg rebuild ${r.major}" } else { "pgood init ${r.pg_config}, once it is there again; or build one: pgood init ${r.major}" }
+        let again = if r.built { "pgood pg rebuild ${r.major}" } else { "pgood init ${r.pg_config}, once it is there again; or build one: pgood pg install ${r.major}" }
         try {
             let i = postgres.installs([r.pg_config.clone()])?[0].clone()
             if !std.sys.Fs.exists("${i.include_dir}/postgres.h")? { out.push(seen("missing", "pg${r.major}", "${i.release()} has no server headers in ${short(i.include_dir)}", headers_from(r.major, mac))) }
-            else if i.major != r.major { out.push(seen("missing", "pg${r.major}", "${short(r.pg_config)} is ${i.release()} now", "pgood init ${r.pg_config}, and pgood init ${r.major}")) }
-            else if mac && !(base.output_of("", ["lipo", "-archs", "${i.bin}/postgres"], "") catch { _ => "arm64" }).contains("arm64") { out.push(seen("missing", "pg${r.major}", "${short(i.bin)} is for Intel, and Blood makes code for Apple silicon only", "Build one: pgood init ${r.major}")) }
-            else if own_with_assertions(p, i)?.is_some() { out.push(seen("note", "pg${r.major}", "${i.release()} in ${short(i.bin)}, built with assertions: good to develop with, but not for packages", "For those, name another: pgood package --pg-config /path/to/pg_config. Or have pgood build one: pgood init ${r.major}")) }
+            else if i.major != r.major { out.push(seen("missing", "pg${r.major}", "${short(r.pg_config)} is ${i.release()} now", "pgood init ${r.pg_config}, and pgood pg install ${r.major}")) }
+            else if mac && !(base.output_of("", ["lipo", "-archs", "${i.bin}/postgres"], "") catch { _ => "arm64" }).contains("arm64") { out.push(seen("missing", "pg${r.major}", "${short(i.bin)} is for Intel, and Blood makes code for Apple silicon only", "Build one: pgood pg install ${r.major}")) }
+            else if own_with_assertions(p, i)?.is_some() { out.push(seen("note", "pg${r.major}", "${i.release()} in ${short(i.bin)}, built with assertions: good to develop with, but not for packages", "For those, name another: pgood package --pg-config /path/to/pg_config. Or have pgood build one: pgood pg install ${r.major}")) }
             else { out.push(seen("ok", "pg${r.major}", "${i.release()} in ${short(i.bin)}", "")) }
+            if postgres.newer(feed, r.major, i.release()) is .Some(v) { out.push(seen("note", "pg${r.major}", "$v is out", "Build and use it: pgood pg install ${r.major}")) }
         } catch {
             base.Stop { .. } => out.push(seen("missing", "pg${r.major}", "${short(r.pg_config)} does not run", again))
             _ => ?
@@ -77,7 +79,7 @@ priv fn postgres_checks(p: base.Paths) -> Vec<Check> needs { std.sys.Host } fail
     out
 }
 pub fn headers_from(major: u32, mac: bool) -> str {
-    if mac { "Build one that has them: pgood init $major" } else { "Install postgresql-server-dev-$major (Debian, Ubuntu) or postgresql$major-devel (Red Hat), or build one: pgood init $major" }
+    if mac { "Build one that has them: pgood pg install $major" } else { "Install postgresql-server-dev-$major (Debian, Ubuntu) or postgresql$major-devel (Red Hat), or build one: pgood pg install $major" }
 }
 
 priv fn shared_checks(p: base.Paths) -> Vec<Check> needs { std.sys.Host } fails { base.Stop, std.sys.IoError } {

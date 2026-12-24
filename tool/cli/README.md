@@ -89,6 +89,7 @@ pgood lsp 15                        # for another major
 ```sh
 pgood init 18                       # the latest 18; also 18.6, or `all` for 15 to 19
 pgood init /path/to/17/bin/pg_config        # an install that you have. PGOOD never writes to it
+pgood pg install 18                 # the latest minor, also where an older 18 is in use; `doctor` says when there is one
 pgood init                          # what is in /usr/lib/postgresql and on PATH
 pgood pg list
 pgood pg rebuild 18 --cassert off --configure-flag=--with-openssl

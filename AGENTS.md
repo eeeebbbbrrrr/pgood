@@ -37,6 +37,14 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
 - The command-line tool, the bindings generator and the analyzer have ordinary Blood tests: `test "..." { }` in `*_tests.blood` beside the code, run with `blood test` in `tool/`. Prefer small inputs and in-memory services to real files and servers.
 - What needs a real server is tested with `pgood test`: the runtime in `runtime/tests`, the bindings of each major in `tool/bindgen/tests`. PGOOD is its own first user.
 - **Nothing runs on GitHub.** No workflows, no Actions, not for releases either. Tests run on our own machines; Linux with `tool/linux/run`.
+- **Test on the newest minor of each major.** Old ones hide errors: a crash in PGOOD showed only from 18.7 on. `pgood doctor` says when a newer one is out. Checkouts on one machine share installs, each with its own registry:
+
+  ```sh
+  PGOOD_HOME=/shared/postgres pgood pg install all        # once, and again for each new minor: builds what is missing
+  pgood init /shared/postgres/pg/*/*/bin/pg_config        # in each checkout, with its own PGOOD_HOME
+  ```
+
+  Keep one minor for each major there (`pgood pg remove 18.6`), or `init` takes the last that it is given.
 - `tool/testing/live` runs a built `pgood` on a project that goes wrong. Run it after a change to the runner.
 - **Every block of Blood in `docs/` compiles**, also in `README.md`. After a change, run `src/docs_tests.blood` there: its first comment says how to complete a block with code that readers do not see. `docs/reference.md` is made by `pgood show pgood`.
 - `PGOOD_FAULTS=postgres:40 pgood test -C runtime/tests 18`, and the same with `blood:40`, make allocations fail one at a time. Run both after a change to how errors, memory or calls work. Without the number they try nearly all, in half an hour.

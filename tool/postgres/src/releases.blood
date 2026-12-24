@@ -34,6 +34,12 @@ pub fn latest(feed: str, major: u32) -> str fails { base.Stop } {
     fail base.Stop { code: 2, why: "postgresql.org lists no release of Postgres $major. Name the exact version, such as ${major}rc1" }
 }
 
+/// The latest minor if it is newer than `version`. Nothing if the feed cannot be read or does not know.
+pub fn newer(feed: str, major: u32, version: str) -> Option<str> {
+    let l = latest(feed, major) catch { _ => return .None }
+    if rank(l) > rank(version) { .Some(l) } else { .None }
+}
+
 /// Orders the versions of one major: 19beta2, 19rc1, 19.0, 19.10.
 pub fn rank(version: str) -> u64 {
     let last = version.len()
