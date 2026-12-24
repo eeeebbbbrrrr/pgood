@@ -4,14 +4,20 @@
 #   sudo ./install.sh /path/to/pg_config   into that one
 #   sudo ./install.sh --remove [..]        takes the files away again; run DROP EXTENSION in every database first
 set -eu
-major=MAJOR; cd "$(dirname "$0")"
+major=MAJOR oldest=OLDEST; cd "$(dirname "$0")"
 remove=''; if [ "${1:-}" = --remove ]; then remove=1; shift; fi
 lib='' share=''
 for c in "${1:-}" "$(command -v pg_config || true)" /usr/lib/postgresql/$major/bin/pg_config /usr/pgsql-$major/bin/pg_config; do
   [ -n "$c" ] && [ -x "$c" ] || continue
-  case $("$c" --version) in "PostgreSQL $major"[!0-9]*) lib=$("$c" --pkglibdir) share=$("$c" --sharedir); break ;; esac
+  has=$("$c" --version) || continue
+  case $has in "PostgreSQL $major"[!0-9]*) lib=$("$c" --pkglibdir) share=$("$c" --sharedir); break ;; esac
   [ "$c" != "${1:-}" ] || { echo "$c is not of Postgres $major" >&2; exit 1; }
 done
+# "PostgreSQL 18.6 (Debian ..)": a minor older than the one that the library needs would refuse to load it.
+if [ -n "$lib" ] && [ -z "$remove" ]; then
+  minor=${has#*.} minor=${minor%%[!0-9]*}
+  [ "${minor:-0}" -ge "${oldest#*.}" ] || { echo "This needs Postgres $oldest or newer, and here is $has. Update Postgres first." >&2; exit 1; }
+fi
 # Debian and Red Hat have pg_config only in their development packages.
 if [ -z "$lib" ] && [ -z "${1:-}" ]; then
   if [ -d /usr/lib/postgresql/$major/lib ]; then lib=/usr/lib/postgresql/$major/lib share=/usr/share/postgresql/$major

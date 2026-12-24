@@ -67,6 +67,26 @@ pub fn newest_version(nm: str) -> str {
     }
     if best.0 == 0 { "" } else { "${best.0}.${best.1}" }
 }
+/// The oldest minor of a major on which a library loads, and what older ones do not have.
+pub struct Oldest { pub version: str, pub symbols: Vec<str> }
+/// `minors` is the text of rules/since.txt. `.None`: it loads on all minors, as nearly every library does.
+pub fn oldest_minor(library: str, minors: str, major: u32) -> Option<Oldest> needs { std.sys.Process } fails { base.Stop } {
+    let mac = std.os.target() is .MacOs
+    let said = base.output_of("nm", if mac { ["nm", "-u", library.clone()] } else { ["nm", "-D", "--undefined-only", library.clone()] }, "")?
+    let needs: Set<str> = Set.new()
+    if mac { for l in said.lines() { if l.starts_with("_") { needs.insert(l[1..l.len()].clone()) } } } else { for s in undefined(said) { needs.insert(s.clone()) } }
+    oldest_in(needs, minors, major)
+}
+pub fn oldest_in(needs: Set<str>, minors: str, major: u32) -> Option<Oldest> {
+    let out: Option<Oldest> = .None
+    for l in minors.lines() {
+        let parts = l.split("\t")
+        if parts.len() < 2 || !l.starts_with("$major.") { continue }
+        let symbols = [s.clone() for s in parts[1].split(" ") if needs.contains(s)]
+        if !symbols.is_empty() { out = .Some(Oldest { version: parts[0].clone(), symbols }) }     // the lines go from old to new
+    }
+    out
+}
 /// The shared libraries that it needs besides those that every system has.
 pub fn needed(library: str) -> Vec<str> needs { std.sys.Process } fails { base.Stop } {
     let mac = std.os.target() is .MacOs

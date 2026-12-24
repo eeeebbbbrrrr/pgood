@@ -71,16 +71,27 @@ priv fn told_of(bad: Vec<(u32, project.Fault)>, of: u64) -> Vec<project.Fault> {
     for i in 0..all.len() { if all[i].majors.len() == of { all[i].majors = [] } }
     all
 }
-priv fn show_made(m: Made, release: bool, json: bool) needs { std.sys.Stdio } {
+/// The oldest minor on which the library loads, or "" for all, and a sentence about that.
+priv fn oldest_of(j: Job, m: Made) -> (str, str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    match link.oldest_minor(m.built.library, base.read("${base.above(j.paths.rules)}/since.txt")?, m.install.major)? {
+        .Some(o) => (o.version.clone(), "loads on ${o.version} and newer: ${std.text.join(o.symbols, ", ")}")
+        .None => ("", "")
+    }
+}
+priv fn show_made(m: Made, release: bool, oldest: str, json: bool) needs { std.sys.Stdio } {
     let did = if m.built.fresh { "built" } else { "unchanged" }
-    if json { say("${std.json.encode(BuildEvent { format: FORMAT, event: "build", major: m.install.major, did, release, library: m.built.library.clone(), files: m.built.files.clone(), ms: m.ms })}\n") }
+    if json { say("${std.json.encode(BuildEvent { format: FORMAT, event: "build", major: m.install.major, did, release, library: m.built.library.clone(), files: m.built.files.clone(), ms: m.ms, oldest: oldest.clone() })}\n") }
     else { say("pg${m.install.major}  ${wide(if m.built.fresh { "built in ${seconds(m.ms)}" } else { did }, 14)}  ${m.built.library}\n") }
 }
 
 priv fn build_command(words: Vec<str>, release: bool, o: InProject) -> u8 needs { std.sys.Host, std.tasks.Tasks } fails { base.Stop, project.Faults, std.sys.IoError } {
     let j = job(words, o.directory)?
     no_rest(j)?
-    for m in make(j, mode(release), .None, o.json)? { show_made(m, release, o.json) }
+    for m in make(j, mode(release), .None, o.json)? {
+        let (oldest, told) = if release { oldest_of(j, m)? } else { ("", "") }
+        show_made(m, release, oldest, o.json)
+        if !told.is_empty() && !o.json { note("pg${m.install.major}  $told") }
+    }
     0
 }
 
@@ -102,7 +113,7 @@ priv fn check_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host,
             let from = std.sys.Clock.now()
             check_major(j, i, m, b)?
             let ms = (std.sys.Clock.now() - from) / 1_000_000
-            if o.json { say("${std.json.encode(BuildEvent { format: FORMAT, event: "check", major: i.major, did: "ok", release: false, library: "", files: [], ms })}\n") } else { say("pg${i.major}  ok\n") }
+            if o.json { say("${std.json.encode(BuildEvent { format: FORMAT, event: "check", major: i.major, did: "ok", release: false, library: "", files: [], ms, oldest: "" })}\n") } else { say("pg${i.major}  ok\n") }
         } catch { project.Faults { all } => for f in all { bad.push((i.major, f.clone())) }, _ => ? }
     }
     if !bad.is_empty() { fail project.Faults { all: told_of(bad, j.installs.len()) } }
@@ -155,7 +166,7 @@ priv fn run_command(words: Vec<str>, r: RunOptions, o: Where) -> u8 needs { std.
         }
         let what = match did { .Same => "unchanged", .NewLibrary => "updated, with its tables and data as they were", .Created => "created", .Recreated => "created again, because its SQL has changed" }
         if o.json {
-            show_made(m, r.release, true)
+            show_made(m, r.release, "", true)
             say("${std.json.encode(ExtensionEvent { format: FORMAT, event: "extension", major, name: c.name.clone(), database: database.clone(), did: match did { .Same => "unchanged", .NewLibrary => "updated", .Created => "created", .Recreated => "recreated" }, url: dev.url_of(database) })}\n")
         } else {
             note("pg$major  ${if m.built.fresh { "built in ${seconds(m.ms)}, " } else { "" }}${c.name} $what   ${dev.url_of(database)}")
@@ -242,6 +253,8 @@ priv fn install_command(words: Vec<str>, how: InstallOptions, o: InProject) -> u
             let did = if how.dry_run { "would install" } else { "installed" }
             if o.json { say("${std.json.encode(FileEvent { format: FORMAT, event: "install", major: m.install.major, did, file: "$to/$name" })}\n") } else { say("pg${m.install.major}  $did  $to/$name\n") }
         }
+        let (_, told) = oldest_of(j, m)?
+        if !told.is_empty() && !o.json { note("pg${m.install.major}  $told") }
     }
     if !how.dry_run && !o.json { note("Next, in a database: CREATE EXTENSION ${j.p.settings.control.name}") }
     0

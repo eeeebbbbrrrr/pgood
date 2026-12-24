@@ -2,9 +2,10 @@
 namespace pgood
 
 @derive(std.Json) priv struct PackedFile { path: str, sha256: str }
-/// manifest.json of a package. `glibc`: the oldest that has what the library needs; empty on macOS.
-@derive(std.Json) priv struct Manifest { format: u32, name: str, version: str, postgres: str, system: str, cpu: str, glibc: str, libraries: Vec<str>, pgood: str, blood: str, files: Vec<PackedFile> }
-@derive(std.Json) priv struct PackageEvent { format: u32, event: str, major: u32, archive: str, debug: str, sha256: str, glibc: str, libraries: Vec<str> }
+/// manifest.json of a package. `glibc`: the oldest that has what the library needs; empty on macOS. `oldest`: the oldest minor
+/// of Postgres that has it; empty if all have.
+@derive(std.Json) priv struct Manifest { format: u32, name: str, version: str, postgres: str, oldest: str, system: str, cpu: str, glibc: str, libraries: Vec<str>, pgood: str, blood: str, files: Vec<PackedFile> }
+@derive(std.Json) priv struct PackageEvent { format: u32, event: str, major: u32, archive: str, debug: str, sha256: str, oldest: str, glibc: str, libraries: Vec<str> }
 /// A file of a package: its place, its bytes, and whether it is a program.
 priv struct Packed { path: str, bytes: Vec<u8>, runs: bool = false }
 
@@ -44,15 +45,16 @@ priv fn package_command(words: Vec<str>, pg_config: Option<str>, out: Option<str
         if unfinished(past, c.version) is .Some(why) { fail base.Stop { code: 1, why } }
         if past.standing(c.version, m.plan.script) is .Other { fail base.Stop { code: 1, why: "pg$major: ${other_sql(c)}" } }
         let glibc = link.oldest_glibc(m.built.library)?
+        let (oldest, told) = oldest_of(j, m)?
         let libraries = link.needed(m.built.library)?
         let files: Vec<Packed> = [
             Packed { path: "lib/${last(m.built.library)}", bytes: std.sys.Fs.read(m.built.library)?, runs: true }
-            Packed { path: "install.sh", bytes: std.bytes.of_str(base.read("${j.paths.templates}/package/install.sh")?.replace("MAJOR", "$major").replace("NAME", c.name)), runs: true }
+            Packed { path: "install.sh", bytes: std.bytes.of_str(base.read("${j.paths.templates}/package/install.sh")?.replace("MAJOR", "$major").replace("OLDEST", if oldest.is_empty() { "$major.0" } else { oldest.clone() }).replace("NAME", c.name)), runs: true }
         ]
         for f in m.built.files { files.push(Packed { path: "share/extension/${last(f)}", bytes: std.sys.Fs.read(f)? }) }
         for (at, text) in licenses(j, m)? { files.push(Packed { path: at.clone(), bytes: std.bytes.of_str(text) }) }
         files.sort_by_key { f => f.path.clone() }
-        let manifest = Manifest { format: 1, name: c.name.clone(), version: c.version.clone(), postgres: m.install.release(), system: "$system-$machine", cpu: if machine == "x86_64" { "any x86-64" } else { machine.clone() }
+        let manifest = Manifest { format: 1, name: c.name.clone(), version: c.version.clone(), postgres: m.install.release(), oldest: oldest.clone(), system: "$system-$machine", cpu: if machine == "x86_64" { "any x86-64" } else { machine.clone() }
             glibc: glibc.clone(), libraries: libraries.clone(), pgood: base.VERSION.clone(), blood: base.output_of("blood", [j.paths.blood.clone(), "--version"], "")?.trim().clone()
             files: [PackedFile { path: f.path.clone(), sha256: postgres.hex_sum(f.bytes) } for f in files] }
         files.push(Packed { path: "manifest.json", bytes: std.bytes.of_str("${std.json.encode(manifest)}\n") })
@@ -64,11 +66,12 @@ priv fn package_command(words: Vec<str>, pg_config: Option<str>, out: Option<str
         no_local_paths(j, debug)?
         let _ = pack("$to/$name-debug.tar.gz", "$name-debug", debug)?
         if o.json {
-            say("${std.json.encode(PackageEvent { format: FORMAT, event: "package", major, archive: "$to/$name.tar.gz", debug: "$to/$name-debug.tar.gz", sha256: sum, glibc, libraries })}\n")
+            say("${std.json.encode(PackageEvent { format: FORMAT, event: "package", major, archive: "$to/$name.tar.gz", debug: "$to/$name-debug.tar.gz", sha256: sum, oldest, glibc, libraries })}\n")
             continue
         }
         say("$to/$name.tar.gz\n")
         note("  For Postgres $major on $system $machine${if glibc.is_empty() { "" } else { ", glibc $glibc or later" }}. There: tar xzf $name.tar.gz && sudo $name/install.sh")
+        if !told.is_empty() { note("  It $told") }
         if !libraries.is_empty() { note("  Needs on that machine: ${std.text.join(libraries, ", ")}") }
     }
     if !o.json && (project.history(j.p, j.installs[0].major)?.standing(c.version, "") is .New) { note("  When you publish it, run `pgood release`: then later versions are tested as upgrades from ${c.version}.") }

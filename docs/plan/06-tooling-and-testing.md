@@ -714,7 +714,7 @@ geo-1.0.0-pg18-linux-x86_64/
   install.sh                  copies the files where pg_config says; without one, finds Debian's, PGDG's and Red Hat's places.
                               --remove takes them away again
   lib/geo.so  share/extension/geo.control geo--1.0.0.sql
-  manifest.json               versions of Postgres, PGOOD and Blood, processor, oldest glibc, other libraries, SHA-256 of each file
+  manifest.json               versions of Postgres, PGOOD and Blood, processor, oldest minor of Postgres and oldest glibc, other libraries, SHA-256 of each file
   licenses/                   PGOOD's, Blood's, those of packages in package.lock, and the project's own
   README.md
 ```
@@ -725,13 +725,13 @@ A package is built from an empty workspace, always for any processor of its kind
 
 **Licenses.** Blood's runtime is linked into every extension, and Blood is MIT, so its notice and those of what it contains go along. A project without a LICENSE file gets a remark.
 
-**Left out.** `deb`, `rpm` and PGXN are TOOLING-18b. A tree of absolute paths, because `install.sh` works for every layout. `--cpu`, because code for newer processors needs a check at load and nobody has asked. Headers of the oldest minor: Postgres keeps its ABI within a major, and pgxs extensions are built the same way. The one known exception is Postgres's own: since 15.20, 16.16, 17.12, 18.7 and 19.0 `DatumGetHeapTupleHeader` is a function, not a macro. An extension that reads rows and is built with one of these does not load in an older minor, whether it is written in C or with PGOOD. Built with the older one, it loads in both.
+**Left out.** `deb`, `rpm` and PGXN are TOOLING-18b. A tree of absolute paths, because `install.sh` works for every layout. `--cpu`, because code for newer processors needs a check at load and nobody has asked. Headers of the oldest minor: Postgres keeps its ABI within a major, and pgxs extensions are built the same way.
 
 ### 12.3 Portability
 
 - **CPU.** Blood compiles for `x86-64-v3` by default (`docs/blood-defaults.md`, VERIFIED). A library built that way kills the backend with an illegal instruction on older machines, and the postmaster then restarts everyone. `pgood package` always passes `BLOOD_CPU=generic`. Blood's precompiled std honors `generic`: a cross-built x86-64 archive had no AVX or BMI instruction, against more than a thousand by default (RAN, TOOLING-P5).
 - **glibc.** Programs link against the build machine's libc. A package says in its manifest and on the terminal which glibc it needs. The PGOOD archive is built on AlmaLinux 9 and needs 2.34: Debian 12, Ubuntu 22.04, RHEL 9 and later. musl, so Alpine, is unsupported.
-- **Postgres minors.** A library built against 17.4 loads in 17.11, as for any C extension.
+- **Postgres minors.** A library built against 17.4 loads in 17.11, as for any C extension. The other way round it loads unless it needs a symbol that the older one lacks. `rules/since.txt` has what each minor since .0 added; `tool/linux/since` finds that for a new minor by building it. `build --release`, `install` and `package` look the undefined symbols of the library up in it and say, for example, `loads on 18.7 and newer: heap_datum_check`; the manifest has it as `oldest`, and `install.sh` refuses an older server. That one is the usual case: since 15.20, 16.16, 17.12, 18.7 and 19.0 rows carry the version of their type, and the inline `heap_getattr` of the new headers calls a new function (RAN: built with 18.7, 18.6 refuses to load it). The runtime itself needs no such symbol, or every extension that takes a row would: it asks the running server for `DatumGetHeapTupleHeader` by name (`pgood_open_row`), so a library with composites built on 18.7 loads and works on 18.6 (RAN).
 - **macOS.** arm64 only, since Blood has no Intel macOS toolchain. Libraries get an ad hoc signature from the linker. Notarizing is the distributor's step.
 
 ### 12.4 Shipping PGOOD

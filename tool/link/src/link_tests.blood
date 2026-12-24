@@ -6,3 +6,11 @@ test "a package says what it needs" {
     assert needed_in("  NEEDED               libc.so.6\n  NEEDED               libssl.so.3\n  SONAME  geo.so\n", false) == ["libssl.so.3"]
     assert needed_in("geo.dylib:\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0)\n\t/opt/x/libz.dylib (compatibility version 1.0.0)\n", true) == ["/opt/x/libz.dylib"]
 }
+test "the oldest minor is the last one that added something the library needs" {
+    let minors = "# 18.7\tpalloc\n17.12\theap_datum_check\n18.0\t\n18.4\tearly\n18.7\tDatumGetHeapTupleHeader heap_datum_check\n"
+    let needs: Set<str> = Set.new()
+    for s in ["palloc", "early", "heap_datum_check"] { needs.insert(s.clone()) }
+    let told = match oldest_in(needs, minors, 18) { .Some(o) => "${o.version} ${std.text.join(o.symbols, " ")}", .None => "all" }
+    assert told == "18.7 heap_datum_check"
+    assert oldest_in(needs, minors, 16) is .None
+}

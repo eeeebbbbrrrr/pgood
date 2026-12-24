@@ -1,0 +1,7 @@
+#!/bin/sh
+# Finds what each minor of Postgres exports that the one before it does not have, for rules/since.txt. Needs Docker.
+#   tool/linux/since 18.7 18.8 >> rules/since.txt     after a new minor is out; a new major starts with its .0
+# Builds the server of each version named, in order, and compares neighbours. Nothing else tells it surely: a function that
+# was a macro before has its name in the headers of both.
+[ $# -gt 0 ] || { sed -n '2,5s/^# //p' "$0"; exit 2; }
+PGOOD_INSIDE=since-inside exec "$(dirname "$0")/run" "$@"

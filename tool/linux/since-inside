@@ -1,0 +1,15 @@
+# What tool/linux/since does in the container: since-inside VERSION...
+set -e
+cd /tmp; mkdir since; cd since
+cat > one <<'END'
+v=$1; curl -fsSL --retry 3 "https://ftp.postgresql.org/pub/source/v$v/postgresql-$v.tar.gz" | tar xzf -
+cd "postgresql-$v"; { ./configure --enable-cassert --with-icu && make -s -C src/backend generated-headers && make -s -j4 -C src/common && make -s -j4 -C src/port && make -s -j4 -C src/backend; } > ../$v.log 2>&1 || { echo "$v does not build:" >&2; grep -v warning ../$v.log | tail -20 >&2; exit 1; }
+nm -D --defined-only src/backend/postgres | awk '{print $3}' | sort -u > ../$v.exports
+cd ..; rm -rf "postgresql-$v"; echo "$v" >&2
+END
+printf '%s\n' "$@" | xargs -P 8 -n 1 sh one
+before=''
+for v; do
+  case $v in "${before%.*}".*) printf '%s\t%s\n' "$v" "$(comm -13 "$before.exports" "$v.exports" | tr '\n' ' ' | sed 's/ $//')" ;; *.0) printf '%s\t\n' "$v" ;; esac
+  before=$v
+done

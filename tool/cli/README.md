@@ -133,7 +133,7 @@ pub fn dividing_by_zero() needs { pgsys.Raw } fails { pgood.Error } { .. }
 
 ## Shipping
 
-`pgood package` builds for one Postgres install: the one that pgood built, in a second build without assertions, or that of `--pg-config`. Its archive fits the servers that have the same major, system and an equal or newer glibc. So for Linux, run it on the oldest distribution that you ship for. In the archive are the extension, `install.sh`, a manifest and the licenses of what is linked in. A second archive has the line numbers for debuggers. The library runs on every processor of its kind, holds no path of your machine, and comes out the same each time.
+`pgood package` builds for one Postgres install: the one that pgood built, in a second build without assertions, or that of `--pg-config`. Its archive fits the servers that have the same major, system and an equal or newer glibc. So for Linux, run it on the oldest distribution that you ship for. In the archive are the extension, `install.sh`, a manifest and the licenses of what is linked in. A second archive has the line numbers for debuggers. If the library needs something that Postgres only got in a minor release, `build --release`, `install` and `package` name the oldest minor on which it loads. The library runs on every processor of its kind, holds no path of your machine, and comes out the same each time.
 
 ## When something is wrong
 

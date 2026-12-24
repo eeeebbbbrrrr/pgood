@@ -325,7 +325,7 @@ pg18  the Postgres of others has no assertions, so this builds one without, once
   The project has no LICENSE file, so nobody knows whether they may use this.
 ```
 
-The archive has the library, the SQL and an installer. It fits servers with the same major and system, and with a glibc that is not older. If your functions take composites or `record`, build with a minor older than the ones of November 2026 (18.7), or ask for those as well: such a library, like one in C, needs a function that Postgres only has since then. Take it to one, which needs nothing of PGOOD or Blood:
+The archive has the library, the SQL and an installer. It fits servers with the same major and system, and with a glibc that is not older. If you call functions that Postgres only got in a minor release, `package` says so, such as "loads on 18.7 and newer: heap_datum_check", and the installer refuses an older server. Take it to one, which needs nothing of PGOOD or Blood:
 
 <!-- part: server -->
 ```sh
