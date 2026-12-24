@@ -92,8 +92,11 @@ CREATE OPERATOR CLASS bloodstore_gist_ops DEFAULT FOR TYPE bloodstore USING gist
     STORAGE bytea;
 """)
 
-@pg.test pub fn gist_finds_what_a_scan_finds() needs { pgood.testing.Server } fails { pgood.Error } {
-    for size in ["", "(siglen = 1)", "(siglen = 500)"] { index_and_scan_agree("gist (m bloodstore_gist_ops $size)", ["@>", "?", "?|", "?&"])? }
+fn gist_agrees(options: str) needs { pgood.testing.Server } fails { pgood.Error } { index_and_scan_agree("gist (m bloodstore_gist_ops $options)", ["@>", "?", "?|", "?&"])? }
+@pg.test pub fn gist_finds_what_a_scan_finds() needs { pgood.testing.Server } fails { pgood.Error } { gist_agrees("")? }
+@pg.test pub fn gist_with_the_shortest_signature() needs { pgood.testing.Server } fails { pgood.Error } { gist_agrees("(siglen = 1)")? }
+@pg.test pub fn gist_with_a_long_signature() needs { pgood.testing.Server } fails { pgood.Error } { gist_agrees("(siglen = 500)")? }
+@pg.test pub fn gist_refuses_a_signature_of_nothing() needs { pgood.testing.Server } fails { pgood.Error } {
     pgood.testing.Server.run("create temp table t (m bloodstore)")?
     assert error("create index on t using gist (m bloodstore_gist_ops (siglen = 0))")? == "22023 value 0 out of bounds for option \"siglen\""
 }
