@@ -101,3 +101,9 @@ pub fn a_generic_record(r: view pgapi.Relation, b: view pgapi.BufferExclusive, c
     let _ = pgapi.Backend.GenericXLogFinish(move state)?
     free
 }
+/// What holds more than memory is ended; what is only memory can be left to its context.
+pub fn ended_and_left(library: view pgapi.CString, function: view pgapi.CString, cx: view pgapi.MemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+    let p = pgapi.Transaction.CreateParallelContext(library, function, 2)?
+    pgapi.Transaction.DestroyParallelContext(move p)
+    let _ = pgapi.Backend.makeStringInfo(cx)?
+}

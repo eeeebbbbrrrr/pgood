@@ -204,7 +204,7 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
         _ if c.bare != "" => {
             o.core = below.result.clone()
             o.is_bare = true
-            o.about.push("    /// The result is a bare address${if c.null == "never" { "" } else { ", and may be null" }}: ${c.bare}.\n")
+            o.about.push("    /// The result is a bare address${if c.null == "never" { "" } else { ", and may be null" }}: ${c.bare.strip_suffix(".") ?? c.bare}.\n")
         }
         "void" => {}
         "value" => o.core = below.result.clone()
@@ -472,6 +472,7 @@ priv fn Module.types(mut m: Module, s: Install, modes: Map<str, str>) -> str {
         let c = m.c_types.lookup(name) ?? "()"
         if k.single() || !c.starts_with("std.ffi.") {
             m.kinds.insert(name.clone(), Held.Whole(c.clone()))
+            if k.single() { text.push("/// It has to be ended: ${std.text.join(k.groups[0], ", or ")}.\n") }
             text.push("pub linear struct $name { priv p: $c, priv lease: view Anchor }\npub fn ${method(name, "raw")}(x: $name) -> $c { x.p }\n/// For what `pgsys` gave.\npub fn ${method(name, "adopt")}(p: $c) -> $name needs { pgsys.Raw } { $name { p, lease: standing<Anchor>(1) } }\n/// The end of a loan: nothing happens in C.\npub fn ${method(name, "let_go")}(move x: $name) -> $c needs { pgsys.Raw } { let $name { p, .. } = move x\n    p }\n")
         } else {
             m.kinds.insert(name.clone(), Held.Lent)
@@ -513,6 +514,10 @@ priv fn Module.types(mut m: Module, s: Install, modes: Map<str, str>) -> str {
         let (l, mode) = if moded { ("<L>", ", priv mode: Option<L>") } else { ("", "") }
         let held = ""
         for (n, t) in modes.view_of() { held.push(", priv held_$n: view $t") }
+        // `pgood show` says the same of a result.
+        let ends = [std.text.join(g, ", or ") for g in k.groups if g.any({ e => s.plan.owned(inner, e) == own })]
+        if linear && !ends.is_empty() { text.push("/// It has to be ended: ${ends[0]}.\n") }
+        if !linear { text.push("/// It is only memory: it is freed with its context${if s.bound.get_view(k.frees) is .Some(_) { ", or earlier by ${k.frees}" } else { "" }}.\n") }
         text.push("pub ${if linear { "linear " } else { "" }}struct $own$l { ${if only == "" { "priv r: view $inner" } else { "pub $only: ${if linear { "Exclusive" } else { "Handle" }}<$inner>" }}$held, priv lease: view Anchor$mode }\npub fn $own.$field$l(o: $own$l) -> view $inner from { o } { ${if only == "" { "o.r" } else { "o.$only.v" }} }\n")
         for (n, _) in modes.view_of() {
             let words = mode_words(k.demanded.lookup(n) ?? "")

@@ -300,3 +300,11 @@ pub layer Raises: pgapi.MemoryContextCallback_calls_anytime { fn func(arg: Optio
 pub layer RaisesAtAbort: callbacks.RegisterSubXactCallback_callback_abort_sub { fn call(mine: u32, parent: u32, arg: Option<view pgapi.Pointer>) fails { pgood.Error } { fail pgood.Error.new(1, "no") } }
 // a transaction while one is aborted: service_wiring
 pub layer WorksAtAbort: callbacks.RegisterSubXactCallback_callback_abort_sub { fn call(mine: u32, parent: u32, arg: Option<view pgapi.Pointer>) { try { pgapi.Transaction.CommandCounterIncrement()? } catch { _ => {} } } }
+// a parallel context never destroyed, which Postgres warns of at the commit: linear_not_consumed
+pub fn parallel_context_left_behind(library: view pgapi.CString, function: view pgapi.CString) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+    pgapi.Backend.EnterParallelMode()
+    let p = pgapi.Transaction.CreateParallelContext(library, function, 2)?
+    pgapi.Backend.ExitParallelMode()
+}
+// a temporary file never closed: linear_not_consumed
+pub fn tapes_left_behind(cx: view pgapi.MemoryContext) needs { pgapi.Transaction } fails { pgood.Error } { let t = pgapi.Transaction.LogicalTapeSetCreate(false, .None, -1, cx)? }

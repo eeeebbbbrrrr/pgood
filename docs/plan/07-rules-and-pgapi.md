@@ -506,7 +506,7 @@ Seven more pairs have one caller each, such as `InitWalRecovery`; those are ques
 | a pointer, `HeapTuple` | a type with the C name, of which there are only views. **The address of the view is the C pointer**, so lending costs nothing |
 | a handle that is a number, or a pointer that every function gives with the same duty: `Buffer` | one linear type with the C name |
 | a result that must be given back | a linear type that **lends the C type by a method**: `t.tuple()`. After the end the compiler refuses what it lent |
-| new memory | a `view` from a context. If a function frees it early, a type for that, such as `OwnedHeapTuple` |
+| new memory | a `view` from a context. If a function frees it early, a type for that, such as `OwnedHeapTuple`, which need not be ended. **Only if it is no more than memory in its context**: what holds a file, a segment, a registration or memory elsewhere has to be given back, and is linear, as `ParallelContext` and `LogicalTapeSet` are. An answer says so for each, with the reason |
 | a plain number | the type in `pgsys`: `pgsys.Oid`, `u32`, `pgsys.Datum` |
 | a lock taken by a constant | a guard that borrows what it locks: `BufferShare`, and `BufferExclusive`, which lends a `BufferShare` |
 | a relation's lock mode | `Table<RowExclusiveLock>`. `t.row_exclusive()` exists only for modes that are at least that strong. A mode chosen at run time is `AnyLock` |
