@@ -1,0 +1,11 @@
+namespace wrong
+
+pub fn even(n: i32) fails { pgood.Error } { if n % 2 != 0 { fail pgood.Error.new(pgsys.ERRCODE_INVALID_PARAMETER_VALUE, "$n is odd") } }
+@pg.settings pub service S {
+    @pg.guc(default: 3, check: even) fn pairs() -> i32;
+}
+@pg.fn pub fn two() -> i32 { 2 }
+@pg.test pub fn it_works() { assert two() == 2 }
+
+// run src/wrong.blood:5:0: the default of wrong.pairs is refused by its own check: 3 is odd [PG0319]
+// test src/wrong.blood:5:0: the default of wrong.pairs is refused by its own check: 3 is odd [PG0319]

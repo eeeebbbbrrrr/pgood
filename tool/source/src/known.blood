@@ -21,7 +21,7 @@ priv const KNOWN: str = """
     hashed struct
     aggregate struct name=text schema=text space=int hypothetical sort_operator=text immutable stable volatile parallel_safe parallel_restricted parallel_unsafe requires=list
     series struct name=text schema=text immutable stable volatile parallel_safe parallel_restricted parallel_unsafe cost=number rows=number returns_table=text requires=list
-    label variant _=text
+    label variant _=text also=list
     other variant
     state struct/function
     session struct/function/service _=text+ lifetime=text invalidate=text depends=text save_on_subxact=bool
@@ -36,8 +36,7 @@ priv const KNOWN: str = """
     init function
     export function name=text type=text
     settings service prefix=text
-    guc operation name=text default=any min=number max=number context=name/text unit=name/text flags=list check=name doc=text long_doc=text
-    guc_enum enum
+    guc operation default=any min=number/text max=number/text off=int unit=name fraction check=name name=text userset suset sighup backend su_backend postmaster explain report superuser_only no_show_all disallow_in_file
     hook function _=name+
     worker function name=text database=text stop=text restart_seconds=int interruptible=bool
     workers service

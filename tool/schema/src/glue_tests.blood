@@ -67,7 +67,7 @@ test "a library is initialized only if it asks for that" {
 }
 test "the addresses of callbacks are there for every function" {
     let g = made("namespace a\n@pg.callback_addresses\npub extern service Entries { }\n@pg.fn pub fn f() { }")
-    assert g.blood.contains("pgood_fn_f() { provide { std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core, a.Entries } { provide { pgood.Mem.Live, pgood.Log.Live, pgood.testing.Server.Live } { a.f() } } }")
+    assert g.blood.contains("pgood_fn_f() { provide { std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core, a.Entries } { provide { pgood.Mem.Live, pgood.Log.Live, pgood.Guc.Live, pgood.testing.Server.Live } { a.f() } } }")
 }
 priv fn with_types(text: str) -> Glue { try { let f = source.read("a.blood", "namespace a\n$text")?; glue(source.exports(f)?, f.items, false)? } catch { _ => made("") } }
 test "an enum is matched label by label" {

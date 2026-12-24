@@ -242,8 +242,20 @@ priv fn named_place(head: str, package: str, w: Projected) -> Option<(str, u64, 
     .None
 }
 
+/// The declaration of a setting whose default its own check refuses, if that is what a server says in `text` (`pgood.default_refused`).
+pub fn refused_default(text: str, w: Projected, m: Plan) -> Option<Fault> {
+    for s in m.settings {
+        let start = "the default of ${s.name} is refused by its own check"
+        let at = text.find(start) ?? continue
+        let line = text[at..text.len()].clone()
+        let why = line[0..line.find("\n") ?? line.len()].clone()
+        return .Some(Fault { majors: [m.major], ..fault(s.at.file, s.at.line.to_u64(), s.at.col.to_u64(), "PG0319", why, w.text(s.at.file)) })
+    }
+    .None
+}
 /// What Postgres refused of the extension's script, at the author's line if the script says where that SQL is from.
 pub fn refused(e: postgres.Refused, w: Projected, m: Plan) -> Faults fails { base.Stop } {
+    if refused_default(e.message, w, m) is .Some(f) { return Faults { all: [f] } }
     let more: Vec<str> = []
     for x in [e.detail.clone(), e.hint.clone()] { if !x.is_empty() { more.push(x.clone()) } }
     let lines = m.script.split("\n")

@@ -25,6 +25,7 @@ priv fn job_anyway(words: Vec<str>, directory: Option<str>) -> Job needs { std.s
     let s = project.select(words, p.settings.versions, p.settings.usual) catch { project.BadSelector { word, why } => fail base.Stop { code: 2, why: "$word: $why" } }
     let installs = installs_for(s.majors)?
     let w = project.project_anyway(p)?
+    p.settings.conf = project.with_library(p.settings.conf, w.preloaded)
     Job { paths: base.paths()?, p, w, installs, rest: s.filters.clone() }
 }
 priv fn no_rest(j: Job) fails { base.Stop } {
@@ -141,7 +142,11 @@ priv fn run_command(words: Vec<str>, r: RunOptions, o: Where) -> u8 needs { std.
     let database = if !j.rest.is_empty() { j.rest[0].clone() } else if !j.p.settings.database.is_empty() { j.p.settings.database.clone() } else { j.p.settings.control.name.clone() }
     for m in make(j, mode(r.release), .Some(at.clone()), o.json)? {
         let major = m.install.major
-        let dev = server_for(j, at, m, database)?
+        let dev = server_for(j, at, m, database) catch {
+            // The library can be one that the server loads when it starts.
+            base.Stop { code, why } => { if project.refused_default(why, j.w, m.plan) is .Some(f) { fail project.Faults { all: [f] } }; fail base.Stop { code, why } }
+            _ => ?
+        }
         let c = j.p.settings.control.clone()
         let wanted = postgres.Wanted { name: c.name.clone(), script: m.plan.script.clone(), same: project.settled(m.plan.script), control: m.plan.control.clone(), library: base.read("${base.above(m.built.library)}/built")?, first: j.p.settings.create.clone() }
         let did = dev.bring_up(database, wanted, r.fresh) catch {

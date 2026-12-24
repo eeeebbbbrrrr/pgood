@@ -63,7 +63,9 @@ priv fn included(clang: str, i: postgres.Install, more: bindgen.More) -> Vec<str
 /// The author's package, read once for all majors. `files` are as written, `sql` is what @pg.sql_file names.
 pub struct Projected { pub items: Vec<source.Export>, pub files: Vec<(str, str)>, sources: Vec<(str, source.File)>, sql: Map<str, str>, plain: Vec<(str, u64)> = [], more: bindgen.More
     /// What is wrong with the annotations. A file that cannot be taken apart is missing from `sources`.
-    pub bad: Vec<Fault> = [] }
+    pub bad: Vec<Fault> = []
+    /// The library, if it has a setting that Postgres takes only when it starts.
+    pub preloaded: str = "" }
 pub fn project(p: Project) -> Projected needs { std.sys.Fs } fails { base.Stop, Faults, std.sys.IoError } {
     let w = project_anyway(p)?
     if !w.bad.is_empty() { fail Faults { all: w.bad.clone() } }
@@ -101,6 +103,24 @@ pub fn project_anyway(p: Project) -> Projected needs { std.sys.Fs } fails { base
         } catch { source.Problems { all } => for w in all { bad.push(fault_of(w, text)) }, _ => ? }
     }
     out.bad = move bad
+    if out.sources.any({ x => schema.at_start(x.1.items) }) {
+        out.preloaded = p.settings.control.library_file()
+        for n in 0..out.items.len() { if out.items[n].role == .Test { out.items[n].expects.conf = with_library(out.items[n].expects.conf, out.preloaded) } }
+    }
+    out
+}
+/// Settings of a server that loads `library` when it starts. Empty: it need not.
+pub fn with_library(conf: Vec<str>, library: str) -> Vec<str> {
+    let out = conf.clone()
+    if library.is_empty() { return out }
+    let key = "shared_preload_libraries="
+    for n in 0..out.len() { if out[n].starts_with(key) {
+        let now = out[n][key.len()..out[n].len()].clone()
+        if !(now.split(",").any { x => x.trim() == library }) { out[n] = "$key${if now.trim().is_empty() { "" } else { "$now, " }}$library" }
+        return out
+    } }
+    out.push("$key$library")
+    out.sort()
     out
 }
 /// The C symbols that a source declares and `manifest` does not admit, each with its line and column. `blood check` does not
@@ -161,6 +181,7 @@ priv fn callbacks(w: Projected, i: postgres.Install, paths: base.Paths, sources:
 pub struct Plan { pub major: u32, pub testing: bool, pub sources: Vec<(str, str)>, pub glue: schema.Glue, pub symbols: Vec<str>, pub script: str, pub control: str, pub compared: Vec<(str, source.Lines)>
     /// Where what is in the glue comes from, for `pgood expand`.
     pub origins: Vec<schema.Origin>
+    pub settings: Vec<schema.Setting>
     /// It has hooks, so its library must be loaded where they are to work.
     pub hooks: bool
     pub past: History }
@@ -182,7 +203,8 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
     for (_, s) in w.sources { for x in s.items { if x.gate.has(i.major.to_u64()) { items.push(x.clone()) } } }
     let index = if here.any({ e => e.role == .Named }) { base.read("${bindings(paths, i, w.more)?.dir}/index.txt")? } else { "" }
     let entities = schema.entities(items, here, w.sql, i.major) catch { schema.Problems { all } => fail faults_of(all, w) }
-    let glue = schema.glue(here, items, testing, more, index) catch { schema.Twice { name, first, second } => {
+    let settings = schema.settings(items, p.settings.control.name, i.major) catch { schema.Problems { all } => fail faults_of(all, w) }
+    let glue = schema.glue(here, items, testing, more, index, settings, p.settings.control.library_file()) catch { schema.Twice { name, first, second } => {
         let at = second.split(":")
         let file = at[0].clone()
         let line = std.num.parse_u64(at[at.len() - 1]) ?? 1
@@ -204,7 +226,7 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
     let slips: Vec<Fault> = []
     for s in past.steps { if s.to == c.version { for (n, hint) in schema.slips(s.text, scripts, now, script) { slips.push(fault(s.file, n.line, same_line_at(s.text, n.line, n.symbol), "PG0318", "the library has no function `${n.symbol}`, and no earlier version had it$hint", s.text)) } } }
     if !slips.is_empty() { fail Faults { all: slips } }
-    Plan { major: i.major, testing, past, sources, glue, origins: schema.origins(here, items), symbols: j.symbols.clone(), script, control: c.text(i.major), compared, hooks: !j.init.is_empty() || here.any({ e => e.role == .LogHook }) }
+    Plan { major: i.major, testing, past, sources, glue, settings, origins: schema.origins(here, items), symbols: j.symbols.clone(), script, control: c.text(i.major), compared, hooks: !j.init.is_empty() || here.any({ e => e.role == .LogHook }) }
 }
 
 /// The column of `word` in a line, or 1.
@@ -304,7 +326,7 @@ pub fn check(p: Project, w: Projected, m: Plan, paths: base.Paths, b: Bindings) 
 /// and none at a line that has one already.
 pub fn alone(p: Project, w: Projected, major: u32, told: Vec<Fault>, paths: base.Paths, b: Bindings) -> Vec<Fault> needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
     let glue = schema.Glue { blood: "namespace glue\npub fn nothing() { }\n" }      // Blood refuses to check a package with nothing in it
-    let m = Plan { major, testing: false, sources: w.at(major.to_u64()), glue: move glue, symbols: [], script: "", control: "", compared: [], origins: [], hooks: false, past: History {} }
+    let m = Plan { major, testing: false, sources: w.at(major.to_u64()), glue: move glue, symbols: [], script: "", control: "", compared: [], origins: [], settings: [], hooks: false, past: History {} }
     let all: Vec<Fault> = []
     try { checked_in(p, w, m, b, assemble_in(p, m, paths, b, "${home(p, major)}/alone-ws")?)? } catch { Faults { all: found } => all = found, base.Stop { .. } => {}, _ => ? }
     let sure: Vec<str> = ["type_mismatch", "convention_mismatch", "unhandled_failure", "view_escapes", "linear_not_consumed", "use_after_move", "argument_arity_mismatch", "invalid_operator", "non_exhaustive_match", "unknown_field", "extra_struct_field"]

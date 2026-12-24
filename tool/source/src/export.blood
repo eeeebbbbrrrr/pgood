@@ -59,7 +59,9 @@ pub const BENCH: str = "pgood.testing.Bench"
 priv const WORKS: str = """
     only min max
     enum name schema requires
-    label _
+    label _ also
+    settings prefix
+    guc default min max off unit fraction check name userset suset sighup backend su_backend postmaster explain report superuser_only no_show_all disallow_in_file
     other
     composite name schema requires
     domain name schema check not_null requires
@@ -119,10 +121,12 @@ pub fn exports(f: source.File) -> Vec<Export> fails { Problems } {
         if i.notes.is_empty() {
             // The methods of an aggregate and of a series are functions in SQL too.
             if i.kind is .Function(_) && (f.items.any { x => i.path.starts_with("${x.path}.") && (x.note("aggregate").is_some() || x.note("series").is_some()) }) { continue }
-            for n in notes { bad.push(wrong(n.span, MISPLACED, "@pg.${n.name} needs an annotation on the whole item, such as @pg.${if n.name == "arg" { "fn" } else { "enum" }}")) }
+            // An enum can have labels for a setting, and a setting the wrong service: tool/schema looks at both.
+            for n in notes { if n.name == "guc" || (n.name == "label" && i.kind is .Enum { .. }) { continue }
+                bad.push(wrong(n.span, MISPLACED, "@pg.${n.name} needs an annotation on the whole item, such as @pg.${if n.name == "arg" { "fn" } else { "enum" }}")) }
             continue
         }
-        if bad.len() > from || i.kind is .Namespace || i.kind is .Alone { continue }
+        if bad.len() > from || i.kind is .Namespace || i.kind is .Alone || i.note("settings").is_some() { continue }
         if !(i.kind is .Function(_) | .Service { .. }) { continue }        // a type: tool/schema reads the item
         out.push(export_of(i) catch { p => { bad.push(move p); continue } })
     }

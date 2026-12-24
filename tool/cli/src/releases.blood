@@ -132,7 +132,7 @@ priv fn drafts_for(j: Job, m: project.Plan, i: postgres.Install, from: Vec<str>)
         let groups = testing.groups(j.w.items, tests, i.major)
         std.sys.Fs.make_dir_all("$home/test")?
         postgres.clear("$home/test")?
-        let server = postgres.start(j.paths, i, image, "$home/test/upgrade", 1, if groups.is_empty() { [] } else { groups[0].0.clone() })?
+        let server = postgres.start(j.paths, i, image, "$home/test/upgrade", 1, if groups.is_empty() { project.with_library([], j.w.preloaded) } else { groups[0].0.clone() })?
         defer server.stop()
         let new = testing.state_of(server, c.name, p.settings.create, "${c.version}.traced")?
         let earlier: Vec<str> = []

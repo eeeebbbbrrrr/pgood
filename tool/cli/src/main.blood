@@ -386,7 +386,11 @@ priv fn tested(p: project.Project, w: project.Projected, m: project.Plan, chosen
         for (conf, some_tests) in testing.groups(w.items, order, i.major) {
             n += 1
             // The other groups still run. What this one has is reported as not run.
-            let server = postgres.start(paths, i, image, "$home/test/$n", o.sessions, conf) catch { base.Stop { why, .. } => { note("pgood: $why"); continue }, _ => ? }
+            let server = postgres.start(paths, i, image, "$home/test/$n", o.sessions, conf) catch { base.Stop { why, .. } => {
+                if project.refused_default(why, w, m) is .Some(f) { fail project.Faults { all: [f] } }
+                note("pgood: $why")
+                continue
+            }, _ => ? }
             defer server.stop()
             let wanted = postgres.Wanted { name: p.settings.control.name.clone(), script: m.script.clone(), control: "", library: "", first: p.settings.create.clone() }
             testing.install(server, wanted, tests) catch {
@@ -402,7 +406,7 @@ priv fn tested(p: project.Project, w: project.Projected, m: project.Plan, chosen
         say(testing.report(testing.Heading { files: w.files.clone(), major: i.major, project: p.name.clone(), release: o.release, seed: o.seed }, pure, w.items, results, chosen.len(), ms, log))
         // As its first tests have it: some extensions cannot be created without a setting.
         let groups = testing.groups(w.items, order, i.major)
-        let upgraded = if s.filters.is_empty() { upgraded_well(p, m, paths, i, image, home, if groups.is_empty() { [] } else { groups[0].0.clone() })? } else { true }
+        let upgraded = if s.filters.is_empty() { upgraded_well(p, m, paths, i, image, home, if groups.is_empty() { project.with_library([], w.preloaded) } else { groups[0].0.clone() })? } else { true }
         let none = !s.filters.is_empty() && chosen.is_empty() && pure.passed + pure.skipped + pure.failed.len() == 0
         if none { say("\nNo test has ${std.text.join(s.filters, " or ")} in its name.\n") }
         let good = pure.failed.is_empty() && testing.counts(results).0 == chosen.len() && upgraded && !none

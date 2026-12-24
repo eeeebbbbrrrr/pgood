@@ -4,7 +4,9 @@
 namespace schema
 
 /// A variant with what SQL calls it. `text`: it holds the label itself, `inside` as Blood builds it.
-@derive(Eq, Show) pub struct Label { pub variant: str, pub sql: str, pub other: bool = false, pub field: str = "" }
+@derive(Eq, Show) pub struct Label { pub variant: str, pub sql: str, pub other: bool = false, pub field: str = "", pub also: Vec<str> = [] }
+/// `also`: what a setting accepts for it, but does not list.
+fn Label.spellings(l: Label) -> Vec<str> { let out = [l.sql.clone()]; for x in l.also { out.push(x.clone()) }; out }
 /// `typ` has the full names of the author's types.
 @derive(Eq, Show) pub struct Field { pub name: str, pub typ: str, pub at: source.Span }
 @derive(Eq, Show) pub enum Form {
@@ -48,7 +50,9 @@ pub fn owns(items: Vec<source.Item>) -> Owns {
     for i in items { if type_note(i) is .Some(_) { o.all.insert(i.path.clone(), Own { path: i.path.clone(), form: .Domain { base: "" } }) } }
     for i in items { if type_note(i) is .Some(n) {
         let form: Form = match i.kind {
-            .Enum { variants, .. } => .Enum { labels: o.labels(variants) }
+            .Enum { variants, .. } => {
+                for v in variants { for x in v.notes { if x.name == "label" && x.get("also").is_some() { o.wrong(x.span, source.UNFIT, "`also` is for the enum of a setting: a label of SQL has one spelling") } } }
+                .Enum { labels: o.labels(variants) } }
             .Struct { fields, .. } if n.name == "type" => o.base_form(i, n, fields)
             .Struct { fields, .. } => .Composite { fields: o.members(i, fields) }
             .Refined(t) => .Domain { base: o.full(i.namespace_, base_of(t.text)) }
@@ -72,12 +76,15 @@ priv fn base_of(t: str) -> str { t[0..t.find(" where ") ?? t.len()].trim().clone
 priv fn field_type(f: source.Member) -> str { match f.kind { .Field(t) => t.text.clone(), _ => "" } }
 priv fn field_span(f: source.Member) -> source.Span { match f.kind { .Field(t) => t.span.clone(), _ => f.span.clone() } }
 
-priv fn Owns.labels(mut o: Owns, variants: Vec<source.Member>) -> Vec<Label> {
+fn Owns.labels(mut o: Owns, variants: Vec<source.Member>) -> Vec<Label> {
     let out: Vec<Label> = []
     for v in variants {
         let l = Label { variant: v.name.clone(), sql: snake(v.name) }
         let types: Vec<str> = match v.kind { .Variant(all) => [t.text.clone() for t in all], _ => [] }
-        for n in v.notes { if n.name == "label" { l.sql = n.text("") } else if n.name == "other" { l.other = true } }
+        for n in v.notes { if n.name == "label" {
+            if n.get("").is_some() { l.sql = n.text("") }
+            if n.get("also") is .Some(.List(all)) { for a in all { if a.value is .Text(t) && !t.is_empty() { l.also.push(t.clone()) } else { o.wrong(a.span, source.UNFIT, "`also` is a list of strings, such as [\"yes\", \"true\"]") } } }
+        } else if n.name == "other" { l.other = true } }
         if l.other && types == ["str"] { l.field = "str" }
         else if !types.is_empty() { o.wrong(v.span, source.UNFIT, "a label of SQL holds no value: only a variant with @pg.other can hold one `str`, the label") }
         if !l.other { for x in out { if x.sql == l.sql && !x.other { o.wrong(v.span, "PG0302", "`${x.variant}` and `${l.variant}` are both \"${l.sql}\" in SQL: give one of them another @pg.label") } } }
@@ -105,7 +112,7 @@ pub fn Owns.viewed_as(o: Owns, t: str) -> Option<str> { let of = o.made.lookup(i
     .Some(of[(of.rfind(".") ?? 0) + 1..].clone()) }
 pub fn Owns.form(o: Owns, t: str) -> Option<Form> { match o.all.lookup(t) { .Some(w) => .Some(w.form.clone()), .None => .None } }
 /// What starts the names of a type's functions in glue: `geo.Color` has `geo_Color_in` and `geo_Color_out`.
-priv fn joined_name(path: str) -> str { path.replace(".", "_") }
+fn joined_name(path: str) -> str { path.replace(".", "_") }
 
 /// The SQL type of `t`, a full name, where Blood makes it or gets it from a word of Postgres.
 pub fn Owns.sql(o: Owns, t: str) -> Option<Type> {
@@ -206,7 +213,7 @@ priv fn enum_functions(p: str, labels: Vec<Label>) -> str {
     }
     "\nfn ${name}_in(label: str) -> $p $MAY {\n    match label {\n$reads        $rest\n    }\n}\nfn ${name}_out(x: $p, oid: u32) -> u64 $MAY {\n    pgood.label_out(oid, match x {\n$writes    })?\n}\n"
 }
-priv fn escaped(s: str) -> str { s.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "$$$$") }
+fn escaped(s: str) -> str { s.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "$$$$") }
 priv fn Owns.composite_functions(o: Owns, p: str, fields: Vec<Field>) -> str {
     let name = joined_name(p)
     let names = "[${std.text.join(["\"${f.name}\"" for f in fields], ", ")}]"
