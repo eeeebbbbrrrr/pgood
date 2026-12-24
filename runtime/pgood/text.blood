@@ -26,6 +26,8 @@ pub fn Text.inline(move t: Text, cx: Context) -> Text from { cx, t } needs { Mem
 pub fn Text.copy_to(move t: Text, cx: Context) -> Text from { cx } needs { Mem } fails { Error } { Text { v: Mem.copy(cx, t.v)? } }
 /// `len` characters from character `from`, counted from 0, or as many as there are.
 pub fn Text.slice(move t: Text, cx: Context, from: u64, len: u64) -> Text from { cx } needs { Mem } fails { Error } { Text { v: Mem.text_slice(cx, t.v, from, len)? } }
+/// Its bytes, in the encoding of the database. So a large text can be read in pieces: `t.bytea().slice(cx, at, 65536)?`.
+pub fn Text.bytea(move t: Text) -> Bytea from { t } { Bytea { v: t.v } }
 /// The same value as a `varchar`.
 pub fn Text.varchar(move t: Text) -> Varchar from { t } { Varchar { v: t.v } }
 /// The same value as a `char(n)`.

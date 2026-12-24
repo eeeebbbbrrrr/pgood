@@ -35,6 +35,7 @@ pub layer Careful: pgapi.planner_hook needs { pgapi.Chain, pgapi.Fields, pgsys.R
   The comment above `next` in the generated `pgapi.blood` says which it is.
 - **An error of the hook before you goes on to Postgres**, also in a hook that may raise none of its own.
 - **An error needs no care.** Use `fail` or `?` anywhere. The statement ends with your error, and the rest does not run.
+- **To point at a place in the statement**, for a callback that has the `ParseState`: `fail pgood.Error.new(state, "..").located(p, pgsys.exprLocation(e)?)?`.
 - `cx` is the memory that is current at the call. It is there when the result lives in memory.
 
 A hook without a result, which does something afterwards:

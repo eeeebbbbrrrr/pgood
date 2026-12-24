@@ -147,7 +147,7 @@ pub fn day_of(cx: pgood.Context, mut found: pgood.Cache<pgood.Functions>, t: pgo
 | Write | You get |
 |---|---|
 | `s: view str` | The text where Postgres has it. Read it, compare it, call `to_owned()` on what you keep. |
-| `t: pgood.Text` | A handle, for which nothing is read. `t.size()?` does not fetch a value that is stored elsewhere, and `t.slice(cx, 0, 10)?` fetches a part. |
+| `t: pgood.Text` | A handle, for which nothing is read. `t.size()?` does not fetch a value that is stored elsewhere, and `t.slice(cx, 0, 10)?` gives ten characters. `t.bytea().slice(cx, at, 65536)?` gives bytes, and of a value stored elsewhere without compression it fetches only these. |
 
 `pgood.Bytea`, `pgood.Varchar`, `pgood.BpChar` and `pgood.Name` are handles too. A function that uses a handle `needs { pgood.Mem }`.
 

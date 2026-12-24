@@ -130,6 +130,7 @@ pub fn a_slice_of_a_text_counts_characters(cx: pgood.Context) needs { pgood.Mem 
     let t = cx.text("añb€cd")?
     assert t.slice(cx, 1, 3)?.as_str()? == "ñb€" && t.slice(cx, 4, 100)?.as_str()? == "cd" && t.slice(cx, 9, 1)?.as_str()? == ""
     assert t.slice(cx, 0, 1 << 40)?.as_str()? == "añb€cd"
+    assert t.bytea().slice(cx, 1, 2)?.as_bytes()? == [195u8, 177u8] && t.bytea().size()? == 9
 }
 
 @pg.test

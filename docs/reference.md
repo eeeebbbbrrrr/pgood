@@ -69,6 +69,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Error.new(state: i32, message: view str) -> Error`: An error with an SQLSTATE and a message. `pgsys` has the states: `pgsys.ERRCODE_CHECK_VIOLATION`.
 - `Error.sqlstate(e: Error) -> str`: The SQLSTATE as users see it: "22012".
 - `Error.during(move e: Error, line: view str) -> Error`: Adds a line that says what was going on: `catch { e => fail e.during("while reading row $n") }`. Users see it as CONTEXT.
+- `Error.located(move e: Error, p: std.ffi.MutPtr<pgsys.ParseState>, location: i32) -> Error` ?: Says where in the statement the mistake is, so that psql points at it. `location` is that of a node, such as `pgsys.exprLocation(e)?`; one that is not known is -1, and then nothing is said.
 - `sqlstate(code: str) -> i32`: The number for an SQLSTATE of your own, such as "MY001".
 - `bad_input(name: view str, text: view str) -> Error`: For a literal that `parse` cannot read, with the words of Postgres: `fail pgood.bad_input("version", text)`.
 - `recover(move e: Error)` ?: Says that the caller has dealt with `e`, so nothing is raised when Blood returns. A cancel stays, and comes back as the failure, so that `?` ends a loop that recovers from bad rows.
@@ -107,6 +108,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Text.inline(move t: Text, cx: Context) -> Text` ?: The same value, fetched and decompressed if it has to be.
 - `Text.copy_to(move t: Text, cx: Context) -> Text` ?: A copy that lives as long as `cx`.
 - `Text.slice(move t: Text, cx: Context, from: u64, len: u64) -> Text` ?: `len` characters from character `from`, counted from 0, or as many as there are.
+- `Text.bytea(move t: Text) -> Bytea`: Its bytes, in the encoding of the database. So a large text can be read in pieces: `t.bytea().slice(cx, at, 65536)?`.
 - `Text.varchar(move t: Text) -> Varchar`: The same value as a `varchar`.
 - `Text.bpchar(move t: Text) -> BpChar`: The same value as a `char(n)`.
 - `Text.from_datum(cx: Context, d: pgsys.Datum) -> Text`: `d` must be of this SQL type, and last as long as `cx`.
@@ -546,6 +548,6 @@ What each goes on, and what can be in its parentheses. `cost=number` is written 
 | `@pg.export` | function | `name=text`, `type=text` |
 | `@pg.settings` | service | `prefix=text` |
 | `@pg.guc` | operation | `default=any`, `min=number/text`, `max=number/text`, `off=int`, `unit=name`, `fraction`, `check=name`, `name=text`, `userset`, `suset`, `sighup`, `backend`, `su_backend`, `postmaster`, `explain`, `report`, `superuser_only`, `no_show_all`, `disallow_in_file` |
-| `@pg.hook` | function | `name+` |
-| `@pg.callback` | function | `type=text` |
+| `@pg.hook` | function | `emit_log, before`, and no other: all other hooks are [services of `pgapi`](callbacks.md) |
+| `@pg.callback` | function | `type: "MemoryContextCallbackFunction"`, and no other: all other callbacks are [services of `pgapi`](callbacks.md) |
 | `@pg.callback_addresses` | service |  |

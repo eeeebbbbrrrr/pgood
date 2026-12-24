@@ -87,7 +87,7 @@ pub fn Names.reference(x: Names) -> str {
         }
     }
     out.push("\n## Annotations\n\nWhat each goes on, and what can be in its parentheses. `cost=number` is written `cost: 10`, and a kind alone, such as `text`, is a value without a name. The pages say what they mean.\n\n| | On | Takes |\n|---|---|---|\n")
-    for a in source.known_names() { out.push("| `@pg.$a` | ${source.place_of(a).replace("/", ", ")} | ${arguments_text(a)} |\n") }
+    for a in source.known_names() { out.push("| `@pg.$a` | ${source.place_of(a).replace("/", ", ")} | ${match a { "callback" => "`type: \"MemoryContextCallbackFunction\"`, and no other: all other callbacks are [services of `pgapi`](callbacks.md)", "hook" => "`emit_log, before`, and no other: all other hooks are [services of `pgapi`](callbacks.md)", _ => arguments_text(a) }} |\n") }
     out.replace("\n\n\n", "\n\n")
 }
 /// The names of pgood that are in no list.

@@ -23,8 +23,7 @@ pub layer Subscript: pgapi.SubscriptRoutines_calls needs { pgapi.SubscriptExecSt
 }
 /// A mistake in the statement, at the place where this expression is.
 fn wrong_at(p: std.ffi.MutPtr<pgsys.ParseState>, e: std.ffi.MutPtr<pgsys.Node>, state: i32, message: view str) -> pgood.Error needs { pgsys.Raw } fails { pgood.Error } {
-    let (at, all) = (pgsys.exprLocation(e)?, p.read().p_sourcetext)
-    pgood.Error { state, message: message.to_owned(), cursor: if at < 0 || all.is_null() { 0 } else { pgsys.pg_mbstrlen_with_len(all, at)? + 1 } }
+    pgood.Error.new(state, message).located(p, pgsys.exprLocation(e)?)?
 }
 
 pub layer Steps: pgapi.SubscriptExecSteps_calls needs { pgsys.Raw, pgood.Mem } {

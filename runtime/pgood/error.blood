@@ -52,6 +52,13 @@ pub fn Error.during(move e: Error, line: view str) -> Error {
     e.context = joined(e.context, line)
     e
 }
+/// Says where in the statement the mistake is, so that psql points at it. `location` is that of a node, such as
+/// `pgsys.exprLocation(e)?`; one that is not known is -1, and then nothing is said.
+pub fn Error.located(move e: Error, p: std.ffi.MutPtr<pgsys.ParseState>, location: i32) -> Error needs { pgsys.Raw } fails { Error } {
+    if location < 0 || p.is_null() || p.read().p_sourcetext.is_null() { return e }
+    e.cursor = pgsys.pg_mbstrlen_with_len(p.read().p_sourcetext, location)? + 1
+    e
+}
 priv fn joined(a: view str, b: view str) -> str { if a.is_empty() { b.to_owned() } else { "$a\n$b" } }
 
 /// The text at `p`, which may be NULL. After an error it is not safe to ask Postgres for a conversion, which may read
