@@ -19,10 +19,24 @@ priv fn line_in(old: str, new: str, at: u64) -> Option<u64> {
     if left < b.len() && a[at - 1] == b[b.len() - 1 - left] { return .Some(b.len() - left) }
     .None
 }
-/// The mistakes that `was` had, as far as their lines are still in `now`.
+/// Whether one of the texts declares `name`.
+priv fn declares(files: Vec<(str, str)>, name: str) -> bool {
+    for (_, text) in files { for word in ["fn ", "struct ", "enum ", "const ", "service ", "layer "] {
+        let parts = text.split("$word$name")
+        for n in 1..parts.len() { if parts[n].is_empty() || !source.word_byte(parts[n].byte(0)) { return true } }
+    } }
+    false
+}
+/// The mistakes that `was` had, as far as their lines are still in `now`. A name that was missing and is declared now is no
+/// mistake any more: who calls a function before writing it would look at the mark until Blood has read everything again.
 priv fn carried(findings: Vec<Finding>, was: Vec<(str, str)>, now: Vec<(str, str)>) -> Vec<Finding> {
     let out: Vec<Finding> = []
     for f in findings {
+        if f.code == "unbound_name" {
+            // Blood says it in two ways: `x is not bound; did you mean y?`, and `unbound name: x`.
+            let name = f.message.split(" is not bound")[0].replace("unbound name: ", "")
+            if !declares(was, name) && declares(now, name) { continue }
+        }
         let old = was.find { x => x.0 == f.file }
         let new = now.find { x => x.0 == f.file }
         // It is about no file of the project.
@@ -52,4 +66,12 @@ test "a mistake that is in no file stays, and one in a file that is gone does no
     let now: Vec<(str, str)> = [("a.blood", "\nx")]
     assert [f.file.clone() for f in carried(all, was, [])] == ["pgood"]
     assert carried(all, was, now)[1].line == 2
+}
+test "a missing name that is declared now is no mistake" {
+    let at = Finding { file: "a.blood", line: 1, column: 1, code: "unbound_name", message: "helper is not bound; did you mean help?", more: [] }
+    let all: Vec<Finding> = [at.clone(), Finding { message: "unbound name: helper", ..at }]
+    let was: Vec<(str, str)> = [("a.blood", "helper(1)")]
+    let near: Vec<(str, str)> = [("a.blood", "helper(1)\nfn helpers() { }")]
+    let now: Vec<(str, str)> = [("a.blood", "helper(1)"), ("b.blood", "pub fn helper(n: i32) { }")]
+    assert carried(all, was, near).len() == 2 && carried(all, was, now).is_empty()
 }

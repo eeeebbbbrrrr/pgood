@@ -4,7 +4,7 @@
 
 It works in a project with a `pgood.toml`, for the major that is the project's default. `pgood lsp 15` is for another. What the code has only for other majors is marked "not in Postgres 15".
 
-The first answer takes as long as the first `pgood check`, up to a minute, because the bindings are made. After that, a mistake inside a function shows up at once. A new declaration, or a name that does not exist, takes some seconds, because Blood then reads all the bindings again. A mistake goes as soon as you edit its line, and the check that follows says whether it is mended. Names come at once. It checks a copy, in `.pgood/editor`, and never changes your files.
+The first answer takes as long as the first `pgood check`, up to a minute, because the bindings are made. After that, a mistake inside a function shows up at once. A new declaration, or a name that does not exist, takes some seconds, because Blood then reads all the bindings again. A mistake goes as soon as you edit its line, or write the function that was missing, and the check that follows says whether it is mended. Names come at once. It checks a copy, in `.pgood/editor`, and never changes your files.
 
 `pgood` must be on the `PATH` of the editor. One that is started from the dock may not have yours: then write the whole path, which `which pgood` prints.
 
