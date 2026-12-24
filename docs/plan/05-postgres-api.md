@@ -377,7 +377,7 @@ pub fn refresher(w: pgood.Worker) needs { pgood.Spi, pgood.TopXact, pgood.Log, S
 - `wait` uses `WL_EXIT_ON_PM_DEATH`, reloads configuration on `SIGHUP` and checks interrupts.
 - **`pgood.transaction`** takes a Blood closure (never passed to C). It starts a transaction, pushes a snapshot, lends the transaction's context, and commits. On failure it runs `AbortCurrentTransaction`, drops the waiting error, a cancel's included, and returns it as the failure. RAN: a worker alternated failing and succeeding rounds and kept going.
 - An error that leaves the main function ends the worker with status 1, and Postgres restarts it after `restart_seconds`. A trap does the same. Neither restarts the server (RAN).
-- Swallowed errors are invisible in a worker, so `e.log()` writes the original report to the server log. The lint for an empty catch is on.
+- Swallowed errors are invisible in a worker, so `e.log()` writes the original report to the server log.
 
 Dynamic workers are an author service, so the function name is checked at build time:
 
@@ -745,17 +745,7 @@ Rewriting works the same way: collect children, transform in Blood, then run `ex
 
 Planner support functions are ordinary `@pg.fn` with `support: "name"` (04) and `@pg.support pub fn f(req: pgood.SupportRequest) -> Option<..>` here: `Simplify`, `Selectivity`, `Cost`, `Rows`, `IndexCondition`, `WFuncMonotonic`, `OptimizeWindowClause`, `ModifyInPlace` (each where the headers have it), and `InlineInFrom` from 19.
 
-**Raw callbacks.** For any function pointer not covered above:
-
-```blood
-@pg.callback(type: "object_access_hook_type")
-pub fn on_access(access: pgsys.ObjectAccessType, class: pgsys.Oid, obj: pgsys.Oid, sub: i32, arg: u64) needs { pgsys.Raw } fails { pgood.Error } { .. }
-
-@pg.callback_addresses
-pub service Cb { @pg.address(on_access) fn on_access() -> u64; }
-```
-
-Glue takes the C signature from 01's typedef table, emits the wrapper, and returns its address through the service. It is a `u64` because Blood has no plain type alias that could name the C typedef (01, X5); a raw function that takes a callback accepts it. This is how an author passes a callback to a raw Postgres function without a closure (D7) or hand-written C. `nothrow: true` selects the other wrapper.
+**Any other callback** is a layer for a service of `callbacks`, and `pgood` gives its address where the function wants it (07 section 5.5). `@pg.callback` exists only for the callbacks of memory contexts, which the runtime itself needs.
 
 **Raw equivalents.** Every handle here converts: `r.addr()`, `conn.raw()`, and `pgood.Ref.mint(..)` under `std.Unsafe`. Nothing in this document hides a `pgsys` function (R4).
 
@@ -792,7 +782,7 @@ Priority orders the hand-written work; it does not limit coverage, which R14 fix
 
 ### Examples
 
-Each becomes a tested PGOOD example unless noted.
+What pgrx shows, and where PGOOD has it. [`examples/`](../../examples/README.md) lists ours. Still wanted: arrays with strings, `jsonb`, and memory contexts (API-22).
 
 | pgrx example | How | Pri |
 |---|---|---|
@@ -800,9 +790,9 @@ Each becomes a tested PGOOD example unless noted.
 | `arrays`, `bytea`, `strings` | 03 | P0 |
 | `composite_type`, `datetime`, `json`, `numeric`, `range` | 03 | P1 |
 | `custom_types`, `operators`, `custom_sql` | 03 and 04 | P0 |
-| `postgres_type_variants`, `schemas` | 03 and 04 | P1 |
-| `bad_ideas` | Kept: panics, `FATAL`, endless loop with cancel, file writes. HTTP needs `caps: [.Net]`. | P1 |
-| `benching` | 06 | P1 |
+| `postgres_type_variants`, `schemas` | Dropped as examples: values of any type and `variadic` are in [the page on functions](../functions.md) | |
+| `bad_ideas` | Dropped: the runtime's tests have traps and cancels, and nobody should copy the rest | |
+| `benching` | Dropped as an example: `@pg.bench` is in [the page on tests](../testing.md) | |
 | `bgworker` | Section 6 | P1 |
 | `custom_libname`, `versioned_so`, `versioned_custom_libname_so`, `packaging`, `migration_fragments` | 06 and 04 | P1 |
 | `errors`, `pgtrybuilder` | 02; `recover` by name | P0 |
@@ -810,14 +800,14 @@ Each becomes a tested PGOOD example unless noted.
 | `memory_contexts` | 02; worker part uses `transaction`'s `cx` | P1 |
 | `nostd` | Not applicable. | |
 | `notify` | Section 13 and transaction-local state | P1 |
-| `parallel_scan_lwlock` | Section 12 | P1 |
+| `parallel_scan_lwlock` | Section 12; next version (API-17) | |
 | `pglz_inspect` | Raw calls to `pglz_compress` through `pgsys`; SPI sampling | P1 |
 | `pgthread` | Not supported: no Blood threads in a backend (00). The example's point, refusing Postgres calls from a thread, is met by `caps: []`. | |
 | `rewrite_manip` | Section 13 | P1 |
 | `shmem` | Section 7; `Ring` and `SharedMap` replace `heapless` | P1 |
 | `spi`, `spi_srf` | Section 3 with 03's sink | P0 |
 | `srf` | 03 | P0 |
-| `subtrans_infos` | Raw calls plus a held LWLock around `SubTransGetParent`; tests the holdoff rule | P1 |
+| `subtrans_infos` | Dropped: raw calls to one subsystem, and `hits` has locks | |
 | `triggers` | Section 10 | P0 |
 | `wal_decoder` | Section 12 | P1 |
 
@@ -916,11 +906,11 @@ The generated parts are RULES items in 07. IDs that covered them keep their numb
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
 | API-1 | Move API-P1 to P5 into `probes/` | AR-1 | one command reproduces them, with negative controls |
-| API-2 | Failure matrix harness for entries with state | RUNTIME-W7, TOOLING-11 | matrix passes for a synthetic entry; 200,000 traps drop no value twice |
-| API-3 | Companion lookup and callback-table glue | CODEGEN-W5, RULES-W7 | wrong name, missing required and wrong type each report at the author's line |
+| API-2 | Failures of entries with state | RUNTIME-W7, TOOLING-11 | **done** without a harness: failures and traps in entries with state are tested in `traps`, `keeping`, `states` and `crossing` of [`runtime/tests`](../../runtime/tests/), and 100,000 values are each dropped once |
+| API-3 | Glue for callback tables | CODEGEN-W5, RULES-W7 | **done** as layers, in place of companions: a misspelled hook, a table with a member missing and a state of the wrong type are told at the author's line ([`wrong`](../../tool/testing/live/wrong/)) |
 | API-4 | SPI, cursors, static plans | RUNTIME-W5, TYPES-W4, API-10 | section 3 table is in the rejection suite; `spi` and `spi_srf` examples pass; insert then count is right in a volatile function; a static plan survives drop and recreate of its type |
 | API-5 | Settings | CODEGEN-W5 | all types, contexts, check functions and `with_settings`; survives parallel worker startup |
-| API-6 | Hooks: four modes, `depth()`, aliases | RULES-W6, RUNTIME-W9 | `hooks` example builds from one source for five majors; chaining suite passes; F1 and F10 through generated code |
+| API-6 | Hooks | RULES-W6, RUNTIME-W9 | **done**, with one form in place of four modes: a layer calls `h.next()` or `h.skip()`. `tool/bindgen/tests` has a layer for each hook, from one source for five majors. Two libraries on one hook belong to RUNTIME-W13 |
 | API-7 | Triggers first; then workers, `transaction`, latches | CODEGEN-W5, RUNTIME-W6, TYPES-W7 | a worker recovers from 10,000 failed transactions without growth; restart after a trap; `triggers` example passes |
 | API-8 | `SlotWriter`, page locks and views, row writes, WAL record insertion | RULES-W5, TYPES-W7 | a page-writing example passes the recovery suite; row writes keep indexes and constraints right |
 | API-9 | Shared memory, LWLocks, atomics, `SpinCell`, `Ring` | RUNTIME-W6, CODEGEN-W5 | exact totals under `pgbench`; works without preload on 17 and later |
@@ -935,9 +925,9 @@ The generated parts are RULES items in 07. IDs that covered them keep their numb
 | API-18 | `dshash`, DSA, conditions, `shm_mq`, `ParallelContext` | API-9 | stress tests |
 | API-19 | Custom resource managers | API-8, API-P8 | recovery and standby suites |
 | API-20 | Table AM example | API-3 | a trivial in-memory table AM runs on every major |
-| API-21 | `@pg.callback` and `Cb` services | API-3 | any typedef in 01's table can be implemented and passed to a raw call |
-| API-22 | Port the pgrx examples in section 14 that need no safe API of the next version | API-6, TYPES-W11, RULES-W10 | each passes on every major |
-| API-23 | Infer callback contracts: for every hook, callback table member and function pointer that Postgres calls, what it guarantees (NULL, how long an argument lives, transaction, memory context) and what it expects back (ownership of the result, whether an error may be raised, whether the previous hook must run) | RULES-W13 | graded and measured like RULES-P8, on five majors; Postgres's own callbacks satisfy every inferred contract; a callback that breaks one does not compile |
+| API-21 | Callbacks that are passed to a function | API-3 | **done**: every function pointer type that Postgres calls is a service that a layer fulfills (07 section 5.5, [`callbacks.blood`](../../tool/bindgen/tests/src/callbacks.blood)) |
+| API-22 | The pgrx examples of section 14 that need no safe API of the next version | API-6, TYPES-W11, RULES-W10 | **open**: arrays with strings, `jsonb` and memory contexts. What was dropped is in section 14 |
+| API-23 | Infer callback contracts: for every hook, callback table member and function pointer that Postgres calls, what it guarantees (NULL, how long an argument lives, transaction, memory context) and what it expects back (ownership of the result, whether an error may be raised, whether the previous hook must run) | RULES-W13 | **done**: graded and measured on five majors (07 section 4.4); a callback that breaks its contract does not compile ([`refused.blood`](../../tool/bindgen/tests/programs/refused.blood)) |
 
 ## 20. Risks
 

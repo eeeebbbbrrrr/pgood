@@ -91,7 +91,6 @@ string     = Blood string, raw string or """ block, WITHOUT interpolation: "$" i
 | `@pg.series` | a state struct with `start` and `next` | set-returning function, one value per call (03, section 10.4) |
 | `@pg.label`, `@pg.other` | an enum variant | its SQL label; the variant that receives labels the code does not know |
 | `@pg.state`, `@pg.session` | struct, or a function making one | no SQL; state that outlives a call (02, section 6.4) |
-| `@pg.callbacks` | a state struct | a Postgres callback table: FDW, index or table access method, custom scan, output plugin (07, section 5.5) |
 | `@pg.export(name:, type:)` | function | no SQL; a C function that Postgres finds in the library by `name`: a worker's main function, `_PG_output_plugin_init`, `_PG_archive_module_init`. `type` is a function type of the headers, with which the signature is compared (docs/callbacks.md) |
 | `@pg.init`, `@pg.settings`, `@pg.guc`, `@pg.hook`, `@pg.worker` | see 05 | no SQL; the tool generates the C entry |
 
@@ -228,7 +227,7 @@ This form ran on all five majors, dev and release (C8). Rules:
 - Generated names start with `pgood_`. The tool rejects author items with that prefix.
 - **NULL.** A function whose arguments are all required is `STRICT`, so Postgres skips the call and nothing is tested. Otherwise the body reads `fcinfo`: an optional argument becomes `.None`, and a NULL for a required one fails with `22004`.
 - A body that can fail ends in one `catch` that calls `hand_over`. One that calls nothing of Postgres's needs neither.
-- `provide` lists every service that is legal at this kind of entry, from the table that 07 section 5.7 generates, so adding a call to the author's function never changes glue. Blood compiles only what is reached. A function with no `needs` gets only what its conversions use.
+- `provide` lists every service that is legal at this kind of entry, from the table of 07 section 5.7, so adding a call to the author's function never changes glue. Blood compiles only what is reached. A function with no `needs` gets only what its conversions use.
 - `Ffi.symbols` in the glue package lists every exported body. Blood refuses an `@export` name that is missing there (01, RAN).
 - Each type in `fails` gets a `catch` arm calling `pgood.ToError` (02).
 - A comment gives the author's file and line, for backtraces and review.
