@@ -105,13 +105,13 @@ pub fn copy_released(t: view pgapi.HeapTuple, cx: view pgapi.MemoryContext) need
 // a relation closed under its scan: live_view
 pub fn closed_under_its_scan(oid: pgsys.Oid, cx: view pgapi.MemoryContext) needs { pgapi.Transaction } fails { pgood.Error } {
     let r = pgapi.table_open(oid, pgapi.AccessShareLock {})?
-    let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None)?
+    let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None, cx)?
     pgapi.table_close(move r, pgapi.AccessShareLock {})
     pgapi.Transaction.systable_endscan(move s)
 }
 // a scan ended by the function for the other kind: type_mismatch
 pub fn wrong_end(r: view pgapi.Relation, oid: pgsys.Oid, cx: view pgapi.MemoryContext) needs { pgapi.Transaction } fails { pgood.Error } {
-    let s = pgapi.Transaction.systable_beginscan(r, oid, true, .None, 0, .None)?
+    let s = pgapi.Transaction.systable_beginscan(r, oid, true, .None, 0, .None, cx)?
     pgapi.Transaction.systable_endscan_ordered(move s)
 }
 // a pin never released: linear_not_consumed
@@ -135,7 +135,7 @@ pub fn row_overwritten(s: view pgapi.TableScanDesc, mut slot: pgapi.Exclusive<pg
 pub fn row_before_the_last(oid: pgsys.Oid, cx: view pgapi.MemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
     let r = pgapi.table_open(oid, pgapi.AccessShareLock {})?
     defer pgapi.table_close(move r, pgapi.AccessShareLock {})
-    let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None)?
+    let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None, cx)?
     defer pgapi.Transaction.systable_endscan(move s)
     let .Some(first) = pgapi.Transaction.systable_getnext(mut s.sysscan, cx)? else { return }
     let _ = pgapi.Transaction.systable_getnext(mut s.sysscan, cx)? is .Some(_)
@@ -251,6 +251,12 @@ pub fn child_after_the_reset(mut c: pgapi.OwnedMemoryContext, name: view pgapi.C
     let child = pgapi.Backend.AllocSetContextCreateInternal(c.context(), name, 0, 8192, 8192)?
     pgapi.Backend.MemoryContextReset(mut c.context)?
     pgapi.Backend.MemoryContextDelete(move child)
+}
+// a scan ended after the reset of the context that it is in: live_view
+pub fn scan_after_the_reset(r: view pgapi.Relation, oid: pgsys.Oid, mut c: pgapi.OwnedMemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+    let s = pgapi.Transaction.systable_beginscan(r, oid, true, .None, 0, .None, c.context())?
+    pgapi.Backend.MemoryContextReset(mut c.context)?
+    pgapi.Transaction.systable_endscan(move s)
 }
 // a part of a string added to the same string, which may move: live_view
 pub fn added_to_itself(mut s: pgapi.OwnedStringInfo, cx: view pgapi.MemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {

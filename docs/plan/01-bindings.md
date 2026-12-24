@@ -663,7 +663,7 @@ Open:
 | ID | Question | Smallest program | Expected | If not |
 |---|---|---|---|---|
 | BINDINGS-P1 | Does all of this hold on Linux arm64? **Yes**, as on x86-64 (RAN, `tool/linux/run`) | The generator and live test with distribution packages | same results | per-platform fixes in passes 1 and 7; `nm`; one wrapper object per function |
-| BINDINGS-P7 | Does the generator handle flags from GCC-built servers? | `pg_config` from Debian's own, Ubuntu's and RPM packages (PGDG on Debian: yes, RAN) | parses with filtered flags | per-flag denylist |
+| BINDINGS-P7 | Does the generator handle flags from GCC-built servers? **Yes**, on x86-64 (RAN) | `tool/bindgen/tests` and `examples/given` on the distributions' own packages: Debian 12 (15.20) and 13 (17.12), Ubuntu 24.04 (16.16), AlmaLinux 9 (16.16). `tool/release/try` on the PostgreSQL project's packages for Debian 12, Ubuntu 24.04 and AlmaLinux 9 (18.7) | parses with filtered flags | per-flag denylist |
 
 P9 is answered: the parser reads all type strings of five majors, and the whole generator takes seconds. Dropped: P2, every version of clang (the reader stops at a key of clang's JSON that it misses, and names it); P3, type witnesses (`layout.h` and the compiler check the wrappers); P5 and P6, which belonged to W12.
 
@@ -683,7 +683,7 @@ P9 is answered: the parser reads all type strings of five majors, and the whole 
 | BINDINGS-W10 | What a new release of Postgres changes | W4 | **done** by the diff of `rules/contracts.jsonl`, which has every function of five majors (9.1) |
 | BINDINGS-W11 | Cache, key and `[bindings]` | W6, TOOLING-6 | **done**: servers with and without assertions never share bindings; a project adds a header and the types of its macro, and a change of the header is seen |
 | BINDINGS-W12 | Function-pointer callers, `Builtins` | W6 | **dropped**: a previous hook is called by `h.next()`, and an SQL function by name with `cx.function` |
-| BINDINGS-W13 | Linux | W6 | P1, P7 closed on both architectures. x86-64 with PGDG packages passes by hand |
+| BINDINGS-W13 | Linux | W6 | **done** on x86-64: P1 and P7 are closed, with apt and yum packages. On arm64 P1 is closed, and no distribution's own package was tried. A server package does not bring ICU's headers: without them `icu_to_uchar` and `icu_from_uchar` are left out from 17 on, with a warning. Ubuntu's 16.16 has a function that others have from 17 on, `HandleRecoveryConflictInterrupt`. It is bound with the contract of 17, and one test of ours fails there, because its list of names does not know that package |
 | BINDINGS-W14 | What is not bound, and why | W10 | `pgood show NAME` knows every name of the headers: it prints the C definition, the reason, and what takes its place (`rules/instead.txt`). **Done** |
 
 ## 15. Conflicts, settled

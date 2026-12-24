@@ -121,4 +121,4 @@ We do not write a C preprocessor or parser. `clang` reads the headers and `bindg
 ## Not proven yet
 
 - Inference of every page lock a function needs (07, RULES-P8).
-- That the stricter drafting workflow brings errors under 2%. The first trial reached 3.1% (07, RULES-P3).
+- That the stricter drafting workflow brings errors under 2%. The first trial reached 3.1% (07, RULES-P3), and 2 of 100 answers were unsafe in the last sample (07, section 8).

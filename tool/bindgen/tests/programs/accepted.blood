@@ -72,7 +72,7 @@ pub fn waits(latch: pgapi.Lasting<pgapi.Latch>) -> i32 needs { pgapi.Backend } f
 pub fn all_catalog_rows(oid: pgsys.Oid, cx: view pgapi.MemoryContext) -> i32 needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
     let r = pgapi.table_open(oid, pgapi.AccessShareLock {})?
     defer pgapi.table_close(move r, pgapi.AccessShareLock {})
-    let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None)?
+    let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None, cx)?
     defer pgapi.Transaction.systable_endscan(move s)
     let n: i32 = 0
     while pgapi.Transaction.systable_getnext(mut s.sysscan, cx)? is .Some(t) {

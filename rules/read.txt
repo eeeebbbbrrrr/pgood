@@ -2138,6 +2138,7 @@ dsa_allocate	src/backend/utils/mmgr/dsa.c	dsa_allocate_extended	bd404d65d899 15 
 dsa_allocate	src/include/utils/dsa.h	dsa_allocate	40b02d9e8138 15 16 17 18 19
 dsa_attach	src/backend/utils/mmgr/dsa.c	attach_internal	44d28e29f79b 15 16	a386e4637152 19	a7c70165474d 17 18
 dsa_attach	src/backend/utils/mmgr/dsa.c	dsa_attach	2e5af30df542 15 16 17 18 19
+dsa_attach	src/backend/utils/mmgr/dsa.c	dsa_detach	d47a902b5d24 15 16 17 18 19
 dsa_attach_in_place	src/backend/access/common/session.c	AttachSession	42229ed8151c 15 16 17 18 19
 dsa_attach_in_place	src/backend/utils/activity/pgstat_shmem.c	pgstat_detach_shmem	4ce37d3a2338 15 16 17 18 19
 dsa_attach_in_place	src/backend/utils/mmgr/dsa.c	attach_internal	44d28e29f79b 15 16	a386e4637152 19	a7c70165474d 17 18
@@ -2700,6 +2701,7 @@ makeInteger	src/backend/nodes/value.c	makeInteger	c304b7233d0d 15 16 17 18 19
 makeJsonFormat	src/backend/nodes/makefuncs.c	makeJsonFormat	247e774a7606 16
 makeJsonFormat	src/include/nodes/nodes.h	newNode	3116ab2aeab9 16
 makeJsonLexContext	src/backend/utils/adt/jsonfuncs.c	makeJsonLexContext	3449f161a56c 17 18 19
+makeJsonLexContext	src/common/jsonapi.c	makeJsonLexContextCstringLen	c4613ede2025 18 19	f98548f82528 17
 makeJsonLexContextCstringLen	src/common/jsonapi.c	freeJsonLexContext	7bfca2254a24 17	9202838761fb 18 19
 makeJsonLexContextCstringLen	src/common/jsonapi.c	makeJsonLexContextCstringLen	64c7436f78f5 15 16	c4613ede2025 18 19	f98548f82528 17
 makeJsonLexContextIncremental	src/common/jsonapi.c	freeJsonLexContext	7bfca2254a24 17	9202838761fb 18 19
