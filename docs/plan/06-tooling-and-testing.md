@@ -380,7 +380,20 @@ The key covers the bindings, the projected sources, glue, C, export list, script
 | First `pgood test` after a run | 6 s |
 | `pgood test`, a function's body changed | 0.7 s |
 
-An added function takes about 4 s, because Blood then looks at the whole workspace again.
+An added function takes about 4 s, because Blood then looks at the whole workspace again. [A change on our fork of Blood](https://github.com/eeeebbbbrrrr/blood/pull/14) mends that; it is not merged. RAN with it on the workspace of a small project, `blood check` alone, Postgres 18, on a busy machine:
+
+| Edit | Before | After |
+|---|---|---|
+| A function's body | 0.06 s | 0.05 s |
+| A name that does not exist | 5.1 s | 0.06 to 0.1 s |
+| A function added, with its glue | 6.3 s | 1.2 to 3 s |
+| A function renamed, its caller not | not measured | 0.08 to 0.1 s |
+| A type added | not measured | 5 to 10 s |
+
+- **When `tool/blood/pin` has it**, `checked_in` in `tool/project/src/build.blood` need not make a new stage for functions and tests: take `fn` and `test` out of the words in `declared`. Then correct the times above and in `docs/editors.md`.
+- **What still reads everything:** a type, constant, service or trait that comes, goes or changes.
+- **What an added function still costs** is checking. Blood saves its answers for one exact set of roots, and a new function changes the set, so all 400 checks are done again. Reusing them means changing how Blood's query cache accepts a parent, which is a change of its own.
+- **The shape of the bindings hardly matters**, only their size: a file is bound again if its text has both the package's name and a name that came or went, comments included. Over 4 MiB of such text, Blood reads everything, and `pgapi.blood` alone has 4.4 MB.
 
 **What is checked when.** `build` and `run` compile what SQL can reach, which is what makes them fast. A mistake in a function that nothing calls yet shows up in `check`, which then compiles the test version too: `blood check` accepts some code that `blood build` refuses.
 
