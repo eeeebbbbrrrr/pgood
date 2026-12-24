@@ -461,6 +461,10 @@ out.finish()
 
 **`pgood.Functions`** The functions that `Cache.function` has found.
 
+## For Postgres to find this library
+
+- `library() -> str`: What Postgres calls this library: `geo`, or `geo-1.1` if the version is in its name. For `bgw_library_name` and the like.
+
 ## What stays between calls
 
 **`pgood.Cache`** What the function kept from its last call in this place of this query. `.None` the first time, and after a trap.

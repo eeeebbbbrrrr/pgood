@@ -197,7 +197,7 @@ priv fn upgraded_well(p: project.Project, m: project.Plan, paths: base.Paths, i:
         let u = all[n].clone()
         // With one script on the way, the mistake has a place.
         if !u.error.is_empty() { for s in m.past.steps { if s.from == u.from && s.to == c.version {
-            u.error = "${u.error}${place_in(server, u.error, c.name, s.text, s.file)}"
+            u.error = "${u.error}${place_in(server, u.error, c.name, m.installed_step(c, s), s.file)}"
         } } }
         say(testing.told(u, c.version, want))
     }

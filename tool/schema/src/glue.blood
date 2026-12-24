@@ -17,21 +17,21 @@ pub fn Glue.provided(g: Glue, body: str) -> str {
 }
 
 /// `index`: what bindgen writes about the headers, for @pg.export.
-/// `library`: what `shared_preload_libraries` calls it.
+/// `about`: the extension's name, and what `shared_preload_libraries` calls its library.
 /// `all`: the items that make types. `testing`: also what `pgood test` asks for: faults, and what a test left behind.
-pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, more: Added = Added {}, index: str = "", settings: Vec<Setting> = [], library: str = "") -> Glue fails { Twice, source.Problem } {
+pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, more: Added = Added {}, index: str = "", settings: Vec<Setting> = [], about: Control = Control { name: "", version: "" }) -> Glue fails { Twice, source.Problem } {
     let seen: Map<str, str> = Map.new()
     let g = Glue { own: owns(all), services: "std.Unsafe, pgsys.Headers, pgsys.Globals, pgood.Core", blood: "", c: "", tests: "", exports: ["Pg_magic_func"] }
     if testing { g.typed.push(", pgood.testing.Asserts.Live") }
     g.blood = "/// Written by pgood. The exports of the library: C calls these.\nnamespace glue\n\n@export(\"pgood_trapped\") pub fn trapped(code: i32, msg: [u8]) { provide { ${g.services} } { pgood.trapped(code, msg) } }\n@export(\"pgood_report\") pub fn report() { provide { ${g.services} } { pgood.report() } }\n"
-    g.c = "/* Written by pgood. */\n#include \"pgood.h\"\n#include \"funcapi.h\"\n#include \"utils/array.h\"\n#include \"utils/fmgrprotos.h\"\n#include \"utils/lsyscache.h\"\n\nPG_MODULE_MAGIC;\n"
+    g.c = "/* Written by pgood. */\n#include \"pgood.h\"\n#include \"funcapi.h\"\n#include \"utils/array.h\"\n#include \"utils/fmgrprotos.h\"\n#include \"utils/lsyscache.h\"\n\nPG_MODULE_MAGIC;\n\nconst char\tpgood_library[] = \"${about.library_file()}\";\n"
     g.tests = "create schema pgood_tests;\n"
     if items.any({ i => i.expects.isolated }) { g.services.push(", std.sys.Unix.Live, std.sys.Net.Live, pgood.testing.Descriptors"); g.typed.push(", pgood.testing.Sessions.Live") }
     for i in items { if i.role == .Addresses { g.services.push(", ${i.full_name()}") } }
     if parks(items, all) { g.services.push(", Parked"); g.add_dropper() }
     // The typed bindings are there for those who say that they need them.
     for s in ["pgapi.Transaction", "pgapi.Backend", "pgapi.Fields"] { if all.any({ i => signature(i).needs.contains(s) }) { g.typed.push(", $s") } }
-    let define = g.add_settings(settings, library)
+    let define = g.add_settings(settings, about.library_file())
     for s in ["pgood.Spi", "pgood.Commit"] { if all.any({ i => signature(i).needs.contains(s) }) { g.typed.push(", $s.Live") } }
     let hook = items.any { i => i.role == .LogHook }
     if !more.entries.is_empty() { g.services.push(", Joined"); g.blood.push(more.blood); g.c.push(more.c); g.layers = more.layers.clone() }
@@ -40,7 +40,7 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
         for i in 0..around.len() { all = "provide { ${around[around.len() - 1 - i]} } { $all }" }
         g.blood.push("$head ${g.provided(all)}\n")
     }
-    if hook || !define.is_empty() || !more.init.is_empty() || (items.any { i => i.role == .Init }) { g.add_init(define, items.find { i => i.role == .Init }, hook, more.init) }
+    if hook || !define.is_empty() || !more.init.is_empty() || (items.any { i => i.role == .Init }) { g.add_init(define, items.find { i => i.role == .Init }, hook, more.init, about) }
     for i in items {
         let symbol = i.symbol()
         if seen.lookup(symbol) is .Some(first) { fail Twice { name: i.name.clone(), first, second: "${i.file}:${i.line}" } }
@@ -65,10 +65,11 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
 /// A body that calls the author's function and hands over what it fails with.
 priv fn guarded(i: source.Export, args: str) -> str { if i.fallible { "try { ${i.full_name()}($args)? } catch { e => pgood.hand_over(e) }" } else { "${i.full_name()}($args)" } }
 
-/// `_PG_init`: the settings, the author's function, then the hooks, which cannot fail. A library that does not load leaves none behind.
-priv fn Glue.add_init(mut g: Glue, define: str, own: Option<source.Export>, hook: bool, more: str) {
+/// `_PG_init`: a look whether another version is there already, the settings, the author's function, then the hooks, which cannot fail.
+/// A library that does not load leaves none behind.
+priv fn Glue.add_init(mut g: Glue, define: str, own: Option<source.Export>, hook: bool, more: str, about: Control) {
     let failed = "\n    if !pgood.waiting().is_null() { return }\n    "
-    let body = if define.is_empty() { "" } else { "try { $define    } catch { e => pgood.hand_over(e) }$failed" }
+    let body = "try { pgood.only_version(\"${about.name}\", \"${about.library_file()}\")?\n    $define    } catch { e => pgood.hand_over(e) }$failed"
     if own is .Some(i) { body.push("${guarded(i, "")}$failed") }
     if hook {
         g.blood.push("extern service Hooks { @c_symbol(\"entry_pgood_hook_emit_log\") fn emit_log() -> std.ffi.MutPtr<()>; @c_symbol(\"pgood_prev_emit_log\") fn emit_log_prev() -> std.ffi.MutPtr<u64>; }\n")

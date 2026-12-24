@@ -13,6 +13,7 @@ namespace schema
     /// `requires` in pgood.toml.
     pub extensions: Vec<str> = []
     pub no_relocate: Vec<str> = []
+    /// The library is geo-1.1 and not geo, so that several versions can be on one server.
     pub versioned_library: bool = false
 }
 
@@ -41,8 +42,23 @@ priv fn names(all: Vec<str>) -> str {
     for n in all { out.push(if is_plain(n) { n.clone() } else { "\"${n.replace("\"", "\"\"")}\"" }) }
     std.text.join(out, ", ")
 }
-/// What the script names as its library, if not MODULE_PATHNAME.
-pub fn Control.library(c: Control) -> Option<str> { if c.versioned_library { .Some("$$libdir/${c.name}-${c.version}") } else { .None } }
+/// A script as it is installed. In a project every script says MODULE_PATHNAME, because whoever installs it chooses the name of the
+/// library. With a version in the name the scripts have it themselves: the control file is replaced by that of the next version.
+pub fn Control.installed(c: Control, script: str) -> str { if c.versioned_library { script.replace("MODULE_PATHNAME", "$$libdir/${c.library_file()}") } else { script.clone() } }
+/// An upgrade script as it is installed. Functions that the author's script does not mention would stay in the library of the
+/// version before, which has another name if either has its version in it. So all move first, and nothing after that loads the
+/// old one. `versions`: those that there have been. What the script moves is as it was, with what an administrator changed. It
+/// adds no line, because Postgres tells the line of a mistake.
+pub fn Control.installed_step(c: Control, script: str, versions: Vec<str>) -> str {
+    let old: Vec<str> = [literal("$$libdir/${c.name}")]
+    for v in versions { old.push(literal("$$libdir/${c.name}-$v")) }
+    let own = "SELECT p.oid, p.probin FROM pg_depend d JOIN pg_proc p ON p.oid = d.objid WHERE d.classid = 'pg_proc'::regclass AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e' AND d.refobjid = (SELECT oid FROM pg_extension WHERE extname = ${literal(c.name)}) AND p.probin <> 'MODULE_PATHNAME' AND p.probin IN (${std.text.join(old, ", ")})"
+    let move_all = "DO $$pgood$$ DECLARE f record; BEGIN FOR f IN $own LOOP EXECUTE replace(pg_get_functiondef(f.oid), 'AS ' || quote_literal(f.probin) || ', ', 'AS ' || quote_literal('MODULE_PATHNAME') || ', '); END LOOP; END $$pgood$$; "
+    // Postgres leaves out lines that start with \\echo.
+    let at: u64 = 0
+    while script[at..script.len()].starts_with("\\echo") { at += (script[at..script.len()].find("\n") ?? script.len() - at - 1) + 1 }
+    c.installed("${script[0..at]}$move_all${script[at..script.len()]}")
+}
 /// The library's file name without its suffix, which the install decides.
 pub fn Control.library_file(c: Control) -> str { if c.versioned_library { "${c.name}-${c.version}" } else { c.name.clone() } }
 pub fn Control.script_file(c: Control) -> str { "${c.name}--${c.version}.sql" }
@@ -51,7 +67,8 @@ pub fn Control.script_file(c: Control) -> str { "${c.name}--${c.version}.sql" }
 pub fn Control.text(c: Control, major: u32) -> str {
     let out = setting("default_version", c.version)
     if !c.comment.is_empty() { out.push(setting("comment", c.comment)) }
-    if !c.versioned_library { out.push(setting("module_pathname", "$$libdir/${c.name}")) }
+    // Also with a version in the name: scripts of versions before that can still be there, and say MODULE_PATHNAME.
+    out.push(setting("module_pathname", "$$libdir/${c.library_file()}"))
     out.push("relocatable = ${c.relocatable}\nsuperuser = ${c.superuser}\n")
     if c.trusted { out.push("trusted = true\n") }
     if !c.schema.is_empty() { out.push(setting("schema", c.schema)) }

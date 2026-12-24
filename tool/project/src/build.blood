@@ -211,7 +211,7 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
     let index = if here.any({ e => e.role == .Named }) { base.read("${bindings(paths, i, w.more)?.dir}/index.txt")? } else { "" }
     let entities = schema.entities(items, here, w.sql, i.major) catch { schema.Problems { all } => fail faults_of(all, w) }
     let settings = schema.settings(items, p.settings.control.name, i.major) catch { schema.Problems { all } => fail faults_of(all, w) }
-    let glue = schema.glue(here, items, testing, more, index, settings, p.settings.control.library_file()) catch { schema.Twice { name, first, second } => {
+    let glue = schema.glue(here, items, testing, more, index, settings, p.settings.control) catch { schema.Twice { name, first, second } => {
         let at = second.split(":")
         let file = at[0].clone()
         let line = std.num.parse_u64(at[at.len() - 1]) ?? 1
@@ -228,7 +228,7 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
     let c = p.settings.control.clone()
     let builtins: Vec<schema.Builtin> = []
     schema.add_builtins(mut builtins, i.major, base.read("${i.share}/postgres.bki")?)
-    let ext = schema.Extension { name: c.name.clone(), major: i.major, relocatable: c.relocatable, extensions: c.extensions.clone(), library: c.library() }
+    let ext = schema.Extension { name: c.name.clone(), major: i.major, relocatable: c.relocatable, extensions: c.extensions.clone() }
     let script = schema.script(ext, entities, builtins) catch { schema.Problems { all } => fail faults_of(all, w) }
     let slips: Vec<Fault> = []
     for s in past.steps { if s.to == c.version { for (n, hint) in schema.slips(s.text, scripts, now, script) { slips.push(fault(s.file, n.line, same_line_at(s.text, n.line, n.symbol), "PG0318", "the library has no function `${n.symbol}`, and no earlier version had it$hint", s.text)) } } }
@@ -276,10 +276,18 @@ priv fn assemble_in(p: Project, m: Plan, paths: base.Paths, b: Bindings, ws: str
     dependencies(p, paths, ws)?
     ws.clone()
 }
+/// An upgrade script of the author as it is installed.
+pub fn Plan.installed_step(m: Plan, c: schema.Control, s: schema.Step) -> str {
+    let versions: Vec<str> = [r.0.clone() for r in m.past.released]
+    for x in m.past.steps { for v in [x.from.clone(), x.to.clone()] { if !versions.contains(v) { versions.push(v.clone()) } } }
+    if !versions.contains(c.version) { versions.push(c.version.clone()) }
+    versions.sort()
+    c.installed_step(s.text, versions)
+}
 /// The scripts beside the install script. For tests, and to try an upgrade by hand, the released versions are there too.
 priv fn Plan.extra(m: Plan, c: schema.Control, how: Mode) -> Vec<(str, str)> {
-    let out: Vec<(str, str)> = [("${c.name}--${s.from}--${s.to}.sql", s.text.clone()) for s in m.past.steps]
-    if m.testing || how == .Dev { for (v, text) in m.past.released { if v != c.version { out.push(("${c.name}--$v.sql", text.clone())) } } }
+    let out: Vec<(str, str)> = [("${c.name}--${s.from}--${s.to}.sql", m.installed_step(c, s)) for s in m.past.steps]
+    if m.testing || how == .Dev { for (v, text) in m.past.released { if v != c.version { out.push(("${c.name}--$v.sql", c.installed(text))) } } }
     out
 }
 /// Names all that a stage reads. The bindings' own name covers the install, the runtime and pgood itself.
@@ -434,7 +442,7 @@ pub fn build(p: Project, w: Projected, m: Plan, paths: base.Paths, i: postgres.I
     if how == .Package { link.split(library, r.debug)? }
     // A version that was renamed must not stay beside the new one.
     for e in std.sys.Fs.list(out)? { if e.name.ends_with(".sql") || e.name.ends_with(".control") { std.sys.Fs.remove("$out/${e.name}")? } }
-    base.put(r.files[0], m.script)?
+    base.put(r.files[0], c.installed(m.script))?
     base.put(r.files[1], m.control)?
     for (name, text) in m.extra(c, how) { base.put("$out/$name", text)? }
     base.put("$out/built", k)?

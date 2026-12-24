@@ -63,6 +63,9 @@ pgood_raise(void)
 	ReThrowError(e);
 }
 
+/* The glue has the name. This is for a library without glue, as our own tests make them. */
+const char	pgood_library[] __attribute__((weak)) = "";
+
 /* Opens a composite. From 15.20, 16.16, 17.12, 18.7 and 19.0 on, DatumGetHeapTupleHeader is a function, which also marks a row
  * from before that release, so that heap_deform_tuple checks it against its type. A library that needed the function would not
  * load on an older minor, so the server is asked for it. Without it, this does what the macro did. */

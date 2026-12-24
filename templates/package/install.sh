@@ -2,7 +2,8 @@
 # Installs the extension beside this file into a Postgres MAJOR on this machine:
 #   sudo ./install.sh                      into the one that is found
 #   sudo ./install.sh /path/to/pg_config   into that one
-#   sudo ./install.sh --remove [..]        takes the files away again; run DROP EXTENSION in every database first
+#   sudo ./install.sh --remove [..]        takes away again the files that are as this package brought them, so not
+#                                          those of another version; run DROP EXTENSION in every database first
 set -eu
 major=MAJOR oldest=OLDEST; cd "$(dirname "$0")"
 remove=''; if [ "${1:-}" = --remove ]; then remove=1; shift; fi
@@ -28,7 +29,7 @@ fi
 # Each file goes beside its place and is then renamed, so a running server keeps what it has. The control file is last.
 put() {
   to=$2/${1##*/}
-  if [ -n "$remove" ]; then rm -f "$to"; else cp "$1" "$to.new"; chmod "$3" "$to.new"; mv -f "$to.new" "$to"; fi
+  if [ -n "$remove" ]; then cmp -s "$1" "$to" || return 0; rm -f "$to"; else cp "$1" "$to.new"; chmod "$3" "$to.new"; mv -f "$to.new" "$to"; fi
   echo "${remove:+removed }$to"
 }
 for f in lib/*; do put "$f" "$lib" 755; done

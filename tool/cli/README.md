@@ -60,7 +60,7 @@ It knows all of `pgapi` (Postgres's functions, with their rules in the types), `
 
 ```toml
 [extension]
-version = "0.1.0"                   # also name, comment, schema, requires, relocatable, superuser, trusted
+version = "0.1.0"                   # also name, comment, schema, requires, relocatable, superuser, trusted, versioned_library
 [postgres]
 versions = [17, 18]
 default = 18
@@ -134,6 +134,19 @@ pub fn dividing_by_zero() needs { pgsys.Raw } fails { pgood.Error } { .. }
 ## Shipping
 
 `pgood package` builds for one Postgres install: the one that pgood built, in a second build without assertions, or that of `--pg-config`. Its archive fits the servers that have the same major, system and an equal or newer glibc. So for Linux, run it on the oldest distribution that you ship for. In the archive are the extension, `install.sh`, a manifest and the licenses of what is linked in. A second archive has the line numbers for debuggers. If the library needs something that Postgres only got in a minor release, `build --release`, `install` and `package` name the oldest minor on which it loads. The library runs on every processor of its kind, holds no path of your machine, and comes out the same each time.
+
+### One library, or one for each version
+
+The library of `geo` is `geo.so`, and a new version takes its place. With `--versioned`, `pgood package` and `pgood install` call it `geo-1.1.so`, and it stands beside `geo-1.0.so`. The source is the same for both, so this is for those who run the servers to choose. `versioned_library = true` in `pgood.toml` makes it the default, which `run` and `test` follow too, and `--no-versioned` is the other way.
+
+- **Without the version**, which is the usual way: every database of the server has the new library from its next session on, also before its `ALTER EXTENSION geo UPDATE`. Old files do not pile up, and `shared_preload_libraries` stays as it is.
+- **With it**, a database keeps the library that it has until its own `ALTER EXTENSION geo UPDATE`. This is for a server with many databases whose owners update when they want to, and for keeping a version that works until the new one has proven itself. Remove an old version's files when no database uses it: `select distinct probin from pg_proc` in each says so.
+
+Updates work from either kind to the other, but only together with a new version, since `ALTER EXTENSION UPDATE` does nothing without one. Every upgrade script begins by moving all functions of the extension to the new library.
+
+An extension with settings, hooks or workers can be in a session only once. A session that has used 1.0 gets an error from the update to 1.1, which says to reconnect. If the server itself loads the library, `shared_preload_libraries` must name `geo-1.1`, and the server needs a restart, before any database can update. So for such an extension all databases of a server move at the same time. `pgood package` says when that is so. In your own code, `pgood.library()` is the name, such as for `bgw_library_name`.
+
+`install.sh --remove` leaves alone what another version has put there since.
 
 ## When something is wrong
 

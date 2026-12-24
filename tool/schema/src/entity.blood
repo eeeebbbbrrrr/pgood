@@ -149,8 +149,6 @@ pub struct Extension {
     pub relocatable: bool = true
     /// Required extensions.
     pub extensions: Vec<str> = []
-    /// Set by `versioned_library`: the library to name in the script in place of MODULE_PATHNAME.
-    pub library: Option<str> = .None
 }
 
 /// A mistake of the author.

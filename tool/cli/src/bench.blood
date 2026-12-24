@@ -46,7 +46,7 @@ priv fn bench_major(mut j: Job, own: postgres.Install, chosen: Vec<source.Export
         image.add(built.library, built.files)?
         let server = postgres.start(j.paths, i, image, "$home/bench/1", 1, j.p.settings.conf)?
         defer server.stop()
-        let wanted = postgres.Wanted { name: j.p.settings.control.name.clone(), script: m.script.clone(), control: "", library: "", first: j.p.settings.create.clone() }
+        let wanted = postgres.Wanted { name: j.p.settings.control.name.clone(), script: j.p.settings.control.installed(m.script), control: "", library: "", first: j.p.settings.create.clone() }
         testing.install(server, wanted, built.tests.replace(":library", "'$$libdir/${j.p.settings.control.library_file()}'")) catch {
             postgres.Refused { code, message, detail, hint, line } => fail project.refused(postgres.Refused { code, message, detail, hint, line }, j.w, m)?
             _ => ?

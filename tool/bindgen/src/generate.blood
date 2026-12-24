@@ -51,7 +51,7 @@ pub fn generate(out: str, places: headers.Places, umbrella: str, exports: Set<st
     let nodes = emit_nodes(m)
     let consts = emit_constants(m, f)
 
-    let symbols: Vec<str> = ["\"pgsys_*\"", "\"pgood_call\"", "\"pgood_slot\"", "\"pgood_fault\"", "\"pgood_said\", \"pgood_open_row\", \"dup\", \"read\", \"write\""]
+    let symbols: Vec<str> = ["\"pgsys_*\"", "\"pgood_call\"", "\"pgood_slot\"", "\"pgood_fault\"", "\"pgood_said\", \"pgood_open_row\", \"pgood_library\", \"dup\", \"read\", \"write\""]
     for s in calls.symbols { symbols.push("\"$s\"") }
     std.sys.write_text("$out/package.blood", "Package { name: \"pgsys\", src: \"src\", ffi: Ffi { symbols: [${std.text.join(symbols, ", ")}] } }\n")?
     // In one file: Blood does not find the functions of a type with a small first letter from another package otherwise.

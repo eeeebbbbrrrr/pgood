@@ -28,9 +28,10 @@ priv fn for_others(p: base.Paths, i: postgres.Install) -> postgres.Install needs
     postgres.installs([postgres.obtain(p, wish)?.pg_config])?[0].clone()
 }
 
-priv fn package_command(words: Vec<str>, pg_config: Option<str>, out: Option<str>, o: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
+priv fn package_command(words: Vec<str>, pg_config: Option<str>, versioned: Option<bool>, out: Option<str>, o: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
     let j = job_with(words, pg_config, o.directory)?
     no_rest(j)?
+    if versioned is .Some(v) { j.p.settings.control.versioned_library = v }
     j.installs = [for_others(j.paths, i)? for i in j.installs]
     let c = j.p.settings.control.clone()
     let to = out ?? "${j.p.root}/dist"
@@ -38,7 +39,7 @@ priv fn package_command(words: Vec<str>, pg_config: Option<str>, out: Option<str
     let machine = base.output_of("uname", ["uname", "-m"], "")?.trim().replace("aarch64", "arm64")
     for m in make(j, .Package, .None, o.json)? {
         let major = m.install.major
-        let name = "${c.name}-${c.version}-pg$major-$system-$machine"
+        let name = "${c.name}-${c.version}-pg$major-$system-$machine${if c.versioned_library { "-versioned" } else { "" }}"
         let past = m.plan.past.clone()
         let missing = past.missing(c)
         if !missing.is_empty() { fail base.Stop { code: 1, why: "pg$major: people who have an earlier version cannot update to ${c.version}: ${missing[0]} is missing. `pgood upgrade` writes it" } }
@@ -72,6 +73,7 @@ priv fn package_command(words: Vec<str>, pg_config: Option<str>, out: Option<str
         say("$to/$name.tar.gz\n")
         note("  For Postgres $major on $system $machine${if glibc.is_empty() { "" } else { ", glibc $glibc or later" }}. There: tar xzf $name.tar.gz && sudo $name/install.sh")
         if !told.is_empty() { note("  It $told") }
+        if !told_of_preload(j, m).is_empty() { note("  ${told_of_preload(j, m)}.") }
         if !libraries.is_empty() { note("  Needs on that machine: ${std.text.join(libraries, ", ")}") }
     }
     if !o.json && (project.history(j.p, j.installs[0].major)?.standing(c.version, "") is .New) { note("  When you publish it, run `pgood release`: then later versions are tested as upgrades from ${c.version}.") }

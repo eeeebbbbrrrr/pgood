@@ -82,7 +82,7 @@ A struct such as `IndexAmRoutine` has one service for the functions that it cann
 Some functions are looked up in your library by name: the main function of a background worker, and the function with which a library says that it is an output plugin or an archive module. `@pg.export` puts one there. It makes no SQL.
 
 ```blood
-/// `bgw_library_name` is this library, and `bgw_function_name` is "expire_main".
+/// `bgw_library_name` is `pgood.library()`, and `bgw_function_name` is "expire_main".
 @pg.export(name: "expire_main", type: "bgworker_main_type")
 pub fn work(arg: pgsys.Datum) needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } { .. }
 ```

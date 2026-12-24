@@ -27,7 +27,7 @@ pub fn start() needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
     let worker: std.ffi.MutPtr<pgsys.BackgroundWorker> = here.cx().zeroed()?
     write(pgsys.BackgroundWorker.bgw_name(worker).raw(), "expire")
     write(pgsys.BackgroundWorker.bgw_type(worker).raw(), "expire")
-    write(pgsys.BackgroundWorker.bgw_library_name(worker).raw(), "expire")
+    write(pgsys.BackgroundWorker.bgw_library_name(worker).raw(), pgood.library())
     write(pgsys.BackgroundWorker.bgw_function_name(worker).raw(), "expire_main")
     pgsys.BackgroundWorker.bgw_flags(worker).write(pgsys.BGWORKER_SHMEM_ACCESS | pgsys.BGWORKER_BACKEND_DATABASE_CONNECTION)
     pgsys.BackgroundWorker.bgw_start_time(worker).write(pgsys.BgWorkerStart_RecoveryFinished)

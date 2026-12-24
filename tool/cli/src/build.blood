@@ -10,7 +10,7 @@ pub struct InProject {
 }
 pub struct RunOptions { sql: Vec<str>, more: Vec<str>, stay: bool, psql: Option<str>, fresh: bool, release: bool }
 pub struct Parts { sql: bool, source: bool, glue: bool, c_code: bool }
-pub struct InstallOptions { pg_config: Option<str>, sudo: bool, dev: bool, dry_run: bool }
+pub struct InstallOptions { pg_config: Option<str>, versioned: Option<bool>, sudo: bool, dev: bool, dry_run: bool }
 
 /// A project, read, and the installs of the majors that a command line names. `rest`: its other words.
 priv struct Job { paths: base.Paths, p: project.Project, w: project.Projected, installs: Vec<postgres.Install>, rest: Vec<str> }
@@ -40,6 +40,19 @@ priv fn job_with(words: Vec<str>, pg_config: Option<str>, directory: Option<str>
     let j = job(["${i.major}"], directory) catch { base.Stop { code: 3, .. } => job([], directory)?, _ => ? }
     j.installs = [i]
     j
+}
+
+/// `--versioned` and `--no-versioned`: .None is what pgood.toml says.
+priv fn chosen_name(versioned: bool, no_versioned: bool) -> Option<bool> fails { base.Stop } {
+    if versioned && no_versioned { fail base.Stop { code: 2, why: "--versioned or --no-versioned?" } }
+    if versioned { .Some(true) } else if no_versioned { .Some(false) } else { .None }
+}
+/// What whoever installs it has to change, if the server or its sessions load the library themselves.
+priv fn told_of_preload(j: Job, m: Made) -> str {
+    let c = j.p.settings.control.clone()
+    if !c.versioned_library || (j.w.preloaded.is_empty() && !m.plan.hooks) { return "" }
+    if j.w.preloaded.is_empty() { "Where a server preloads the library, its settings must name ${c.library_file()} from now on" }
+    else { "The server loads this library when it starts: shared_preload_libraries must name ${c.library_file()}, and the server needs a restart" }
 }
 
 priv struct Made { install: postgres.Install, plan: project.Plan, built: project.Built, ms: u64 }
@@ -159,7 +172,7 @@ priv fn run_command(words: Vec<str>, r: RunOptions, o: Where) -> u8 needs { std.
             _ => ?
         }
         let c = j.p.settings.control.clone()
-        let wanted = postgres.Wanted { name: c.name.clone(), script: m.plan.script.clone(), same: project.settled(m.plan.script), control: m.plan.control.clone(), library: base.read("${base.above(m.built.library)}/built")?, first: j.p.settings.create.clone() }
+        let wanted = postgres.Wanted { name: c.name.clone(), script: c.installed(m.plan.script), same: project.settled(m.plan.script), control: m.plan.control.clone(), library: base.read("${base.above(m.built.library)}/built")?, first: j.p.settings.create.clone() }
         let did = dev.bring_up(database, wanted, r.fresh) catch {
             postgres.Refused { code, message, detail, hint, line } => fail refused(postgres.Refused { code, message, detail, hint, line }, j, m, database)?
             _ => ?
@@ -242,6 +255,7 @@ priv fn expand_command(words: Vec<str>, parts: Parts, o: InProject) -> u8 needs 
 priv fn install_command(words: Vec<str>, how: InstallOptions, o: InProject) -> u8 needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
     let j = job_with(words, how.pg_config, o.directory)?
     no_rest(j)?
+    if how.versioned is .Some(v) { j.p.settings.control.versioned_library = v }
     for m in make(j, mode(!how.dev), .None, o.json)? {
         let files: Vec<str> = [m.built.library.clone()]
         for f in m.built.files { if !f.ends_with(".control") { files.push(f.clone()) } }
@@ -254,7 +268,7 @@ priv fn install_command(words: Vec<str>, how: InstallOptions, o: InProject) -> u
             if o.json { say("${std.json.encode(FileEvent { format: FORMAT, event: "install", major: m.install.major, did, file: "$to/$name" })}\n") } else { say("pg${m.install.major}  $did  $to/$name\n") }
         }
         let (_, told) = oldest_of(j, m)?
-        if !told.is_empty() && !o.json { note("pg${m.install.major}  $told") }
+        for t in [told, told_of_preload(j, m)] { if !t.is_empty() && !o.json { note("pg${m.install.major}  $t") } }
     }
     if !how.dry_run && !o.json { note("Next, in a database: CREATE EXTENSION ${j.p.settings.control.name}") }
     0

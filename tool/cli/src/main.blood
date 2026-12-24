@@ -63,6 +63,10 @@ pub enum Cmd {
         @cli.Command(positional: true) majors: Vec<str>
         /// The pg_config program of the install to use, in place of a registered one.
         pg_config: Option<str>
+        /// Put the version into the library's name, whatever pgood.toml says, so that several versions can be on one server.
+        versioned: bool
+        /// Leave it out, whatever pgood.toml says.
+        no_versioned: bool
         /// Copy with sudo. The build does not use it.
         sudo: bool
         /// Install the development build.
@@ -77,6 +81,10 @@ pub enum Cmd {
         @cli.Command(positional: true) majors: Vec<str>
         /// The pg_config program of the install to build for, in place of a registered one.
         pg_config: Option<str>
+        /// Put the version into the library's name, whatever pgood.toml says, so that several versions can be on one server.
+        versioned: bool
+        /// Leave it out, whatever pgood.toml says.
+        no_versioned: bool
         /// Where the archives go. The default is dist/ in the project.
         @cli.Command(short: "o") out: Option<str>
         project: InProject
@@ -256,8 +264,8 @@ priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.task
         .Check { majors, project: j } => check_command(majors, j)?
         .Build { majors, release, project: j } => build_command(majors, release, j)?
         .Expand { words, sql, source, glue, c_code, project: j } => expand_command(words, Parts { sql: sql || !(source || glue || c_code), source, glue, c_code }, j)?
-        .Install { majors, pg_config, sudo, dev, dry_run, project: j } => install_command(majors, InstallOptions { pg_config: pg_config.clone(), sudo, dev, dry_run }, j)?
-        .Package { majors, pg_config, out, project: j } => package_command(majors, pg_config, out, j)?
+        .Install { majors, pg_config, versioned, no_versioned, sudo, dev, dry_run, project: j } => install_command(majors, InstallOptions { pg_config: pg_config.clone(), versioned: chosen_name(versioned, no_versioned)?, sudo, dev, dry_run }, j)?
+        .Package { majors, pg_config, versioned, no_versioned, out, project: j } => package_command(majors, pg_config, chosen_name(versioned, no_versioned)?, out, j)?
         .Release { directory, json } => release_command(directory, json)?
         .Upgrade { from, force, project: j } => upgrade_command(from, force, j)?
         .Init { what, build } => init_command(what, build)?
@@ -394,7 +402,7 @@ priv fn tested(p: project.Project, w: project.Projected, m: project.Plan, chosen
                 continue
             }, _ => ? }
             defer server.stop()
-            let wanted = postgres.Wanted { name: p.settings.control.name.clone(), script: m.script.clone(), control: "", library: "", first: p.settings.create.clone() }
+            let wanted = postgres.Wanted { name: p.settings.control.name.clone(), script: p.settings.control.installed(m.script), control: "", library: "", first: p.settings.create.clone() }
             testing.install(server, wanted, tests) catch {
                 postgres.Refused { code, message, detail, hint, line } => fail project.refused(postgres.Refused { code, message, detail, hint, line }, w, m)?
                 _ => ?

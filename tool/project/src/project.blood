@@ -68,7 +68,7 @@ priv fn line_of(text: str, section: str, key: str) -> u64 {
     }
     1
 }
-priv const KEYS: [str; 19] = ["extension.name", "extension.version", "extension.comment", "extension.relocatable", "extension.superuser", "extension.trusted", "extension.schema", "extension.requires", "extension.no_relocate"
+priv const KEYS: [str; 20] = ["extension.name", "extension.version", "extension.comment", "extension.relocatable", "extension.superuser", "extension.trusted", "extension.schema", "extension.requires", "extension.no_relocate", "extension.versioned_library"
     "postgres.versions", "postgres.default", "run.database", "run.create", "run.conf", "test.timeout", "test.jobs", "bindings.headers", "bindings.include_dirs", "bindings.macros"]
 priv fn Settings.set(mut s: Settings, key: str, v: toml.Value) fails { base.Stop } {
     match key {
@@ -81,6 +81,7 @@ priv fn Settings.set(mut s: Settings, key: str, v: toml.Value) fails { base.Stop
         "extension.schema" => s.control.schema = words(key, v)?
         "extension.requires" => s.control.extensions = list(key, v)?
         "extension.no_relocate" => s.control.no_relocate = list(key, v)?
+        "extension.versioned_library" => s.control.versioned_library = yes(key, v)?
         "postgres.versions" => { let .Array { items } = v else { fail wrong("`$key` must be a list of majors, such as [17, 18]") }
             for i in items { s.versions.push(whole(key, i)?.to_u32()) } }
         "postgres.default" => s.usual = whole(key, v)?.to_u32()

@@ -137,6 +137,25 @@ pub fn refuse(e: Error) -> bool needs { pgsys.Raw } {
 }
 /// `pgood run` and `pgood test` look for the first words of this, to show the declaration.
 pub fn default_refused(name: str, move e: Error) fails { Error } { fail Error { message: "the default of $name is refused by its own check: ${e.message}", ..e } }
+/// What Postgres calls this library: `geo`, or `geo-1.1` if the version is in its name. For `bgw_library_name` and the like.
+pub fn library() -> str needs { pgsys.Raw } { c_text(Core.library_name().raw()) }
+/// A library with settings, hooks, workers or shared memory cannot be in one session with another version of itself: both would
+/// define the same. That can happen where libraries have their version in their name. Those that only have functions and types can.
+/// The first one says that it is here, in a place that Postgres has for this.
+pub fn only_version(extension: str, library: str) needs { pgsys.Raw } fails { Error } {
+    let at = std.ffi.MutPtr.from_raw<u64>(pgsys.find_rendezvous_variable(c_string("pgood $extension")?)?.raw())
+    if at.read() != 0 {
+        let there = c_text(at.read())
+        let other = there[1..there.len()].clone()
+        // This one failed to load before.
+        if other == library { return }
+        let hint = if there.starts_with("p") { "The server loaded $other when it started. Name $library in shared_preload_libraries in its place, and restart the server." }
+            else { "Reconnect, and do it again. If session_preload_libraries or local_preload_libraries has $other, put $library in its place first." }
+        fail Error { state: pgsys.ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE, message: "$library cannot be loaded, because this session has loaded $other", hint }
+    }
+    let how = if pgsys.Globals.process_shared_preload_libraries_in_progress().read() { "p" } else { "s" }
+    at.write(pgsys.MemoryContextStrdup(pgsys.Globals.TopMemoryContext().read(), c_string("$how$library")?)?.raw())
+}
 /// Postgres takes such a setting only while it starts, and would end the session.
 pub fn only_at_start(library: str, name: str) needs { pgsys.Raw } fails { Error } {
     if pgsys.Globals.process_shared_preload_libraries_in_progress().read() { return }

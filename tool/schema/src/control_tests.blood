@@ -8,14 +8,24 @@ test "a control file with everything in it" {
     std.test.expect(c.text(16).trim(), "default_version = '1.0'\ncomment = 'It''s a \\\\ and\\na line'\nmodule_pathname = '$$libdir/all-of-it'\nrelocatable = false\nsuperuser = true\ntrusted = true\nschema = 'home'\nrequires = 'plpgsql, \"uuid-ossp\"'\nno_relocate = '\"uuid-ossp\"'")
     assert !c.text(15).contains("no_relocate")
 }
-test "a versioned library is named in the script" {
+test "a versioned library is named in the scripts as they are installed" {
     let c = plain_control()
-    assert c.library().is_none() && c.library_file() == "geo" && c.script_file() == "geo--1.0.sql"
+    let script = told(ext(), [simple(1, "geo.f", "f", [], sql("int4"))])
+    assert script.contains("AS 'MODULE_PATHNAME', 'f';") && c.installed(script) == script
+    assert c.library_file() == "geo" && c.script_file() == "geo--1.0.sql"
     c.versioned_library = true
-    assert c.library() == .Some("$$libdir/geo-1.0") && c.library_file() == "geo-1.0" && !c.text(18).contains("module_pathname")
-    let x = ext()
-    x.library = c.library()
-    assert told(x, [simple(1, "geo.f", "f", [], sql("int4"))]).contains("AS '$$libdir/geo-1.0', 'f';")
+    assert c.library_file() == "geo-1.0" && c.text(18).contains("module_pathname = '$$libdir/geo-1.0'")
+    assert c.installed(script).contains("AS '$$libdir/geo-1.0', 'f';") && !c.installed(script).contains("MODULE_PATHNAME")
+}
+test "an upgrade script moves the functions that it does not mention, and keeps its lines" {
+    let c = plain_control()
+    let step = "\\echo Use this\n\\quit\nselect 1;\n"
+    let plain = c.installed_step(step, ["0.9", "1.0"])
+    assert plain.starts_with("\\echo Use this\nDO ") && plain.contains("IN ('$$libdir/geo', '$$libdir/geo-0.9', '$$libdir/geo-1.0')")
+    assert plain.contains("quote_literal('MODULE_PATHNAME')") && plain.split("\n").len() == step.split("\n").len()
+    c.versioned_library = true
+    let named = c.installed_step(step, ["0.9", "1.0"])
+    assert named.contains("quote_literal('$$libdir/geo-1.0')") && !named.contains("MODULE_PATHNAME")
 }
 priv fn first(c: Control) -> str { let p = c.problems(); if p.is_empty() { "" } else { p[0].clone() } }
 test "each combination that Postgres refuses is refused here" {

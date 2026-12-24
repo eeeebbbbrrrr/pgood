@@ -59,7 +59,7 @@ priv fn printed_by(j: Job, m: Made, chosen: Vec<str>, o: RegressOptions) -> Vec<
         for c in j.p.settings.conf { conf.push(c.clone()) }
         let server = postgres.start(j.paths, m.install, image, "$home/regress/1", 1, conf)?
         defer server.stop()
-        let wanted = postgres.Wanted { name: j.p.settings.control.name.clone(), script: m.plan.script.clone(), control: "", library: "", first: j.p.settings.create.clone() }
+        let wanted = postgres.Wanted { name: j.p.settings.control.name.clone(), script: j.p.settings.control.installed(m.plan.script), control: "", library: "", first: j.p.settings.create.clone() }
         testing.install(server, wanted, "select 1") catch {
             postgres.Refused { code, message, detail, hint, line } => fail project.refused(postgres.Refused { code, message, detail, hint, line }, j.w, m.plan)?
             _ => ?

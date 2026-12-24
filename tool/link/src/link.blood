@@ -25,7 +25,8 @@ pub fn link(clang: str, server: str, exports: Vec<str>, objects: Vec<str>, out: 
     for o in objects { argv.push(o.clone()) }
     base.put("$out.exports", export_list(exports, mac))?
     if mac { for f in ["-bundle", "-bundle_loader", "$server", "-Wl,-dead_strip", "-Wl,-reproducible", "-Wl,-exported_symbols_list,$out.exports"] { argv.push(f.clone()) } }
-    else { for f in ["-shared", "-Wl,--gc-sections", "-Wl,--version-script=$out.exports"] { argv.push(f.clone()) } }
+    // Postgres makes the symbols of a library known to all that come after it. Another version of it must keep to its own.
+    else { for f in ["-shared", "-Wl,-Bsymbolic", "-Wl,--gc-sections", "-Wl,--version-script=$out.exports"] { argv.push(f.clone()) } }
     // On macOS dsymutil finds the line numbers in what the linker compiled, which is otherwise deleted.
     if inlines { argv.push("-O2"); argv.push(if mac { "-Wl,-object_path_lto,$out.o" } else { "-fuse-ld=lld" }) }
     if std.sys.Fs.exists(out)? { std.sys.Fs.remove(out)? }     // macOS remembers the signature of the old file

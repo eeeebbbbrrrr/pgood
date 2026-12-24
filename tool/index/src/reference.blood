@@ -19,6 +19,7 @@ priv const SECTIONS: str = """
     Queries: Row Prepared Cursor Outcome
     Procedures that commit: Procedure HeldCursor
     Calling functions of SQL: Function Functions
+    For Postgres to find this library: library
     What stays between calls: Cache Session
     A type of your own: InOut Binary Parse Print Recv Send Modified HashKey Made Stored compare compare_text compare_lists
     Triggers: TriggerResult
@@ -36,7 +37,7 @@ priv const INNER: str = """
     OUT_OF_MEMORY INTERNAL_ERROR c_string hand_over hand_over_softly without_hashes trapped report  value null_element label_at
     label_in label_out row_in record_of walk_in items_of outside set_of first_row begin_series series_at more_rows end_series
     series_row text_in bytes_in text_out text_left bytes_left whole datum_around bytes_out name_out cstring_out new_state
-    setting_text setting_list split_list refuse default_refused only_at_start new_held held_at hold in_place state_out state_in packed_state_out packed_state_in fired row_of
+    setting_text setting_list split_list refuse default_refused only_at_start only_version new_held held_at hold in_place state_out state_in packed_state_out packed_state_in fired row_of
     """
 
 /// A signature without what `pgood show` tells: where a result is borrowed from, and what the function needs.

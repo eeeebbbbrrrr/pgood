@@ -290,8 +290,7 @@ priv fn Plan.function(mut p: Plan, all: Vec<Entity>, e: Entity, f: Function, nam
             sql.push("\n    SUPPORT ${p.function_name(all, path)}")
         }
     }
-    let library = if p.ext.library is .Some(l) { literal(l) } else { "'MODULE_PATHNAME'" }
-    sql.push("\n    AS $library, ${literal(f.symbol)};")
+    sql.push("\n    AS 'MODULE_PATHNAME', ${literal(f.symbol)};")
     match f.statement {
         .Made => {}
         .Omitted => return signature

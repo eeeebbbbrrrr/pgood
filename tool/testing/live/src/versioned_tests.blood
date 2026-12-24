@@ -1,0 +1,113 @@
+/// Several versions of an extension on one server, each with a library of its own, and the way from one version to the next.
+namespace live
+
+const SHOP: str = "namespace shop\n\n/// Says which library this is.\n@pg.fn pub fn which() -> i32 { VERSION }\n/// The name of this library.\n@pg.fn pub fn named() -> str needs { pgsys.Raw } { pgood.library() }\n"
+const SHOP_SETTINGS: str = "@pg.settings pub service Settings {\n    /// The most rows.\n    @pg.guc(default: 10) fn max_rows() -> i32;\n}\n"
+
+fn shell(line: str) -> str needs { std.sys.Process, std.sys.Env } {
+    let (status, out) = command_of("sh", ["-c", line.clone()])
+    if status == "code(0)" { out.trim().clone() } else { "$status: $out" }
+}
+/// A copy of a Postgres in .try, which finds its own files, so nothing is installed into the one of this machine. It stays for the
+/// next run. Returns the directory of its programs.
+fn copied(major: u32) -> str needs { std.test.Asserts, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let own = ""
+    for l in did(["pg", "list", "--json"]).lines() {
+        if l.contains("\"major\":$major,") && l.split("\"pg_config\":\"").len() > 1 { own = l.split("\"pg_config\":\"")[1].split("\"")[0].clone() }
+    }
+    std.sys.Fs.make_dir_all(".try") catch { _ => {} }
+    let files = "${shell("pwd")}/.try/pg$major"
+    for d in ["bindir", "pkglibdir", "sharedir", "includedir-server"] {
+        let from = shell("$own --$d")
+        std.test.expect(shell("test -d $files$from || { mkdir -p $files$from && cp -RL $from/. $files$from; }"), "")
+    }
+    let bin = "$files${shell("$own --bindir")}"
+    if shell("test -f $files/data/PG_VERSION").starts_with("code") { let _ = shell("$bin/initdb -D $files/data -U shop -A trust --no-sync") }
+    bin
+}
+/// Starts the server, or starts it again. It listens in its own directory only.
+fn started(major: u32, bin: str, preload: str) needs { std.test.Asserts, std.sys.Process, std.sys.Env } {
+    let data = "${shell("pwd")}/.try/pg$major/data"
+    like(shell("$bin/pg_ctl -D $data -l $data/log -w -m fast -o \"-c listen_addresses= -k $data -c shared_preload_libraries=$preload\" restart"), "server started")
+}
+/// Every line that it prints, with a space between them, in one session.
+fn in_session(bin: str, major: u32, database: str, sql: Vec<str>) -> str needs { std.sys.Process, std.sys.Env } {
+    let argv: Vec<str> = ["-h", "${shell("pwd")}/.try/pg$major/data", "-U", "shop", "-d", database.clone(), "-XqAt"]
+    for s in sql { argv.push("-c"); argv.push(s.clone()) }
+    std.text.join(command_of("$bin/psql", argv).1.trim().split("\n"), " ")
+}
+/// Installs a version into the copy.
+fn installed(bin: str, version: u32, settings: bool, flag: str) needs { std.test.Asserts, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    shop_version(version)
+    write(".try/shop/src/shop.blood", "${SHOP.replace("VERSION", "$version")}${if settings { SHOP_SETTINGS } else { "" }}")
+    let library = if flag == "--versioned" { "/shop-$version." } else { "/shop." }
+    like(did(["install", "--pg-config", "$bin/pg_config", flag.clone(), "-C", ".try/shop"]), library)
+}
+fn shop_version(version: u32) needs { std.sys.Fs } {
+    let about = text_of(".try/shop/pgood.toml")
+    let old = about.split("\nversion = \"")[1].split("\"")[0].clone()
+    write(".try/shop/pgood.toml", about.replace("\nversion = \"$old\"", "\nversion = \"$version\""))
+}
+fn like(got: str, wanted: str) needs { std.test.Asserts } { std.test.expect(if got.contains(wanted) { wanted.clone() } else { got.clone() }, wanted) }
+
+const USED: str = "select which()"
+const UPDATE: str = "alter extension shop update"
+const NAMES: str = "select distinct probin, named() from pg_proc join pg_depend on objid = pg_proc.oid and deptype = 'e' where proname in ('which', 'named')"
+
+fn versions_together(major: u32) needs { std.test.Asserts, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let bin = copied(major)
+    started(major, bin, "")
+    defer { let _ = shell("$bin/pg_ctl -D .try/pg$major/data -m fast stop") }
+    for d in ["a", "b", "c"] { let _ = in_session(bin, major, "postgres", ["drop database if exists $d"]); std.test.expect(in_session(bin, major, "postgres", ["create database $d"]), "") }
+
+    // Two databases, each with its own.
+    installed(bin, 1, false, "--versioned")
+    std.test.expect(in_session(bin, major, "a", ["create extension shop", USED]), "1")
+    installed(bin, 2, false, "--versioned")
+    std.test.expect(in_session(bin, major, "b", ["create extension shop", USED]), "2")
+    std.test.expect(in_session(bin, major, "a", [USED]), "1")
+    // Functions only: one session can use both.
+    std.test.expect(in_session(bin, major, "a", [USED, UPDATE, USED, NAMES]), "1 2 $$libdir/shop-2|shop-2")
+
+    // The version leaves the name, and comes back. What an administrator set stays.
+    std.test.expect(in_session(bin, major, "a", ["alter function which() cost 77", "revoke execute on function which() from public"]), "")
+    installed(bin, 3, false, "--no-versioned")
+    std.test.expect(in_session(bin, major, "a", [USED, UPDATE, USED, NAMES, "select procost, proacl from pg_proc where proname = 'which'"]), "2 3 $$libdir/shop|shop 77|{shop=X/shop}")
+    installed(bin, 4, false, "--versioned")
+    std.test.expect(in_session(bin, major, "a", [USED, UPDATE, USED, NAMES]), "3 4 $$libdir/shop-4|shop-4")
+    // Over two steps.
+    std.test.expect(in_session(bin, major, "b", [USED, UPDATE, USED]), "2 4")
+
+    // With a setting, a session has room for one.
+    installed(bin, 5, true, "--versioned")
+    std.test.expect(in_session(bin, major, "c", ["create extension shop", USED, "show shop.max_rows"]), "5 10")
+    installed(bin, 6, true, "--versioned")
+    let refused = in_session(bin, major, "c", [USED, UPDATE])
+    like(refused, "shop-6 cannot be loaded, because this session has loaded shop-5")
+    like(refused, "Reconnect, and do it again.")
+    std.test.expect(in_session(bin, major, "c", [USED, "select extversion from pg_extension where extname = 'shop'"]), "5 5")
+    std.test.expect(in_session(bin, major, "c", [UPDATE, USED, "show shop.max_rows"]), "6 10")
+    // The server itself loaded the old one.
+    installed(bin, 7, true, "--no-versioned")
+    started(major, bin, "shop-6")
+    like(in_session(bin, major, "c", [UPDATE]), "Name shop in shared_preload_libraries in its place, and restart the server.")
+    started(major, bin, "shop")
+    std.test.expect(in_session(bin, major, "c", [UPDATE, USED]), "7")
+}
+test "versions with libraries of their own, on 15 and 18" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        fresh("shop")
+        write(".try/shop/package.blood", text_of(".try/shop/package.blood").replace("    src: \"src\"", "    src: \"src\"\n    ffi: Ffi {}"))
+        std.sys.Fs.make_dir_all(".try/shop/sql") catch { _ => {} }
+        for n in 1..7 { write(".try/shop/sql/shop--$n--${n + 1}.sql", "-- Only the library differs.\n") }
+        versions_together(15)
+        versions_together(18)
+        // The same from pgood.toml, compared with a new install.
+        write(".try/shop/pgood.toml", text_of(".try/shop/pgood.toml").replace("[extension]", "[extension]\nversioned_library = true"))
+        shop_version(1)
+        like(did(["release", "-C", ".try/shop"]), "sql/released/shop--1.sql")
+        assert text_of(".try/shop/sql/released/shop--1.sql").contains("MODULE_PATHNAME")
+        shop_version(2)
+        like(did(["test", "18", "-C", ".try/shop"]), "upgrade  1 passed, from 1 ")
+    }
+}
