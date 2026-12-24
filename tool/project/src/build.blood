@@ -342,8 +342,8 @@ pub fn alone(p: Project, w: Projected, major: u32, told: Vec<Fault>, paths: base
     all.filter { f => (sure.contains(f.code) || whole && f.code == "unbound_name" && !f.why.split(" is not bound")[0].contains(".")) && f.file.starts_with("src/") && !(told.any { t => t.file == f.file && t.line == f.line }) }
 }
 /// Blood reads all of the bindings again for each check, which takes seconds, unless the workspace is on its stage. Then it
-/// reads what has changed. A new function takes about 3 seconds on the old stage, and about 10 with a new one. A new type or
-/// constant gets a new stage, in an empty store: in an old one the staging does not help.
+/// reads what has changed. A new function needs no new stage. A new type or constant gets one, in an empty
+/// store, which takes some seconds: in an old store the staging does not help.
 /// The check has a store of its own, because the build keeps its results in the usual one. What the staging refuses, the
 /// check would have refused too.
 priv fn checked_in(p: Project, w: Projected, m: Plan, b: Bindings, ws: str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, Faults, std.sys.IoError } {

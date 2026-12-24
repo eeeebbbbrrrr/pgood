@@ -390,9 +390,8 @@ An added function takes about 4 s, because Blood then looks at the whole workspa
 | A function renamed, its caller not | not measured | 0.08 to 0.1 s |
 | A type added | not measured | 5 to 10 s |
 
-- **Our side:** `checked_in` in `tool/project/src/build.blood` makes no new stage for functions and tests. Measured with the pinned Blood in a new project, on a busy Mac: a function added 2.6 to 3.2 s (before 9 to 17), and 1.7 to 2.3 s for a changed body after that, against 0.4 s when every function is on the stage. A new stage would cost 8 to 10 s each time.
+- **Our side:** `checked_in` in `tool/project/src/build.blood` makes no new stage for functions and tests. `pgood check` in a new project, with the pinned Blood: 0.65 s after a new exported function, 0.37 s after a changed body, 6 s after a new type.
 - **What still reads everything:** a type, constant, service or trait that comes, goes or changes.
-- **What an added function still costs** is checking. Blood saves its answers for one exact set of roots, and a new function changes the set, so all 400 checks are done again. Reusing them means changing how Blood's query cache accepts a parent, which is a change of its own.
 - **The shape of the bindings hardly matters**, only their size: a file is bound again if its text has both the package's name and a name that came or went, comments included. Over 4 MiB of such text, Blood reads everything, and `pgapi.blood` alone has 4.4 MB.
 
 **What is checked when.** `build` and `run` compile what SQL can reach, which is what makes them fast. A mistake in a function that nothing calls yet shows up in `check`, which then compiles the test version too: `blood check` accepts some code that `blood build` refuses.
