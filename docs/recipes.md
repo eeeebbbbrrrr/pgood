@@ -1,6 +1,6 @@
 # Recipes
 
-Five things that most extensions need, each complete enough to copy. All of them are compiled and run by the tests of PGOOD.
+Six things that most extensions need, each complete enough to copy. All of them are compiled and run by the tests of PGOOD.
 
 Where `pgood` has no shorter way, they call Postgres's own functions, as C does. For everything that is named here, `pgood show NAME` says more, and the [reference](reference.md) has all of `pgood`.
 
@@ -106,6 +106,28 @@ pub fn dearest(cx: pgood.Context, kind: view str, n: i32, row: (view str, Option
 -->
 
 `cx.value` gives one value, `cx.rows` gives rows, and `cx.run` runs a statement and gives the number of its rows: [Queries](queries.md). To call one function of SQL there is a [shorter way](functions.md), `cx.function`.
+
+## A table
+
+What a C function takes as `Relation` comes from `table_open`, which also locks the table. `t.rel()` lends it to other functions:
+
+```blood
+/// How many pages of 8 kB a table has.
+@pg.fn
+pub fn pages(table: pgsys.Oid) -> i64 needs { pgapi.Transaction } fails { pgood.Error } {
+    let t = pgapi.table_open(table, pgapi.AccessShareLock {})?
+    defer pgapi.table_close(move t, pgapi.AccessShareLock {})
+    pgapi.Transaction.RelationGetNumberOfBlocks(t.rel())?.to_i64()
+}
+```
+
+<!-- with:
+@pg.test pub fn a_table() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select pages('pg_class'::regclass) = pg_relation_size('pg_class') / 8192")? == "t"
+}
+-->
+
+`table_open` does not ask whether the user may read the table. A query does.
 
 ## An aggregate
 

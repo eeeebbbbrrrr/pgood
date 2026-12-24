@@ -3,7 +3,7 @@
 A function that asks queries takes a context, `cx: pgood.Context`, and says so with `needs { pgood.Spi, pgood.Mem }`. These work on a table `thing (id, name, kind, price)`:
 
 ```blood
-/// The of_a_kind things of a kind.
+/// The things of a kind, the dearest first.
 @pg.fn(returns_table: "name, price", stable)
 pub fn of_a_kind(cx: pgood.Context, kind: view str, n: i32, row: (view str, Option<f64>) -> () fails E) needs { pgood.Spi, pgood.Mem } fails { pgood.Error, E } {
     for r in cx.rows("select name, price from thing where kind = $1 order by price desc nulls last limit $2", (kind, n))? {
@@ -40,11 +40,40 @@ pub fn add(cx: pgood.Context, name: view str, kind: view str) -> Option<i32> nee
 | `cx.rows(sql, args)?` | any statement that gives rows, also `insert .. returning` and `select .. for update` | `[pgood.Row]` |
 | `cx.run(sql, args)?` | a statement of which you need no rows | how many rows it wrote, deleted or found |
 
-- **Values are arguments, not text.** `$1` to `$8` are the values of the tuple: `(a, b)`, `(a,)` for one, `()` for none. Their types come from Blood, so write `7i32`, and `Option<i64>.None` for a NULL.
+- **Values are arguments, not text.** `$1` to `$8` are the values of the tuple: `(a, b)`, `(a,)` for one, `()` for none. Their types come from Blood, so write `7i32`, and `Option<i64>.None` for a NULL. SQL has no unsigned numbers: give an `i64`, as in `(name.len().to_i64(),)`.
 - **The name of a table cannot be an argument.** Put it into the text with `cx.quote_ident(name)?`. For a statement that takes no arguments, such as `create role`, there is `cx.quote_literal(text)?`.
 - **`cx.value` takes the first row** that a query finds. A statement that writes must give one row or none: more are an error, P0003.
 - **Columns** are read by number, from 1, or by name: `r.get<i64>(1)?`, `r.named<i64>("id")?`. A column of another type is an error that names both. `numeric` is not `float8`: ask for a `pgood.Numeric`, or write `price::float8`. For a type of your own, ask for `x::text`.
 - **Whose rights?** Those of the caller, and the caller's `search_path`. A `SECURITY DEFINER` function has its owner's rights but still the caller's `search_path`: set one for the function, or write the schema of every table, function and operator.
+
+**Texts that are not yours alone.** A tuple takes what you put into it. A parameter of type `view str` or a `pgood.Text` goes in as it is. But a `str` in a list or in a struct is only lent to you there, so lend it on, under a name of type `view str`. That copies nothing:
+
+```blood
+struct Usual { name: str, price: f64 }
+fn usual() -> Vec<Usual> { [Usual { name: "cup", price: 4.0 }, Usual { name: "pan", price: 9.5 }] }
+/// Adds the usual things and some more, all of one kind.
+@pg.fn
+pub fn add_many(cx: pgood.Context, more: Vec<str>, kind: view str) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    for u in usual() {
+        let name: view str = u.name
+        let _ = cx.run("insert into thing (name, kind, price) values ($1, $2, $3)", (name, kind, u.price))?
+    }
+    for m in more {
+        let name: view str = m
+        let _ = cx.run("insert into thing (name, kind) values ($1, $2)", (name, kind))?
+    }
+}
+```
+
+<!-- with:
+@pg.test pub fn many_things() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("create table thing (id int generated always as identity, name text, kind text, price float8)")?
+    pgood.testing.Server.run("select add_many('{lid,jug}', 'dish')")?
+    assert pgood.testing.Server.value("select string_agg(name, ' ' order by id) from thing where kind = 'dish'")? == "cup pan lid jug"
+}
+-->
+
+`(u.name.clone(), kind, u.price)` works too, with a copy.
 
 ## For each row: plans that are kept
 
@@ -192,7 +221,7 @@ A trigger, a procedure, a worker and a callback are like a `volatile` function. 
 
 ## Errors, and going on after one
 
-An error in a query ends your function and the statement that called it. To go on, wrap the query in a subtransaction, as `begin .. exception` does in PL/pgSQL: [Going on after an error](server.md#going-on-after-an-error), and the example [`attempt`](../examples/attempt). Then what the query wrote is undone. If you only catch the error, it can stay. Rows that you have read can still be used.
+An error in a query ends your function and the statement that called it. Its CONTEXT has the text of the query, also when a column is of another type than the one you asked for. To go on, wrap the query in a subtransaction, as `begin .. exception` does in PL/pgSQL: [Going on after an error](server.md#going-on-after-an-error), and the example [`attempt`](../examples/attempt). Then what the query wrote is undone. If you only catch the error, it can stay. Rows that you have read can still be used.
 
 `commit` and `rollback` are refused as the text of a query, and so is `copy` to or from the client.
 
