@@ -179,7 +179,7 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
         if p.ty.text == PROCEDURE {
             if e.role != .Function || !n.has("procedure") { fail wrong(p.span, UNFIT, "only a procedure can commit: write `@pg.fn(procedure)`. A function takes an `aorta.Context`") }
             if n.has("security_definer") || !n.text("search_path").is_empty() { fail wrong(p.span, CONTRADICTION, "Postgres lets no procedure commit that is `security_definer` or has a `search_path`. Take an `aorta.Context`, or write the schemas into the queries") }
-            if s.params.any({ x => x.ty.text == "aorta.Context" || x.ty.text == "pgapi.MemoryContext" }) { fail wrong(p.span, CONTRADICTION, "a `$PROCEDURE` has the context: `${p.name}.cx()`. What is read in another one would not end with the transaction") }
+            if s.params.any({ x => x.ty.text == "aorta.Context" || x.ty.text == "pgapi.MemoryContext" }) { fail wrong(p.span, CONTRADICTION, "an `$PROCEDURE` has the context: `${p.name}.cx()`. What is read in another one would not end with the transaction") }
             if (s.params.find { x => x.ty.text.contains("aorta.Any") }) is .Some(x) { fail wrong(x.span, UNFIT, "a procedure that commits takes no `aorta.Any`: its value can be stored in a table that changes meanwhile") }
         }
         e.params.push(p.clone())
