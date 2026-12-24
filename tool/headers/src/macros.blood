@@ -1,0 +1,41 @@
+/// The macros of the headers, from what `clang -E -dD` prints.
+namespace headers
+
+/// `params` has the brackets, as in `(relation)`, and is empty for a macro without arguments. `header` is below the server's directory.
+@derive(Eq, Show) pub struct Macro { pub name: str, pub params: str, pub header: str, pub body: str }
+
+/// The macros that a header in DIR defines, as they are at the end.
+pub fn macros_in(defines: str, dir: str) -> Vec<Macro> {
+    let all: Map<str, Macro> = Map.new()
+    let header = ""
+    let inside = "\"$dir/"
+    for l in defines.lines() {
+        if l.starts_with("#define ") {
+            let rest: view str = l[8..l.len()]
+            let end: u64 = 0
+            while end < rest.len() && (std.text.is_ascii_alnum(rest.byte(end)) || rest.byte(end) == '_') { end += 1 }
+            let close = if end < rest.len() && rest.byte(end) == '(' { (std.text.find_from(rest, ")", end) ?? end) + 1 } else { end }
+            let name = rest[0..end].clone()
+            // The last definition counts, also one of the system's.
+            if header.is_empty() { let _ = all.remove(name) }
+            else { all.insert(name.clone(), Macro { name, params: rest[end..close].clone(), header: header.clone(), body: rest[close..rest.len()].trim().clone() }) }
+        } else if l.starts_with("#undef ") { let _ = all.remove(l[7..l.len()].trim().clone()) }
+        else if l.starts_with("# ") && l.contains("\"") {
+            let from = l.find(inside) ?? l.len()
+            header = if from == l.len() { "" } else { l[from + inside.len()..(l.rfind("\"") ?? l.len())].clone() }
+        }
+    }
+    let out: Vec<Macro> = [x.clone() for x in all.values_view()]
+    out.sort_by_key { x => x.name.clone() }
+    out
+}
+/// A line for each: name, parameters, header, body.
+pub fn macro_lines(all: Vec<Macro>) -> str {
+    let s = ""
+    for x in all { s.push("${x.name}\t${x.params}\t${x.header}\t${x.body.replace("\t", " ")}\n") }
+    s
+}
+pub fn read_macro(line: str) -> Option<Macro> {
+    let p = [w.clone() for w in line.split("\t")]
+    if p.len() < 4 { .None } else { .Some(Macro { name: p[0].clone(), params: p[1].clone(), header: p[2].clone(), body: p[3].clone() }) }
+}

@@ -1,0 +1,77 @@
+/// `pgood show NAME` for what the headers have and the bindings do not: why, and what to write in its place.
+namespace index
+
+/// What an install's bindings say, and rules/instead.txt.
+pub struct Left { pub macros: str, pub report: str, pub instead: str }
+@derive(Eq, Show, std.Json) pub struct Unbound {
+    pub format: u32 = 1, pub event: str = "unbound"
+    pub name: str, pub header: str = "", pub definition: str = ""
+    pub why: str, pub instead: str = ""
+}
+
+/// The lines of `text` that begin with `name` and `mark`.
+priv fn line_of(text: str, name: str, mark: str) -> Option<str> {
+    let key = "$name$mark"
+    let at = if text.starts_with(key) { 0 } else { (text.find("\n$key") ?? return .None) + 1 }
+    .Some(text[at..(std.text.find_from(text, "\n", at) ?? text.len())].clone())
+}
+priv fn fits(pattern: str, name: str) -> bool {
+    let star = pattern.find("*") ?? return pattern == name
+    let (head, tail) = (pattern[0..star].clone(), pattern[star + 1..pattern.len()].clone())
+    name.len() >= head.len() + tail.len() && name.starts_with(head) && name.ends_with(tail)
+}
+/// What takes the place of `name`: the first line that fits.
+pub fn instead_of(rules: str, name: str) -> Option<str> {
+    for l in rules.lines() {
+        if l.starts_with("#") { continue }
+        let tab = l.find("\t") ?? continue
+        if (l[0..tab].clone().split(" ").any { p => fits(p, name) }) { return .Some(l[tab + 1..l.len()].clone()) }
+    }
+    .None
+}
+/// The one with this name, or `.None` if the headers have none.
+pub fn Left.about(x: Left, name: str) -> Option<Unbound> {
+    let instead = instead_of(x.instead, name) ?? ""
+    if line_of(x.macros, name, "\t") is .Some(l) {
+        let p = [w.clone() for w in l.split("\t")]
+        let (params, header, body) = (p[1].clone(), p[2].clone(), std.text.join(p[3..p.len()].to_vec(), " "))
+        return .Some(Unbound { name: name.clone(), header, definition: "#define $name$params${if body.is_empty() { "" } else { " $body" }}", why: if instead.is_empty() { why_not(params, body) } else { "it is a macro of C." }, instead })
+    }
+    if line_of(x.report, name, ": ") is .Some(l) {
+        let why = match l[name.len() + 2..l.len()].clone() {
+            "variadic" => "it takes any number of arguments (`...` in C), which Blood cannot pass on."
+            "not in the server" => "the headers declare it, but the server does not have it."
+            other => "$other."
+        }
+        return .Some(Unbound { name: name.clone(), why, instead })
+    }
+    if instead.is_empty() || (x.instead.lines().any { l => l.contains("*") && instead_of(l, name) is .Some(_) }) { return .None }
+    // A macro of another major, or one of C's own headers.
+    .Some(Unbound { name: name.clone(), why: "it is no function that Blood could call.", instead })
+}
+priv fn why_not(params: str, body: str) -> str {
+    if body.is_empty() { return "it has no value. It only says something to the headers." }
+    if body.contains("#") { return "it is a macro that makes C code out of the names that it gets." }
+    if (["do ", "do{", "for ", "for(", "if ", "if(", "while", "switch", "{"].any { w => body.starts_with(w) }) { return "it is a macro for statements of C, not for a value." }
+    if params.is_empty() { return "it is a macro whose value is no whole number that the compiler knows. What stands above can be written out." }
+    "it is a macro, and C does not say of which types its arguments are. What stands above can be written out with names that are bound."
+}
+/// The names that contain `part`. Capitals do not count.
+pub fn Left.like(x: Left, part: str) -> Vec<str> {
+    let want = std.text.lower(part)
+    let out: Vec<str> = []
+    for l in x.macros.lines() {
+        let name = l[0..l.find("\t") ?? l.len()].clone()
+        if std.text.lower(name).contains(want) { out.push(name) }
+    }
+    out.sort_by_key { n => (if std.text.lower(n).starts_with(want) { 0u64 } else { 1000 }) + n.len() }
+    out
+}
+pub fn Unbound.text(u: Unbound) -> str {
+    let s = "${u.name}   not bound${if u.header.is_empty() { "" } else { ", from ${u.header}" }}\n"
+    if u.definition.len() > 300 { s.push("\n    ${u.definition[0..std.text.floor_char_boundary(u.definition, 300)]}...\n") }
+    else if !u.definition.is_empty() { s.push("\n    ${u.definition}\n") }
+    s.push("\nPgood has no `${u.name}`: ${u.why}\n")
+    if !u.instead.is_empty() { s.push("In Blood: ${u.instead}\n") }
+    s
+}

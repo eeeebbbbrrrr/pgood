@@ -1,0 +1,31 @@
+namespace index
+
+fn left() -> Left {
+    Left { macros: "Min\t(x,y)\tc.h\t((x) < (y) ? (x) : (y))\nREL_H\t\tutils/rel.h\t\nRelationGetRelid\t(relation)\tutils/rel.h\t((relation)->rd_id)\nPG_GETARG_INT32\t(n)\tfmgr.h\tDatumGetInt32(PG_GETARG_DATUM(n))\nSpinLockAcquire\t(lock)\tspin.h\tdo { } while(0)\n",
+        report: "errmsg: variadic\npg_malloc: not in the server\n", instead: "# a comment\nPG_GETARG_*_COPY\ta changed argument\nPG_GETARG_*\tan argument\nerrmsg* foreach\ta field\nMin\t`std.num.min`\n" }
+}
+test "a macro is told with its C code, the reason, and what takes its place" {
+    let x = left()
+    let .Some(a) = x.about("RelationGetRelid") else { std.test.expect("nothing", "RelationGetRelid"); return }
+    assert a.text() == "RelationGetRelid   not bound, from utils/rel.h\n\n    #define RelationGetRelid(relation) ((relation)->rd_id)\n\nPgood has no `RelationGetRelid`: it is a macro, and C does not say of which types its arguments are. What stands above can be written out with names that are bound.\n"
+    assert (x.about("PG_GETARG_INT32") ?? a).instead == "an argument"
+    assert (x.about("Min") ?? a).instead == "`std.num.min`"
+    assert (x.about("REL_H") ?? a).why.contains("no value")
+    assert (x.about("SpinLockAcquire") ?? a).why.contains("statements")
+}
+test "functions that are left out, macros of another major, and names that nobody has" {
+    let x = left()
+    let .Some(e) = x.about("errmsg") else { std.test.expect("nothing", "errmsg"); return }
+    assert e.why.contains("any number of arguments") && e.instead == "a field"
+    assert (x.about("pg_malloc") ?? e).why.contains("the server does not have it")
+    assert (x.about("foreach") ?? e).instead == "a field"
+    assert x.about("RelationGet") is .None
+    assert x.about("PG_GETARG_NONSENSE") is .None
+    assert x.like("relation") == ["RelationGetRelid"]
+}
+test "a star stands for any part, and the first line that fits counts" {
+    let x = left()
+    assert instead_of(x.instead, "PG_GETARG_TEXT_P_COPY") == .Some("a changed argument")
+    assert instead_of(x.instead, "PG_GETARG_TEXT_P") == .Some("an argument")
+    assert instead_of(x.instead, "Minimum") is .None
+}

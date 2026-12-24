@@ -19,7 +19,7 @@
 
 What the documents do not say, the tool does: `pgood --help` and `pgood COMMAND --help`, `pgood expand` for the SQL and the glue made from your source, and `pgood doctor` when something is missing.
 
-**What can I call, and how?** `pgood show table_open` prints the signature, the rules in words, what nobody checks, and a call. A part of a name, as in `pgood show syscache`, lists what there is, and `pgood show pgood` prints the [reference](reference.md). It knows Postgres's functions, types and constants for your major, and those of pgood.
+**What can I call, and how?** `pgood show table_open` prints the signature, the rules in words, what nobody checks, and a call. A part of a name, as in `pgood show syscache`, lists what there is, and `pgood show pgood` prints the [reference](reference.md). It knows Postgres's functions, types and constants for your major, and those of pgood. For a C macro that pgood does not have, such as `PG_GETARG_INT32` or `ereport`, it says what to write in Blood.
 
 **Agents:** a new project has an `AGENTS.md` with the commands, the exit codes and the rules of the code. `show`, `check`, `build`, `run`, `expand`, `install` and `upgrade` take `--json`.
 

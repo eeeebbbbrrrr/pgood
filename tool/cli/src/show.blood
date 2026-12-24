@@ -14,10 +14,12 @@ priv fn show_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host }
     let contracts = index.Contracts { inferred: base.read("$rules_in/contracts.jsonl")?, reviewed: base.read("$rules_in/reviewed.jsonl")? }
     let dir = "${project.bindings(paths, i)?.dir}/src"
     let x = index.names_in(dir, paths, (asked.any { a => a.starts_with("std.") }))?
+    let left = index.Left { macros: base.read("$dir/../macros.txt")?, report: base.read("$dir/../report.txt")?, instead: base.read("$rules_in/instead.txt")? }
     let missing = false
     for a in asked {
         if a == "pgood" { say(x.reference()); continue }
         let these = x.named(a)
+        if (these.all { n => n.kind is .Field }) { if left.about(a) is .Some(u) { say(if o.json { "${std.json.encode(u)}\n" } else { u.text() }); continue } }
         let near = if these.is_empty() { x.like(a) } else { [] }
         if near.len() == 1 { these = near.clone() }
         if !these.is_empty() {
@@ -27,12 +29,16 @@ priv fn show_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host }
             if !o.json && !others.is_empty() { say("\nOthers with this name: ${std.text.join(others[0..std.num.min(others.len(), 6)].to_vec(), ", ")}\n") }
             continue
         }
-        if near.is_empty() { missing = true; let _ = gave_up(1, "Postgres ${i.major} has no `$a`, and neither has pgood. A part of a name is enough: pgood show tuple"); continue }
+        let macros = left.like(a)
+        if near.is_empty() && macros.len() == 1 { if left.about(macros[0]) is .Some(u) { say(if o.json { "${std.json.encode(u)}\n" } else { u.text() }); continue } }
+        if near.is_empty() && macros.is_empty() { missing = true; let _ = gave_up(1, "Postgres ${i.major} has no `$a`, and neither has pgood. A part of a name is enough: pgood show tuple"); continue }
         for n in near[0..std.num.min(near.len(), LISTED)] {
             if o.json { say("${std.json.encode(index.Candidate { name: n.full.clone(), kind: n.kind.word(), signature: n.sig.clone() })}\n") }
             else { say("${wide(n.full, 44)}  ${short_sig(n.sig)}\n") }
         }
         if near.len() > LISTED && !o.json { note("${near.len() - LISTED} more. A longer part of the name shows fewer") }
+        let unknown = [m.clone() for m in macros if !(near.any { n => n.last() == m })]
+        if !unknown.is_empty() && !o.json { note("Not bound, but in the headers: ${std.text.join(unknown[0..std.num.min(unknown.len(), 12)].to_vec(), ", ")}${if unknown.len() > 12 { " and ${unknown.len() - 12} more" } else { "" }}. pgood show NAME says what takes the place of one") }
     }
     if missing { 1 } else { 0 }
 }

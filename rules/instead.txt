@@ -1,0 +1,38 @@
+# What a name of the headers that is not bound is in Blood: names, a tab, and the words that `pgood show` prints.
+# A name can have a * at one end. The first line that fits counts.
+PG_GETARG_*_COPY	An argument of the function that it may change: `fn f(move a: str)`. docs/functions.md has the type for each type of SQL.
+PG_GETARG_*_SLICE	`pgsys.pg_detoast_datum_slice`, for an argument that the function takes as `pgsys.Datum`.
+PG_GETARG_*	An argument of the function: `@pg.fn pub fn f(a: i32, b: view str)`. docs/functions.md has the type for each type of SQL.
+PG_ARGISNULL	An argument of type `Option<T>`: `.None` is NULL.
+PG_NARGS	The function has the arguments that you write; one with `@pg.arg(default: ..)` can be left out in SQL.
+PG_RETURN_NULL	A result of type `Option<T>`: return `.None`.
+PG_RETURN_VOID	A function without a result.
+PG_RETURN_*	The result of the function: `@pg.fn pub fn f(..) -> i32`. docs/functions.md has the type for each type of SQL.
+PG_FREE_IF_COPY	Nothing: what an argument needed is freed when the function returns.
+PG_FUNCTION_ARGS PG_FUNCTION_INFO_V1	`@pg.fn` before the function.
+PG_MODULE_MAGIC*	Nothing: pgood writes it.
+PG_TRY PG_CATCH PG_END_TRY	`try { .. } catch { e => .. }`, or `f()? catch`: an error of Postgres is a `pgood.Error`. See "Going on after an error" in docs/server.md.
+PG_FINALLY PG_ENSURE_ERROR_CLEANUP PG_END_ENSURE_ERROR_CLEANUP	`defer`: it runs when the block ends, after an error too.
+PG_RE_THROW	`fail e`, with the error that `catch` gave.
+ereport ereport_domain elog	For an error: `fail pgood.Error.new(pgsys.ERRCODE_CHECK_VIOLATION, "..")`. For a message: `pgood.notice`, `pgood.warning`, `pgood.debug` or `pgood.log`.
+errsave* ereturn*	`fail` in `parse` of a type: `pgood.InOut` hands it to Postgres as a soft error where SQL asks for one.
+errcode errmsg* errdetail* errhint* errcontext* internalerrquery	A field of `pgood.Error { state: .., message: .., .. }`.
+Assert AssertMacro AssertArg AssertState	`assert`.
+StaticAssert* AssertVariableIsOfType*	Nothing: Blood checks types itself. For numbers that must fit: `assert` in a test.
+SRF_* InitMaterializedSRF	A function that returns rows: a last parameter `row: T -> () fails E`, or a struct with `@pg.series`. See docs/functions.md.
+foreach foreach_ptr foreach_int foreach_oid foreach_xid foreach_node foreach_internal foreach_current_index foreach_delete_current for_each_from for_each_cell for_both_cell forboth forthree forfour forfive	`for i in 0..n`, with `pgapi.Backend.list_nth`.
+dlist_foreach* dlist_reverse_foreach* dclist_foreach* dclist_reverse_foreach* slist_foreach* dlist_container dlist_head_element dlist_tail_element dclist_container dclist_head_element dclist_tail_element slist_container slist_head_element	A `while` that follows the field `next` of the node.
+LOCAL_FCINFO InitFunctionCallInfoData SizeForFunctionCallInfo	`cx.function("name(type)")?`, then `call`. See "Calling functions of SQL" in docs/server.md.
+Min	`std.num.min`.
+Max	`std.num.max`.
+Abs	`x.abs()`.
+lengthof	`.len()`.
+likely unlikely pg_unreachable pg_attribute_* pg_nodiscard pg_noreturn pg_noinline pg_always_inline pg_restrict PG_USED_FOR_ASSERTS_ONLY PGDLLIMPORT PGDLLEXPORT	Nothing: it only tells the C compiler something.
+CppAsString* CppConcat VA_ARGS_NARGS* INT64CONST UINT64CONST INT64_FORMAT UINT64_FORMAT INT64_MODIFIER LSN_FORMAT_ARGS UInt64GetDatumFast	Nothing: `"$x"` prints any number, and a number has no suffix.
+_ gettext_noop gettext dgettext ngettext dngettext PG_TEXTDOMAIN	Nothing: pgood does not translate messages.
+printf fprintf sprintf snprintf vsnprintf vsprintf vfprintf vprintf appendStringInfo psprintf pg_snprintf pg_sprintf pg_fprintf pg_printf	Text with values in it: `"$n rows of ${t.name}"`.
+write_stderr	`pgood.log(.LogServerOnly, ..)`.
+pg_fatal pg_log_error* pg_log_warning* pg_log_info* pg_log_debug*	Nothing: it is for programs beside the server.
+VALGRIND_*	Nothing: it is for a server that runs under Valgrind.
+CATALOG BKI_* DECLARE_* MAKE_SYSCACHE	Nothing: it is for the program that makes the catalogs of Postgres.
+StaticAssertStmt StaticAssertExpr StaticAssertDecl	Nothing: Blood checks types itself.

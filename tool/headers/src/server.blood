@@ -36,12 +36,14 @@ priv const NOT_BOUND: [str; 23] = [
 ]
 
 /// The object-like macros that are integer constants. Each question is one file with a macro on each line, and the lines
-/// that clang complains about are the "no"s.
+/// that clang complains about are the "no"s. `macros.txt` gets all macros, for `pgood show`.
 pub fn integer_macros(out: str, umbrella: str, include_dir: str, flags: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.Malformed, std.Overflow } {
     let c = clang_command(flags)
     for a in ["-E", "-dD", umbrella.clone(), "-o", "$out/defines"] { std.sys.arg(mut c, a) }
     let _ = std.sys.Process.run(c)?
-    let objects = objects_in(std.sys.Fs.read_text("$out/defines")?, include_dir)
+    let all = macros_in(std.sys.Fs.read_text("$out/defines")?, include_dir)
+    std.sys.write_text("$out/macros.txt", macro_lines(all))?
+    let objects = [x.name.clone() for x in all if x.params == "" && x.body != ""]
     std.sys.Fs.remove("$out/defines")?
     let ask = Ask { file: "$out/ask.c", umbrella: umbrella.clone(), flags: flags.clone() }
     let expressions = ask.accepted(objects) { n, i => "static inline void f_$i(void) { (void)($n); }" }?
@@ -77,27 +79,6 @@ pub fn refused_lines(errors: str) -> Set<u64> fails { std.Malformed, std.Overflo
         if !l.starts_with("ask:") || !l.contains("error: ") { continue }
         out.insert(std.text.parse_u64(l.split(":")[1])?)
     }
-    out
-}
-
-/// From `clang -E -dD`: the macros with a value and no arguments that are defined at the end, by a header in DIR.
-pub fn objects_in(defines: str, dir: str) -> Vec<str> {
-    let kind: Map<str, bool> = Map.new()
-    let ours = false
-    let inside = "\"$dir/"
-    for l in defines.lines() {
-        if l.starts_with("#define ") {
-            let rest: view str = l[8..l.len()]
-            let end = rest.find(" ") ?? rest.len()
-            let name: view str = rest[0..end]
-            if name.contains("(") { kind.insert(name[0..name.find("(") ?? 0].clone(), false) }
-            else { kind.insert(name.to_owned(), ours && !rest[end..rest.len()].trim().is_empty()) }
-        } else if l.starts_with("#undef ") { let _ = kind.remove(l[7..l.len()].trim().clone()) }
-        else if l.starts_with("# ") && l.contains("\"") { ours = l.contains(inside) }
-    }
-    let out: Vec<str> = []
-    for name in kind.keys_view() { if kind.lookup(name) ?? false { out.push(name.clone()) } }
-    out.sort()
     out
 }
 

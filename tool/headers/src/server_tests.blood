@@ -5,11 +5,6 @@ test "headers for other uses are not bound" {
     for h in ["port/atomics.h", "pg_config.h", "common/unicode_case_table.h", "nodes/nodetags.h", "port/win32.h", "plperl.h", "storage/checksum_impl.h"] { assert !is_bound(h) }
 }
 
-test "only live object-like macros of the server's headers are asked about" {
-    let text = "# 1 \"/inc/a.h\" 1\n#define ONE 1\n#define F(x) x\n#define EMPTY\n#define GONE 2\n#undef GONE\n# 1 \"/usr/include/b.h\" 1\n#define THEIRS 3\n#define ONCE 1\n# 9 \"/inc/a.h\" 2\n#define TWO (ONE + 1)\n#define ONCE 2\n"
-    assert std.text.join(objects_in(text, "/inc"), " ") == "ONCE ONE TWO"
-}
-
 test "clang's errors name the lines it refuses" {
     let r = try { refused_lines("ask:3:7: error: no\nother.h:4:1: error: x\nask:12:1: fatal error: y\nask:5:1: warning: z\n")? } catch { _ => Set.new() }
     assert r.len() == 2 && r.contains(3) && r.contains(12)

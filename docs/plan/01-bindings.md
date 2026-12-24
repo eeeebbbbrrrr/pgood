@@ -737,7 +737,7 @@ Open:
 | BINDINGS-W11 | Cache, fingerprint, `[bindings]` | W6, TOOLING-6 | changing one header recompiles only its wrappers; switching between assert and release servers never mixes bindings |
 | BINDINGS-W12 | Function-pointer callers, `Builtins` | W6 | P5, P6 closed |
 | BINDINGS-W13 | Linux | W6 | P1, P7 closed on both architectures. x86-64 with PGDG packages passes by hand |
-| BINDINGS-W14 | Reference page listing unbound items and reasons | W10 | generated from the index |
+| BINDINGS-W14 | What is not bound, and why | W10 | `pgood show NAME` knows every name of the headers: it prints the C definition, the reason, and what takes its place (`rules/instead.txt`). **Done** |
 
 ## 15. Conflicts, settled
 
