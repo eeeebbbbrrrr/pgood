@@ -61,6 +61,33 @@ An isolated test is not rolled back. `pgood.testing.session()` opens another con
 
 [`announce`](../examples/announce) tests `NOTIFY` this way, and [`expire`](../examples/expire) a background worker.
 
+## For every case, not only yours
+
+Blood's package `verify` tries many cases for you. pgood has the one that fits its Blood. A new project names it in `package.blood`; in an older one, add the line:
+
+```text
+test_deps: [Dep { name: "verify" }]
+```
+
+Its use is in ordinary tests:
+
+```blood
+fn quoted(s: str) -> str { "'${s.replace("'", "''")}'" }
+fn unquoted(s: str) -> str { s[1..s.len() - 1].clone().replace("''", "'") }
+
+test "a quoted text comes back" {
+    verify.property(seed: 1, trials: 1000) { mut t =>
+        let s = t.draw<str>()
+        unquoted(quoted(s)) == s
+    }
+}
+```
+
+- **A property** gets values that are made up, and when one fails, `verify` looks for the smallest that does. It samples and proves nothing.
+- **A model** is for what happens at the same time, such as two sessions that lock and write. You write down the steps that each can take and what must always be true, and `verify` tries every order. That proves the model, not that your code does the same steps.
+
+A proof is a test: `pgood test NAME` runs it, without a server. `pgood build` and `pgood run` do not run it, and nothing of `verify` is in your library.
+
 ## SQL files with their output
 
 For what users see in psql, such as the layout of a result, a `NOTICE` or an error with its caret, write a file of SQL, and let pgood keep what it prints:

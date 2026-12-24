@@ -634,7 +634,7 @@ It differs from this section so far:
 
 ### 9.3 Property tests
 
-Pure: `pkg/verify` inside `test`.
+Pure: `pkg/verify` inside `test`. An author writes `Dep { name: "verify" }`, without a source: pgood puts the one that belongs to its Blood into the workspace, as it does with `pgsys`, so no commit is in a project and nothing is fetched. It is in the template, because one that is not used costs nothing that can be measured: `check` and `test` of a new project took the same processor time with and without it (28 s and 14 s, RAN).
 
 In the server: `verify.check` works from a static library, including a body that calls a service of the enclosing function; 200 trials ran through an exported function (RAN). A planted bug was found, shrunk to the smallest failing input and given a replay token (RAN). `verify.property` needs `std.test.Asserts`, which would end the backend on a failure (8.2). A helper around `verify.check` for authors is TOOLING-14.
 
