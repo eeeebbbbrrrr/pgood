@@ -68,6 +68,7 @@ priv fn counted(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgoo
 @pg.fn pub fn finds(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.rows(sql, ())?.len().to_i64() }
 
 @pg.test pub fn what_a_query_does_not_give() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.error("select read_column('select 1::int8 as big', 1)")?.context.starts_with("SQL statement \"select 1::int8 as big\"")
     for (sql, state, message) in [
         ("read_column('select 1::int8 as big', 1)", "42804", "column 1 (\"big\") is bigint, not integer"),
         ("read_column('select ''{1}''::int4[] as a', 1)", "42804", "column 1 (\"a\") is integer[], not integer"),
@@ -85,6 +86,7 @@ priv fn counted(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgoo
     ] {
         let e = pgood.testing.Server.error("select $sql")?
         assert e.sqlstate() == state && e.message == message
+        assert e.context.contains("SQL statement \"") || e.message.starts_with("syntax error")
     }
 }
 /// A `stable` function cannot write, whatever the transaction has written before. Any other can, with `rows` too.

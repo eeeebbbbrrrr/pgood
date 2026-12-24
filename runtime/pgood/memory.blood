@@ -336,9 +336,9 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
         defer left(was)
         called_function(f, types, words, nulls, returns)?
     }
-    fn in_column(move r: Row, n: u64, want: i32) -> Option<u64> fails { Error } { column_value(r, n, want)? }
-    fn any_in_column(move r: Row, n: u64) -> Any fails { Error } { any_column(r, n)? }
-    fn column_named(move r: Row, name: view str) -> u64 fails { Error } { column_with_name(r, name)? }
+    fn in_column(move r: Row, n: u64, want: i32) -> Option<u64> fails { Error } { column_value(r, n, want) catch { e => fail of_row(move e, r)? } }
+    fn any_in_column(move r: Row, n: u64) -> Any fails { Error } { any_column(r, n) catch { e => fail of_row(move e, r)? } }
+    fn column_named(move r: Row, name: view str) -> u64 fails { Error } { column_with_name(r, name) catch { e => fail of_row(move e, r)? } }
     fn columns(move r: Row) -> Vec<Column> fails { Error } { columns_of(r.at, descriptor(r))? }
     fn quoted(cx: Context, s: view str, literal: bool) -> view str fails { Error } {
         let was = entered(cx)

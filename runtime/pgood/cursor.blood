@@ -96,12 +96,13 @@ priv fn fetch_rows(mut c: Cursor, way: u32, n: i64) -> [Row] from { c } needs { 
     defer left(was)
     pgsys.MemoryContextReset(batch)?
     let portal = portal_named(c.name)?
+    let sql = c_text(portal.read().sourceText.raw())
     let _ = pgsys.SPI_connect()?
     pgsys.SPI_scroll_cursor_fetch(portal, way, n)?
     let table = pgsys.Globals.SPI_tuptable().read()
     if !table.is_null() { pgsys.MemoryContextSetParent(table.read().tuptabcxt, batch)? }
     let _ = pgsys.SPI_finish()?
-    all_rows(lend<Cursor, Context>(c, c.batch), table)?
+    all_rows(lend<Cursor, Context>(c, c.batch), table, sql)?
 }
 priv fn move_cursor(mut c: Cursor, way: u32, n: i64) -> u64 needs { pgsys.Raw } fails { Error } {
     let was = entered(c.at)

@@ -106,7 +106,7 @@ pub layer Commit.Live: Commit needs { pgsys.Raw } {
         let _ = pgsys.SPI_connect_ext(p.options()?)?
         let rc = pgsys.SPI_execute_extended(text, options)?
         let _ = pgsys.SPI_finish()?
-        if rc < 0 { fail refused_by_spi(rc) }
+        if rc < 0 { fail of_query(refused_by_spi(rc), sql) }
         pgsys.MemoryContextReset(p.at.raw())?
     }
     fn open(p: Procedure, sql: view str, move given: Given) -> HeldCursor fails { Error } {
@@ -125,12 +125,13 @@ pub layer Commit.Live: Commit needs { pgsys.Raw } {
         let batch = std.ffi.MutPtr.from_raw<pgsys.MemoryContextData>(c.batch)
         pgsys.MemoryContextReset(batch)?
         let portal = portal_named(c.name)?
+        let sql = c_text(portal.read().sourceText.raw())
         let _ = pgsys.SPI_connect()?
         pgsys.SPI_scroll_cursor_fetch(portal, pgsys.FETCH_FORWARD, n)?
         let table = pgsys.Globals.SPI_tuptable().read()
         if !table.is_null() { pgsys.MemoryContextSetParent(table.read().tuptabcxt, batch)? }
         let _ = pgsys.SPI_finish()?
-        all_rows(lend<HeldCursor, Context>(c, c.batch), table)?
+        all_rows(lend<HeldCursor, Context>(c, c.batch), table, sql)?
     }
     // After an error of Postgres the end of the transaction closes it, pinned or not.
     fn close(move c: HeldCursor) {

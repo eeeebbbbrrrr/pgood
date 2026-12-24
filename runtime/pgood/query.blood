@@ -131,9 +131,9 @@ priv fn value_for(event: u64, reads: bool, cx: Context, sql: view str, move give
     defer left(was)
     let a = asked(event, reads, cx, sql, move given, enough(sql))?
     if a.count > 1 && !a.table.is_null() && a.code != pgsys.SPI_OK_SELECT && a.code != pgsys.SPI_OK_UTILITY {
-        fail Error { state: pgsys.ERRCODE_TOO_MANY_ROWS, message: "a statement that writes gave more than one row", hint: "`value` takes one. Use `rows` for all of them, or `run` if you need none." }
+        fail of_query(Error { state: pgsys.ERRCODE_TOO_MANY_ROWS, message: "a statement that writes gave more than one row", hint: "`value` takes one. Use `rows` for all of them, or `run` if you need none." }, sql)
     }
-    first_value(a.table, s)?
+    first_value(a.table, s) catch { e => fail of_query(move e, sql) }
 }
 /// How many rows `value` asks for, as PL/pgSQL does with `into`. A select stops at its first row, because looking for another can
 /// mean to read a whole table, or to lock one row more. Any other statement gets two, which tells whether there is more than one
@@ -151,8 +151,8 @@ priv fn rows_for(event: u64, reads: bool, cx: Context, sql: view str, move given
     let was = entered(cx)
     defer left(was)
     let a = asked(event, reads, cx, sql, move given, 0)?
-    if a.table.is_null() { fail no_rows() }
-    all_rows(cx, a.table)?
+    if a.table.is_null() { fail of_query(no_rows(), sql) }
+    all_rows(cx, a.table, sql)?
 }
 priv fn run_for(event: u64, reads: bool, cx: Context, sql: view str, move given: Given) -> u64 needs { pgsys.Raw } fails { Error } {
     let was = entered(cx)
@@ -165,7 +165,7 @@ priv fn outcome_for(event: u64, reads: bool, cx: Context, sql: view str, move gi
     let was = entered(cx)
     defer left(was)
     let a = asked(event, reads, cx, sql, move given, 0)?
-    Outcome { rows: all_rows(cx, a.table)?, count: a.count, code: a.code, desc: if a.table.is_null() { 0 } else { a.table.read().tupdesc.raw() }, at: cx }
+    Outcome { rows: all_rows(cx, a.table, sql)?, count: a.count, code: a.code, desc: if a.table.is_null() { 0 } else { a.table.read().tupdesc.raw() }, at: cx }
 }
 
 /// Runs `sql`, and gives its table, or null, and the number of its rows. The table is a memory context with all that is in it,
@@ -185,7 +185,7 @@ priv fn asked(event: u64, reads: bool, cx: Context, sql: view str, move given: G
     let plan: std.ffi.MutPtr<pgsys._SPI_plan> = if kept.is_null() { std.ffi.MutPtr.null() } else { std.ffi.MutPtr.from_raw(kept.read().plan) }
     if given.kept && kept.is_null() {
         plan = pgsys.SPI_prepare_cursor(text, given.types.len().to_i32(), types, pgsys.CURSOR_OPT_PARALLEL_OK)?
-        if plan.is_null() { fail refused_by_spi(pgsys.Globals.SPI_result().read()) }
+        if plan.is_null() { fail of_query(refused_by_spi(pgsys.Globals.SPI_result().read()), sql) }
         kept = keep_plan(plan, sql, given.types, table)?
     }
     if !kept.is_null() { plan_starts(kept) }
@@ -195,7 +195,7 @@ priv fn asked(event: u64, reads: bool, cx: Context, sql: view str, move given: G
     let (found, n) = (pgsys.Globals.SPI_tuptable().read(), pgsys.Globals.SPI_processed().read())
     if !found.is_null() { pgsys.MemoryContextSetParent(found.read().tuptabcxt, cx.raw())? }
     let _ = pgsys.SPI_finish()?
-    if rc < 0 { fail refused_by_spi(rc) }
+    if rc < 0 { fail of_query(refused_by_spi(rc), sql) }
     if !text.is_null() && !sql.is_empty() { pgsys.pfree(std.ffi.MutPtr.from_raw(text.raw()))? }        // for an empty one it is a constant
     given.free()?
     Answer { table: found, count: n, code: rc }
@@ -245,12 +245,17 @@ priv fn first_value(table: std.ffi.MutPtr<pgsys.SPITupleTable>, s: Shape) -> Opt
     pgsys.MemoryContextDelete(t.tuptabcxt)?
     if null[0] { .None } else { .Some(d) }
 }
-/// A list of the rows, in the memory of their table.
-priv fn all_rows(cx: Context, table: std.ffi.MutPtr<pgsys.SPITupleTable>) -> [Row] from { cx } needs { pgsys.Raw } fails { Error } {
+/// A list of the rows, in the memory of their table. Behind them is the text of the query, which names
+/// that memory from now on: for `of_row`, and for Postgres when it lists its memory.
+priv fn all_rows(cx: Context, table: std.ffi.MutPtr<pgsys.SPITupleTable>, sql: view str) -> [Row] from { cx } needs { pgsys.Raw } fails { Error } {
     if table.is_null() { return lend_slice<Context, Row>(cx, cx.raw().raw(), 0) }
     let t = table.read()
-    let p = std.ffi.MutPtr.from_raw<Row>(pgsys.MemoryContextAllocHuge(t.tuptabcxt, std.num.max(t.numvals, 1) * std.mem.size_of<Row>())?.raw())
+    let p = std.ffi.MutPtr.from_raw<Row>(pgsys.MemoryContextAllocHuge(t.tuptabcxt, t.numvals * std.mem.size_of<Row>() + sql.len() + 1)?.raw())
     for i in 0..t.numvals { p.write_at(i, Row { tuple: t.vals.read_at(i).raw(), desc: t.tupdesc.raw(), at: cx }) }
+    let text = p.raw() + t.numvals * std.mem.size_of<Row>()
+    copy_words(text, bytes_at(sql), sql.len())
+    std.ffi.MutPtr.from_raw<u8>(text).write_at(sql.len(), 0)
+    pgsys.MemoryContextSetIdentifier(t.tuptabcxt, std.ffi.MutPtr.from_raw(text))?
     lend_slice<Context, Row>(cx, p.raw(), t.numvals)
 }
 
@@ -287,6 +292,10 @@ priv fn mismatch(desc: std.ffi.MutPtr<pgsys.TupleDescData>, n: u64, want: i32) -
     let a = pgsys.TupleDescAttr(desc, n.to_i32() - 1)
     other_type(pgsys.FormData_pg_attribute.atttypid(a).read().v, want, "column $n (\"${c_text(pgsys.FormData_pg_attribute.attname(a).raw())}\")")?
 }
+/// With the text of the query, in the words that SPI has for its own errors.
+priv fn of_query(move e: Error, sql: view str) -> Error { if e.raised || !e.context.is_empty() { e } else { Error { context: "SQL statement \"$sql\"", ..move e } } }
+/// The same for one of its rows. `all_rows` has given the text to the memory that the row is in.
+priv fn of_row(move e: Error, r: Row) -> Error needs { pgsys.Raw } fails { Error } { of_query(move e, c_text(pgsys.GetMemoryChunkContext(std.ffi.MutPtr.from_raw(r.desc))?.read().ident.raw())) }
 priv fn quoted_in(cx: Context, s: view str, literal: bool) -> view str from { cx } needs { pgsys.Raw } fails { Error } {
     let p = c_string(s)?
     label_at(cx, if literal { pgsys.quote_literal_cstr(p)?.raw() } else { pgsys.quote_identifier(p)?.raw() })?
