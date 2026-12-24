@@ -719,6 +719,8 @@ HEAP_XMAX_IS_SHR_LOCKED	src/include/access/htup_details.h	HEAP_XMAX_IS_SHR_LOCKE
 HOLD_CANCEL_INTERRUPTS	src/include/miscadmin.h	HOLD_CANCEL_INTERRUPTS	07de9b619eb4 15 16 17 18 19
 HOLD_INTERRUPTS	src/include/miscadmin.h	HOLD_INTERRUPTS	1f7884876fbe 15 16 17 18 19
 HasRelationExtStatistics	src/backend/statistics/extended_stats.c	HasRelationExtStatistics	74da687abe2a 19
+HaveCompleteError	src/backend/utils/error/elog.c	HaveCompleteError	- 15 16 17 18 19	b93e937d90ac 15 16 17 18 19
+HaveCompleteError	src/pl/plperl/plperl.h	HaveCompleteError	- 15 16 17 18 19	6d0f34e26d6a 15 16 17 18 19
 HeapTupleGetDatum	src/backend/executor/execTuples.c	HeapTupleHeaderGetDatum	7b4ea5c3e190 16 17 18 19
 HeapTupleGetDatum	src/include/funcapi.h	HeapTupleGetDatum	8e42bcc654fe 16 17 18 19
 HeapTupleGetUpdateXid	src/backend/access/heap/heapam.c	HeapTupleGetUpdateXid	63633f846783 18 19	b9b4a05f623d 15 16 17
@@ -732,8 +734,11 @@ HeapTupleHeaderGetTypeId	src/include/access/htup_details.h	HeapTupleHeaderGetTyp
 HeapTupleHeaderGetUpdateXid	src/include/access/htup_details.h	HeapTupleHeaderGetUpdateXid	5308a84e34ce 18 19
 HeapTupleHeaderGetXmin	src/include/access/htup_details.h	HeapTupleHeaderGetXmin	8d556b8ebf0c 18 19
 HeapTupleHeaderGetXvac	src/include/access/htup_details.h	HeapTupleHeaderGetXvac	3f91559b27c6 18 19
+HeapTupleHeaderIsDatum	src/include/access/htup_details.h	HeapTupleHeaderIsDatum	- 15 16 17 18 19	1c8e21bf5ca0 15 16 17 18 19
 HeapTupleHeaderIsHeapOnly	src/include/access/htup_details.h	HeapTupleHeaderIsHeapOnly	cd53d44a4a6d 18 19
 HeapTupleHeaderIsHotUpdated	src/include/access/htup_details.h	HeapTupleHeaderIsHotUpdated	1cb6ddca4a9e 18 19
+HeapTupleHeaderIsVersionedDatum	src/include/access/htup_details.h	HeapTupleHeaderIsDatum	- 15 16 17 18 19	1c8e21bf5ca0 15 16 17 18 19
+HeapTupleHeaderIsVersionedDatum	src/include/access/htup_details.h	HeapTupleHeaderIsVersionedDatum	- 15 16 17 18 19	6b75640b7207 15 16 17 18 19
 HeapTupleHeaderSetCmin	src/include/access/htup_details.h	HeapTupleHeaderSetCmin	4f80d51eb290 18 19
 HeapTupleHeaderSetTypMod	src/include/access/htup_details.h	HeapTupleHeaderSetTypMod	e5ddc11e11c1 18 19
 HeapTupleHeaderSetTypeId	src/include/access/htup_details.h	HeapTupleHeaderSetTypeId	753a7c66e2f7 18 19
@@ -2928,6 +2933,8 @@ standard_planner	src/backend/optimizer/plan/planner.c	standard_planner	30a170137
 standard_planner	src/backend/optimizer/plan/setrefs.c	add_rte_to_flat_rtable	1fc02b116733 18	5f1f3d66f7ff 16 17	ad3b65413a89 15	de0a32600419 19
 statext_mcv_import	src/backend/statistics/extended_stats_funcs.c	import_mcv	af1bd3748a9a 19
 statext_mcv_import	src/backend/statistics/mcv.c	statext_mcv_import	60161b798418 19
+std_typanalyze	src/backend/commands/analyze.c	examine_attribute	0b02b0761e52 18	25de7310ba8b 15 16	6696087296e9 19	da9ec372f012 17
+std_typanalyze	src/backend/commands/analyze.c	std_typanalyze	7fe17535f63d 19	c693f6e08c67 15 16	d6782c478cc3 17 18
 store_att_byval	src/include/access/tupmacs.h	store_att_byval	6b4db4ddd376 19	7f4717334348 16 17 18	fecd298e138e 15
 str_initcap	src/backend/utils/adt/formatting.c	str_initcap	2bde7961dcbf 18 19	b52494d9a9b9 15 16	fe7dbf23782c 17
 str_tolower	src/backend/utils/adt/formatting.c	str_tolower	b041fbfd7317 15 16	bf94849fa05c 18 19	bf9f5f4a6604 17
@@ -3018,6 +3025,7 @@ text_to_cstring	src/backend/utils/adt/varlena.c	text_to_cstring	b6e8de7316b6 15 
 text_to_cstring_buffer	src/backend/utils/adt/varlena.c	text_to_cstring_buffer	6696c635e6ee 15 16 17 18 19
 timestamp2date_safe	src/backend/utils/adt/date.c	timestamp2date_safe	e0dab7670f56 19
 timestamp2timestamptz_safe	src/backend/utils/adt/timestamp.c	timestamp2timestamptz_safe	dfbda444a144 19
+timestamp_cmp_timestamptz_internal	src/backend/utils/adt/timestamp.c	timestamp_cmp_timestamptz_internal	040c2aa8e4b1 15 16 17 18	5f3d892d8dab 19
 timestamptz2date_safe	src/backend/utils/adt/date.c	timestamptz2date_safe	4003727cd30e 19
 timestamptz2timestamp_safe	src/backend/utils/adt/timestamp.c	timestamptz2timestamp_safe	6468f6e03997 19
 timestamptz_to_str	src/backend/utils/adt/timestamp.c	timestamptz_to_str	30e130385bbb 15 16 17 18 19

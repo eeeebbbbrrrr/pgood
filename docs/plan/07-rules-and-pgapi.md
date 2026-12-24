@@ -684,7 +684,7 @@ They also write what no type can say: the sentences in `documents` (3.5), and th
 | Inferred contracts of the hard kind | 60 | 20 are unsafe, 12 of them in memory |
 | Whole answers for the functions that extensions use | 100 | 7 are unsafe, and corrected since by their kind |
 
-So `pgapi` does not make Postgres's API safe today, and correcting inference class by class did not bring the share down. For the 1,423 functions that core's own extensions use on any of the five majors, the contract is therefore an answer wherever one was needed. The comment above each operation says "was read from the C code" or "was inferred": trust the second less.
+So `pgapi` does not make Postgres's API safe today, and correcting inference class by class did not bring the share down. For the 1,290 functions that core's own extensions use on any of the five majors, the contract is therefore an answer, but for macros it is mostly inferred. The comment above each operation says "was read from the C code" or "was inferred": trust the second less.
 
 ### 8.1 Rules for drafters
 
@@ -785,15 +785,15 @@ Done: F7 (shape), F8 (scale), F9 (analysis), P2 and P8 (section 4). P3 is answer
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
 | RULES-W1 | Format of contracts and answers, loader, precedence, error messages | BINDINGS-W4 | **done**: JSON lines, `contracts.jsonl` and `reviewed.jsonl` (2.3, 2.4), read and joined by `tool/rules`, with a test for each mistake |
-| RULES-W2 | What becomes of each function, and answers that are out of date | RULES-W1, BINDINGS-W10 | **done**: `typed.txt` has each function as full, partial or left out, with a reason. An answer stops counting when the C type changes. A changed body under an unchanged type is not noticed |
+| RULES-W2 | What becomes of each function, and answers that are out of date | RULES-W1, BINDINGS-W10 | **done**: `typed.txt` has each function as full, partial or left out, with a reason. An answer stops counting when the C type changes, and `reread` lists those whose C code changed (8.4) |
 | RULES-W3 | Analyzer: call graph and "can throw", then the other facts. **Done** on macOS and on Linux x86-64, five majors each | none | F9 corrected and repeated for five majors with every skipped file explained; a planted throw is found |
 | RULES-W4 | Class rules, and built-in functions with types | RULES-W1, RULES-W3, TYPES-W3 | **done otherwise**: inference in place of rules for classes of functions, and built-in functions by their SQL name with `cx.function` ([`calling.blood`](../../runtime/tests/src/calling.blood)) |
 | RULES-W5 | Emit services, owned handles, access to fields | RULES-W1, BINDINGS-W6, RUNTIME-W5 | **done**: services `Transaction`, `Backend` and `Fields`, owned types, and `x.get()` for the fields. Section 6 says which rows are refused |
 | RULES-W6 | Emit hooks and chain | RULES-W5, CODEGEN-W5 | **done**: a layer for each hook of five majors compiles and runs ([`hooks.blood`](../../tool/bindgen/tests/src/hooks.blood)); section 6 row 4 |
 | RULES-W7 | Emit callback tables | RULES-W5, RUNTIME-W7 | **done** as layers: `X_table.fill` puts them into the struct, and a missing member is reported by its name |
 | RULES-W8 | Which services exist at each entry | RULES-W1 | **done**: glue provides the services that the inferred contract allows; asking for another is refused (`service_wiring` in `refused.blood`). There is no table in a file |
-| RULES-W9 | Drafting and refutation workflow, sampling | RULES-W2, RULES-W3 | P3, first measured by hand in M0, repeated through the tools with the same or better result |
-| RULES-W10 | The rules themselves, all majors | RULES-W4, RULES-W7, RULES-W8, RULES-W9 | those that `contrib`, `src/pl` and `src/test/modules` use were read from C; the others say that they are inferred |
+| RULES-W9 | Drafting and refutation workflow, sampling | RULES-W2, RULES-W3 | **Done**: `analyze --reviewed` says where an answer and inference differ, `tool/rules` tests each answer, `reread` finds those that are out of date. Second readers checked 524 answers: 18 unsafe and 2 too strict, 3.8%, before their correction; P3 had 11.3% there. How many are wrong after it was not measured again |
+| RULES-W10 | The rules themselves, all majors | RULES-W4, RULES-W7, RULES-W8, RULES-W9 | those that `contrib`, `src/pl` and `src/test/modules` use were read from C; the others say that they are inferred. **Done for functions**: all 1,290, in five majors. 374 of the 420 macros used there have an inferred contract |
 | RULES-W11 | Generated contract tests | RULES-W5, TOOLING-11 | **dropped**: arguments that a program makes up test Postgres more than PGOOD. The examples and the fault sweep run the wrappers |
 | RULES-W13 | Infer contracts, with proved facts, habits of callers and guesses kept apart. **Done** for signatures on five majors, macOS and Linux x86-64. Callback contracts are in 4.4, and layers fulfill them (5.4), and what begins and must end is in 4.5. Left: joining platforms as majors are joined | RULES-W3 | [`refused.blood`](../../tool/bindgen/tests/programs/refused.blood) passes: a module generated from source alone compiles in five majors and refuses the misuses of section 6 that it covers |
 | RULES-W12 | Reference documentation from contracts | RULES-W10 | **done** as `pgood show NAME`, in place of pages: the signature, the rules in words, what nobody checks, and a call |

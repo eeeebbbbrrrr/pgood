@@ -173,7 +173,7 @@ Every function an extension may call, and every place where Postgres may call th
 
 **Exit:** `pgsys` for five majors on three platforms, with every layout proven when they are made. `pgapi.access_table` and `lsyscache` generated from rules and called in a real server (RULES-P4). Hooks and callback tables have inferred contracts, and Postgres's own callbacks satisfy them. Every function of every major is listed as full, partial or left out. The rejection suite runs.
 
-**State: the bindings and both directions are done**, on three platforms. `pgapi` is generated from inference, called by the examples in real servers, and refuses [the misuses that it covers](../../tool/bindgen/tests/programs/refused.blood). `typed.txt` beside the bindings counts what is full, partial and left out, and the diff of `rules/contracts.jsonl` shows what a new release changes. Macros with arguments are functions of `pgsys` (BINDINGS-W9); those of `pgapi` wait for their contracts. Not done: the drafting workflow through the tools (RULES-W9).
+**State: the bindings and both directions are done**, on three platforms. `pgapi` is generated from inference, called by the examples in real servers, and refuses [the misuses that it covers](../../tool/bindgen/tests/programs/refused.blood). `typed.txt` beside the bindings counts what is full, partial and left out, and the diff of `rules/contracts.jsonl` shows what a new release changes. Macros with arguments are functions of `pgsys` (BINDINGS-W9) and of `pgapi`, with contracts inferred like those of functions. The workflow for answers runs through the tools (RULES-W9): a second reader checked 524 answers and found 20 wrong (3.8%), against 11.3% of the first drafts.
 
 **Parallel:** once BINDINGS-W4 has a model, work on what inference left open starts and **continues alongside everything until M6**.
 
@@ -217,7 +217,7 @@ What SQL can hand to a function and take back: arrays, rows, sets, custom types 
 
 **Exit:** every function that `contrib`, `src/pl` and `src/test/modules` use has a contract that was read from the C source, in five majors. Every other one says that its contract is inferred, or is only in `pgsys` (R14). `pgood show` states what each item owns, requires and does not check. Dropped: "zero unreviewed". Reading thousands of functions that no extension calls would hold back those that all of them call.
 
-**State: under way.** [`rules/reviewed.jsonl`](../../rules/) has 1,963 answers for 1,290 functions, and 1,501 of them are whole contracts that somebody read from the C code. `pgood show NAME` says what an item owns, needs and does not check. Audits found that 7 of 100 whole answers were unsafe, and 18 of 50 inferred contracts (07 §8). What inference leaves open is marked `OPEN` in the comments of `pgapi`, and what it cannot give is raw in `pgsys`. `pgood show` also says what to write in place of a macro that is not bound (BINDINGS-W14).
+**State: under way.** [`rules/reviewed.jsonl`](../../rules/) has 2,864 answers for 1,997 functions, and 2,458 of them are whole contracts that somebody read from the C code. All 1,290 functions that `contrib`, `src/pl` and `src/test/modules` use have one, on each major and in both minors of it that we read (07 §8.4). Of the 420 macros that they use, 374 have a contract that is inferred, and says so. `pgood show NAME` says what an item owns, needs and does not check. Audits found that 7 of 100 whole answers were unsafe, and 18 of 50 inferred contracts (07 §8). What inference leaves open is marked `OPEN` in the comments of `pgapi`, and what it cannot give is raw in `pgsys`. `pgood show` also says what to write in place of a macro that is not bound (BINDINGS-W14).
 
 ### M7. Complete first implementation
 
@@ -345,7 +345,7 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 
 - **Linux arm64 is tested now and then**, in a virtual machine and not on a server of that kind. The last time all suites passed on five majors, and so did the archive in Debian 12, Ubuntu 24.04 and AlmaLinux 9, and the tutorial in Debian 13.
 - **No musl and no Intel Macs.** Blood does not support musl, and has no toolchain for Intel Macs, so neither does PGOOD.
-- **Inferred contracts are incomplete.** 83 to 85% of internal functions have nothing open, but where the tool says nothing, something may be missing: half of the silences sampled hid a requirement, mostly a page lock, and those accept bad code (07 §1). 1,290 functions have an answer that was read from the C code (M6).
+- **Inferred contracts are incomplete.** 83 to 85% of internal functions have nothing open, but where the tool says nothing, something may be missing: half of the silences sampled hid a requirement, mostly a page lock, and those accept bad code (07 §1). 1,997 functions have an answer that was read from the C code (M6).
 - **No safe APIs yet for workers and shared memory, which are for the next version.** Extensions that need them work, as the examples show, but with more code and more to know than in pgrx.
 - **No Valgrind or sanitizer mode for an extension's author.** `tool/linux/strict asan` runs in this repository only. `pgood test` has no `--json` yet.
 - **Drop-and-recreate of an extension's types within one session** has a design (05 §3) and no test yet (TYPES-P19).
