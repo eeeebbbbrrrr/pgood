@@ -14,15 +14,9 @@ blood build pgood.main -o ../.dev/bin/pgood        # anywhere below the reposito
 cd ../runtime/tests                                # the first project that uses it: the tests of the runtime
 ../../.dev/bin/pgood test                          # the default major
 ../../.dev/bin/pgood test all trap --release       # every major, tests with "trap" in their name
-
-cd ../../tool/testing/live                         # the runner itself, on a project that goes wrong
-PGOOD=$PWD/../../../.dev/bin/pgood blood test src/live_tests.blood --timeout 120
-PGOOD=$PWD/../../../.dev/bin/pgood blood test src/new_tests.blood --timeout 300     # from `new` to a query, and wrong programs
-PGOOD=$PWD/../../../.dev/bin/pgood blood test src/docs_tests.blood --timeout 300    # the code in docs/, after a change to it
-PGOOD=$PWD/../../../.dev/bin/pgood blood test src/lsp_tests.blood --timeout 300     # an editor's session
-PGOOD=$PWD/../../../.dev/bin/pgood blood test src/regress_tests.blood --timeout 300 # SQL files with their output
-PGOOD=$PWD/../../../.dev/bin/pgood blood test src/bench_tests.blood --timeout 300   # a function that becomes slower
 ```
+
+[`tool/testing/live/run`](../testing/live/run) runs that `pgood` as people use it: from `new` to a query, on tests that fail, crash and hang, through upgrades, on wrong programs, on the code in `docs/`, and in an editor's session. Run it after a change to any of these. It needs Postgres 15 to 19, from `pgood init all` or from `PGOOD_PG_CONFIG`, and says so if one is missing. All of it takes minutes, because it builds dozens of extensions; `tool/testing/live/run src/lsp_tests.blood` runs one file, and `PGOOD=/another/pgood` tries another program. A test may take half an hour, or `LIVE_TIMEOUT` seconds: that is only for one that hangs.
 
 [`tool/linux/run`](../linux/run) runs all of PGOOD's tests on Linux, in a container with Postgres 15 to 19. It needs only Docker. `PGOOD_LIVE=1 tool/linux/run` also builds a Postgres and runs development servers; without Docker: `PGOOD_LIVE=/an/empty/directory blood test --tag live`.
 

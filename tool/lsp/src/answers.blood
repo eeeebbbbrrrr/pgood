@@ -2,7 +2,7 @@
 namespace lsp
 
 /// `rel`: the file within the project.
-pub struct Open { pub root: str, pub rel: str, pub text: str }
+pub struct Open { pub root: str, pub rel: str, pub version: Option<i64> = .None, pub text: str }
 /// Everything that is known now. `names`: those of the bindings and of `std`, by major. `files`: the author's files as they
 /// are in the editor, or else on disk, by project.
 pub struct Desk { pub names: Map<str, index.Names> = Map.new(), pub files: Map<str, Vec<(str, str)>> = Map.new(), pub open: Map<str, Open> = Map.new() }

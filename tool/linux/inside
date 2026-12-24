@@ -26,7 +26,7 @@ for p in $(find .. -name pgood.toml -not -path "*/testing/live/*"); do      # th
 done
 # After the others, which made the bindings: Blood gives each test only so long.
 # Apart, because one of the first gives its tests only a second.
-for t in live new upgrade together; do
-  step="testing/live, $t"; (cd testing/live && PGOOD=/tmp/pgood/.dev/bin/pgood blood test src/${t}_tests.blood --timeout 900) || note "$step"
+for t in live new upgrade together lsp; do
+  step="testing/live, $t"; PGOOD=/tmp/pgood/.dev/bin/pgood testing/live/run src/${t}_tests.blood || note "$step"
 done
 step="the end"

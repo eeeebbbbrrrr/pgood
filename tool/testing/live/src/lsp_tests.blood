@@ -32,11 +32,11 @@ test "an editor gets mistakes in place, what a major does not have, and names" {
                 defer { let _ = c.abort() }
                 assert talk(mut c, ask(1, "initialize", "{\"capabilities\":{}}"), ["\"id\":1"])?.contains("completionProvider")
                 let _ = talk(mut c, note("textDocument/didOpen", "{\"textDocument\":{\"uri\":\"file://$file\",\"languageId\":\"blood\",\"version\":1,\"text\":${std.json.encode(saved)}}}"), ["publishDiagnostics"])?
-                let told = talk(mut c, changed(file, 2, text.replace("pgapi.table_ ", "")), ["publishDiagnostics", "missing"])?
+                let told = talk(mut c, changed(file, 2, text.replace("pgapi.table_ ", "")), ["publishDiagnostics", "\"version\":2", "missing"])?
                 assert told.contains("\"start\":{\"line\":1,\"character\":29}")
                 assert told.contains("not in Postgres 17") == (major == "17")
                 // Before anything has checked the new text.
-                assert !talk(mut c, changed(file, 3, "namespace edited\n@pg.fn pub fn one() -> i32 { 1 }\n"), ["publishDiagnostics"])?.contains("missing")
+                assert !talk(mut c, changed(file, 3, "namespace edited\n@pg.fn pub fn one() -> i32 { 1 }\n"), ["publishDiagnostics", "\"version\":3"])?.contains("missing")
                 let names = talk(mut c, "${changed(file, 4, text)}${ask(2, "textDocument/completion", "{\"textDocument\":$uri,\"position\":{\"line\":3,\"character\":21}}")}", ["\"id\":2"])?
                 assert names.contains("\"table_open\"")
                 c.write_all(std.bytes.of_str(ask(3, "shutdown", "null")))?

@@ -11,7 +11,7 @@ namespace lsp
 @derive(std.Json, Copy, Eq, Show) pub struct Range { start: Position, end: Position }
 @derive(std.Json, Eq, Show) pub struct Location { uri: str, range: Range }
 
-@derive(std.Json) priv struct Document { uri: str, text: str = "" }
+@derive(std.Json) priv struct Document { uri: str, version: Option<i64> = .None, text: str = "" }
 @derive(std.Json) priv struct Change { text: str }
 @derive(std.Json) priv struct Opened { @std.Json(rename: "textDocument") document: Document }
 @derive(std.Json) priv struct Changed { @std.Json(rename: "textDocument") document: Document, @std.Json(rename: "contentChanges") changes: Vec<Change> }
@@ -19,7 +19,8 @@ namespace lsp
 @derive(std.Json) priv struct Query { query: str = "" }
 
 @derive(std.Json, Eq, Show) pub struct Diagnostic { range: Range, severity: u32, @std.Json(omit_empty: true) code: str, source: str = "pgood", message: str, @std.Json(omit_empty: true) tags: Vec<u32> = [] }
-@derive(std.Json) priv struct Published { uri: str, diagnostics: Vec<Diagnostic> }
+/// `version` is that of the text in which the places are.
+@derive(std.Json) priv struct Published { uri: str, @std.Json(omit_empty: true) version: Option<i64>, diagnostics: Vec<Diagnostic> }
 @derive(std.Json) priv struct Said { @std.Json(rename: "type") kind: u32, message: str }
 @derive(std.Json) priv struct Markdown { kind: str = "markdown", value: str }
 @derive(std.Json) priv struct Hover { contents: Markdown }

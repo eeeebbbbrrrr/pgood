@@ -599,7 +599,7 @@ Locking, visibility, invalidation and background workers need more than one conn
 | Nothing changed | 3.7 s, of which 1.1 s in two servers |
 | One test edited, and only its file's tests run | 1.4 s |
 | Five majors, nothing changed | 12 s |
-| [`tool/testing/live`](../../tool/testing/live/) | 9 s, mostly waiting for the hangs |
+| The failing project of [`tool/testing/live`](../../tool/testing/live/) | 9 s, mostly waiting for the hangs |
 
 It differs from this section so far:
 
@@ -762,7 +762,7 @@ The tool sends no telemetry and checks for updates only when asked.
 |---|---|---|
 | `blood test` in `tool/`, `pgood test all` in the runtime, the bindings and the examples | every change that touches them | macOS arm64, majors 15 to 19 |
 | `tool/linux/run`: the same in a container, with Postgres from its Debian packages | before a change to linking, builds or bindings counts as done | Linux x86-64; arm64 now and then |
-| `tool/testing/live` | a change to the test runner, or to upgrades | macOS, and Linux with `PGOOD_LIVE=1`. One build can take 2 GB and ten run at once, so a machine with 12 GB is too small for them together |
+| [`tool/testing/live/run`](../../tool/testing/live/run) | a change to the test runner, to upgrades or to `pgood lsp` | macOS, and Linux with `PGOOD_LIVE=1`. One build can take 2 GB and ten run at once, so a machine with 12 GB is too small for them together |
 | Faults, ASan, `debug_discard_caches=1`. No command yet (TOOLING-21) | before a release | Linux x86-64 |
 | `tool/release/try` and `tool/tutorial/run`, a clean machine: install, `init`, `new`, `test`, `package`. A rebuild without a network is missing (TOOLING-21) | before a release | fresh containers |
 | Everything, with the new version | a new Blood (00 section 8), a new Postgres minor or major | both |

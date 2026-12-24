@@ -105,11 +105,13 @@ priv fn talk(news: std.sync.Channel<News>, jobs: std.sync.Channel<Job>, major: O
 priv fn publish(root: str, files: Vec<(str, str)>, findings: Vec<Finding>, d: Desk, mut shown: Map<str, Set<str>>, major: Option<u32>) needs { std.sys.Stdio } {
     let before = shown.get_cloned(root) ?? Set.new()
     let now: Set<str> = Set.new()
-    for (uri, all) in by_file(root, files, findings, d, major) {
-        now.insert(uri.clone())
-        send(notice("textDocument/publishDiagnostics", std.json.encode(Published { uri: uri.clone(), diagnostics: all.clone() })))
+    let told = by_file(root, files, findings, d, major)
+    for (uri, _) in told { now.insert(uri.clone()) }
+    for uri in before.items() { if !now.contains(uri) { told.push((uri.clone(), [])) } }
+    for (uri, all) in told {
+        let version: Option<i64> = if d.open.get_cloned(uri) is .Some(o) { o.version } else { .None }
+        send(notice("textDocument/publishDiagnostics", std.json.encode(Published { uri: uri.clone(), version, diagnostics: all.clone() })))
     }
-    for uri in before.items() { if !now.contains(uri) { send(notice("textDocument/publishDiagnostics", std.json.encode(Published { uri: uri.clone(), diagnostics: [] }))) } }
     shown.insert(root.clone(), now)
 }
 
@@ -117,9 +119,10 @@ priv fn publish(root: str, files: Vec<(str, str)>, findings: Vec<Finding>, d: De
 priv fn heard(m: Message, mut d: Desk, jobs: std.sync.Channel<Job>) needs { std.sys.Fs } {
     let uri = ""
     let text: Option<str> = .None
+    let version: Option<i64> = .None
     try { match m.method {
-        "textDocument/didOpen" => { let o: Opened = std.json.decode(m.params)?; uri = o.document.uri.clone(); text = .Some(o.document.text.clone()) }
-        "textDocument/didChange" => { let c: Changed = std.json.decode(m.params)?; uri = c.document.uri.clone(); if !c.changes.is_empty() { text = .Some(c.changes[c.changes.len() - 1].text.clone()) } }
+        "textDocument/didOpen" => { let o: Opened = std.json.decode(m.params)?; uri = o.document.uri.clone(); version = o.document.version; text = .Some(o.document.text.clone()) }
+        "textDocument/didChange" => { let c: Changed = std.json.decode(m.params)?; uri = c.document.uri.clone(); version = c.document.version; if !c.changes.is_empty() { text = .Some(c.changes[c.changes.len() - 1].text.clone()) } }
         "textDocument/didClose" | "textDocument/didSave" => { let a: At = std.json.decode(m.params)?; uri = a.document.uri.clone() }
         _ => return
     } } catch { _ => return }
@@ -129,7 +132,7 @@ priv fn heard(m: Message, mut d: Desk, jobs: std.sync.Channel<Job>) needs { std.
         return
     }
     if d.open.get_cloned(uri) is .Some(o) {
-        if text is .Some(t) { if t == o.text { return }; d.open.insert(uri.clone(), Open { root: o.root.clone(), rel: o.rel.clone(), text: t }) }
+        if text is .Some(t) { d.open.insert(uri.clone(), Open { root: o.root.clone(), rel: o.rel.clone(), version, text: t.clone() }); if t == o.text { return } }
         d.gather(o.root, jobs)
         return
     }
@@ -141,7 +144,7 @@ priv fn heard(m: Message, mut d: Desk, jobs: std.sync.Channel<Job>) needs { std.
     let full = "$folder/${path[(path.rfind("/") ?? 0) + 1..path.len()]}"
     // The bindings and other generated files can be read, and are not the author's.
     if full.starts_with("$root/.pgood/") { return }
-    d.open.insert(uri, Open { root: root.clone(), rel: full[root.len() + 1..full.len()].clone(), text: t })
+    d.open.insert(uri, Open { root: root.clone(), rel: full[root.len() + 1..full.len()].clone(), version, text: t })
     d.gather(root, jobs)
 }
 /// Reads the files of a project, takes those that are open from the editor, and has them checked.
