@@ -43,7 +43,8 @@ makes for each major.
 - Before you call something of Postgres, ask `pgood show NAME`. Do not search `.pgood/`: it has 100,000 lines.
 - `pgapi` has Postgres's functions with their rules in the types: what must be closed, what can be NULL, what needs a
   transaction. Prefer it. `pgsys` has all of the C API, with C's pointers and no rules. To call either, add
-  `ffi: Ffi {}` to `package.blood`, and `needs { pgsys.Raw } fails { pgood.Error }` to the function.
+  `ffi: Ffi {}` to `package.blood`: without it, no code of the package can follow a raw pointer, so it is not there from the
+  start. `pgood show NAME` ends its example call with the `needs` and `fails` that the function takes.
 
 ## Tests
 

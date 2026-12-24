@@ -4,7 +4,7 @@ Five things that most extensions need, each complete enough to copy. All of them
 
 They call Postgres's own functions, as C does. The next version will have shorter ways for settings and queries; what is here will go on working. For everything that is named here, `pgood show NAME` says more, and the [reference](reference.md) has all of `pgood`.
 
-Code that names `pgapi` or `pgsys` needs `ffi: Ffi {}` in `package.blood`.
+Code that calls `pgapi` or `pgsys` needs `ffi: Ffi {}` in `package.blood`. `pgood new` leaves it out on purpose: without it, Blood refuses all code in your package that follows a raw pointer. Add it when you first call Postgres yourself.
 
 ## A setting
 

@@ -186,7 +186,7 @@ pg18  built in 1.3 s, contacts created again, because its SQL has changed   post
 
 ## 6. A hook
 
-Now something that only an extension can do. This refuses a `DELETE` without a `WHERE`, whoever sends it. It looks at Postgres's own structures, so first allow that in `package.blood`:
+Now something that only an extension can do. This refuses a `DELETE` without a `WHERE`, whoever sends it. It looks at Postgres's own structures, so first allow that in `package.blood`, with `ffi: Ffi {}`. Until now the compiler refused all code of yours that follows a raw pointer; from here on, only functions that ask for it may, with `needs { pgsys.Raw }`:
 
 <!-- file: package.blood -->
 ```blood

@@ -103,7 +103,7 @@ priv fn core_of(typ: str) -> str {
 }
 /// What the caller owns in a result: the types, by their place in it. A result can have two parts: `(i32, Spi)`.
 priv fn parts_of(result: str) -> Vec<str> { if result.starts_with("(") && result.ends_with(")") { parts_in("{${result[1..result.len() - 1]}}") } else { [result.clone()] } }
-priv struct Given { name: str, ends: Vec<str>, lent: str }
+priv struct Given { name: str, ends: Vec<str>, lent: str, memory: bool }
 priv fn Names.given_away(x: Names, result: str) -> Vec<Given> {
     let all = parts_of(result)
     let out: Vec<Given> = []
@@ -111,7 +111,7 @@ priv fn Names.given_away(x: Names, result: str) -> Vec<Given> {
         let core = core_of(p)
         if p.contains("view ") || core.is_empty() { continue }
         let name = if all.len() == 1 { "r" } else if core.starts_with("Held") { "held" } else { std.text.lower(core) }
-        let g = Given { ends: x.enders(core, name), lent: if x.known("pgapi.$core.let_go") { "pgapi.$core.let_go(move $name)" } else { "" }, name }
+        let g = Given { ends: x.enders(core, name), lent: if x.known("pgapi.$core.let_go") { "pgapi.$core.let_go(move $name)" } else { "" }, name, memory: (match x.find("pgapi.$core") { .Some(t) => t.kind == .Struct && !t.sig.contains("linear struct"), .None => false }) }
         if !g.ends.is_empty() || !g.lent.is_empty() { out.push(move g) }
     }
     out
@@ -176,6 +176,11 @@ priv fn Names.rules_of(x: Names, n: Name, c: Option<rules.Claim>, typed: bool, m
     if given.starts_with("Option<") { out.rules.push("The result can be .None: C gives NULL.${match c { .Some(k) => if k.null_never_if.is_empty() { "" } else { " Never if ${std.text.join(k.null_never_if, " or ")}." }, .None => "" }}") }
     for g in x.given_away(given) {
         let what = if g.name == "r" { "The result" } else { "`${g.name}`, the ${core_of(parts_of(given)[parts_of(given).len() - 1])} in the result," }
+        if g.memory {
+            let by = if g.ends.is_empty() { "${g.lent}, for a function of pgsys" } else { std.text.join(g.ends[0..std.num.min(g.ends.len(), 3)].to_vec(), ", or ") }
+            out.rules.push("$what is only memory: it is freed with ${(row_of(n.sig, "from") ?? "its context").replace(", ", " and ")}, or earlier by $by.")
+            continue
+        }
         out.rules.push(if g.ends.is_empty() { "$what is yours, and has to be ended, for which pgapi has no function: `${g.lent}` gives the pointer for one of pgsys." }
             else { "$what is yours, and has to be ended, or it does not compile: ${std.text.join(g.ends[0..std.num.min(g.ends.len(), 3)].to_vec(), ", or ")}.${if g.chosen() { "" } else { " Best with `defer`, right after the call." }}" })
     }
@@ -222,7 +227,7 @@ priv fn Names.call_of(x: Names, n: Name, typed: bool, mut out: Shown) {
     let args = [if p.moved && !dotted { "move ${p.name}" } else { p.name.clone() } for p in (if dotted { all[1..all.len()].to_vec() } else { all.clone() })]
     let call = "${if dotted { "${all[0].name}.$owner" } else { n.full.clone() }}(${std.text.join(args, ", ")})$mark"
     let owned = x.given_away(given)
-    let end = if owned.is_empty() { "" } else { owned[0].line() }
+    let end = if owned.is_empty() || owned[0].memory { "" } else { owned[0].line() }
     let parts = parts_of(given).len()
     let r = if parts == 1 { "r" } else if owned.is_empty() { "(${std.text.join(["r$i" for i in 1..=parts], ", ")})" } else { "(${"_, ".repeat(parts - 1)}${owned[0].name})" }
     if given.starts_with("Option<") && typed { out.call.push("if $call is .Some(r) { ${if end.is_empty() { "" } else { "$end; " }}.. }") }
@@ -268,12 +273,15 @@ test "a function with an owner, and what is not known" {
     x.read("pgapi.blood", """
         namespace pgapi
         pub linear struct Table<L> { pub rel: u8 }
+        pub struct OwnedInfo { priv r: u8 }
         pub linear struct pg_tm { priv first: u8 }
         pub fn pg_tm.lent<L: ?Discard>(at: L, p: std.ffi.MutPtr<pgsys.pg_tm>) -> view pg_tm from { at } needs { pgsys.Raw } { x }
         pub service Transaction {
             /// OPEN: whether it is cold.
             fn table_try(id: pgsys.Oid, tm: pg_tm, opt: Option<view pg_tm>) -> Option<Table<L>> from {} fails { pgood.Error };
             fn SPI_connect() -> (i32, Spi) from {} fails { pgood.Error };
+            fn make_info(cx: MemoryContext) -> OwnedInfo from { cx } fails { pgood.Error };
+            fn destroy_info(move i: OwnedInfo);
             fn SPI_finish(move spi: Spi) -> i32 fails { pgood.Error };
         }
         pub fn table_close<L: std.Copy>(move relation: Table<L>, lockmode: i32) needs { Transaction } {
@@ -290,6 +298,9 @@ test "a function with an owner, and what is not known" {
     let both = x.shown(x.named("SPI_connect")[0], contracts, 18)
     assert both.rules[1] == "`spi`, the Spi in the result, is yours, and has to be ended, or it does not compile: pgapi.Transaction.SPI_finish(move spi)?. Best with `defer`, right after the call."
     assert both.call[0..2] == ["let (_, spi) = pgapi.Transaction.SPI_connect()?", "defer pgapi.Transaction.SPI_finish(move spi)?"]
+    let memory = x.shown(x.named("make_info")[0], contracts, 18)
+    assert memory.rules[1] == "The result is only memory: it is freed with cx, or earlier by pgapi.Transaction.destroy_info(move r)."
+    assert memory.call[0] == "let r = pgapi.Transaction.make_info(cx)?" && !memory.call[1].contains("destroy")
     assert x.named("nothing").is_empty() && claim_for(contracts, "table_try", 17).is_none()
     assert s.unchecked[1].contains("Nobody has reviewed them")
     let whole = "{\"c_type\":\"Relation (Oid)\",\"documents\":[\"Close it.\"],\"evidence\":[{\"file\":\"a.c\",\"symbol\":\"table_try\"}],\"function\":\"table_try\",\"majors\":[18],\"set\":{\"result\":\"owned\",\"release\":[\"table_close\"]},\"whole\":true}\n"
