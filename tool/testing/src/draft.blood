@@ -115,6 +115,9 @@ priv fn Draft.first_drops(mut d: Draft) {
     for t in all { d.put(dropping(t), true); let _ = d.dropped.insert(t.what.clone()) }
 }
 
+/// Whether one name could have become the other. It is asked for whatever a third of the letters allows: a question too many
+/// costs a line, and one too few the data. A typing mistake is nearer (`source.nearest`).
+priv fn alike(old: str, new: str) -> bool { std.text.damerau_levenshtein(new, old, new.len() / 3 + 1) is .Some }
 /// A thing that is gone and one that is new, which could be the same under another name.
 priv fn Draft.renames(mut d: Draft) {
     let (olds, news) = (d.v.old.things.clone(), d.v.new.things.clone())
@@ -125,9 +128,9 @@ priv fn Draft.renames(mut d: Draft) {
             if routine(t.kind) {
                 let (x, a) = parted(o.name)
                 let (y, b) = parted(t.name)
-                if a != b || x == y || !replaceable(o.shape, t.shape) || source.nearest(y, [x.clone()]).is_empty() { continue }
+                if a != b || x == y || !replaceable(o.shape, t.shape) || !alike(x, y) { continue }
                 d.note("${t.name} looks like ${o.name} under a new name. If views of users\n-- should follow it, write this in place of the DROP below, and CREATE OR REPLACE in place of CREATE:\n--   ALTER ${o.kind} ${o.name} RENAME TO $y;")
-            } else if holds(t.kind) && (if t.shape.is_empty() { !source.nearest(t.name, [o.name.clone()]).is_empty() } else { t.shape == o.shape }) {
+            } else if holds(t.kind) && (if t.shape.is_empty() { alike(o.name, t.name) } else { t.shape == o.shape }) {
                 d.ask("${t.what} looks like ${o.what} under a new name. If it is, this keeps the data; write it in place of what creates the one and drops the other. If not, remove this comment.", ["ALTER ${o.kind} ${o.name} RENAME TO ${last_name(t.name)};"])
             }
         }
