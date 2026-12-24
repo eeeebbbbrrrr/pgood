@@ -145,9 +145,11 @@ pub fn Owns.endings(o: Owns, mut out: Beside) {
     for (p, layout) in o.all_laid() { let e = layout.ending()
         if !e.is_empty() { out.push(p, "impl pgood.EndsIn$e for $p { fn ends_in_${std.text.lower(e)}() -> bool { true } }\n") } }
 }
-/// And `Store.from_datum(cx, d)`, for code that has a Datum in its hands, such as an index method.
+/// And `Store.from_datum(cx, d)`, for code that has a Datum in its hands, such as an index method. `Store.stored_from_datum` is the
+/// same for a value that is read in pieces.
 pub fn Owns.from_datums(o: Owns, mut out: Beside) {
-    for (p, layout) in o.all_laid() { out.push(p, "/// `d` must be a `$p`, and last as long as `cx`.\npub fn ${p[(p.rfind(".") ?? 0) + 1..]}.from_datum(cx_: pgood.Context, d: pgsys.Datum) -> $p from { cx_ } needs { pgsys.Raw } fails { pgood.Error } { ${o.laid_word(p, layout, "d.v")} }\n") }
+    for (p, layout) in o.all_laid() { out.push(p, "/// `d` must be a `$p`, and last as long as `cx`.\npub fn ${p[(p.rfind(".") ?? 0) + 1..]}.from_datum(cx_: pgood.Context, d: pgsys.Datum) -> $p from { cx_ } needs { pgsys.Raw } fails { pgood.Error } { ${o.laid_word(p, layout, "d.v")} }\n")
+        if !layout.ending().is_empty() { out.push(p, "/// The same, to be read in pieces.\npub fn ${p[(p.rfind(".") ?? 0) + 1..]}.stored_from_datum(cx_: pgood.Context, d: pgsys.Datum) -> pgood.Stored<$p> from { cx_ } needs { pgsys.Raw } fails { pgood.Error } { ${o.laid_pieces(p, layout, "d.v")} }\n") } }
 }
 /// And `Store.builder(cx, room)`, which writes a value where Postgres will read it. It has a method for each field. Those for texts
 /// and lists add to the field, so they are called in the order of the fields.

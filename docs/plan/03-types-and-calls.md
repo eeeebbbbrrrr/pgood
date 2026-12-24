@@ -624,7 +624,7 @@ pub fn doubled(p: Path) -> NewPath { NewPath { xs: [x * 2.0 for x in p.xs], name
 - **Two structs, one type in SQL.** Blood has no type that is either a view or owned, so the two are named apart. A function takes a `Path`, which costs nothing. It returns a `Path` or a `NewPath`. A `NewPath` as a parameter is a mistake that says to take a `Path`.
 - **Fields** are numbers, `bool`, dates and times, `Uuid`, `view str`, `[T]` of these except `bool`, an `Option` of any of them, and structs of such fields. Anything else is a mistake at the field that says what to write.
 - **Order, equality and hash** are of the fields, in their order. pgood writes them. `impl std.Ord for Path` replaces the order; `@pg.hashed` then needs a `pgood.HashKey`.
-- **`Path.from_datum(cx, d)`** is there for code that holds a `pgsys.Datum`, such as an index method. It is made for packages with `ffi: Ffi {}`.
+- **`Path.from_datum(cx, d)`** is there for code that holds a `pgsys.Datum`, such as an index method. `Path.stored_from_datum(cx, d)` gives a `pgood.Stored<Path>`. Both are made for packages with `ffi: Ffi {}`.
 
 **The stored form.** After Postgres's header:
 

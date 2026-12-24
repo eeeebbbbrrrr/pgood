@@ -42,6 +42,9 @@ impl pgood.Print for Tag { fn print(t: Tag) -> str { "${t.at.row}${t.at.word}${t
     if t is .Some(x) { .Some(x.text(cx, from.to_u64(), len.to_u64())?) } else { .None }
 }
 
+/// The same from a Datum, as a callback has it.
+@pg.fn pub fn tag_piece_of(cx: pgood.Context, @pg.arg(type: "tag") t: pgsys.Datum, from: i64, len: i64) -> view str from { cx } needs { pgood.Mem, pgsys.Raw } fails { pgood.Error } { Tag.stored_from_datum(cx, t)?.text(cx, from.to_u64(), len.to_u64())? }
+
 /// The same trail, a list element at a time. With `room` 0 it moves as it grows.
 @pg.fn pub fn trail_again(cx: pgood.Context, t: Trail, room: i64) -> pgood.Made<Trail> from { cx } needs { pgood.Mem } fails { pgood.Error } {
     let b = Trail.builder(cx, room.to_u64())?
@@ -111,6 +114,7 @@ impl pgood.Print for Tag { fn print(t: Tag) -> str { "${t.at.row}${t.at.word}${t
     } } }
     assert pgood.testing.Server.value("select bool_and(trail_end(a, 2) = replace(a::text, repeat('ab', n * 20 + 1), 'ab')) from p")? == "t"
     assert pgood.testing.Server.value("select bool_and(tag_piece(b, 0, n * 6) = tag_text(b) and tag_piece(b, n * 6, 0) = '' and (n = 0 or tag_piece(b, n * 6 - 2, 2) = 'é' and tag_piece(b, 2, 4) = 'éé')) from p")? == "t"
+    assert pgood.testing.Server.value("select bool_and(tag_piece_of(b, n, 2) = tag_piece(b, n, 2)) from p where n % 2 = 0 and n > 0")? == "t"
     assert pgood.testing.Server.value("select tag_piece(null, 0, 1) is null")? == "t"
     assert pgood.testing.Server.error("select tag_piece('éa', 0, 1)")?.state == pgsys.ERRCODE_DATA_CORRUPTED
     assert pgood.testing.Server.error("select tag_piece('éa', 2, 2)")?.state == pgsys.ERRCODE_DATA_CORRUPTED
