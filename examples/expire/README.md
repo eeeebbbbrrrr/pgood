@@ -41,15 +41,15 @@ About PGOOD:
 - **A background worker.** `start` registers it when the server loads the library, and Postgres runs `work` in a process of its own. `@pg.export` puts it into the library under the name that Postgres looks for, and checks that it takes what a worker is given.
 - **Transactions of your own.** A worker has none until it starts one. `begin` and `end` are around the work, and every rule gets its own. The worker has `pgapi.Transaction` only between the two, by `provide`, so nothing that needs a transaction compiles outside of it. `StartTransactionCommand` gives a `begun`, which has to go to the commit or to the abort: forgetting both does not compile. The two need `pgsys.Raw`, because the end of a transaction also ends what is still open in it, and no type says what that is.
 - **What an error does.** One in a rule is written to the log, and the next rule has its turn. Any other ends the worker, and Postgres starts it again.
-- **Settings.** `expire.every` can be changed while the server runs: a reload wakes the worker. Postgres keeps the address of a setting's value, and reads it when the setting is made. So the memory must last as long as the server, and must be zero: `MemoryContextAllocZero` in `TopMemoryContext`, as `start` does it. Memory from `MemoryContextAlloc` has anything in it, and a Postgres with assertions does not start.
+- **Settings.** `expire.every` returns a `std.time.Duration`: users write `'10min'`, and `Settings.every()` is a length of time, not a number of something. `sighup` lets it change while the server runs: a reload wakes the worker. `expire.database` is a `postmaster` setting, which Postgres takes only when it starts. So `pgood run` and `pgood test` load the library then, and a session that loads it later gets an error that says what to do.
 - **Rights.** The worker is a superuser, but a trigger is the code of the table's owner. So each delete runs as that owner, as `VACUUM` and `REINDEX` do it.
 - **A table that belongs to the extension.** `@pg.sql` creates `expiry`, and `pg_dump` keeps its rows.
-- **Where it is still low level.** Postgres's functions for settings, latches and signals are called as they are, through `pgsys`. The compiler cannot check those calls.
-- **A test of the worker.** `@pg.test(isolated, conf: ..)` runs in a server of its own that has the library preloaded, and `until` waits for the worker to delete.
+- **Where it is still low level.** Postgres's functions for latches and signals are called as they are, through `pgsys`. The compiler cannot check those calls.
+- **A test of the worker.** `@pg.test(isolated, conf: ..)` runs in a server of its own with other settings, and `until` waits for the worker to delete.
 
 About [Blood](https://blood-lang.org):
 
-- **Blocks as arguments.** `in_transaction() { delete(r)? }` looks like part of the language, and is a function of four lines.
+- **`errdefer`** says what is to be done if the block ends with an error, and only then. In `begin` it undoes the transaction that was just started.
 
 ## Before you start
 

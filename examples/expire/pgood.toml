@@ -7,5 +7,4 @@ versions = [15, 16, 17, 18, 19]
 default = 18
 
 [run]
-# Only a library that is loaded when the server starts can start a worker with it.
-conf = { shared_preload_libraries = "expire", "expire.database" = "expire", "expire.every" = "5" }
+conf = { "expire.database" = "expire", "expire.every" = "5s" }

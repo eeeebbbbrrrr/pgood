@@ -13,14 +13,17 @@ namespace expire
 
 // ---- settings, and the worker's place in the server
 
+@pg.settings pub service Settings {
+    /// The time between two looks for old rows.
+    @pg.guc(default: "1min", min: "1s", max: "1d", unit: s, sighup) fn every() -> std.time.Duration;
+    /// The database whose rows expire.
+    @pg.guc(default: "postgres", postmaster) fn database() -> str;
+}
+
+/// Runs in the process that starts all others: with a `postmaster` setting the library can be loaded only there.
 @pg.init
 pub fn start() needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
-    if !pgsys.Globals.process_shared_preload_libraries_in_progress().read() { return }
-    // Postgres keeps the address of each value, so they are in memory that stays.
     let here = pgood.here()
-    let place = std.ffi.MutPtr.from_raw<u64>(pgsys.MemoryContextAllocZero(pgsys.Globals.TopMemoryContext().read(), 16)?.raw())
-    pgsys.DefineCustomIntVariable(text(c"expire.every"), text(c"Seconds between two looks for old rows."), std.ffi.MutPtr.null(), std.ffi.MutPtr.from_raw(place.raw()), 60, 1, 86400, pgsys.PGC_SIGHUP, pgsys.GUC_UNIT_S, std.ffi.CFn.null(), std.ffi.CFn.null(), std.ffi.CFn.null())?
-    pgsys.DefineCustomStringVariable(text(c"expire.database"), text(c"The database whose rows expire."), std.ffi.MutPtr.null(), std.ffi.MutPtr.from_raw(place.raw() + 8), text(c"postgres"), pgsys.PGC_POSTMASTER, 0, std.ffi.CFn.null(), std.ffi.CFn.null(), std.ffi.CFn.null())?
     let worker: std.ffi.MutPtr<pgsys.BackgroundWorker> = here.cx().zeroed()?
     write(pgsys.BackgroundWorker.bgw_name(worker).raw(), "expire")
     write(pgsys.BackgroundWorker.bgw_type(worker).raw(), "expire")
@@ -31,9 +34,7 @@ pub fn start() needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
     pgsys.BackgroundWorker.bgw_restart_time(worker).write(10)
     pgapi.Backend.RegisterBackgroundWorker(pgapi.BackgroundWorker.lent(here, worker))?
 }
-fn text(s: std.ffi.CStr) -> std.ffi.MutPtr<u8> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(s.as_ptr()) }
 fn write(at: u64, s: str) needs { std.Unsafe } { for n in 0..s.len() { std.ffi.MutPtr.from_raw<u8>(at + n).write(s.byte(n)) } }
-fn setting(name: std.ffi.CStr) -> str needs { pgsys.Raw } fails { pgood.Error } { pgood.c_text(pgsys.GetConfigOption(text(name), true, false)?.raw()) }
 
 // ---- the worker
 
@@ -44,12 +45,12 @@ pub extern service Handlers {
 
 /// What the worker runs. Postgres looks for it in the library by its name. An error that leaves it ends the worker, and Postgres starts it again after ten seconds.
 @pg.export(name: "expire_main", type: "bgworker_main_type")
-pub fn work(arg: pgsys.Datum) needs { pgapi.Backend, pgood.Mem, pgood.Log, pgsys.Raw, Handlers } fails { pgood.Error } {
+pub fn work(arg: pgsys.Datum) needs { Settings, pgapi.Backend, pgood.Mem, pgood.Log, pgsys.Raw, Handlers } fails { pgood.Error } {
     let reload = std.ffi.CFn.from_raw(Handlers.reload().raw())
     @pg.only(max: 17) let _ = pgsys.pqsignal(1, reload)?
     @pg.only(min: 18) pgsys.pqsignal_be(1, reload)?
     pgapi.Backend.BackgroundWorkerUnblockSignals()
-    pgsys.BackgroundWorkerInitializeConnection(pgsys.GetConfigOption(text(c"expire.database"), true, false)?, std.ffi.MutPtr.null(), 0)?
+    pgsys.BackgroundWorkerInitializeConnection(pgood.c_string(Settings.database())?, std.ffi.MutPtr.null(), 0)?
     loop {
         let begun = begin()?
         let all: Vec<Rule> = []
@@ -64,9 +65,8 @@ pub fn work(arg: pgsys.Datum) needs { pgapi.Backend, pgood.Mem, pgood.Log, pgsys
                 pgood.recover(move e)?
             } }
         }
-        let seconds = std.num.parse_i64(setting(c"expire.every")?) catch { _ => 60 }
         let latch = pgsys.Globals.MyLatch().read()
-        let woken = pgsys.WaitLatch(latch, pgsys.WL_LATCH_SET | pgsys.WL_TIMEOUT | pgsys.WL_POSTMASTER_DEATH, seconds * 1000, pgsys.PG_WAIT_EXTENSION)?
+        let woken = pgsys.WaitLatch(latch, pgsys.WL_LATCH_SET | pgsys.WL_TIMEOUT | pgsys.WL_POSTMASTER_DEATH, Settings.every().ns / 1000000, pgsys.PG_WAIT_EXTENSION)?
         if woken & pgsys.WL_POSTMASTER_DEATH != 0 { return }
         pgsys.ResetLatch(latch)?
         pgsys.CHECK_FOR_INTERRUPTS()?
@@ -157,7 +157,7 @@ pub fn expire_now(row: (view str, i64) -> () fails E) needs { pgapi.Transaction,
     assert pgood.testing.Server.rows("select who, current_user = 'guest' from seen")? == [["guest", "f"]]
 }
 /// One rule is of a table whose trigger refuses. The worker says so in the log, and goes on with the others.
-@pg.test(isolated, conf: "shared_preload_libraries=expire, expire.every=1") pub fn the_worker_deletes() needs { pgood.testing.Sessions } fails { pgood.Error } {
+@pg.test(isolated, conf: "expire.every=1s") pub fn the_worker_deletes() needs { pgood.testing.Sessions } fails { pgood.Error } {
     let s = pgood.testing.session()?
     s.run("create table kept (at timestamptz); insert into kept values ('2020-02-02'); create table visit (at timestamptz); insert into visit values ('2020-02-02'), (now())")?
     s.run("create function no() returns trigger language plpgsql as 'begin raise exception ''no''; end'; create trigger t before delete on kept for each row execute function no()")?
