@@ -2,7 +2,7 @@
 namespace bloodstore
 
 /// A map from text keys to text values: `a=>1, "b c"=>NULL`.
-@pg.type(name: "bloodstore", owned: NewStore) @pg.ordered @pg.hashed
+@pg.type(name: "bloodstore", owned: NewStore, subscript: bloodstore_subscript) @pg.ordered @pg.hashed
 // Keys are unique, and sorted by length and then by bytes, so most steps of a search compare two numbers and read no key.
 // The order of maps, which pgood makes of the two fields, means nothing. An index needs one.
 @derive(Copy) pub struct Store {

@@ -207,7 +207,7 @@ What SQL can hand to a function and take back: arrays, rows, sets, custom types 
 
 **Exit:** `bloodstore`, the hstore equivalent of [08](08-bloodstore.md), agrees with contrib `hstore` on every shared operation and beats it in the two measured cases. Its index support uses generated bindings only. `pgood lsp` and `bench` work.
 
-**State: `bloodstore` and the types are done**: it agrees with `hstore` on generated input, with btree, hash, GIN and GiST. [08](08-bloodstore.md) has the measurements. Not done: subscripts (STORE-W6) and their cost (STORE-W7). `pgood lsp` (TOOLING-16) and `pgood bench` (TOOLING-17) work. For the next version: Valgrind and sanitizer modes (TOOLING-15), helpers for properties (TOOLING-14).
+**State: `bloodstore` and the types are done**: it agrees with `hstore` on generated input, with subscripts, btree, hash, GIN and GiST. [08](08-bloodstore.md) has the measurements. `pgood lsp` (TOOLING-16) and `pgood bench` (TOOLING-17) work. For the next version: Valgrind and sanitizer modes (TOOLING-15), helpers for properties (TOOLING-14).
 
 **Parallel:** wide. Types and tooling are mostly independent.
 

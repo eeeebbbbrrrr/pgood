@@ -14,6 +14,14 @@ select * from each('color=>red, size=>NULL');
  size  | 
  color | red
 
+create table shirt (m bloodstore);
+insert into shirt values ('color=>red');
+update shirt set m['size'] = '10';
+select m, m['color'] from shirt;
+              m               |  m  
+------------------------------+-----
+ "size"=>"10", "color"=>"red" | red
+
 select bloodstore_agg(k, v)::json from (values ('color', 'red'), ('size', '10')) t(k, v);
          bloodstore_agg         
 --------------------------------
@@ -41,10 +49,11 @@ About PGOOD:
 - **A whole extension.** A type, operators, casts, sets, an aggregate, and classes for btree, hash, GIN and GiST, in a few files.
 - **SQL of your own.** `@pg.sql` adds statements to the script, in the right place.
 - **Index classes of your own.** `gin.blood` and `gist.blood` have the functions that GIN and GiST call. They take and give addresses, which are `internal` in SQL. What the indexes store and what follows from it are in `entries.blood` and `signature.blood`, which have no addresses. The GiST class has an option, `siglen`.
+- **Subscripts.** `@pg.type(subscript: ..)` names the function that tells Postgres about `m['key']`. `subscripts.blood` has the layers for what Postgres then calls: once for a statement, and for each row.
 - **Rows of any type.** `bloodstore(record)` and `#=` in `record.blood` take a `pgsys.Datum` and ask Postgres for its columns.
 - **A type that is read in place.** `Store` in `store.blood` is a struct of two views. A function that takes one reads the map where Postgres has it, and copies nothing. `NewStore` has the same fields and owns them: that is what the parser makes. In SQL both are `bloodstore`.
 - **A result that is made in place.** `||` and `-` find out which pairs of their arguments stay, and write those where Postgres will read them, with the `StoreBuilder` that `pgood` makes for the type (`Runs` in `store.blood`).
-- **Reading a part of a value.** Postgres stores a large map outside its row. `->`, `?` and `defined` take a `pgood.Stored<Store>`, and fetch the lengths, the keys and one value, not the rest (`lookup.blood`).
+- **Reading a part of a value.** Postgres stores a large map outside its row. `->`, `m['key']`, `?` and `defined` take a `pgood.Stored<Store>`, and fetch the lengths, the keys and one value, not the rest (`lookup.blood`).
 
 About [Blood](https://blood-lang.org):
 
@@ -125,6 +134,21 @@ Against `hstore`, with the same maps in both. Medians of nine runs, or of five t
 - **Results.** `||`, `-` and the text of a small map take longer, because their code is general: it copies runs of pairs from any number of maps, and checks every place that it writes to. For `||` with one pair these are about 3,600 instructions, and `hstore` needs 1,700. About 600 of them are PGOOD's, for the call and for writing the result in six pieces. With 60 pairs both take the same time, within a tenth.
 - **GIN.** In the search for two pairs, two keys share their values. `hstore` stores keys and values apart, finds twice as many maps as fit, and reads them all. `bloodstore` stores pairs.
 - **GiST.** `bloodstore` finds fewer maps in vain, and takes longer to look at an entry of the index. For the rare pair, `hstore`'s index excluded no map at all. With another word it can be better.
+
+Subscripts were measured on another machine, an Apple M4 Pro with macOS and PostgreSQL 18, which was busy with other work. So for small maps the table counts instructions, which do not depend on that. Medians of 15 runs, without what reading or writing the row takes by itself.
+
+| | `hstore` | `bloodstore` |
+|---|---|---|
+| **200 maps of 1,000 pairs, uncompressed, outside their rows** | | |
+| `m['key500']` | 95 ms | 3.7 ms |
+| **Maps of five pairs, instructions for each** | | |
+| `m['brand']` | 440 | 970 |
+| `m -> 'brand'` | 410 | 730 |
+| `update .. set m['size'] = '12'` | 940 | 3,800 |
+| `update .. set m = m \|\| 'size=>12'` | 950 | 2,700 |
+
+- **Reading** finds the value as `->` does, and then copies it into a text of its own. Each call from Postgres into Blood is guarded, and a subscript has two: one asks whether the subscript is NULL.
+- **Assigning** makes a map of one pair, and then does what `||` does.
 
 To see the first row yourself, run `pgood run --release`, and then:
 

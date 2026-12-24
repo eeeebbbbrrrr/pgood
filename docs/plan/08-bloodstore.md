@@ -78,7 +78,7 @@ Names follow hstore with `bloodstore` in place of `hstore`, so a query moves ove
 
 Left out: hstore's deprecated `@` and `~`, its second names (`isexists`, `isdefined`, `tconvert`), and `hstore_version_diag`.
 
-`jsonb` and `%#` go through functions in SQL: a short one each, over `bloodstore_to_json` and `each`. A map from a record and `populate_record` are STABLE, not IMMUTABLE as in hstore: the output and input functions of the columns can be. `slice_array` gives a plain list, where hstore keeps the shape of a two-dimensional list of keys. The order has the usual names `<` to `>=`, where hstore has `#<#` to `#>=#`.
+`jsonb` goes through a short function in SQL, over `bloodstore_to_json`. A map from a record and `populate_record` are STABLE, not IMMUTABLE as in hstore: the output and input functions of the columns can be. `slice_array` gives a plain list, where hstore keeps the shape of a two-dimensional list of keys. The order has the usual names `<` to `>=`, where hstore has `#<#` to `#>=#`.
 
 One addition: `bloodstore_agg(text, text)`, an aggregate with a combine function, so it runs in parallel. hstore has none (VERIFIED, its install script). Of a key that a group has twice, the first that was read counts, so in a parallel plan that can be either.
 
@@ -119,7 +119,7 @@ A custom index access method is **not** part of `bloodstore`. GIN and GiST fit t
 | R11, R13 | subscripting is a callback table (`SubscriptRoutines`) that Postgres gets from a handler function |
 | R18 | the suite runs on Linux and macOS |
 
-Subscripting is the awkward one. `SubscriptRoutines` has two function pointers, and the second fills in more pointers for the expression evaluator. Rules for callback tables (07, section 3.4) must handle a table reached through another callback. If they cannot, subscripting is written with `pgsys.Raw`, and 07 records why.
+Subscripts are the awkward one: a handler gives a table with two functions, the second of which fills in more of them for the evaluator. All of them are layers like any other, in [`subscripts.blood`](../../examples/bloodstore/src/subscripts.blood). It needs `pgsys.Raw`, because the nodes of the parser and the step of the expression are read and written as C has them. `m['key']` finds a value as `->` does, without a copy of the map. Assigning writes a new map as `||` does.
 
 ## 7. Testing
 
@@ -137,7 +137,7 @@ Subscripting is the awkward one. `SubscriptRoutines` has two function pointers, 
 | STORE-P1 | Can 03's flat types describe a head, two arrays and bytes, read in place? | **RAN: yes**, once `FlatRef` gained `rest` ([`flat`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/types/flat)) | a hand-written view over `[u8]`, with no `Raw` |
 | STORE-P2 | Does the sliced lookup keep its advantage once parsing is included, for `EXTERNAL`, `pglz` and `lz4`? | **RAN on 18, Debian x86-64**, 200 maps of 970 kB, medians of nine: `->` takes 4.6 ms with `EXTERNAL` against hstore's 45, and `?` 3.4 against 45. With `lz4` 16 against 20, because Postgres decompresses all of a value for any part of it. In a column that can be compressed with `pglz` 5.8 against 47, which is too fast for data that was: Postgres seems to have given up on both, so `pglz` is not measured. For 1,000,000 small maps `->` takes 129 against 113, `?` 106 against 107 and `@>` 128 against 126 (03 section 12.2 says why) | detoast fully under `lz4` |
 | STORE-P3 | How large is the pair index, and where should the hash limit be? | **RAN on 18.7**, 300,000 maps of four pairs: 44 MB, 43 for `bloodstore_pair_ops`, and 39 for hstore. Built in 3.2, 2.8 and 3.1 s. Other limits than 64 were not tried | make `bloodstore_pair_ops` the recommendation for `@>` |
-| STORE-P4 | Can the rules express `SubscriptRoutines`? | yes, with one addition | raw, as in section 6 |
+| STORE-P4 | Can the contracts express `SubscriptRoutines`? | **RAN: yes**, with the nodes and steps read raw (section 6) | |
 
 ## 9. Work items
 
@@ -148,7 +148,7 @@ Subscripting is the awkward one. `SubscriptRoutines` has two function pointers, 
 | STORE-W3 | btree and hash classes, `bloodstore_agg` | STORE-W2, CODEGEN-W8 | done: `amcheck` is clean; parallel and serial aggregates agree |
 | STORE-W4 | GIN and GiST classes, on generated bindings | STORE-W2, API-21 | **done**: index and sequential scans agree; no recheck for short pairs |
 | STORE-W5 | Sliced lookups | STORE-W2, TYPES-W4 | **done**: STORE-P2's gain holds |
-| STORE-W6 | Subscripting | STORE-W2, RULES-W7 | **open**, and waits for nothing: `transform`, `sbs_check_subscripts`, `sbs_fetch` and `sbs_assign` can raise an error, and [`subscripts.blood`](../../runtime/tests/src/subscripts.blood) has a type with subscripts. hstore's subscript tests pass |
-| STORE-W7 | Benchmarks and README | STORE-W3 to STORE-W6 | **done** but for subscripts: results for every case in section 7 |
+| STORE-W6 | Subscripting | STORE-W2, RULES-W7 | **done** on five majors: reading, assigning and every mistake agree with hstore, on generated maps, also in PL/pgSQL |
+| STORE-W7 | Benchmarks and README | STORE-W3 to STORE-W6 | **done**: [the README](../../examples/bloodstore/README.md) has results for every case in section 7, and for subscripts |
 
 pgrx's own examples stay the smaller cases, listed in [05, section 14](05-postgres-api.md#14-parity-with-pgrx).

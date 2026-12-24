@@ -125,15 +125,14 @@ pub fn to_json(m: Store) -> str { m.json(false) }
 @pg.fn(name: "bloodstore_to_json_loose", returns: "json", immutable, parallel_safe)
 pub fn to_json_loose(m: Store) -> str { m.json(true) }
 
-// PGOOD has no jsonb and no array of two dimensions yet. SQL has.
-@pg.sql(name: "more", requires: [to_json, each], """
+/// Keys and values as an array of two columns.
+@pg.fn(name: "bloodstore_to_matrix", immutable, parallel_safe) @pg.operator(name: "%#")
+pub fn to_matrix(m: Store) -> Vec<[Option<str>; 2]> { [[.Some(m.key(i).to_owned()), m.value(i).map { move v => v.to_owned() }] for i in 0..m.len()] }
+
+@pg.sql(name: "more", requires: [to_json], """
 CREATE FUNCTION bloodstore_to_jsonb(m bloodstore) RETURNS jsonb LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
     RETURN bloodstore_to_json(m)::jsonb;
 CREATE FUNCTION bloodstore_to_jsonb_loose(m bloodstore) RETURNS jsonb LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
     RETURN bloodstore_to_json_loose(m)::jsonb;
 CREATE CAST (bloodstore AS jsonb) WITH FUNCTION bloodstore_to_jsonb(bloodstore);
-
-CREATE FUNCTION bloodstore_to_matrix(m bloodstore) RETURNS text[] LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE
-    RETURN coalesce((SELECT array_agg(ARRAY[key, value] ORDER BY n) FROM each(m) WITH ORDINALITY e(key, value, n)), '{}');
-CREATE OPERATOR %# (RIGHTARG = bloodstore, FUNCTION = bloodstore_to_matrix);
 """)

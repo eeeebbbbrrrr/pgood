@@ -1,0 +1,64 @@
+/// `m['key']`, to read and to assign. Postgres asks once what a subscript of a map is, and then calls three functions for each row.
+namespace bloodstore
+
+@pg.fn(immutable, parallel_safe, strict)
+pub fn bloodstore_subscript(cx: pgood.Context, _unused: std.ffi.MutPtr<()>) -> std.ffi.MutPtr<pgsys.SubscriptRoutines> needs { pgapi.SubscriptRoutines_table, pgsys.Raw } fails { pgood.Error } {
+    // Of a map that is NULL every value is NULL, and no key makes reading fail. Assigning to a key that is NULL does.
+    cx.place(pgapi.SubscriptRoutines_table.fill(pgsys.SubscriptRoutines { fetch_strict: true, fetch_leakproof: true, ..cx.zeroed<pgsys.SubscriptRoutines>()?.read() }))?
+}
+pub layer Subscript: pgapi.SubscriptRoutines_calls needs { pgapi.SubscriptExecSteps_table, pgsys.Raw } {
+    /// There is one subscript, and it is a text. So is what it gives.
+    fn transform(sbsref: pgapi.SubscriptingRef, indirection: pgapi.List, pstate: pgapi.ParseState, isSlice: bool, isAssignment: bool) fails { pgood.Error } {
+        let (s, p, text) = (sbsref.raw(), pstate.raw(), pgsys.Oid { v: pgsys.TEXTOID.to_u32() })
+        if isSlice || indirection.raw().read().length != 1 { fail wrong_at(p, std.ffi.MutPtr.from_raw(indirection.raw().raw()), pgsys.ERRCODE_FEATURE_NOT_SUPPORTED, "bloodstore allows only one subscript")? }
+        let written = std.ffi.MutPtr.from_raw<pgsys.A_Indices>(pgsys.list_nth(indirection.raw(), 0)?.raw()).read().uidx
+        let e = pgsys.transformExpr(p, written, p.read().p_expr_kind)?
+        let e = pgsys.coerce_to_target_type(p, e, pgsys.exprType(e)?, text, -1, pgsys.COERCION_ASSIGNMENT, pgsys.COERCE_IMPLICIT_CAST, -1)?
+        if e.is_null() { fail wrong_at(p, written, pgsys.ERRCODE_DATATYPE_MISMATCH, "bloodstore subscript must have type text")? }
+        s.write(pgsys.SubscriptingRef { refupperindexpr: pgsys.lappend(std.ffi.MutPtr.null(), std.ffi.MutPtr.from_raw(e.raw()))?, refrestype: text, reftypmod: -1, ..s.read() })
+    }
+    fn exec_setup(sbsref: pgapi.SubscriptingRef, sbsrefstate: pgapi.SubscriptingRefState, methods: pgapi.SubscriptExecSteps) {
+        methods.raw().write(pgapi.SubscriptExecSteps_table.fill(methods.raw().read()))
+    }
+}
+/// A mistake in the statement, at the place where this expression is.
+fn wrong_at(p: std.ffi.MutPtr<pgsys.ParseState>, e: std.ffi.MutPtr<pgsys.Node>, state: i32, message: view str) -> pgood.Error needs { pgsys.Raw } fails { pgood.Error } {
+    let (at, all) = (pgsys.exprLocation(e)?, p.read().p_sourcetext)
+    pgood.Error { state, message: message.to_owned(), cursor: if at < 0 || all.is_null() { 0 } else { pgsys.pg_mbstrlen_with_len(all, at)? + 1 } }
+}
+
+pub layer Steps: pgapi.SubscriptExecSteps_calls needs { pgsys.Raw, pgood.Mem } {
+    /// Whether there is anything to do.
+    fn sbs_check_subscripts(state: pgapi.ExprState, op: pgapi.ExprEvalStep, econtext: pgapi.ExprContext) -> bool fails { pgood.Error } {
+        let (step, s) = opened_step(op)
+        if !s.upperindexnull.read() { return true }
+        if s.isassignment { fail pgood.Error.new(pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, "bloodstore subscript in assignment must not be null") }
+        step.resnull.write(true)
+        false
+    }
+    fn sbs_fetch(state: Option<view pgapi.ExprState>, op: Option<view pgapi.ExprEvalStep>, econtext: Option<view pgapi.ExprContext>) fails { pgood.Error } {
+        let .Some(op) = op else { return }
+        let ((step, s), here) = (opened_step(op), pgood.here())
+        let cx = here.cx()
+        match value_of(cx, Store.stored_from_datum(cx, step.resvalue.read())?, pgood.Text.from_datum(cx, s.upperindex.read()).as_str()?)? {
+            .Some(value) => step.resvalue.write(cx.text(value)?.datum())
+            .None => step.resnull.write(true)
+        }
+    }
+}
+pub layer Assign: pgapi.SubscriptExecSteps_sbs_assign_calls needs { pgsys.Raw, pgood.Mem } {
+    /// A map that is NULL becomes one with this pair.
+    fn sbs_assign(state: Option<view pgapi.ExprState>, op: Option<view pgapi.ExprEvalStep>, econtext: Option<view pgapi.ExprContext>) fails { pgood.Error } {
+        let .Some(op) = op else { return }
+        let ((step, s), here) = (opened_step(op), pgood.here())
+        let (cx, none) = (here.cx(), Store.of([]))
+        let value: Option<str> = if s.replacenull { .None } else { .Some(pgood.Text.from_datum(cx, s.replacevalue).as_str()?.to_owned()) }
+        let pair = Store.of([(pgood.Text.from_datum(cx, s.upperindex.read()).as_str()?.to_owned(), value)])
+        let old = if step.resnull.read() { none.view() } else { Store.from_datum(cx, step.resvalue.read())? }
+        step.resvalue.write(old.with(pair.view()).store(cx)?.datum())
+        step.resnull.write(false)
+    }
+}
+/// One step of an expression, and what Postgres has worked out for it.
+fn opened_step(op: pgapi.ExprEvalStep) -> (pgsys.ExprEvalStep, pgsys.SubscriptingRefState) needs { pgsys.Raw } { let step = op.raw().read()
+    (step, step.d.sbsref.state.read()) }

@@ -46,7 +46,7 @@ fn error(query: str) -> str needs { pgood.testing.Server } fails { pgood.Error }
     }
     for e in [
         "x::text", "x::text::T", "T_send(x)", "%% x", "%# x", "T(%% x)", "T(%# x)", "akeys(x)", "avals(x)", "array(select skeys(x))", "array(select svals(x))",
-        "array(select e from each(x) e)", "x -> one", "x -> 'a'", "x -> k", "slice(x, k)", "x ? one", "x ? 'a'", "x ?| k", "x ?& k", "x ?& '{NULL}'", "defined(x, one)",
+        "array(select e from each(x) e)", "x -> one", "x -> 'a'", "x -> k", "x[one]", "x['a']", "x[null]", "x[i]", "slice(x, k)", "x ? one", "x ? 'a'", "x ?| k", "x ?& k", "x ?& '{NULL}'", "defined(x, one)",
         "x || y", "x - one", "x - k", "x - y", "x @> y", "x @> slice(x, k)", "x <@ y", "x <@ (x || y)", "x = y", "x <> y", "x = (x || '')",
         "x::json", "x::jsonb", "T_to_json_loose(x)", "T_to_jsonb_loose(x)", "slice_array(x, k || null)", "row(1, 'x', 'y')::three #= x",
         "T(row(i, 'x', null, 1.50))", "T(row('é', 1.5, true, '2026-12-23', '[1, 2]', array[1, null], row('a b', null, ''))::many)", "T(null::many)", "T(row(i, null, 1)::named)",
@@ -57,6 +57,43 @@ fn error(query: str) -> str needs { pgood.testing.Server } fails { pgood.Error }
     }
 }
 fn of(name: str, e: str) -> str { "select i, (${e.replace("T", name)})::text r from t_$name" }
+/// Assigning to subscripts, on the same maps, and the same mistakes in the same words.
+@pg.test pub fn subscripts_like_hstore() needs { pgood.testing.Server } fails { pgood.Error } {
+    if ask("select count(*) from pg_available_extensions where name = 'hstore'")? == "0" { return }
+    pgood.testing.Server.run("create extension hstore")?
+    pgood.testing.Server.run("select setseed(0.5)")?
+    pgood.testing.Server.run("create temp table input as select i, case when i % 50 > 0 then (select array_agg(array['k' || floor(random() * 12), 'v' || i || n]) from generate_series(1, i % 9) n) end pairs,
+        repeat('k', (i % 3 > 0)::int) || floor(random() * 12) k, nullif('w' || floor(random() * 5), 'w1') w from generate_series(1, 2000) i")?
+    let all: Vec<str> = []
+    for name in ["hstore", "bloodstore"] {
+        // Of two pairs with one key, hstore does not say which it keeps.
+        pgood.testing.Server.run("create temp table u_$name as select i, k, w, (select $name(array_agg(a), array_agg(b)) from (select distinct on (pairs[n][1]) pairs[n][1] a, pairs[n][2] b from generate_series(1, cardinality(pairs) / 2) n order by pairs[n][1], n) p where pairs is not null) m from input")?
+        pgood.testing.Server.run("update u_$name set m[k] = w, m['both'] = m['k3'] || 'é', m['n'] = i where i % 7 > 0")?
+        pgood.testing.Server.run("update u_$name set m[k] = null, m[k] = 'last' where i % 7 = 0")?
+        all.push(ask("select md5(string_agg(coalesce(m::text, 'none'), ';' order by i)) || count(m) || count(m['both']) || count(m[k]) from u_$name")?)
+        pgood.testing.Server.run("create function set_$name() returns text language plpgsql as $$$$ declare h $name; begin h['a'] := 'b'; h['c'] := h['a'] || 1; return h; end $$$$")?
+        assert ask("select set_$name()")? == "\"a\"=>\"b\", \"c\"=>\"b1\""
+    }
+    assert all[0] == all[1]
+    for wrong in ["select m['a']['b'] from u_T", "select m['a':'b'] from u_T", "select m[é] from u_T", "update u_T set m[null] = 'a'", "update u_T set m[null::text] = null", "update u_T set m['a']['b'] = 'c'"] {
+        let told = [told_and_where(wrong.replace("T", name))?.replace(name, "T") for name in ["hstore", "bloodstore"]]
+        assert "$wrong: ${told[0]}" == "$wrong: ${told[1]}"
+    }
+}
+/// A mistake and the character at which it is, counted from the end, because the names of the types are not equally long.
+fn told_and_where(query: str) -> str needs { pgood.testing.Server } fails { pgood.Error } { let e = pgood.testing.Server.error(query)?
+    "${e.sqlstate()} ${e.message}, ${if e.cursor == 0 { 0 } else { query.char_count().to_i32() - e.cursor }}" }
+/// A part of a large map is fetched, and all of it is written again.
+@pg.test pub fn subscripts_of_large_maps() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("create temp table big (m bloodstore)")?
+    for how in ["external", "extended"] {
+        pgood.testing.Server.run("alter table big alter m set storage $how")?
+        pgood.testing.Server.run("insert into big select bloodstore(array_agg('key' || n), array_agg(repeat('é' || n, 300))) from generate_series(1, 1000) n")?
+    }
+    assert ask("select bool_and(m['key500'] = repeat('é500', 300) and m['key1001'] is null) from big")? == "t"
+    pgood.testing.Server.run("update big set m['key500'] = 'x', m['key0'] = null")?
+    assert ask("select bool_and(m['key500'] = 'x' and exist(m, 'key0') and cardinality(akeys(m)) = 1001 and m['key501'] = repeat('é501', 300)) from big")? == "t"
+}
 /// Text made of what the syntax is made of: both read it, or both refuse it in the same words.
 @pg.only(min: 16)
 @pg.test pub fn reads_like_hstore() needs { pgood.testing.Server } fails { pgood.Error } {
