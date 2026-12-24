@@ -4,7 +4,8 @@
 # Arguments go to `pgood test`. Bindings are kept in a volume between runs, so only the first run makes them.
 set -e
 cd "$(dirname "$0")/../.."
-docker build -q -t pgood-linux -f tool/linux/Dockerfile tool >/dev/null
+# By its id, because another checkout may give the name to an image with another Blood meanwhile.
+image=$(docker build -q -t pgood-linux -f tool/linux/Dockerfile tool)
 # The source goes in through a pipe, because not every Docker can see every directory of its host.
 COPYFILE_DISABLE=1 tar cf - --no-xattrs --exclude=.git --exclude=.dev --exclude=.blood --exclude=.pgood . |
-  docker run --rm -i --init -v pgood-linux:/home/dev ${PGOOD_LIVE:+-e PGOOD_LIVE=/home/dev/live} pgood-linux sh -c 'mkdir /tmp/pgood && tar xf - -C /tmp/pgood && exec sh /tmp/pgood/tool/linux/inside "$@"' inside "$@"
+  docker run --rm -i --init -v pgood-linux:/home/dev ${PGOOD_LIVE:+-e PGOOD_LIVE=/home/dev/live} "$image" sh -c 'mkdir /tmp/pgood && tar xf - -C /tmp/pgood && exec sh /tmp/pgood/tool/linux/inside "$@"' inside "$@"

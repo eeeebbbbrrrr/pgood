@@ -74,6 +74,15 @@ pub fn loud(cx: pgood.Context, mut found: pgood.Cache<pgood.Functions>, s: pgood
 
 One `found` is enough for any number of functions. It lasts as long as the query, for each place in it that calls yours, so a function that is replaced meanwhile is found by the next query. With two such functions, 200,000 rows took 0.2 s in place of 3.3 s.
 
+## Which rules to trust
+
+For each function of `pgapi`, `pgood show NAME` and your editor say where its rules come from:
+
+- **"Read from the C code"**: someone went through the function in Postgres's sources. These are more than a thousand, among them nearly all that Postgres's own extensions and procedural languages call.
+- **"Inferred"**: `pgood` worked them out from the sources and from the callers, and nobody has reviewed them. That is most functions. In a sample that was read afterwards, between one in seven and one in five allowed something that C does not.
+
+So code that compiles can still use such a function wrongly. Before you rely on one, read the comment above it in Postgres's sources, as you would in C.
+
 ## The address of a C function
 
 Some functions of Postgres want a pointer to a function. For a callback of your own, `pgapi` has a layer ([Hooks and callbacks](callbacks.md)). For a function that exists in C already, declare a service with its name:
