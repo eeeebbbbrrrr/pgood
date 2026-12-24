@@ -27,6 +27,7 @@ priv fn show_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host }
         if near.len() == 1 { these = near.clone() }
         if !these.is_empty() {
             let s = x.shown(these[0], contracts, i.major)
+            if s.name.starts_with("pgapi.") { s.instead = index.instead_for(left.instead, a) ?? "" }
             say(if o.json { "${std.json.encode(s)}\n" } else { s.text() })
             let others = [n.full.clone() for n in these[1..these.len()] if !s.also.contains("${n.full}(")]
             if !o.json && !others.is_empty() { say("\nOthers with this name: ${std.text.join(others[0..std.num.min(others.len(), 6)].to_vec(), ", ")}\n") }

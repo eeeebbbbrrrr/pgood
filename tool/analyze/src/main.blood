@@ -6,6 +6,7 @@ priv struct Options {
     @cli.Command(positional: true, value_name: "TREE", help: "built Postgres source trees, each with an installed server in it (TREE/*/bin/pg_config)") trees: Vec<str>,
     @cli.Command(short: "o", value_name: "FILE", default: "", help: "write what is known about all of them here") output: str,
     @cli.Command(value_name: "FILE", default: "", help: "compare these answers of people with what is known; without a TREE, with what -o FILE says already") reviewed: str,
+    @cli.Command(value_name: "FILE", default: "", help: "the signatures of macros, rules/macros.txt: each macro is read like a function of the server") macros: str,
     @cli.Command(value_name: "FUNCTION", help: "print what is known about FUNCTION and what each caller does with its result (repeatable)") evidence: Vec<str>,
     @cli.Command(value_name: "FUNCTION", help: "print how FUNCTION can throw (repeatable)") why: Vec<str>,
     @cli.Command(help: "hold each claim against every call in core and contrib, and print kind, grade, function, calls, broken and where") check: bool,
@@ -13,18 +14,20 @@ priv struct Options {
     @cli.Command(short: "j", value_name: "N", default: "0", help: "compilations at once (0: one per processor)") jobs: u64,
 }
 
-/// The declarations of the server that was installed from `tree`, as bindgen reads them.
-fn declarations(tree: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc } fails { std.sys.IoError, base.Stop } {
+/// The declarations of the server that was installed from `tree`, as bindgen reads them. `out` gets its `macros.c`, with a
+/// function for each macro in `macros`. The second part is what clang has to be told for that file.
+fn declarations(tree: str, macros: str, out: str) -> (str, Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc } fails { std.sys.IoError, base.Stop } {
     let config = ""
     for e in std.sys.Fs.list(tree)? { if e.name != "src" && std.sys.Fs.exists("$tree/${e.name}/bin/pg_config")? { config = "$tree/${e.name}/bin/pg_config" } }
     if config == "" { fail base.Stop { code: 2, why: "$tree has no installed server in it" } }
     let i = postgres.installs([config])?[0].clone()
-    let out = std.r#test.TempDir.with_prefix("declarations")?
-    defer std.r#test.TempDir.close_quiet(move out)
-    let r = bindgen.Request { major: i.major.to_u64(), out: "${out.path()}/pgsys", include_dir: i.include_dir.clone(), postgres: "${i.bin}/postgres", cppflags: i.cppflags.clone(), fixed: [], rules: "" }
-    bindgen.declarations(r) catch {
+    let r = bindgen.Request { major: i.major.to_u64(), macros: macros.clone(), out: out.clone(), include_dir: i.include_dir.clone(), postgres: "${i.bin}/postgres", cppflags: i.cppflags.clone(), fixed: [], rules: "" }
+    let index = bindgen.declarations(r) catch {
         _ => fail base.Stop { code: 4, why: "cannot read the headers of ${i.version}" }
     }
+    let options = i.cppflags.clone()
+    options.push("-I${i.include_dir}")
+    (move index, move options)
 }
 
 priv fn run(o: Options) -> bool needs { std.sys.Host, std.os.Libc } fails { std.sys.IoError, std.Malformed, Unusable, base.Stop } {
@@ -32,8 +35,14 @@ priv fn run(o: Options) -> bool needs { std.sys.Host, std.os.Libc } fails { std.
     let whole = true
     let all: Vec<rules.Contracts> = []
     let kept: Vec<(Read, Studied)> = []
-    for tree in o.trees {
-        let r = read_tree(Sources { tree: tree.clone(), index: declarations(tree)? }, o.clang, jobs)?
+    let macros = if o.macros == "" { "" } else { std.sys.Fs.read_text(o.macros)? }
+    let bound = std.r#test.TempDir.with_prefix("declarations")?
+    defer std.r#test.TempDir.close_quiet(move bound)
+    for n in 0..o.trees.len() {
+        let tree = o.trees[n].clone()
+        let out = "${bound.path()}/$n"
+        let (index, options) = declarations(tree, macros, out)?
+        let r = read_tree(Sources { tree, index: move index, macros: if macros == "" { "" } else { "$out/macros.c" }, options }, o.clang, jobs)?
         if !r.whole { whole = false }
         std.sys.Stdio.write_out(r.summary)?
         let s = study(mut r)?

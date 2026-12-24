@@ -17,9 +17,9 @@ namespace bindgen
 /// How C types are named here. One pointer often has two spellings, `HeapTuple` and `HeapTupleData *`; this makes them one. It
 /// is the name of the pointer that functions use most, unless they write the struct far more often: `Node *`, not `fmNodePtr`,
 /// which 19 no longer has.
-pub struct Names { priv typedefs: Map<str, str>, priv short: Map<str, str>, priv pointers: Map<str, str>, priv records: Map<str, str> }
+pub struct Names { priv typedefs: Map<str, str>, priv short: Map<str, str>, priv pointers: Map<str, str>, priv records: Map<str, str>, priv tags: Map<str, str> }
 pub fn Names.new(m: headers.Model, all: Vec<rules.Contracts>) -> Names {
-    let out = Names { typedefs: Map.new(), short: Map.new(), pointers: Map.new(), records: Map.new() }
+    let out = Names { typedefs: Map.new(), short: Map.new(), pointers: Map.new(), records: Map.new(), tags: Map.new() }
     let uses: Map<str, u64> = Map.new()
     // Counted in all majors, so that all of them choose the same.
     for v in all { for c in v.claims {
@@ -37,6 +37,9 @@ pub fn Names.new(m: headers.Model, all: Vec<rules.Contracts>) -> Names {
             if of.split("*").len() == 2 && m.records.contains(base) && !of.starts_with("const ") { out.records.insert(name.clone(), base.clone()) }
             if of.split("*").len() == 2 && m.records.contains(base) && !of.starts_with("const ") && (uses.lookup(base) ?? 0) <= (uses.lookup(name) ?? 0) * 4 && (out.short.lookup(base) is .Some(known) && ((uses.lookup(name) ?? 0), known.len()) > ((uses.lookup(known) ?? 0), name.len()) || !out.short.contains(base)) { out.short.insert(base, name.clone()) }
         }
+        // `struct catclist` is a `CatCList`.
+        let tag = rules.base_type(of)
+        if of == "struct $tag" && tag != name && std.text.ascii_lower_str(name) == std.text.ascii_lower_str(tag) { out.tags.insert(tag.clone(), name.clone()) }
         // What is behind a pointer to one of these is not an object but a number or another pointer.
         if !(m.ctype(name, "") is .Record(_) | .Void | .Fn { .. } | .Unsupported(_)) { out.typedefs.insert(name.clone(), of.clone()) }
     }
@@ -50,6 +53,7 @@ priv fn Names.plain_kind(n: Names, c_type: str) -> str {
     if c_type.split("*").len() != 2 || base == "CString" || base == "Pointer" || c_type.contains("(") { return base }
     // `const PageData *` is a `Page`.
     if n.typedefs.contains(base) { return n.pointers.lookup(base) ?? "${base}_pointer" }
+    let base = n.tags.lookup(base) ?? base
     n.short.lookup(base) ?? base
 }
 
@@ -89,6 +93,13 @@ fn constant_suffix(constant: str, function: str) -> str {
     let known = rules.name_words(function)
     let left = [w.clone() for w in rules.name_words(constant) if !known.contains(w)]
     if left.is_empty() { rules.type_name(rules.name_words(constant)) } else { rules.type_name(left) }
+}
+
+/// The function after which a duty is named, if `function` also ends it. A relation lock mode belongs to one function alone.
+fn Shape.other_end(s: Shape, function: str) -> Option<str> {
+    let .Some(g) = s.groups.find_index({ g => g.contains(function) }) else { return .None }
+    let usual = [e.clone() for e in s.enders if s.groups[g].contains(e)]
+    if usual.len() == 1 && !s.moded.contains(usual[0]) { .Some(usual[0].clone()) } else { .None }
 }
 
 fn Shape.single(s: Shape) -> bool { s.groups.len() == 1 && !s.plain && !s.new }

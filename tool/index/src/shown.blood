@@ -7,6 +7,8 @@ namespace index
     pub format: u32 = 1, pub event: str = "name"
     pub name: str, pub kind: str, pub signature: str, pub about: str
     pub c_type: str = "", pub header: str = ""
+    /// What Blood has for the same job, from rules/instead.txt.
+    pub instead: str = ""
     pub rules: Vec<str> = [], pub unchecked: Vec<str> = [], pub call: Vec<str> = [], pub members: Vec<str> = []
     pub also: str = "", pub file: str, pub line: u64
 }
@@ -264,6 +266,7 @@ priv fn whole_row(n: Name, word: str) -> Vec<str> {
 /// For people.
 pub fn Shown.text(s: Shown) -> str {
     let out = "${s.name}   ${s.kind}${if s.header.is_empty() { "" } else { ", from ${s.header}" }}\n\n    ${s.signature}\n"
+    if !s.instead.is_empty() { out.push("\nIn Blood: ${s.instead}\n") }
     if !s.about.is_empty() { out.push("\n${s.about}\n") }
     if !s.c_type.is_empty() { out.push("\nIn C: ${s.c_type}\n") }
     for (title, lines) in [("Rules", s.rules.clone()), ("Not checked", s.unchecked.clone())] { if !lines.is_empty() { out.push("\n$title:\n"); for l in lines { out.push("  - $l\n") } } }

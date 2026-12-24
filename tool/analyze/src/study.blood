@@ -1,8 +1,9 @@
 /// From source trees to what `rules/contracts.jsonl` says. `pgood` can call this; main.blood is the program for PGOOD's own use.
 namespace analyze
 
-/// A built source tree, and the declarations of its headers: bindgen's index.txt.
-pub struct Sources { pub tree: str, pub index: str }
+/// A built source tree, and the declarations of its headers: bindgen's index.txt. `macros` is a C file more, with functions
+/// that are not in the server, or nothing, and `options` are for that file.
+pub struct Sources { pub tree: str, pub index: str, pub macros: str = "", pub options: Vec<str> = [] }
 
 /// One tree, compiled. `whole` is false if part of the server was left out.
 pub struct Read { pub graph: Graph, pub verdicts: Verdicts, pub version: str, pub summary: str, pub whole: bool, pub tree: str, pub index: str, pub sources: Vec<str> }
@@ -15,11 +16,13 @@ pub fn read_tree(s: Sources, clang: str, jobs: u64) -> Read needs { std.sys.Fs, 
     let version = defined_text(std.sys.Fs.read_text("${s.tree}/src/include/pg_config.h")?, "PG_VERSION")
     let scratch = std.r#test.TempDir.with_prefix("analyze")?
     defer std.r#test.TempDir.close_quiet(move scratch)
+    let own = t.sources.clone()
+    if s.macros != "" { t.sources.push(s.macros.clone()); t.own_options.insert(s.macros.clone(), s.options.clone()) }
     let g = compile(mut t, clang, jobs, scratch.path())?
     let v = g.verdicts(Externals.new())
     let said = summary(g, v, t, version)
     let whole = !t.skipped.any({ x => x.needs_attention() })
-    Read { graph: move g, verdicts: move v, version, summary: said, whole, tree: s.tree.clone(), index: s.index.clone(), sources: t.sources.clone() }
+    Read { graph: move g, verdicts: move v, version, summary: said, whole, tree: s.tree.clone(), index: s.index.clone(), sources: move own }
 }
 
 /// What this version shows by itself.

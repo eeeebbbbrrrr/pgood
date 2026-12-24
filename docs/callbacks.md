@@ -123,7 +123,7 @@ pub layer EachRow: callbacks.table_index_build_scan_callback {
 }
 ```
 
-Then `callbacks.table_index_build_scan(heap, index, info, true, false, mut rows)?` passes both the callback and your `rows`. Another type does not compile. The layer that makes the call `needs { callbacks.table_index_build_scan_callback_given }`. For a second callback of the same kind, add a name: `callbacks.table_index_build_scan_callback_count` goes with `callbacks.table_index_build_scan_count`.
+Then `callbacks.table_index_build_scan(heap, index, info, true, false, mut rows, .None)?` passes both the callback and your `rows`. Another type does not compile. The layer that makes the call `needs { callbacks.table_index_build_scan_callback_given }`. For a second callback of the same kind, add a name: `callbacks.table_index_build_scan_callback_count` goes with `callbacks.table_index_build_scan_count`.
 
 ## A callback for several events
 

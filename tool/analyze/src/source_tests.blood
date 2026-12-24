@@ -12,8 +12,12 @@ test "real source has no hole, and gives known answers" {
     provide { std.sys.Host, std.os.Libc } {
         let trees = (std.sys.Env.var("PG_SOURCES") ?? "").split_whitespace()
         let wrong: Vec<str> = []
-        for tree in trees {
-            let r = read_tree(Sources { tree: tree.clone(), index: declarations(tree)? }, "clang", std.sys.default_width())?
+        let bound = std.r#test.TempDir.with_prefix("declarations")?
+        defer std.r#test.TempDir.close_quiet(move bound)
+        for n in 0..trees.len() {
+            let tree = trees[n].clone()
+            let (index, _) = declarations(tree, "", "${bound.path()}/$n")?
+            let r = read_tree(Sources { tree, index: move index }, "clang", std.sys.default_width())?
             if !r.whole { wrong.push("${r.version}: ${r.summary}") }
             let s = study(mut r)?
             for (name, throws) in KNOWN_THROWS {

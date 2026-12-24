@@ -105,7 +105,7 @@ fn matches(s: pgsys.IndexScanDescData, key: u64) -> bool needs { pgsys.Raw } fai
 pub layer ListIndex: pgapi.IndexAmRoutine_calls needs { pgapi.Transaction, pgapi.Fields, callbacks.table_index_build_scan_callback_given, pgsys.Raw } {
     fn ambuild(heap: pgapi.Relation, index: pgapi.Relation, info: pgapi.IndexInfo, cx: pgapi.MemoryContext) -> view pgapi.IndexBuildResult fails { pgood.Error } {
         let rows = Rows { list: [] }
-        let n = callbacks.table_index_build_scan(heap, index, info, true, false, mut rows)?
+        let n = callbacks.table_index_build_scan(heap, index, info, true, false, mut rows, .None)?
         for e in rows.list { append(index, e)? }
         pgapi.IndexBuildResult.lent(cx, pgapi.put(cx, pgsys.IndexBuildResult { heap_tuples: n, index_tuples: rows.list.len().to_f64() })?)
     }

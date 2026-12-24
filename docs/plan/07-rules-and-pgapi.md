@@ -576,7 +576,9 @@ Not done: tables that must exist before the first connection.
 
 ### 5.6 Globals, constants, macros
 
-`pgsys.Globals` has them all, with `read` and `write`, and needs `pgsys.Raw`; volatile ones go through a C accessor (01). Constants have no contract. Macros with arguments are functions of `pgsys`, from `rules/macros.txt` (01 §7.3). `bindgen` writes each as a C function into `macros.c` beside the bindings, so that the analyzer can read them like any other.
+`pgsys.Globals` has them all, with `read` and `write`, and needs `pgsys.Raw`; volatile ones go through a C accessor (01). Constants have no contract. Macros with arguments are functions of `pgsys`, from `rules/macros.txt` (01 §7.3). `bindgen` writes each as a C function into `macros.c` beside the bindings.
+
+The analyzer reads them like any other function: with `--macros rules/macros.txt` it writes the same C functions for each major, compiles them against that source tree, and infers what they do from the functions they call. So a macro has a contract too, and `pgapi` offers it: `SearchSysCache1` gives a tuple that must be released, and `RelationGetDescr` lends what lasts as long as the relation. Callers of a macro cannot be seen, since the preprocessor has replaced it before the analyzer looks. What only callers could tell was therefore read, in the definitions, and stands in `rules/reviewed.jsonl` like every other answer.
 
 ### 5.7 The entry table
 

@@ -373,3 +373,11 @@ pub fn tuple_after_its_end(t: view pgapi.HeapTuple, cx: view pgapi.MemoryContext
         let _ = pgapi.Backend.heap_copytuple(.Some(copy.tuple()), cx)?
     }
 }
+// a list of the catalog cache, from a macro, that is never released: linear_not_consumed
+pub fn list_left_behind(key: pgsys.Datum) needs { pgapi.Transaction } fails { pgood.Error } { let l = pgapi.Transaction.SearchSysCacheList1(1, key)? }
+// a counted row type used after its macro gave it back: use_after_move
+pub fn columns_after_release() needs { pgapi.Transaction } fails { pgood.Error } {
+    let d = pgapi.Transaction.lookup_rowtype_tupdesc(pgsys.Oid { v: 83 }, -1)?
+    pgapi.Transaction.ReleaseTupleDesc(move d)
+    pgapi.Transaction.DecrTupleDescRefCount(move d)
+}

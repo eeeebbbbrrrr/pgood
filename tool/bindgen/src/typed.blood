@@ -207,6 +207,9 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
                     t = s.plan.owned(kind, c.function)
                     if t != kind { m.owner(s, t, kind, c.function) }
                     if k.moded.contains(c.function) { ends_moded = t.clone(); t = "$t<AnyLock>" }
+                } else if k.other_end(c.function) is .Some(usual) {
+                    t = s.plan.owned(kind, usual)
+                    if t != kind { m.owner(s, t, kind, usual) }
                 } else if k.frees == c.function { t = s.plan.owned(kind, c.function); m.kinds.insert(t.clone(), Held.Owner { inner: kind.clone(), modes: [], linear: false, only: s.plan.handle(kind) }) }
                 // It does something with the memory before it frees that, as `GenericXLogFinish` does. Whoever read the C code knows that this is all
                 // that it frees; what only frees may free more than another, as `list_free_deep` does, unless the answer says that it does not.

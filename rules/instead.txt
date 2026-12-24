@@ -1,4 +1,5 @@
 # What a name of the headers that is not bound is in Blood: names, a tab, and the words that `pgood show` prints.
+# For one that is bound but that Blood has something better for, `pgood show` prints the words first. It must stand here without a *.
 # A name can have a * at one end. The first line that fits counts.
 PG_GETARG_*_COPY	An argument of the function that it may change: `fn f(move a: str)`. docs/functions.md has the type for each type of SQL.
 PG_GETARG_*_SLICE	`pgsys.pg_detoast_datum_slice`, for an argument that the function takes as `pgsys.Datum`.
@@ -62,3 +63,7 @@ fetchatt	`pgsys.fetch_att` with `attbyval` and `attlen` of the column.
 INJECTION_POINT INJECTION_POINT_LOAD INJECTION_POINT_CACHED	`pgsys.InjectionPointRun`, in a server that was built with injection points.
 ShmemRequestStruct ShmemRequestHash SimpleLruRequest	docs/server.md has shared memory. In C: the function with the same name and `WithOpts`, which takes a struct.
 pg_malloc_array pg_malloc0_array pg_malloc_object pg_malloc0_object pg_realloc_array	A `Vec<T>`: they are for programs outside the server.
+SPI_copytuple	`pgapi.Backend.heap_copytuple(tuple, cx)`: a copy in `cx`, which is still there after `SPI_finish`.
+SPI_modifytuple	`pgapi.Transaction.heap_modify_tuple_by_cols(.., cx)`: a new tuple in `cx`, which is still there after `SPI_finish`.
+SPI_returntuple	A result of the function: a struct with `@pg.composite`, or a `pgood.Tuple`. See docs/functions.md.
+SPI_palloc	A value of Blood, or memory of a context: `cx.text(s)`, `cx.place_all(v)`. Both are still there after `SPI_finish`. See "A query" in docs/recipes.md.

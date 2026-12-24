@@ -29,6 +29,14 @@ pub fn instead_of(rules: str, name: str) -> Option<str> {
     }
     .None
 }
+/// The same for a name that is bound. A pattern with a * is not meant for it.
+pub fn instead_for(rules: str, name: str) -> Option<str> {
+    for l in rules.lines() {
+        let tab = l.find("\t") ?? continue
+        if !l.starts_with("#") && l[0..tab].clone().split(" ").any({ p => p == name }) { return .Some(l[tab + 1..l.len()].clone()) }
+    }
+    .None
+}
 /// The one with this name, or `.None` if the headers have none.
 pub fn Left.about(x: Left, name: str) -> Option<Unbound> {
     let instead = instead_of(x.instead, name) ?? ""

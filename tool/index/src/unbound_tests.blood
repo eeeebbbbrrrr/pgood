@@ -28,4 +28,6 @@ test "a star stands for any part, and the first line that fits counts" {
     assert instead_of(x.instead, "PG_GETARG_TEXT_P_COPY") == .Some("a changed argument")
     assert instead_of(x.instead, "PG_GETARG_TEXT_P") == .Some("an argument")
     assert instead_of(x.instead, "Minimum") is .None
+    // What is bound has to be named in full.
+    assert instead_for(x.instead, "PG_GETARG_TEXT_P") is .None && instead_for(x.instead, "foreach") == .Some("a field")
 }

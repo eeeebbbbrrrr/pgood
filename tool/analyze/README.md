@@ -4,7 +4,7 @@ Reads the source of Postgres with clang and works out how each function must be 
 
 ```sh
 cd tool && blood build analyze.main --release -o analyze.out
-./analyze.out ~/pg/15.19 ~/pg/16.15 ~/pg/17.11 ~/pg/18.6 ~/pg/19rc1 -o ../rules/contracts.jsonl
+./analyze.out ~/pg/15.19 ~/pg/16.15 ~/pg/17.11 ~/pg/18.6 ~/pg/19rc1 --macros ../rules/macros.txt -o ../rules/contracts.jsonl
 ./analyze.out ~/pg/18.6 --why table_open --evidence table_open
 ```
 
