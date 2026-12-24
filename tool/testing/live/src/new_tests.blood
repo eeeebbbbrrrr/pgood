@@ -203,11 +203,13 @@ test "show says how to use a name, and lists for a part of one" {
         assert did(["show", "18", "syscache"]).contains("pgapi.Transaction.SearchSysCache1")
         assert did(["show", "18", "ERRCODE_DIVISION_BY_ZERO", "--json"]).contains("\"kind\":\"constant\"")
         assert did(["show", "18", "nonsense"]).starts_with("code(1)")
+        let min = did(["show", "18", "std.num.min"])
+        assert min.contains("It raises no error.") && !min.contains("pgapi.")
         // What is not bound has a reason, and what takes its place is there.
         assert did(["show", "18", "PG_GETARG_INT32"]).contains("In Blood: An argument of the function")
         assert did(["show", "18", "errmsg"]).contains("not bound") && did(["show", "18", "errmsg"]).contains("pgood.Error {")
         for text in std.sys.Fs.read_text("../../../rules/instead.txt")?.split("`") {
-            let name = text[0..text.find("(") ?? text.len()].clone()
+            let name = text[0..std.num.min(text.find("(") ?? text.len(), text.find("<") ?? text.len())].clone()
             if !["pgood.", "pgapi.", "pgsys.", "std."].any({ p => name.starts_with(p) }) || name.contains(" ") { continue }
             std.test.expect(if did(["show", "18", name.clone()]).starts_with("code(") { name.clone() } else { "" }, "")
         }

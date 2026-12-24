@@ -212,7 +212,8 @@ pub fn names_in(dir: str, paths: base.Paths, library: bool) -> Names needs { std
     let kept = "${paths.shared}/names/${base.key_of([version])}.txt"
     if !std.sys.Fs.exists(kept)? {
         std.sys.Fs.make_dir_all(base.above(kept))?
-        base.put(kept, base.output_of("blood map std", [paths.blood.clone(), "map", "--sig", "std"], base.above(base.above(dir)))?)?
+        // Blood wants to be in a package, whichever.
+        base.put(kept, base.output_of("blood map std", [paths.blood.clone(), "map", "--sig", "std"], base.above(dir))?)?
     }
     x.read_map(base.read(kept)?)
     x

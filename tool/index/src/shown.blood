@@ -176,6 +176,8 @@ priv fn Names.rules_of(x: Names, n: Name, c: Option<rules.Claim>, typed: bool, m
         if k.snapshot == "always" { out.rules.push("There must be an active snapshot.") }
     }
     out.rules.push(if n.sig.contains("fails {") { "It can raise an error." } else { "It raises no error." })
+    // The rest is about what C hands out. In Blood's own library the signature says all.
+    if n.full.starts_with("std.") { return }
     let given = result_of(n.sig)
     if given.starts_with("Option<") { out.rules.push("The result can be .None: C gives NULL.${match c { .Some(k) => if k.null_never_if.is_empty() { "" } else { " Never if ${std.text.join(k.null_never_if, " or ")}." }, .None => "" }}") }
     for g in x.given_away(given) {
@@ -230,7 +232,7 @@ priv fn Names.call_of(x: Names, n: Name, typed: bool, mut out: Shown) {
     let mark = if n.sig.contains("fails {") { "?" } else { "" }
     let args = [if p.moved && !dotted { "move ${p.name}" } else { p.name.clone() } for p in (if dotted { all[1..all.len()].to_vec() } else { all.clone() })]
     let call = "${if dotted { "${all[0].name}.$owner" } else { n.full.clone() }}(${std.text.join(args, ", ")})$mark"
-    let owned = x.given_away(given)
+    let owned: Vec<Given> = if n.full.starts_with("std.") { [] } else { x.given_away(given) }
     let end = if owned.is_empty() || owned[0].memory { "" } else { owned[0].line() }
     let parts = parts_of(given).len()
     let r = if parts == 1 { "r" } else if owned.is_empty() { "(${std.text.join(["r$i" for i in 1..=parts], ", ")})" } else { "(${"_, ".repeat(parts - 1)}${owned[0].name})" }

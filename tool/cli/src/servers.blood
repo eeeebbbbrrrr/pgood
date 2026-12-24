@@ -24,6 +24,9 @@ priv fn aim(p: base.Paths, words: Vec<str>, w: Where) -> Aim needs { std.sys.Fs 
         .Some(name) => {
             for r in postgres.registered(config_text(p)?)? { versions.push(r.major); usual = r.major }
             if versions.is_empty() { versions = postgres.majors(); usual = versions[versions.len() - 1] }
+            // In a project, its default, as for `pgood run`.
+            let own = try { project.find_project(w.directory ?? ".")?.settings.usual } catch { base.Stop { .. } => 0, _ => ? }
+            if versions.contains(own) { usual = own }
             postgres.named_place(p, name)?
         }
         .None => {
