@@ -27,7 +27,7 @@ Every session has to load the library: put `slow` into `session_preload_librarie
 
 About Aorta:
 
-- **A hook around something.** What stands before `h.next()?` happens before the query runs, what stands after it happens afterwards. If the query fails, the rest is skipped.
+- **A hook around something.** What stands before `h.prev()?` happens before the query runs, what stands after it happens afterwards. If the query fails, the rest is skipped.
 - **Take what you need first.** `next` uses `h` up, so `Watch` takes the query out of it before. Reading `h.queryDesc` afterwards does not compile.
 - **Notices.** `aorta.notice` sends a message to the client. It is not an error, and the query goes on.
 - **A setting with a unit.** `after` returns an `Option<std.time.Duration>`: users write `'100ms'` or `'2s'`, and nobody has to remember in what it is kept. With `off: -1` the number that means "never" is `.None`, so no code can compute with it.

@@ -29,7 +29,7 @@ pub layer OnStart: pgapi.ExecutorStart_hook needs { pgapi.Chain, pgsys.Raw } {
     fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { aorta.Error } {
         fail_at("start before")?
         seen("start")?
-        let done = h.next()?
+        let done = h.prev()?
         fail_at("start after")?
         done
     }
@@ -39,7 +39,7 @@ pub layer OnPlan: pgapi.planner_hook needs { pgapi.Chain, pgsys.Raw } {
     fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { aorta.Error } {
         fail_at("plan before")?
         seen("plan")?
-        let plan = h.next(cx)?
+        let plan = h.prev(cx)?
         fail_at("plan after")?
         plan
     }

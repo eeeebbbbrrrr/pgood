@@ -351,7 +351,7 @@ The doc comment is the short description, and its further paragraphs the long on
 
 ## 5. Hooks
 
-> **What exists** is the layer of 07, section 5.4: `h.next()` is `around`, with the compiler asking for the chain. The annotation and the other modes below are a shorter form for later, if they are still wanted.
+> **What exists** is the layer of 07, section 5.4: `h.prev()` is `around`, with the compiler asking for the chain. The annotation and the other modes below are a shorter form for later, if they are still wanted.
 
 Every hook variable in the target's headers gets an argument struct, a `Prev` type and a chain wrapper, under its C name (07, section 5.4). This section owns the four modes and what is hand-written around them.
 
@@ -959,7 +959,7 @@ The generated parts are RULES items in 07. IDs that covered them keep their numb
 | API-4 | SPI: queries with typed parameters, typed columns, statements that write | RUNTIME-W5, TYPES-W4 | **done**: the programs of the section 3 table that concern rows are refused, each for its reason; insert then count is right in a volatile function; `survey`, `expire` and `attempt` use it without `pgsys.Raw` for their queries |
 | API-4b | The rest of SPI: plans, also kept ones, cursors, results with columns known only at run time, transition tables, commit in procedures | API-4 | **done**: each function of `spi.h` has something that covers it, or a reason; a kept plan survives drop and recreate of its type; rows of an earlier batch, or from before a commit, are refused when compiling |
 | API-5 | Settings **Done** | CODEGEN-W5 | all types against `pg_settings`, contexts, check functions and `with_setting`; survives a failed load, the postmaster and parallel worker startup (`runtime/tests/src/settings.blood`) |
-| API-6 | Hooks | RULES-W6, RUNTIME-W9 | **done**, with one form in place of four modes: a layer calls `h.next()` or `h.skip()`. `tool/bindgen/tests` has a layer for each hook, from one source for five majors. Two libraries in one session are RUNTIME-W13 |
+| API-6 | Hooks | RULES-W6, RUNTIME-W9 | **done**, with one form in place of four modes: a layer calls `h.prev()` or `h.skip()`. `tool/bindgen/tests` has a layer for each hook, from one source for five majors. Two libraries in one session are RUNTIME-W13 |
 | API-7 | Triggers first; then workers, `transaction`, latches | CODEGEN-W5, RUNTIME-W6, TYPES-W7 | a worker recovers from 10,000 failed transactions without growth; restart after a trap; `triggers` example passes |
 | API-8 | `SlotWriter`, page locks and views, row writes, WAL record insertion | RULES-W5, TYPES-W7 | a page-writing example passes the recovery suite; row writes keep indexes and constraints right |
 | API-9 | Shared memory, LWLocks, atomics, `SpinCell`, `Ring` | RUNTIME-W6, CODEGEN-W5 | exact totals under `pgbench`; works without preload on 17 and later |

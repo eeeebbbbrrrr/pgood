@@ -537,12 +537,12 @@ pub struct ExecutorStart { pub queryDesc: view QueryDesc, pub eflags: i32, priv 
 pub layer OnStart: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
     fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { aorta.Error } {
         look(h.queryDesc)?
-        h.next()?
+        h.prev()?
     }
 }
 ```
 
-- **`h` can be used up once.** `h.next()` calls the hook that was there before, or `standard_ExecutorStart` if there was none, with the parameters as they are now. Most hooks have no such function (27 of 34 in 18.6). Then `next` does nothing if the hook has no result, and is `.None` if it has one, or if Postgres does work of its own only when there is no hook (`"without":"work"`). A function is a default only if it is called on no path that the hook is on: `build_joinrel_partition_info` in 19 runs after `joinrel_setup_hook` too. `h.skip()` says that the rest does not run. Doing it twice is `use_after_move`.
+- **`h` can be used up once.** `h.prev()` calls the hook that was there before, or `standard_ExecutorStart` if there was none, with the parameters as they are now. Most hooks have no such function (27 of 34 in 18.6). Then `next` does nothing if the hook has no result, and is `.None` if it has one, or if Postgres does work of its own only when there is no hook (`"without":"work"`). A function is a default only if it is called on no path that the hook is on: `build_joinrel_partition_info` in 19 runs after `joinrel_setup_hook` too. `h.skip()` says that the rest does not run. Doing it twice is `use_after_move`.
 - **`Chained` is the proof.** Only `next` and `skip` give one, so a hook that forgets the chain does not compile, also on one path. An error needs nothing: the statement ends. A hook with a result returns that instead, which in practice comes from `next`; one that lives in memory gets `cx` as a second parameter.
 - **The parameters are fields**, so one that a major adds makes no difference to a layer that does not name it: `planner_hook` is written once for 15 to 19. They have the names of the header's `typedef`.
 - A clone of `h` would go on twice. Nobody writes that by mistake, so nothing prevents it.

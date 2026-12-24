@@ -1,7 +1,7 @@
 namespace wrong
 
 pub layer OnStart: pgapi.ExecutorStrat_hook needs { pgapi.Chain } {
-    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { aorta.Error } { h.next()? }
+    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { aorta.Error } { h.prev()? }
 }
 
 // check src/wrong.blood:3:20: pgapi.ExecutorStrat_hook is not bound; did you mean pgapi.ExecutorStart_hook? [unbound_name]

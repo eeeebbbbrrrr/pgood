@@ -92,20 +92,20 @@ pub fn a_flush_under_a_weak_lock(oid: pgsys.Oid) needs { pgapi.Transaction } fai
     pgapi.Transaction.FlushRelationBuffers(r.rel())?
 }
 
-/// A hook that raises an error on one path. Nothing has to be said about the rest of the chain then.
+/// A hook that raises an error on one path. Nothing has to be said about the previous hook then.
 pub layer RaisesFirst: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
     fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { aorta.Error } {
         if h.eflags == 1 { fail aorta.Error.new(1, "no") }
-        h.next()?
+        h.prev()?
     }
 }
 /// A hook that cannot fail does not have to say that it can.
 pub layer Replaces: pgapi.ExecutorStart_hook { fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained { h.skip() } }
-/// The rest of the chain gets another number, and the plan that it makes is looked at.
+/// The previous hook gets another number, and the plan that it makes is looked at.
 pub layer Changes: pgapi.planner_hook needs { pgapi.Chain, pgapi.Fields } {
     fn call(move h: pgapi.planner, cx: pgapi.MemoryContext) -> view pgapi.PlannedStmt fails { aorta.Error } {
         h.cursorOptions += 1
-        let plan = h.next(cx)?
+        let plan = h.prev(cx)?
         if plan.get().parallelModeNeeded { fail aorta.Error.new(1, "no") }
         plan
     }

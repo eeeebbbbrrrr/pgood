@@ -34,7 +34,7 @@ pub layer Watch: pgapi.planner_hook needs { pgapi.Chain, pgapi.Fields, aorta.Log
         if kind == pgsys.CMD_DELETE && "SELF" == "left" { fail aorta.Error.new(pgsys.ERRCODE_CARDINALITY_VIOLATION, "SELF refuses to delete") }
         if kind == pgsys.CMD_UPDATE && "SELF" == "left" { let none: Vec<i32> = []; let _ = none[kind.to_u64()] }
         if kind == pgsys.CMD_INSERT { aorta.notice("SELF plans")? }
-        h.next(cx)?
+        h.prev(cx)?
     }
 }
 

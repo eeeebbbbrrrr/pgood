@@ -706,7 +706,7 @@ A guard costs four to five times a plain call. So:
 | H4 | A large single frame can skip the stack guard | Not caught. Upstream U5. |
 | H5 | Recursion without a stack check crashes | Documented: call `check_stack_depth`. Upstream U5. |
 | H6 | A function wrongly listed as nothrow jumps over Blood | The default is guarded, and the list is 12 names (01 section 7.2). |
-| H7 | Code with `std.Unsafe` can call a Postgres function by address, through a `CFn`, without a guard | Not caught. Hooks have `h.next()`, and SQL functions `cx.function`, so nothing in an extension needs it. |
+| H7 | Code with `std.Unsafe` can call a Postgres function by address, through a `CFn`, without a guard | Not caught. Hooks have `h.prev()`, and SQL functions `cx.function`, so nothing in an extension needs it. |
 | H8 | An author's own C source can throw through Blood | Include `aorta.h` and use `AORTA_WRAP`. Documented, not enforced. |
 | H9 | Raw pointers can outlive their context | Inherent in R4. `CLOBBER_FREED_MEMORY` in assert builds finds many. |
 | H10 | Blood's ownership checker is documented as incomplete | The rejection suite pins what we rely on. |

@@ -53,7 +53,7 @@ test "only the test build has the support for tests" {
     let g = try { glue([], [], true)? } catch { _ => made("") }
     assert g.exports.contains("entry_left_behind") && !made("namespace a").exports.contains("entry_left_behind")
 }
-test "a callback must not raise, and the log hook touches nothing and then calls the rest of the chain" {
+test "a callback must not raise, and the log hook touches nothing and then calls the previous one" {
     let g = made("namespace a\n@pg.callback(type: \"MemoryContextCallbackFunction\") pub fn late(at: u64) fails { E } { }\n@pg.hook(emit_log, before) pub fn log(e: u64) { }")
     assert g.c.contains("entry_aorta_callback_late(void *arg)\n{\n\tAORTA_CALLBACK(aorta_callback_late((uint64) arg));\n}")
     assert g.c.contains("entry_aorta_hook_emit_log(ErrorData *arg)\n{\n\tAORTA_LOG(aorta_hook_emit_log((uint64) arg));\n\tif (aorta_prev_emit_log)\n\t\taorta_prev_emit_log(arg);\n}")

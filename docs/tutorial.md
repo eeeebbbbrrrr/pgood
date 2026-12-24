@@ -209,14 +209,14 @@ pub layer Careful: pgapi.planner_hook needs { pgapi.Chain, pgapi.Fields, pgsys.R
         if query.commandType == pgsys.CMD_DELETE && query.jointree.read().quals.is_null() {
             fail aorta.Error.new(pgsys.ERRCODE_CARDINALITY_VIOLATION, "this deletes every row: add a WHERE clause")
         }
-        h.next(cx)?
+        h.prev(cx)?
     }
 }
 ```
 
-There is nothing to register: a `layer` for `pgapi.planner_hook` is found and installed. `h` has the parameters of Postgres's `planner`, and `h.next(cx)` goes on to the next hook or to Postgres itself.
+There is nothing to register: a `layer` for `pgapi.planner_hook` is found and installed. `h` has the parameters of Postgres's `planner`, and `h.prev(cx)` calls the previous hook, or Postgres itself if there is none.
 
-**`needs`** says what a function uses beyond its parameters. `pgapi.Chain` is the right to call the next hook, `pgapi.Fields` to read Postgres's structs, and `pgsys.Raw` to follow a bare pointer. So a signature shows what code can do, and `initials` above, which needs nothing, cannot touch the server at all. If you leave one out, the compiler names it. Take out `pgapi.Fields`:
+**`needs`** says what a function uses beyond its parameters. `pgapi.Chain` is the right to call the previous hook, `pgapi.Fields` to read Postgres's structs, and `pgsys.Raw` to follow a bare pointer. So a signature shows what code can do, and `initials` above, which needs nothing, cannot touch the server at all. If you leave one out, the compiler names it. Take out `pgapi.Fields`:
 
 <!-- do: sed 's/Chain, pgapi.Fields/Chain/' src/contacts.blood > new && mv src/contacts.blood kept && mv new src/contacts.blood -->
 ```sh
@@ -230,15 +230,15 @@ src/contacts.blood:49:21: this call needs `pgapi.Fields`, which the enclosing de
 1 mistake
 ```
 
-**`move`** means that the function takes `h` for itself, and that using it up is the end of it. `h.next` does that. So a hook that runs the planner twice does not compile. Put `h.next(cx)?` there two times:
+**`move`** means that the function takes `h` for itself, and that using it up is the end of it. `h.prev` does that. So a hook that runs the planner twice does not compile. Put `h.prev(cx)?` there two times:
 
-<!-- do: sed 's/^        h.next(cx)?$/        let plan = h.next(cx)?;&/' kept | tr ';' '\n' > src/contacts.blood -->
+<!-- do: sed 's/^        h.prev(cx)?$/        let plan = h.prev(cx)?;&/' kept | tr ';' '\n' > src/contacts.blood -->
 ```sh
 aorta check
 ```
 ```text
 src/contacts.blood:55:9: use of moved value `h` [use_after_move]
-  55 |         h.next(cx)?
+  55 |         h.prev(cx)?
      |         ^
   src/contacts.blood:54:20: `h` moved here
   hint: use `h` before that. Text, a list and the like can also be moved as a copy, `h.clone()`. What stands for something of Postgres has no copy, and is gone once it is closed or freed

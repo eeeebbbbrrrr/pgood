@@ -22,7 +22,7 @@ pub layer Hide: pgapi.planner_hook needs { pgapi.Chain, pgapi.Transaction, pgapi
             let mark = Mark { column: text(c"deleted_at") }
             let _ = visit(std.ffi.MutPtr.from_raw(h.parse.raw().raw()), mut mark)?
         }
-        h.next(cx)?
+        h.prev(cx)?
     }
 }
 

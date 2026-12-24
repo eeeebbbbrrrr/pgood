@@ -22,12 +22,12 @@ pub layer Ask: pgapi.shmem_request_hook needs { Settings, pgapi.Chain, pgapi.Bac
         let here = aorta.here()
         pgapi.Backend.RequestAddinShmemSpace(pgapi.Backend.hash_estimate_size(Settings.max().to_i64(), std.mem.size_of<Counter>())?)?
         pgapi.Backend.RequestNamedLWLockTranche(pgapi.CString.lent(here, text(c"hits")), 1)?
-        h.next()?
+        h.prev()?
     }
 }
 pub layer Make: pgapi.shmem_startup_hook needs { Settings, pgapi.Chain, pgsys.Raw } {
     fn call(move h: pgapi.shmem_startup) -> pgapi.Chained fails { aorta.Error } {
-        let done = h.next()?
+        let done = h.prev()?
         let _ = found()?
         done
     }

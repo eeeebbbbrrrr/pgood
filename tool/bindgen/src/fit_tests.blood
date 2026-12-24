@@ -126,7 +126,7 @@ test "a contract that does not fit the headers is not used" {
         let typed: Vec<str> = []
         for l in api.lines() { if l.starts_with("    fn ") && l.ends_with(";") { typed.push(l[7..l.find("(") ?? 7].clone()) } }
         typed.sort()
-        assert typed == ["MemoryContext", "Scan", "Thing", "backported", "backported_hook_next", "call", "call", "holds", "keeper", "newcomer", "renamed", "same", "same_hook_next", "scan_begin", "scan_copy", "scan_end", "scan_use"]
+        assert typed == ["MemoryContext", "Scan", "Thing", "backported", "backported_hook_prev", "call", "call", "holds", "keeper", "newcomer", "renamed", "same", "same_hook_prev", "scan_begin", "scan_copy", "scan_end", "scan_use"]
         assert api.contains("pub service same_hook {") && api.contains("pub service backported_hook {") && api.contains("pub struct same { pub a: view Thing, priv before_: Before }")
         assert api.contains("fn backported(a: Thing) -> bool")
         assert api.contains("What is said of it was read in Postgres 19.\n") && api.contains("fn newcomer(a: Thing)")

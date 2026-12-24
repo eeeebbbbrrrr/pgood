@@ -82,7 +82,7 @@ priv fn Glue.add_init(mut g: Glue, define: str, own: Option<source.Export>, hook
     g.exports.push("_PG_init")
 }
 
-/// What Postgres calls through a pointer. The rest of a hook's chain runs when Blood has returned.
+/// What Postgres calls through a pointer. The previous hook is called when Blood has returned.
 priv fn Glue.add_callback(mut g: Glue, i: source.Export) {
     let symbol = i.symbol()
     let log = i.role == .LogHook

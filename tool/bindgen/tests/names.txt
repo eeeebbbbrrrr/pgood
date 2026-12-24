@@ -616,7 +616,7 @@ CleanQuerytext: 15 16 17 18 19
 ClearBufferTag: 16 17 18 19
 ClearTimeZoneAbbrevCache: 18 19
 ClientAuthentication: 15 16 17 18 19
-ClientAuthentication_hook_next: 15 16 17 18 19
+ClientAuthentication_hook_prev: 15 16 17 18 19
 ClosePipeStream: 15 16 17 18 19
 ClosePostmasterPorts: 15 16 17 18 19
 CloseTransientFile: 15 16 17 18 19
@@ -1521,16 +1521,16 @@ ExecuteQuery: 15 16 17 18 19
 ExecuteRecoveryCommand: 15 16 17 18 19
 ExecuteTruncate: 15 16 17 18 19
 ExecuteTruncateGuts: 15 16 17 18 19
-ExecutorCheckPerms_hook_next: 15 16 17 18 19
+ExecutorCheckPerms_hook_prev: 15 16 17 18 19
 ExecutorEnd: 15 16 17 18 19
-ExecutorEnd_hook_next: 15 16 17 18 19
+ExecutorEnd_hook_prev: 15 16 17 18 19
 ExecutorFinish: 15 16 17 18 19
-ExecutorFinish_hook_next: 15 16 17 18 19
+ExecutorFinish_hook_prev: 15 16 17 18 19
 ExecutorRewind: 15 16 17 18 19
 ExecutorRun: 15 16 17 18 19
-ExecutorRun_hook_next: 15 16 17 18 19
+ExecutorRun_hook_prev: 15 16 17 18 19
 ExecutorStart: 15 16 17 18 19
-ExecutorStart_hook_next: 15 16 17 18 19
+ExecutorStart_hook_prev: 15 16 17 18 19
 ExitParallelMode: 15 16 17 18 19
 ExpandedRecordGetDatum: 15 16 17 18 19
 ExpandedRecordGetRODatum: 15 16 17 18 19
@@ -1546,7 +1546,7 @@ ExplainEndOutput: 15 16 17 18 19
 ExplainExecuteQuery: 15 16 17 18 19
 ExplainIndentText: 18 19
 ExplainOnePlan: 15 16 17 18 19
-ExplainOneQuery_hook_next: 15 16 17 18 19
+ExplainOneQuery_hook_prev: 15 16 17 18 19
 ExplainOneUtility: 15 16 17 18 19
 ExplainOpenGroup: 15 16 17 18 19
 ExplainOpenSetAsideGroup: 18 19
@@ -3117,7 +3117,7 @@ ProcessSyncingTablesForApply: 19
 ProcessSyncingTablesForSync: 19
 ProcessUtility: 15 16 17 18 19
 ProcessUtilityForAlterTable: 15 16 17 18 19
-ProcessUtility_hook_next: 15 16 17 18 19
+ProcessUtility_hook_prev: 15 16 17 18 19
 ProcessWalRcvInterrupts: 15 16 17
 PromoteIsTriggered: 15 16 17 18 19
 PruneCxtStateIdx: 15 16 17 18 19
@@ -5080,7 +5080,7 @@ build_partition_pathkeys: 15 16 17 18 19
 build_physical_tlist: 15 16 17 18 19
 build_reloptions: 15 16 17 18 19
 build_simple_rel: 15 16 17 18 19
-build_simple_rel_hook_next: 19
+build_simple_rel_hook_prev: 19
 build_sorted_items: 15 16 17 18 19
 build_statistic_tuple: 19
 buildint2vector: 15 16 17 18 19
@@ -5183,7 +5183,7 @@ check_object_ownership: 15 16 17 18 19
 check_of_type: 15 16 17 18 19
 check_on_shmem_exit_lists_are_empty: 15 16 17 18 19
 check_output_plugin_libraries: 16 17 18 19
-check_password_hook_next: 15 16 17 18 19
+check_password_hook_prev: 15 16 17 18 19
 check_primary_slot_name: 16 17 18 19
 check_random_seed: 15 16 17 18 19
 check_recovery_prefetch: 15 16 17 18 19
@@ -5407,7 +5407,7 @@ create_sort_path: 15 16 17 18 19
 create_tablefuncscan_path: 15 16 17 18 19
 create_tidscan_paths: 15 16 17 18 19
 create_unique_path: 15 16 17 18 19
-create_upper_paths_hook_next: 15 16 17 18 19
+create_upper_paths_hook_prev: 15 16 17 18 19
 create_upper_unique_path: 15 16 17 18
 create_valuesscan_path: 15 16 17 18 19
 create_windowagg_path: 17 18 19
@@ -5621,7 +5621,7 @@ ec_clear_derived_clauses: 18
 eclass_member_iterator_next: 18 19
 eclass_useful_for_merging: 15 16 17 18 19
 elog_node_display: 15 16 17 18 19
-emit_log_hook_next: 15 16 17 18 19
+emit_log_hook_prev: 15 16 17 18 19
 enable_startup_progress_timeout: 15 16 17 18 19
 enable_timeout_after: 15 16 17 18 19
 enable_timeout_at: 15 16 17 18 19
@@ -5706,10 +5706,10 @@ expanded_record_set_field: 15 16 17 18 19
 expanded_record_set_field_internal: 15 16 17 18 19
 expanded_record_set_fields: 15 16 17 18 19
 expanded_record_set_tuple: 15 16 17 18 19
-explain_get_index_name_hook_next: 15 16 17 18 19
-explain_per_node_hook_next: 18 19
-explain_per_plan_hook_next: 18 19
-explain_validate_options_hook_next: 18 19
+explain_get_index_name_hook_prev: 15 16 17 18 19
+explain_per_node_hook_prev: 18 19
+explain_per_plan_hook_prev: 18 19
+explain_validate_options_hook_prev: 18 19
 explicit_bzero: 15 16 17 18 19
 exprCollation: 15 16 17 18 19
 exprInputCollation: 15 16 17 18 19
@@ -5858,7 +5858,7 @@ float_underflow_error: 15 16 17 18 19
 float_underflow_error_ext: 19
 float_zero_divide_error: 15 16 17 18 19
 float_zero_divide_error_ext: 19
-fmgr_hook_next: 15 16 17 18 19
+fmgr_hook_prev: 15 16 17 18 19
 fmgr_info: 15 16 17 18 19
 fmgr_info_copy: 15 16 17 18 19
 fmgr_info_cxt: 15 16 17 18 19
@@ -5970,7 +5970,7 @@ get_appendrel_parampathinfo: 15 16 17 18 19
 get_array_iter: 15 16 17 18 19
 get_array_type: 15 16 17 18 19
 get_attavgwidth: 15 16 17 18 19
-get_attavgwidth_hook_next: 15 16 17 18 19
+get_attavgwidth_hook_prev: 15 16 17 18 19
 get_attgenerated: 15 16 17 18 19
 get_attname: 15 16 17 18 19
 get_attnum: 15 16 17 18 19
@@ -6086,7 +6086,7 @@ get_index_isclustered: 15 16 17 18 19
 get_index_isreplident: 15 16 17 18 19
 get_index_isvalid: 15 16 17 18 19
 get_index_ref_constraints: 15 16 17 18 19
-get_index_stats_hook_next: 15 16 17 18 19
+get_index_stats_hook_prev: 15 16 17 18 19
 get_inet: 15 16 17 18 19
 get_instr_time: 15 16 17 18 19
 get_int2vector: 15 16 17 18 19
@@ -6218,10 +6218,10 @@ get_relation_constraint_oid: 15 16 17 18 19
 get_relation_data_width: 15 16 17 18 19
 get_relation_idx_constraint_oid: 15 16 17 18 19
 get_relation_info: 15 16 17 18 19
-get_relation_info_hook_next: 15 16 17 18
+get_relation_info_hook_prev: 15 16 17 18
 get_relation_notnullatts: 19
 get_relation_policy_oid: 15 16 17 18 19
-get_relation_stats_hook_next: 15 16 17 18 19
+get_relation_stats_hook_prev: 15 16 17 18 19
 get_relkind_objtype: 15 16 17 18 19
 get_relname_relid: 15 16 17 18 19
 get_relopt_enum_elt_def: 15 16 17 18 19
@@ -6838,11 +6838,11 @@ j2day: 15 16 17 18 19
 join_clause_is_movable_into: 15 16 17 18 19
 join_clause_is_movable_to: 15 16 17 18 19
 join_path_components: 15 16 17 18 19
-join_path_setup_hook_next: 19
-join_search_hook_next: 15 16 17 18 19
+join_path_setup_hook_prev: 19
+join_search_hook_prev: 15 16 17 18 19
 join_search_one_level: 15 16 17 18 19
 join_selectivity: 15 16 17 18 19
-joinrel_setup_hook_next: 19
+joinrel_setup_hook_prev: 19
 json_build_array_worker: 17 18 19
 json_build_object_worker: 17 18 19
 json_categorize_type: 17 18 19
@@ -6894,7 +6894,7 @@ lcons_int: 15 16 17 18 19
 lcons_int_from_none: 15 16 17 18 19
 lcons_oid: 15 16 17 18 19
 lcons_oid_from_none: 15 16 17 18 19
-ldap_password_hook_next: 16 17 18 19
+ldap_password_hook_prev: 16 17 18 19
 left_oper: 15 16 17 18 19
 lent_addrinfo: 15 16 17 18 19
 lent_addrinfo_array: 15 16 17 18 19
@@ -7438,7 +7438,7 @@ my_log2: 15 16 17 18
 name_matches_visible_ENR: 15 16 17 18 19
 namestrcmp: 15 16 17 18 19
 namestrcpy: 15 16 17 18 19
-needs_fmgr_hook_next: 15 16 17 18 19
+needs_fmgr_hook_prev: 15 16 17 18 19
 negate_clause: 15 16 17 18 19
 newNode: 17 18 19
 new_object_addresses: 15 16 17 18 19
@@ -7467,8 +7467,8 @@ numeric_normalize: 15 16 17 18 19
 numeric_out_sci: 15 16 17 18 19
 numeric_sub_opt_error: 15 16 17 18
 numeric_sub_safe: 19
-object_access_hook_next: 15 16 17 18 19
-object_access_hook_str_next: 15 16 17 18 19
+object_access_hook_prev: 15 16 17 18 19
+object_access_hook_str_prev: 15 16 17 18 19
 object_aclcheck: 16 17 18 19
 object_aclcheck_ext: 17 18 19
 object_address_present: 15 16 17 18 19
@@ -7896,10 +7896,10 @@ pg_popcount64: 15 16 17 18 19
 pg_popcount: 15 16 17 18 19
 pg_popcount_masked: 17 18 19
 pg_popcount_masked_optimized: 17
-pg_popcount_masked_optimized_next: 18 19
+pg_popcount_masked_optimized_prev: 18 19
 pg_popcount_masked_portable: 19
 pg_popcount_optimized: 17
-pg_popcount_optimized_next: 18 19
+pg_popcount_optimized_prev: 18 19
 pg_popcount_portable: 19
 pg_preadv: 17 18 19
 pg_prevent_errno_in_scope: 15 16 17 18 19
@@ -8355,17 +8355,17 @@ plain_crypt_verify: 15 16 17 18 19
 plan_cluster_use_sort: 15 16 17 18 19
 plan_create_index_workers: 15 16 17 18 19
 planner: 15 16 17 18 19
-planner_hook_next: 15 16 17 18 19
+planner_hook_prev: 15 16 17 18 19
 planner_rt_fetch: 15 16 17 18 19
-planner_setup_hook_next: 19
-planner_shutdown_hook_next: 19
+planner_setup_hook_prev: 19
+planner_shutdown_hook_prev: 19
 planner_subplan_get_plan: 15 16 17 18 19
 planstate_tree_walker_impl: 16 17 18 19
 pnstrdup: 15 16 17 18 19
 pointer_to: 15 16 17 18 19
 populate_compact_attribute: 18 19
 populate_isnull_array: 19
-post_parse_analyze_hook_next: 15 16 17 18 19
+post_parse_analyze_hook_prev: 15 16 17 18 19
 postmaster_child_launch: 17 18 19
 pprint: 15 16 17 18 19
 pq_beginmessage: 15 16 17 18 19
@@ -8888,8 +8888,8 @@ rewrite_heap_dead_tuple: 15 16 17 18 19
 rewrite_heap_tuple: 15 16 17 18 19
 rmtree: 15 16 17 18 19
 roleSpecsToIds: 15 16 17 18 19
-row_security_policy_hook_permissive_next: 15 16 17 18 19
-row_security_policy_hook_restrictive_next: 15 16 17 18 19
+row_security_policy_hook_permissive_prev: 15 16 17 18 19
+row_security_policy_hook_restrictive_prev: 15 16 17 18 19
 rowcomparesel: 15 16 17 18 19
 rt_fetch: 15 16 17 18 19
 run_ssl_passphrase_command: 15 16 17 18 19
@@ -9361,7 +9361,7 @@ set_errcontext_domain: 15 16 17 18 19
 set_fn_opclass_options: 15 16 17 18 19
 set_foreign_size_estimates: 15 16 17 18 19
 set_function_size_estimates: 15 16 17 18 19
-set_join_pathlist_hook_next: 15 16 17 18 19
+set_join_pathlist_hook_prev: 15 16 17 18 19
 set_joinrel_size_estimates: 15 16 17 18 19
 set_max_safe_fds: 15 16 17 18 19
 set_namedtuplestore_size_estimates: 15 16 17 18 19
@@ -9375,7 +9375,7 @@ set_ps_display: 15 16 17 18 19
 set_ps_display_remove_suffix: 16 17 18 19
 set_ps_display_suffix: 16 17 18 19
 set_ps_display_with_len: 16 17 18 19
-set_rel_pathlist_hook_next: 15 16 17 18 19
+set_rel_pathlist_hook_prev: 15 16 17 18 19
 set_result_size_estimates: 15 16 17 18 19
 set_sa_opfuncid: 15 16 17 18 19
 set_sentinel: 15 16 17 18 19
@@ -9422,10 +9422,10 @@ shm_toc_lookup: 15 16 17 18 19
 shmem_exit: 15 16 17 18 19
 shmem_hash_attach: 19
 shmem_hash_init: 19
-shmem_request_hook_next: 15 16 17 18 19
+shmem_request_hook_prev: 15 16 17 18 19
 shmem_slru_attach: 19
 shmem_slru_init: 19
-shmem_startup_hook_next: 15 16 17 18 19
+shmem_startup_hook_prev: 15 16 17 18 19
 show_effective_wal_level: 19
 show_in_hot_standby: 16 17 18 19
 show_random_seed: 15 16 17 18 19

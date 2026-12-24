@@ -1,7 +1,7 @@
 namespace wrong
 
 layer OnStart: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
-    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { aorta.Error } { h.next()? }
+    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { aorta.Error } { h.prev()? }
 }
 
 // check src/wrong.blood:3:1: `wrong.OnStart` must be `pub`: the code that aorta writes for it is in another package [PG0108]

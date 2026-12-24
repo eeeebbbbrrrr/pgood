@@ -546,7 +546,7 @@ Not bound: macros that declare something, change the flow of control or take the
 
 ### 7.4 Calling and supplying function pointers
 
-- **Calling one** can throw, so it needs a guard. A hook's previous value is called by `h.next()` (07 section 5.4). For other pointers there is no guarded call.
+- **Calling one** can throw, so it needs a guard. A hook's previous value is called by `h.prev()` (07 section 5.4). For other pointers there is no guarded call.
 - **Supplying one**: an author writes a layer, and glue generates the C entry point (07 sections 5.4 and 5.5).
 - **SQL-callable builtins** (`int4pl` and about 2,960 others) have no wrapper. `cx.function("pg_catalog.int4pl(int4, int4)")` calls them by name (03).
 
@@ -682,7 +682,7 @@ P9 is answered: the parser reads all type strings of five majors, and the whole 
 | BINDINGS-W9 | Macros with arguments as functions, with types from clang | W6, W10 | **done**: each macro that contrib, `src/pl` and the test modules use is bound on every major that has it, or `aorta show` names what takes its place |
 | BINDINGS-W10 | What a new release of Postgres changes | W4 | **done** by the diff of `rules/contracts.jsonl`, which has every function of five majors (9.1) |
 | BINDINGS-W11 | Cache, key and `[bindings]` | W6, TOOLING-6 | **done**: servers with and without assertions never share bindings; a project adds a header and the types of its macro, and a change of the header is seen |
-| BINDINGS-W12 | Function-pointer callers, `Builtins` | W6 | **dropped**: a previous hook is called by `h.next()`, and an SQL function by name with `cx.function` |
+| BINDINGS-W12 | Function-pointer callers, `Builtins` | W6 | **dropped**: a previous hook is called by `h.prev()`, and an SQL function by name with `cx.function` |
 | BINDINGS-W13 | Linux | W6 | **done** on x86-64: P1 and P7 are closed, with apt and yum packages. On arm64 P1 is closed, and no distribution's own package was tried. A server package does not bring ICU's headers: without them `icu_to_uchar` and `icu_from_uchar` are left out from 17 on, with a warning. Ubuntu's 16.16 has a function that others have from 17 on, `HandleRecoveryConflictInterrupt`. It is bound with the contract of 17, and one test of ours fails there, because its list of names does not know that package |
 | BINDINGS-W14 | What is not bound, and why | W10 | `aorta show NAME` knows every name of the headers: it prints the C definition, the reason, and what takes its place (`rules/instead.txt`). **Done** |
 

@@ -94,11 +94,12 @@ fn Module.outside(m: Module, text: str) -> str {
     out
 }
 
-/// What a hook gets: its parameters, and the rest of the chain. `next` uses it up, so nobody goes on twice. A hook without
-/// a result has to return the proof that it went on, or said that it does not.
+/// What a hook gets: its parameters, and the previous hook. Hooks are a chain: the last one installed is called first, and
+/// calls the one that was there before it. `prev` uses `h` up, so nobody calls it twice. A hook without a result has to
+/// return the proof that it called it, or said that it does not.
 ///
-/// If nothing was there before and Postgres has no function for that case, there is nothing to call. What Postgres does then
-/// is for the author to say wherever that is more than nothing, so `next` gives an `Option`.
+/// If there is no previous hook and Postgres has no function for that case, there is nothing to call. What Postgres does then
+/// is for the author to say wherever that is more than nothing, so `prev` gives an `Option`.
 priv fn chain_of(base: str, k: rules.CallbackClaim, o: Operation, fields: Vec<str>, answer: str, raises: bool) -> str {
     let (declared, given, taken, passed) = ("", "", "", "")
     for i in 0..fields.len() {
@@ -110,16 +111,16 @@ priv fn chain_of(base: str, k: rules.CallbackClaim, o: Operation, fields: Vec<st
         taken.push(", $name")
     }
     let cx = if o.in_context { ", cx: MemoryContext" } else { "" }
-    let out = "/// The parameters of a hook, and what ran here before${if k.without == "never" { ", which may be the function that Postgres starts with" } else if k.default == "" { ", if anything did" } else { ", or `${k.default}`" }}.\npub struct $base { ${declared}priv before_: Before }\n"
+    let out = "/// The parameters of a hook, and the previous hook${if k.without == "never" { ", which may be the function that Postgres starts with" } else if k.default == "" { ", if there is one" } else { ", or `${k.default}`" }}.\npub struct $base { ${declared}priv before_: Before }\n"
     out.push("pub fn ${method(base, "given")}(before_: u64$given) -> $base needs { pgsys.Raw } { $base { before_: Before { p: std.ffi.MutPtr.from_raw(before_) }$taken } }\n")
     let call = "Chain.${o.name}(move before_$passed)${if raises { "?" } else { "" }}"
     let alone = k.default == "" && k.without != "never"
     let choice = alone && (answer != "Chained" || k.without == "work")
     let gives = if choice { "Option<$answer>" } else { answer.clone() }
-    let why = if !alone { "" } else if !choice { "/// If nothing ran here before, this does nothing.\n" } else if answer == "Chained" { "/// `.None` if nothing ran here before. Postgres would do work of its own then, which a hook replaces: do it, and return\n/// `Chained.by_hand()`.\n" } else { "/// `.None` if nothing ran here before: say what the answer is then.\n" }
+    let why = if !alone { "" } else if !choice { "/// If there is no previous hook, this does nothing.\n" } else if answer == "Chained" { "/// `.None` if there is no previous hook. Postgres would do work of its own then, which a hook replaces: do it, and return\n/// `Chained.by_hand()`.\n" } else { "/// `.None` if nothing ran here before: say what the answer is then.\n" }
     if answer == "Chained" { call.push("\n    ${if choice { ".Some(Chained { went_on: true })" } else { "Chained { went_on: true }" }}") } else if choice { call = ".Some($call)" }
     if alone { call = "if before_.p.is_null() { return ${if choice { ".None" } else { "Chained { went_on: true }" }} }\n    $call" }
-    out.push("/// Runs the rest, with the parameters as they are now.\n${why}pub fn $base.next(move h: $base$cx) -> $gives${if o.in_context { " from { cx }" } else { "" }} needs { Chain }${if raises { " fails { aorta.Error }" } else { "" }} {\n    let $base { before_$taken } = move h\n    $call\n}\n")
+    out.push("/// Calls the previous hook, with the parameters as they are now.\n${why}pub fn $base.prev(move h: $base$cx) -> $gives${if o.in_context { " from { cx }" } else { "" }} needs { Chain }${if raises { " fails { aorta.Error }" } else { "" }} {\n    let $base { before_$taken } = move h\n    $call\n}\n")
     if answer == "Chained" { out.push("/// This hook does all of the work, and nothing else runs.\npub fn $base.skip(move h: $base) -> Chained { Chained { went_on: false } }\n") }
     out
 }
@@ -141,7 +142,7 @@ fn Module.callbacks(mut m: Module, s: Install, h: headers.Model, f: headers.Fact
     let text = ""
     for (service, body) in out.services { text.push("pub service $service {\n$body}\n") }
     for t in tables { text.push("/// Puts the functions of this extension into the table. The other members are the author's.\npub service ${t}_table { fn fill(r: pgsys.${ident(t)}) -> pgsys.${ident(t)}; }\n") }
-    if out.before != "" { text.push("/// What a hook hides.\npub struct Before { priv p: std.ffi.MutPtr<()> }\n/// The rest of a hook's chain ran, or was left out on purpose.\npub struct Chained { priv went_on: bool }\n/// For a hook that did what Postgres does if there is none.\npub fn Chained.by_hand() -> Chained { Chained { went_on: true } }\n") }
+    if out.before != "" { text.push("/// What a hook hides.\npub struct Before { priv p: std.ffi.MutPtr<()> }\n/// The previous hook was called, or left out on purpose.\npub struct Chained { priv went_on: bool }\n/// For a hook that did what Postgres does if there is none.\npub fn Chained.by_hand() -> Chained { Chained { went_on: true } }\n") }
     text.push(out.before)
     (text, out.pieces.clone())
 }
@@ -158,7 +159,7 @@ fn Module.callback(mut m: Module, s: Install, h: headers.Model, f: headers.Facts
     if k.kind == "member" && table == "" { return "C has no name for its table" }
     let hook = k.kind == "hook"
     let raises = k.error == "may"
-    let o = Operation { service: 2, name: "${name}_next", function: "call_$name", throws: raises, gives: [Give.Given(0)] }
+    let o = Operation { service: 2, name: "${name}_prev", function: "call_$name", throws: raises, gives: [Give.Given(0)] }
     let notes: Vec<str> = ["`${k.c_type}`"]
     let (wires, c_wires, c_named, c_given): (Vec<str>, Vec<str>, Vec<str>, Vec<str>) = ([], [], [], [])
     // Statements before the call, what the call gets, and statements after it.

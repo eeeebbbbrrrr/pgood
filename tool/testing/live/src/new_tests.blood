@@ -173,7 +173,7 @@ test "a server that crashes at start is told at once, and a hook does not distur
         let _ = did(["check", "-C", ".try/watch"])
         let out = did(["test", "-C", ".try/watch"])
         assert out.starts_with("code(1)") && out.contains("the server crashed at start with shared_preload_libraries=watch: ") && out.contains("0 passed, 1 not run")
-        write(code, "namespace watch\npub layer Watch: pgapi.ExecutorRun_hook needs { pgapi.Chain } { fn call(move h: pgapi.ExecutorRun) -> pgapi.Chained fails { aorta.Error } { h.next()? } }\n@pg.test pub fn t() { assert true }\n")
+        write(code, "namespace watch\npub layer Watch: pgapi.ExecutorRun_hook needs { pgapi.Chain } { fn call(move h: pgapi.ExecutorRun) -> pgapi.Chained fails { aorta.Error } { h.prev()? } }\n@pg.test pub fn t() { assert true }\n")
         std.test.expect(if did(["test", "-C", ".try/watch"]).contains("server   1 passed") { "passed" } else { did(["test", "-C", ".try/watch"]) }, "passed")
     }
 }

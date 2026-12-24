@@ -1,7 +1,7 @@
 namespace wrong
 
 pub layer OnStart: pgapi.ExecutorStart_hook {
-    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { aorta.Error } { h.next()? }
+    fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { aorta.Error } { h.prev()? }
 }
 
 // check src/wrong.blood:4:83: this call needs `pgapi.Chain`, which the enclosing definition does not hold — write `needs { pgapi.Chain }` on it, or provide it at the root [service_wiring]

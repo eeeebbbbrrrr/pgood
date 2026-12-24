@@ -23,14 +23,14 @@ UPDATE 2
 About Aorta:
 
 - **Hooks.** `pub layer Careful: pgapi.planner_hook` is all it takes. Aorta writes the C function that Postgres calls and installs it. [More about hooks](../../docs/callbacks.md).
-- **A hook cannot forget the others.** `h.next(cx)?` runs the hook that was there before, or Postgres's own planner. Calling it twice does not compile. The hook must return a plan, and this is where one comes from, so it cannot be left out by mistake.
+- **A hook cannot forget the others.** `h.prev(cx)?` calls the previous hook, or Postgres's own planner. Calling it twice does not compile. The hook must return a plan, and this is where one comes from, so it cannot be left out by mistake.
 - **Postgres's own structs and lists.** The statement is Postgres's `Query`. `list_length` and `list_nth` from Postgres's headers walk its `WITH` list, and `check` calls itself for each statement in it. Following a pointer inside a struct needs `pgsys.Raw`, because nothing says how long it is good.
 - **Loading a library in every session.** Nothing in SQL would load this one, so `aorta.toml` sets `session_preload_libraries` for the development server. On a server of your own, set it in `postgresql.conf`.
 
 About [Blood](https://blood-lang.org):
 
 - **Services and layers.** `planner_hook` is a service, and `Careful` is a layer that provides it. `needs` lists what the code may use.
-- **`move`.** `h.next` uses `h` up, and the compiler knows that it is gone.
+- **`move`.** `h.prev` uses `h` up, and the compiler knows that it is gone.
 - **`fails`.** Errors are in the signature. `fail` raises one, and it arrives in SQL with its SQLSTATE.
 
 ## Before you start

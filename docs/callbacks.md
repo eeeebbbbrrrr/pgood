@@ -15,25 +15,26 @@ pub layer Careful: pgapi.planner_hook needs { pgapi.Chain, pgapi.Fields, pgsys.R
         if q.commandType == pgsys.CMD_DELETE && q.jointree.read().quals.is_null() {
             fail aorta.Error.new(pgsys.ERRCODE_CARDINALITY_VIOLATION, "add a WHERE clause")
         }
-        h.next(cx)?
+        h.prev(cx)?
     }
 }
 ```
 
-- **`h` has the parameters** under their C names, and what ran here before you: the hook of another extension, or Postgres's own function.
-- **`h.next()?` runs that**, with the parameters as they are now. To change one, assign it first: `h.cursorOptions = 0`. It uses `h` up, so running it twice does not compile. To use a parameter afterwards, take it out before: `let q = h.queryDesc`.
-- **You cannot forget it.** A hook without a result returns `pgapi.Chained`, which only `h.next()` and `h.skip()` give. `skip` says that nothing else shall run. A hook with a result returns that, usually what `next` gave.
-- **Often nothing was there before.** For some hooks Postgres then has a function of its own, such as `standard_planner`, and `next` runs that. For the others the type of `h.next()` tells you what to do:
+- **Hooks are a chain.** Postgres calls the hook that was installed last, and each calls the one that was there before it. In C you keep that one in a variable such as `prev_planner`. Here `h` has it.
+- **`h` has the parameters** under their C names, and the previous hook: that of another extension, or Postgres's own function.
+- **`h.prev()?` calls the previous hook**, with the parameters as they are now. To change one, assign it first: `h.cursorOptions = 0`. It uses `h` up, so calling it twice does not compile. To use a parameter afterwards, take it out before: `let q = h.queryDesc`.
+- **You cannot forget it.** A hook without a result returns `pgapi.Chained`, which only `h.prev()` and `h.skip()` give. `skip` says that nothing else shall run. A hook with a result returns that, usually what `prev` gave.
+- **Often there is no previous hook.** For some hooks Postgres then has a function of its own, such as `standard_planner`, and `prev` calls that. For the others the type of `h.prev()` tells you what to do:
 
-  | `h.next()?` gives | If nothing was there before |
+  | `h.prev()?` gives | If there is no previous hook |
   |---|---|
   | the hook's own type | There is a function of Postgres, and it ran. Some hooks start with one, such as `ldap_password_hook`. |
   | `pgapi.Chained` | The function of Postgres ran. If it has none, nothing happens, which is what Postgres does without a hook. |
-  | `Option<T>` | `.None`: say what the answer is. `h.next()? ?? true` for `ExecutorCheckPerms_hook`, `h.next()? ?? false` for `get_relation_stats_hook`. `aorta` does not guess, because it is not always false or 0. |
+  | `Option<T>` | `.None`: say what the answer is. `h.prev()? ?? true` for `ExecutorCheckPerms_hook`, `h.prev()? ?? false` for `get_relation_stats_hook`. `aorta` does not guess, because it is not always false or 0. |
   | `Option<pgapi.Chained>` | `.None`: Postgres would do work of its own, which a hook replaces. Do that work, and return `pgapi.Chained.by_hand()`. So far only `ExplainOneQuery_hook` in 15 and 16. |
 
-  The comment above `next` in the generated `pgapi.blood` says which it is.
-- **An error of the hook before you goes on to Postgres**, also in a hook that may raise none of its own.
+  The comment above `prev` in the generated `pgapi.blood` says which it is.
+- **An error of the previous hook goes on to Postgres**, also in a hook that may raise none of its own.
 - **An error needs no care.** Use `fail` or `?` anywhere. The statement ends with your error, and the rest does not run.
 - **To point at a place in the statement**, for a callback that has the `ParseState`: `fail aorta.Error.new(state, "..").located(p, pgsys.exprLocation(e)?)?`.
 - `cx` is the memory that is current at the call. It is there when the result lives in memory.
@@ -43,7 +44,7 @@ A hook without a result, which does something afterwards:
 ```blood
 pub layer OnStart: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
     fn call(move h: pgapi.ExecutorStart) -> pgapi.Chained fails { aorta.Error } {
-        let done = h.next()?
+        let done = h.prev()?
         look_around()?
         done
     }
