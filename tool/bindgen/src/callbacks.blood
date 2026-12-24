@@ -86,7 +86,7 @@ fn Module.outside(m: Module, text: str) -> str {
         let start = i
         while i < text.len() && (std.text.is_ascii_alnum(text.byte(i)) || text.byte(i) == '_' || text.byte(i) == '#') { i += 1 }
         let word = text[start..i].clone()
-        let own = m.used.contains(word) || m.kinds.contains(word) || m.begun.contains(word)
+        let own = word == "Lasting" || m.used.contains(word) || m.kinds.contains(word) || m.begun.contains(word)
         let is_name = i < text.len() && text.byte(i) == ':' || start > 0 && text.byte(start - 1) == '.'
         out.push(if own && !is_name { "pgapi.$word" } else { word })
         if i < text.len() { out.push(text[i..i + 1]); i += 1 }

@@ -79,7 +79,7 @@ priv fn result_of(sig: str) -> str {
 /// `Table` of `Option<Table<L>>`, `view Table` and `Exclusive<Table>`.
 priv fn core_of(typ: str) -> str {
     let t = typ.clone()
-    for w in ["Option<", "view ", "Exclusive<"] { if t.starts_with(w) { t = t[w.len()..t.len()].clone() } }
+    for w in ["Option<", "view ", "Exclusive<", "Handle<"] { if t.starts_with(w) { t = t[w.len()..t.len()].clone() } }
     let end: u64 = 0
     while end < t.len() && (source.word_byte(t.byte(end)) || t.byte(end) == '.') { end += 1 }
     t[0..end].clone()

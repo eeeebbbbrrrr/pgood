@@ -258,11 +258,10 @@ priv fn Flow.addresses_in(f: Flow, name: str) -> Set<str> {
     out
 }
 
-/// Parameter `p`, the addresses computed from it, and what else is NULL where it is: a conversion, what a function returns
+/// The pointer `name`, the addresses computed from it, and what else is NULL where it is: a conversion, what a function returns
 /// that returns its argument, and a merge that it comes into from a block in `open`. With each is the value that a test would
 /// be of: an address is good if what it was computed from is.
-priv fn Flow.handed_on(f: Flow, p: u64, open: Option<Set<u64>>) -> Vec<(str, str)> {
-    let name = f.body.params[p]
+fn Flow.handed_on(f: Flow, name: str, open: Option<Set<u64>>) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     let queue: Vec<(str, str)> = [(name.clone(), name.clone())]
     while (try queue.pop()).ok() is .Some((value, tested)) {
@@ -462,7 +461,7 @@ pub fn Flow.unavoidable(f: Flow) -> Vec<bool> {
     out
 }
 
-priv fn Flow.returns(f: Flow, block: u64) -> bool { f.ends[block] }
+fn Flow.returns(f: Flow, block: u64) -> bool { f.ends[block] }
 
 priv fn Flow.reaches_return_without(f: Flow, avoid: u64) -> bool {
     if avoid == 0 { return false }
@@ -505,11 +504,18 @@ pub fn Flow.null_points(f: Flow) -> Vec<NullPoint> {
 }
 
 /// The blocks that control can reach if parameter `p` is zero, or is not.
-priv fn Flow.reachable_if(f: Flow, p: u64, value: bool) -> Set<u64> {
-    let name = f.body.params[p]
-    let closed = (if value { f.zero.lookup(name) } else { f.nonzero.lookup(name) }) ?? []
+fn Flow.reachable_if(f: Flow, p: u64, value: bool) -> Set<u64> {
     let seen: Set<u64> = Set.new()
     seen.insert(0)
+    for (_, to) in f.ways_if(p, value) { seen.insert(to) }
+    seen
+}
+
+/// The edges that control can take then.
+fn Flow.ways_if(f: Flow, p: u64, value: bool) -> Vec<(u64, u64)> {
+    let name = f.body.params[p]
+    let closed = (if value { f.zero.lookup(name) } else { f.nonzero.lookup(name) }) ?? []
+    let ways: Vec<(u64, u64)> = []
     // Where control goes can depend on where it came from: the end of a loop over a list is one block for "there is no list"
     // and for "this was the last", and clang writes the difference as a phi.
     let came: Set<(u64, u64)> = Set.new()
@@ -518,11 +524,86 @@ priv fn Flow.reachable_if(f: Flow, p: u64, value: bool) -> Set<u64> {
         let only = f.only_way(from, b, name, value)
         for n in f.next[b] {
             if closed.contains((b, n)) || only is .Some(o) && o != n || !came.insert((b, n)) { continue }
-            seen.insert(n)
+            ways.push((b, n))
             queue.push((b, n))
         }
     }
-    seen
+    ways
+}
+
+/// Whether all that the function does with NULL for parameter `p` is to give back the code of an error: it calls nothing, and
+/// writes a code into a global, as SPI does, or returns one. A number that is no code comes out of functions that compute what
+/// they return: `bms_prev_member` returns -2 for an empty set, and at the end of any other.
+priv fn Flow.refuses(f: Flow, p: u64) -> bool {
+    let name = f.body.params[p]
+    if f.names.len() == 0 { return false }
+    let ways = f.ways_if(p, false)
+    let open: Set<u64> = Set.new()
+    open.insert(0)
+    for (_, to) in ways { open.insert(to) }
+    let wrote = false
+    for b in open.items_view() {
+        for i in f.first[b]..f.first[b + 1] {
+            let text = f.body.instructions[i].text
+            if parse_call(text) is .Some(call) {
+                if call.callee is .Named(callee) && callee.starts_with("llvm.") && !callee.starts_with("llvm.mem") { continue }
+                return false
+            }
+            let op = op_of(text).to_owned()
+            if !op.starts_with("store ") { continue }
+            let args = rules.split_args(op)
+            if !arg_value(args[1]).starts_with("@") { return false }
+            let from = [w.0 for w in ways if w.1 == b]
+            if from.is_empty() { from.push(b) }
+            if !from.all({ w => (try std.num.parse_i64(f.settled_after(arg_value(args[0]), w, b, name))).ok() is .Some(n) && n != 0 }) { return false }
+            wrote = true
+        }
+    }
+    let returned = false
+    let coded = true
+    for (from, b) in ways {
+        if !f.returns(b) { continue }
+        returned = true
+        let text = f.body.instructions[f.first[b + 1] - 1].text
+        if text.starts_with("  ret void") { coded = false; continue }
+        let value = f.settled_after(arg_value(rules.split_args(text)[0]), from, b, name)
+        coded = coded && !text.contains(" i1 ") && (try std.num.parse_i64(value)).ok() is .Some(n) && n != 0
+    }
+    returned && (wrote || coded && f.returns_codes())
+}
+
+/// What `value` is in block `b` after block `from` where `name` is NULL.
+priv fn Flow.settled_after(f: Flow, value: str, from: u64, b: u64, name: str) -> str {
+    let now = value.clone()
+    for _ in 0..4 {
+        let .Some(at) = f.body.definitions.lookup(now) else { break }
+        let op = op_of(f.body.instructions[at].text).to_owned()
+        if f.arrives(op, at, from, b) is .Some(incoming) { now = incoming; continue }
+        if !op.starts_with("select ") { break }
+        let args = rules.split_args(op)
+        let .Some(truth) = f.truth_of(arg_value(args[0]), from, b, name, false, 0) else { break }
+        now = if truth { arg_value(args[1]) } else { arg_value(args[2]) }
+    }
+    now
+}
+
+/// What the function returns then, if `b` is where it does.
+fn Flow.returned_after(f: Flow, from: u64, b: u64, name: str) -> str { f.settled_after(arg_value(rules.split_args(f.body.instructions[f.first[b + 1] - 1].text)[0]), from, b, name) }
+
+/// Whether the function returns only constants, and what other functions returned.
+priv fn Flow.returns_codes(f: Flow) -> bool {
+    let seen: Set<str> = Set.new()
+    let queue: Vec<str> = [arg_value(rules.split_args(f.body.instructions[f.first[b + 1] - 1].text)[0]) for b in 0..f.ends.len() if f.returns(b)]
+    while (try queue.pop()).ok() is .Some(value) {
+        if !value.starts_with("%") || !seen.insert(value.clone()) { continue }
+        let .Some(at) = f.body.definitions.lookup(value) else { return false }
+        let text = f.body.instructions[at].text
+        let op = op_of(text).to_owned()
+        if op.starts_with("phi ") { for (_, incoming) in phi_inputs(op) { queue.push(incoming.clone()) } }
+        else if op.starts_with("select ") { let args = rules.split_args(op); queue.push(arg_value(args[1])); queue.push(arg_value(args[2])) }
+        else if parse_call(text) is .None { return false }
+    }
+    true
 }
 
 /// The one block that follows `b` if control came from `from` and `name` is zero, or is not, where that settles it.
@@ -646,31 +727,23 @@ pub struct ParamUse {
     /// Memory that it points at is written, or read.
     pub written: bool
     pub read: bool
-    /// It is read through somewhere that NULL gets to, and the instructions that do something else with it there.
-    pub trips: bool
-    /// It is stored there, so that others may read through it later.
-    pub stored: bool
-    pub onward: Vec<u64>
+    /// NULL gets nothing but the code of an error.
+    pub refused: bool
+    /// An assertion says that it is not NULL.
+    pub asserted: bool
 }
 
 pub fn Flow.param_uses(f: Flow, unavoidable: Vec<bool>) -> Vec<ParamUse> {
     let out: Vec<ParamUse> = []
     for name in f.body.params {
-        let use = ParamUse { tested: f.zero.contains(name) || f.nonzero.contains(name), needed: false, written: false, read: false, trips: false, stored: false, onward: [] }
+        let use = ParamUse { tested: f.zero.contains(name) || f.nonzero.contains(name), needed: false, written: false, read: false, refused: false, asserted: false }
+        use.refused = use.tested && f.refuses(out.len())
         // An assertion says that NULL never gets here: a server without assertions would go on and read it.
-        if (f.zero.lookup(name) ?? []).any({ e => f.only_asserts(e.1) }) { use.trips = true }
-        let with_null: Option<Set<u64>> = if use.tested && f.names.len() > 0 { .Some(f.reachable_if(out.len(), false)) } else { .None }
+        if (f.zero.lookup(name) ?? []).any({ e => f.only_asserts(e.1) }) { use.asserted = true }
         if use.tested && f.names.len() > 0 {
             // A test that only an assertion or an error follows is a demand.
             let open = f.reachable_if(out.len(), false)
             use.needed = !open.items_view().any({ b => f.returns(b) })
-        }
-        for (value, tested) in f.handed_on(out.len(), with_null) {
-            for at in f.users.lookup(value) ?? [] {
-                if with_null is .Some(open) && !open.contains(f.block_of[at]) || tested != name && (f.guarded(value, f.block_of[at]) || f.guarded(tested, f.block_of[at])) { continue }
-                let text = f.body.instructions[at].text
-                if accessed(text) is .Some(read) && read == value || text.contains("@llvm.mem") { use.trips = true } else if op_of(text).starts_with("store ") { use.stored = true } else if !use.onward.contains(at) { use.onward.push(at) }
-            }
         }
         let (same, inside) = f.aliases(name)
         let direct = f.addresses_in(name)

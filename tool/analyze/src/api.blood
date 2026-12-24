@@ -399,7 +399,10 @@ priv fn Graph.claim_param(g: Graph, c: Contracts, h: Habits, t: Ties, id: u64, p
     if handles.numbers.contains(c_type) && out.ends == "" && c.keeps[id].any({ k => k.param == p }) && !(c.uses.lookup((id, p)) is .Some(u) && u.used_later * 2 > u.passed) { claim.open.push("whether it takes over ${out.name}") }
     if pointer {
         let n = c.counts[id]
+        let kept_from: Reader = if p < t.later.stored[id].len() && !f.uses[p].refused { t.later.stored[id][p] } else { .Nobody }
         let (null, grade) = if c.needed[id][p] { ("never", Grade.Proved) }
+            // A caller that passes NULL knows that nobody will read what it stores. An author cannot.
+            else if kept_from != .Nobody { ("never", Grade.Strict) }
             else if n.nulls[p] > 0 { ("maybe", Grade.Proved) }
             else if t.tested[id][p] { ("maybe", Grade.Shown) }
             else if n.unseen[p] { ("never", Grade.Strict) }
@@ -407,7 +410,8 @@ priv fn Graph.claim_param(g: Graph, c: Contracts, h: Habits, t: Ties, id: u64, p
             else { ("never", Grade.Strict) }
         out.null = null.clone()
         out.null_grade = grade.text()
-        if null == "never" && grade != .Proved && t.unsure[id][p] != "" { grade = .Strict; out.null_grade = "strict"; claim.notes.push("whether ${out.name} can be NULL: it is tested on one path, and on another ${t.unsure[id][p]}") }
+        if null == "never" && grade != .Proved && kept_from == .Nobody && t.unsure[id][p] != "" && t.unsure[id][p] != REFUSED && f.uses[p].tested { grade = .Strict; out.null_grade = "strict"; claim.notes.push("whether ${out.name} can be NULL: it is tested on one path, and on another ${t.unsure[id][p]}") }
+        if kept_from != .Nobody && null == "never" && grade != .Proved && (n.nulls[p] > 0 || f.uses[p].tested) { claim.notes.push("whether ${out.name} can be NULL: it is stored ${g.stored_in(t.later.because[id][p], kept_from)}${if n.nulls[p] > 0 { ", though Postgres itself passes NULL" } else { "" }}") }
         if n.unseen[p] && null == "never" && grade == .Strict { claim.notes.push("whether ${out.name} can be NULL: some callers always pass the same, and clang leaves that out") }
         if c_type.contains("(*)") { claim.open.push("the callback ${out.name}") }
         out.written = if f.uses[p].written { if f.uses[p].read { "read and written" } else { "written" } } else { "" }

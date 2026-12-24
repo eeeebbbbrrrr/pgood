@@ -1,0 +1,196 @@
+/// What becomes of a pointer that may be NULL once it is stored: whoever reads it later may read through it.
+///
+/// `CreateQueryDesc` never looks at its snapshot, and tests nothing: the snapshot goes into a member, from there into another,
+/// and the scan reads through it. Only the readers of the member can say whether NULL may be in it.
+namespace analyze
+
+/// What a function does with one pointer where nothing has ruled out that it is NULL.
+pub struct Goes {
+    /// It reads through it, or writes.
+    pub trips: bool = false
+    /// The members and variables that it stores it in. `NOWHERE` stands for what has no name.
+    pub into: Vec<str> = []
+    /// The calls that get it, by instruction, and as which argument there.
+    pub onward: Vec<(u64, u64)> = []
+    pub returned: bool = false
+}
+
+/// A pointer that is loaded from a member, and one that a call returned.
+pub struct Loaded { pub place: str, pub then: Goes }
+pub struct Returned { pub at: u64, pub then: Goes }
+
+/// Follows `start`, which control has if it is in `open`.
+fn Flow.after(f: Flow, m: Module, mut g: Graph, start: str, open: Option<Set<u64>>) -> Goes {
+    let out = Goes {}
+    for (value, tested) in f.handed_on(start, open) {
+        for at in f.users.lookup(value) ?? [] {
+            let block = f.block_of[at]
+            if open is .Some(o) && !o.contains(block) || (open is .None || tested != start) && (f.guarded(value, block) || f.guarded(tested, block)) { continue }
+            let text = f.body.instructions[at].text
+            if accessed(text) is .Some(read) && read == value || text.contains("@llvm.mem") { out.trips = true; continue }
+            if text.starts_with("  ret ") { out.returned = true; continue }
+            if parse_call(text) is .Some(call) {
+                for i in 0..call.args.len() { if arg_value(call.args[i]) == value && !out.onward.contains((at, i)) { out.onward.push((at, i)) } }
+                continue
+            }
+            let op = op_of(text).to_owned()
+            if op.starts_with("store ") {
+                let sides = rules.split_args(op)
+                if arg_value(sides[0]) == value { for place in f.place_at(m, mut g, text, arg_value(sides[1])) { add_place(mut out.into, place) } }
+            }
+        }
+    }
+    out
+}
+
+/// Fills in what `f` does with its parameters, with the pointers that it loads, and with those that its calls return.
+fn Flow.note_after(f: Flow, m: Module, mut g: Graph, mut to: Function) {
+    for p in 0..f.body.params.len() {
+        let name = f.body.params[p].clone()
+        let asked = f.zero.contains(name) || f.nonzero.contains(name)
+        let open: Option<Set<u64>> = if asked && f.names.len() > 0 { .Some(f.reachable_if(p, false)) } else { .None }
+        let then = if p < to.pointers.len() && to.pointers[p] { f.after(m, mut g, name, open) } else { Goes {} }
+        then.trips = then.trips || to.uses[p].asserted
+        to.after.push(move then)
+        to.hollow.push(p < to.pointers.len() && to.pointers[p] && f.is_hollow(p))
+    }
+    for i in 0..f.body.instructions.len() {
+        let text = f.body.instructions[i].text
+        let .Some(value) = defined_value(text) else { continue }
+        let is_load = text.contains(" = load ptr, ")
+        if !is_load && !(text.contains(" ptr @") && parse_call(text) is .Some(_)) { continue }
+        let then = f.after(m, mut g, value, .None)
+        if is_load {
+            for place in f.place_at(m, mut g, text, arg_value(rules.split_args(op_of(text).to_owned())[1])) { if place != NOWHERE { to.loaded.push(Loaded { place: place.clone(), then: then.clone() }) } }
+        } else if !text.contains(" ptr @llvm.") { to.returned.push(Returned { at: i, then: move then }) }
+    }
+}
+
+/// Whether the function returns NULL where parameter `p` is NULL, as `copyObject` and `RegisterSnapshot` do.
+priv fn Flow.is_hollow(f: Flow, p: u64) -> bool {
+    let name = f.body.params[p]
+    let same = f.handed_on(name, .None)
+    let ways = f.ways_if(p, false)
+    if f.returns(0) { ways.push((0, 0)) }
+    let returned = false
+    for (from, b) in ways {
+        if !f.returns(b) { continue }
+        let text = f.body.instructions[f.first[b + 1] - 1].text
+        if text.starts_with("  ret void") { return false }
+        let value = f.returned_after(from, b, name)
+        if value != "null" && value != "0" && !same.any({ x => x.0 == value }) { return false }
+        returned = true
+    }
+    returned
+}
+
+/// The answer to: can this be NULL?
+@derive(std.Eq, Copy)
+pub enum Reader { Nobody, Unseen, Reads }
+
+fn graver(a: Reader, b: Reader) -> Reader { if a == .Reads || b == .Reads { .Reads } else if a == .Unseen || b == .Unseen { .Unseen } else { .Nobody } }
+
+/// What reading a member without a test leads to, and for each parameter what comes of it after it was stored. The text names
+/// the member that decided.
+pub struct Later { pub members: Map<str, Reader> = Map.new(), pub params: Vec<Vec<Reader>> = [], pub stored: Vec<Vec<Reader>> = [], pub because: Vec<Vec<str>> = [] }
+
+pub fn Graph.later(g: Graph, needed: Vec<Vec<bool>>) -> Later {
+    let out = Later { members: Map.new(), params: [[.Nobody for _ in f.params] for f in g.functions], stored: [[.Nobody for _ in f.params] for f in g.functions], because: [["" for _ in f.params] for f in g.functions] }
+    let results: Vec<Map<u64, Reader>> = [Map.new() for _ in g.functions]
+    let sites: Vec<Map<u64, u64>> = [Map.new() for _ in g.functions]
+    for id in 0..g.functions.len() { for i in 0..g.functions[id].sites.len() { sites[id].insert(g.functions[id].sites[i].at, i) } }
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..g.functions.len() {
+            let f = g.functions[id]
+            for x in f.loaded {
+                let old = out.members.lookup(x.place) ?? .Nobody
+                if old == .Reads { continue }
+                let now = graver(graver(old, if x.then.returned { .Unseen } else { .Nobody }), g.outcome(id, x.then, needed, sites[id], out, results[id]))
+                if now != old || !out.members.contains(x.place) { out.members.insert(x.place.clone(), now); changed = true }
+            }
+            for x in f.returned {
+                let old = results[id].lookup(x.at) ?? .Nobody
+                if old == .Reads { continue }
+                let now = graver(old, g.outcome(id, x.then, needed, sites[id], out, results[id]))
+                if now != old { results[id].insert(x.at, now); changed = true }
+            }
+            for p in 0..f.params.len() {
+                if p >= f.after.len() || out.params[id][p] == .Reads { continue }
+                let now = graver(out.params[id][p], if needed[id][p] { .Reads } else { g.outcome(id, f.after[p], needed, sites[id], out, results[id]) })
+                if now != out.params[id][p] { out.params[id][p] = now; changed = true }
+            }
+        }
+    }
+    // The same again, but only what goes through memory: that is for the readers to decide, whatever the callers do.
+    changed = true
+    while changed {
+        changed = false
+        for id in 0..g.functions.len() {
+            let f = g.functions[id]
+            for p in 0..f.params.len() {
+                if p >= f.after.len() || out.stored[id][p] == .Reads { continue }
+                let now = out.stored[id][p]
+                let because = out.because[id][p].clone()
+                for place in f.after[p].into {
+                    let here: Reader = if place == NOWHERE { .Unseen } else { out.members.lookup(place) ?? .Unseen }
+                    if graver(now, here) != now { now = graver(now, here); because = place.clone() }
+                }
+                for (at, arg) in f.after[p].onward {
+                    let .Some((to, q)) = g.taker(id, sites[id], at, arg) else { continue }
+                    if q >= out.stored[to].len() { continue }
+                    let there = out.stored[to][q]
+                    if graver(now, there) != now { now = graver(now, there); because = out.because[to][q].clone() }
+                    if g.functions[to].hollow.len() > q && g.functions[to].hollow[q] {
+                        let then = f.returned.find({ r => r.at == at })
+                        if then is .Some(r) { for place in r.then.into {
+                            let here: Reader = if place == NOWHERE { .Unseen } else { out.members.lookup(place) ?? .Unseen }
+                            if graver(now, here) != now { now = graver(now, here); because = place.clone() }
+                        } }
+                    }
+                }
+                if now != out.stored[id][p] { out.stored[id][p] = now; out.because[id][p] = move because; changed = true }
+            }
+        }
+    }
+    out
+}
+
+/// The function and the parameter that argument `arg` of the call at `at` is.
+priv fn Graph.taker(g: Graph, id: u64, sites: Map<u64, u64>, at: u64, arg: u64) -> Option<(u64, u64)> {
+    let .Some(i) = sites.lookup(at) else { return .None }
+    let s = g.functions[id].sites[i]
+    let .Some(a) = s.args.find_index({ x => x.given == arg }) else { return .Some((s.to, arg)) }
+    .Some((s.to, s.args[a].at))
+}
+
+priv fn Graph.outcome(g: Graph, id: u64, then: Goes, needed: Vec<Vec<bool>>, sites: Map<u64, u64>, so_far: Later, results: Map<u64, Reader>) -> Reader {
+    if then.trips { return .Reads }
+    let now: Reader = .Nobody
+    for place in then.into { now = graver(now, if place == NOWHERE { .Unseen } else { so_far.members.lookup(place) ?? .Nobody }) }
+    for (at, arg) in then.onward {
+        let .Some((to, q)) = g.taker(id, sites, at, arg) else { continue }
+        let there = g.functions[to]
+        if !there.defined || q >= there.params.len() { now = graver(now, .Unseen); continue }
+        if needed[to][q] || there.uses.len() > q && there.uses[q].refused { return .Reads }
+        now = graver(now, so_far.params[to][q])
+        if there.hollow.len() > q && there.hollow[q] { now = graver(now, results.lookup(at) ?? .Nobody) }
+    }
+    now
+}
+
+/// Gives each place the name of its member, now that every struct is known.
+fn Function.settle_after(mut f: Function, members: Map<str, Vec<str>>) {
+    for i in 0..f.after.len() { f.after[i].into = [settled(p, members) for p in f.after[i].into] }
+    for i in 0..f.loaded.len() { f.loaded[i].place = settled(f.loaded[i].place, members); f.loaded[i].then.into = [settled(p, members) for p in f.loaded[i].then.into] }
+    for i in 0..f.returned.len() { f.returned[i].then.into = [settled(p, members) for p in f.returned[i].then.into] }
+}
+
+/// Where it is stored, for a person.
+fn Graph.stored_in(g: Graph, place: str, by: Reader) -> str {
+    if place == NOWHERE || place == "" { return "where nobody can see who reads it" }
+    let words = place.split_whitespace()
+    let name = if words[0] == "v" { words[1].clone() } else { "${words[1]}.${g.member_names.lookup(place) ?? words[2].clone()}" }
+    if by == .Reads { "in $name, which is read without a test" } else { "in $name, and nobody can see all that is done with it there" }
+}

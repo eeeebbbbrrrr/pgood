@@ -77,7 +77,7 @@ Every function, struct, global, hook, callback and macro in the server headers o
 | Verdict | Meaning |
 |---|---|
 | `wrapped` | Appears in `pgapi` with the shape its rule describes. It is always in `pgsys` too. |
-| `raw` | In `pgsys` only. The reason says why the types of section 3 cannot describe its use, for example "returns a pointer into a buffer whose pin the caller must track". Being risky is not a reason. |
+| `raw` | Bare addresses and `pgsys.Raw`, with the reason in the comment. The reason says why the types of section 3 cannot describe its use, for example "returns a pointer into a buffer whose pin the caller must track". Being risky is not a reason. |
 | `omit` | In neither. For things that cannot work from an extension: `*Main` functions, `va_list` variants, frontend declarations, symbols the server does not export. |
 
 `raw` and `omit` need a reason from a fixed list plus a sentence. **`raw` is a respectable answer.** A wrapper that lies is worse than none, and R4 keeps the item reachable. "Not looked at" has no spelling: an item with no verdict is reported by every build, and fails PGOOD's own tests (section 7).
@@ -125,9 +125,14 @@ A class rule cites evidence for its pattern, and names three or more members tha
  "documents":["One short sentence that no type says."],"evidence":[{"file":"src/backend/..","symbol":"make_thing"}]}
 ```
 
-- **What is inferred beats what is reviewed.** An answer fills only what is open, for its majors, and only while `c_type` is the signature that was read.
+- **An answer with `whole` replaces everything that was inferred about its function**, except locks, `needs`, `filled` and `begins`, for which it has no words. Someone read the C code and all callers for it. The functions that extensions use most have such answers. The analysis with `--reviewed` prints where inference says something else; that count tells what to repair in the analyzer.
+- **Of the other answers, what is inferred beats what is reviewed.** Such an answer fills only what is open, for its majors, and only while `c_type` is the signature that was read.
 - An answer against a proved claim is a mistake: a test of `tool/rules` fails, and no bindings are made. A line with `disputes` overrules the claim and says why. It is meant to be short-lived, until the analyzer is right.
-- `raw` keeps the function out of `pgapi`, and `typed.txt` has the reason. `documents` become the comment above the function.
+- **`raw` stays in `pgapi`**, since a function that everybody uses must not be missing: it needs `pgsys.Raw`, gives bare addresses, and its comment has the reason. All else that is known holds: NULL, names, errors, the transaction.
+- `bare` is the same for the result only.
+- `"kept":{"(the context)":["str"]}` says that `str` points into the current memory context from now on, as after `initStringInfo(str)`.
+- An unknown name or word in an answer stops the import.
+- `documents` become the comment above the function. The comment also says whether the contract was read from the C code or inferred.
 - `"kept":["session"]` makes the parameter a `pgapi.Lasting<T>`, which only `pgapi.lasting(x)` gives, with `pgsys.Raw`: the word of the caller that `x` lasts as long as the backend.
 - `analyze.out -o rules/contracts.jsonl --reviewed rules/reviewed.jsonl` says which answers inference has settled since, in the same way or in another, and which questions are still open. An answer that is settled can go.
 
@@ -197,7 +202,26 @@ while pgapi.Transaction.systable_getnext(mut s.sysscan, cx)? is .Some(row) { .. 
 - The owner has its thing in a public field of type `Exclusive<SysScanDesc>`, and only that can be passed to a call that changes it. `s.sysscan()` still lends a plain view for calls that only look. A helper function takes `mut s: pgapi.Exclusive<pgapi.SysScanDesc>`.
 - It has to be a field. Blood has no mutable view as a result, and a view that a method lends does not count as a use of the owner, so `step(s.sysscan())` twice would leave the first row readable.
 - A thing that Postgres only lends, such as the scan in a callback, has no such handle. `pgapi.exclusive(x)` makes one with `pgsys.Raw`: the word of the caller that nobody else uses what came from it. `pgapi.done` ends it.
-- **Not checked:** a type that no function hands out as owned, such as `StringInfo` or an executor node, has no owner to hold the field. There the generated comment says that the earlier result is gone.
+- What goes away with its memory context, such as a `StringInfo`, has a field of type `Handle<StringInfo>` instead: nobody has to end it. Blood can copy such a handle with `let b = a`, and then the two do not know of each other. `pgapi.handle(x)` makes one as `exclusive` does.
+- **Not checked:** a type that no function hands out, such as an executor node, has no owner to hold the field. There the generated comment says that the earlier result is gone.
+
+**An argument that keeps another borrows from it.** After `pgapi.heap_deform_tuple(row, desc, mut values, nulls)?` the compiler refuses to free `row` as long as `values` is used. The memory context is an argument too, so after `initStringInfo(mut s, cx)` the string cannot outlive `cx`.
+
+An operation of a service cannot say this in Blood 0.0.19, so the generator writes a plain function around it:
+
+```blood
+pub fn heap_deform_tuple(tuple: HeapTuple, desc: TupleDesc, mut values: view Datum_pointer, isnull: bool_pointer) needs { Transaction } fails { pgood.Error } {
+    if false { values = no_such<HeapTuple, Datum_pointer>(tuple) }
+    Transaction.heap_deform_tuple_unlent(tuple, desc, values, isnull)?
+}
+```
+
+The branch never runs, and costs nothing. But the compiler reads that `values` may now be something borrowed from `tuple`, and holds every caller to it. A wrapper written by hand can do the same.
+
+- The loan is on the variable that was passed. Another view of the same object, such as a second call of `state.state()`, does not know of it.
+- If two arguments point at each other, as the head of a list and its member do, only the first borrows.
+- If nobody has read such a function, but only inference says what it keeps, it needs `pgsys.Raw` as well. The loan is there all the same.
+- Where no type can say it, as for a by-reference `Datum`, the comment says "Not checked" and what is kept where.
 
 **Narrower types carry a condition from the call that establishes it to the call that needs it**, so nothing is tested when they are used. Lock modes, page locks and filled slots are inferred (4.1). These need a rule (CHECKED in [`probes/rules/misuse/types`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse/types)):
 
@@ -303,7 +327,7 @@ Without more it says that 676 functions of 18.6 change something, most of them t
 
 The analysis of 18.6 alone gives 48 functions, and 54 with what the other majors show (4.2). `hash_seq_search` does not: it moves on, and the entry before stays where it is until somebody removes it.
 
-**A result in a static buffer stays `raw`** (`timestamptz_to_str`, `pg_localtime`). Any other function may call it again, the error report included, so no argument could stand for it.
+**A result in a static buffer stays a bare address** (`timestamptz_to_str`, `pg_localtime`). Any other function may call it again, the error report included, so no argument could stand for it.
 
 #### 4.1.2 What a result still depends on
 
@@ -358,7 +382,7 @@ Following pointers through members and arguments (4.4) came after these tables. 
 
 **clang leaves an argument out of a file's own copy of an inline function if the file always passes the same constant.** The call then does not show it. Until callbacks were typed, the analyzer took that for "never NULL", and the core check could not see it either: `table_tuple_insert(rel, slot, cid, 0, NULL)`, the usual call, would have been refused. It now compares the copy with the full definition: a NULL that only the copy passes on is that argument. This changed 17 NULL claims on 18.6: 10 are now proved, and 7 are "not NULL" with a comment that says it is not known, because the file leaves out two pointers at once.
 
-**A test for NULL counts only if no path goes past it.** An argument may be NULL if one of Postgres's own callers passes NULL, or if every path that reads through it has tested it first, also in the functions that get it. `SPI_fnumber(tupdesc, fname)` compares `fname` with each column, which takes NULL, and then asks for a system column of that name, which does not. An assertion is a demand, not a test. The analyzer follows the argument through conversions, merges and functions that return it, and leaves out paths that cannot be: clang writes "no list" and "the end of the list" as one block. If a path reads it without a test, or gives it to something that nobody can see into, it is "not NULL", and the comment says that it is not known. An author who knows better calls `pgsys`.
+**A test for NULL counts only if no path goes past it.** An argument may be NULL if one of Postgres's own callers passes NULL, or if every path that reads through it has tested it first, also in the functions that get it. `SPI_fnumber(tupdesc, fname)` compares `fname` with each column, which takes NULL, and then asks for a system column of that name, which does not. An assertion is a demand, not a test. The analyzer follows the argument through conversions, merges and functions that return it, and leaves out paths that cannot be: clang writes "no list" and "the end of the list" as one block. A NULL that only leads to an error or an error code is none that an author wants, so `SPI_execute` takes a plain string. If the function stores the pointer, every reader of that member has to test it; if one does not, it is "not NULL" even where Postgres itself passes NULL, and the comment names the member. If a path reads it without a test, or gives it to something that nobody can see into, it is "not NULL", and the comment says that it is not known. An author who knows better calls `pgsys`.
 
 **Two limits of the core check.** A caller that passes NULL has already made the answer "may be NULL", so the zero in the first row tests only the proved claims. And 87 of the functions that need a transaction are also reached from processes without one; the claim stays, because it can only refuse.
 
@@ -637,7 +661,7 @@ F7 compiled one right program and these eight wrong ones. Each is a test for eve
 | 7 | Make a `Ref` from an integer without `std.Unsafe` | `service_wiring` |
 | 8 | Keep a hook's argument in a `Vec` that outlives the call | `convention_mismatch` |
 
-These come from reading callers. A module made by inference alone refuses rows 1, 2, 3, 5, 6, 9 (the missing test), 10 (rows, not TIDs), 13 (catalogs, not `index_insert`), 17 and 18, and accepts 16 ([`refused.blood`](../../tool/bindgen/tests/programs/refused.blood): RAN on five majors, macOS and Linux x86-64, 15 correct and 22 wrong programs each). The others need rules. The programs are checked against signatures only, in [`probes/rules/misuse/types`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse/types), each beside an accepted one:
+These come from reading callers. A module made by inference alone refuses rows 1, 2, 3, 5, 6, 9 (the missing test), 10 (rows, not TIDs), 13 (catalogs, not `index_insert`), 17 and 18, and accepts 16 ([`refused.blood`](../../tool/bindgen/tests/programs/refused.blood): RAN on five majors, macOS and Linux x86-64). The others need rules. The programs are checked against signatures only, in [`probes/rules/misuse/types`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse/types), each beside an accepted one:
 
 | # | Wrong program | Rejected with |
 |---|---|---|
@@ -688,6 +712,8 @@ They also write what no type can say: the sentences in `documents` (3.5), and th
 
 `reviewed` records who did which. The order of work follows value: what `pgood` uses, hooks and callback tables, the headers that extensions include most, then the rest.
 
+**A service has room for some 4,100 operations.** Blood 0.0.19 fails with "inconsistent access input" beyond that, and 19rc1 has 4,076 in `Backend`. So what needs `pgsys.Raw` is a plain function, and no operation.
+
 **What audits found.** Auditors read functions in every major and looked for a program that the contract accepts and that breaks memory. A sample says nothing about functions outside its kind.
 
 | Audited | Functions | Accept a memory error |
@@ -696,7 +722,11 @@ They also write what no type can say: the sentences in `documents` (3.5), and th
 | Reviewed answers, second round: the types must be safe by themselves, or the answer is `raw` | 103 | 4 |
 | Inferred contracts that `pgapi` offers, of functions with pointers that three or more files use | 97 | 22 |
 
-So `pgapi` does not make Postgres's API safe today. The inferred contracts are being corrected class by class: lists that change in place, owned objects in the current context, buffers that come back locked, arguments that a callee keeps.
+| Inferred contracts, picked at random, after correcting them class by class | 50 | 18 are unsafe, not all of them in memory |
+| Inferred contracts of the hard kind | 60 | 20 are unsafe, 12 of them in memory |
+| Whole answers for the functions that extensions use | 100 | 7 are unsafe, and corrected since by their kind |
+
+So `pgapi` does not make Postgres's API safe today, and correcting inference class by class did not bring the share down. For the 1,202 functions that extensions use, the contract is therefore an answer wherever one was needed. The comment above each operation says "was read from the C code" or "was inferred": trust the second less.
 
 ### 8.1 Rules for drafters
 

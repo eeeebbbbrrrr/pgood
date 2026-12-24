@@ -21,7 +21,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Context.used(cx: Context) -> u64`: Bytes that Postgres has set aside for this context and its children.
 - `Context.text(cx: Context, s: str) -> Text` ?: A `text` in this context: one copy.
 - `Context.bytes(cx: Context, b: [u8]) -> Bytea` ?: A `bytea` in this context: one copy.
-- `Context.c_string(cx: Context, s: str) -> view pgapi.CString` ?: A C string in this context, in the server's encoding, for a function of `pgapi`: `pgapi.Transaction.SPI_execute(.Some(cx.c_string(sql)?), true, 0)?`. A zero byte would end it, so that becomes `\0`.
+- `Context.c_string(cx: Context, s: str) -> view pgapi.CString` ?: A C string in this context, in the server's encoding, for a function of `pgapi`: `pgapi.Transaction.SPI_execute(cx.c_string(sql)?, true, 0)?`. A zero byte would end it, so that becomes `\0`.
 - `Context.name(cx: Context, s: str) -> Name` ?: A `name` in this context. More than 63 bytes are an error.
 - `Context.raw(cx: Context) -> std.ffi.MutPtr<pgsys.MemoryContextData>`: The C pointer, for a function of `pgsys` that takes a context.
 - `Context.place<T: Copy>(cx: Context, move x: T) -> std.ffi.MutPtr<T>` ?: Copies `x` into the context, for Postgres to keep: `cx.place(pgsys.GISTENTRY { key, ..old })?`.

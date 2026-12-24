@@ -52,6 +52,10 @@ pub struct Operation {
     pub throws: bool = false
     /// It ends something, which the abort does as well unless `runs`.
     pub ends: bool = false, pub runs: bool = false
+    /// It gives an address that nothing is known about.
+    pub is_bare: bool = false
+    /// Pairs of arguments: the first keeps the second. A service's operation cannot say so, so a function around it does.
+    pub loans: Vec<(str, str)> = []
 }
 
 priv fn Operation.answer(o: Operation) -> str {
@@ -71,6 +75,51 @@ pub fn Operation.signature(o: Operation, needs: str, in_layer: bool) -> str {
     let own = o.begins != "" || o.back != "" || o.core != "" && o.gives_thing
     let from = if in_layer || answer == "" || o.lenders.is_empty() && !own { "" } else if o.lenders.is_empty() { " from {}" } else { " from { ${std.text.join(o.lenders, ", ")} }" }
     "(${std.text.join([a.text() for a in o.arguments], ", ")})${if answer == "" { "" } else { " -> $answer" }}$from$needs${if o.throws { " fails { pgood.Error }" } else { "" }}"
+}
+
+/// How Blood learns that argument `a` borrows from argument `b` from now on: an assignment that never runs. "" if the types
+/// have no place for that. The other text is the type of `a` in a function that says so.
+pub fn Operation.loan(o: Operation, a: str, b: str) -> (str, str) {
+    let .Some(i) = o.arguments.find_index({ x => x.name == a }) else { return ("", "") }
+    let .Some(n) = o.arguments.find_index({ x => x.name == b }) else { return ("", "") }
+    let keeper = o.arguments[i].clone()
+    let kept = o.arguments[n].clone()
+    let (typ, thing, start, end) = if keeper.how == "" && keeper.typ.starts_with("Option<view ") { (keeper.typ.clone(), keeper.typ[12..keeper.typ.len() - 1].clone(), "$a = .Some(", ")") }
+        else if keeper.how == "mut" && keeper.typ.starts_with("Exclusive<") { (keeper.typ.clone(), keeper.typ[10..keeper.typ.len() - 1].clone(), "$a.v = ", "") }
+        else if keeper.how == "mut" && keeper.typ.starts_with("Handle<") { (keeper.typ.clone(), keeper.typ[7..keeper.typ.len() - 1].clone(), "$a.v = ", "") }
+        else if keeper.how == "" && is_ours(keeper.typ) { ("view ${keeper.typ}", keeper.typ.clone(), "$a = ", "") }
+        else { return ("", "") }
+    let line = if kept.typ.starts_with("Option<view ") { "if $b is .Some(kept_) { ${start}no_such<${kept.typ[12..kept.typ.len() - 1]}, $thing>(kept_)$end }" }
+        else if kept.how == "" && is_ours(kept.typ) { "${start}no_such<${kept.typ}, $thing>($b)$end" }
+        else { return ("", "") }
+    (line, typ)
+}
+pub fn Operation.place(o: Operation, argument: str) -> u64 { o.arguments.find_index({ x => x.name == argument }) ?? 0 }
+/// Whether `from` borrows from `to`, also through others.
+pub fn reaches(loans: Vec<(str, str)>, from: str, to: str) -> bool { for (a, b) in loans { if a == from && (b == to || reaches(loans, b, to)) { return true } }
+    false
+}
+/// Whether a type is one of `pgapi`, of which there are views.
+priv fn is_ours(t: str) -> bool { !t.contains(".") && !t.starts_with("Option<") && !t.starts_with("Lasting<") && !is_number(t) && t != "bool" && t != "LentDatum" }
+
+/// The function that says what the arguments keep, for an operation whose service has it as `inner`.
+pub fn Operation.lending(o: Operation) -> (Operation, str) {
+    let head = o.clone()
+    let before = ""
+    let left = o.loans.clone()
+    let ordered: Vec<(str, str)> = []
+    while !left.is_empty() {
+        let n = left.find_index({ x => !left.any({ y => y.0 == x.1 }) }) ?? 0
+        ordered.push(left[n].clone())
+        left = [left[i].clone() for i in 0..left.len() if i != n]
+    }
+    for (a, b) in ordered {
+        let (line, typ) = o.loan(a, b)
+        if o.arguments.find_index({ x => x.name == a }) is .Some(i) { head.arguments[i].how = "mut"; head.arguments[i].typ = typ }
+        before.push("        $line\n")
+        if o.lenders.contains(a) && !head.lenders.contains(b) { head.lenders.push(b.clone()) }
+    }
+    (move head, "    if false {\n$before    }\n")
 }
 
 /// `u32`, `i8`, `f64`.
@@ -105,6 +154,7 @@ fn plain(t: str) -> str { t.split("<")[0].clone() }
 
 /// What C gets for `e` of type `t`: an expression and its type, which is "address" for a bare address.
 priv fn behind(kinds: Map<str, Held>, t: str, e: str) -> (str, str) {
+    if t.starts_with("Handle<") { return behind(kinds, t[7..t.len() - 1].clone(), "$e.v") }
     if t.starts_with("Exclusive<") { return behind(kinds, t[10..t.len() - 1].clone(), "$e.v") }
     match kinds.lookup(plain(t)) {
         .Some(.Lent) => ("address_of<$t>($e)", "address")
@@ -119,9 +169,9 @@ priv fn taken(kinds: Map<str, Held>, t: str, e: str) -> (str, str, str) {
     match kinds.lookup(plain(t)) {
         .Some(.Whole("()")) => ("let ${plain(t)} { .. } = move $e\n", "", "()")
         .Some(.Whole(c)) => ("let ${plain(t)} { p: ${e}_, .. } = move $e\n", "${e}_", c)
-        .Some(.Owner { inner, only, .. }) => {
+        .Some(.Owner { inner, only, linear, .. }) => {
             let (x, c) = behind(kinds, inner, "${e}_")
-            (if only == "" { "let ${plain(t)} { r: ${e}_, .. } = move $e\n" } else { "let ${plain(t)} { $only: only_$e, .. } = move $e\n        let Exclusive { v: ${e}_ } = move only_$e\n" }, x, c)
+            (if only == "" { "let ${plain(t)} { r: ${e}_, .. } = move $e\n" } else { "let ${plain(t)} { $only: only_$e, .. } = move $e\n        let ${if linear { "Exclusive" } else { "Handle" }} { v: ${e}_ } = move only_$e\n" }, x, c)
         }
         .Some(.Within { field, inner, owned }) => {
             let open = "let ${plain(t)} { $field: ${e}_ } = move $e\n"
@@ -175,10 +225,10 @@ priv fn raised(kinds: Map<str, Held>, t: str, c: str, lender: Option<Argument>) 
     }
     match kinds.lookup(plain(t)) {
         .Some(.Whole(own)) => { let e = as_c("r_", c, own); if e == "" { "" } else { "$t { p: $e, lease: standing<Anchor>(1) }" } }
-        .Some(.Owner { inner, modes, only, .. }) => {
+        .Some(.Owner { inner, modes, only, linear }) => {
             if !c.starts_with("std.ffi.") { return "" }
             let thing = "standing<$inner>(r_.raw())"
-            let out = "${plain(t)} { ${if only == "" { "r: $thing" } else { "$only: Exclusive { v: $thing }" }}, "
+            let out = "${plain(t)} { ${if only == "" { "r: $thing" } else { "$only: ${if linear { "Exclusive" } else { "Handle" }} { v: $thing }" }}, "
             for (n, held) in modes.view_of() { out.push("held_$n: standing<$held>(r_.raw()), ") }
             "${out}lease: standing<Anchor>(1)${if t.contains("<") { ", mode: .None" } else { "" }} }"
         }
@@ -285,6 +335,9 @@ fn address_of<T: ?Discard>(x: view T) -> u64 needs { std.Unsafe, pgood.Core } {
 }
 fn wrong<T: ?Discard>() -> T { assert false
     wrong<T>() }
+/// Says that a `A` borrows from `b`. It never runs.
+fn no_such<B: ?Discard, A: ?Discard>(b: B) -> view A from { b } { assert false
+    no_such<B, A>(b) }
 pub linear struct Anchor { priv id: std.cell.Cell<u8> }
 /// A number that may point at something, for as long as that lasts.
 @derive(Copy) pub struct LentDatum { pub datum: pgsys.Datum, priv at: view Anchor }
@@ -309,6 +362,11 @@ pub linear struct Exclusive<T> { priv v: view T }
 pub fn Exclusive.it<T: ?Discard>(x: Exclusive<T>) -> view T from { x } { x.v }
 /// The word of whoever calls it that nobody else uses `x` or anything that came from it. `done` ends the handle, not `x`.
 pub fn exclusive<T: ?Discard>(x: view T) -> Exclusive<T> from { x } needs { pgsys.Raw } { Exclusive { v: standing<T>(address_of<T>(x)) } }
+/// The same for what nobody has to end, as a string that grows: it goes with its memory context. Blood lets it be dropped, and also
+/// copied by `let b = a`, after which the earlier results of one do not stop the use of the other.
+pub struct Handle<T> { priv v: view T }
+pub fn Handle.it<T: ?Discard>(x: Handle<T>) -> view T from { x } { x.v }
+pub fn handle<T: ?Discard>(x: view T) -> Handle<T> from { x } needs { pgsys.Raw } { Handle { v: standing<T>(address_of<T>(x)) } }
 pub fn done<T: ?Discard>(move x: Exclusive<T>) { let Exclusive { .. } = move x }
 /// The author's state as C hands it on. It is `mut` because the function that gets it back changes it. `aim` makes `w[0][0]` what is at `p`, until it is called with 0.
 pub fn pointer_to<S>(mut x: S) -> view Pointer from { x } needs { pgsys.Raw } { at_address<S, Pointer>(x, address_of<S>(x)) }

@@ -24,6 +24,7 @@ extern Thing *other_number(Thing *a, int64 n);
 extern bool never_null(Thing *a);
 extern Thing *speaks_of_another(Thing *a);
 extern void keeper(Thing *a, Thing *b);
+extern void holds(Thing *a, Thing *b);
 extern Thing *depends(Thing *a);
 typedef void (*thing_hook_type)(Thing *a);
 extern thing_hook_type same_hook, changed_hook, backported_hook;
@@ -46,6 +47,7 @@ Thing *other_number(Thing *a, int64 n) { return a; }
 bool never_null(Thing *a) { return true; }
 Thing *speaks_of_another(Thing *a) { return a; }
 void keeper(Thing *a, Thing *b) { }
+void holds(Thing *a, Thing *b) { }
 Thing *depends(Thing *a) { return a; }
 thing_hook_type same_hook, changed_hook, backported_hook;
 """
@@ -83,6 +85,7 @@ test "a contract that does not fit the headers is not used" {
             contract(18, "never_null", "bool (Thing *)", "a", true)
             contract(18, "speaks_of_another", "Thing *(Thing *)", "a", true)
             "{\"majors\":[18],\"function\":\"keeper\",\"header\":\"access/things.h\",\"c_type\":\"void (Thing *, Thing *)\",\"result\":\"void\",\"state\":\"anytime\",\"state_grade\":\"proved\",\"throws\":\"no\",\"params\":[{\"name\":\"a\",\"null\":\"never\",\"kept\":[\"elsewhere\"]},{\"name\":\"b\",\"null\":\"maybe\",\"kept\":[\"elsewhere\"]}],\"open\":[\"how long a is kept\",\"how long b is kept\"]}"
+            contract(18, "holds", "void (Thing *, Thing *)", "a b", false)
             "{\"majors\":[18],\"function\":\"depends\",\"header\":\"access/things.h\",\"c_type\":\"Thing *(Thing *)\",\"result\":\"open\",\"state\":\"anytime\",\"state_grade\":\"proved\",\"throws\":\"no\",\"params\":[{\"name\":\"a\",\"null\":\"never\"}],\"open\":[\"where its result comes from\"]}"
             hook(18, "same_hook", "void (Thing *)", "a")
             hook(18, "changed_hook", "void (Thing *, int)", "a n")
@@ -92,6 +95,7 @@ test "a contract that does not fit the headers is not used" {
         let reviewed = """
 {"function":"keeper","majors":[18],"c_type":"void (Thing *, Thing *)","set":{"kept":{"a":["session"],"b":["session"]}},"documents":["It never forgets."]}
 {"function":"depends","majors":[18],"c_type":"Thing *(Thing *)","set":{"raw":"it depends on the weather"}}
+{"function":"holds","majors":[18],"c_type":"void (Thing *, Thing *)","whole":true,"set":{"result":"void","null":{"a":"never","b":"never"},"kept":{"b":["a"],"(the context)":["a"]},"state":"anytime"}}
 """
         let s = Small { headers: [("access/things.h", OTHER_HEADER)], server: OTHER_SERVER, contracts: std.text.join(lines, "\n"), reviewed }
         let _ = bind_small(t.path(), s)?
@@ -102,11 +106,13 @@ test "a contract that does not fit the headers is not used" {
         let typed: Vec<str> = []
         for l in api.lines() { if l.starts_with("    fn ") && l.ends_with(";") { typed.push(l[7..l.find("(") ?? 7].clone()) } }
         typed.sort()
-        assert typed == ["MemoryContext", "Thing", "backported", "backported_hook_next", "call", "call", "keeper", "renamed", "same", "same_hook_next"]
+        assert typed == ["MemoryContext", "Thing", "backported", "backported_hook_next", "call", "call", "holds_unlent", "keeper", "renamed", "same", "same_hook_next"]
         assert api.contains("pub service same_hook {") && api.contains("pub service backported_hook {") && api.contains("pub struct same { pub a: view Thing, priv before_: Before }")
         assert api.contains("fn backported(a: Thing) -> bool")
         assert api.contains("    /// It never forgets.\n    fn keeper(a: Lasting<Thing>, b: Option<Lasting<Thing>>);")
-        assert std.sys.Fs.read_text("${t.path()}/out/typed.txt")?.contains("depends: it depends on the weather\n")
+        assert api.contains("/// The result is a bare address, and may be null: it depends on the weather.\n/// Its contract was read from the C code.\npub fn depends(a: Thing) -> std.ffi.MutPtr<pgsys.Thing> needs { Backend, pgsys.Raw }")
+        // `a` borrows from what it keeps, and from the memory context that is current.
+        assert api.contains("pub fn holds(mut a: view Thing, b: Thing, cx: MemoryContext) needs { Backend } fails { pgood.Error }")
         assert compile_wrappers(t.path(), s)? == ""
         let report = std.sys.Fs.read_text("${t.path()}/out/report.txt")?
         for (name, why) in [

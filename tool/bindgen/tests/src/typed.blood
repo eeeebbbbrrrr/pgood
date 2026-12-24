@@ -27,7 +27,7 @@ pub fn typed_nothing_there() needs { pgsys.Raw } fails { pgood.Error } { provide
 
 /// How many rows a scan of `r` finds, and whether one is `wanted`.
 fn rows(r: view pgapi.Relation, wanted: view pgapi.HeapTuple, cx: view pgapi.MemoryContext) -> (i32, bool) needs { pgsys.Raw, pgapi.Transaction } fails { pgood.Error } {
-    let s = pgapi.Transaction.systable_beginscan(r, pgsys.Oid { v: 0 }, false, .None, 0, .None, cx)?
+    let s = pgapi.Transaction.systable_beginscan(r, pgsys.Oid { v: 0 }, false, .None, 0, .None)?
     defer pgapi.Transaction.systable_endscan(move s)
     let n: i32 = 0
     let found = false

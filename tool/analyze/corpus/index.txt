@@ -132,6 +132,13 @@ fn	coat_sure	int (const Coat *, const char *, int)	extern	ties.h
 fn	coat_through	int (const Coat *, const char *)	extern	ties.h
 fn	coat_without	Rack *(Rack *, int)	extern	ties.h
 fn	coat_sizes	int (int, int *, int *)	extern	ties.h
+fn	shop_new	Shop *(Rack *, const char *, Rack *)	extern	ties.h
+fn	shop_open	int (Shop *)	extern	ties.h
+fn	rack_copy	Rack *(const Rack *)	extern	ties.h
+fn	coat_run	int (const char *, int)	extern	ties.h
+fn	coat_kept	Rack *(Rack *)	extern	ties.h
+fn	coat_run_once	int (const char *)	extern	ties.h
+fn	coat_last	int (const Rack *, int)	extern	ties.h
 fn	coat_made	int (Rack *, int)	extern	ties.h
 fn	coat_as_number	int (const Coat *, const char *)	extern	ties.h
 field	Chain.length	0

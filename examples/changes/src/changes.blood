@@ -30,9 +30,13 @@ pub layer Each: pgapi.OutputPluginCallbacks_change_cb_calls needs { pgapi.Transa
             if !old.is_null() { line.push(",\"old\":${json(relation, old)?}") }
             if !new.is_null() { line.push(",\"new\":${json(relation, new)?}") }
             line.push("}")
-            pgapi.Backend.OutputPluginPrepareWrite(ctx, true)?
-            pgapi.Backend.appendStringInfoString(pgapi.StringInfo.lent(ctx, ctx.get().out), cx.c_string(line)?)?
-            pgapi.Transaction.OutputPluginWrite(ctx, true)?
+            // These two take back what was read from `ctx` before, so they want the only handle.
+            let all = pgapi.exclusive(ctx)
+            defer pgapi.done(move all)
+            pgapi.Backend.OutputPluginPrepareWrite(mut all, true)?
+            let out = pgapi.handle<pgapi.StringInfo>(pgapi.StringInfo.lent(ctx, ctx.get().out))
+            pgapi.Backend.appendStringInfoString(mut out, cx.c_string(line)?)?
+            pgapi.Backend.OutputPluginWrite(mut all, true)?
         }? }?
     }
 }

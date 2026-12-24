@@ -41,6 +41,11 @@ pub struct Function {
     pub addresses: Vec<bool> = []
     pub returns_pointer: bool = false
     pub uses: Vec<ParamUse> = []
+    /// What it does with a parameter that is NULL, and with pointers that it loads and gets from calls. See `stored.blood`.
+    pub after: Vec<Goes> = []
+    pub hollow: Vec<bool> = []
+    pub loaded: Vec<Loaded> = []
+    pub returned: Vec<Returned> = []
     pub sites: Vec<CallSite> = []
     /// What the result is made of, and how it can be NULL or zero.
     pub result: Vec<Rooted> = []
@@ -92,7 +97,8 @@ pub struct Asked { pub place: str, pub then: Without, pub instead: Option<u64>, 
 
 /// Argument `at`: what it is made of. `constant` is its text if it is a constant.
 /// `gives` lists the places that a function pointer in it may come from, as in `linked.blood`.
-pub struct SiteArg { pub at: u64, pub made_of: Vec<Rooted>, pub constant: str, pub gives: Vec<str> = [], pub spots: Vec<Spot> = [], pub fills: bool = false
+/// `given` is where the argument stands in the call, and stays that when `at` becomes the parameter of the full definition.
+pub struct SiteArg { pub given: u64 = 0, pub at: u64, pub made_of: Vec<Rooted>, pub constant: str, pub gives: Vec<str> = [], pub spots: Vec<Spot> = [], pub fills: bool = false
     /// The numbers that it can be, if it is one of a few constants. Empty if nobody knows.
     pub numbers: Vec<i64> = []
     /// How a pointer can be NULL here, and whether it is the address of a local variable of the caller. An argument that is
@@ -254,7 +260,7 @@ pub fn Graph.align(mut g: Graph) {
             let at = g.functions[id].sites[i].at
             let args: Vec<SiteArg> = []
             for a in g.functions[id].sites[i].args {
-                if place_of(places, a.at, count) is .Some(p) && !args.any({ x => x.at == p }) { args.push(SiteArg { at: p, made_of: a.made_of.clone(), constant: a.constant.clone(), gives: a.gives.clone(), spots: a.spots.clone(), fills: a.fills, nulls: a.nulls.clone(), local: a.local }) }
+                if place_of(places, a.at, count) is .Some(p) && !args.any({ x => x.at == p }) { args.push(SiteArg { given: a.given, at: p, made_of: a.made_of.clone(), constant: a.constant.clone(), gives: a.gives.clone(), spots: a.spots.clone(), fills: a.fills, nulls: a.nulls.clone(), local: a.local }) }
             }
             // But where the full definition passes the parameter on, the file's copy passes the constant.
             let pointers = [p for p in dropped if p < g.functions[to].pointers.len() && g.functions[to].pointers[p]].len()
@@ -371,6 +377,7 @@ const REPORTS: str = "errstart errstart_cold errfinish errcode errmsg errmsg_int
 priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies: Map<str, Vec<str>>, nulls: Map<str, u64>, flow: Flow, id: u64, mut f: Function) {
     let always = flow.unavoidable()
     f.uses = flow.param_uses(always)
+    flow.note_after(m, mut g, mut f)
     let empties = flow.empties()
     f.nulls = flow.null_points()
     let reports = REPORTS.split_whitespace()
@@ -411,11 +418,11 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
             for i in 0..call.args.len() {
                 let value = arg_value(call.args[i])
                 if value.starts_with("@") && m.functions.contains(value) {
-                    args.push(SiteArg { at: i, made_of: [], constant: "", gives: ["f ${g.resolve(private, plain_name(value, 0, value.len()))}"] })
+                    args.push(SiteArg { given: i, at: i, made_of: [], constant: "", gives: ["f ${g.resolve(private, plain_name(value, 0, value.len()))}"] })
                     continue
                 }
                 if !value.starts_with("%") && value != "@CurrentResourceOwner" {
-                    if value != "" && !value.starts_with("@") { args.push(SiteArg { at: i, made_of: [], constant: value.clone() }) }
+                    if value != "" && !value.starts_with("@") { args.push(SiteArg { given: i, at: i, made_of: [], constant: value.clone() }) }
                     continue
                 }
                 let numbers: Vec<i64> = []
@@ -426,7 +433,7 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
                 made_of.retain({ r => !(r.root is .Constant | .Static | .Local || r.root is .Global && r.reach != .Loaded) })
                 // Which parameter it is, `made_of` says.
                 let gives: Vec<str> = if call.args[i].starts_with("ptr ") { [p.clone() for p in flow.places_of(m, private, mut g, id, value) if p != NOWHERE && !p.starts_with("p ")] } else { [] }
-                if !made_of.is_empty() || !gives.is_empty() || !nulls.is_empty() || !numbers.is_empty() || local { args.push(SiteArg { at: i, numbers: move numbers, made_of: move made_of, constant: "", gives: move gives, nulls: move nulls, spots: if call.args[i].starts_with("ptr ") || call.args[i].starts_with("i64 ") { flow.spots(m, mut g, value) } else { [] }, fills: flow.fills(at, value, empties), local }) }
+                if !made_of.is_empty() || !gives.is_empty() || !nulls.is_empty() || !numbers.is_empty() || local { args.push(SiteArg { given: i, at: i, numbers: move numbers, made_of: move made_of, constant: "", gives: move gives, nulls: move nulls, spots: if call.args[i].starts_with("ptr ") || call.args[i].starts_with("i64 ") { flow.spots(m, mut g, value) } else { [] }, fills: flow.fills(at, value, empties), local }) }
             }
             f.sites.push(CallSite { at, to, line: m.line_of(step.text), always: always[flow.block_of[at]], args: move args, fate: flow.fate(at), names: if call.callee is .Named(callee) { copies.lookup(callee) ?? [] } else { [] }, copy_nulls: if call.callee is .Named(callee) { nulls.lookup(callee) ?? 0 } else { 0 }, guarded: call.through != "" && flow.guarded(call.through, flow.block_of[at]), from_global: call.through != "" && { let from = flow.roots(call.through); from.any({ x => x.root is .Global | .Static }) && !from.any({ x => x.root is .Param(_) | .Local || x.root is .Value(_) && x.reach is .Inside | .Loaded }) }, without: if call.through != "" && defined_value(step.text) is .Some(name) { flow.without(name, "") } else { .Unasked } })
         } else if step.text.starts_with("  store ptr %") || step.text.starts_with("  store i64 %") || step.text.starts_with("  store i32 %") {

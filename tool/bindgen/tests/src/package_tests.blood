@@ -49,7 +49,7 @@ test "the types refuse known mistakes, and accept correct programs" {
         // The services for the events of a transaction, as this extension has them.
         let own = std.sys.Fs.read_text("bindgen_tests/src/pgood_callbacks.blood")?.split("\n}\n").filter { b => b.contains("service RegisterSubXactCallback_callback_") && !b.contains("_given") }
         std.sys.write_text("../refused/src/callbacks.blood", "namespace callbacks\n${std.text.join(own, "\n}\n")}\n}\n")?
-        std.sys.write_text("../refused/package.blood", "Package { name: \"refused\", src: \"src\", deps: [Dep { name: \"pgsys\" }] }\n")?
+        std.sys.write_text("../refused/package.blood", "Package { name: \"refused\", src: \"src\", ffi: Ffi {}, deps: [Dep { name: \"pgsys\", allow_ffi: true }] }\n")?
         std.sys.write_text("../workspace.blood", "Workspace { members: [\"test-ws/pgsys\", \"refused\"] }\n")?
         let c = std.sys.argv_command([std.sys.Env.var("PGOOD_BLOOD") ?? "blood", "check", "refused"])
         c.cwd = ".."

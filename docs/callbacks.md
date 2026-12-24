@@ -55,7 +55,7 @@ pub layer OnStart: pgapi.ExecutorStart_hook needs { pgapi.Chain } {
 
 `x.get()` copies the C struct behind `x`. It needs `pgapi.Fields`, and is safe. Pointers inside the copy are raw, because nothing says how long they last: following one needs `pgsys.Raw`, and `ffi: Ffi {}` in `package.blood`. A parameter that may be NULL is an `Option`, so the compiler asks you to test it.
 
-A function that wants a C string gets one from a context: `pgapi.Transaction.SPI_execute(.Some(cx.c_string(sql)?), true, 0)?`. In a hook, `pgood.here().cx()` is the current one.
+A function that wants a C string gets one from a context: `pgapi.Transaction.SPI_execute(cx.c_string(sql)?, true, 0)?`. In a hook, `pgood.here().cx()` is the current one.
 
 To return a struct, put it where Postgres can keep it:
 

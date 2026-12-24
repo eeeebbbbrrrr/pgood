@@ -44,3 +44,12 @@ static inline unsigned long as_number(const char *name) { return (unsigned long)
 extern int elsewhere_by_number(unsigned long number);
 int coat_as_number(const Coat *coat, const char *name) { return named(coat->pockets, name) ? 1 : elsewhere_by_number(as_number(name)); }
 int coat_made(Rack *rack, int size) { if (rack == NULL) rack = palloc(sizeof(Rack)); rack->sizes = NULL; elsewhere("made"); return rack->length + size; }
+int coat_result;
+int coat_run(const char *name, int times) { if (name == NULL || times < 0) return -6; return elsewhere(name); }
+Rack *coat_kept(Rack *rack) { if (rack == NULL || rack->length != 7) { coat_result = -6; return NULL; } coat_result = 0; return rack; }
+int coat_run_once(const char *name) { return coat_run(name, 1); }
+int coat_last(const Rack *rack, int before) { if (rack == NULL || before == 0) return -2; for (int i = before - 1; i >= 0; i--) if (rack->sizes[i]) return i; return -2; }
+Rack *rack_copy(const Rack *rack) { Rack *new; if (rack == NULL) return NULL; new = palloc(sizeof(Rack)); *new = *rack; return new; }
+Shop *shop_new(Rack *rack, const char *sign, Rack *spare) { Shop *shop = palloc(sizeof(Shop)); shop->rack = rack_copy(rack); shop->sign = sign; shop->spare = spare; return shop; }
+int shop_open(Shop *shop) { return shop->rack->length + (shop->sign ? elsewhere("sign") : 0) + shop->spare->length; }
+int shop_try(void) { Shop *shop = shop_new(NULL, NULL, NULL); return shop->sign != NULL; }

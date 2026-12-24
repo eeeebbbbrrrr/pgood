@@ -30,3 +30,13 @@ extern int coat_sizes(int which, int *left, int *right);
 extern int coat_as_number(const Coat *coat, const char *name);
 /* Makes what it was not given. */
 extern int coat_made(Rack *rack, int size);
+/* The first two take no NULL: they say so with a code. The third has nothing to count. */
+extern int coat_run(const char *name, int times);
+extern Rack *coat_kept(Rack *rack);
+extern int coat_run_once(const char *name);
+extern int coat_last(const Rack *rack, int before);
+/* What they are given is read when the shop opens. Only the sign may be missing. */
+typedef struct Shop { Rack *rack; const char *sign; Rack *spare; } Shop;
+extern Shop *shop_new(Rack *rack, const char *sign, Rack *spare);
+extern int shop_open(Shop *shop);
+extern Rack *rack_copy(const Rack *rack);

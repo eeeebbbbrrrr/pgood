@@ -15,13 +15,14 @@
 namespace bindgen
 
 /// How C types are named here. One pointer often has two spellings, `HeapTuple` and `HeapTupleData *`; this makes them one.
-pub struct Names { priv typedefs: Map<str, str>, priv short: Map<str, str> }
+pub struct Names { priv typedefs: Map<str, str>, priv short: Map<str, str>, priv pointers: Map<str, str> }
 pub fn Names.new(m: headers.Model) -> Names {
-    let out = Names { typedefs: Map.new(), short: Map.new() }
+    let out = Names { typedefs: Map.new(), short: Map.new(), pointers: Map.new() }
     m.typedefs.for_each { name, of =>
         if rules.base_type(of) == name { return }      // clang writes `typedef __NSConstantString __NSConstantString`
         if of.ends_with("*") && !of.contains("(") {
             let base = rules.base_type(of)
+            if of == "$base *" && m.typedefs.contains(base) && !m.records.contains(base) && !(m.ctype(base, "") is .Record(_) | .Void | .Fn { .. } | .Unsupported(_)) { out.pointers.insert(base.clone(), name.clone()) }
             if of.split("*").len() == 2 && m.records.contains(base) && !of.starts_with("const ") && (out.short.lookup(base) is .Some(known) && name.len() < known.len() || !out.short.contains(base)) { out.short.insert(base, name.clone()) }
         }
         // What is behind a pointer to one of these is not an object but a number or another pointer.
@@ -33,7 +34,8 @@ pub fn Names.kind(n: Names, c_type: str) -> str { let k = n.plain_kind(c_type); 
 priv fn Names.plain_kind(n: Names, c_type: str) -> str {
     let base = rules.base_type(c_type)
     if c_type.split("*").len() != 2 || base == "CString" || base == "Pointer" || c_type.contains("(") { return base }
-    if n.typedefs.contains(base) { return "${base}_pointer" }
+    // `const PageData *` is a `Page`.
+    if n.typedefs.contains(base) { return n.pointers.lookup(base) ?? "${base}_pointer" }
     n.short.lookup(base) ?? base
 }
 
@@ -130,13 +132,19 @@ fn plan(names: Names, claims: Vec<rules.Claim>, others: Vec<Vec<rules.Claim>>) -
         } else if c.result == "allocated" { s.new = true; s.made_in.insert(c.header.clone(), (s.made_in.lookup(c.header) ?? 0) + 1) } else { s.plain = true }
         out.shapes.insert(move name, move s)
     }
+    let freed_elsewhere: Map<str, str> = Map.new()
     for list in others { for c in list { for a in c.params {
         let base = names.kind(a.c_type)
         let .Some(s) = out.shapes.remove(base) else { continue }
+        if a.changes is .Some(true) || a.filled == "object" { s.changing = true }
+        if a.ends == "memory" && c.result == "void" && c.params.len() == 1 && c.open.is_empty() && !freed_elsewhere.contains(base) { freed_elsewhere.insert(base.clone(), c.function.clone()) }
         s.names.insert(rules.argument_name(a.name), (s.names.lookup(rules.argument_name(a.name)) ?? 0) + 1)
         out.shapes.insert(base, move s)
     } } }
     let freed: Vec<str> = []
+    // A program for all versions needs the same types in all of them, also where nothing frees such a thing yet.
+    freed_elsewhere.for_each { base, f => if out.shapes.remove(base) is .Some(s) { if s.freeing.is_empty() && !s.made_in.is_empty() && !s.enders.contains(f) { s.frees = f.clone() }
+        out.shapes.insert(base.clone(), move s) } }
     for name in out.shapes.keys_view() { if out.shapes.get_view(name) is .Some(s) && !s.freeing.is_empty() { freed.push(name.clone()) } }
     for name in freed {
         let s = out.shapes.remove(name) ?? Shape {}

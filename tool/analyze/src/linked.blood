@@ -200,7 +200,7 @@ pub fn Graph.link(mut g: Graph, members: Map<str, Vec<str>>) {
         }
         g.functions[id].places_called = move now
     }
-    for id in 0..g.functions.len() { g.functions[id].settle_spots(members) }
+    for id in 0..g.functions.len() { g.functions[id].settle_spots(members); g.functions[id].settle_after(members) }
     let links = g.links(members)
     for p in [p.clone() for p in g.unsure.items_view()] { let _ = g.unsure.insert(settled(p, members)) }
     for id in 0..g.functions.len() {
@@ -219,14 +219,16 @@ pub fn Graph.link(mut g: Graph, members: Map<str, Vec<str>>) {
         f.params = ["arg$i" for i in 0..types.len()]
         f.pointers = [t == "ptr" for t in types]
         f.returns_pointer = shape.starts_with("ptr ")
-        f.uses = [ParamUse { tested: false, needed: false, written: false, read: false, trips: false, stored: targets.contains(INDIRECT), onward: [i for i in 0..targets.len()] } for _ in types]
+        f.uses = [ParamUse { tested: false, needed: false, written: false, read: false, refused: false, asserted: false } for _ in types]
+        f.after = [Goes {} for _ in types]
         let passed: Vec<Vec<(u64, u64)>> = []
         for i in 0..targets.len() {
             let places = g.places(targets[i], [])
             let count = g.functions[targets[i]].params.len()
             let given: Vec<(u64, u64)> = []
             for p in 0..types.len() { if place_of(places, p, count) is .Some(at) && !given.any({ x => x.0 == at }) { given.push((at, p)) } }
-            let args = [SiteArg { at: x.0, made_of: [Rooted { root: .Param(x.1), reach: .Itself }], constant: "" } for x in given]
+            for x in given { f.after[x.1].onward.push((i, x.0)) }
+            let args = [SiteArg { given: x.0, at: x.0, made_of: [Rooted { root: .Param(x.1), reach: .Itself }], constant: "" } for x in given]
             passed.push(move given)
             f.sites.push(CallSite { at: i, to: targets[i], line: 0, always: false, args, fate: Fate {} })
             f.result.push(Rooted { root: .Value(i), reach: .Itself })

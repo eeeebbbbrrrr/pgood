@@ -2,7 +2,9 @@
 /// that a new analysis never loses one, and join the contracts only when somebody reads both.
 ///
 /// What is inferred beats what is reviewed. An answer counts for its majors, for the signature that it was given for, and only
-/// for what the contract has in `open`. Everything else that it says is compared, and `Joined` says how that went.
+/// for what the contract has in `open`, or where it allows less. Everything else that it says is compared, and `Joined` says how that went.
+/// An answer that is `whole` was read from the C code for all of the function: it replaces what was inferred, except about locks and
+/// what a call begins, for which it has no words.
 namespace rules
 
 @derive(std.Json) pub struct Evidence { pub file: str, pub symbol: str }
@@ -18,6 +20,15 @@ pub struct Said {
     @std.Json(omit_empty: true) pub ends: Map<str, str> = Map.new()
     /// What else refers to a parameter or to the "result".
     @std.Json(omit_empty: true) pub remember: Map<str, Vec<str>> = Map.new()
+    /// Parameters of which an earlier result may point at something that this call frees, moves or overwrites.
+    @std.Json(omit_empty: true) pub changes: Vec<str> = []
+    /// "never" or "maybe" for the result, "anytime", "transaction" or "snapshot", which needs a transaction too: only in an answer that is `whole`.
+    @std.Json(omit_empty: true) pub result_null: str = ""
+    @std.Json(omit_empty: true) pub state: str = ""
+    /// "never" or "maybe" for a parameter or the "result", where C hides what the contract has.
+    @std.Json(omit_empty: true) pub null: Map<str, str> = Map.new()
+    /// Why no statement about the result is right, though the call itself is fine: `pgapi` gives a bare address then.
+    @std.Json(omit_empty: true) pub bare: str = ""
     /// Why no single statement is right, so that the function stays out of `pgapi`.
     @std.Json(omit_empty: true) pub raw: str = ""
 }
@@ -32,6 +43,8 @@ pub struct Answer {
     @std.Json(omit_empty: true) pub evidence: Vec<Evidence> = []
     /// Which proved claim is wrong, and why. Without it, an answer against one is a mistake.
     @std.Json(omit_empty: true) pub disputes: str = ""
+    /// It says everything about the function. What it does not mention does not happen.
+    @std.Json(omit_empty: true) pub whole: Option<bool> = .None
     @std.Json(omit_empty: true) pub reviewed: str = ""
 }
 
@@ -43,8 +56,14 @@ pub struct Joined {
     pub agreed: Vec<str>
     /// It has settled these in another way, without proof. What it says counts.
     pub differs: Vec<str>
+    /// Nobody asked, but the answer allows less than what was inferred. It counts.
+    pub stricter: Vec<str>
     /// Nobody asked. It does not count.
     pub unasked: Vec<str>
+    /// What a whole answer says beside what was inferred, as `claim, tab, who, tab, answer, tab, inferred`.
+    pub compared: Vec<str>
+    /// Where a whole answer ends an object of which a lock is known. Somebody has to look at it.
+    pub clashes: Vec<str>
     /// Questions of an answered function that are still open.
     pub open: Vec<str>
 }
@@ -66,12 +85,13 @@ pub fn read_answers(text: str) -> Vec<Answer> fails { BadContracts } {
 /// What is wrong with an answer whatever the contract says, "" if nothing.
 priv fn Answer.nonsense(a: Answer) -> str {
     let s: view Said = a.set
-    if s.result != "" && !"allocated borrowed static same value owned".split_whitespace().contains(s.result) { return "`${s.result}` is no kind of result" }
+    if s.result != "" && !"allocated borrowed static same value owned void".split_whitespace().contains(s.result) { return "`${s.result}` is no kind of result" }
+    if s.state != "" && !"anytime transaction snapshot".split_whitespace().contains(s.state) { return "`${s.state}` is no state" }
     if (s.result == "owned") == s.release.is_empty() { return "`release` belongs to `owned`, and `owned` needs it" }
     if (s.result == "borrowed" || s.result == "same") && s.from.is_empty() { return "`${s.result}` from what?" }
-    if !s.from.is_empty() && s.result != "" && s.result != "borrowed" && s.result != "same" { return "`from` does not go with `${s.result}`" }
+    if !s.from.is_empty() && s.result != "" && s.result != "borrowed" && s.result != "same" && s.result != "owned" { return "`from` does not go with `${s.result}`" }
     for how in s.ends.values_view() { if !"yes no sometimes".split_whitespace().contains(how) { return "`$how` is no answer to whether it ends something" } }
-    if s.raw != "" && (s.result != "" || !s.kept.is_empty() || !s.ends.is_empty()) { return "`raw` stands alone" }
+    if (s.raw != "" || s.bare != "") && (s.result != "" || !s.kept.is_empty() || !s.ends.is_empty()) { return "`raw` and `bare` stand alone" }
     ""
 }
 
@@ -85,9 +105,15 @@ priv fn is_about_result(q: str) -> bool {
     false
 }
 
+/// Whether `q` asks how a lock is given back that the result comes with.
+priv fn is_about_lock(q: str) -> bool { q == "how its result is locked" || q.starts_with("how the LWLock is released") }
+
+/// Where an argument can be kept, beside in another argument.
+priv fn is_place(p: str) -> bool { p == "result" || p == "session" || p == "elsewhere" || p == "(the context)" }
+
 /// Lets the answers fill what is open in `all`.
 pub fn join_answers(mut all: Vec<Contracts>, answers: Vec<Answer>) -> Joined {
-    let j = Joined { wrong: [], agreed: [], differs: [], unasked: [], open: [] }
+    let j = Joined { wrong: [], agreed: [], differs: [], stricter: [], unasked: [], compared: [], clashes: [], open: [] }
     let used: Vec<Vec<u32>> = [[] for _ in answers]
     let by_name: Map<str, Vec<u64>> = Map.new()
     for i in 0..answers.len() { let l = by_name.remove(answers[i].function) ?? []; l.push(i); by_name.insert(answers[i].function.clone(), move l) }
@@ -115,12 +141,19 @@ priv fn Answer.fill(a: Answer, mut c: Claim, who: str, mut j: Joined) {
     let told: Vec<str> = [n.clone() for n in s.from]
     for n in s.kept.keys_view() { told.push(n.clone()) }
     for n in s.ends.keys_view() { told.push(n.clone()) }
+    for n in s.changes { told.push(n.clone()) }
+    if a.whole == .Some(true) { for n in s.null.keys_view() { if n != "result" { told.push(n.clone()) } } }
     for n in told { if n != "(the context)" && !names.contains(n) { j.wrong.push("$who: it speaks of $n, which is no parameter"); return } }
+    s.kept.for_each { what, places => for p in places { if !names.contains(p) && !(what != "(the context)" && is_place(p)) { j.wrong.push("$who: $what is kept in $p, which is no parameter and no word for a place") } } }
     c.documents = a.documents.clone()
+    if c.read is .None { c.read = .Some(false) }
     if s.raw != "" {
-        if c.open.is_empty() { j.unasked.push("$who: raw, and nothing is open") } else { c.raw = s.raw.clone() }
+        if a.whole == .Some(true) { compare(mut j, "raw", who, "raw", if c.open.is_empty() { "known" } else { "open" }); c.read = .Some(true); c.raw = s.raw.clone(); return }
+        if c.open.is_empty() && a.disputes == "" { j.unasked.push("$who: raw, and nothing is open") } else { c.raw = s.raw.clone(); c.read = .Some(true) }
         return
     }
+    if a.whole == .Some(true) { a.replace(mut c, who, mut j); return }
+    for h in s.kept.lookup("(the context)") ?? [] { if !c.hold_context.contains(h) { c.hold_context.push(h.clone()); j.stricter.push("$who: $h keeps memory of the current context") } }
     let disputed = a.disputes != ""
     let left: Vec<str> = []
     let (ask_result, ask_kept, ask_ends, ask_else): (bool, Set<str>, Set<str>, bool) = (false, Set.new(), Set.new(), false)
@@ -135,6 +168,7 @@ priv fn Answer.fill(a: Answer, mut c: Claim, who: str, mut j: Joined) {
         else if ends != "" { let _ = ask_ends.insert(ends.clone()); answered = s.ends.contains(ends) }
         else if q == "what else refers to its result" { ask_else = true; answered = s.remember.contains("result") || s.result != "" && s.result != "allocated" }
         else if is_about_result(q) { ask_result = true; answered = s.result != "" || !s.from.is_empty() }
+        if s.bare != "" && (is_about_result(q) || q == "what else refers to its result" || is_about_lock(q)) { c.bare = s.bare.clone(); answered = true }
         if !answered { left.push(q.clone()); j.open.push("$who: $q") }
     }
 
@@ -153,19 +187,86 @@ priv fn Answer.fill(a: Answer, mut c: Claim, who: str, mut j: Joined) {
         let name = names[i].clone()
         if s.kept.lookup(name) is .Some(places) {
             let known = [k.clone() for k in c.params[i].kept if k != "elsewhere"]
-            if ask_kept.contains(name) || disputed {
+            if disputed { c.params[i].kept = places.clone() }
+            else if ask_kept.contains(name) {
                 for k in places { if !known.contains(k) { known.push(k.clone()) } }
                 c.params[i].kept = move known
+            } else if known.all({ k => places.contains(k) }) && places.len() > known.len() { c.params[i].kept = places.clone(); j.stricter.push("$who: $name is kept by${words(places)}")
             } else if c.params[i].kept.is_empty() && !places.is_empty() { j.unasked.push("$who: $name is kept by${words(places)}") }
             else { judge(mut j, "$who: $name is kept by${words(places)}, inferred:${words(c.params[i].kept)}", same_words(places, c.params[i].kept), true) }
         }
         if s.ends.lookup(name) is .Some(how) {
             if ask_ends.contains(name) || ask_kept.contains(name) { if how != "no" { c.params[i].ends = "yes" } }
+            else if how != "no" && c.params[i].ends == "" { c.params[i].ends = "yes"; j.stricter.push("$who: it ends $name") }
             else { judge(mut j, "$who: whether it ends $name: $how, inferred: ${if c.params[i].ends == "" { "no" } else { "yes" }}", (how == "no") == (c.params[i].ends == ""), !disputed) }
         }
     }
+    s.null.for_each { what, how =>
+        if what == "result" { c.null = how.clone(); c.null_grade = "reviewed" }
+        if names.find_index({ x => x == what }) is .Some(i) { c.params[i].null = how.clone(); c.params[i].null_grade = "reviewed"; c.notes = [n.clone() for n in c.notes if !n.starts_with("whether $what can be NULL")] }
+    }
+    for n in s.changes { if names.find_index({ x => x == n }) is .Some(i) { c.params[i].changes = .Some(true) } }
+    // Who else refers to the result refers to what the result keeps too, and nobody may free the result under it.
+    for o in s.remember.lookup("result") ?? [] {
+        if c.result == "allocated" { c.result = "borrowed"; c.from = ["(the context)"] }
+        if !names.contains(o) { continue }
+        for i in 0..c.params.len() { if names[i] != o && c.params[i].ends == "" && c.params[i].kept.contains("result") && !c.params[i].kept.contains(o) { c.params[i].kept.push(o.clone()) } }
+    }
     s.remember.for_each { what, others => for o in others { c.documents.push("${if what == "result" { "The result" } else { what }} is also referred to by $o.") } }
     c.open = move left
+}
+priv fn compare(mut j: Joined, claim: str, who: str, said: str, inferred: str) { j.compared.push("$claim\t$who\t$said\t$inferred") }
+/// The words in order, so that two lists can be compared as text.
+priv fn sorted(w: Vec<str>) -> str { let all = w.clone(); all.sort(); if all.is_empty() { "nothing" } else { std.text.join(all, " ") } }
+
+/// Puts a whole answer in place of what was inferred.
+priv fn Answer.replace(a: Answer, mut c: Claim, who: str, mut j: Joined) {
+    let s: view Said = a.set
+    let gone = s.result == "" && s.bare == "" && c.result != "void" && c.result != "value"
+    if gone { j.wrong.push("$who: a whole answer has to say what its result is"); return }
+    // Questions about locks and `...` have no words in an answer, unless it gives the result bare.
+    let left = [q.clone() for q in c.open if q == "variadic" || q.contains("LockBuffer") || is_about_lock(q) && s.bare == ""]
+    if s.bare != "" { compare(mut j, "result", who, "bare", if c.open.is_empty() { c.result.clone() } else { "open" }); c.bare = s.bare.clone(); c.from = []; c.release = [] }
+    else if s.result != "" {
+        compare(mut j, "result", who, s.result, if c.open.any({ q => is_about_result(q) }) { "open" } else { c.result.clone() })
+        if s.result == "borrowed" || s.result == "same" { compare(mut j, "from", who, sorted(s.from), sorted(c.from)) }
+        c.result = s.result.clone(); c.from = s.from.clone(); c.release = s.release.clone()
+    }
+    c.hold_context = s.kept.lookup("(the context)") ?? []
+    c.result_grade = "reviewed"
+    let null = if s.result_null != "" { s.result_null.clone() } else { s.null.lookup("result") ?? "" }
+    if null != "" && c.null != "" { compare(mut j, "result_null", who, null, c.null); c.null = null.clone(); c.null_grade = "reviewed"; if null == "never" { c.null_never_if = [] } }
+    if s.state != "" {
+        let state = if s.state == "snapshot" { "transaction" } else { s.state.clone() }
+        compare(mut j, "state", who, state, c.state)
+        c.state = move state
+        c.state_grade = "reviewed"
+        if s.state == "snapshot" { c.snapshot = "always"; c.documents.push("It needs an active snapshot.") }
+    }
+    for i in 0..c.params.len() {
+        let name = c.params[i].name.clone()
+        let places: Vec<str> = s.kept.lookup(name) ?? []
+        compare(mut j, "kept", who, "$name: ${sorted(places)}", "$name: ${if c.open.any({ q => q == "how long $name is kept" }) { "open" } else { sorted(c.params[i].kept) }}")
+        c.params[i].kept = places
+        let how = s.ends.lookup(name) ?? "no"
+        let ended = c.params[i].ends != ""
+        compare(mut j, "ends", who, "$name: ${if how == "no" { "no" } else { "yes" }}", "$name: ${if c.open.any({ q => q == "whether it ends $name" || q == "whether it takes over $name" }) { "open" } else if ended { "yes" } else { "no" }}")
+        if how != "no" && !ended {
+            c.params[i].ends = "yes"
+            if c.params[i].needs != "" { j.clashes.push("$who: it ends $name, of which was inferred that it needs ${c.params[i].needs}") }
+        }
+        if how == "no" { c.params[i].ends = "" }
+        let changes = s.changes.contains(name)
+        compare(mut j, "changes", who, "$name: ${if changes { "yes" } else { "no" }}", "$name: ${if c.params[i].changes is .Some(true) { "yes" } else { "no" }}")
+        c.params[i].changes = if changes { .Some(true) } else { .None }
+        if s.null.lookup(name) is .Some(n) { compare(mut j, "null", who, "$name: $n", "$name: ${c.params[i].null}"); c.params[i].null = n.clone(); c.params[i].null_grade = "reviewed" }
+    }
+    s.remember.for_each { what, others => for o in others { c.documents.push("${if what == "result" { "The result" } else { what }} is also referred to by $o.") } }
+    if s.remember.contains("result") && c.result == "allocated" { c.result = "borrowed"; c.from = ["(the context)"] }
+    c.notes = [n.clone() for n in c.notes if !n.contains(" can be NULL")]
+    for q in left { j.open.push("$who: $q") }
+    c.open = move left
+    c.read = .Some(true)
 }
 priv fn words(w: Vec<str>) -> str { if w.is_empty() { "" } else { " ${std.text.join(w, ", ")}" } }
 priv fn same_words(a: Vec<str>, b: Vec<str>) -> bool { a.all({ x => b.contains(x) }) && b.all({ x => a.contains(x) }) }

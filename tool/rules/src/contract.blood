@@ -67,6 +67,12 @@ pub struct Claim {
     /// From an answer in rules/reviewed.jsonl, never in this file: what an author must know, and why it is not in `pgapi`.
     @std.Json(omit_empty: true) pub documents: Vec<str> = []
     @std.Json(omit_empty: true) pub raw: str = ""
+    /// From there too: why nothing right can be said of its result.
+    @std.Json(omit_empty: true) pub bare: str = ""
+    /// From there too: arguments that point into the current memory context after the call.
+    @std.Json(omit_empty: true) pub hold_context: Vec<str> = []
+    /// True if somebody read the C code for all of this contract, false if only for what inference had left open.
+    @std.Json(omit_empty: true) pub read: Option<bool> = .None
     /// What a person still has to decide.
     @std.Json(omit_empty: true) pub open: Vec<str> = []
     /// Callers seen: calls, released, partly released, dropped, handed on, tested, read untested. Not in a file.

@@ -98,7 +98,7 @@ fn delete(r: Rule) -> i64 needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, p
     pgapi.Backend.SetUserIdAndSecContext(r.owner, context.read() | pgsys.SECURITY_RESTRICTED_OPERATION)
     let (_, spi) = pgapi.Backend.SPI_connect()?
     defer pgapi.Backend.SPI_finish(move spi)?
-    let _ = pgapi.Transaction.SPI_execute(.Some(here.cx().c_string(r.delete)?), false, 0)?
+    let _ = pgapi.Transaction.SPI_execute(here.cx().c_string(r.delete)?, false, 0)?
     // After an error, the end of the transaction does this.
     pgapi.Backend.SetUserIdAndSecContext(user.read(), context.read())
     pgsys.Globals.SPI_processed().read().to_i64()
@@ -107,7 +107,7 @@ fn ask(sql: str) -> Vec<Vec<str>> needs { pgapi.Transaction, pgapi.Backend, pgoo
     let here = pgood.here()
     let (_, spi) = pgapi.Backend.SPI_connect()?
     defer pgapi.Backend.SPI_finish(move spi)?
-    let _ = pgapi.Transaction.SPI_execute(.Some(here.cx().c_string(sql)?), true, 0)?
+    let _ = pgapi.Transaction.SPI_execute(here.cx().c_string(sql)?, true, 0)?
     let found = pgsys.Globals.SPI_tuptable().read().read()
     [[pgood.c_text(pgsys.SPI_getvalue(found.vals.read_at(n), found.tupdesc, c)?.raw()) for c in 1..=found.tupdesc.read().natts] for n in 0..pgsys.Globals.SPI_processed().read()]
 }

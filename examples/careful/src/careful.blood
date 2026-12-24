@@ -17,7 +17,8 @@ fn check(statement: view pgapi.Query) needs { pgapi.Backend, pgapi.Fields, pgsys
     if q.cteList.is_null() { return }
     let list = pgapi.List.lent(statement, q.cteList)
     for i in 0..pgapi.Backend.list_length(.Some(list)) {
-        let part: std.ffi.MutPtr<pgsys.CommonTableExpr> = std.ffi.MutPtr.from_raw(pgapi.Backend.list_nth(list, i).raw().raw())
+        let .Some(item) = pgapi.Backend.list_nth(list, i) else { continue }
+        let part: std.ffi.MutPtr<pgsys.CommonTableExpr> = std.ffi.MutPtr.from_raw(item.raw().raw())
         check(pgapi.Query.lent(statement, std.ffi.MutPtr.from_raw(part.read().ctequery.raw())))?
     }
 }

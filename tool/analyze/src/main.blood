@@ -59,7 +59,8 @@ priv fn compare(mut all: Vec<rules.Contracts>, file: str) -> bool needs { std.sy
     let text = std.sys.Fs.read_text(file)?
     let answers = rules.read_answers(text) catch { rules.BadContracts { line, why } => fail base.Stop { code: 2, why: "$file:$line: $why" } }
     let j = rules.join_answers(mut all, answers)
-    for (kind, lines) in [("wrong", j.wrong.clone()), ("settled, the same", j.agreed.clone()), ("settled, but not the same", j.differs.clone()), ("not asked", j.unasked.clone()), ("still open", j.open.clone())] {
+    for l in j.compared { std.sys.Stdio.write_out("compared: $l\n")? }
+    for (kind, lines) in [("clash", j.clashes.clone()), ("wrong", j.wrong.clone()), ("settled, the same", j.agreed.clone()), ("settled, but not the same", j.differs.clone()), ("not asked", j.unasked.clone()), ("still open", j.open.clone())] {
         for l in lines { std.sys.Stdio.write_out("$kind: $l\n")? }
     }
     std.sys.Stdio.write_out("${answers.len()} answers: ${j.wrong.len()} wrong, ${j.agreed.len()} settled the same, ${j.differs.len()} settled otherwise, ${j.unasked.len()} not asked, ${j.open.len()} still open\n")?

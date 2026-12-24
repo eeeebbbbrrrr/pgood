@@ -42,6 +42,16 @@ test "a question without an answer stays open, and raw says why" {
     let (kept_out, _) = joined(drop.replace("\"ends\":{\"t\":\"sometimes\"}", "\"raw\":\"it depends\""))?
     assert kept_out[2].raw == "it depends"
 }
+test "what an answer says about a result reaches the arguments" {
+    let set = "\"result\":\"allocated\",\"remember\":{\"result\":[\"c\"]},\"kept\":{\"s\":[\"result\"]},\"changes\":[\"c\"]"
+    let line = "{\"function\":\"make\",\"majors\":[17],\"c_type\":\"Thing *(char *, Ctx)\",\"set\":{$set}}"
+    let (all, _) = joined(line)?
+    let c = all[0].clone()
+    assert c.result == "borrowed" && c.from == ["(the context)"] // `c` still points at it
+    assert c.params[0].kept == ["result", "c"] && c.params[1].changes == .Some(true)
+    let (plain, _) = joined(line.replace(set, "\"bare\":\"it depends\""))?
+    assert plain[0].bare == "it depends" && !plain[0].open.contains("which context its new memory is in")
+}
 test "an answer that makes no sense is refused" {
     for set in ["\"result\":\"new\"", "\"result\":\"owned\"", "\"result\":\"borrowed\"", "\"raw\":\"x\",\"result\":\"static\""] {
         let line = try { let _ = joined("\n{\"function\":\"look\",\"majors\":[17],\"c_type\":\"\",\"set\":{$set}}")?; 0 } catch { BadContracts { line, .. } => line }
@@ -56,4 +66,16 @@ test "the reviewed answers fit the contracts" {
         for l in j.wrong { std.sys.Stdio.eprintln(l) }
         assert j.wrong.is_empty()
     }
+}
+
+test "a whole answer replaces what was inferred, and says where they differ" {
+    let look = "{\"function\":\"look\",\"majors\":[17],\"whole\":true,\"c_type\":\"Thing *(Thing *)\",\"set\":{\"result\":\"allocated\",\"result_null\":\"maybe\",\"kept\":{\"t\":[\"result\"]},\"changes\":[\"t\"],\"null\":{\"t\":\"maybe\"},\"state\":\"transaction\"}}"
+    let (all, j) = joined(look)?
+    let c = all[1]
+    assert j.wrong.is_empty() && c.read == .Some(true)
+    assert c.result == "allocated" && c.from.is_empty() && c.state == "transaction"
+    assert c.params[0].kept == ["result"] && c.params[0].changes == .Some(true)
+    assert j.compared.contains("changes\tlook 17\tt: yes\tt: no") && j.compared.contains("result\tlook 17\tallocated\tborrowed")
+    let (_, none) = joined(look.replace("\"result\":\"allocated\",", ""))?
+    assert none.wrong == ["look 17: a whole answer has to say what its result is"]
 }

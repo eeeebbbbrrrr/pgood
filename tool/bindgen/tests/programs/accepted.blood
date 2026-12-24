@@ -43,7 +43,7 @@ pub fn only_if_it_got_the_lock(lock: view pgapi.LWLockId) -> bool needs { pgapi.
 pub fn all_catalog_rows(oid: pgsys.Oid, cx: view pgapi.MemoryContext) -> i32 needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
     let r = pgapi.table_open(oid, pgapi.AccessShareLock {})?
     defer pgapi.table_close(move r, pgapi.AccessShareLock {})
-    let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None, cx)?
+    let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None)?
     defer pgapi.Transaction.systable_endscan(move s)
     let n: i32 = 0
     while pgapi.Transaction.systable_getnext(mut s.sysscan, cx)? is .Some(t) {
@@ -92,4 +92,12 @@ pub fn a_set_that_grows(cx: view pgapi.MemoryContext) -> bool needs { pgapi.Back
     set = pgapi.Backend.bms_add_member(move set, 200, cx)?
     let some = pgapi.Backend.bms_del_member(move set, 1)?
     if some is .Some(left) { pgapi.Backend.bms_is_member(200, .Some(left.required_outer()))? } else { false }
+}
+
+/// A change to a page that goes to the WAL through the generic interface.
+pub fn a_generic_record(r: view pgapi.Relation, b: view pgapi.BufferExclusive, cx: view pgapi.MemoryContext) -> u64 needs { pgapi.Backend } fails { pgood.Error } {
+    let state = pgapi.Backend.GenericXLogStart(r, cx)?
+    let free = pgapi.Backend.PageGetFreeSpace(pgapi.Backend.GenericXLogRegisterBuffer(state.state(), b, 0)?)
+    let _ = pgapi.Backend.GenericXLogFinish(move state)?
+    free
 }

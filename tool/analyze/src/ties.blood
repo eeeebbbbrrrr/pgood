@@ -19,13 +19,15 @@ pub struct Ties {
     pub tested: Vec<Vec<bool>>
     /// Why a test does not mean that, "" if it does.
     pub unsure: Vec<Vec<str>>
+    /// What readers do with a pointer after it was stored.
+    pub later: Later
 }
 
 priv fn note(mut list: Vec<u64>, p: u64) -> bool { if list.contains(p) { false } else { list.push(p); true } }
 
 pub fn Graph.ties(g: Graph, c: Contracts, h: Habits) -> Ties {
     let none: Vec<Vec<u64>> = [[] for _ in g.functions]
-    let t = Ties { replaced: none.clone(), parts: none.clone(), copied: none.clone(), linked: c.linked.clone(), locked: [false for _ in g.functions], lwlock: [], tested: [[u.tested for u in f.uses] for f in g.functions], unsure: [["" for _ in f.uses] for f in g.functions] }
+    let t = Ties { later: Later {}, replaced: none.clone(), parts: none.clone(), copied: none.clone(), linked: c.linked.clone(), locked: [false for _ in g.functions], lwlock: [], tested: [[u.tested for u in f.uses] for f in g.functions], unsure: [["" for _ in f.uses] for f in g.functions] }
     let held: Vec<Vec<u64>> = []
     for id in 0..g.functions.len() { let all = g.functions[id].held(); for at in c.inside[id] { if !all.contains(at) { all.push(at) } }; held.push(move all) }
     // Arguments that something is written to, or part of which is freed.
@@ -105,42 +107,18 @@ pub fn Graph.ties(g: Graph, c: Contracts, h: Habits) -> Ties {
     t.lwlock = g.left_higher(LWLOCKS, callers)
     // A test on one path proves nothing about another: `SPI_fnumber` compares the name with each column, which takes NULL, and
     // then asks for a system column of that name.
-    let past = g.past_the_test(c.needed)
-    for id in 0..g.functions.len() { for p in 0..t.tested[id].len() { if t.tested[id][p] && past[id][p] != "" { t.tested[id][p] = false; t.unsure[id][p] = past[id][p].clone() } } }
+    t.later = g.later(c.needed)
+    for id in 0..g.functions.len() {
+        for p in 0..t.tested[id].len() {
+            let past = if g.functions[id].uses[p].refused { REFUSED.clone() } else { match t.later.params[id][p] { .Nobody => "", .Unseen => UNSEEN.clone(), .Reads => READ.clone() } }
+            if t.tested[id][p] && past != "" { t.tested[id][p] = false; t.unsure[id][p] = move past }
+        }
+    }
     t
 }
 
 const READ: str = "it is read without one"
+/// Not a test, but a check: `SPI_execute` returns SPI_ERROR_ARGUMENT.
+pub const REFUSED: str = "it gets the code of an error"
 const UNSEEN: str = "it goes where nobody can see what is done with it"
 
-/// What becomes of each parameter on a path that NULL can take: `READ`, here or in a function that gets it, `UNSEEN`, or "" if
-/// nothing does.
-priv fn Graph.past_the_test(g: Graph, needed: Vec<Vec<bool>>) -> Vec<Vec<str>> {
-    let out: Vec<Vec<str>> = [[if u.trips || u.needed { READ.clone() } else if u.stored { UNSEEN.clone() } else { "" } for u in f.uses] for f in g.functions]
-    let changed = true
-    while changed {
-        changed = false
-        for id in 0..g.functions.len() {
-            let f = g.functions[id]
-            for p in 0..f.uses.len() {
-                if out[id][p] == READ || f.uses[p].onward.is_empty() { continue }
-                let now = out[id][p].clone()
-                for s in f.sites {
-                    if !f.uses[p].onward.contains(s.at) { continue }
-                    let to = g.functions[s.to]
-                    for a in s.args {
-                        for r in a.made_of {
-                            if r.root != Root.Param(p) || r.reach is .Loaded | .Keyed { continue }
-                            if r.reach == .Itself && a.at < needed[s.to].len() && needed[s.to][a.at] { now = READ.clone(); continue }
-                            // What is not defined here, a pointer into it, and more arguments than there are parameters.
-                            let there = if r.reach != .Itself || !to.defined || a.at >= out[s.to].len() { UNSEEN.clone() } else { out[s.to][a.at].clone() }
-                            if there == READ || now == "" { now = move there }
-                        }
-                    }
-                }
-                if now != out[id][p] { out[id][p] = move now; changed = true }
-            }
-        }
-    }
-    out
-}
