@@ -1,0 +1,88 @@
+/// Two extensions in one session, each with its own copy of the runtime (02, section 10.3), and a library that is replaced
+/// while a session has the old one (10.4). Both extensions are made of together/side.blood.
+namespace live
+
+/// The project `name` in .try, whose functions call those of `other`.
+fn side(name: str, other: str, code: str, version: str) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let dir = ".try/$name"
+    if text_of("$dir/pgood.toml").is_empty() { fresh(name)
+        write("$dir/package.blood", text_of("$dir/package.blood").replace("    src: \"src\"\n", "    src: \"src\"\n    ffi: Ffi {}\n")) }
+    let text = text_of("together/side.blood").replace("SELFX", code).replace("SELF", name).replace("OTHER", other).replace("7000", version)
+    write("$dir/src/$name.blood", if version == "1" { text } else { text.replace("Tally { sum: i64 }", "Tally { rows: i64, sum: i64 }") })
+}
+/// Builds a project with this pgood, and puts it into the server that both share.
+fn put(program: str, name: str) needs { std.test.Asserts, std.sys.Process, std.sys.Env } {
+    let (status, out) = command_of(program, ["run", "18", "both", "--no-psql", "--instance", "together", "-C", ".try/$name"])
+    std.test.expect(if status == "code(0)" { "" } else { out }, "")
+}
+/// What psql prints for these commands in one session, and after that every message.
+fn session(commands: Vec<str>) -> str needs { std.sys.Process, std.sys.Env } {
+    let args: Vec<str> = ["connect", "18", "both", "--instance", "together", "-C", ".try/left", "--", "-qAtX"]
+    for c in commands { args.push("-c"); args.push(c.clone()) }
+    command(args).1.trim().clone()
+}
+/// Another version of pgood: a copy of this one whose `PgoodCall` has a member more, in front, so that nothing of the one fits
+/// the other. Gives the program.
+fn other_pgood() -> str needs { std.test.Asserts, std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let to = ".try/pgood"
+    let c = std.sys.argv_command(["sh", "-ec", "rm -rf \"$$2\"; mkdir -p \"$$2/tool/bindgen\"; cp \"$$1\" \"$$2/pgood\"; cp -R ../../../runtime ../../../templates ../../../rules \"$$2\"; cp -R ../../bindgen/base \"$$2/tool/bindgen\"", "sh", std.sys.Env.var("PGOOD") ?? "pgood", to.clone()])
+    c.stderr = .Capture
+    let r = std.sys.Process.run_status(c) catch { _ => { assert false; return "" } }
+    std.test.expect(r.stderr, "")
+    for (file, old, new) in [("runtime/c/pgood.h", "{\n\tstruct PgoodCall *outer;\n", "{\n\tuint64\t\tnewer;\n\tstruct PgoodCall *outer;\n"), ("runtime/c/pgood.h", "{pgood_call", "{7, pgood_call"), ("runtime/pgood/error.blood", "pub struct Call { ", "pub struct Call { pub newer: u64, ")] {
+        let text = text_of("$to/$file")
+        assert text.contains(old)
+        write("$to/$file", text.replace(old, new))
+    }
+    "$to/pgood"
+}
+
+/// Values, errors, traps and hooks go through both libraries, whichever is loaded first.
+fn both_work() needs { std.test.Asserts, std.sys.Process, std.sys.Env } {
+    std.test.expect(session(["select left_down(4, ''), right_down(3, '')"]), "up: right left right left|up: right left right")
+    // From the bottom of the one through the other and up again. Each error keeps its SQLSTATE and its hint.
+    std.test.expect(session(["select left_tries(4, 'error'), right_tries(4, 'error')", "select left_down(3, 'error')"]), "left had LEFT1 the bottom of left|right had RIGHT the bottom of right\nERROR:  the bottom of right\nHINT:  a hint of right")
+    std.test.expect(session(["select left_tries(3, 'postgres')", "select left_down(4, 'postgres')"]), "left had XX000 invalid memory alloc request size 1099511627776\nERROR:  invalid memory alloc request size 1099511627776")
+    std.test.expect(session(["select left_tries(3, 'trap') like 'left had XX000 Blood trap: bounds_check in right:%'", "select right_tries(3, 'trap') like 'right had XX000 Blood trap: bounds_check in left:%'"]), "t\nt")
+    // Many times, and nothing is left behind.
+    let often = "do $$$$ declare n int := 0; begin for i in 1..2000 loop begin perform left_down(i % 5, case when i % 3 = 0 then 'trap' else 'error' end); exception when others then n := n + 1; end; end loop; raise notice '% caught', n; end $$$$"
+    std.test.expect(session([often, "select count(*) from pg_backend_memory_contexts where name like 'pgood%'"]), "0\nNOTICE:  2000 caught")
+    // The hook that was installed last runs first. An error or a trap in one ends the statement, and the other goes on.
+    for (first, last) in [("left", "right"), ("right", "left")] {
+        let out = session(["select ${first}_version() > 0, ${last}_version() > 0", "create temp table t (n int)", "insert into t values (1)", "delete from t", "update t set n = 2", "insert into t values (2)", "select count(*) from t"])
+        let plans = "NOTICE:  $last plans\nNOTICE:  $first plans"
+        std.test.expect(out.replace(out[out.find("ERROR:  Blood trap: ") ?? 0..out.rfind("\nNOTICE:  $last") ?? out.len()], "TRAP"), "t|t\n2\n$plans\nERROR:  left refuses to delete\nTRAP\n$plans")
+    }
+}
+
+/// A session keeps the library that it has loaded when a new one takes its place.
+fn a_new_library() needs { std.test.Asserts, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let this = std.sys.Env.var("PGOOD") ?? "pgood"
+    side("left", "right", "LEFT1", "2")
+    let total = "select left_tally(n) from many"
+    let out = session([
+        "set client_min_messages = warning", "drop table if exists many", "create table many as select n from generate_series(1, 100000) n", "analyze many",
+        "set parallel_setup_cost = 0; set parallel_tuple_cost = 0; set min_parallel_table_scan_size = 0; set max_parallel_workers_per_gather = 2",
+        "select left_version()", total.clone(),
+        "\\! $this run 18 both --no-psql --instance together -C .try/left > .try/replaced.txt 2>&1",
+        // The old library in this session, with its errors, and the new one in its workers.
+        "select left_version(), left_tries(3, 'error')", total.clone(), "select left_version()"
+    ])
+    std.test.expect(out, "1\n5000050000\n1|left had RIGHT the bottom of right\n1\nERROR:  a parallel worker has another version of this extension: run the query again")
+    std.test.expect(session(["select left_version(), left_tries(3, 'error')", total.clone(), "drop table many"]), "2|left had RIGHT the bottom of right\n5000050000")
+}
+
+test "two extensions work in one session, also of two versions of pgood, and when one is replaced" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        defer { let _ = command(["stop", "--instance", "together", "-C", ".try/left"]) }
+        let this = std.sys.Env.var("PGOOD") ?? "pgood"
+        side("left", "right", "LEFT1", "1")
+        side("right", "left", "RIGHT", "1")
+        put(this, "left")
+        put(this, "right")
+        both_work()
+        a_new_library()
+        put(other_pgood(), "right")
+        both_work()
+    }
+}

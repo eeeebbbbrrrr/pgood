@@ -7,8 +7,9 @@ fn pgood(project: str, args: Vec<str>) -> (str, str) needs { std.sys.Process, st
     command(all)
 }
 /// PGOOD names the program.
-fn command(args: Vec<str>) -> (str, str) needs { std.sys.Process, std.sys.Env } {
-    let argv: Vec<str> = [std.sys.Env.var("PGOOD") ?? "pgood"]
+fn command(args: Vec<str>) -> (str, str) needs { std.sys.Process, std.sys.Env } { command_of(std.sys.Env.var("PGOOD") ?? "pgood", args) }
+fn command_of(program: str, args: Vec<str>) -> (str, str) needs { std.sys.Process, std.sys.Env } {
+    let argv: Vec<str> = [program.clone()]
     for a in args { argv.push(a.clone()) }
     let c = std.sys.argv_command(argv)
     c.stdout = .Capture

@@ -609,7 +609,7 @@ A backend is single-threaded. `elog` and `palloc` assume it.
 
 ### 10.3 Several PGOOD extensions in one backend
 
-Each library links its own copy of the runtime and of `pgood.c`, with its own `pgood_call`. The export list hides all of it. Architecture A4 ran two such libraries with nested calls and traps.
+Each library links its own copy of the runtime and of `pgood.c`, with its own `pgood_call`. The export list hides all of it. [A test](../../tool/testing/live/src/together_tests.blood) runs two in one session: values, errors and traps four calls deep through both, a planner hook in each, in both orders of loading. It does so again with one of them made by a pgood whose `PgoodCall` has another layout.
 
 - **`--rt-prefix` is not needed.** It renames five host functions (VERIFIED, `cdylib_host_hooks_for`). The export list hides those and about 100 more. Using both would only mean a different `pgood.c` per extension.
 - **State cannot be confused.** A `Held` block carries the kind number of the library that made it and is reached only through that library's statics or callbacks.
@@ -621,7 +621,7 @@ Each library links its own copy of the runtime and of `pgood.c`, with its own `p
 
 - A worker loads the library and runs `_PG_init` again unless it was preloaded. Blood state in the leader does not exist in the worker. A function with a per-session cache may still be `parallel_safe`: each worker has its own.
 - Errors and traps in a worker reach the leader with SQLSTATE, Blood file and line, and `CONTEXT: parallel worker` (RAN on 18.6 with `debug_parallel_query`).
-- **The worker may load a different build.** The leader keeps the library it mapped, and a worker opens the file as it is now. After a file was replaced, leader and worker ran different versions in one query (V7). So serialized aggregate state starts with the library's build id, and a mismatch is `55000`, "extension was updated; reconnect".
+- **The worker may load a different build.** The leader keeps the library it mapped, and a worker opens the file as it is now. After a file was replaced, leader and worker ran different versions in one query (V7). So the state of an aggregate starts with a number for its fields, and a mismatch is an error: "a parallel worker has another version of this extension: run the query again". The same test replaces a library under a session, which keeps the old one.
 - Blood values never go into shared memory: they hold process-local pointers. Only `Copy` `@repr(C)` types may.
 
 ## 11. Performance
@@ -770,17 +770,17 @@ Open:
 | RUNTIME-W7 | `Held`, `Cache`, `Session` | W5 | **done**: glue adds the parameters and the dropper. 100,000 values are each dropped once, and a trap frees none twice. `Keep` is withdrawn: a state keeps the `str` |
 | RUNTIME-W8 | Stack lints: large local arrays, recursion without a check | W2 | **dropped**: a lint for recursion has to follow calls and would often be wrong, and the rest is Blood's own stack check (U5). `docs/server.md` tells authors to call `check_stack_depth` |
 | RUNTIME-W9 | No-throw entry point, `CallbackSafe` | W2 | **done** (`hooks`): P15 and P20 through the real entry points. What may run in a callback is a service of `pgapi`, so one that must not run SQL cannot (07) |
-| RUNTIME-W10 | `_PG_init` body with steps | W2, CODEGEN-W5 | the entry point, and hooks after all that can fail: **done**. **Next version:** steps that are not repeated when a failed load is tried again (9) |
+| RUNTIME-W10 | `_PG_init` body with steps | W2, CODEGEN-W5 | the entry point, and hooks after all that can fail: **done**. That a load which failed starts from the beginning when it is tried again is how it works, not a gap (9, `docs/server.md`) |
 | RUNTIME-W11 | Soft errors from input functions | W4 | **done**: input functions fail softly from 16 on (P14) |
-| RUNTIME-W13 | Two-library, parallel-worker and replaced-library suites | W2, TOOLING-9 | parallel workers **done** (`bloodstore`, `stats`, `hits`). **Open:** two libraries in one backend, and a replaced library. Both ran as probes (A4, V7), and no suite repeats them |
+| RUNTIME-W13 | Two-library, parallel-worker and replaced-library suites | W2, TOOLING-9 | parallel workers **done** (`bloodstore`, `stats`, `hits`); two libraries in one session, also of different versions of pgood, and a replaced library **done** (10.3, 10.4) |
 | RUNTIME-W14 | Benchmarks for section 11 on a quiet machine, server without assertions | W2 | the costs of a call are those of section 11, and of values those of 03 section 12, each measured once. **Next version:** a run for each release that compares them |
-| RUNTIME-W15 | Fault injection: fail the Nth `palloc` inside every wrapper | W2, TOOLING-12 | **open**, and the first to do: nothing fails an allocation on purpose yet, except where the runtime itself saves or reports an error |
+| RUNTIME-W15 | Fault injection: fail each allocation of every test, Postgres's and Blood's | W2, TOOLING-12 | **done** (06, section 10): about 200,000 failures in `runtime/tests` and 14,000 in `bloodstore` on 18, and a sample of these on 15 to 19, macOS and Linux. The session lives, the test then runs as before, and nothing stays behind |
 
 ### Test strategy
 
 - **Every behavior has a negative control** where one is possible, as in P2. A suite that cannot fail proves nothing.
 - **State check after each test**: nest level, `CurrentMemoryContext`, `CurrentResourceOwner`, `pgood_call == NULL`, holdoff counts, and no `pgood` contexts left.
-- **W15 is the most important test here.** It is mechanical, covers wrappers nobody thinks about, and would have found the hole in P2.
+- **W15 was the most important test here.** It found two mistakes that no other test had: an error stayed in memory for good if Blood's heap ran out while it was read or built; and a subtransaction stayed open if releasing it failed, also in the recipe that we gave to authors.
 - Runs use assert builds with `BLOOD_RT_SCRUB=1`, and one run uses Valgrind on Linux.
 
 ### Needed from other specs
