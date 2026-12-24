@@ -1,0 +1,5 @@
+namespace wrong
+
+@pg.fn pub fn warns() needs { pgood.Log } fails { pgood.Error } { pgood.warn("x")? }
+
+// check src/wrong.blood:3:67: there is no pgood.warn. Did you mean `pgood.warning`? [unbound_name]

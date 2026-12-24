@@ -81,3 +81,13 @@ test "what was read before a commit has a hint of its own" {
     assert commit_told("live_view", "    p.rollback_and_chain()?").starts_with("note\nhint: what comes from")
     assert commit_told("live_view", "    v.push(1)") == "hint: finish it\nnote" && commit_told("type_mismatch", "    p.commit()?") == "hint: finish it\nnote"
 }
+
+test "what was closed has no copy, and the names of pgood are nearer than those of std" {
+    let moved = with_moved(Fault { file: "src/a.blood", line: 1, col: 1, code: "use_after_move", why: "use of moved value `r` — `.clone()` `r` before moving it" })
+    assert moved.why == "use of moved value `r`" && moved.more.len() == 1 && moved.more[0].starts_with("hint: use `r` before that.")
+    let own = names_of("namespace pgood\npub fn notice(m: str) { }\npub fn warning(m: str) { }\npub struct Error { }\npub fn Error.new(a: i32) -> Error { }\npriv fn hidden() { }")
+    assert own == ["notice", "warning", "Error"]
+    for (name, wanted) in [("warn", "there is no pgood.warn. Did you mean `pgood.warning`?"), ("notise", "there is no pgood.notise. Did you mean `pgood.notice`?"), ("print", "there is no pgood.print: `pgood show pgood` lists what there is")] {
+        std.test.expect(with_near(Fault { file: "src/a.blood", line: 1, col: 1, code: "unbound_name", why: "pgood.$name is not bound; did you mean std.Log.warn?" }, own).why, wanted)
+    }
+}

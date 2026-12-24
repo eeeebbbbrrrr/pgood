@@ -215,16 +215,18 @@ pub fn names_in(dir: str, paths: base.Paths, library: bool) -> Names needs { std
     let x = Names {}
     if !std.sys.Fs.exists(dir)? { return x }
     for f in base.files_in(dir)? { x.read("$dir/$f", base.read("$dir/$f")?, false) }
-    if !library { return x }
+    if library { x.read_map(library_map(dir, paths)?) }
+    x
+}
+/// What Blood's own library declares. `dir` is in some package, which Blood wants.
+pub fn library_map(dir: str, paths: base.Paths) -> str needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
     let version = base.output_of("blood --version", [paths.blood.clone(), "--version"], "")?
     let kept = "${paths.shared}/names/${base.key_of([version])}.txt"
     if !std.sys.Fs.exists(kept)? {
         std.sys.Fs.make_dir_all(base.above(kept))?
-        // Blood wants to be in a package, whichever.
         base.put(kept, base.output_of("blood map std", [paths.blood.clone(), "map", "--sig", "std"], base.above(dir))?)?
     }
-    x.read_map(base.read(kept)?)
-    x
+    base.read(kept)?
 }
 
 test "what a bundle is made of has no names" {

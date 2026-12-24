@@ -94,6 +94,35 @@ priv fn with_commit(f: Fault) -> Fault {
     Fault { more, ..f.clone() }
 }
 
+/// Blood advises a copy of whatever was moved. What stands for something of Postgres has none, and is gone when it was closed.
+priv fn with_moved(f: Fault) -> Fault {
+    let at = f.why.find(" — `.clone()` ") ?? return f.clone()
+    if f.code != "use_after_move" { return f.clone() }
+    let quoted = f.why.split("`")
+    let more = f.more.clone()
+    more.push("hint: use `${quoted[1]}` before that. Text, a list and the like can also be moved as a copy, `${quoted[1]}.clone()`. What stands for something of Postgres has no copy, and is gone once it is closed or freed")
+    Fault { why: f.why[0..at].clone(), more, ..f.clone() }
+}
+
+/// What a file of `pgood` declares for authors.
+priv fn names_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in text.lines() { for word in ["pub fn ", "pub struct ", "pub linear struct ", "pub enum ", "pub service "] { if l.starts_with(word) {
+        let name = names_in(l[word.len()..l.len()].clone())[0].clone()
+        if !l.starts_with("$word$name.") && !out.contains(name) { out.push(name) }
+    } } }
+    out
+}
+/// For a name of `pgood` that is none, Blood proposes names of its own library.
+priv fn with_near(f: Fault, own: Vec<str>) -> Fault {
+    if f.code != "unbound_name" || !f.why.starts_with("pgood.") { return f.clone() }
+    let words = names_in(f.why)
+    if words.len() < 2 || own.contains(words[1]) { return f.clone() }
+    let longer = [n.clone() for n in own if n.starts_with(words[1])]
+    let near = if words[1].len() > 2 && longer.len() == 1 { ". Did you mean `pgood.${longer[0]}`?" } else { source.nearest(words[1], own).replace("mean `", "mean `pgood.") }
+    Fault { why: "there is no pgood.${words[1]}${if near.is_empty() { ": `pgood show pgood` lists what there is" } else { near }}", more: [], ..f.clone() }
+}
+
 /// `path:12:5` in three parts.
 priv fn place(s: str) -> Option<(str, u64, u64)> {
     let parts = s.split(":")

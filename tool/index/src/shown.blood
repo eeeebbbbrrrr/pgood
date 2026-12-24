@@ -27,12 +27,19 @@ pub fn Names.named(x: Names, asked: str) -> Vec<Name> {
     out.sort_by_key { n => rank(n) * 1000 + n.full.len() }
     out
 }
+/// For `std` and its namespaces, such as `std.text`: the functions, types and constants in it.
+pub fn Names.inside(x: Names, space: str) -> Vec<Name> {
+    let start = "$space."
+    let out = [n.clone() for n in x.all if !(n.kind is .Field | .Variant) && n.full.starts_with(start)]
+    out.sort_by_key { n => n.full.clone() }
+    out
+}
 /// The names that contain `asked`: those that begin with it first, and short ones before long ones. Capitals do not count.
 /// What `pgapi` has is not listed again from `pgsys`.
 pub fn Names.like(x: Names, asked: str) -> Vec<Name> {
     let want = std.text.lower(asked)
     let out: Vec<Name> = []
-    for n in x.all { if !inner_part(n) && !(n.kind is .Field) && std.text.lower(n.last()).contains(want) && !(n.full.starts_with("pgsys.") && (x.known("pgapi.Backend.${n.last()}") || x.known("pgapi.Transaction.${n.last()}") || x.known("pgapi.${n.last()}"))) { out.push(n.clone()) } }
+    for n in x.all { if !inner_part(n) && !(n.kind is .Field) && std.text.lower(if want.contains(".") { n.full.clone() } else { n.last() }).contains(want) && !(n.full.starts_with("pgsys.") && (x.known("pgapi.Backend.${n.last()}") || x.known("pgapi.Transaction.${n.last()}") || x.known("pgapi.${n.last()}"))) { out.push(n.clone()) } }
     out.sort_by_key { n => (if std.text.lower(n.last()).starts_with(want) { 0u64 } else { 10000 }) + rank(n) * 1000 + n.last().len() }
     out
 }

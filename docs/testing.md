@@ -8,6 +8,8 @@
 | `@pg.test pub fn ..` | what your extension does in Postgres | in a session of its own, in a transaction that is rolled back |
 | `@pg.test(isolated) pub fn ..` | what needs a commit, or more than one session | in a server of its own, which is thrown away. About 0.3 s each |
 
+**Where they go.** Blood leaves files called `*_tests.blood`, `*_test.blood` and `*_spec.blood` out of the library. So an `@pg.test` cannot be in one (PG0103): put it beside the code, or in a file such as `src/server_checks.blood`. A `test`, and the models and properties for [`verify`](#for-every-case-not-only-yours), can be in any file; those that use `verify` must be in one of these, such as `src/model_tests.blood`, because the library has no `verify`.
+
 A `test` that has passed runs again only once something that it reaches has changed: the report counts it as `cached`. One that uses [`verify`](#for-every-case-not-only-yours) always runs.
 
 The servers are made for the run. Your development server is not touched.

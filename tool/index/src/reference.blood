@@ -78,7 +78,7 @@ pub fn annotation(asked: str) -> Option<str> {
 
 pub fn Names.reference(x: Names) -> str {
     let out = "# Reference\n\n<!-- Made from the sources of pgood by `pgood show pgood`. Do not edit. -->\n\n"
-    out.push("All that `pgood` itself offers. A `?` behind a signature says that the call can fail, so that it needs a `?` in your code too. `pgood show NAME` prints everything about one of these, with what the calling function `needs`, and knows Postgres's own functions as well. How things are used together is in the [other pages](README.md), and in the [recipes](recipes.md).\n")
+    out.push("All that `pgood` itself offers. A `?` behind a signature says that the call can fail, so that it needs a `?` in your code too. `pgood show NAME` prints everything about one of these, with what the calling function `needs`, and knows Postgres's own functions as well. How things are used together is in the [other pages](README.md), and in the [recipes](recipes.md).\n\n`Vec`, `Map`, `str`, sorting, numbers and JSON are not here: they are of Blood's own library, `std`. `pgood show std` prints its everyday part, `pgood show Vec` or `pgood show std.text` one type or namespace, and [Blood's guide](https://github.com/anomalyco/blood/tree/HEAD/docs/guide) explains the language.\n")
     for line in SECTIONS.split("\n") {
         let at = line.find(": ") ?? continue
         out.push("\n## ${line[0..at].trim()}\n\n")

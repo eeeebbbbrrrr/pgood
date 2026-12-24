@@ -31,7 +31,7 @@ cd geo
 pgood run              # psql, with your extension in it
 ```
 
-To develop against a Postgres that you have, give `init` its `pg_config`. It needs the server's headers: `postgresql-server-dev-18` on Debian and Ubuntu, `postgresql18-devel` on Red Hat.
+To develop against a Postgres that you have, give `init` its `pg_config`. It needs the server's headers: `postgresql-server-dev-18` on Debian and Ubuntu, `postgresql18-devel` on Red Hat. One that was built with assertions is good to develop with, but `pgood package` refuses it, because its libraries fit nobody else's server: name another then, as in `pgood package --pg-config /path/to/pg_config`. For a Postgres that pgood built, it sees to that itself.
 
 **Updating.** Run the installer again. Releases stay side by side in `~/.pgood/releases`. A project names its release in `pgood.toml`, and another one refuses it and says what to do; `install.sh | sh -s -- 0.1.0` gets a particular release.
 

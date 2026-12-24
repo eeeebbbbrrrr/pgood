@@ -4,6 +4,8 @@
 
 All that `pgood` itself offers. A `?` behind a signature says that the call can fail, so that it needs a `?` in your code too. `pgood show NAME` prints everything about one of these, with what the calling function `needs`, and knows Postgres's own functions as well. How things are used together is in the [other pages](README.md), and in the [recipes](recipes.md).
 
+`Vec`, `Map`, `str`, sorting, numbers and JSON are not here: they are of Blood's own library, `std`. `pgood show std` prints its everyday part, `pgood show Vec` or `pgood show std.text` one type or namespace, and [Blood's guide](https://github.com/anomalyco/blood/tree/HEAD/docs/guide) explains the language.
+
 ## Memory, and values made in it
 
 **`pgood.Context`** Memory that Postgres frees all at once. There are only views of one, and the address of a view is the C pointer. The `Cell` says that others change what is there.

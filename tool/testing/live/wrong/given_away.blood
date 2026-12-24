@@ -1,0 +1,11 @@
+namespace wrong
+
+@pg.fn pub fn closed(id: pgsys.Oid) -> i64 needs { pgapi.Transaction } fails { pgood.Error } {
+    let r = pgapi.table_open(id, pgapi.AccessShareLock {})?
+    pgapi.table_close(move r, pgapi.AccessShareLock {})
+    let other = move r
+    pgapi.table_close(move other, pgapi.AccessShareLock {})
+    1
+}
+
+// check src/wrong.blood:6:22: use of moved value `r` [use_after_move]

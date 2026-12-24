@@ -241,7 +241,17 @@ pub enum Cmd {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.sys.ProcSys, std.tasks.PoolTasks } { cli.run_as<Cmd>("pgood", "pgood ${base.VERSION}") { cmd => dispatch(cmd) } }
+    provide { std.sys.Host, std.sys.ProcSys, std.tasks.PoolTasks } {
+        if std.sys.Env.arg(0) is .Some(a) && a == "help" { return help() }
+        cli.run_as<Cmd>("pgood", "pgood ${base.VERSION}") { cmd => dispatch(cmd) }
+    }
+}
+/// `pgood help test` is `pgood test --help`.
+priv fn help() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let all = std.os.args_bytes()
+    let words = all[1..all.len()].to_vec()
+    let flag = std.bytes.Bytes.new(); flag.push_str("--help"); words.push(flag)
+    try { let _ = cli.parse_versioned_bytes<Cmd>("pgood", "pgood ${base.VERSION}", words)?; 0 } catch { u => cli.report(u) }
 }
 
 /// What follows `--` is for psql. The parser puts it at the end of the words.

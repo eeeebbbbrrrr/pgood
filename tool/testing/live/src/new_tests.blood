@@ -207,6 +207,9 @@ test "show says how to use a name, and lists for a part of one" {
         assert did(["show", "18", "nonsense"]).starts_with("code(1)")
         let min = did(["show", "18", "std.num.min"])
         assert min.contains("It raises no error.") && !min.contains("pgapi.")
+        for name in ["Vec", "std.text", "sort_by"] { assert did(["show", "18", name.clone()]).contains("This is of Blood's own library") }
+        assert did(["show", "18", "pgood.warn"]).starts_with("pgood.warning ") && did(["show", "18", "insert"]).contains("pgsys.")
+        assert did(["help", "test"]) == did(["test", "--help"]) && did(["help"]) == did(["--help"])
         // What Blood does better comes before what the C function wants.
         let copy = did(["show", "18", "SPI_copytuple"])
         assert copy.contains("In Blood: The rows of `cx.rows(sql, args)`") && (copy.find("In Blood") ?? 0) < (copy.find("In C") ?? 0)

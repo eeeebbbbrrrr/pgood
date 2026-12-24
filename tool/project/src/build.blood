@@ -98,7 +98,7 @@ pub fn project_anyway(p: Project) -> Projected needs { std.sys.Fs } fails { base
             for w in s.never(majors) { if !(wrong.any { x => x.span.line == w.span.line }) { bad.push(fault_of(w, text)) } }
             let exports: Vec<source.Export> = if !wrong.is_empty() { [] } else { try { source.exports(s)? } catch { source.Problems { all } => { for w in all { bad.push(fault_of(w, text)) }; [] } } }
             for i in exports {
-                if for_tests(f) { bad.push(fault("src/$f", i.line, 1, source.MISPLACED, "`${i.name}` cannot be here: Blood leaves files with names like this one out of the library, so move it to another file", text)) }
+                if for_tests(f) { bad.push(fault("src/$f", i.line, 1, source.MISPLACED, misplaced(i.name, i.role == .Test), text)) }
                 out.items.push(i.clone())
             }
             for i in s.items { for n in i.notes { if n.name == "sql_file" {
@@ -152,6 +152,9 @@ priv fn unnamed(text: str, manifest: str) -> Vec<(u64, u64, str)> {
     out
 }
 /// Whether Blood takes a file only for its own tests, and leaves it out of a library.
+priv fn misplaced(name: str, server_test: bool) -> str {
+    "`$name` cannot be here: Blood leaves files called *_tests.blood, *_test.blood and *_spec.blood out of the library. ${if server_test { "A test with @pg.test goes into any other file, such as src/server_checks.blood. Here is the place for `test \"..\" { }`, also with models for `verify`" } else { "Move it to another file" }}"
+}
 pub fn for_tests(file: str) -> bool { ["_tests.blood", "_test.blood", "_spec.blood"].any { e => file.ends_with(e) } }
 /// The package as Blood sees it for one major.
 pub fn Projected.at(w: Projected, major: u64) -> Vec<(str, str)> {
@@ -324,7 +327,12 @@ priv fn blood(p: Project, w: Projected, m: Plan, b: Bindings, ws: str, args: Vec
         for f in base.files_in("$ws/pgsys/src") catch { _ => [] } { if f.starts_with("pgapi") { pgapi.push(base.read("$ws/pgsys/src/$f")?) } }
         all = [with_wanted(with_call(with_ending(f, pgapi, w), pgapi), pgapi, w.text(f.file)) for f in all]
     }
-    fail Faults { all: [with_commit(f) for f in all] }
+    if all.any({ f => f.code == "unbound_name" && f.why.starts_with("pgood.") }) {
+        let own: Vec<str> = []
+        for f in base.files_in("$ws/pgsys/src") catch { _ => [] } { let text = base.read("$ws/pgsys/src/$f")?; if text.contains("namespace pgood\n") { for n in names_of(text) { own.push(n.clone()) } } }
+        all = [with_near(f, own) for f in all]
+    }
+    fail Faults { all: [with_moved(with_commit(f)) for f in all] }
 }
 
 /// Reads all of the author's code, also what nothing calls. Compiles nothing.
