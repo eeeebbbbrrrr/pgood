@@ -5,6 +5,7 @@
 ///     extern void author_function(Oid table)         a C function that no header declares
 ///     nothrow GetCurrentTransactionNestLevel         cannot raise, so it needs no guard
 ///
+/// `NameData &name` is a macro's argument whose own address counts: the wrapper takes a pointer, and the macro what is there.
 /// A macro that is a function in this major is left out: the headers say more.
 namespace bindgen
 
@@ -28,9 +29,11 @@ priv fn signature(s: str) -> headers.Function {
     let args: Vec<headers.Arg> = []
     let types: Vec<str> = []
     if close > open + 1 {
-        for a in s[open + 1..close].clone().split(",") { let (typ, name) = typed(a.clone()); types.push(typ.clone()); args.push(headers.Arg { name, typ }) }
+        for a in s[open + 1..close].clone().split(",") { let (typ, name) = typed(a.clone()); let lent = typ.ends_with("&")
+            if lent { typ = "${typ[0..typ.len() - 1].trim()} *" }
+            types.push(typ.clone()); args.push(headers.Arg { name, typ, lent }) }
     }
-    headers.Function { name, header: "macros.h", typ: "$ret (${if types.is_empty() { "void" } else { std.text.join(types, ", ") }})", args, is_static: true, variadic: false, noreturn: false, is_data: open == s.len() }
+    headers.Function { name, header: "macros.h", typ: "$ret (${if types.is_empty() { "void" } else { std.text.join(types, ", ") }})", args, is_static: true, variadic: false, noreturn: false, is_data: open == s.len(), is_macro: true }
 }
 
 /// `struct varlena *a` to (`struct varlena *`, `a`).

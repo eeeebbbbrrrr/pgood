@@ -1,0 +1,270 @@
+/// The program that writes `rules/macros.txt`. See README.md.
+namespace macros
+
+@derive(cli.Command)
+priv struct Options {
+    @cli.Command(positional: true, value_name: "TREE", help: "built Postgres source trees, each with an installed server in it (TREE/*/bin/pg_config)") trees: Vec<str>,
+    @cli.Command(short: "o", value_name: "FILE", default: "", help: "write the signatures here") output: str,
+    @cli.Command(value_name: "FILE", default: "../rules/instead.txt", help: "the macros that need none, because Blood has something in their place") instead: str,
+    @cli.Command(help: "print the macros that extensions use and that have no signature, with what is known of them") left: bool,
+    @cli.Command(value_name: "PATH", default: "clang", help: "the clang to use") clang: str,
+    @cli.Command(short: "j", value_name: "N", default: "0", help: "compilations at once (0: one per processor)") jobs: u64,
+}
+
+/// One Postgres: its macros and functions, how the source uses each macro, and which macros extensions use.
+priv struct Version { major: u32, macros: Map<str, headers.Macro>, functions: Map<str, str>, uses: Map<str, Types>, used: Set<str>, asker: Asker }
+
+priv const EXTENSIONS: str = "contrib/ src/pl/ src/test/modules/"
+
+priv fn read_version(tree: str, dir: str, o: Options) -> Version needs { std.sys.Host, std.os.Libc } fails { std.sys.IoError, std.Malformed, analyze.Unusable, base.Stop } {
+    let config = ""
+    for e in std.sys.Fs.list(tree)? { if e.name != "src" && std.sys.Fs.exists("$tree/${e.name}/bin/pg_config")? { config = "$tree/${e.name}/bin/pg_config" } }
+    if config == "" { fail base.Stop { code: 2, why: "$tree has no installed server in it" } }
+    let i = postgres.installs([config])?[0].clone()
+    let r = bindgen.Request { major: i.major.to_u64(), out: "$dir/pgsys", include_dir: i.include_dir.clone(), postgres: "${i.bin}/postgres", cppflags: i.cppflags.clone(), fixed: [], rules: "", clang: o.clang.clone() }
+    let index = bindgen.declarations(r) catch { _ => fail base.Stop { code: 4, why: "cannot read the headers of ${i.version}" } }
+    let v = Version { major: i.major, macros: Map.new(), functions: Map.new(), uses: Map.new(), used: Set.new(), asker: Asker { flags: r.flags(), umbrella: "$dir/pgsys/all.h", dir: dir.clone() } }
+    for l in std.sys.Fs.read_text("$dir/pgsys/macros.txt")?.lines() { if headers.read_macro(l) is .Some(m) { if m.params != "" { v.macros.insert(m.name.clone(), m) } } }
+    for l in index.lines() { let p = [w.clone() for w in l.split("\t")]; if p[0] == "fn" { v.functions.insert(p[1].clone(), p[2].clone()) } }
+    v.read_source(tree, dir, o)?
+    v
+}
+
+/// Compiles the server and the extensions with rewritten headers, until nothing fails because of them.
+priv fn Version.read_source(mut v: Version, tree: str, dir: str, o: Options) needs { std.sys.Host, std.os.Libc } fails { std.sys.IoError, std.Malformed, analyze.Unusable, base.Stop } {
+    let t = analyze.Tree.open(tree)?
+    let files: Vec<str> = []
+    for f in t.sources { files.push(f.clone()) }
+    for f in t.callers { files.push(f.clone()) }
+    if std.sys.Fs.exists("$tree/src/test/modules")? { for f in base.files_in("$tree/src/test/modules")? { if f.ends_with(".c") { files.push("src/test/modules/$f") } } }
+    for d in EXTENSIONS.split(" ") {
+        for f in base.files_in("$tree/$d")? {
+            if !f.ends_with(".c") && !f.ends_with(".h") && !f.ends_with(".y") && !f.ends_with(".l") { continue }
+            let text = std.sys.Fs.read_text("$tree/$d$f") catch { _ => continue }
+            v.note_words(text)
+        }
+    }
+    let wanted: Set<str> = Set.new()
+    for n in v.macros.keys_view() { wanted.insert(n.clone()) }
+    let skip: Set<str> = Set.new()
+    let said: Map<str, str> = Map.new()
+    let jobs: u64 = if o.jobs == 0 { std.sys.default_width() } else { o.jobs }
+    // What does not compile here at all, such as what needs a library that is missing.
+    let plain = compiled(t, files, o.clang, "$tree/src/include", jobs)?
+    let left = [files[i].clone() for i in 0..files.len() if !plain[i].contains(" error: ")]
+    let (all, rounds) = (left.len(), 0u64)
+    loop {
+        for f in base.files_in("$tree/src/include")? {
+            if !f.ends_with(".h") { continue }
+            let text = patched(std.sys.Fs.read_text("$tree/src/include/$f")?, wanted, skip)
+            std.sys.Fs.make_dir_all(base.above("$dir/include/$f"))?
+            std.sys.write_text("$dir/include/$f", if f == "c.h" { "${seen()}$text" } else { text })?
+        }
+        let now = compiled(t, left, o.clang, "$dir/include", jobs)?
+        let again: Vec<str> = []
+        let blame: Set<str> = Set.new()
+        for i in 0..left.len() {
+            said.insert(left[i].clone(), now[i].clone())
+            if !now[i].contains(" error: ") { continue }
+            again.push(left[i].clone())
+            for b in blamed(now[i], wanted, skip) { blame.insert(b.clone()) }
+        }
+        // A macro inside another one can fail for both. The inner one alone may be enough.
+        let inner = [b.clone() for b in blame.items() if !v.contains_one(b, blame)]
+        let more = !blame.is_empty()
+        for b in if inner.is_empty() { blame.items() } else { inner } { skip.insert(b.clone()) }
+        rounds += 1
+        left = again.clone()
+        if left.is_empty() || !more { break }
+    }
+    for f in said.keys_view() { read_uses(said.lookup(f) ?? "", mut v.uses) }
+    std.sys.Stdio.write_out("${v.major}: $all of ${files.len()} files compile; $rounds rounds, ${skip.len()} arguments and macros cannot be read, ${left.len()} files are read in part\n")?
+}
+/// Whether the macro of `blamed` uses another one that is in `all`.
+priv fn Version.contains_one(v: Version, blamed: str, all: Set<str>) -> bool {
+    let own = blamed.split("/")[0].clone()
+    let .Some(m) = v.macros.lookup(own) else { return false }
+    let words = words_in(m.body)
+    all.items().any({ a => a.split("/")[0] != own && words.contains(a.split("/")[0]) })
+}
+pub fn words_in(text: str) -> Set<str> {
+    let out: Set<str> = Set.new()
+    let i: u64 = 0
+    while i < text.len() {
+        if !word_byte(text.byte(i)) { i += 1; continue }
+        let from = i
+        while i < text.len() && word_byte(text.byte(i)) { i += 1 }
+        out.insert(text[from..i].clone())
+    }
+    out
+}
+priv fn Version.note_words(mut v: Version, text: str) { for w in words_in(text).items() { if v.macros.contains(w) { v.used.insert(w.clone()) } } }
+/// What clang says about each file, with `include` before all other directories.
+priv fn compiled(t: analyze.Tree, files: Vec<str>, clang: str, include: str, jobs: u64) -> Vec<str> needs { std.sys.Process } fails { std.sys.IoError } {
+    let commands: Vec<std.sys.Command> = []
+    for f in files {
+        let c = t.command(clang, f, "/dev/null")
+        let args: Vec<str> = ["-I$include", "-I${t.root}/src/include", "-I${std.path.parent(f) ?? "."}", "-Isrc/interfaces/libpq", "-Isrc/pl/plpgsql/src"]
+        for a in c.args { if !["-S", "-emit-llvm", "-w", "-O1", "-gline-tables-only"].any({ w => w == a }) { args.push(a.clone()) } }
+        for a in ["-fsyntax-only", "-ferror-limit=0", "-fno-caret-diagnostics", "-fmacro-backtrace-limit=0", "-Wno-everything", "-Wformat", "-Wformat-type-confusion"] { args.push(a.clone()) }
+        c.args = args
+        c.stderr = .Capture
+        commands.push(c)
+    }
+    let outputs: Vec<std.sys.Output> = []
+    let progress = std.sys.batch_progress()
+    if std.sys.run_batch_each(commands, jobs, mut outputs, mut progress, { _, _ => true }) is .Some(e) { fail e.clone() }
+    [x.stderr.clone() for x in outputs]
+}
+
+/// A signature, and the majors that have it. `why`: where it comes from.
+pub struct Signature { pub result: str, pub name: str, pub params: Vec<str>, pub majors: Vec<u32> }
+
+/// `15 16	char *NameStr(NameData &name)`: `&` is an argument whose own address counts.
+pub fn Signature.line(s: Signature) -> str { "${std.text.join([std.text.show(m) for m in s.majors], " ")}\t${if s.result.ends_with("*") { s.result.clone() } else { "${s.result} " }}${s.name}(${std.text.join(s.params, ", ")})" }
+
+/// The types of `bool (Oid, struct x *)`, and the result.
+pub fn types_in(typ: str) -> (str, Vec<str>) {
+    let open = typ.find("(") ?? return (typ.clone(), [])
+    let out: Vec<str> = []
+    let (depth, from) = (0u64, open + 1)
+    for i in open + 1..typ.len() {
+        let b = typ.byte(i)
+        if b == '(' { depth += 1 }
+        if (b == ',' || b == ')') && depth == 0 { out.push(typ[from..i].trim().clone()); from = i + 1; if b == ')' { break } }
+        else if b == ')' { depth -= 1 }
+    }
+    (typ[0..open].trim().clone(), if out == ["void"] { [] } else { out })
+}
+
+/// The signatures to try for one macro, in the order in which to try them: that of the function that it is in another major, the
+/// nearest newer one first, and then what its uses in all majors say.
+priv fn attempts(all: Vec<Version>, name: str) -> Vec<(str, Vec<str>)> {
+    let out: Vec<(str, Vec<str>)> = []
+    let first = all.find_index({ v => v.macros.contains(name) }) ?? return []
+    let order = [i for i in first..all.len()]
+    for i in 0..first { order.push(first - 1 - i) }
+    let .Some(m) = all[first].macros.lookup(name) else { return [] }
+    let params = names_of(m.params)
+    for i in order { if all[i].functions.lookup(name) is .Some(t) { let (result, types) = types_in(t); if types.len() == params.len() { out.push((result, types)); break } } }
+    let lists: Vec<Vec<str>> = []
+    let most: u64 = 1
+    for k in 0..params.len() {
+        let t = Types { all: Map.new() }
+        for v in all {
+            let u = v.uses.lookup("$name/$k") ?? continue
+            for n in u.all.keys_view() { let (behind, c) = u.all.lookup(n) ?? continue; let (_, before) = t.all.lookup(n) ?? (behind.clone(), 0u64); t.all.insert(n.clone(), (behind, before + c)) }
+        }
+        let c = candidates(t, cast_in(m.body, params[k]))
+        if c.is_empty() { return out }
+        most = std.num.max(most, c.len())
+        lists.push(c)
+    }
+    for j in 0..most { out.push(("", [l[std.num.min(j, l.len() - 1)].clone() for l in lists])) }
+    out
+}
+
+/// The signature of each macro that has one, with the same types in every major where that is possible.
+priv fn signatures(all: Vec<Version>, instead: str) -> Vec<Signature> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let names: Set<str> = Set.new()
+    for v in all { for n in v.macros.keys_view() {
+        let .Some(m) = v.macros.lookup(n) else { continue }
+        if !v.functions.contains(n) && !is_other(m.body) && !m.body.is_empty() && !m.params.contains("...") && !m.body.contains("return ") && index.instead_of(instead, n) is .None { names.insert(n.clone()) }
+    } }
+    let open = names.items()
+    open.sort()
+    let wanted = [attempts(all, n) for n in open]
+    let best: Vec<Vec<Signature>> = [[] for _ in open]
+    for round in 0..6 {
+        // For each major: the macros to ask about, and the answers.
+        let found: Vec<Map<str, (Try, Answer)>> = []
+        for v in all {
+            let tries: Vec<Try> = []
+            for i in 0..open.len() {
+                if round >= wanted[i].len() || v.functions.contains(open[i]) || !v.macros.contains(open[i]) { continue }
+                let need: u64 = 0
+                for s in best[i] { need += s.majors.len() }
+                if need == having(all, open[i]) { continue }
+                let types = wanted[i][round].1.clone()
+                tries.push(Try { name: open[i].clone(), lent: [false for _ in types], types })
+            }
+            let got: Map<str, (Try, Answer)> = Map.new()
+            for (t, a) in v.asker.settle(tries)? { if a != .No { got.insert(t.name.clone(), (t.clone_of(), a.clone())) } }
+            found.push(got)
+        }
+        for i in 0..open.len() {
+            let now: Vec<Signature> = []
+            let count: u64 = 0
+            // The newest major names the types.
+            for back in 0..all.len() {
+                let at = all.len() - 1 - back
+                let .Some(x) = found[at].lookup(open[i]) else { continue }
+                let (t, a) = x
+                let .Some(m) = all[at].macros.lookup(open[i]) else { continue }
+                let given = wanted[i][round].0.clone()
+                let result = match a { .Is(r) => if !given.is_empty() { given } else if assigns(all[at].macros, m.body, 0) { "void" } else if r.starts_with("typeof(") { r[7..r.len() - 1].clone() } else { r }, _ => "void" }
+                let params = names_of(m.params)
+                let shown = ["${t.types[k]}${if t.types[k].ends_with("*") && !t.lent[k] { "" } else { " " }}${if t.lent[k] { "&" } else { "" }}${params[k]}" for k in 0..t.types.len()]
+                count += 1
+                let mine = std.text.join([p[0..(p.rfind(" ") ?? p.rfind("*") ?? 0) + 1].clone() for p in shown], ",")
+                if now.find_index({ s => s.result == result && s.params.len() == shown.len() && std.text.join([p[0..(p.rfind(" ") ?? p.rfind("*") ?? 0) + 1].clone() for p in s.params], ",") == mine }) is .Some(j) { now[j].majors.push(all[at].major) }
+                else { now.push(Signature { result, name: open[i].clone(), params: shown, majors: [all[at].major] }) }
+            }
+            let before: u64 = 0
+            for s in best[i] { before += s.majors.len() }
+            if count > before { best[i] = now }
+        }
+    }
+    let out: Vec<Signature> = []
+    for b in move best { for s in move b { s.majors.sort(); out.push(move s) } }
+    out
+}
+/// In how many majors it is a macro and no function.
+priv fn having(all: Vec<Version>, name: str) -> u64 { let n: u64 = 0; for v in all { if v.macros.contains(name) && !v.functions.contains(name) { n += 1 } }; n }
+
+priv fn run(o: Options) needs { std.sys.Host, std.os.Libc } fails { std.sys.IoError, std.Malformed, analyze.Unusable, base.Stop } {
+    if o.trees.is_empty() { fail base.Stop { code: 2, why: "no TREE" } }
+    let scratch = std.r#test.TempDir.with_prefix("macros")?
+    defer std.r#test.TempDir.close_quiet(move scratch)
+    let all: Vec<Version> = []
+    for i in 0..o.trees.len() { std.sys.Fs.make_dir_all("${scratch.path()}/$i")?; all.push(read_version(o.trees[i], "${scratch.path()}/$i", o)?) }
+    all.sort_by_key { v => v.major }
+    let instead = base.read(o.instead)?
+    let found = signatures(all, instead)?
+    if o.output != "" { std.sys.write_text(o.output, std.text.join(["${s.line()}\n" for s in found], ""))? }
+    for v in all {
+        let have: Set<str> = Set.new()
+        for s in found { if s.majors.contains(v.major) { have.insert(s.name.clone()) } }
+        let (functions, bound, replaced, none) = (0u64, 0u64, 0u64, 0u64)
+        let (used_bound, used_replaced) = (0u64, 0u64)
+        let left: Vec<str> = []
+        for n in v.macros.keys_view() {
+            let used = v.used.contains(n)
+            if v.functions.contains(n) { functions += 1 }
+            else if have.contains(n) { bound += 1; if used { used_bound += 1 } }
+            else if index.instead_of(instead, n) is .Some(_) { replaced += 1; if used { used_replaced += 1 } }
+            else { none += 1; if used { left.push(n.clone()) } }
+        }
+        left.sort()
+        std.sys.Stdio.write_out("${v.major}: ${v.macros.len()} macros with arguments: $functions functions too, $bound bound, $replaced with something in their place, $none not bound. Extensions use ${v.used.len()}: $used_bound bound, $used_replaced with something in their place, ${left.len()} not bound\n")?
+        if !o.left { continue }
+        for n in left {
+            let .Some(m) = v.macros.lookup(n) else { continue }
+            let known = [if v.uses.lookup("$n/$k") is .Some(t) { std.text.join([x.clone() for x in t.all.keys_view()], " | ") } else { "?" } for k in 0..names_of(m.params).len()]
+            std.sys.Stdio.write_out("    $n${m.params} ${m.header}: ${std.text.join(known, "; ")}: ${m.body[0..std.num.min(m.body.len(), 160)]}\n")?
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host, std.os.Libc } {
+    try {
+        run(cli.parse<Options>(std.os.args())?)?
+        0
+    } catch {
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("macros: $path: $kind"); 2 },
+        std.Malformed { .. } => { std.sys.Stdio.eprintln("macros: a file is not UTF-8"); 2 },
+        analyze.Unusable { message } => { std.sys.Stdio.eprintln("macros: $message"); 2 },
+        base.Stop { why, .. } => { std.sys.Stdio.eprintln("macros: $why"); 2 },
+        usage => cli.report(usage),
+    }
+}

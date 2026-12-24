@@ -4,11 +4,10 @@ namespace headers
 /// `params` has the brackets, as in `(relation)`, and is empty for a macro without arguments. `header` is below the server's directory.
 @derive(Eq, Show) pub struct Macro { pub name: str, pub params: str, pub header: str, pub body: str }
 
-/// The macros that a header in DIR defines, as they are at the end.
-pub fn macros_in(defines: str, dir: str) -> Vec<Macro> {
+/// The macros that the headers in PLACES define, as they are at the end.
+pub fn macros_in(defines: str, places: Places) -> Vec<Macro> {
     let all: Map<str, Macro> = Map.new()
     let header = ""
-    let inside = "\"$dir/"
     for l in defines.lines() {
         if l.starts_with("#define ") {
             let rest: view str = l[8..l.len()]
@@ -21,8 +20,7 @@ pub fn macros_in(defines: str, dir: str) -> Vec<Macro> {
             else { all.insert(name.clone(), Macro { name, params: rest[end..close].clone(), header: header.clone(), body: rest[close..rest.len()].trim().clone() }) }
         } else if l.starts_with("#undef ") { let _ = all.remove(l[7..l.len()].trim().clone()) }
         else if l.starts_with("# ") && l.contains("\"") {
-            let from = l.find(inside) ?? l.len()
-            header = if from == l.len() { "" } else { l[from + inside.len()..(l.rfind("\"") ?? l.len())].clone() }
+            header = places.header(l[(l.find("\"") ?? 0) + 1..(l.rfind("\"") ?? l.len())].clone())
         }
     }
     let out: Vec<Macro> = [x.clone() for x in all.values_view()]

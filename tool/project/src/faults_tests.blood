@@ -57,7 +57,7 @@ test "a slice has the whole blocks that were asked for" {
 
 fn torn_at(torn: str) -> str { "{\"diagnostics\":[\"[load] rejected unbound_name: g is not bound (q.f) at q/src/q.blood:3:1\\n  --> q/src/q.blood:3:1\",\"[load] rejected syntax_error: expected a name ($torn) at $torn:3:7\\n  --> $torn:3:7\"]}" }
 test "only the mistake that the others follow from is told" {
-    let w = Projected { items: [], files: [("src/q.blood", "namespace q\n\nfn f( {\n")], sources: [], sql: Map.new() }
+    let w = Projected { items: [], files: [("src/q.blood", "namespace q\n\nfn f( {\n")], sources: [], more: bindgen.More {}, sql: Map.new() }
     assert [f.why.clone() for f in faults_in(torn_at("q/src/q.blood"), "q", "", w)] == ["expected a name"]
     assert faults_in(torn_at("pgsys/src/a.blood"), "q", "", w)[0].why.contains("pgsys/src/a.blood: expected a name")
 }

@@ -1,0 +1,67 @@
+namespace macros
+
+fn set(all: [str]) -> Set<str> { let s: Set<str> = Set.new(); for a in all { s.insert(a.clone()) }; s }
+test "a macro is rewritten so that it tells the types of its arguments, and lines keep their numbers" {
+    let wanted = set(["Get", "Put", "Make", "Each", "Of"])
+    let text = "#define Get(a, b) \\\n\t((a)->x + (b)) /* why */\n#define Other(a) (a)\n#define Put(a) do { (a) = 1; } while(0)\n# define Each(c) for (;c;)\n#define Of(a, m) ((a)->m)\n#define NONE 1"
+    assert patched(text, wanted, set([])) == "#define Get(a, b) __builtin_choose_expr(1, (((a)->x + (b))), SEEN0(a) + SEEN1(b))\n\n#define Other(a) (a)\n#define Put(a) do { (void) (SEEN0(a)); do { (a) = 1; } while(0); } while (0)\n# define Each(c) for (;c;)\n#define Of(a, m) __builtin_choose_expr(1, (((a)->m)), SEEN0(a))\n#define NONE 1"
+    assert patched("#define Get(a, b) x(a, b)", wanted, set(["Get/0"])) == "#define Get(a, b) __builtin_choose_expr(1, (x(a, b)), SEEN1(b))"
+    assert patched("#define Get(a, b) x(a, b)", wanted, set(["Get"])) == "#define Get(a, b) x(a, b)"
+}
+const SAID: str = """
+    a.c:9:2: warning: format specifies type 'short *' but the argument has type 'Relation' (aka 'struct RelationData *') [-Wformat]
+    r.h:4:57: note: expanded from macro 'Get'
+    c.h:2:55: note: expanded from macro 'SEEN0'
+    r.h:6:42: note: expanded from macro 'Put'
+    a.c:9:2: warning: format specifies type 'short *' but the argument has type 'Relation' (aka 'struct RelationData *') [-Wformat]
+    r.h:4:57: note: expanded from macro 'Get'
+    c.h:2:55: note: expanded from macro 'SEEN0'
+    a.c:12:2: warning: format specifies type 'short *' but the argument has underlying type 'unsigned int' [-Wformat]
+    r.h:4:57: note: expanded from macro 'Get'
+    c.h:2:55: note: expanded from macro 'SEEN1'
+    a.c:14:2: error: expected expression
+    r.h:4:57: note: expanded from macro 'Make'
+    c.h:2:55: note: expanded from macro 'SEEN0'
+    a.c:15:2: error: expected ';'
+    r.h:4:57: note: expanded from macro 'Put'
+    a.c:16:2: error: no such thing
+    """
+test "clang's words give the types by argument, each place once, and what cannot be rewritten" {
+    let out: Map<str, Types> = Map.new()
+    read_uses(SAID, mut out)
+    assert out.len() == 2
+    assert (out.lookup("Get/0") ?? Types { all: Map.new() }).all.lookup("Relation") == .Some(("struct RelationData *", 1))
+    assert (out.lookup("Get/1") ?? Types { all: Map.new() }).all.lookup("unsigned int") == .Some(("unsigned int", 1))
+    assert blamed(SAID, set(["Get", "Put", "Make"]), set([])) == ["Make/0", "Put"]
+    assert blamed(SAID, set(["Get", "Put", "Make"]), set(["Make/0"])) == ["Make", "Put"]
+}
+fn chosen(all: [(str, str, u64)], cast: str) -> str {
+    let t = Types { all: Map.new() }
+    for (name, behind, n) in all { t.all.insert(name.clone(), (behind.clone(), n)) }
+    std.text.join(candidates(t, cast), ", ")
+}
+test "the type of an argument is the one on which the uses agree" {
+    assert chosen([("Relation", "struct RelationData *", 5), ("const RelationData *", "const struct RelationData *", 1)], "") == "Relation, RelationData *"
+    assert chosen([("ArrayType *", "struct ArrayType *", 145), ("oidvector *", "oidvector *", 1)], "") == "ArrayType *"
+    assert chosen([("PGCALL2", "unsigned long (*)(void)", 1), ("PGFunction", "unsigned long (*)(void)", 1)], "") == "PGCALL2, PGFunction"
+    // A literal is an int.
+    assert chosen([("int", "int", 90), ("OffsetNumber", "unsigned short", 10)], "") == "OffsetNumber"
+    assert chosen([("int", "int", 90)], "") == "int"
+    // The widest that is used often, by its name.
+    assert chosen([("unsigned long", "unsigned long", 259), ("Size", "unsigned long", 129), ("uint32", "unsigned int", 24)], "") == "Size"
+    assert chosen([("Oid", "unsigned int", 1504), ("RepOriginId", "unsigned short", 4)], "") == "Oid"
+    assert chosen([("PGFunction", "unsigned long (*)(void)", 1), ("Datum (*)(void)", "unsigned long (*)(void)", 170)], "") == "PGFunction"
+}
+test "pointers of many kinds are void, unless the macro says what it casts to" {
+    let any = [("PlanState *", "struct PlanState *", 15u64), ("AggState *", "struct AggState *", 8u64), ("Datum", "unsigned long", 3u64)]
+    assert chosen(any, "") == "void *, PlanState *"
+    assert chosen(any, cast_in("(((PlanState *)(node))->lefttree)", "node")) == "PlanState *, void *"
+    assert cast_in("SET_VARSIZE_4B(PTR, len)", "PTR") == ""
+}
+test "a macro whose value is what it assigns has none" {
+    let all: Map<str, headers.Macro> = Map.new()
+    all.insert("SET_4B", headers.Macro { name: "SET_4B", params: "(p,n)", header: "a.h", body: "(((varattrib_4b *) (p))->header = (n))" })
+    assert assigns(all, "SET_4B(PTR, len)", 0)
+    assert assigns(all, "((a)->x = 1, (a)->flags |= 4)", 0) && assigns(all, "((a) <<= 1)", 0) && assigns(all, "(CritSectionCount++)", 0)
+    assert !assigns(all, "((a) = 1, (a))", 0) && !assigns(all, "((a) == 1)", 0) && !assigns(all, "((a) <= f(b = 1))", 0) && !assigns(all, "SET_4B(a, b) + 1", 0)
+}

@@ -1,0 +1,114 @@
+/// Asks clang whether a macro compiles with these types, and of which type its value is.
+namespace macros
+
+/// A signature to try. An argument that is `lent` stands for a variable, which the macro changes or whose address it gives.
+pub struct Try { pub name: str, pub types: Vec<str>, pub lent: Vec<bool> }
+/// `Short` is `Value` with another format: clang says nothing about a `short *` that `%hn` takes, whatever its name is.
+pub enum Form { Value, Short, Truth, Statement }
+@derive(Eq, Show) pub enum Answer { No, Void, Is(str) }
+
+/// The compiler with an install's flags, the file that includes all headers, and a place for files.
+pub struct Asker { pub flags: Vec<str>, pub umbrella: str, pub dir: str }
+
+pub fn Try.line(t: Try, i: u64, form: Form, fixed: (u64) -> bool) -> str {
+    let params: Vec<str> = []
+    let args: Vec<str> = []
+    for k in 0..t.types.len() {
+        params.push(if t.lent[k] { "__typeof__(${t.types[k]}) *a$k" } else { "${if fixed(k) { "const " } else { "" }}__typeof__(${t.types[k]}) a$k" })
+        args.push(if t.lent[k] { "(*a$k)" } else { "a$k" })
+    }
+    let call = "${t.name}(${std.text.join(args, ", ")})"
+    "void t_$i(${if params.is_empty() { "void" } else { std.text.join(params, ", ") }}) { ${match form { .Value => "(void) sizeof(__builtin_printf(\"%hn\", ($call)));", .Short => "(void) sizeof(__builtin_printf(\"%hhn\", ($call)));", .Truth => "(void) (($call) > 5);", .Statement => "$call;" }} }"
+}
+/// The answers in what clang says about the file "ask", which has a line for each question.
+pub fn answers(said: str, n: u64, form: Form) -> Vec<Answer> {
+    let out: Vec<Answer> = [match form { .Value | .Short => Answer.Is("short *"), .Truth => .No, .Statement => .Void } for _ in 0..n]
+    let refused: Set<u64> = Set.new()
+    for l in said.lines() {
+        if !l.starts_with("ask:") { continue }
+        let i = (std.num.parse_u64(l[4..std.text.find_from(l, ":", 4) ?? 4]) ?? continue) - 1
+        if i >= n { continue }
+        if l.contains(" error: ") {
+            let void = l.contains("argument type 'void' is incomplete")
+            if !(refused.contains(i)) { out[i] = if void { .Void } else { .No } }
+            refused.insert(i)
+        } else if refused.contains(i) { continue }
+        else if l.contains("with boolean expression is always") { out[i] = .Is("bool") }
+        else if type_in(l) is .Some(t) { out[i] = .Is(t.0.clone()) }
+    }
+    out
+}
+pub fn Asker.ask(a: Asker, tries: Vec<Try>, form: Form, fixed: (u64, u64) -> bool) -> Vec<Answer> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    if tries.is_empty() { return [] }
+    let text = "#include \"${a.umbrella}\"\n#line 1 \"ask\"\n"
+    for i in 0..tries.len() { text.push("${tries[i].line(i, form.clone(), { k => fixed(i, k) })}\n") }
+    let file = "${a.dir}/ask.c"
+    std.sys.write_text(file, text)?
+    let c = headers.clang_command([f.clone() for f in a.flags if f != "-w"])
+    for f in ["-fsyntax-only", "-ferror-limit=0", "-fno-caret-diagnostics", "-Wno-everything", "-Wformat", "-Wformat-type-confusion", "-Wtautological-constant-out-of-range-compare", "-Werror=incompatible-pointer-types", "-Werror=int-conversion", "-Wno-incompatible-pointer-types-discards-qualifiers", file.clone()] { std.sys.arg(mut c, f) }
+    c.stderr = .Capture
+    answers(std.sys.Process.run_status(c)?.stderr, tries.len(), form)
+}
+
+/// Asks for each: the signature with what turned out to be lent, and the type of the value.
+pub fn Asker.settle(a: Asker, tries: Vec<Try>) -> Vec<(Try, Answer)> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let now = [Try { name: t.name.clone(), types: t.types.clone(), lent: t.lent.clone() } for t in tries]
+    let got = a.kinds(now, { _, _ => true })?
+    // One that does not compile because an argument is constant changes that argument.
+    let failed = [i for i in 0..now.len() if got[i] == .No]
+    let loose = a.kinds([now[i].clone_of() for i in failed], { _, _ => false })?
+    let changing = [failed[j] for j in 0..failed.len() if loose[j] != .No]
+    let single: Vec<(u64, u64)> = []
+    for i in changing { for k in 0..now[i].types.len() { single.push((i, k)) } }
+    let each = a.kinds([now[i].clone_of() for (i, _) in single], { j, k => single[j].1 == k })?
+    for j in 0..single.len() { if each[j] == .No { now[single[j].0].lent[single[j].1] = true } }
+    let again = a.kinds([now[i].clone_of() for i in changing], { _, _ => true })?
+    for j in 0..changing.len() { got[changing[j]] = again[j].clone() }
+    // The address of a part of a value that was passed would be that of a copy.
+    let records = a.larger(now, 0)?
+    let large = a.larger(now, 16)?
+    let moved: Vec<u64> = []
+    for i in 0..now.len() {
+        let part = got[i] is .Is(t) && t.ends_with("*")
+        let any = false
+        // Nobody wants a copy of a large struct either.
+        for k in 0..now[i].types.len() { if !now[i].lent[k] && (part && records.contains(now[i].types[k]) || large.contains(now[i].types[k])) { now[i].lent[k] = true; any = true } }
+        if any { moved.push(i) }
+    }
+    // What is lent is not constant, so the value can have another type now.
+    let anew = a.kinds([now[i].clone_of() for i in moved], { _, _ => true })?
+    for j in 0..moved.len() { got[moved[j]] = anew[j].clone() }
+    let shorts = [i for i in 0..now.len() if got[i] == .Is("short *")]
+    let named = a.ask([now[i].clone_of() for i in shorts], .Short, { _, _ => true })?
+    for j in 0..shorts.len() { got[shorts[j]] = named[j].clone() }
+    // A comparison is an int in C, and a bool in Blood.
+    let ints = [i for i in 0..now.len() if got[i] == .Is("int")]
+    let truths = a.ask([now[i].clone_of() for i in ints], .Truth, { _, _ => true })?
+    for j in 0..ints.len() { if truths[j] == .Is("bool") { got[ints[j]] = .Is("bool") } }
+    [(now[i].clone_of(), got[i].clone()) for i in 0..now.len()]
+}
+pub fn Try.clone_of(t: Try) -> Try { Try { name: t.name.clone(), types: t.types.clone(), lent: t.lent.clone() } }
+/// Values first, and what has none as a statement.
+priv fn Asker.kinds(a: Asker, tries: Vec<Try>, fixed: (u64, u64) -> bool) -> Vec<Answer> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let out = a.ask(tries, .Value, fixed)?
+    let left = [i for i in 0..tries.len() if out[i] == .No || out[i] == .Void]
+    let said = a.ask([tries[i].clone_of() for i in left], .Statement, { j, k => fixed(left[j], k) })?
+    for j in 0..left.len() { out[left[j]] = said[j].clone() }
+    out
+}
+/// The structs and unions among the types that have more than so many bytes.
+priv fn Asker.larger(a: Asker, tries: Vec<Try>, bytes: u64) -> Set<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed } {
+    let types: Set<str> = Set.new()
+    for t in tries { for x in t.types { types.insert(x.clone()) } }
+    let all = types.items()
+    let text = "#include \"${a.umbrella}\"\n#line 1 \"ask\"\n${std.text.join(["_Static_assert(__builtin_classify_type(*(__typeof__($x) *) 0) < 12 || sizeof(__typeof__($x)) <= $bytes, \"\");" for x in all], "\n")}\n"
+    let file = "${a.dir}/ask.c"
+    std.sys.write_text(file, text)?
+    let c = headers.clang_command(a.flags)
+    for f in ["-fsyntax-only", "-ferror-limit=0", "-fno-caret-diagnostics", file.clone()] { std.sys.arg(mut c, f) }
+    c.stderr = .Capture
+    let refused = headers.refused_lines(std.sys.Process.run_status(c)?.stderr) catch { _ => Set.new() }
+    let out: Set<str> = Set.new()
+    for i in 0..all.len() { if refused.contains(i + 1) { out.insert(all[i].clone()) } }
+    out
+}

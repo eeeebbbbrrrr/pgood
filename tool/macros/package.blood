@@ -1,0 +1,15 @@
+/// Finds the types of Postgres's macros, from how Postgres itself uses them. See README.md.
+Package {
+    name: "macros"
+    src: "src"
+    entry: "macros.main"
+    ffi: Ffi {}
+    deps: [
+        Dep { name: "base" }
+        Dep { name: "analyze", caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "bindgen" }
+        Dep { name: "headers" }
+        Dep { name: "index" }
+        Dep { name: "postgres", caps: [.Clock, .Fs, .Net, .Random] }
+    ]
+}

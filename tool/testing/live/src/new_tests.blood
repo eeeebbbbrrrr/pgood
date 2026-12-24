@@ -213,6 +213,26 @@ test "show says how to use a name, and lists for a part of one" {
         }
     }
 }
+/// A header of the author's, with a macro whose types pgood.toml gives. A change of the header makes new bindings.
+test "a project adds a header" {
+    provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {
+        fresh("more_c")
+        let root = ".try/more_c"
+        std.sys.Fs.make_dir_all("$root/c") catch { _ => { assert false } }
+        write("$root/c/shape.h", "#include \"postgres.h\"\ntypedef struct Shape { int32 width; int32 height; } Shape;\n#define ShapeArea(s) ((s)->width * (s)->height)\nstatic inline int32 twice(int32 n) { return n * 2; }\n")
+        write("$root/pgood.toml", "${std.sys.Fs.read_text("$root/pgood.toml")?}\n[bindings]\nheaders = [\"shape.h\"]\ninclude_dirs = [\"c\"]\nmacros = { ShapeArea = \"int32 (Shape *shape)\" }\n")
+        let package = std.sys.Fs.read_text("$root/package.blood")?
+        write("$root/package.blood", "${package[0..package.rfind("}") ?? 0]}    ffi: Ffi {}\n}\n")
+        write("$root/src/more_c.blood", "namespace more_c\n@pg.fn pub fn area(cx: pgood.Context, w: i32, h: i32) -> i32 needs { pgsys.Raw } fails { pgood.Error } {\n    let s: std.ffi.MutPtr<pgsys.Shape> = cx.zeroed()?\n    s.write(pgsys.Shape { width: w, height: h })\n    pgsys.twice(pgsys.ShapeArea(s)?)?\n}\n")
+        let out = did(["run", "18", "-C", root.clone(), "-c", "select area(3, 4)"])
+        std.test.expect(if out.contains(" 24") { "" } else { out }, "")
+        write("$root/c/shape.h", std.sys.Fs.read_text("$root/c/shape.h")?.replace("n * 2", "n * 3"))
+        let again = did(["run", "18", "-C", root.clone(), "-c", "select area(3, 4)"])
+        std.test.expect(if again.contains(" 36") { "" } else { again }, "")
+        assert did(["show", "18", "ShapeArea", "-C", root.clone()]).contains("pub fn ShapeArea(shape: std.ffi.MutPtr<Shape>) -> i32")
+        let _ = did(["stop", "-C", root.clone()])
+    }
+}
 /// The script says where each object comes from. That is no change of the objects, so a table that uses them is no obstacle.
 test "a line that moves keeps the tables, and a changed object is told" {
     provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } {

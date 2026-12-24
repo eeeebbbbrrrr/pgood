@@ -3,6 +3,7 @@ namespace bindgen
 
 pub struct Calls {
     pub services: str
+    priv sizes: Map<str, u64> = Map.new()
     pub wrappers: str
     pub shims: str
     pub globals: str
@@ -75,6 +76,16 @@ priv fn pointee(m: headers.Model, f: headers.Facts, t: headers.CType, mut need: 
 
 priv fn is_volatile(typ: str) -> bool { typ.contains("volatile") && !typ.contains("*") }
 
+/// Blood fails on a service with some 4,085 operations or more, with "inconsistent access input". This is well below.
+priv const MOST_OPERATIONS: u64 = 1000
+/// The service of a header, or a further one, `h_big__2`, when that is full.
+priv fn Calls.service_with_room(o: Calls, service: str) -> str {
+    let name = service.clone()
+    let n: u64 = 1
+    while (o.sizes.lookup(name) ?? 0) >= MOST_OPERATIONS { n += 1; name = "${service}__$n" }
+    name
+}
+
 /// Writes the service operation, the wrapper and the shim. False if a type has no equivalent.
 /// A shim returns the error that Postgres raised, or NULL. One for a function that cannot raise is a plain call.
 priv fn emit_function(m: headers.Model, f: headers.Facts, x: headers.Function, nothrow: bool, mut all: Needed, mut ops: Map<str, str>, mut o: Calls) -> bool {
@@ -98,14 +109,16 @@ priv fn emit_function(m: headers.Model, f: headers.Facts, x: headers.Function, n
             c_params.push("${k.c} a$i")
             // clang 22 keeps its own va_list apart from a type that is written with the same name.
             c_args.push(if a.typ.contains("__va_list_tag") { "(void *) a$i" } else { "(${a.typ}) a$i" })
+            // Not every macro puts its arguments in parentheses.
+            if x.is_macro { c_args[i] = "(${if a.lent { "*" } else { "" }}${c_args[i]})" }
         }
     }
     let .Fn { ret, .. } = m.ctype(x.typ, "") else { return false }
     let result = x.typ[0..x.typ.find(" (") ?? x.typ.len()].clone()
     let call = if x.is_data { x.name.clone() } else { "${x.name}(${std.text.join(c_args, ", ")})" }
     // A cast would accept a rule that calls an integer a pointer.
-    let checked = if x.header == "macros.h" { "({ $result v = $call; v; })" } else { call.clone() }
-    let service = service_of(x.header)
+    let checked = if x.is_macro { "({ $result v = $call; v; })" } else { call.clone() }
+    let service = o.service_with_room(service_of(x.header))
     let q = ident(x.name)
     let needs = if nothrow { "needs { std.Unsafe, $service }" } else { "needs { std.Unsafe, $service, pgood.Core } fails { pgood.Error }" }
     let status = if nothrow { "" } else { " -> u64" }
@@ -135,6 +148,7 @@ priv fn emit_function(m: headers.Model, f: headers.Facts, x: headers.Function, n
             o.shims.push("ErrorData *pgsys_${x.name}(${std.text.join(c_params, ", ")}) { PGOOD_WRAP($store); }\n")
         }
     }
+    o.sizes.insert(service.clone(), (o.sizes.lookup(service) ?? 0) + 1)
     let i = ops.ensure(service, "")
     ops.with_value_mut(i) { v => v.push("    fn $q(${std.text.join(wire, ", ")})$status = \"pgsys_${x.name}\";\n") }
     all.add_all(need)

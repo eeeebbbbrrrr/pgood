@@ -63,7 +63,7 @@ pub fn chain_calls(m: headers.Model, exports: Set<str>, claims: Vec<rules.Callba
         let args: Vec<headers.Arg> = [headers.Arg { name: "f", typ: "void *" }]
         let all: Vec<str> = ["void *"]
         for i in 0..types.len() { args.push(headers.Arg { name: "a$i", typ: types[i].clone() }); all.push(types[i].clone()) }
-        r.macros.push(headers.Function { name: "call_${k.callback}", header: "macros.h", typ: "$result (${std.text.join(all, ", ")})", args: move args, is_static: true, variadic: false, noreturn: false, is_data: false })
+        r.macros.push(headers.Function { name: "call_${k.callback}", header: "macros.h", is_macro: true, typ: "$result (${std.text.join(all, ", ")})", args: move args, is_static: true, variadic: false, noreturn: false, is_data: false })
         let given = std.text.join(["a$i" for i in 0..types.len()], ", ")
         r.prototypes.push("#define call_${k.callback}(f${if given == "" { "" } else { ", $given" }}) ((__typeof__(${k.callback})) (f))($given)\n")
     }

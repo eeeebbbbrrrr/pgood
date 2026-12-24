@@ -18,7 +18,7 @@ pub struct Record {
     pub members: Vec<Member>
 }
 pub struct Enumeration { pub name: str, pub header: str, pub items: Vec<str> }
-pub struct Arg { pub name: str, pub typ: str }
+pub struct Arg { pub name: str, pub typ: str, pub lent: bool = false }      // lent: a macro gets what the pointer points at
 pub struct Function {
     pub name: str
     pub header: str
@@ -28,6 +28,7 @@ pub struct Function {
     pub variadic: bool
     pub noreturn: bool
     pub is_data: bool      // stands for a value: a volatile global, or a macro without parameters
+    pub is_macro: bool = false
 }
 pub struct Global { pub name: str, pub header: str, pub typ: str }
 
@@ -40,12 +41,21 @@ pub struct Model {
     pub unresolved: Map<str, str>    // type that a header which is not installed would declare, to that header
 }
 
-/// `include_dir` is where the server's headers are. A declaration from elsewhere gets an empty `header`.
-pub fn build_model(tops: Vec<Node>, include_dir: str, move unresolved: Map<str, str>) -> Model {
+/// Whose declarations are bound: those of the headers in `server`, and of single files elsewhere, path and name.
+pub struct Places { pub server: str, pub more: Vec<(str, str)> = [] }
+/// The name that `#include` has for a file, or nothing if its declarations are not bound.
+pub fn Places.header(p: Places, file: str) -> str {
+    if file.starts_with("${p.server}/") { return file[p.server.len() + 1..file.len()].clone() }
+    for (path, name) in p.more { if path == file { return name.clone() } }
+    ""
+}
+
+/// A declaration from elsewhere gets an empty `header`.
+pub fn build_model(tops: Vec<Node>, places: Places, move unresolved: Map<str, str>) -> Model {
     let m = Model { typedefs: Map.new(), records: Map.new(), enums: Map.new(), functions: Map.new(), globals: Map.new(), unresolved: move unresolved }
     for i in 0..tops.len() {
         let n = tops.get_view(i) ?? continue
-        let header = header_of(n.file, include_dir)
+        let header = places.header(n.file)
         match n.kind {
             .Typedef => m.typedefs.insert(n.name.clone(), n.typ.clone())
             .Record => {
@@ -78,9 +88,6 @@ pub fn Model.lacks(m: Model, t: CType) -> str {
     }
 }
 
-priv fn header_of(file: str, dir: str) -> str {
-    if file.starts_with(dir) { file[dir.len() + 1..file.len()].clone() } else { "" }
-}
 
 priv fn tag(n: Node) -> str { if n.is_union { "union ${n.name}" } else { "struct ${n.name}" } }
 

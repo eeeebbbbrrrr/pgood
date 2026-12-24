@@ -4,8 +4,8 @@ namespace project
 /// `flags`: the C compiler, and what it needs to compile against them. `blood`: Blood, told to use that compiler.
 pub struct Bindings { pub dir: str, pub flags: Vec<str>, pub blood: Vec<str> }
 
-/// The bindings of one install, with their C compiled. Everyone who has the same install, runtime and tool shares them.
-pub fn bindings(p: base.Paths, i: postgres.Install) -> Bindings needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } fails { base.Stop, std.sys.IoError } {
+/// The bindings of one install, with their C compiled. Everyone who has the same install, runtime, tool and [bindings] shares them.
+pub fn bindings(p: base.Paths, i: postgres.Install, more: bindgen.More) -> Bindings needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } fails { base.Stop, std.sys.IoError } {
     let clang = base.find_clang()?
     let parts: Vec<str> = [i.identity()?, base.digest_of(std.sys.Process.self_path()?)?]     // the same source builds the same tool
     for d in p.fixed { for f in base.files_in(d)? { parts.push(f.clone()); parts.push(base.read("$d/$f")?) } }
@@ -14,8 +14,16 @@ pub fn bindings(p: base.Paths, i: postgres.Install) -> Bindings needs { std.sys.
     parts.push(base.read(p.rules)?)
     parts.push(contracts.clone())
     parts.push(reviewed.clone())
+    let macros = base.read("${base.above(p.rules)}/macros.txt")?
+    parts.push(macros.clone())
+    if more != (bindgen.More {}) {
+        for h in more.headers { parts.push(h.clone()) }
+        for d in more.include_dirs { parts.push(d.clone()) }
+        parts.push(more.signatures())
+        for f in included(clang, i, more)? { parts.push(f.clone()); parts.push(base.read(f)?) }
+    }
     let dir = "${p.shared}/bindings/${base.key_of(parts)}"
-    let r = bindgen.Request { major: i.major.to_u64(), out: dir.clone(), include_dir: i.include_dir.clone(), postgres: "${i.bin}/postgres", cppflags: i.cppflags.clone(), fixed: p.fixed.clone(), rules: base.read(p.rules)?, clang: clang.clone(), contracts, reviewed }
+    let r = bindgen.Request { major: i.major.to_u64(), out: dir.clone(), include_dir: i.include_dir.clone(), postgres: "${i.bin}/postgres", cppflags: i.cppflags.clone(), fixed: p.fixed.clone(), rules: base.read(p.rules)?, clang: clang.clone(), macros, contracts, reviewed, more: more.clone() }
     let b = Bindings { dir: dir.clone(), flags: r.flags(), blood: if clang == "clang" { [p.blood.clone()] } else { ["env", "BLOOD_CC=$clang", p.blood.clone()] } }
     let _ = base.once(dir) {
         std.sys.Stdio.eprintln("making bindings for ${i.version}")
@@ -32,8 +40,28 @@ pub fn bindings(p: base.Paths, i: postgres.Install) -> Bindings needs { std.sys.
     b
 }
 
+/// The files outside Postgres and the system that the author's headers are made of. A change of one makes new bindings.
+priv fn included(clang: str, i: postgres.Install, more: bindgen.More) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+    let places = more.places(i.include_dir) catch { headers.Stuck { why } => fail base.Stop { code: 2, why }, _ => ? }
+    let words: Vec<str> = [clang.clone()]
+    for f in i.cppflags { words.push(f.clone()) }
+    words.push("-I${i.include_dir}")
+    for d in more.include_dirs { words.push("-I$d") }
+    for a in ["-w", "-MM", "-include", "postgres.h"] { words.push(a.clone()) }
+    let out: Vec<str> = []
+    for (file, _) in places.more {
+        let c = std.sys.argv_command(words.clone())
+        std.sys.arg(mut c, file)
+        c.stdout = .Capture; c.stderr = .Capture
+        let r = std.sys.Process.run_status(c)?
+        if !(r.status is .Code(0)) { fail base.Stop { code: 2, why: "pgood.toml: [bindings] headers: $file does not compile\n${r.stderr}" } }
+        for w in r.stdout.replace("\\\n", " ").split_whitespace() { if w.contains("/") && !w.starts_with("${i.include_dir}/") && !out.any({ o => o == w }) { out.push(w.clone()) } }
+    }
+    out
+}
+
 /// The author's package, read once for all majors. `files` are as written, `sql` is what @pg.sql_file names.
-pub struct Projected { pub items: Vec<source.Export>, pub files: Vec<(str, str)>, sources: Vec<(str, source.File)>, sql: Map<str, str>, plain: Vec<(str, u64)> = []
+pub struct Projected { pub items: Vec<source.Export>, pub files: Vec<(str, str)>, sources: Vec<(str, source.File)>, sql: Map<str, str>, plain: Vec<(str, u64)> = [], more: bindgen.More
     /// What is wrong with the annotations. A file that cannot be taken apart is missing from `sources`.
     pub bad: Vec<Fault> = [] }
 pub fn project(p: Project) -> Projected needs { std.sys.Fs } fails { base.Stop, Faults, std.sys.IoError } {
@@ -43,7 +71,7 @@ pub fn project(p: Project) -> Projected needs { std.sys.Fs } fails { base.Stop, 
 }
 /// For `alone`, which can say more about a project with mistakes.
 pub fn project_anyway(p: Project) -> Projected needs { std.sys.Fs } fails { base.Stop, std.sys.IoError } {
-    let out = Projected { items: [], files: [("package.blood", base.read("${p.root}/package.blood")?)], sources: [], sql: Map.new() }
+    let out = Projected { items: [], files: [("package.blood", base.read("${p.root}/package.blood")?)], sources: [], sql: Map.new(), more: p.settings.more.clone() }
     let bad: Vec<Fault> = []
     let majors = [v.to_u64() for v in p.settings.versions]
     if !std.sys.Fs.exists("${p.root}/src")? { fail base.Stop { code: 2, why: "${p.root} has no src/" } }
@@ -123,7 +151,7 @@ priv fn callbacks(w: Projected, i: postgres.Install, paths: base.Paths, sources:
     let layers: Vec<bindgen.Layer> = []
     for (name, text) in sources { if name.ends_with(".blood") && name != "package.blood" { for l in bindgen.layers_in(name, text) { if l.implements() { layers.push(l.clone()) } } } }
     if layers.is_empty() { return bindgen.Joined {} }
-    let there = bindings(paths, i)?.dir
+    let there = bindings(paths, i, w.more)?.dir
     let j = bindgen.implement(base.read("$there/callbacks.json")?, layers) catch { _ => fail base.Stop { code: 4, why: "callbacks.json of ${i.version} cannot be read" } }
     if !j.problems.is_empty() { fail Faults { all: [fault(layers[n].file, layers[n].at, 1, "PG0108", why, w.text(layers[n].file)) for (n, why) in j.problems] } }
     j
@@ -152,7 +180,7 @@ pub fn plan(p: Project, w: Projected, i: postgres.Install, testing: bool, paths:
     let here = w.items.filter { e => e.gate.has(i.major.to_u64()) && (testing || e.role != .Test && e.role != .Bench) }
     let items: Vec<source.Item> = []
     for (_, s) in w.sources { for x in s.items { if x.gate.has(i.major.to_u64()) { items.push(x.clone()) } } }
-    let index = if here.any({ e => e.role == .Named }) { base.read("${bindings(paths, i)?.dir}/index.txt")? } else { "" }
+    let index = if here.any({ e => e.role == .Named }) { base.read("${bindings(paths, i, w.more)?.dir}/index.txt")? } else { "" }
     let entities = schema.entities(items, here, w.sql, i.major) catch { schema.Problems { all } => fail faults_of(all, w) }
     let glue = schema.glue(here, items, testing, more, index) catch { schema.Twice { name, first, second } => {
         let at = second.split(":")

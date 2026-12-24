@@ -7,6 +7,7 @@ namespace project
     pub control: schema.Control = schema.Control { name: "", version: "0.1.0" }
     pub database: str = "", pub create: Vec<str> = [], pub conf: Vec<str> = []
     pub timeout: u64 = 30, pub jobs: u64 = 0
+    pub more: bindgen.More = bindgen.More {}      // [bindings]
 }
 pub struct Project { pub root: str, pub name: str, pub settings: Settings }
 
@@ -20,6 +21,7 @@ pub fn find_project(from: str) -> Project needs { std.sys.Fs } fails { base.Stop
     }
     let settings = settings_of(base.read("$root/pgood.toml")?)?
     let .Some(name) = package_name(base.read("$root/package.blood")?) else { fail base.Stop { code: 2, why: "$root/package.blood has no name" } }
+    for i in 0..settings.more.include_dirs.len() { let d = settings.more.include_dirs[i].clone(); if !d.starts_with("/") { settings.more.include_dirs[i] = "$root/$d" } }
     if settings.control.name.is_empty() { settings.control.name = name.clone() }
     let bad = settings.control.problems()
     if !bad.is_empty() { fail base.Stop { code: 2, why: "pgood.toml: [extension] ${std.text.join(bad, "\npgood.toml: [extension] ")}" } }
@@ -48,7 +50,7 @@ pub fn settings_of(text: str) -> Settings fails { base.Stop } {
         }
         let .Table { entries: keys } = section.value else { fail unknown(section.key, [k.clone() for k in KEYS]) }
         for k in keys { s.set("${section.key}.${k.key}", k.value) catch { base.Stop { why, .. } => fail base.Stop { code: 2, why: why.replace("pgood.toml:", "pgood.toml:${line_of(text, section.key, k.key)}:") } } }
-        if keys.is_empty() && !(KEYS.any { k => k.starts_with("${section.key}.") }) { fail unknown("[${section.key}]", ["[extension]", "[postgres]", "[run]", "[test]"]) }
+        if keys.is_empty() && !(KEYS.any { k => k.starts_with("${section.key}.") }) { fail unknown("[${section.key}]", ["[extension]", "[postgres]", "[run]", "[test]", "[bindings]"]) }
     }
     if s.versions.is_empty() { fail wrong("[postgres] needs `versions`, such as [17, 18]") }
     if s.usual == 0 { s.usual = s.versions[s.versions.len() - 1] }
@@ -66,8 +68,8 @@ priv fn line_of(text: str, section: str, key: str) -> u64 {
     }
     1
 }
-priv const KEYS: [str; 16] = ["extension.name", "extension.version", "extension.comment", "extension.relocatable", "extension.superuser", "extension.trusted", "extension.schema", "extension.requires", "extension.no_relocate"
-    "postgres.versions", "postgres.default", "run.database", "run.create", "run.conf", "test.timeout", "test.jobs"]
+priv const KEYS: [str; 19] = ["extension.name", "extension.version", "extension.comment", "extension.relocatable", "extension.superuser", "extension.trusted", "extension.schema", "extension.requires", "extension.no_relocate"
+    "postgres.versions", "postgres.default", "run.database", "run.create", "run.conf", "test.timeout", "test.jobs", "bindings.headers", "bindings.include_dirs", "bindings.macros"]
 priv fn Settings.set(mut s: Settings, key: str, v: toml.Value) fails { base.Stop } {
     match key {
         "extension.name" => s.control.name = words(key, v)?
@@ -88,6 +90,14 @@ priv fn Settings.set(mut s: Settings, key: str, v: toml.Value) fails { base.Stop
             for e in entries { s.conf.push("${e.key}=${plain(e.key, e.value)?}") } }
         "test.timeout" => s.timeout = whole(key, v)?
         "test.jobs" => s.jobs = whole(key, v)?
+        "bindings.headers" => s.more.headers = list(key, v)?
+        "bindings.include_dirs" => s.more.include_dirs = list(key, v)?
+        "bindings.macros" => { let .Table { entries } = v else { fail wrong("`$key` must be types by name, such as { PageIsNew = \"bool (Page page)\" }") }
+            for e in entries {
+                let t = words("$key.${e.key}", e.value)?
+                if !t.contains("(") || !t.ends_with(")") { fail wrong("`$key.${e.key}` must be a result and the arguments with their names, such as \"bool (Page page)\"") }
+                s.more.macros.push((e.key.clone(), t))
+            } }
         _ => fail unknown(key, [k.clone() for k in KEYS])
     }
 }

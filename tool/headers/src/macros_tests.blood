@@ -2,7 +2,7 @@ namespace headers
 
 test "the macros of the server's headers, with the header, the arguments and the last definition" {
     let text = "# 1 \"/inc/utils/rel.h\" 1\n#define ONE 1\n#define RelationGetRelid(relation) ((relation)->rd_id)\n#define EMPTY\n#define GONE() 2\n#undef GONE\n# 1 \"/usr/include/b.h\" 1\n#define THEIRS(x) 3\n#define ONCE 1\n# 9 \"/inc/a.h\" 2\n#define TWO(a,...) (ONE + 1)\n#define ONCE 2\n"
-    assert macro_lines(macros_in(text, "/inc")) == "EMPTY\t\tutils/rel.h\t\nONCE\t\ta.h\t2\nONE\t\tutils/rel.h\t1\nRelationGetRelid\t(relation)\tutils/rel.h\t((relation)->rd_id)\nTWO\t(a,...)\ta.h\t(ONE + 1)\n"
+    assert macro_lines(macros_in(text, Places { server: "/inc" })) == "EMPTY\t\tutils/rel.h\t\nONCE\t\ta.h\t2\nONE\t\tutils/rel.h\t1\nRelationGetRelid\t(relation)\tutils/rel.h\t((relation)->rd_id)\nTWO\t(a,...)\ta.h\t(ONE + 1)\n"
     assert read_macro("F\t(x)\ta.h\tx") == .Some(Macro { name: "F", params: "(x)", header: "a.h", body: "x" })
     assert read_macro("F") == .None
 }

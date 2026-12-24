@@ -49,6 +49,7 @@ docs/
 | `tool/schema` | From annotations to SQL and glue. `items.blood` reads the annotations, `script.blood` and its neighbours write the install script and the control file (04, section 8). `value.blood` is the table of built-in types, `own.blood` has the author's types, `fields.blood` the pointers to the fields of an author's `@repr(C)` struct, `base.blood` how `@pg.type` is stored. `glue.blood` writes the entry point of a function, `named.blood` that of a function that Postgres finds by name, `state.blood` those of aggregates, `series.blood` and `trigger.blood` the rest. `readable.blood` lays the glue out for `pgood expand` |
 | `tool/source` | Reads every annotation, gates and projection for all majors (06, section 4.4), with numbered mistakes |
 | `tool/headers`, `bindgen` | Complete `pgsys` for five majors, and `pgapi` for all functions with a full contract, and services for hooks, callback tables and callbacks that are arguments (07, section 5.4). Finds the layers of an extension and writes what joins them to Postgres |
+| `tool/macros` | A program that writes `rules/macros.txt`: the types of macros with arguments, as clang sees them in the source of five majors. `pgood` does not call it |
 | `tool/analyze` | A library, and a program that writes `rules/contracts.jsonl` for five majors. `pgood` does not call it |
 | `tool/rules` | Contracts, and joining them with reviewed answers |
 | `tool/release` | Not a package: scripts that make the archives which people install, the installer, and a trial of both in bare containers (06, section 12.4) |

@@ -1,0 +1,107 @@
+/// From the types that an argument has in Postgres's source to the one of the signature.
+namespace macros
+
+const INTEGERS: str = " char signed_char unsigned_char short unsigned_short int unsigned_int long unsigned_long long_long unsigned_long_long _Bool bool "
+/// The width of a type behind a name, or 0 if it is no integer.
+priv fn width(t: str) -> u64 {
+    if !INTEGERS.contains(" ${t.replace(" ", "_")} ") { return 0 }
+    if t.contains("char") || t.contains("ool") { 1 } else if t.contains("short") { 2 } else if t.contains("long") { 8 } else { 4 }
+}
+/// Without the `const` and `volatile` of what it points at.
+pub fn plain(t: str) -> str {
+    let s = t.clone()
+    for w in ["const ", "volatile "] { if s.starts_with(w) { s = s[w.len()..s.len()].clone() } }
+    if s.ends_with(" const") { s[0..s.len() - 6].clone() } else { s }
+}
+priv struct Seen { name: str, behind: str, n: u64 }
+
+/// The type to which `body` itself casts the argument: `((PlanState *) (node))->lefttree`.
+pub fn cast_in(body: str, param: str) -> str {
+    let s = body.replace(" ", "")
+    let at = s.find("*)($param)") ?? return ""
+    let from = at
+    while from > 0 && (word_byte(s.byte(from - 1)) || s.byte(from - 1) == '*') { from -= 1 }
+    let name = s[from..at].clone()
+    if name.is_empty() || !s[0..from].ends_with("(") { "" } else { "$name *" }
+}
+/// The types to try, the best first. Where the uses agree, that is the type. Where they do not:
+///
+/// - Pointers: the type that the macro casts to, then `void *`, as Postgres has it when it makes such a macro a function.
+/// - Integers: the widest of those that are used often. A literal is an `int`, so `int` counts only if nothing else is there.
+pub fn candidates(t: Types, cast: str) -> Vec<str> {
+    let all: Vec<Seen> = []
+    let total: u64 = 0
+    for name in t.all.keys_view() {
+        let (behind, n) = t.all.lookup(name) ?? continue
+        if name.contains("unnamed") || name.contains("anonymous") { continue }
+        total += n
+        let (p, b) = (plain(name), plain(behind))
+        if all.find_index({ s => s.name == p }) is .Some(i) { all[i].n += n } else { all.push(Seen { name: p, behind: b, n }) }
+    }
+    all.sort_by { a, b => if a.n != b.n { b.n.cmp(a.n) } else { a.name.cmp(b.name) } }
+    if all.is_empty() { return [] }
+    let numbers = [s.clone() for s in all if width(s.behind) > 0]
+    let counted: u64 = 0
+    for s in numbers { counted += s.n }
+    if counted * 2 > total {
+        let named = [s.clone() for s in numbers if s.name != "int"]
+        if named.is_empty() { return ["int"] }
+        let often: u64 = 0
+        for s in named { often += s.n }
+        named = [s.clone() for s in named if s.n * 10 >= often]
+        let best = named[0].clone()
+        for s in named { if width(s.behind) > width(best.behind) { best = s.clone() } }
+        // A name says more than the type behind it.
+        if best.name == best.behind { if named.find({ s => s.behind == best.behind && s.name != s.behind }) is .Some(s) { best = s.clone() } }
+        return [best.name.clone()]
+    }
+    let first = all.find({ s => width(s.behind) == 0 }) ?? return []
+    let same: u64 = 0
+    let others: u64 = 0
+    for s in all { if s.behind == first.behind { same += s.n } else if width(s.behind) == 0 { others += s.n } }
+    // A function type that has no name cannot stand before the name of a parameter.
+    let named = all.find({ s => s.behind == first.behind && !s.name.contains("(*)") }) ?? first
+    let out: Vec<str> = []
+    if !first.behind.ends_with("*") || same * 10 >= (same + others) * 9 {
+        // A name can be one of a single C file.
+        for s in all { if s.behind == first.behind && !s.name.contains("(*)") { out.push(s.name.clone()) } }
+        return if out.is_empty() { [first.name.clone()] } else { out }
+    }
+    for c in [cast.clone(), "void *", named.name.clone()] { if !c.is_empty() && !out.contains(c) { out.push(c.clone()) } }
+    out
+}
+
+/// Whether the value of `body` is only what it assigns last, `(page)->flags |= F_LEAF`. C has a value there, and nobody wants it.
+pub fn assigns(macros: Map<str, headers.Macro>, body: str, depth: u64) -> bool {
+    let s = body.trim().clone()
+    while s.starts_with("(") && closes(s, 0) == s.len() - 1 { s = s[1..s.len() - 1].trim().clone() }
+    let from: u64 = 0
+    let (deep, at) = (0u64, 0u64)
+    let found = false
+    while at < s.len() {
+        let b = s.byte(at)
+        if b == '(' || b == '[' || b == '{' { deep += 1 }
+        if (b == ')' || b == ']' || b == '}') && deep > 0 { deep -= 1 }
+        if deep == 0 && b == ',' { from = at + 1; found = false }
+        if deep == 0 && b == '=' && at > 0 && at + 1 < s.len() {
+            let before = s.byte(at - 1)
+            let shift = at > 1 && (before == '<' || before == '>') && s.byte(at - 2) == before
+            if s.byte(at + 1) == '=' { at += 2; continue }
+            if shift || !(before == '!' || before == '<' || before == '>') { found = true }
+        }
+        at += 1
+    }
+    if found || depth > 8 { return found }
+    if s.ends_with("++") || s.ends_with("--") || s.starts_with("++") || s.starts_with("--") { return true }
+    // Another macro and nothing else.
+    let last = s[from..s.len()].trim().clone()
+    let open = last.find("(") ?? return false
+    let .Some(m) = macros.lookup(last[0..open].trim().clone()) else { return false }
+    closes(last, open) == last.len() - 1 && assigns(macros, m.body, depth + 1)
+}
+priv fn closes(s: str, open: u64) -> u64 {
+    let deep: u64 = 0
+    for i in open..s.len() { if s.byte(i) == '(' { deep += 1 }
+        if s.byte(i) == ')' { deep -= 1; if deep == 0 { return i } } }
+    s.len()
+}

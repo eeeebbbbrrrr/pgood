@@ -125,8 +125,8 @@ test "functions, macros, globals and constants" {
             ErrorData *pgsys_half(float a0, bool a1, double *r) { PGOOD_WRAP(*r = half((float) a0, (bool) a1)); }
             uint32 pgsys_small(int32 a0) { return small((int) a0); }
             int32 pgsys_pending(void) { return pending; }
-            ErrorData *pgsys_TWICE(int32 a0, int32 *r) { PGOOD_WRAP(*r = TWICE((int) a0)); }
-            ErrorData *pgsys_LENGTH(uint64 a0, uint32 *r) { PGOOD_WRAP(*r = LENGTH((Bits *) a0)); }
+            ErrorData *pgsys_TWICE(int32 a0, int32 *r) { PGOOD_WRAP(*r = TWICE(((int) a0))); }
+            ErrorData *pgsys_LENGTH(uint64 a0, uint32 *r) { PGOOD_WRAP(*r = LENGTH(((Bits *) a0))); }
             ErrorData *pgsys_NOTHING(void) { PGOOD_WRAP(NOTHING()); }
             ErrorData *pgsys_COUNTER(uint64 *r) { PGOOD_WRAP(*r = (uint64) ({ int * v = COUNTER; v; })); }
             ErrorData *pgsys_author(Oid a0) { PGOOD_WRAP(author(a0)); }

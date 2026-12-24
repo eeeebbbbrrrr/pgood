@@ -52,7 +52,7 @@ priv fn make(j: Job, how: project.Mode, into: Option<postgres.Place>, json: bool
         try {
             let m = project.plan(j.p, j.w, i, false, j.paths)?
             if !std.sys.Fs.exists("${j.p.root}/.pgood/pg${i.major}")? && !json { note("pg${i.major}  building for the first time, which takes a minute") }
-            let b = project.bindings(j.paths, i)?
+            let b = project.bindings(j.paths, i, j.p.settings.more)?
             let built = std.sys.Fs.with_lock(project.lock_for(j.p, i.major, false)?, .Exclusive) {
                 let built = project.build(j.p, j.w, m, j.paths, i, b, how)?
                 match into { .Some(at) => postgres.add_to_dev(at, i, built.library, built.files)?, .None => {} }
@@ -91,7 +91,7 @@ priv fn check_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host,
         try {
             let told = j.w.bad.clone()
             let m: Option<project.Plan> = if told.is_empty() { try { .Some(project.plan(j.p, j.w, i, false, j.paths)?) } catch { project.Faults { all } => { told = all; .None }, _ => ? } } else { .None }
-            let b = project.bindings(j.paths, i)?
+            let b = project.bindings(j.paths, i, j.p.settings.more)?
             let .Some(m) = m else {
                 let more = std.sys.Fs.with_lock(project.lock_for(j.p, i.major, false)?, .Exclusive) { project.alone(j.p, j.w, i.major, told, j.paths, b)? }?
                 for f in more { told.push(f.clone()) }

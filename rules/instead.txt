@@ -36,3 +36,29 @@ pg_fatal pg_log_error* pg_log_warning* pg_log_info* pg_log_debug*	Nothing: it is
 VALGRIND_*	Nothing: it is for a server that runs under Valgrind.
 CATALOG BKI_* DECLARE_* MAKE_SYSCACHE	Nothing: it is for the program that makes the catalogs of Postgres.
 StaticAssertStmt StaticAssertExpr StaticAssertDecl	Nothing: Blood checks types itself.
+AllocSetContextCreate GenerationContextCreate SlabContextCreate BumpContextCreate	`cx.child()?` for a `pgood.Context`, or `pgapi.Backend.AllocSetContextCreateInternal`.
+makeNode newNode	`pgsys.make_node<pgsys.Query>(cx)?`.
+castNode	`let q: Option<std.ffi.MutPtr<pgsys.Query>> = pgsys.cast(p)`: `.None` if the node is another one.
+IsA	`pgsys.is_a<pgsys.Query, pgsys.Node>(p)`, where `p` points at a `pgsys.Node`.
+lfirst_node linitial_node lsecond_node lthird_node llast_node list_nth_node	`pgsys.lfirst` or `pgsys.list_nth` gives the address; `let q: Option<std.ffi.MutPtr<pgsys.Query>> = pgsys.cast(p)` has the node, if `p` points at a `pgsys.Node`.
+palloc_object palloc0_object palloc_object_extended	`cx.zeroed<T>()?`.
+palloc_array palloc0_array palloc_array_extended repalloc_array repalloc_array_extended repalloc0_array	A `Vec<T>`, or `cx.new_array<T>(n)?` for memory of Postgres.
+offsetof	docs/server.md, "The fields of a struct in memory of Postgres".
+unconstify unvolatize	Nothing: a pointer has no `const` in Blood.
+qsort	`v.sort_by { a, b => .. }`.
+MemSet MemSetAligned MemSetLoop MemSetTest	`cx.zeroed<T>()?` for memory that is 0 from the start.
+XL_ROUTINE	A layer for each function of the table. See docs/callbacks.md.
+PG_GET_COLLATION	Nothing yet: `f.collated(oid)` calls a function of SQL with a collation that you name.
+PG_GET_OPCLASS_OPTIONS PG_HAS_OPCLASS_OPTIONS	Nothing yet.
+TRACE_POSTGRESQL_*	Nothing: they are the marks of DTrace in Postgres itself.
+AssertPointerAlignment AssertVariableIsOfTypeMacro	Nothing: Blood checks types itself.
+PG_WINDOW_OBJECT	`@pg.fn(window)`.
+SH_* RT_* ST_*	Nothing: they are parts of the templates simplehash.h, radixtree.h and sort_template.h. Blood has `Map` and `sort`.
+relptr relptr_declare	Nothing: a relative pointer is a number that you add to the address.
+COMP_LEGACY_CRC32 COMP_TRADITIONAL_CRC32 INIT_LEGACY_CRC32 FIN_LEGACY_CRC32 INIT_TRADITIONAL_CRC32 FIN_TRADITIONAL_CRC32	Nothing: they compute the checksums of old formats, which a loop in Blood does as well.
+TrapMacro	`assert`.
+pg_assume	Nothing.
+fetchatt	`pgsys.fetch_att` with `attbyval` and `attlen` of the column.
+INJECTION_POINT INJECTION_POINT_LOAD INJECTION_POINT_CACHED	`pgsys.InjectionPointRun`, in a server that was built with injection points.
+ShmemRequestStruct ShmemRequestHash SimpleLruRequest	docs/server.md has shared memory. In C: the function with the same name and `WithOpts`, which takes a struct.
+pg_malloc_array pg_malloc0_array pg_malloc_object pg_malloc0_object pg_realloc_array	A `Vec<T>`: they are for programs outside the server.

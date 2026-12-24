@@ -1,0 +1,91 @@
+/// Rewrites the macros of a header so that clang tells the type of each argument wherever the macro is used:
+///
+///     #define ItemIdGetOffset(itemId) ((itemId)->lp_off)
+///     #define ItemIdGetOffset(itemId) __builtin_choose_expr(1, (((itemId)->lp_off)), SEEN0(itemId))
+///
+/// The value stays the same, and it is still an lvalue or a constant if it was. `SEEN0(x)` is the size of a call that is never
+/// made, `printf("%hn", x)`, about which clang warns for every type but `short *`, with the name that the source gives the type.
+namespace macros
+
+/// How many arguments a macro can have here.
+pub const MOST: u64 = 16
+
+/// What the first header has to begin with.
+pub fn seen() -> str { std.text.join(["#define SEEN$i(x) sizeof(__builtin_printf(\"%hn\", (x)))\n" for i in 0..MOST], "") }
+
+/// Parameters as `(a, b)` or `(a,...)`.
+pub fn names_of(params: str) -> Vec<str> { [p.trim().clone() for p in params[1..params.len() - 1].clone().split(",") if !p.trim().is_empty()] }
+pub fn word_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' }
+
+/// Whether `body` uses `name` as the name of a member, `x.name` or `x->name`.
+priv fn is_member(body: str, name: str) -> bool {
+    let at: u64 = 0
+    loop {
+        let here = std.text.find_from(body, name, at) ?? return false
+        at = here + name.len()
+        if at < body.len() && word_byte(body.byte(at)) { continue }
+        let before = body[0..here].trim_end()
+        if before.ends_with(".") || before.ends_with("->") { return true }
+    }
+}
+pub fn is_statement(body: str) -> bool { ["do ", "do{", "do\t", "if ", "if("].any { w => body.starts_with(w) } }
+/// Statements that cannot stand in another one, and code made from names: `#x` and `a##b`.
+pub fn is_other(body: str) -> bool { body.contains("#") || (["for ", "for(", "{", "while", "switch", "extern", "static", "typedef", "struct "].any { w => body.starts_with(w) }) }
+
+/// The definition that tells, or `.None` if nothing in it can. `skip` has macros, and arguments as `makeNode/0`.
+priv fn telling(name: str, params: str, body: str, skip: Set<str>) -> Option<str> {
+    if skip.contains(name) || body.is_empty() || is_other(body) { return .None }
+    let all = names_of(params)
+    let told: Vec<str> = []
+    for i in 0..std.num.min(all.len(), MOST) { if all[i] != "..." && !skip.contains("$name/$i") && !is_member(body, all[i]) { told.push("SEEN$i(${all[i]})") } }
+    if told.is_empty() { return .None }
+    let seen = std.text.join(told, " + ")
+    .Some("#define $name$params ${if is_statement(body) { "do { (void) ($seen); $body; } while (0)" } else { "__builtin_choose_expr(1, ($body), $seen)" }}")
+}
+/// A comment is a space in C.
+priv fn without_comments(s: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    loop {
+        let open = std.text.find_from(s, "/*", at) ?? break
+        out.push("${s[at..open]} ")
+        at = (std.text.find_from(s, "*/", open + 2) ?? s.len() - 2) + 2
+    }
+    out.push(s[at..s.len()])
+    out
+}
+/// The text of a header with the macros in `wanted` rewritten. Every line keeps its number.
+pub fn patched(text: str, wanted: Set<str>, skip: Set<str>) -> str {
+    let lines = [l.clone() for l in text.split("\n")]
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        let from = i
+        let whole = lines[i].clone()
+        while whole.ends_with("\\") && i + 1 < lines.len() { i += 1; whole = "${whole[0..whole.len() - 1]} ${lines[i]}" }
+        i += 1
+        let kept = lines[from..i].to_vec()
+        let .Some(rest) = defined(whole) else { for l in kept { out.push(l.clone()) }; continue }
+        let open = rest.find("(") ?? 0
+        let close = rest.find(")") ?? 0
+        let name = rest[0..open].clone()
+        let body = without_comments(rest[close + 1..].clone()).trim().clone()
+        let new: Option<str> = if !wanted.contains(name) || body.contains("//") { .None } else { telling(name, rest[open..close + 1].clone(), body, skip) }
+        match new {
+            .Some(l) => { out.push(l); for _ in 1..kept.len() { out.push("") } }
+            .None => { for l in kept { out.push(l.clone()) } }
+        }
+    }
+    std.text.join(out, "\n")
+}
+/// What follows `#define`, if it defines a macro with arguments.
+priv fn defined(line: str) -> Option<str> {
+    let t = line.trim_start()
+    if !t.starts_with("#") { return .None }
+    let d = t[1..t.len()].trim_start()
+    if !d.starts_with("define") { return .None }
+    let rest = d[6..d.len()].trim_start().clone()
+    let end: u64 = 0
+    while end < rest.len() && word_byte(rest.byte(end)) { end += 1 }
+    if end == 0 || end >= rest.len() || rest.byte(end) != '(' || !rest.contains(")") { .None } else { .Some(rest) }
+}

@@ -558,7 +558,7 @@ Not done: tables that must exist before the first connection.
 
 ### 5.6 Globals, constants, macros
 
-`pgsys.Globals` has them all, with `read` and `write`, and needs `pgsys.Raw`; volatile ones go through a C accessor (01). Constants have no contract. Of the macros only those of `core.txt` are bound (BINDINGS-W9).
+`pgsys.Globals` has them all, with `read` and `write`, and needs `pgsys.Raw`; volatile ones go through a C accessor (01). Constants have no contract. Macros with arguments are functions of `pgsys`, from `rules/macros.txt` (01 §7.3). `bindgen` writes each as a C function into `macros.c` beside the bindings, so that the analyzer can read them like any other.
 
 ### 5.7 The entry table
 

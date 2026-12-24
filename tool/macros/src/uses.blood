@@ -1,0 +1,56 @@
+/// Reads what clang says about the rewritten macros.
+namespace macros
+
+/// The types that one argument has, by the name in the source: the type behind the name, and at how many places.
+pub struct Types { pub all: Map<str, (str, u64)> }
+
+/// The macros from which a message comes, the innermost first: clang lists them below it.
+priv fn chain(lines: Vec<str>, at: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let i = at + 1
+    while i < lines.len() && lines[i].contains(": note: expanded from macro '") {
+        let l = lines[i].clone()
+        out.push(l[(l.find("macro '") ?? 0) + 7..l.len() - 1].clone())
+        i += 1
+    }
+    out
+}
+/// `ItemIdGetOffset/0`, if the message is about an argument of a rewritten macro.
+priv fn argument_in(from: Vec<str>) -> Option<str> {
+    for i in 1..from.len() { if from[i].starts_with("SEEN") { return .Some("${from[i - 1]}/${from[i][4..from[i].len()]}") } }
+    .None
+}
+/// `'Oid' (aka 'unsigned int')`: the name, and what is behind it.
+pub fn type_in(message: str) -> Option<(str, str)> {
+    let at = (message.find("the argument has ") ?? return .None) + "the argument has ".len()
+    let parts = [p.clone() for p in message[at..message.len()].clone().split("'")]
+    if parts.len() < 2 { return .None }
+    .Some((parts[1].clone(), if parts.len() > 3 && parts[2] == " (aka " { parts[3].clone() } else { parts[1].clone() }))
+}
+/// Adds the uses in one file. A place counts once, however often a macro repeats its argument.
+pub fn read_uses(said: str, mut out: Map<str, Types>) {
+    let lines = [l.clone() for l in said.lines()]
+    let known: Set<str> = Set.new()
+    for i in 0..lines.len() {
+        if !lines[i].contains(": warning: format specifies type ") { continue }
+        let who = argument_in(chain(lines, i)) ?? continue
+        let (name, behind) = type_in(lines[i]) ?? continue
+        if !known.insert("$who ${lines[i][0..lines[i].find(": warning") ?? 0]}") { continue }
+        let t = out.remove(who) ?? Types { all: Map.new() }
+        let (b, n) = t.all.lookup(name) ?? (behind, 0u64)
+        t.all.insert(name, (b, n + 1))
+        out.insert(who, t)
+    }
+}
+/// The arguments, or else the macros, that a file does not compile with when they are rewritten: a type, a name, or text.
+pub fn blamed(said: str, wanted: Set<str>, skip: Set<str>) -> Vec<str> {
+    let lines = [l.clone() for l in said.lines()]
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        if !lines[i].contains(" error: ") { continue }
+        let from = chain(lines, i)
+        if argument_in(from) is .Some(a) { if !skip.contains(a) { out.push(a); continue } }
+        if from.find({ m => wanted.contains(m) && !skip.contains(m) }) is .Some(m) { out.push(m.clone()) }
+    }
+    out
+}

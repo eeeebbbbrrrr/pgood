@@ -173,7 +173,7 @@ Every function an extension may call, and every place where Postgres may call th
 
 **Exit:** `pgsys` for five majors on three platforms, with every layout proven when they are made. `pgapi.access_table` and `lsyscache` generated from rules and called in a real server (RULES-P4). Hooks and callback tables have inferred contracts, and Postgres's own callbacks satisfy them. Every function of every major is listed as full, partial or left out. The rejection suite runs.
 
-**State: the bindings and both directions are done**, on three platforms. `pgapi` is generated from inference, called by the examples in real servers, and refuses [the misuses that it covers](../../tool/bindgen/tests/programs/refused.blood). `typed.txt` beside the bindings counts what is full, partial and left out, and the diff of `rules/contracts.jsonl` shows what a new release changes. Not done: most macros (BINDINGS-W9), which authors would notice first; the drafting workflow through the tools (RULES-W9).
+**State: the bindings and both directions are done**, on three platforms. `pgapi` is generated from inference, called by the examples in real servers, and refuses [the misuses that it covers](../../tool/bindgen/tests/programs/refused.blood). `typed.txt` beside the bindings counts what is full, partial and left out, and the diff of `rules/contracts.jsonl` shows what a new release changes. Macros with arguments are functions of `pgsys` (BINDINGS-W9); those of `pgapi` wait for their contracts. Not done: the drafting workflow through the tools (RULES-W9).
 
 **Parallel:** once BINDINGS-W4 has a model, work on what inference left open starts and **continues alongside everything until M6**.
 
@@ -245,7 +245,7 @@ That is: triggers, workers, shared memory, WAL and row writes, caches, planner t
 
 ### Order of work
 
-1. What the milestones above leave open and authors would meet first: the common macros, queries and settings (API-4, API-5).
+1. What the milestones above leave open and authors would meet first: queries and settings (API-4, API-5).
 2. The contracts that inference leaves open (M6). The functions that extensions use most have answers. This is most of the work that is left.
 3. A first release, when the maintainer wants one.
 4. The other safe APIs (M8).
@@ -350,7 +350,6 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 - **No Valgrind or sanitizer mode.** `pgood test` has no `--json` yet.
 - **Drop-and-recreate of an extension's types within one session** has a design (05 §3) and no test yet (TYPES-P19).
 - **No equivalent of Cargo's features.** Code is gated by major only. That is left to Blood.
-- **Few macros are bound.** `RelationGetRelid`, `ItemIdGetOffset`, `lfirst` and the like are missing on every major, and `VARSIZE` or `GETSTRUCT` on older ones (BINDINGS-W9).
 - **There is no release.** Archives are made by hand, on a machine of each kind (06 §12.4).
 - **Nobody has estimated effort.** This plan orders the work; it does not date it.
 

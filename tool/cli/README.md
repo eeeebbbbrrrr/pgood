@@ -73,7 +73,13 @@ default = 18
 [run]                               # the development server
 create = ["hstore"]                 # extensions to create first
 conf = { work_mem = "64MB" }
+[bindings]                          # more C to call than Postgres's headers for extensions
+headers = ["shape.h"]               # as `#include` has it
+include_dirs = ["c"]                # in the project, or an absolute path
+macros = { ShapeArea = "int32 (Shape *shape)" }
 ```
+
+`pgsys` then has the types, constants, inline functions and macros of `shape.h` too. A function that is only declared there is left out unless the server has it. `macros` gives the types of a macro with arguments, which C does not say; those of Postgres are known. A change of a header makes new bindings.
 
 ### In an editor
 

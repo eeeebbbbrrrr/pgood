@@ -37,7 +37,7 @@ priv fn bench_major(mut j: Job, own: postgres.Install, chosen: Vec<source.Export
     }
     let all: Vec<testing.Timing> = []
     let good = true
-    let b = project.bindings(j.paths, i)?
+    let b = project.bindings(j.paths, i, j.p.settings.more)?
     std.sys.Fs.with_lock(project.lock_for(j.p, i.major, true)?, .Exclusive) {
         let (m, built) = built_with_tests(mut j, i, b)?
         postgres.clear("$home/bench")?

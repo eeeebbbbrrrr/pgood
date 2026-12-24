@@ -1,0 +1,55 @@
+/// The signatures of macros with arguments: rules/macros.txt, one a line, with the majors that have it.
+///
+///     15 16 17 18	char *NameStr(NameData &name)
+///
+/// `tool/macros` writes that file. The names and types are what Postgres's own source has at the places that use the macro.
+namespace bindgen
+
+/// The macros of these headers that have a signature for this major. `known` is macros.txt, from the headers. A line without
+/// majors is for all.
+pub fn signatures(text: str, major: u64, known: str, taken: Vec<headers.Function>) -> Vec<headers.Function> {
+    let where_: Map<str, str> = Map.new()
+    for l in known.lines() { if headers.read_macro(l) is .Some(m) { where_.insert(m.name.clone(), m.header.clone()) } }
+    let out: Vec<headers.Function> = []
+    for l in text.lines() {
+        let tab = l.find("\t") ?? continue
+        if tab > 0 && !(l[0..tab].clone().split(" ").any({ m => m == std.text.show(major) })) { continue }
+        let x = signature(l[tab + 1..l.len()].clone())
+        let .Some(header) = where_.lookup(x.name) else { continue }
+        if taken.any({ t => t.name == x.name }) || out.any({ t => t.name == x.name }) { continue }
+        x.header = header
+        out.push(x)
+    }
+    out
+}
+
+/// A function in C with the name of the macro, whose body is the macro and nothing else.
+pub fn as_function(x: headers.Function) -> str {
+    let params: Vec<str> = []
+    let args: Vec<str> = []
+    for a in x.args { params.push("${a.typ}${if a.typ.ends_with("*") { "" } else { " " }}${a.name}"); args.push(if a.lent { "*${a.name}" } else { a.name.clone() }) }
+    let result = x.typ[0..x.typ.find(" (") ?? 0].clone()
+    let call = "${x.name}(${std.text.join(args, ", ")})"
+    "$result (${x.name})(${if params.is_empty() { "void" } else { std.text.join(params, ", ") }}) { ${if result == "void" { "$call;" } else { "return $call;" }} }"
+}
+
+/// Without those that do not compile with these headers and flags: a server can be built in other ways than the ones that
+/// `tool/macros` has seen. The names of those are the second part.
+pub fn compiling(out: str, umbrella: str, flags: Vec<str>, all: Vec<headers.Function>) -> (Vec<headers.Function>, Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, std.Overflow } {
+    if all.is_empty() { return ([], []) }
+    let text = "#include \"$umbrella\"\n#line 1 \"ask\"\n"
+    for x in all { text.push("static ${as_function(x)}\n") }
+    std.sys.write_text("$out/ask.c", text)?
+    let c = headers.clang_command(flags)
+    for a in ["-fsyntax-only", "-ferror-limit=0", "-fno-caret-diagnostics", "$out/ask.c"] { std.sys.arg(mut c, a) }
+    c.stderr = .Capture
+    let refused = headers.refused_lines(std.sys.Process.run_status(c)?.stderr)?
+    std.sys.Fs.remove("$out/ask.c")?
+    let good: Vec<headers.Function> = []
+    let bad: Vec<str> = []
+    for i in 0..all.len() { if refused.contains(i + 1) { bad.push(all[i].name.clone()) } else { good.push(again(all[i])) } }
+    (good, bad)
+}
+priv fn again(x: headers.Function) -> headers.Function {
+    headers.Function { name: x.name.clone(), header: x.header.clone(), typ: x.typ.clone(), args: [headers.Arg { name: a.name.clone(), typ: a.typ.clone(), lent: a.lent } for a in x.args], is_static: x.is_static, variadic: x.variadic, noreturn: x.noreturn, is_data: x.is_data, is_macro: x.is_macro }
+}

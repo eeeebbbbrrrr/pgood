@@ -11,14 +11,42 @@ pub struct Request {
     pub fixed: Vec<str>         // directories of the handwritten part
     pub rules: str              // see rules.blood
     pub clang: str = "clang"
+    pub macros: str = ""        // the text of rules/macros.txt: signatures of macros, see macros.blood
     pub contracts: str = ""     // the text of rules/contracts.jsonl; without it there is no pgapi
+    pub more: More = More {}
     pub reviewed: str = ""      // the text of rules/reviewed.jsonl: answers to what the contracts leave open
+}
+
+/// What an author adds in `[bindings]` of pgood.toml.
+@derive(Eq, Show) pub struct More {
+    pub headers: Vec<str> = []          // as `#include` has them: of Postgres, or in one of `include_dirs`
+    pub include_dirs: Vec<str> = []
+    pub macros: Vec<(str, str)> = []    // a name, and its type such as `bool (int flags)`
+}
+/// The file of each header, where the compiler finds it.
+pub fn More.places(m: More, server: str) -> headers.Places needs { std.sys.Fs } fails { std.sys.IoError, headers.Stuck } {
+    let out = headers.Places { server: server.clone() }
+    for h in m.headers {
+        let dirs: Vec<str> = [server.clone()]
+        for d in m.include_dirs { dirs.push(d.clone()) }
+        let found = false
+        for d in dirs { if std.sys.Fs.exists("$d/$h")? { found = true; if d != server { out.more.push(("$d/$h", h.clone())) }; break } }
+        if !found { fail headers.Stuck { why: "pgood.toml: [bindings] headers: `$h` is not in ${std.text.join(dirs, " or ")}" } }
+    }
+    out
+}
+/// The signatures as lines of rules/macros.txt, for every major.
+pub fn More.signatures(m: More) -> str {
+    let out = ""
+    for (name, t) in m.macros { let at = t.find("(") ?? t.len(); out.push("\t${t[0..at].trim()} $name${if at == t.len() { "()" } else { t[at..t.len()].clone() }}\n") }
+    out
 }
 
 /// The compiler, and the flags that every later compile against these bindings needs.
 pub fn Request.flags(r: Request) -> Vec<str> {
     let out: Vec<str> = [r.clang.clone()]
     for f in r.cppflags { out.push(f.clone()) }
+    for d in r.more.include_dirs { out.push("-I$d") }
     for a in ["-w", "-I${r.include_dir}", "-I${r.out}", "-ivfsoverlay", "${r.out}/overlay.yaml", "-idirafter", "${r.out}/missing"] { out.push(a.clone()) }
     out
 }
@@ -33,6 +61,7 @@ priv fn is_for(name: str, major: u64) -> bool {
 
 /// Writes a complete `pgsys` package and its C wrappers for one install.
 pub fn bind(r: Request) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, headers.Schema, std.Malformed, std.Overflow, headers.Stuck } {
+    let places = r.more.places(r.include_dir)?
     std.sys.Fs.make_dir_all("${r.out}/src")?
     for d in r.fixed { for e in std.sys.Fs.list(d)? {
         if e.name.ends_with("_tests.blood") { continue }
@@ -41,17 +70,28 @@ pub fn bind(r: Request) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails 
     std.sys.write_text("${r.out}/rules", r.rules)?
     let umbrella = "${r.out}/all.h"
     let found = headers.headers_in(r.include_dir)?
-    std.sys.write_text(umbrella, headers.umbrella_of(found.filter { h => headers.is_bound(h) }))?
+    let wanted = found.filter { h => headers.is_bound(h) }
+    for h in r.more.headers { if !wanted.any({ w => w == h }) { wanted.push(h.clone()) } }
+    std.sys.write_text(umbrella, headers.umbrella_of(wanted))?
     let plain: Vec<str> = [r.clang.clone()]
     for f in r.cppflags { plain.push(f.clone()) }
+    for d in r.more.include_dirs { plain.push("-I$d") }
     for a in ["-w", "-I${r.include_dir}", "-I${r.out}"] { plain.push(a.clone()) }
     headers.run_resolve(r.out, r.include_dir, umbrella, plain)?
     let flags = r.flags()
-    let constants = headers.integer_macros(r.out, umbrella, r.include_dir, flags)?
+    let constants = headers.integer_macros(r.out, umbrella, places, flags)?
     for d in r.fixed { for e in std.sys.Fs.list(d)? {
         if e.name.ends_with(".blood") && !e.name.ends_with("_tests.blood") && is_for(e.name, r.major) { let _ = std.sys.Fs.copy_file("$d/${e.name}", "${r.out}/src/${e.name}")? }
     } }
     let exports: Set<str> = Set.new()
     for s in headers.exports_of(r.postgres)? { exports.insert(s.clone()) }
-    generate(r.out, r.include_dir, umbrella, exports, constants, flags, r.contracts, r.reviewed)?
+    let warnings = generate(r.out, places, umbrella, exports, constants, flags, "${r.more.signatures()}${r.macros}", r.contracts, r.reviewed)?
+    // Ours may not fit every server. An author wrote theirs for this one.
+    let report = std.sys.Fs.read_text("${r.out}/report.txt")?
+    let bound = std.sys.Fs.read_text("${r.out}/index.txt")?
+    for (name, t) in r.more.macros {
+        if report.contains("\n$name: its signature does not fit") { fail headers.Stuck { why: "pgood.toml: [bindings] macros: `$name` does not compile as `$t`" } }
+        if !bound.contains("\nfn\t$name\t") { warnings.push("pgood.toml: [bindings] macros: the headers of Postgres ${r.major} have no macro `$name` with arguments") }
+    }
+    warnings
 }

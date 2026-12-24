@@ -532,13 +532,15 @@ pgrx-c-macros translates C macros into Rust. It is about 48,000 lines and refuse
 ErrorData *pgsys_PageGetItemId(uint64 a0, uint32 a1, uint64 *ret) { PGOOD_WRAP(*ret = (uint64) PageGetItemId((Page) a0, a1)); }
 ```
 
-The one missing fact is parameter types. `rules/core.txt` gives them for the eight macros that the runtime needs, such as `macro size_t VARSIZE_ANY_EXHDR(struct varlena *a)`. If clang rejects the wrapper, the line is wrong: the wrapper holds the result in the type that the line gives, so C checks that too. Macros that are integer constants become constants.
+The one missing fact is parameter types. Nobody writes them by hand:
 
-**No other macro is bound yet** (W9). For most of those that extensions use, a newer major has the signature: 283 of 15's function-like macros are functions in a later one, including the whole `VARATT` family and `TupleDescAttr`; 102 of 16's, 101 of 17's, 41 of 18's (RAN). That also gives the author one name across majors.
+1. **A newer major.** If a macro is an inline function in a later major, that signature counts for the older ones, and one source compiles on all majors.
+2. **The uses in Postgres's own source.** [`tool/macros`](../../tool/macros/README.md) compiles core, contrib and the test modules with changed headers, in which each macro also gives its arguments to a `printf` with a wrong format. Clang's warnings name the type of each argument at each use. The most common type that compiles everywhere is the signature. A second question to clang gives the type of the result and the arguments that the macro changes; those are pointers in Blood.
+3. **The author's own**, in `pgood.toml` under `[bindings] macros`, in the same form, for a macro that no source uses.
 
-Thirteen common macros and macro-like calls, including `VARSIZE_ANY`, `GETSTRUCT`, `heap_getattr` and `PG_GETARG_TEXT_PP`, compiled this way from one source on all five majors (RAN). `__auto_type v = (0, MACRO(..))` finds the result type; the comma is needed because a bitfield cannot initialize `__auto_type` directly.
+The result is [`rules/macros.txt`](../../rules/macros.txt), one line for each signature with its majors. When bindings are made, clang compiles each one with the headers of that server, and one that does not fit is left out and reported. The wrapper is then generated as for inline functions, and contracts are inferred from a C function whose body is the macro.
 
-Not bound: 104 statement macros such as `PG_TRY` and `foreach`, and those that paste tokens.
+Not bound: macros that declare something, change the flow of control or take the name of a type. [`rules/instead.txt`](../../rules/instead.txt) has what takes their place, and `pgood show` prints it. `makeNode(Query)` is `pgsys.make_node<pgsys.Query>(cx)`.
 
 **Cost.** A call per `ItemIdGetOffset` is acceptable for raw code. Tight loops over varlena headers or page items should use a batched wrapper (02) or a field read. If profiles show a need, a macro can be written in Blood in `pgood` and tested against its wrapper. 03 does this for varlena headers.
 
@@ -594,7 +596,16 @@ No index of the API is committed. `rules/contracts.jsonl` has every function of 
 
 ### 9.2 The key
 
-A hash of the install (06, section 5.1), of the tool itself, the runtime and the rules. A change makes everything again, which takes seconds. Two projects that use the same install share an entry.
+A hash of the install (06, section 5.1), of the tool itself, the runtime, the rules, and of what `[bindings]` in `pgood.toml` adds. A change makes everything again, which takes seconds. Two projects that use the same install share an entry, unless one has `[bindings]`.
+
+```toml
+[bindings]
+headers = ["postgis/liblwgeom.h"]
+include_dirs = ["/usr/include/postgis"]
+macros = { MY_FLAG_IS_SET = "bool (int flags)" }
+```
+
+Inline functions, macros, types and constants of an added header are bound. A function that is only declared is bound if the server exports it, and reported otherwise. The files that an added header includes count in the key too. A header with more than 1,000 functions gets further services, `h_big__2`, because Blood fails on one with some 4,085. A type in `macros` that does not compile is an error that names pgood.toml.
 
 ## 10. Verification
 
@@ -666,11 +677,11 @@ P9 is answered: the parser reads all type strings of five majors, and the whole 
 | BINDINGS-W4 | The model, and the check of what the server exports | W2, W3 | **done**, as the files of section 9. `report.txt` names each function that the headers declare and the server does not have |
 | BINDINGS-W5 | Emit types, constants, fields, globals | W4 | `layout.h` compiles on five majors. Done |
 | BINDINGS-W6 | Emit services, Blood functions, C wrappers | W4, RUNTIME-W3 | **done**: `tool/bindgen/tests` pass on five majors; no function is unguarded but the 12 of 7.2 |
-| BINDINGS-W7 | Nodes and casting | W5 | **done**: every tag with a struct of its own casts; shared tags are compared. There is no `new_node`: set the tag of a zeroed struct |
+| BINDINGS-W7 | Nodes and casting | W5 | **done**: every tag with a struct of its own casts; shared tags are compared. `pgsys.make_node<T>(cx)` makes a new one |
 | BINDINGS-W8 | Nothrow audit of the compiled server and wrappers | W6, RULES-W3 | **dropped**: the list is 12 names that only the runtime uses. Needed again if authors may add to it |
-| BINDINGS-W9 | Macro wrappers | W6, W10 | **open**: the signature that a newer major has as an inline function serves the older ones, and the common macros without one are listed as in `core.txt`. The `VARATT` family has one signature on all five majors |
+| BINDINGS-W9 | Macros with arguments as functions, with types from clang | W6, W10 | **done**: each macro that contrib, `src/pl` and the test modules use is bound on every major that has it, or `pgood show` names what takes its place |
 | BINDINGS-W10 | What a new release of Postgres changes | W4 | **done** by the diff of `rules/contracts.jsonl`, which has every function of five majors (9.1) |
-| BINDINGS-W11 | Cache and key | W6, TOOLING-6 | **done**: servers with and without assertions never share bindings. An author's own headers and macros are for the next version |
+| BINDINGS-W11 | Cache, key and `[bindings]` | W6, TOOLING-6 | **done**: servers with and without assertions never share bindings; a project adds a header and the types of its macro, and a change of the header is seen |
 | BINDINGS-W12 | Function-pointer callers, `Builtins` | W6 | **dropped**: a previous hook is called by `h.next()`, and an SQL function by name with `cx.function` |
 | BINDINGS-W13 | Linux | W6 | P1, P7 closed on both architectures. x86-64 with PGDG packages passes by hand |
 | BINDINGS-W14 | What is not bound, and why | W10 | `pgood show NAME` knows every name of the headers: it prints the C definition, the reason, and what takes its place (`rules/instead.txt`). **Done** |

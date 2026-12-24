@@ -117,7 +117,7 @@ priv fn begins(past: project.History, c: schema.Control, only: Option<str>, forc
 priv fn drafts_for(j: Job, m: project.Plan, i: postgres.Install, from: Vec<str>) -> Vec<Drafted> needs { std.sys.Host } fails { base.Stop, project.Faults, std.sys.IoError } {
     let (p, c) = (j.p.clone(), j.p.settings.control.clone())
     let home = "${p.root}/.pgood/pg${i.major}"
-    let b = project.bindings(j.paths, i)?
+    let b = project.bindings(j.paths, i, p.settings.more)?
     std.sys.Fs.with_lock(project.lock_for(p, i.major, true)?, .Exclusive) {
         let built = project.build(p, j.w, m, j.paths, i, b, .Dev)?
         let image = postgres.image_of(i, "$home/test-image")

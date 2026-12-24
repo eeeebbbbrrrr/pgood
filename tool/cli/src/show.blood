@@ -12,7 +12,9 @@ priv fn show_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host }
     let i = install_to_show(majors, o.directory)?
     let rules_in = base.above(paths.rules)
     let contracts = index.Contracts { inferred: base.read("$rules_in/contracts.jsonl")?, reviewed: base.read("$rules_in/reviewed.jsonl")? }
-    let dir = "${project.bindings(paths, i)?.dir}/src"
+    // In a project, also what its [bindings] add.
+    let more = if std.sys.Fs.exists("${o.directory ?? "."}/pgood.toml")? { project.find_project(o.directory ?? ".")?.settings.more.clone() } else { bindgen.More {} }
+    let dir = "${project.bindings(paths, i, more)?.dir}/src"
     let x = index.names_in(dir, paths, (asked.any { a => a.starts_with("std.") }))?
     let left = index.Left { macros: base.read("$dir/../macros.txt")?, report: base.read("$dir/../report.txt")?, instead: base.read("$rules_in/instead.txt")? }
     let missing = false

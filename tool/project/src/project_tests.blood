@@ -60,3 +60,10 @@ test "what is wrong in every file is told at once" {
     assert said([("a.blood", "namespace p\n@pg.fnn pub fn f() { }"), ("b.blood", "namespace p\n@pg.only(max: 15) fn f() { }")]) == "src/a.blood:2:1: there is no @pg.fnn. Did you mean `fn`?\nsrc/b.blood:2:1: no Postgres version of this project includes this: it builds for 16, 17"
     assert said([("a_tests.blood", "namespace p\n@pg.test pub fn f() { }")]).starts_with("src/a_tests.blood:2:1: `f` cannot be here")
 }
+
+test "[bindings] adds headers and the types of macros" {
+    let s = settings_of("[postgres]\nversions = [18]\n[bindings]\nheaders = [\"a/b.h\"]\ninclude_dirs = [\"c\"]\nmacros = { IsOdd = \"bool (int n)\" }\n")?
+    assert s.more == bindgen.More { headers: ["a/b.h"], include_dirs: ["c"], macros: [("IsOdd", "bool (int n)")] }
+    assert s.more.signatures() == "\tbool IsOdd(int n)\n"
+    assert told("[postgres]\nversions = [18]\n[bindings]\nmacros = { IsOdd = \"bool\" }\n") == "pgood.toml:4: `bindings.macros.IsOdd` must be a result and the arguments with their names, such as \"bool (Page page)\""
+}

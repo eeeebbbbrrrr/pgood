@@ -1,23 +1,26 @@
 /// From the declarations of an install to the package `pgsys`, its C wrappers and `pgapi`. Bound are the declarations in
-/// INCLUDE_DIR, and the types from elsewhere that those mention. The design is docs/plan/01-bindings.md. The fixed part of every
+/// PLACES, and the types from elsewhere that those mention. The design is docs/plan/01-bindings.md. The fixed part of every
 /// package is in base/, runtime/c and runtime/pgood.
 namespace bindgen
 
 /// Writes the package. OUT must have `rules`, and `unresolved.txt` from `run_resolve`. The result is what was left out
 /// and why, for the user.
-pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, constants: Vec<str>, flags: Vec<str>, contracts: str, reviewed: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, headers.Schema, std.Malformed, std.Overflow, headers.Stuck } {
+pub fn generate(out: str, places: headers.Places, umbrella: str, exports: Set<str>, constants: Vec<str>, flags: Vec<str>, macros: str, contracts: str, reviewed: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero, std.json.Bad, headers.Schema, std.Malformed, std.Overflow, headers.Stuck } {
     let ast = "$out/ast.json"
     clang(flags, ["-fsyntax-only", "-Xclang", "-ast-dump=json", umbrella.clone()], .File { path: ast.clone() })?
     let tops = read_file(ast)?
     std.sys.Fs.remove(ast)?
     let lost = headers.Lost.read(std.sys.Fs.read_text("$out/unresolved.txt")?)
-    let m = headers.build_model(tops, include_dir, lost.types.clone())
+    let m = headers.build_model(tops, places, lost.types.clone())
 
     std.sys.write_text("$out/facts.c", headers.facts_program(m, umbrella, constants))?
     clang(flags, ["-O0", "$out/facts.c", "-o", "$out/facts"], .Capture)?
     let f = headers.read_facts(std.sys.Process.run(std.sys.command("$out/facts"))?.stdout)?
 
     let given = read_rules(std.sys.Fs.read_text("$out/rules")?)
+    let major = major_in(f)
+    let (more, refused) = compiling(out, umbrella, flags, signatures(macros, major.to_u64(), std.sys.Fs.read_text("$out/macros.txt")?, given.macros).filter({ x => !m.functions.contains(x.name) }))?
+    for x in move more { given.macros.push(move x) }
 
     let need = Needed.new()
     for r in m.records.values_view() { if r.defined && !r.header.is_empty() { need.add(r.name) } }
@@ -26,7 +29,6 @@ pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, co
     let joined = rules.join_answers(mut known, answers)
     if !joined.wrong.is_empty() { fail headers.Stuck { why: "rules/reviewed.jsonl: ${std.text.join(joined.wrong, "\n")}" } }
     rules.make_alike(mut known, answers)
-    let major = major_in(f)
     let misfits: Vec<str> = []
     let callbacks: Vec<rules.CallbackClaim> = []
     if known.find_index({ v => rules.major_of(v.version) == major }) is .Some(own) {
@@ -35,8 +37,8 @@ pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, co
         let texts: Map<str, str> = Map.new()
         for i in 0..callbacks.len() {
             let header = if callbacks[i].kind == "member" { match m.records.get_view(callbacks[i].callback.split(".")[0]) { .Some(r) => r.header.clone(), .None => "" } } else { callbacks[i].header.clone() }
-            if header == "" || !std.sys.Fs.exists("$include_dir/$header")? { continue }
-            if !texts.contains(header) { texts.insert(header.clone(), std.sys.Fs.read_text("$include_dir/$header")?) }
+            if header == "" || !std.sys.Fs.exists("${places.server}/$header")? { continue }
+            if !texts.contains(header) { texts.insert(header.clone(), std.sys.Fs.read_text("${places.server}/$header")?) }
             callbacks[i] = named(m, callbacks[i], texts.lookup(header) ?? "")
         }
         chain_calls(m, exports, callbacks, mut given)
@@ -64,8 +66,9 @@ pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, co
     written(out, "constants", consts)?
     std.sys.write_text("$out/layout.h", emit_layout(m, f, types.laid))?
     std.sys.write_text("$out/shims.c", "${calls.shims}#include \"layout.h\"\n")?
-    std.sys.write_text("$out/report.txt", "${lost.report(calls.left_out, types.left_out)}${std.text.join(calls.skipped, "\n")}\n${std.text.join(types.unmapped, "\n")}\n${std.text.join(misfits, "\n")}\n")?
-    std.sys.write_text("$out/index.txt", index(m, f))?
+    std.sys.write_text("$out/report.txt", "${lost.report(calls.left_out, types.left_out)}${std.text.join(calls.skipped, "\n")}\n${std.text.join(types.unmapped, "\n")}\n${std.text.join(misfits, "\n")}\n${std.text.join(["$n: its signature does not fit these headers\n" for n in refused], "")}")?
+    std.sys.write_text("$out/index.txt", "${index(m, f)}${std.text.join(["fn\t${x.name}\t${x.typ}\tmacro\t${x.header}\n" for x in given.macros if x.is_macro && x.header != "macros.h"], "")}")?
+    std.sys.write_text("$out/macros.c", "#include \"$umbrella\"\n${std.text.join(["${as_function(x)}\n" for x in given.macros if x.is_macro && x.header != "macros.h"], "")}")?
     lost.warnings(calls.left_out, types.left_out)
 }
 
