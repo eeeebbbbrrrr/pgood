@@ -390,7 +390,7 @@ An added function takes about 4 s, because Blood then looks at the whole workspa
 | A function renamed, its caller not | not measured | 0.08 to 0.1 s |
 | A type added | not measured | 5 to 10 s |
 
-- **When `tool/blood/pin` has it**, `checked_in` in `tool/project/src/build.blood` need not make a new stage for functions and tests: take `fn` and `test` out of the words in `declared`. Then correct the times above and in `docs/editors.md`.
+- **Our side:** `checked_in` in `tool/project/src/build.blood` makes no new stage for functions and tests. Measured with the pinned Blood in a new project, on a busy Mac: a function added 2.6 to 3.2 s (before 9 to 17), and 1.7 to 2.3 s for a changed body after that, against 0.4 s when every function is on the stage. A new stage would cost 8 to 10 s each time.
 - **What still reads everything:** a type, constant, service or trait that comes, goes or changes.
 - **What an added function still costs** is checking. Blood saves its answers for one exact set of roots, and a new function changes the set, so all 400 checks are done again. Reusing them means changing how Blood's query cache accepts a parent, which is a change of its own.
 - **The shape of the bindings hardly matters**, only their size: a file is bound again if its text has both the package's name and a name that came or went, comments included. Over 4 MiB of such text, Blood reads everything, and `pgapi.blood` alone has 4.4 MB.

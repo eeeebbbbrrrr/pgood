@@ -55,9 +55,9 @@ test "C symbols that package.blood does not name" {
     assert unnamed(text, "ffi: Ffi { symbols: [\"a*\", \"b\"] }").is_empty() && unnamed("fn f() -> str = \"x\";", "").is_empty()
 }
 
-test "a changed body needs no new stage, and a new declaration does" {
+test "a changed body or a new function needs no new stage, and a new type or constant does" {
     let one = declared("namespace a\npub fn f(x: i32) -> i32 { x }\n    let y = 3\nconst N: u32 = 1\n")
-    assert one == "namespace a\npub fn f\nconst N"
-    assert declared("namespace a\npub fn f(x: i64) -> i64 { x + 1 }\nconst N: u32 = 2\n") == one
-    assert declared("namespace a\npub fn f(x: i32) -> i32 { x }\nconst N: u32 = 1\npriv fn g() {}\n") != one
+    assert one == "namespace a\nconst N"
+    assert declared("namespace a\npub fn f(x: i64) -> i64 { x + 1 }\nconst N: u32 = 2\npriv fn g() {}\ntest \"t\" {}\n") == one
+    assert declared("namespace a\npub fn f(x: i32) -> i32 { x }\nconst N: u32 = 1\nstruct S { a: i32 }\n") != one
 }

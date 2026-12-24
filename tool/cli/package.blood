@@ -9,7 +9,7 @@ Package {
         Dep { name: "postgres", caps: [.Clock, .Fs, .Net, .Random] }
         Dep { name: "source" }
         Dep { name: "link" }
-        Dep { name: "tar", source: .Git { url: "https://github.com/eeeebbbbrrrr/blood.git", rev: "3d4354e9a2ad98c6e374c7357828add6dc8a8473", path: "pkg/tar" } }
+        Dep { name: "tar", source: .Git { url: "https://github.com/eeeebbbbrrrr/blood.git", rev: "b4e67ddcebbb80946e2727a58fc9948abc67468d", path: "pkg/tar" } }
         Dep { name: "project", caps: [.Clock, .Fs, .Net, .Random] }
         Dep { name: "index" }
         Dep { name: "lsp", caps: [.Clock, .Fs, .Net, .Random] }

@@ -1,4 +1,4 @@
 # The Blood that PGOOD needs, sourced by build.sh. README.md says what else to change with it.
 BLOOD_REPOSITORY=https://github.com/eeeebbbbrrrr/blood
-BLOOD_COMMIT=3d4354e9a2ad98c6e374c7357828add6dc8a8473
+BLOOD_COMMIT=b4e67ddcebbb80946e2727a58fc9948abc67468d
 BLOOD_SEED=0.0.19      # the release that compiles it
