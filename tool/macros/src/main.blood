@@ -118,10 +118,13 @@ priv fn compiled(t: analyze.Tree, files: Vec<str>, clang: str, include: str, job
 }
 
 /// A signature, and the majors that have it. `why`: where it comes from.
-pub struct Signature { pub result: str, pub name: str, pub params: Vec<str>, pub majors: Vec<u32> }
+pub struct Signature { pub result: str, pub name: str, pub params: Vec<str>, pub majors: Vec<u32>
+    /// Whether it cannot raise, in any major that has the macro. Then it needs no guard. For all majors alike, or an extension that
+    /// compiles with one would not with another.
+    pub quiet: bool = false }
 
 /// `15 16	char *NameStr(NameData &name)`: `&` is an argument whose own address counts.
-pub fn Signature.line(s: Signature) -> str { "${std.text.join([std.text.show(m) for m in s.majors], " ")}\t${if s.result.ends_with("*") { s.result.clone() } else { "${s.result} " }}${s.name}(${std.text.join(s.params, ", ")})" }
+pub fn Signature.line(s: Signature) -> str { "${std.text.join([std.text.show(m) for m in s.majors], " ")}\t${if s.result.ends_with("*") { s.result.clone() } else { "${s.result} " }}${s.name}(${std.text.join(s.params, ", ")})${if s.quiet { "\tquiet" } else { "" }}" }
 
 /// The types of `bool (Oid, struct x *)`, and the result.
 pub fn types_in(typ: str) -> (str, Vec<str>) {
@@ -231,6 +234,11 @@ priv fn run(o: Options) needs { std.sys.Host, std.os.Libc } fails { std.sys.IoEr
     all.sort_by_key { v => v.major }
     let instead = base.read(o.instead)?
     let found = signatures(all, instead)?
+    let loud: Set<str> = Set.new()
+    for v in all { for n in v.asker.raising([s.line() for s in found if s.majors.contains(v.major)])? { loud.insert(n.clone()) } }
+    // In a major where it is a function it has a guard.
+    for s in found { if all.any({ v => v.functions.contains(s.name) }) { loud.insert(s.name.clone()) } }
+    for i in 0..found.len() { found[i].quiet = !loud.contains(found[i].name) }
     if o.output != "" { std.sys.write_text(o.output, std.text.join(["${s.line()}\n" for s in found], ""))? }
     for v in all {
         let have: Set<str> = Set.new()

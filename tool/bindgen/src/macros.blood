@@ -1,7 +1,9 @@
 /// The signatures of macros with arguments: rules/macros.txt, one a line, with the majors that have it.
 ///
 ///     15 16 17 18	char *NameStr(NameData &name)
+///     15 16 17 18	Oid RelationGetRelid(Relation relation)	quiet
 ///
+/// A `quiet` one cannot raise an error in any major, so it is called without a guard.
 /// `tool/macros` writes that file. The names and types are what Postgres's own source has at the places that use the macro.
 namespace bindgen
 
@@ -14,7 +16,7 @@ pub fn signatures(text: str, major: u64, known: str, taken: Vec<headers.Function
     for l in text.lines() {
         let tab = l.find("\t") ?? continue
         if tab > 0 && !(l[0..tab].clone().split(" ").any({ m => m == std.text.show(major) })) { continue }
-        let x = signature(l[tab + 1..l.len()].clone())
+        let x = signature(l[tab + 1..std.text.find_from(l, "\t", tab + 1) ?? l.len()].clone())
         let .Some(header) = where_.lookup(x.name) else { continue }
         if taken.any({ t => t.name == x.name }) || out.any({ t => t.name == x.name }) { continue }
         x.header = header
@@ -22,6 +24,10 @@ pub fn signatures(text: str, major: u64, known: str, taken: Vec<headers.Function
     }
     out
 }
+
+/// The names of those that cannot raise.
+pub fn quiet_ones(text: str) -> Vec<str> { [name_in(l) for l in text.lines() if l.ends_with("\tquiet")] }
+priv fn name_in(l: str) -> str { let tab = l.find("\t") ?? 0; signature(l[tab + 1..std.text.find_from(l, "\t", tab + 1) ?? l.len()].clone()).name }
 
 /// A function in C with the name of the macro, whose body is the macro and nothing else.
 pub fn as_function(x: headers.Function) -> str {

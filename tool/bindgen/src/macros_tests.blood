@@ -1,6 +1,6 @@
 namespace bindgen
 
-priv const SIGNATURES: str = "15 18\tchar *NameStr(NameData &name)\n15\tbool Old(Oid a)\n\tint Mine(int a, void *b)\n18\tvoid Gone(int a)\n18\tvoid Start()\n"
+priv const SIGNATURES: str = "15 18\tchar *NameStr(NameData &name)\tquiet\n15\tbool Old(Oid a)\n\tint Mine(int a, void *b)\n18\tvoid Gone(int a)\n18\tvoid Start()\n"
 priv const KNOWN: str = "NameStr\t(name)\tc.h\t((name).data)\nOld\t(a)\tc.h\ta\nMine\t(a,b)\tmine.h\ta\nStart\t()\tmiscadmin.h\t(Count++)\n"
 
 test "signatures count for their majors, and only if the headers have the macro" {
@@ -8,6 +8,7 @@ test "signatures count for their majors, and only if the headers have the macro"
     assert [as_function(x) for x in all] == ["char * (NameStr)(NameData *name) { return NameStr(*name); }", "int (Mine)(int a, void *b) { return Mine(a, b); }", "void (Start)(void) { Start(); }"]
     assert [x.header.clone() for x in all] == ["c.h", "mine.h", "miscadmin.h"]
     assert signatures(SIGNATURES, 15, KNOWN, all).len() == 1
+    assert quiet_ones(SIGNATURES) == ["NameStr"]
 }
 
 priv const PAGE_H: str = """
@@ -18,6 +19,9 @@ typedef struct Name { char data[8]; } Name;
 #define Twice(n) (always_too() + n * 2)
 #define Taken(n) n->data
 #define Unknown(a, b) ((a) + (b))
+#define Same(n) (*(n))
+#define First(n) (&(n)->data[0])
+#define Half(a) ((a) / 2)
 """
 priv const LIST_H: str = "#pragma once\n#include \"other.h\"\n#define LIST_MAX 7\n#define ListIsLong(l) ((l)->n > LIST_MAX)\nstatic inline int list_size(List *l) { return l->n; }\nextern int list_far(List *l);\n"
 /// Calls the C wrappers as Blood does: the address of a value, and where the result goes.
@@ -29,6 +33,7 @@ int main(void) {
     pgsys_NameStr((uint64) &n, &at); pgsys_Twice(4, &i);
     if (at != (uint64) &n || i != 9) return 1;
     pgsys_ListIsLong((uint64) &l, &b); pgsys_list_size((uint64) &l, &i);
+    if (((Name *) pgsys_Same((uint64) &n))->data[1] != 'b' || pgsys_First((uint64) &n) != (uint64) &n || pgsys_Half(9) != 4) return 2;
     return !(b == 1 && i == 9);
 }
 """
@@ -43,12 +48,13 @@ test "macros are functions, and so is what a project adds" {
         std.sys.write_text("$dir/ext/other.h", "#pragma once\n#include \"postgres.h\"\ntypedef struct List { int n; } List;\nstatic inline int not_asked_for(void) { return 1; }\n")?
         std.sys.write_text("$dir/ext/list/list.h", LIST_H)?
         let more = More { headers: ["list/list.h"], include_dirs: ["$dir/ext"], macros: [("ListIsLong", "bool (List *l)"), ("NoSuch", "int (int a)")] }
-        let s = Small { headers: [("page.h", PAGE_H)], macros: "18\tchar *NameStr(Name &name)\n\tint Twice(int n)\n18\tint Taken(int n)\n", more: more.clone() }
+        let s = Small { headers: [("page.h", PAGE_H)], macros: "18\tchar *NameStr(Name &name)\n\tint Twice(int n)\n18\tint Taken(int n)\n18\tName Same(Name *n)\tquiet\n18\tchar *First(Name *n)\tquiet\n18\tint Half(int a)\tquiet\n", more: more.clone() }
         assert bind_small(dir, s)? == ["pgood.toml: [bindings] macros: the headers of Postgres 18 have no macro `NoSuch` with arguments"]
         assert compile_wrappers(dir, s)? == ""
         assert blood("check", dir)? == ""
         let calls = std.sys.Fs.read_text("$dir/out/src/calls.blood")?
         for f in ["NameStr(name: std.ffi.MutPtr<Name>) -> std.ffi.MutPtr<u8>", "Twice(n: i32) -> i32", "ListIsLong(l: std.ffi.MutPtr<List>) -> bool", "list_size(l: std.ffi.MutPtr<List>) -> i32"] { assert calls.contains("pub fn $f needs") }
+        for f in ["Same(n: std.ffi.MutPtr<Name>) -> Name", "First(n: std.ffi.MutPtr<Name>) -> std.ffi.MutPtr<u8>", "Half(a: i32) -> i32"] { assert calls.contains("pub fn $f needs { std.Unsafe, h_page } {") }
         assert !calls.contains("Taken") && !calls.contains("not_asked_for") && !calls.contains("list_far")
         let report = std.sys.Fs.read_text("$dir/out/report.txt")?
         assert report.contains("Taken: its signature does not fit these headers") && report.contains("list_far: not in the server")

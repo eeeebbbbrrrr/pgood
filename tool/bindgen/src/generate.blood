@@ -20,6 +20,9 @@ pub fn generate(out: str, places: headers.Places, umbrella: str, exports: Set<st
     let given = read_rules(std.sys.Fs.read_text("$out/rules")?)
     let major = major_in(f)
     let (more, refused) = compiling(out, umbrella, flags, signatures(macros, major.to_u64(), std.sys.Fs.read_text("$out/macros.txt")?, given.macros).filter({ x => !m.functions.contains(x.name) }))?
+    let quiet: Set<str> = Set.new()
+    for n in quiet_ones(macros) { quiet.insert(n.clone()) }
+    for x in more { if quiet.contains(x.name) { given.nothrow.insert(x.name.clone()) } }
     for x in move more { given.macros.push(move x) }
 
     let need = Needed.new()

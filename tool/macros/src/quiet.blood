@@ -1,0 +1,33 @@
+/// Which macros can raise an error.
+namespace macros
+
+/// The macros among `lines`, of rules/macros.txt, that can raise here. Clang compiles each as a function.
+pub fn Asker.raising(a: Asker, lines: Vec<str>) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, base.Stop } {
+    let (all, bad) = bindgen.compiling(a.dir, a.umbrella, a.flags, [bindgen.signature(l[(l.find("\t") ?? 0) + 1..l.len()].clone()) for l in lines]) catch { std.Overflow {} => fail base.Stop { code: 4, why: "clang said something else" }, _ => ? }
+    let (file, out) = ("${a.dir}/ask.c", "${a.dir}/ask.ll")
+    std.sys.write_text(file, "#include \"${a.umbrella}\"\n${std.text.join(["__attribute__((used)) static ${bindgen.as_function(x)}\n" for x in all], "")}")?
+    let c = headers.clang_command(a.flags)
+    for f in ["-S", "-emit-llvm", "-O1", "-o", out.clone(), file.clone()] { std.sys.arg(mut c, f) }
+    c.stderr = .Capture
+    let r = std.sys.Process.run_status(c)?
+    if !(r.status is .Code(0)) { fail base.Stop { code: 4, why: "the macros do not compile as functions:\n${r.stderr}" } }
+    let quiet = quiet_in(std.sys.Fs.read_text(out)?)
+    let loud = [x.name.clone() for x in all if !quiet.contains(x.name)]
+    for n in bad { loud.push(n.clone()) }
+    loud
+}
+/// The functions in LLVM's text that call nothing and divide by nothing but constants: Postgres makes an error of a division by
+/// zero too. A failed Assert ends the process, and a guard changes nothing about that.
+pub fn quiet_in(ir: str) -> Set<str> {
+    let out: Set<str> = Set.new()
+    let name = ""
+    let quiet = false
+    for l in ir.lines() {
+        if l.starts_with("define ") { let at = l.find("@") ?? continue; name = l[at + 1..std.text.find_from(l, "(", at) ?? l.len()].clone(); quiet = true; continue }
+        if l == "}" { if quiet { out.insert(name.clone()) }; name = ""; continue }
+        let t = l.trim()
+        if t.contains("call ") && !t.contains("@llvm.") && !t.contains("@ExceptionalCondition(") { quiet = false }
+        for w in [" sdiv ", " udiv ", " srem ", " urem "] { if t.contains(w) { if t[(t.rfind(", ") ?? 0)..t.len()].contains("%") { quiet = false } } }
+    }
+    out
+}

@@ -135,11 +135,11 @@ priv fn emit_function(m: headers.Model, f: headers.Facts, x: headers.Function, n
             .Newtype(_) => (k.wire.clone(), "${k.wire} { v: 0 }", "ret_", k.c.clone(), "*r = $call")
             _ => (k.wire.clone(), if k.wire == "bool" { "false" } else if k.wire.starts_with("f") { "0.0" } else { "0" }, "ret_", k.c.clone(), "*r = $call")
         }
-        if nothrow && !(ret.view() is .Record(_)) {
+        if nothrow {
             let params = if c_params.is_empty() { "void" } else { std.text.join(c_params, ", ") }
             status = " -> $wt"
             o.wrappers.push("pub fn $q(${std.text.join(author, ", ")}) -> ${k.author} $needs { let ret_ = $service.$q(${std.text.join(pass, ", ")}); $back }\n")
-            o.shims.push("$c pgsys_${x.name}($params) { return ${if ret.view() is .Ptr(_) { "(uint64) $checked" } else { call.clone() }}; }\n")
+            o.shims.push("$c pgsys_${x.name}($params) { ${match ret.view() { .Record(_) => "static $result v; v = $call; return (uint64) &v", .Ptr(_) => "return (uint64) $checked", _ => "return $call" }}; }\n")
         } else {
             wire.push("mut ret_: $wt")
             pass.push("mut ret_")

@@ -22,7 +22,7 @@ pub fn read_rules(text: str) -> Rules {
 }
 
 /// `type name(type name, ..)`, or `type name`.
-priv fn signature(s: str) -> headers.Function {
+pub fn signature(s: str) -> headers.Function {
     let open = s.find("(") ?? s.len()
     let close = s.rfind(")") ?? s.len()
     let (ret, name) = typed(s[0..open].clone())

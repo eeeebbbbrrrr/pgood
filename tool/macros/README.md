@@ -23,6 +23,8 @@ A line has the majors, a tab and the signature:
 15 16 17 18 19	void SET_LOCKTAG_RELATION(LOCKTAG &locktag, Oid dboid, Oid reloid)
 ```
 
+`quiet` behind a signature, after a tab, says that the macro cannot raise an error, so bindings call it without a guard, and Blood without a `?`. Clang decides: compiled as a function, the macro calls nothing and divides by no variable. That has to hold in every major that has the macro, and none may have a function of that name, or an extension that compiles with one major would not with another.
+
 `&` marks an argument that the macro changes, or a struct that it reads in place. The function in Blood takes a pointer there.
 
 ## Where the types come from

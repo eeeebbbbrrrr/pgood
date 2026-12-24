@@ -5,8 +5,8 @@ namespace bindgen_tests
 pub fn macros_of_a_relation() needs { pgsys.Raw } fails { pgood.Error } {
     let id = pgsys.Oid { v: 1259 }                                   // pg_class
     let r = pgsys.table_open(id, pgsys.AccessShareLock)?
-    assert pgsys.RelationGetRelid(r)? == id
-    assert pgsys.RelationGetDescr(r)?.raw() == r.read().rd_att.raw()
+    assert pgsys.RelationGetRelid(r) == id
+    assert pgsys.RelationGetDescr(r).raw() == r.read().rd_att.raw()
     assert pgsys.RelationGetNumberOfBlocks(r)? > 0
     pgsys.table_close(r, pgsys.AccessShareLock)?
 }
@@ -15,6 +15,6 @@ pub fn macros_of_a_relation() needs { pgsys.Raw } fails { pgood.Error } {
 pub fn a_new_node_in_a_list(cx: pgood.Context) needs { pgsys.Raw } fails { pgood.Error } {
     let q = pgsys.make_node<pgsys.Query>(cx)?
     let l = pgsys.list_make1(std.ffi.MutPtr.from_raw(q.raw()))?
-    let first: std.ffi.MutPtr<pgsys.Node> = std.ffi.MutPtr.from_raw(pgsys.linitial(l)?.raw())
+    let first: std.ffi.MutPtr<pgsys.Node> = std.ffi.MutPtr.from_raw(pgsys.linitial(l).raw())
     assert first.raw() == q.raw() && pgsys.is_a<pgsys.Query, pgsys.Node>(first) && !pgsys.is_a<pgsys.List, pgsys.Node>(first)
 }
