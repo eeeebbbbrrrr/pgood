@@ -153,7 +153,7 @@ Each spec has the details. "Kept" means that the program was in [`probes/`](http
 Behavior of Blood 0.0.19 that the design has to respect:
 
 - **A closure passed to C exits the process when it traps**, with status 101. A named `@c_fn` is contained. PGOOD never passes closures to C. ([issue](https://github.com/eeeebbbbrrrr/blood/issues/1))
-- **The ownership checker has two holes that compile and read freed memory** (00, section 4.3): a generic function that returns its type parameter from two sources, one of them a callback (`Vec.fold`, `Map.update_or_insert`), and `Vec.append_copy`. A lint refuses them until Blood does. ([issue](https://github.com/eeeebbbbrrrr/blood/issues/3))
+- **The ownership checker has two holes that compile and read freed memory** (00, section 4.3): a generic function that returns its type parameter from two sources, one of them a callback (`Vec.fold`, `Map.update_or_insert`), and `Vec.append_copy`. PGOOD tells authors, and does not refuse them. ([issue](https://github.com/eeeebbbbrrrr/blood/issues/3))
 - **`mut` on a parameter does not end borrows** unless the body writes the parameter or passes it to a service operation.
 - **On Linux, two Blood libraries loaded without an export list share names**: the second calls into the first, and with an older boundary that crashed the backend. Every PGOOD library links with one.
 - **Deep recursion is a segmentation fault**, not a trap. Recursive code calls `check_stack_depth()`. ([issue](https://github.com/eeeebbbbrrrr/blood/issues/2))

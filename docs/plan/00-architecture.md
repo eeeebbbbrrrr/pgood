@@ -385,16 +385,25 @@ Contract:
 | H1. A generic function without a `from` row returns its type parameter from more than one source, and one source is a callback. The inferred row drops that source. The same function without generics is refused. | An author's `pick<T>(f, other)`, `Vec.fold`, `Map.update_or_insert` | A `from` row that names every source; a row that leaves one out is refused |
 | H2. A bulk copy of `Copy` elements drops their borrows. | `Vec.append_copy` | `append_cloned` or a loop |
 
-`check` also accepts three close relatives: H1 with a clone in place of the callback, the result of `Map.get_or_insert_with`, and `copy_from_slice`. `build` refused the forms we ran, so they are not shown to be exploitable, but the lint covers them.
+`check` also accepts three close relatives: H1 with a clone in place of the callback, the result of `Map.get_or_insert_with`, and `copy_from_slice`. `build` refused the forms we ran, so they are not shown to be exploitable.
 
-The holders asked about are sound, so the fallback is a narrow lint, not a ban on holders. `pgood check` will:
+**Written again with today's runtime (AR-11, 2026-12-23, RAN on 18).** Each program makes a text in a child context and lets it out after the child is deleted:
 
-1. refuse a generic function in the author's package or in `pgood` whose result mentions a type parameter that two or more of its parameters also mention, callbacks included, unless it has a `from` row that names them all;
-2. refuse `fold`, `update_or_insert`, the result of `get_or_insert_with`, `append_copy` and `copy_from_slice` when the element is an anchored type or a view.
+| Program | Today |
+|---|---|
+| `Map.update_or_insert` | refused (`view_escapes`) |
+| `Map.get_or_insert_with` | refused when the test version is compiled, which `pgood check` does |
+| An author's `pick<T>(f, other)` without a `from` row | **accepted, and reads freed memory** |
+| `Vec.fold` with a callback that returns the inner value | **accepted, and reads freed memory** |
+| `Vec.append_copy` | **accepted, and reads freed memory**, also inside `cx.scratch` |
 
-Five such programs [were accepted and read freed memory](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/arch/lifetimes). When Blood fixes one (U12), its part of the lint can go.
+What one would write in their place is refused, as it should be: `pick` with `from { f, other }`, `append_cloned`, and a loop in place of `fold`. The same work with `copy_to(cx)` before the value leaves is accepted, and right. `copy_from_slice` was not run again.
 
-The lint does not see types it cannot name, such as an inferred element type, and other holes may exist. So the documentation says that the checker *catches* use after free. It does not say that it rules it out.
+**There is no lint, on purpose.** All three need a child context that the author made, a value made in it, and one of these calls. Nothing in the runtime, the examples or the templates does that. A lint works on the source and does not know the type of an element, so it would refuse `append_copy` on numbers, which is right and common. The place to close them is Blood (U12). Until then the comment of `Context.child` tells authors to copy first.
+
+Five such programs [were accepted and read freed memory](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/arch/lifetimes) when this section was first written.
+
+Other holes may exist. So the documentation says that the checker *catches* use after free. It does not say that it rules it out.
 
 Two more limits:
 
@@ -620,7 +629,7 @@ Blood promises no compatibility before 1.0, and PGOOD relies on details it does 
 | Slice layout in a `@repr(C)` struct | A5b | argument views, else one copy |
 | `--host-trap`: the runtime unwinds its records and calls `blood_host_trap`, which may enter Blood again and leaves by a jump | P1, A3, RUNTIME-P15, P20, AR-12 | no release on that Blood version |
 | `allow_ffi` reachability from the root | A2 | change generated manifests |
-| Anchor fields and `from` rows reject escapes | A7, A15 | document the hole and extend the lint of 4.3; add closure scopes |
+| Anchor fields and `from` rows reject escapes | A7, A15 | document the hole in 4.3; add closure scopes |
 | `caps: []` holds at glue roots | A9 | drop the claim |
 
 5. **Negative probes count.** A7's rejected programs must stay rejected. An upgrade that accepts one has weakened PGOOD's safety and blocks the release.
@@ -687,7 +696,7 @@ Done, on macOS arm64, in dev and release where the mode can matter, on all five 
 | A12 | Does `blood lsp` serve a generated workspace from unsaved text? | RAN: yes, at identical positions, but with no completion, and with the real bindings 6 to 9 s and 2 to 3 GB for an edit. So `pgood lsp` does not use it (06 section 7). | `tooling/lsp` |
 | A13 | Can an external package depend on a workspace member? | RAN: no. It can use one it does not list, which section 7 does not rely on. | `arch/authority` |
 | A14 | Does Blood's runtime survive `fork` from a preloading postmaster? | RAN: yes (02, 05). Linux belongs to AR-2. | [`runtime/tests`](../../runtime/tests/) |
-| A15 | Are anchors sound through `Map` and enum payloads? | RAN: yes for the holders. No through some generic functions and bulk copies: 4.3 lists the holes and adopts a lint. | `arch/lifetimes` |
+| A15 | Are anchors sound through `Map` and enum payloads? | RAN: yes for the holders. No through some generic functions and bulk copies: 4.3 lists the holes. | `arch/lifetimes` |
 | A16 | Can a layer in the glue package implement the author's `Settings` and be replaced in a test? | RAN: yes, from a test in either package. | `arch/example` |
 
 Sections 2.1, 5.2 and 6.1 also rely on two packages sharing a namespace; `shared-namespace` in `arch` checks it.
@@ -716,8 +725,8 @@ Open:
 |---|---|---|---|
 | AR-1 | Move A1 to A9 into `probes/` with one runner | none | **Done.** `probes/run` reproduced every RAN claim in section 11, with its controls. Most of those probes are deleted since; section 11 links to them |
 | AR-2 | Run P1, P2 and A1 to A9 on Linux x86-64 and arm64, majors 15 to 19 | AR-1 | results recorded; A11 closed. **Done**: all suites pass on both, on 15 to 19 |
-| AR-3 | Close A13, A15 and A16 | AR-1 | **Done.** A13 and A16 have results; A15 adopted the lint in 4.3 |
-| AR-11 | The lint of 4.3 in `pgood check` | TOOLING-5 | the five programs of 4.3 are refused, and their fixed forms accepted |
+| AR-3 | Close A13, A15 and A16 | AR-1 | **Done.** A13 and A16 have results; A15 found the holes in 4.3 |
+| AR-11 | The five programs of 4.3 | TOOLING-5 | **closed without a lint**: two are refused by now, three are not and are told to authors (4.3) |
 | AR-9 | Rejection suite | RUNTIME-W5 | every row of the 4.3 table, and every rejection in 07 section 6, is a test . The 4.3 table is ([`misuse`](../../tool/testing/live/misuse/)); 07's rows are open |
 | AR-10 | File the wanted changes of section 8 in the maintainer's fork of Blood, never with the Blood project, each with a reproduction | AR-1 | issues in the fork linked from section 8 |
 | AR-12 | Models with Blood's `verify` package for what PGOOD itself introduces: crossing between C and Blood with nested calls, errors and traps; server instances, ports and shared builds in the tool | RUNTIME-W2 | every reachable state is explored; each model has a broken variant that is caught; the real code is checked against the model where that is possible. **Crossing: done** (02 section 2.4, [`runtime/tests`](../../runtime/tests/)). The tool's models are open |

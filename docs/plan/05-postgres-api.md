@@ -869,7 +869,7 @@ The list stays for its evidence. Items 2 and 3 were about frames that C kept; 02
 
 For 00's upstream list: **U6**, a public `MutPtr.view_mut(len)`; **U7**, address-based atomics under `std.Unsafe`. U8 is withdrawn, since `Held` replaced the box.
 
-A15 is answered: anchors hold through `let .Some(x) = .. else`, `Vec`, `Map`, enum payloads and closures. Two holes in Blood remain, and 00 section 4.3 covers them with a lint.
+A15 is answered: anchors hold through `let .Some(x) = .. else`, `Vec`, `Map`, enum payloads and closures. Two holes in Blood remain; 00 section 4.3 lists them.
 
 ## 17. Probes
 
