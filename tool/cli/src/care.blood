@@ -34,8 +34,8 @@ pub fn line_for(c: Check) -> str {
 priv fn self_update_command(version: Option<str>) -> u8 needs { std.sys.Host, std.sys.ProcSys } fails { base.Stop, std.sys.IoError } {
     let p = base.paths()?
     if !std.sys.Fs.exists("${p.shared}/bin/aorta")? { fail base.Stop { code: 3, why: "this aorta was built from its source, in ${short(p.root)}: update that with git, and build it again" } }
-    // Our tests have the installer beside the archives.
-    let get: Vec<str> = if std.sys.Env.var("AORTA_FROM") is .Some(from) { ["cat", "$from/install.sh"] } else { ["curl", "-q", "-fsSL", "--proto", "=https", "--tlsv1.2", base.INSTALLER.clone()] }
+    // Our tests have the source in a directory.
+    let get: Vec<str> = if std.sys.Env.var("AORTA_REPOSITORY") is .Some(from) { ["cat", "$from/install.sh"] } else { ["curl", "-q", "-fsSL", "--proto", "=https", "--tlsv1.2", base.INSTALLER.clone()] }
     let script = base.output_of("getting ${base.INSTALLER}", get, "")?
     let argv: Vec<str> = ["env", "sh", "-c", script, "install.sh"]
     if version is .Some(v) { argv.push(v.clone()) }

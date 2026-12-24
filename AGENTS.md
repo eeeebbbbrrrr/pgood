@@ -11,7 +11,7 @@ A framework and toolchain for writing PostgreSQL extensions in the Blood languag
 - `rules/`: how each Postgres function must be used. [`rules/SKILL.md`](rules/SKILL.md) is the process for reading more of them, for a new version of Postgres, and for a rule that is wrong.
 - `runtime/aorta`: the handwritten part of every extension. `runtime/testing` is added to test builds only, and `runtime/tests` is the project that tests the runtime.
 - `templates/`: what `aorta new` writes, with an `AGENTS.md` for the author's project.
-- `docs/tutorial.md` is run from its text by `tool/tutorial/try`, on Linux from the archive. After a change to it or to what `aorta` prints, run `tool/tutorial/run` as well.
+- `docs/tutorial.md` is run from its text by `tool/tutorial/try`, on Linux after an installation from source. After a change to it or to what `aorta` prints, run `tool/tutorial/run` as well.
 
 Each decision lives in one document. Link to it instead of restating it. When a decision changes, update every document that depends on it in the same commit.
 
@@ -71,6 +71,7 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
 - **Cleanup after an error belongs to Postgres.** Do not repair Postgres's state.
 - Bind only what Postgres's headers declare or refer to. No lists of external libraries.
 - **Installing is one command, and everything is in `~/.aorta`.** Aorta changes nothing else on a user's machine.
+- **We give out source, never programs.** `install.sh` builds all of it on the user's machine. The one program that it gets is the official Blood release that compiles our fork, by its checksum.
 - No Rust, anywhere. The command-line tool and generators are written in Blood.
 - One extension source tree supports several Postgres majors.
 - No Postgres `ERROR` may `longjmp` across a live Blood frame.

@@ -1,27 +1,29 @@
 /// The C compiler.
 namespace base
 
-/// Blood gives it a kind of code that older ones cannot read.
-pub const OLDEST_CLANG: u64 = 16
+/// Blood 0.0.19 sometimes calls an intrinsic such as `llvm.fshl.i64` without a declaration, which LLVM reads from 19 on (RAN:
+/// clang 16 refuses it). Apple's 17 is LLVM 19. install.sh has the same numbers.
+pub fn oldest_clang(mac: bool) -> u64 { if mac { 17 } else { 19 } }
 priv const NEWEST_CLANG: u64 = 24
 
-/// The clang to use: AORTA_CLANG, or `clang` if it is new enough, or the newest of `clang-24` to `clang-16`, as Debian and
+/// The clang to use: AORTA_CLANG, or `clang` if it is new enough, or the newest of `clang-24` to `clang-19`, as Debian and
 /// Ubuntu name those that are not their usual one.
 pub fn find_clang() -> str needs { std.sys.Env, std.sys.Process } fails { Stop } {
+    let oldest = oldest_clang(std.os.target() is .MacOs)
     if std.sys.Env.var("AORTA_CLANG") is .Some(c) {
         let n = clang_version(c)
-        if n >= OLDEST_CLANG { return c.clone() }
-        fail Stop { code: 3, why: "AORTA_CLANG is $c, ${if n == 0 { "which does not run" } else { "version $n, and aorta needs $OLDEST_CLANG or later" }}.\n  Name another, or none: unset AORTA_CLANG" }
+        if n >= oldest { return c.clone() }
+        fail Stop { code: 3, why: "AORTA_CLANG is $c, ${if n == 0 { "which does not run" } else { "version $n, and aorta needs $oldest or later" }}.\n  Name another, or none: unset AORTA_CLANG" }
     }
     let usual = clang_version("clang")
-    if usual >= OLDEST_CLANG { return "clang" }
+    if usual >= oldest { return "clang" }
     let n = NEWEST_CLANG
-    while n >= OLDEST_CLANG { if clang_version("clang-$n") >= OLDEST_CLANG { return "clang-$n" }; n -= 1 }
-    fail Stop { code: 3, why: "aorta needs clang $OLDEST_CLANG or later, and ${if usual == 0 { "there is none on PATH" } else { "`clang` is version $usual" }}.\n  ${how_to_get(std.os.target() is .MacOs)}" }
+    while n >= oldest { if clang_version("clang-$n") >= oldest { return "clang-$n" }; n -= 1 }
+    fail Stop { code: 3, why: "aorta needs clang $oldest or later, and ${if usual == 0 { "there is none on PATH" } else { "`clang` is version $usual" }}.\n  ${how_to_get(std.os.target() is .MacOs)}" }
 }
 pub fn how_to_get(mac: bool) -> str {
-    if mac { "Install it: xcode-select --install" }
-    else { "Install it: apt-get install clang (or clang-16 on Debian 12), or dnf install clang. For Ubuntu 22.04: https://apt.llvm.org" }
+    if mac { "Install it: xcode-select --install. If that is older, update it in System Settings" }
+    else { "Install it: apt-get install clang-19 (or clang on Debian 13), or dnf install clang. For Ubuntu 22.04: https://apt.llvm.org" }
 }
 /// 0 if it does not run.
 pub fn clang_version(name: str) -> u64 needs { std.sys.Process } { major_in(output_of("clang", [name.clone(), "--version"], "") catch { _ => "" }) }

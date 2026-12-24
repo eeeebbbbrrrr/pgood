@@ -31,10 +31,16 @@ hello=# select share(10, 3);
      3
 ```
 
+To install it, or to update it, for your user alone. This [builds everything from source](docs/install.md), into `~/.aorta`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/eeeebbbbrrrr/aorta/main/install.sh | sh
+```
+
 **[Start with the tutorial](docs/tutorial.md)**: from a clean machine to an extension with a type, a set and a hook that you can give to others. To look around first, see [the examples](examples/README.md), [the reference](docs/reference.md) and [the documentation](docs/README.md).
 
 > [!NOTE]
-> **This is early, and there is no release to download yet**: [build the tool from this repository](tool/cli/README.md). What works: functions, sets, aggregates, triggers, operators, casts, types of your own, [hooks and callbacks](docs/callbacks.md), [queries](docs/queries.md), tests, and packages, on Postgres 15 to 19. For background workers and shared memory there is no API of our own yet, but you can call Postgres's own functions for them.
+> **This is early.** What works: functions, sets, aggregates, triggers, operators, casts, types of your own, [hooks and callbacks](docs/callbacks.md), [queries](docs/queries.md), tests, and packages, on Postgres 15 to 19. For background workers and shared memory there is no API of our own yet, but you can call Postgres's own functions for them.
 
 Aorta aims to be for Blood what [pgrx](https://github.com/pgcentralfoundation/pgrx) is for Rust: a framework and a complete development environment for writing full-featured Postgres extensions.
 

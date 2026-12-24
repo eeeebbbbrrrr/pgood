@@ -3,7 +3,7 @@ namespace base
 
 /// The release that this source is, or becomes: the tag is v and this. aorta.toml names the one that a project is for.
 pub const VERSION: str = "0.1.0"
-pub const INSTALLER: str = "https://github.com/eeeebbbbrrrr/aorta/releases/latest/download/install.sh"
+pub const INSTALLER: str = "https://raw.githubusercontent.com/eeeebbbbrrrr/aorta/main/install.sh"
 
 /// What to tell someone whose project is for another release.
 pub fn other_version(wanted: str) -> str {

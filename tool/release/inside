@@ -24,12 +24,12 @@ postgres_18() {
 case $1 in
 author)
   # What the installation page asks for.
-  clang=clang; [ "$ID$VERSION_ID" != debian12 ] || clang=clang-16
-  system ca-certificates curl $clang binutils make perl bison flex libreadline-dev zlib1g-dev libc6-dev -- ca-certificates curl clang binutils make perl bison flex readline-devel zlib-devel glibc-devel tar gzip
-  useradd -m author; chmod -R a+rX /try
+  clang=clang; case $ID$VERSION_ID in debian12|ubuntu24.04) clang=clang-19 ;; esac
+  system git ca-certificates curl $clang binutils make perl bison flex libreadline-dev zlib1g-dev libc6-dev -- git ca-certificates curl clang binutils make perl bison flex readline-devel zlib-devel glibc-devel tar gzip
+  useradd -m author; chmod -R a+rX /try; chown -R author /try/source
   cat > /try/author.sh <<'IN'
 set -eu; cd; export PATH="$HOME/.aorta/bin:$PATH"
-AORTA_FROM=/try sh /try/install.sh "$(ls /try/aorta-*.tar.gz | sed 's/.*aorta-\([0-9.]*\)-linux.*/\1/')"
+AORTA_REPOSITORY=/try/source sh /try/install.sh
 aorta --version; aorta init 18
 aorta new geo; cd geo
 aorta run -c "select greet('you')" | grep 'Hello, you!'

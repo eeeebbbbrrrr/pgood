@@ -1,11 +1,11 @@
 #!/bin/sh
 # Runs docs/tutorial.md in a bare Debian, with only what docs/install.md asks for, and its last part in a second one that
-# has Postgres and nothing of Aorta. Needs Docker, and the archive that tool/release/linux made.
-#   tool/tutorial/try OUT-DIR
+# has Postgres and nothing of Aorta. Needs Docker. Aorta is installed from this commit.
+#   tool/tutorial/try
 set -eu
-dist=$(cd "$1" && pwd); cd "$(dirname "$0")/../.."; image=debian:13
+cd "$(dirname "$0")/../.."; image=debian:13
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-cp "$dist"/aorta-*-linux-*.tar.gz* tool/release/install.sh tool/tutorial/run docs/tutorial.md "$work"
+git clone -q --bare . "$work/source"; git -C "$work/source" branch -f main HEAD; cp install.sh tool/tutorial/run docs/tutorial.md "$work"
 # The line of the installation page for this system, as it is.
 sed -n 's/^| Debian 13[^|]*| `\(.*\)` |$/\1/p' docs/install.md > "$work/needs"; [ -s "$work/needs" ]
 cat > "$work/common" <<'IN'
@@ -17,8 +17,8 @@ IN
 cat > "$work/author" <<'IN'
 exec 3>&1 >&2; . /try/common
 su you -c 'sh -c "$(cat /try/needs)"' > /tmp/log 2>&1 || { cat /tmp/log; exit 1; }
-# There is no release to download yet, so install.sh gets the archive from here.
-su you -c 'AORTA_FROM=/try sh /try/install.sh "$(ls /try/aorta-*.tar.gz | sed "s/.*aorta-\([0-9.]*\)-linux.*/\1/")"'
+chown -R you /try/source
+su you -c 'AORTA_REPOSITORY=/try/source sh /try/install.sh'
 su you -c 'cd; PATH=$HOME/.aorta/bin:$PATH /try/run /try/tutorial.md'
 tar cf - -C /home/you/contacts/dist . >&3
 IN
@@ -30,5 +30,5 @@ cp /try/contacts-*.tar.gz /home/you; su you -c 'cd; /try/run /try/tutorial.md se
 IN
 box() { tar cf - -C "$work" . | docker run --rm -i --init "$image" sh -c 'mkdir /try && tar xf - -C /try && sh /try/'"$1"; }
 box author > "$work/out.tar"
-rm "$work"/aorta-*; tar xf "$work/out.tar" -C "$work"; rm "$work/out.tar"
+rm -rf "$work/source"; tar xf "$work/out.tar" -C "$work"; rm "$work/out.tar"
 box server

@@ -232,7 +232,7 @@ pub enum Cmd {
 | Program | Used for | Minimum |
 |---|---|---|
 | `blood` | check, build, test, lsp | the one in the archive |
-| `clang` | wrappers, entry points, final link, and the last step of Blood | 16. The tool takes `clang`, or if that is older the newest of `clang-24` to `clang-16`, or `AORTA_CLANG`. Debian 12's `clang` is 14, so there it is `clang-16`. |
+| `clang` | wrappers, entry points, final link, and the last step of Blood | 19, or Apple's 17. The tool takes `clang`, or if that is older the newest of `clang-24` to `clang-19`, or `AORTA_CLANG`. Debian 12's `clang` is 14, so there it is `clang-19`. |
 | `nm`, `objcopy`, `objdump` | exports, packages, on Linux | binutils |
 | `ld.lld`, optional | faster release builds, on Linux (6.2) | the clang's own version |
 | `make`, `perl`, `bison`, `flex` | building Postgres from source | as Postgres documents |
@@ -731,17 +731,15 @@ A package is built from an empty workspace, always for any processor of its kind
 ### 12.3 Portability
 
 - **CPU.** Blood compiles for `x86-64-v3` by default (`docs/blood-defaults.md`, VERIFIED). A library built that way kills the backend with an illegal instruction on older machines, and the postmaster then restarts everyone. `aorta package` always passes `BLOOD_CPU=generic`. Blood's precompiled std honors `generic`: a cross-built x86-64 archive had no AVX or BMI instruction, against more than a thousand by default (RAN, TOOLING-P5).
-- **glibc.** Programs link against the build machine's libc. A package says in its manifest and on the terminal which glibc it needs. The Aorta archive is built on AlmaLinux 9 and needs 2.34: Debian 12, Ubuntu 22.04, RHEL 9 and later. musl, so Alpine, is unsupported.
+- **glibc.** Programs link against the build machine's libc. A package says in its manifest and on the terminal which glibc it needs. Aorta itself needs 2.34, because the Blood release does: Debian 12, Ubuntu 22.04, RHEL 9 and later. musl, so Alpine, is unsupported.
 - **Postgres minors.** A library built against 17.4 loads in 17.11, as for any C extension. The other way round it loads unless it needs a symbol that the older one lacks. `rules/since.txt` has what each minor since .0 added; `tool/linux/since` finds that for a new minor by building it. `build --release`, `install` and `package` look the undefined symbols of the library up in it and say, for example, `loads on 18.7 and newer: heap_datum_check`; the manifest has it as `oldest`, and `install.sh` refuses an older server. That one is the usual case: since 15.20, 16.16, 17.12, 18.7 and 19.0 rows carry the version of their type, and the inline `heap_getattr` of the new headers calls a new function (RAN: built with 18.7, 18.6 refuses to load it). The runtime itself needs no such symbol, or every extension that takes a row would: it asks the running server for `DatumGetHeapTupleHeader` by name (`aorta_open_row`), so a library with composites built on 18.7 loads and works on 18.6 (RAN). Contracts hold for both minors: 07, section 8.4.
 - **macOS.** arm64 only, since Blood has no Intel macOS toolchain. Libraries get an ad hoc signature from the linker. Notarizing is the distributor's step.
 
 ### 12.4 Shipping Aorta
 
-One archive for each host, macOS arm64, Linux x86-64 and arm64, about 120 MB: `bin/aorta`, `blood/` with its compiled standard library, `runtime/`, `rules/`, `templates/` and `licenses/`. Bindings are not in it, since they come from the headers of each Postgres (R15). Blood is, because the build we need is in no release of Blood, and an old extension must still build when one disappears; so there is no mirror and `init` fetches nothing but Postgres.
+**The project gives out source, never programs.** [`install.sh`](../../install.sh) builds all of it on the user's machine: it gets the source, compiles our fork of Blood with the official Blood release whose checksum is in `tool/blood/pin`, and Aorta with that. `tool/release/place.sh` puts the result together, and `tool/release/try` does what users will, in bare containers with only the documented packages: install, build a Postgres, `new`, `run`, `test`, `package`, and then installs that package in a second container that has only Postgres. Nothing runs on GitHub.
 
-[`tool/release`](../../tool/release/) has it all: `archive.sh` makes the archive, `linux` does so in AlmaLinux 9, `install.sh` is what people run, and `try` uses an archive as they will, in bare containers with only the documented packages: install, build a Postgres, `new`, `run`, `test`, `package`, and then installs that package in a second container that has only Postgres. A person runs these on their own machines, one for each host, and publishes the result; nothing runs on GitHub.
-
-`install.sh` checks the archive's SHA-256, writes only to `~/.aorta`: the release to `releases/`, and `bin/aorta`, which is a link to it. It prints the line for the `PATH` and leaves the files of the shell alone. `aorta self-update [VERSION]` runs the same script. The sum comes from the same place as the archive, so it finds damage, not a forged release; signing is worth doing before 1.0.
+It writes only to `~/.aorta`: each version to `releases/`, the builds of Blood by commit to `blood/`, and `bin/aorta`, which is a link. An update builds Blood again only if the pin has changed. It prints the line for the `PATH` and leaves the files of the shell alone. `aorta self-update [VERSION]` runs the same script. Bindings are made later, from the headers of each Postgres (R15).
 
 The tool sends no telemetry and checks for updates only when asked.
 

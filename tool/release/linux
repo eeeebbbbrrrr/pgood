@@ -1,8 +1,0 @@
-#!/bin/sh
-# Makes the archive for Linux on this machine's architecture, in a container. Needs Docker.
-#   tool/release/linux OUT-DIR
-set -eu
-mkdir -p "$1"; out=$(cd "$1" && pwd); cd "$(dirname "$0")/../.."
-[ -n "${AORTA_IMAGE_READY:-}" ] || docker build -q -t "${AORTA_IMAGE:=aorta-release}" -f tool/release/Dockerfile tool >/dev/null
-git archive HEAD | docker run --rm -i "${AORTA_IMAGE:-aorta-release}" sh -c '
-  mkdir /tmp/aorta && tar xf - -C /tmp/aorta && sh /tmp/aorta/tool/release/archive.sh /opt/blood /tmp/out >&2 && tar cf - -C /tmp/out .' | tar xf - -C "$out"
