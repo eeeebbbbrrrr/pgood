@@ -1,0 +1,7 @@
+/// Foreign tables whose rows are written in their definition.
+Package {
+    name: "given"
+    src: "src"
+    ffi: Ffi {}
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}
