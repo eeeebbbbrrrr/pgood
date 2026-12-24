@@ -103,7 +103,12 @@ priv fn fault_in(d: str, package: str, glue: str, w: Projected) -> (Fault, bool)
     let head = lines[0].clone()
     let at: (str, u64, u64) = ("", 0, 0)
     let more: Vec<str> = []
-    if !(lines.any { l => l.trim().starts_with("--> ") }) { at = named_place(head, package, w) ?? at }
+    if !(lines.any { l => l.trim().starts_with("--> ") }) {
+        // Some have it only at the end: `.. (geo.Note) (in geo/src/geo.blood:3:1)`.
+        let from = head.rfind(" (in ") ?? head.len()
+        let told: Option<(str, u64, u64)> = if head.ends_with(")") && from < head.len() { place(head[from + 5..head.len() - 1].clone()) } else { .None }
+        if told is .Some(p) { at = p; head = head[0..from].clone() } else { at = named_place(head, package, w) ?? at }
+    }
     for l in lines[1..lines.len()] {
         let t = l.trim()
         if at.0.is_empty() && t.starts_with("--> ") { at = place(t[4..t.len()].clone()) ?? at }
@@ -154,6 +159,7 @@ priv fn fault_in(d: str, package: str, glue: str, w: Projected) -> (Fault, bool)
             else { "`${i.name}` cannot be called from Postgres: $head" }
         return (fault(i.file, i.line, 1, code, why, w.text(i.file)), false)
     }
+    if at.0.is_empty() { return (Fault { file: "blood", line: 0, col: 0, code, why: "Blood refuses this and does not say where: $head", more }, false) }
     // A generic function of Blood's library is compiled with what the author gave it, and refused there.
     if at.0.starts_with("std/") { return (Fault { file: "blood", line: at.1, col: at.2, code, why: "Blood's own library cannot be compiled with what a call gives it, most likely one of yours. It says of ${at.0}: $head", more }, false) }
     (Fault { file: "pgood", line: at.1, col: at.2, code, why: "this is a bug in PGOOD, not in your code: ${at.0}: $head", more }, false)

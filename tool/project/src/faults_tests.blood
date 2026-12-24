@@ -30,6 +30,11 @@ test "a mistake in glue is told at the author's function" {
 test "a mistake that is nobody's function is ours" {
     assert reported("[check] rejected odd: what is this (pgood.x) at pgsys/src/a.blood:2:1 (expr 1)\n  --> pgsys/src/a.blood:2:1").contains("this is a bug in PGOOD")
 }
+test "a place at the end of the line is one, and no place is not a bug of ours" {
+    assert reported("[contract] rejected invalid_copy: field `body` holds text (Note) (in q/src/q.blood:3:1)").contains("src/q.blood:3:1: field `body` holds text [invalid_copy]")
+    let s = reported("[contract] rejected invalid_copy: field `body` holds text (Note)")
+    assert s.contains("does not say where: field `body` holds text") && !s.contains("bug in PGOOD")
+}
 test "a mistake inside Blood's library is not called ours" {
     let s = reported("[access] rejected ownership: must be owned (std.map.f) at std/map/table.blood:4:5 (expr 1)\n  --> std/map/table.blood:4:5")
     assert s.contains("Blood's own library") && !s.contains("bug in PGOOD")
