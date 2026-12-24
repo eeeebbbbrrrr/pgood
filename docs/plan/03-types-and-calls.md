@@ -1041,7 +1041,7 @@ Open:
 | TYPES-P15 | Do conversions work in `LATIN1` and `SQL_ASCII` databases? | P1's text cases in each | table 5.3 | bytes only outside UTF-8 |
 | TYPES-P16 | Can `Tuple` keep a pinned descriptor and release it at context reset, with no leak warning on an assert build? | a composite argument in 100,000 rows | no warning | copy the descriptor into `cx` once per call site |
 | TYPES-P18 | Can `pgood` supply a deriver for its own trait, usable from an author's package? | `@derive(pgood.StableHash)` on a struct in another package | compiles; hash equals the hand-written one | the generator writes the impl |
-| TYPES-P19 | Do enum maps and static plans survive drop and recreate of the type or function in one session? | call, `DROP EXTENSION`, `CREATE EXTENSION`, call again | right answers; the counter shows one re-resolution | resolve by name on every call, or clear all caches on any `TYPEOID` message |
+| TYPES-P19 | Do enum maps and static plans survive drop and recreate of the type or function in one session? | call, `DROP EXTENSION`, `CREATE EXTENSION`, call again | **Right answers**, tried by hand on 18.7: enums, composites and arrays of them, with other types under the next numbers, after a rollback and in another schema. A prepared statement gives Postgres's own `cached plan must not change result type` | resolve by name on every call, or clear all caches on any `TYPEOID` message |
 
 ## 15. Test strategy
 
