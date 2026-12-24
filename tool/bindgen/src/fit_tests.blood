@@ -27,6 +27,11 @@ extern Thing *speaks_of_another(Thing *a);
 extern void keeper(Thing *a, Thing *b);
 extern void holds(Thing *a, Thing *b);
 extern Thing *depends(Thing *a);
+typedef struct Scan { int id; } Scan;
+extern Scan *scan_begin(int n);
+extern Scan *scan_copy(int n);
+extern void scan_end(Scan *scan);
+extern double scan_use(int n, Scan *scan);
 typedef void (*thing_hook_type)(Thing *a);
 extern thing_hook_type same_hook, changed_hook, backported_hook;
 """
@@ -51,6 +56,10 @@ Thing *speaks_of_another(Thing *a) { return a; }
 void keeper(Thing *a, Thing *b) { }
 void holds(Thing *a, Thing *b) { }
 Thing *depends(Thing *a) { return a; }
+Scan *scan_begin(int n) { return 0; }
+Scan *scan_copy(int n) { return 0; }
+void scan_end(Scan *scan) { }
+double scan_use(int n, Scan *scan) { return n; }
 thing_hook_type same_hook, changed_hook, backported_hook;
 """
 priv fn hook(major: u32, name: str, c_type: str, params: str) -> str {
@@ -90,6 +99,10 @@ test "a contract that does not fit the headers is not used" {
             "{\"majors\":[18],\"function\":\"keeper\",\"header\":\"access/things.h\",\"c_type\":\"void (Thing *, Thing *)\",\"result\":\"void\",\"state\":\"anytime\",\"state_grade\":\"proved\",\"throws\":\"no\",\"params\":[{\"name\":\"a\",\"null\":\"never\",\"kept\":[\"elsewhere\"]},{\"name\":\"b\",\"null\":\"maybe\",\"kept\":[\"elsewhere\"]}],\"open\":[\"how long a is kept\",\"how long b is kept\"]}"
             contract(18, "holds", "void (Thing *, Thing *)", "a b", false)
             "{\"majors\":[18],\"function\":\"depends\",\"header\":\"access/things.h\",\"c_type\":\"Thing *(Thing *)\",\"result\":\"open\",\"state\":\"anytime\",\"state_grade\":\"proved\",\"throws\":\"no\",\"params\":[{\"name\":\"a\",\"null\":\"never\"}],\"open\":[\"where its result comes from\"]}"
+            contract(18, "scan_begin", "Scan *(int)", "n", true)
+            contract(18, "scan_copy", "Scan *(int)", "n", true)
+            contract(18, "scan_end", "void (Scan *)", "scan", false)
+            contract(18, "scan_use", "double (int, Scan *)", "n scan", false)
             hook(18, "same_hook", "void (Thing *)", "a")
             hook(18, "changed_hook", "void (Thing *, int)", "a n")
             hook(18, "backported_hook", "void (Thing *, int)", "a n")
@@ -99,6 +112,10 @@ test "a contract that does not fit the headers is not used" {
 {"function":"keeper","majors":[18],"c_type":"void (Thing *, Thing *)","set":{"kept":{"a":["session"],"b":["session"]}},"documents":["It never forgets."]}
 {"function":"depends","majors":[18],"c_type":"Thing *(Thing *)","set":{"raw":"it depends on the weather"}}
 {"function":"holds","majors":[18],"c_type":"void (Thing *, Thing *)","whole":true,"set":{"result":"void","null":{"a":"never","b":"never"},"kept":{"b":["a"],"(the context)":["a"]},"state":"anytime"}}
+{"function":"scan_begin","majors":[18],"c_type":"Scan *(int)","whole":true,"set":{"result":"owned","result_null":"never","from":["(the context)"],"release":["scan_end","scan_use"],"state":"anytime"}}
+{"function":"scan_copy","majors":[18],"c_type":"Scan *(int)","whole":true,"set":{"result":"owned","result_null":"never","from":["(the context)"],"release":["scan_end"],"state":"anytime"}}
+{"function":"scan_end","majors":[18],"c_type":"void (Scan *)","whole":true,"set":{"result":"void","null":{"scan":"never"},"ends":{"scan":"yes"},"state":"anytime"}}
+{"function":"scan_use","majors":[18],"c_type":"double (int, Scan *)","whole":true,"set":{"result":"value","null":{"scan":"maybe"},"ends":{"scan":"yes"},"state":"anytime"}}
 """
         let s = Small { headers: [("access/things.h", OTHER_HEADER)], server: OTHER_SERVER, contracts: std.text.join(lines, "\n"), reviewed }
         let _ = bind_small(t.path(), s)?
@@ -109,7 +126,7 @@ test "a contract that does not fit the headers is not used" {
         let typed: Vec<str> = []
         for l in api.lines() { if l.starts_with("    fn ") && l.ends_with(";") { typed.push(l[7..l.find("(") ?? 7].clone()) } }
         typed.sort()
-        assert typed == ["MemoryContext", "Thing", "backported", "backported_hook_next", "call", "call", "holds", "keeper", "newcomer", "renamed", "same", "same_hook_next"]
+        assert typed == ["MemoryContext", "Scan", "Thing", "backported", "backported_hook_next", "call", "call", "holds", "keeper", "newcomer", "renamed", "same", "same_hook_next", "scan_begin", "scan_copy", "scan_end", "scan_use"]
         assert api.contains("pub service same_hook {") && api.contains("pub service backported_hook {") && api.contains("pub struct same { pub a: view Thing, priv before_: Before }")
         assert api.contains("fn backported(a: Thing) -> bool")
         assert api.contains("What is said of it was read in Postgres 19.\n") && api.contains("fn newcomer(a: Thing)")
@@ -117,6 +134,9 @@ test "a contract that does not fit the headers is not used" {
         assert api.contains("/// The result is a bare address, and may be null: it depends on the weather.\n/// Its contract was read from the C code.\npub fn Backend.depends(a: Thing) -> std.ffi.MutPtr<pgsys.Thing> needs { Backend, pgsys.Raw }")
         // `a` borrows from what it keeps, and from the memory context that is current.
         assert api.contains("pub fn Backend.holds(mut a: view Thing, b: Thing, cx: MemoryContext) needs { Backend } fails { pgood.Error }")
+        // What only ends the scan cannot fail. What uses it first can, and the error is not lost.
+        assert api.lines().any({ l => l.starts_with("pub fn Backend.scan_end(") && !l.contains("fails") })
+        assert api.lines().any({ l => l.starts_with("pub fn Backend.scan_use(") && l.contains("fails { pgood.Error }") })
         assert compile_wrappers(t.path(), s)? == ""
         let report = std.sys.Fs.read_text("${t.path()}/out/report.txt")?
         for (name, why) in [

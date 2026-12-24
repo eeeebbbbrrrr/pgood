@@ -57,13 +57,6 @@ priv fn Install.is_thing(s: Install, a: rules.ParamClaim, c_type: str, below: st
     if below.starts_with("std.ffi.") || rules.scalar(c_type) is .Some(_) { return false }
     a.null != "" || s.plan.is_single(s.names.kind(c_type))
 }
-/// The function would end this argument, and the one who may give that away has it from another function, for another end. It
-/// can also be NULL, and then the function does without: that is what it gets.
-priv fn Install.gives_null(s: Install, c: rules.Claim, a: rules.ParamClaim, replaced: str) -> bool {
-    if a.ends == "" || a.null != "maybe" || c.result == "void" || a.name == replaced { return false }
-    let .Some(k) = s.plan.shapes.get_view(s.names.kind(a.c_type)) else { return false }
-    !k.enders.is_empty() && !k.enders.contains(c.function) && !k.single() && k.frees != c.function
-}
 fn Plan.is_single(p: Plan, kind: str) -> bool { if p.shapes.get_view(kind) is .Some(s) { s.single() } else { false } }
 fn Plan.changing(p: Plan, kind: str) -> bool { if p.shapes.get_view(kind) is .Some(s) { s.changing && !(s.groups.is_empty() && s.frees == "") && !s.single() } else { false } }
 fn Plan.field(p: Plan, kind: str) -> str { if p.shapes.get_view(kind) is .Some(s) { s.field() } else { "" } }
@@ -170,7 +163,7 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
     let replaced = if is_pointer && shape.frees != "" && (c.result == "same" || c.result == "borrowed") && c.params.find_index({ a => a.ends == "memory" && c.from.contains(a.name) && s.names.kind(a.c_type) == base }) is .Some(i) { c.params[i].name.clone() } else { "" }
     let ender = s.plan.ends_with.lookup(c.function) ?? ""
     let moded = ender != "" && shape.moded.contains(ender)
-    let o = Operation { service: if c.state == "anytime" { 0 } else { 1 }, name: c.function.clone(), function: c.function.clone(), throws: c.throws != "no" && (replaced != "" || !c.params.any({ a => a.ends != "" && !s.gives_null(c, a, replaced) })), runs: c.after_error == "runs", ends: c.finishes != "" }
+    let o = Operation { service: if c.state == "anytime" { 0 } else { 1 }, name: c.function.clone(), function: c.function.clone(), throws: c.throws != "no" && (replaced != "" || !c.params.any({ a => a.ends != "" })), runs: c.after_error == "runs", ends: c.finishes != "" }
     let bounds: Vec<str> = []
     let c_changes = ""
     let ends_moded = ""
@@ -200,6 +193,8 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
             if a.ends != "" {
                 how = "move "
                 o.ends = replaced == ""
+                // It is not the usual end, and does more than end it, as `table_index_build_scan` does. That can fail.
+                if a.name != replaced && !k.enders.contains(c.function) && k.other_end(c.function) != .None && (c.result == "value" || types.len() > 1) { o.throws = c.throws != "no" }
                 if a.name == replaced {
                     t = s.plan.owned(kind, k.frees)
                     m.kinds.insert(t.clone(), Held.Owner { inner: kind.clone(), modes: [], linear: false, only: s.plan.handle(kind) })
@@ -214,11 +209,6 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
                 // It does something with the memory before it frees that, as `GenericXLogFinish` does. Whoever read the C code knows that this is all
                 // that it frees; what only frees may free more than another, as `list_free_deep` does, unless the answer says that it does not.
                 else if k.frees != "" && a.ends != "owner" && c.read == .Some(true) && (c.result == "value" || types.len() > 1 || a.ends == "alone") { t = s.plan.owned(kind, k.frees); o.throws = c.throws != "no"; o.ends = false; m.kinds.insert(t.clone(), Held.Owner { inner: kind.clone(), modes: [], linear: false, only: s.plan.handle(kind) }) }
-                else if s.gives_null(c, a, replaced) {
-                    o.gives.push(.Null)
-                    o.about.push("    /// It gives NULL for $name, which it would end: no type here says who may give that away.\n")
-                    continue
-                }
                 else { m.leave(c.function, "it ends $name, $NO_GIVER"); return }
             } else {
                 let words = a.needs.split_whitespace()
