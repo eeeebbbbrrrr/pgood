@@ -25,6 +25,7 @@ pub fn generate(out: str, include_dir: str, umbrella: str, exports: Set<str>, co
     let answers = rules.read_answers(reviewed) catch { rules.BadContracts { line, why } => fail headers.Stuck { why: "rules/reviewed.jsonl:$line: $why" } }
     let joined = rules.join_answers(mut known, answers)
     if !joined.wrong.is_empty() { fail headers.Stuck { why: "rules/reviewed.jsonl: ${std.text.join(joined.wrong, "\n")}" } }
+    rules.make_alike(mut known, answers)
     let major = major_in(f)
     let misfits: Vec<str> = []
     let callbacks: Vec<rules.CallbackClaim> = []

@@ -65,7 +65,7 @@ pub fn hit(mut place: pgood.Session<Place>, name: view str) -> i64 needs { pgapi
 }
 /// Others can count at the same time, so it is C's atomic addition that adds.
 fn known(p: Place, key: std.ffi.MutPtr<()>) -> Option<i64> needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
-    let lock = pgapi.LWLockId.lent(p, p.lock)
+    let lock = pgapi.LWLock.lent(p, p.lock)
     let (_, held) = pgapi.Backend.LWLockAcquire(lock, pgsys.LW_SHARED)?
     defer pgapi.Backend.LWLockRelease(lock, move held)?
     let c = pgsys.hash_search(p.table, key, pgsys.HASH_FIND, std.ffi.MutPtr.null())?
@@ -73,7 +73,7 @@ fn known(p: Place, key: std.ffi.MutPtr<()>) -> Option<i64> needs { pgapi.Backend
 }
 /// A new counter needs the table for itself. Another session may have made it in between.
 fn made(p: Place, key: std.ffi.MutPtr<()>) -> i64 needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
-    let lock = pgapi.LWLockId.lent(p, p.lock)
+    let lock = pgapi.LWLock.lent(p, p.lock)
     let (_, held) = pgapi.Backend.LWLockAcquire(lock, pgsys.LW_EXCLUSIVE)?
     defer pgapi.Backend.LWLockRelease(lock, move held)?
     let c = pgsys.hash_search(p.table, key, pgsys.HASH_FIND, std.ffi.MutPtr.null())?
@@ -93,7 +93,7 @@ pub fn hits(mut place: pgood.Session<Place>, row: (str, i64) -> () fails E) need
     for (name, n) in all(place.get() { found()? }?)? { row(name.clone(), n)? }
 }
 fn all(p: Place) -> Vec<(str, i64)> needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
-    let lock = pgapi.LWLockId.lent(p, p.lock)
+    let lock = pgapi.LWLock.lent(p, p.lock)
     let (_, held) = pgapi.Backend.LWLockAcquire(lock, pgsys.LW_SHARED)?
     defer pgapi.Backend.LWLockRelease(lock, move held)?
     let out: Vec<(str, i64)> = []

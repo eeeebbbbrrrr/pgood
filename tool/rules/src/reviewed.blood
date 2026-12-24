@@ -225,7 +225,7 @@ priv fn Answer.replace(a: Answer, mut c: Claim, who: str, mut j: Joined) {
     let gone = s.result == "" && s.bare == "" && c.result != "void" && c.result != "value"
     if gone { j.wrong.push("$who: a whole answer has to say what its result is"); return }
     // Questions about locks and `...` have no words in an answer, unless it gives the result bare.
-    let left = [q.clone() for q in c.open if q == "variadic" || q.contains("LockBuffer") || is_about_lock(q) && s.bare == ""]
+    let left = [q.clone() for q in c.open if q == "variadic" || q.contains("LockBuffer") && (s.bare == "" || !q.contains("its result")) || is_about_lock(q) && s.bare == ""]
     if s.bare != "" { compare(mut j, "result", who, "bare", if c.open.is_empty() { c.result.clone() } else { "open" }); c.bare = s.bare.clone(); c.from = []; c.release = [] }
     else if s.result != "" {
         compare(mut j, "result", who, s.result, if c.open.any({ q => is_about_result(q) }) { "open" } else { c.result.clone() })

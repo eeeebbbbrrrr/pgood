@@ -35,7 +35,7 @@ pub fn roll_back_if_the_release_fails() needs { pgapi.Transaction } fails { pgoo
     let s = pgapi.Transaction.BeginInternalSubTransaction(.None)?
     if pgapi.Transaction.ReleaseCurrentSubTransaction_or_back(move s) is .Some(back) { pgapi.Transaction.RollbackAndReleaseCurrentSubTransaction(move back)? }
 }
-pub fn only_if_it_got_the_lock(lock: view pgapi.LWLockId) -> bool needs { pgapi.Backend } fails { pgood.Error } {
+pub fn only_if_it_got_the_lock(lock: view pgapi.LWLock) -> bool needs { pgapi.Backend } fails { pgood.Error } {
     let .Some(held) = pgapi.Backend.LWLockConditionalAcquire(lock, 0)? else { return false }
     pgapi.Backend.LWLockRelease(lock, move held)?
     true

@@ -1,0 +1,94 @@
+/// One source has to compile with every major. So where the C types of a function are the same in two majors, `pgapi` has it
+/// with the same signature in both, unless somebody read the C code and gave them different answers.
+namespace bindgen_tests
+
+/// The head of a function with places instead of the names of its parameters, which callers do not write.
+fn placed(head: str) -> str {
+    let names: Vec<str> = []
+    let out = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i <= head.len() {
+        if i < head.len() && (std.text.is_ascii_alnum(head.byte(i)) || head.byte(i) == '_') { i += 1; continue }
+        let w = head[from..i].clone()
+        let known = names.find_index({ n => n == w })
+        let named = w != "" && i + 1 < head.len() && head.byte(i) == ':' && head.byte(i + 1) == ' '
+        if named && known.is_none() { names.push(w.clone()); known = .Some(names.len() - 1) }
+        out.push(if known is .Some(n) && (from == 0 || head.byte(from - 1) != '.') { "#$n" } else { w })
+        if i < head.len() { out.push(head[i..i + 1]) }
+        i += 1
+        from = i
+    }
+    out
+}
+/// Each function of a module by its name. With the operations of the services that authors need.
+fn heads(text: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let service = ""
+    for l in text.lines() {
+        if l.starts_with("pub service ") { service = l[12..l.find(" {") ?? l.len()].clone(); if !(["Backend", "Transaction", "Chain"].any { s => s == service }) { service = "" } }
+        let own = service != "" && l.starts_with("    fn ") && l.ends_with(";")
+        if l.starts_with("}") { service = "" }
+        if !own && !l.starts_with("pub fn ") { continue }
+        let rest = l[7..l.len()].clone()
+        let open = rest.find("(") ?? continue
+        let name = rest[0..std.num.min(rest.find("<") ?? open, open)].clone()
+        let space = if own { "$service." } else if (try name.rfind(".")).ok() is .Some(dot) { name[0..dot + 1].clone() } else { "" }
+        if !own && space != "" && space != "Backend." && space != "Transaction." && space != "Chain." { continue }
+        let short = if own { name.clone() } else { name[space.len()..name.len()].clone() }
+        let head = rest[name.len()..(rest.rfind(if own { ";" } else { " {" }) ?? rest.len())].clone()
+        // A plain function has its body behind it.
+        if !own { head = head[0..(head.find(" {\n") ?? head.len())].clone() }
+        out.insert(short, "$space${placed(head)}")
+    }
+    out
+}
+/// The C type of each function, where `struct` before a name says nothing, and what the bindings make of it: a `typedef` can
+/// have another width in another major.
+fn c_types(index: str, calls: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for l in calls.lines() { if l.starts_with("pub fn ") { let open = l.find("(") ?? continue; out.insert(l[7..open].clone(), placed(l[open..l.find(" needs ") ?? l.len()].clone())) } }
+    for l in index.lines() { let f = l.split("\t"); if f.len() > 2 && f[0] == "fn" { out.insert(f[1].clone(), "${f[2].replace("struct ", "")} ${out.lookup(f[1]) ?? ""}") } }
+    out
+}
+/// Where the bindings of a major are, or nothing for one that is not set up.
+fn made(root: str, major: u64) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let c = std.sys.argv_command(["$root/.dev/bin/pgood", "show", "table_open", "$major", "-C", "$root/tool/bindgen/tests"])
+    c.stdout = .Capture
+    c.stderr = .Capture
+    let r = std.sys.Process.run_status(c)?
+    if !(r.status is .Code(0)) { return "" }
+    let said = r.stdout.trim().lines()
+    let path = said[said.len() - 1]
+    path[0..path.find("/pgapi.blood") ?? 0].clone()
+}
+@derive(std.Json) struct Read { function: str, majors: Vec<u32> }
+
+test "a function whose C types stay the same is the same in every major" {
+    provide { std.sys.Host } {
+        let root = "../../../../../.."
+        let own = pgsys.PG_MAJORVERSION_NUM.to_u64()
+        let own_at = made("$root", own)?
+        let answers: Vec<Read> = [std.json.decode<Read>(l)? for l in std.sys.Fs.read_text("$root/rules/reviewed.jsonl")?.lines() if l != ""]
+        let (here, below) = (heads(std.sys.Fs.read_text("$own_at/pgapi.blood")?), c_types(std.sys.Fs.read_text("$own_at/../index.txt")?, std.sys.Fs.read_text("$own_at/calls.blood")?))
+        let bad: Vec<str> = []
+        for major in 15u64..own {
+            // Nobody has to have all majors.
+            let dir = made("$root", major)?
+            if dir == "" { std.sys.Stdio.eprintln("not compared with $major"); continue }
+            let (there, under) = (heads(std.sys.Fs.read_text("$dir/pgapi.blood")?), c_types(std.sys.Fs.read_text("$dir/../index.txt")?, std.sys.Fs.read_text("$dir/calls.blood")?))
+            for name in under.keys_view() {
+                // A free function, and in 19 the arguments of a hook have its name.
+                if name == "build_simple_rel" { continue }
+                if below.lookup(name) != under.lookup(name) || here.lookup(name) == there.lookup(name) { continue }
+                let these = [a.clone() for a in answers if a.function == name]
+                if these.any({ a => a.majors.any({ m => m.to_u64() == major }) && !a.majors.any({ m => m.to_u64() == own }) }) { continue }
+                bad.push("$name\n  $major: ${there.lookup(name) ?? "nothing"}\n  $own: ${here.lookup(name) ?? "nothing"}")
+            }
+            assert here.len() > 5000 && there.len() > 5000
+        }
+        bad.sort()
+        for b in bad { std.sys.Stdio.eprintln(b) }
+        assert bad.is_empty()
+    }
+}

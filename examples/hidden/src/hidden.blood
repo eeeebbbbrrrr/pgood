@@ -35,10 +35,7 @@ fn visit(node: std.ffi.MutPtr<pgsys.Node>, mut mark: Mark) -> bool needs { pgapi
     }
     pgsys.expression_tree_walker_impl(node, std.ffi.CFn.from_raw(callbacks.query_tree_walker_impl_walker_given.address()), pgapi.pointer_to(mut mark).raw())?
 }
-@pg.only(max: 18) pub layer Part: callbacks.query_tree_walker_impl_walker needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw, callbacks.query_tree_walker_impl_walker_given } {
-    fn call(node: Option<view pgapi.fmNodePtr>, mut mark: Mark) -> bool fails { pgood.Error } { match node { .Some(n) => visit(pgapi.raw_fmNodePtr(n), mut mark)?, .None => false } }
-}
-@pg.only(min: 19) pub layer Part: callbacks.query_tree_walker_impl_walker needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw, callbacks.query_tree_walker_impl_walker_given } {
+pub layer Part: callbacks.query_tree_walker_impl_walker needs { pgapi.Transaction, pgapi.Backend, pgsys.Raw, callbacks.query_tree_walker_impl_walker_given } {
     fn call(node: Option<view pgapi.Node>, mut mark: Mark) -> bool fails { pgood.Error } { match node { .Some(n) => visit(n.raw(), mut mark)?, .None => false } }
 }
 

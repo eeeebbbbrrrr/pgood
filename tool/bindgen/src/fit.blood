@@ -7,19 +7,22 @@ namespace bindgen
 pub struct Fitting { pub claims: Vec<rules.Claim>, pub report: Vec<str> }
 
 /// For each function, the contract of this major, `all[own]`. If that does not fit, the one of the nearest other major that
-/// has the signature of the headers: a change that was made in one minor version is mostly older in the next major.
+/// has the signature of the headers: a change that was made in one minor version is mostly older in the next major. That goes
+/// for a function too that this major got only after its contracts were made.
 pub fn fitting(m: headers.Model, f: headers.Facts, bound: Map<str, Below>, more: Vec<headers.Function>, all: Vec<rules.Contracts>, own: u64) -> Fitting {
     let out = Fitting { claims: [], report: [] }
     let order: Vec<u64> = [i for i in 0..all.len() if i != own]
     let major = rules.major_of(all[own].version).to_i64()
     order.sort_by_key { i => let d = rules.major_of(all[i].version).to_i64() - major; if d < 0 { -d * 2 + 1 } else { d * 2 } }
     let elsewhere: Map<str, Vec<rules.Claim>> = Map.new()
+    for i in order { for o in all[i].claims { let list = elsewhere.remove(o.function) ?? []; list.push(o.clone()); elsewhere.insert(o.function.clone(), move list) } }
+    let known: Set<str> = Set.new()
     for c in all[own].claims {
+        let _ = known.insert(c.function.clone())
         let .Some(below) = bound.get_view(c.function) else { continue }
         let .Some(x) = declared(m, more, c.function) else { continue }
         let why = misfit(m, f, c, x, below)
         if why == "" { out.claims.push(c.clone()); continue }
-        if elsewhere.is_empty() { for i in order { for o in all[i].claims { let list = elsewhere.remove(o.function) ?? []; list.push(o.clone()); elsewhere.insert(o.function.clone(), move list) } } }
         let found = ""
         for o in elsewhere.lookup(c.function) ?? [] {
             if misfit(m, f, o, x, below) == "" { out.claims.push(o.clone()); found = "; the contract for `${o.c_type}` of another major fits"; break }
@@ -27,6 +30,16 @@ pub fn fitting(m: headers.Model, f: headers.Facts, bound: Map<str, Below>, more:
         if found == "" { found = "; it is not in pgapi" }
         out.report.push("${c.function}: its contract is for `${c.c_type}` and does not fit `${x.typ}`: $why$found")
     }
+    for i in order { for o in all[i].claims {
+        if known.contains(o.function) { continue }
+        let .Some(below) = bound.get_view(o.function) else { continue }
+        let .Some(x) = declared(m, more, o.function) else { continue }
+        if misfit(m, f, o, x, below) != "" { continue }
+        let _ = known.insert(o.function.clone())
+        let c = o.clone()
+        c.notes.push("what is different in this major, if anything is. What is said of it was read in Postgres ${rules.major_of(all[i].version)}")
+        out.claims.push(move c)
+    } }
     out
 }
 

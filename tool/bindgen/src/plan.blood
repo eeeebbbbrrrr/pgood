@@ -14,16 +14,28 @@
 /// | an output that counts only if the answer is true | `Option` |
 namespace bindgen
 
-/// How C types are named here. One pointer often has two spellings, `HeapTuple` and `HeapTupleData *`; this makes them one.
-pub struct Names { priv typedefs: Map<str, str>, priv short: Map<str, str>, priv pointers: Map<str, str> }
-pub fn Names.new(m: headers.Model) -> Names {
-    let out = Names { typedefs: Map.new(), short: Map.new(), pointers: Map.new() }
+/// How C types are named here. One pointer often has two spellings, `HeapTuple` and `HeapTupleData *`; this makes them one. It
+/// is the name of the pointer that functions use most, unless they write the struct far more often: `Node *`, not `fmNodePtr`,
+/// which 19 no longer has.
+pub struct Names { priv typedefs: Map<str, str>, priv short: Map<str, str>, priv pointers: Map<str, str>, priv records: Map<str, str> }
+pub fn Names.new(m: headers.Model, all: Vec<rules.Contracts>) -> Names {
+    let out = Names { typedefs: Map.new(), short: Map.new(), pointers: Map.new(), records: Map.new() }
+    let uses: Map<str, u64> = Map.new()
+    // Counted in all majors, so that all of them choose the same.
+    for v in all { for c in v.claims {
+        let (result, types) = rules.split_type(c.c_type)
+        for t in types { let b = rules.base_type(t); let n = uses.lookup(b) ?? 0; uses.insert(b, n + 1) }
+        let b = rules.base_type(result)
+        let n = uses.lookup(b) ?? 0
+        uses.insert(b, n + 1)
+    } }
     m.typedefs.for_each { name, of =>
         if rules.base_type(of) == name { return }      // clang writes `typedef __NSConstantString __NSConstantString`
         if of.ends_with("*") && !of.contains("(") {
             let base = rules.base_type(of)
             if of == "$base *" && m.typedefs.contains(base) && !m.records.contains(base) && !(m.ctype(base, "") is .Record(_) | .Void | .Fn { .. } | .Unsupported(_)) { out.pointers.insert(base.clone(), name.clone()) }
-            if of.split("*").len() == 2 && m.records.contains(base) && !of.starts_with("const ") && (out.short.lookup(base) is .Some(known) && name.len() < known.len() || !out.short.contains(base)) { out.short.insert(base, name.clone()) }
+            if of.split("*").len() == 2 && m.records.contains(base) && !of.starts_with("const ") { out.records.insert(name.clone(), base.clone()) }
+            if of.split("*").len() == 2 && m.records.contains(base) && !of.starts_with("const ") && (uses.lookup(base) ?? 0) <= (uses.lookup(name) ?? 0) * 4 && (out.short.lookup(base) is .Some(known) && ((uses.lookup(name) ?? 0), known.len()) > ((uses.lookup(known) ?? 0), name.len()) || !out.short.contains(base)) { out.short.insert(base, name.clone()) }
         }
         // What is behind a pointer to one of these is not an object but a number or another pointer.
         if !(m.ctype(name, "") is .Record(_) | .Void | .Fn { .. } | .Unsupported(_)) { out.typedefs.insert(name.clone(), of.clone()) }
@@ -33,6 +45,8 @@ pub fn Names.new(m: headers.Model) -> Names {
 pub fn Names.kind(n: Names, c_type: str) -> str { let k = n.plain_kind(c_type); if ident(k) == k { k } else { "${k}_" } }
 priv fn Names.plain_kind(n: Names, c_type: str) -> str {
     let base = rules.base_type(c_type)
+    // `fmStringInfo` is a `StringInfo`.
+    if !c_type.contains("*") && n.records.lookup(base) is .Some(record) { return n.short.lookup(record) ?? record }
     if c_type.split("*").len() != 2 || base == "CString" || base == "Pointer" || c_type.contains("(") { return base }
     // `const PageData *` is a `Page`.
     if n.typedefs.contains(base) { return n.pointers.lookup(base) ?? "${base}_pointer" }
@@ -81,7 +95,7 @@ fn Shape.single(s: Shape) -> bool { s.groups.len() == 1 && !s.plain && !s.new }
 
 struct Plan {
     shapes: Map<str, Shape>, c_types: Set<str>, ends_with: Map<str, str>
-    /// What the functions that end a begun thing take: `HeldLwLock LWLockId`.
+    /// What the functions that end a begun thing take: `HeldLwLock LWLock`.
     end_takes: Set<str>
 }
 
@@ -91,12 +105,13 @@ fn main_ender(c: rules.Claim, compound: Set<str>) -> str {
     c.release[0].clone()
 }
 
-/// `others` are the claims about other versions: a field has one name in all of them.
-fn plan(names: Names, claims: Vec<rules.Claim>, others: Vec<Vec<rules.Claim>>) -> Plan {
+/// One source has to compile with every major, so the types come from what is known about all of them. `own` are the claims for
+/// this install.
+fn plan(names: Names, all: Vec<rules.Contracts>, own: Vec<rules.Claim>) -> Plan {
     let out = Plan { shapes: Map.new(), c_types: Set.new(), ends_with: Map.new(), end_takes: Set.new() }
     let compound: Set<str> = Set.new()
-    for c in claims { if c.params.any({ p => p.ends != "" && p.needs != "" }) || c.params.len() == 0 { compound.insert(c.function.clone()) } }
-    for c in claims {
+    for v in all { for c in v.claims { if c.params.any({ p => p.ends != "" && p.needs != "" }) || c.params.len() == 0 { compound.insert(c.function.clone()) } } }
+    for v in all { for c in v.claims {
         if c.result == "builtin" { continue }
         let (result, types) = rules.split_type(c.c_type)
         let name = names.kind(result)
@@ -113,10 +128,9 @@ fn plan(names: Names, claims: Vec<rules.Claim>, others: Vec<Vec<rules.Claim>>) -
             if p.changes is .Some(true) { s.changing = true }
             let words = p.needs.split_whitespace()
             if words.len() == 3 && words[0] == "LOCKMODE" { s.demanded.insert(std.num.parse_u64(words[1]) ?? 0, words[2].clone()) }
-            if c.switches.len() > 3 && c.switches[0] == p.name { for on in c.switches.view_of()[3..c.switches.len()] { let sides = on.split_whitespace(); s.guards.push(Guard { constant: sides[0].clone(), suffix: constant_suffix(sides[1], c.function) }) } }
             out.shapes.insert(base, move s)
         }
-        if c.result == "void" || c.result == "value" || c.result == "open" { continue }
+        if c.bare != "" || c.result == "void" || c.result == "value" || c.result == "open" { continue }
         let s = out.shapes.remove(name) ?? Shape {}
         if c.result == "owned" {
             let ender = main_ender(c, compound)
@@ -128,23 +142,22 @@ fn plan(names: Names, claims: Vec<rules.Claim>, others: Vec<Vec<rules.Claim>>) -
             if !s.enders.contains(ender) { s.enders.push(ender.clone()) }
             if c.params.any({ p => p.kept.contains("result") }) { s.leased = true }
             if types.contains("LOCKMODE") { s.moded.insert(ender.clone()) }
-            out.ends_with.insert(c.function.clone(), move ender)
         } else if c.result == "allocated" { s.new = true; s.made_in.insert(c.header.clone(), (s.made_in.lookup(c.header) ?? 0) + 1) } else { s.plain = true }
         out.shapes.insert(move name, move s)
+    } }
+    for c in own {
+        if c.result == "owned" && c.bare == "" { out.ends_with.insert(c.function.clone(), main_ender(c, compound)) }
+        // The numbers of a lock's constants are those of these headers.
+        if c.switches.len() < 4 { continue }
+        for p in c.params {
+            if c.switches[0] != p.name { continue }
+            let base = names.kind(p.c_type)
+            let s = out.shapes.remove(base) ?? Shape {}
+            { for on in c.switches.view_of()[3..c.switches.len()] { let sides = on.split_whitespace(); s.guards.push(Guard { constant: sides[0].clone(), suffix: constant_suffix(sides[1], c.function) }) } }
+            out.shapes.insert(base, move s)
+        }
     }
-    let freed_elsewhere: Map<str, str> = Map.new()
-    for list in others { for c in list { for a in c.params {
-        let base = names.kind(a.c_type)
-        let .Some(s) = out.shapes.remove(base) else { continue }
-        if a.changes is .Some(true) || a.filled == "object" { s.changing = true }
-        if a.ends == "memory" && c.result == "void" && c.params.len() == 1 && c.open.is_empty() && !freed_elsewhere.contains(base) { freed_elsewhere.insert(base.clone(), c.function.clone()) }
-        s.names.insert(rules.argument_name(a.name), (s.names.lookup(rules.argument_name(a.name)) ?? 0) + 1)
-        out.shapes.insert(base, move s)
-    } } }
     let freed: Vec<str> = []
-    // A program for all versions needs the same types in all of them, also where nothing frees such a thing yet.
-    freed_elsewhere.for_each { base, f => if out.shapes.remove(base) is .Some(s) { if s.freeing.is_empty() && !s.made_in.is_empty() && !s.enders.contains(f) { s.frees = f.clone() }
-        out.shapes.insert(base.clone(), move s) } }
     for name in out.shapes.keys_view() { if out.shapes.get_view(name) is .Some(s) && !s.freeing.is_empty() { freed.push(name.clone()) } }
     for name in freed {
         let s = out.shapes.remove(name) ?? Shape {}

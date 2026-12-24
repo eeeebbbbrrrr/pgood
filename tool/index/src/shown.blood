@@ -53,16 +53,20 @@ priv fn lines_about(text: str, function: str) -> Vec<str> {
 }
 /// What is known of a function in this major: what was inferred, with the answers of those who read the C code.
 pub fn claim_for(texts: Contracts, function: str, major: u32) -> Option<rules.Claim> {
-    let claims: Vec<rules.Claim> = []
+    let all: Vec<rules.Contracts> = []
     for l in lines_about(texts.inferred, function) {
         let c: rules.Claim = std.json.decode(l) catch { _ => continue }
-        if c.majors.contains(major) { claims.push(move c) }
+        for m in c.majors {
+            let at = all.find_index({ v => v.version == "$m" }) ?? all.len()
+            if at == all.len() { all.push(rules.Contracts { version: "$m", claims: [], callbacks: [], modes: Map.new() }) }
+            all[at].claims.push(c.clone())
+        }
     }
-    if claims.is_empty() { return .None }
-    let all: Vec<rules.Contracts> = [rules.Contracts { version: "$major", claims: move claims, callbacks: [], modes: Map.new() }]
+    let own = all.find_index({ v => v.version == "$major" }) ?? return .None
     let answers = rules.read_answers(std.text.join(lines_about(texts.reviewed, function), "\n")) catch { _ => [] }
     let _ = rules.join_answers(mut all, answers)
-    .Some(all[0].claims[0].clone())
+    rules.make_alike(mut all, answers)
+    .Some(all[own].claims[0].clone())
 }
 /// The texts of rules/contracts.jsonl and rules/reviewed.jsonl.
 pub struct Contracts { pub inferred: str, pub reviewed: str = "" }

@@ -93,6 +93,7 @@ An answer cites the C files and symbols that were read, and names the C type of 
 - `bare` is the same for the result only.
 - `"kept":{"(the context)":["str"]}` says that `str` points into the current memory context from now on, as after `initStringInfo(str)`.
 - An unknown name or word in an answer stops the import.
+- **One source has to compile with every major.** So where the C type of a function is the same in several majors, they all get the strictest of what was found in any of them ([`alike.blood`](../../tool/rules/src/alike.blood)). They differ only if two lines here, both with `whole`, answer for different majors, because Postgres changed what the function does. A question that is open in one major is open in all, except where one major just showed nothing: then the comment says what the others show. The names of types come from all majors too. A test of `tool/bindgen/tests` compares the majors that are set up.
 - `documents` become the comment above the function. The comment also says whether the contract was read from the C code or inferred.
 - `"kept":["session"]` makes the parameter a `pgapi.Lasting<T>`, which only `pgapi.lasting(x)` gives, with `pgsys.Raw`: the word of the caller that `x` lasts as long as the backend.
 - `analyze.out -o rules/contracts.jsonl --reviewed rules/reviewed.jsonl` says which answers inference has settled since, in the same way or in another, and which questions are still open. An answer that is settled can go.
@@ -429,7 +430,7 @@ Seven more pairs have one caller each, such as `InitWalRecovery`; those are ques
 | Left out | 1,298 | 1,385 | 1,284 | 1,355 | 1,404 |
 | `blood check`, seconds | 7 | 8 | 9 | 11 | 12 |
 
-**A contract is used only for the signature that it was learned from.** Users have other minors than we read, and a fix can change a function: `remove_useless_self_joins` returns a list in 18.6 and a `bool` in 18.7. So `bindgen` compares `c_type` in each contract with the headers of the install: the result, and the number, order and types of the parameters. It also checks that the contract is possible for those types: a `bool` cannot be NULL. If the contract of this major does not fit, it takes that of the nearest major whose signature does, here 19's. If there is none, the function is only in `pgsys`. `report.txt` lists each case.
+**A contract is used only for the signature that it was learned from.** Users have other minors than we read, and a fix can change a function: `remove_useless_self_joins` returns a list in 18.6 and a `bool` in 18.7. So `bindgen` compares `c_type` in each contract with the headers of the install: the result, and the number, order and types of the parameters. It also checks that the contract is possible for those types: a `bool` cannot be NULL. If the contract of this major does not fit, it takes that of the nearest major whose signature does, here 19's. If there is none, the function is only in `pgsys`. `report.txt` lists each case. A function that a major got in a minor version which we did not read has the contract of another major with the same signature, and its comment says so.
 
 `typed.txt` beside the package says why each function was left out. The same goes for callbacks. `callbacks.json` holds the text that the build of an extension needs for each (5.4).
 

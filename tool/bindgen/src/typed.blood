@@ -374,9 +374,8 @@ pub fn emit(headers_: headers.Model, facts: headers.Facts, bound: Map<str, bool>
     let .Some(own) = all.find_index({ v => rules.major_of(v.version) == major }) else { return Typed { text: "", left_out: ["pgapi: nothing is known about Postgres $major"], full: 0, partial: 0, callbacks: [], misfits: [] } }
     let below = bound_functions(headers_, facts, bound, more)
     let Fitting { claims, report } = fitting(headers_, facts, below, more, all, own)
-    let others: Vec<Vec<rules.Claim>> = [v.claims.clone() for v in all]
-    let names = Names.new(headers_)
-    let s = Install { plan: plan(names, claims, others), names: move names, bound: move below }
+    let names = Names.new(headers_, all)
+    let s = Install { plan: plan(names, all, claims), names: move names, bound: move below }
     let m = Module { used: Set.new(), kinds: Map.new(), c_types: Map.new(), begun: Set.new(), operations: [], generic: "", left_out: [], full: 0, partial: 0 }
     m.thing("MemoryContext", "std.ffi.MutPtr<pgsys.MemoryContextData>")
     for c in claims { m.offer(s, c) }
@@ -515,8 +514,8 @@ priv fn Module.types(mut m: Module, s: Install, modes: Map<str, str>) -> str {
         let held = ""
         for (n, t) in modes.view_of() { held.push(", priv held_$n: view $t") }
         // `pgood show` says the same of a result.
-        let ends = [std.text.join(g, ", or ") for g in k.groups if g.any({ e => s.plan.owned(inner, e) == own })]
-        if linear && !ends.is_empty() { text.push("/// It has to be ended: ${ends[0]}.\n") }
+        let ends = [std.text.join([e.clone() for e in g if s.bound.get_view(e) is .Some(_)], ", or ") for g in k.groups if g.any({ e => s.plan.owned(inner, e) == own })]
+        if linear && !ends.is_empty() && ends[0] != "" { text.push("/// It has to be ended: ${ends[0]}.\n") }
         if !linear { text.push("/// It is only memory: it is freed with its context${if s.bound.get_view(k.frees) is .Some(_) { ", or earlier by ${k.frees}" } else { "" }}.\n") }
         text.push("pub ${if linear { "linear " } else { "" }}struct $own$l { ${if only == "" { "priv r: view $inner" } else { "pub $only: ${if linear { "Exclusive" } else { "Handle" }}<$inner>" }}$held, priv lease: view Anchor$mode }\npub fn $own.$field$l(o: $own$l) -> view $inner from { o } { ${if only == "" { "o.r" } else { "o.$only.v" }} }\n")
         for (n, _) in modes.view_of() {

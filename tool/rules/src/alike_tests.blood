@@ -1,0 +1,39 @@
+namespace rules
+
+priv fn line(major: str, fields: str) -> str { "{\"majors\":[$major],\"function\":\"make\",\"header\":\"h\",\"c_type\":\"Thing *(char *)\",\"state\":\"anytime\",\"state_grade\":\"shown\",$fields}" }
+priv fn answer(major: str, result: str) -> str {
+    let from = if result == "borrowed" { ",\"from\":[\"s\"]" } else { "" }
+    "{\"function\":\"make\",\"majors\":[$major],\"c_type\":\"Thing *(char *)\",\"set\":{\"null\":{\"s\":\"never\"},\"result\":\"$result\",\"state\":\"anytime\"$from},\"whole\":true}"
+}
+/// Two majors with one function, and what they agree on: `17` and `18` are the fields that each has besides its name.
+priv fn agreed(in17: str, in18: str, answers: str) -> (Claim, Claim) fails { BadContracts } {
+    let (all, _) = read_joined("{\"format\":1,\"read\":[\"17.1\",\"18.1\"],\"modes\":[]}\n${line("17", in17)}\n${line("18", in18)}", answers)?
+    let read = read_answers(answers)?
+    make_alike(mut all, read)
+    (all[0].claims[0].clone(), all[1].claims[0].clone())
+}
+priv const PLAIN: str = "\"result\":\"static\",\"throws\":\"no\",\"params\":[{\"name\":\"s\",\"null\":\"maybe\",\"null_grade\":\"proved\"}]"
+
+test "all majors get the strictest of what was found" {
+    let (a, b) = agreed(PLAIN, "\"result\":\"borrowed\",\"from\":[\"s\"],\"throws\":\"error\",\"params\":[{\"name\":\"s\",\"null\":\"never\",\"null_grade\":\"proved\",\"changes\":true}]", "")?
+    for c in [a, b] {
+        assert c.result == "borrowed" && c.from == ["s"] && c.throws == "error"
+        assert c.params[0].null == "never" && c.params[0].changes == .Some(true)
+    }
+}
+test "a parameter that got another name is the same one, and keeps its name" {
+    let (a, b) = agreed("\"result\":\"borrowed\",\"from\":[\"old\"],\"throws\":\"no\",\"params\":[{\"name\":\"old\"}]", PLAIN, "")?
+    assert a.from == ["old"] && a.params[0].name == "old"
+    assert b.from == ["s"] && b.params[0].name == "s"
+}
+test "a question that only one major has stays open, unless nothing was seen there" {
+    let (a, b) = agreed(PLAIN, "${PLAIN},\"open\":[\"whether it ends s\"]", "")?
+    assert a.open == ["whether it ends s"] && b.open == ["whether it ends s"]
+    let (c, d) = agreed(PLAIN, "${PLAIN},\"open\":[\"how long s is kept\"]", "")?
+    assert c.open.is_empty() && d.open.is_empty()
+}
+test "majors with different answers differ, but not in what the answers cannot say" {
+    let (a, b) = agreed(PLAIN, PLAIN.replace("\"no\"", "\"error\""), "${answer("17", "static")}\n${answer("18", "borrowed")}")?
+    assert a.result == "static" && b.result == "borrowed"
+    assert a.throws == "error" && b.throws == "error"
+}

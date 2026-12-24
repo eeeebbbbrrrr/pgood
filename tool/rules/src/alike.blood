@@ -1,0 +1,128 @@
+/// One source compiles with every major only if a function whose C type stays the same has the same contract in all of them.
+/// Inference looks at each major alone, and one may show less than another. So all of them get the strictest of what was
+/// found. They differ only where somebody read the C code and gave the majors different answers.
+namespace rules
+
+/// Questions that stay when nothing was seen. The answer from another major counts, with a remark. Any other question says
+/// that something was seen that does not fit, so it stays for all.
+priv fn is_only_unseen(q: str) -> bool { q == "which context its new memory is in" || q.starts_with("how long ") && q.ends_with(" is kept") || q.starts_with("whether it takes over ") }
+
+/// Which claim: the major's place in the list, and its own there.
+priv struct Place { v: u64, n: u64, major: u32, read: bool, answer: Option<u64> }
+
+pub fn make_alike(mut all: Vec<Contracts>, answers: Vec<Answer>) {
+    let whole: Map<str, u64> = Map.new()
+    for i in 0..answers.len() { if answers[i].whole == .Some(true) { for m in answers[i].majors { whole.insert("${answers[i].function} $m ${answers[i].c_type}", i) } } }
+    let groups: Map<str, Vec<Place>> = Map.new()
+    for v in 0..all.len() {
+        let major = major_of(all[v].version)
+        for n in 0..all[v].claims.len() {
+            let c: view Claim = all[v].claims[n]
+            // `struct` before a name says nothing.
+            let key = "${c.function} ${c.c_type.replace("struct ", "")}"
+            let list = groups.remove(key) ?? []
+            list.push(Place { v, n, major, read: c.read == .Some(true), answer: whole.lookup("${c.function} $major ${c.c_type}") })
+            groups.insert(key, move list)
+        }
+    }
+    for list in groups.values_view() {
+        if list.len() < 2 { continue }
+        let given: Vec<u64> = []
+        for p in list { if p.answer is .Some(i) && !given.contains(i) { given.push(i) } }
+        if given.len() < 2 { level(mut all, list.clone()); continue }
+        // No answer has a word for errors.
+        if list.any({ p => all[p.v].claims[p.n].throws != "no" }) { for p in list { if all[p.v].claims[p.n].throws == "no" { all[p.v].claims[p.n].throws = "error" } } }
+        // A major without an answer goes with the nearest that has one.
+        for i in given {
+            let these: Vec<Place> = []
+            for p in list { if nearest(list, p.major) == i { these.push(p.clone()) } }
+            level(mut all, these)
+        }
+    }
+}
+priv fn nearest(list: Vec<Place>, major: u32) -> u64 {
+    let (best, far): (u64, i64) = (0, 1000)
+    for p in list { if p.answer is .Some(i) {
+        let d = p.major.to_i64() - major.to_i64()
+        if d < 0 { d = -d }
+        if d < far { best = i; far = d }
+    } }
+    best
+}
+
+priv fn level(mut all: Vec<Contracts>, list: Vec<Place>) {
+    // What a person says comes first, then what leaves the least open, then the newest.
+    let first = list[0].clone()
+    for p in list[1..list.len()].to_vec() {
+        let (a, b) = (all[p.v].claims[p.n].open.len(), all[first.v].claims[first.n].open.len())
+        if p.read && !first.read || p.read == first.read && (a < b || a == b && p.major > first.major) { first = p.clone() }
+    }
+    let c = all[first.v].claims[first.n].clone()
+    let unseen: Vec<(str, Vec<u32>)> = []
+    for p in list {
+        let o: view Claim = all[p.v].claims[p.n]
+        c.with(o, first.read)
+        for q in o.open {
+            if first.read || c.open.contains(q) { continue }
+            if !is_only_unseen(q) { c.open.push(q.clone()); continue }
+            if unseen.find_index({ u => u.0 == q }) is .Some(i) { if !unseen[i].1.contains(p.major) { unseen[i].1.push(p.major) } } else { unseen.push((q.clone(), [p.major])) }
+        }
+    }
+    for (q, majors) in unseen { if !c.open.contains(q) { c.notes.push("$q in Postgres ${std.text.join([std.text.show(m) for m in majors], ", ")}. What is said of it is what others show") } }
+    for p in list {
+        let own = all[p.v].claims[p.n].clone()
+        let out = c.clone()
+        out.majors = own.majors.clone()
+        out.header = own.header.clone()
+        out.c_type = own.c_type.clone()
+        for i in 0..out.params.len() {
+            out.params[i].name = own.params[i].name.clone()
+            out.params[i].c_type = own.params[i].c_type.clone()
+            // The number of a lock is that of its own headers.
+            if own.params[i].needs != "" || !out.params[i].needs.starts_with("LOCKMODE") { out.params[i].needs = own.params[i].needs.clone() }
+        }
+        if c.params.any({ a => own.params.find_index({ b => b.name == a.name }) is .None }) { out.rename(c, own) }
+        all[p.v].claims[p.n] = move out
+    }
+}
+
+/// Adds what `o` demands beyond `c`. If a person `read` the code for `c`, only what an answer has no words for.
+priv fn Claim.with(mut c: Claim, o: Claim, read: bool) {
+    if o.throws != "no" && c.throws == "no" { c.throws = o.throws.clone() }
+    if c.snapshot == "" || o.snapshot == "always" { c.snapshot = o.snapshot.clone() }
+    for e in o.ended_by { if !c.ended_by.contains(e) { c.ended_by.push(e.clone()) } }
+    if read { return }
+    for n in o.notes { if !c.notes.contains(n) { c.notes.push(n.clone()) } }
+    if o.state == "transaction" { c.state = "transaction" }
+    if c.result != o.result && o.result != "open" {
+        let both: Vec<str> = [c.result.clone(), o.result.clone()]
+        if both.contains("owned") && !both.contains("allocated") { c.open.push("what its result is: ${both[0]}, and in another major ${both[1]}") }
+        else { for w in ["owned", "borrowed", "same", "allocated", "static"] { if both.contains(w) { if w == "borrowed" && both.contains("allocated") && !c.from.contains("(the context)") { c.from.push("(the context)") }
+            c.result = w.clone(); break } } }
+    }
+    // The names of the parameters are those of `c`.
+    for f in o.from { let n = named(o, c, f); if !c.from.contains(n) { c.from.push(n) } }
+    for r in o.release { if !c.release.contains(r) { c.release.push(r.clone()) } }
+    if o.null == "maybe" { c.null = "maybe" }
+    c.null_never_if = [f.clone() for f in c.null_never_if if o.null_never_if.contains(f)]
+    for i in 0..std.num.min(c.params.len(), o.params.len()) {
+        let p: view ParamClaim = o.params[i]
+        if p.null == "never" { c.params[i].null = "never" }
+        for k in p.kept.clone() { let n = named(o, c, k); if !c.params[i].kept.contains(n) { c.params[i].kept.push(n) } }
+        if p.changes is .Some(true) { c.params[i].changes = .Some(true) }
+        if (p.ends == "") != (c.params[i].ends == "") { let q = "whether it ends ${c.params[i].name}"; if !c.open.contains(q) { c.open.push(q) } }
+        else if p.ends == "owner" { c.params[i].ends = "owner" }
+    }
+}
+
+/// What `to` calls the parameter that is `n` in `from`. A place that is no parameter keeps its name.
+priv fn named(from: Claim, to: Claim, n: str) -> str { match from.params.find_index({ p => p.name == n }) { .Some(i) => if i < to.params.len() { to.params[i].name.clone() } else { n.clone() }, .None => n.clone() } }
+
+/// Speaks of the parameters by their names in `own`.
+priv fn Claim.rename(mut out: Claim, c: Claim, own: Claim) {
+    out.from = [named(c, own, n) for n in c.from]
+    out.switches = [named(c, own, n) for n in c.switches]
+    for i in 0..out.params.len() { out.params[i].kept = [named(c, own, n) for n in c.params[i].kept] }
+    out.hold_context = [named(c, own, n) for n in c.hold_context]
+    for i in 0..c.params.len() { if c.params[i].name != own.params[i].name { out.open = [o.replace("how long ${c.params[i].name} is kept", "how long ${own.params[i].name} is kept").replace("whether it ends ${c.params[i].name}", "whether it ends ${own.params[i].name}") for o in out.open] } }
+}

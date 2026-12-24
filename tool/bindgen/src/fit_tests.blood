@@ -12,6 +12,7 @@ typedef struct Thing { int id; } Thing;
 typedef struct Other { int id; } Other;
 extern Thing *same(Thing *a, int n);
 extern bool backported(Thing *a);
+extern Thing *newcomer(Thing *a);
 extern bool result_changed(Thing *a);
 extern Thing *result_gone(Thing *a);
 extern void result_new(Thing *a);
@@ -35,6 +36,7 @@ MemoryContext CurrentMemoryContext;
 void *MemoryContextAlloc(MemoryContext c, unsigned long n) { return 0; }
 Thing *same(Thing *a, int n) { return a; }
 bool backported(Thing *a) { return true; }
+Thing *newcomer(Thing *a) { return a; }
 bool result_changed(Thing *a) { return true; }
 Thing *result_gone(Thing *a) { return a; }
 void result_new(Thing *a) { }
@@ -73,6 +75,7 @@ test "a contract that does not fit the headers is not used" {
             contract(18, "backported", "Thing *(Thing *)", "a", true)
             contract(17, "backported", "Thing *(Thing *)", "a", true)
             contract(19, "backported", "bool (Thing *)", "a", false)
+            contract(19, "newcomer", "Thing *(Thing *)", "a", true)
             contract(18, "result_changed", "Thing *(Thing *)", "a", true)
             contract(18, "result_gone", "void (Thing *)", "a", false)
             contract(18, "result_new", "Thing *(Thing *)", "a", true)
@@ -106,9 +109,10 @@ test "a contract that does not fit the headers is not used" {
         let typed: Vec<str> = []
         for l in api.lines() { if l.starts_with("    fn ") && l.ends_with(";") { typed.push(l[7..l.find("(") ?? 7].clone()) } }
         typed.sort()
-        assert typed == ["MemoryContext", "Thing", "backported", "backported_hook_next", "call", "call", "holds_unlent", "keeper", "renamed", "same", "same_hook_next"]
+        assert typed == ["MemoryContext", "Thing", "backported", "backported_hook_next", "call", "call", "holds_unlent", "keeper", "newcomer", "renamed", "same", "same_hook_next"]
         assert api.contains("pub service same_hook {") && api.contains("pub service backported_hook {") && api.contains("pub struct same { pub a: view Thing, priv before_: Before }")
         assert api.contains("fn backported(a: Thing) -> bool")
+        assert api.contains("What is said of it was read in Postgres 19.\n") && api.contains("fn newcomer(a: Thing)")
         assert api.contains("    /// It never forgets.\n    fn keeper(a: Lasting<Thing>, b: Option<Lasting<Thing>>);")
         assert api.contains("/// The result is a bare address, and may be null: it depends on the weather.\n/// Its contract was read from the C code.\npub fn depends(a: Thing) -> std.ffi.MutPtr<pgsys.Thing> needs { Backend, pgsys.Raw }")
         // `a` borrows from what it keeps, and from the memory context that is current.
