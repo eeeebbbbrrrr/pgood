@@ -1,0 +1,75 @@
+namespace wrong
+
+@pg.fn(procedure) pub fn rows_after(mut p: pgood.Procedure) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let rows = p.cx().rows("select 1", ())?
+    p.commit()?
+    let _ = rows[0].get<i32>(1)?
+}
+@pg.fn(procedure) pub fn a_text_after(mut p: pgood.Procedure) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let t: Option<pgood.Text> = p.cx().value("select 'a'", ())?
+    p.rollback()?
+    if t is .Some(t) { let _ = t.size()? }
+}
+@pg.fn(procedure) pub fn opened_after(mut p: pgood.Procedure) needs { pgood.Commit, pgood.Spi, pgood.Mem, pgood.Log } fails { pgood.Error } {
+    let t: Option<pgood.Text> = p.cx().value("select 'a'", ())?
+    let .Some(t) = t else { return }
+    let s = t.as_str()?
+    p.commit_and_chain()?
+    pgood.notice(s)?
+}
+@pg.fn(procedure) pub fn after_a_call(mut p: pgood.Procedure) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let rows = p.cx().rows("select 1", ())?
+    p.call("call other()", ())?
+    let _ = rows[0].get<i32>(1)?
+}
+@pg.fn(procedure) pub fn a_context_after(mut p: pgood.Procedure) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let cx = p.cx()
+    p.commit()?
+    let _ = cx.run("select 1", ())?
+}
+@pg.fn(procedure) pub fn an_ordinary_cursor(mut p: pgood.Procedure) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let c = p.cx().cursor("select 1", ())?
+    defer c.close()
+    let _ = c.fetch(1)?
+    p.commit()?
+}
+@pg.fn(procedure) pub fn a_child_open(mut p: pgood.Procedure) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let c = p.cx().child()?
+    defer c.delete()
+    p.commit()?
+}
+@pg.fn(procedure) pub fn a_batch_after(mut p: pgood.Procedure) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let c = p.cursor("select 1", ())?
+    defer c.close()
+    for r in c.fetch(p, 10)? {
+        let _ = r.get<i32>(1)?
+        p.commit()?
+    }
+}
+@pg.fn(procedure) pub fn an_older_batch(mut p: pgood.Procedure) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let c = p.cursor("select 1", ())?
+    defer c.close()
+    let first = c.fetch(p, 1)?
+    let second = c.fetch(p, 1)?
+    if second.is_empty() { let _ = first[0].get<i32>(1)? }
+}
+@pg.fn(procedure) pub fn not_held(p: pgood.Procedure) needs { pgood.Commit } fails { pgood.Error } {
+    p.commit()?
+}
+@pg.fn(procedure) pub fn without_the_service(mut p: pgood.Procedure) needs { pgood.Mem } fails { pgood.Error } {
+    p.commit()?
+}
+
+
+// check src/wrong.blood:5:5: cannot mutate or move `p` while a view of it is still live — finish the view or `.clone()` it [live_view]
+// check src/wrong.blood:10:5: cannot mutate or move `p` while a view of it is still live — finish the view or `.clone()` it [live_view]
+// check src/wrong.blood:17:5: cannot mutate or move `p` while a view of it is still live — finish the view or `.clone()` it [live_view]
+// check src/wrong.blood:22:5: cannot mutate or move `p` while a view of it is still live — finish the view or `.clone()` it [live_view]
+// check src/wrong.blood:27:5: cannot mutate or move `p` while view `cx` borrows it (borrowed at expr 1) — finish using `cx` first or `.clone()` it [live_view]
+// check src/wrong.blood:34:5: cannot mutate or move `p` while a view of it is still live — finish the view or `.clone()` it [live_view]
+// check src/wrong.blood:39:5: cannot mutate or move `p` while a view of it is still live — finish the view or `.clone()` it [live_view]
+// check src/wrong.blood:46:9: cannot mutate or move `p` while a view of it is still live — finish the view or `.clone()` it [live_view]
+// check src/wrong.blood:53:18: cannot mutate or move `c` while view `first` borrows it (borrowed at expr 11) — finish using `first` first or `.clone()` it [live_view]
+// check src/wrong.blood:57:5: this argument is a read borrow, so it cannot be passed `mut`: declare that parameter `mut p: T` in the signature, or pass an owned `p.clone()` here [cannot_mutate_immutable_borrow]
+// check src/wrong.blood:60:5: this call needs `pgood.Commit`, which the enclosing definition does not hold — write `needs { pgood.Commit }` on it, or provide it at the root [service_wiring]
+// also A cursor that lives past a commit is `p.cursor(..)`, not `p.cx().cursor(..)`

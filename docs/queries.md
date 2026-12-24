@@ -137,6 +137,55 @@ A function that the trigger calls with SQL does not see them. Neither does a cur
 
 `cx.execute(sql, args)?` runs any statement and tells what came of it: `rows`, the `count`, and the `code` that says what it was, such as `pgsys.SPI_OK_INSERT`. `columns()?` gives the names and types of the columns, also if there are no rows. `r.tuple()?` gives a row whole, as a `pgood.Tuple`, whose `text(c)?` prints a value of any type. The last two need `pgsys.Raw`.
 
+## Procedures that commit
+
+A function runs within the statement that calls it. A procedure can end the transaction and begin the next one, so that a long work is done in parts:
+
+```blood
+/// Deletes old lines, a thousand at a time.
+@pg.fn(procedure)
+pub fn expire(mut p: pgood.Procedure, days: i32) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    loop {
+        let n = p.cx().run("delete from line where id in (select id from line where age > $1 limit 1000)", (days,))?
+        if n == 0 { return }
+        p.commit()?
+    }
+}
+/// Copies the names of things, and commits after each hundred.
+@pg.fn(procedure)
+pub fn copy_names(mut p: pgood.Procedure) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let c = p.cursor("select name from thing order by name", ())?
+    defer c.close()
+    loop {
+        let rows = c.fetch(p, 100)?
+        if rows.is_empty() { return }
+        for r in rows { let _ = p.cx().run("insert into copied values ($1)", (r.get<pgood.Text>(1)?,))? }
+        p.commit()?
+    }
+}
+```
+
+<!-- with:
+@pg.test(isolated) pub fn in_parts() needs { pgood.testing.Sessions } fails { pgood.Error } {
+    let s = pgood.testing.session()?
+    s.run("create table line as select i as id, i % 10 as age from generate_series(1, 5000) i; create table thing as select 'n' || i as name from generate_series(1, 250) i; create table copied (name text)")?
+    s.run("call expire(4)")?
+    assert s.value("select count(*) from line")? == "2500"
+    s.run("call copy_names()")?
+    assert s.value("select count(*) || ' ' || count(distinct xmin::text) from copied")? == "250 3"
+    assert s.error("begin; call expire(2)")?.sqlstate() == "2D000"
+}
+-->
+
+- **`mut p: pgood.Procedure` is only for a procedure that commits**, and `pgood check` refuses it elsewhere. A procedure that does not takes a `pgood.Context`, as a function does. Both are made with `@pg.fn(procedure)`, return nothing, and are called with `call expire(30)`.
+- **`p.cx()`** is the context to ask queries in. All that you read there ends with the transaction, and the compiler refuses to use it later. What you need longer, own: numbers, `t.as_str()?.to_owned()`, a `Vec`. The arguments stay.
+- **`p.commit()?` and `p.rollback()?`** begin the next transaction at once. `p.commit_and_chain()?` and `p.rollback_and_chain()?` give it the same isolation level.
+- **`p.cursor(sql, args)?`** lives past a commit, as `for r in select ..` does in PL/pgSQL. One from `p.cx().cursor` does not. The first commit reads all rows that are left, and Postgres keeps them, on disk if they are many.
+- **`p.call(sql, args)?`** is for a `call` or `do` that may commit itself, and for what must come first in a transaction: `p.call("set transaction isolation level serializable", ())?`. What a procedure gives back in `inout` parameters is not read.
+- **Where a procedure may commit** is up to its caller: when `call` is a statement of its own, or in a procedure or `do` block for which the same holds. Within `begin`, from a function, in a block with `exception`, or in the block of `with_setting`, `p.commit()` is an error (2D000).
+- **A commit can fail**, as with a deferred constraint. Then all since the last commit is undone. If you catch the error and hand it to `pgood.recover`, the procedure goes on in a new transaction, and its cursors do too. Without that the error ends the procedure. After any other error of Postgres, go on only [in a subtransaction](server.md#going-on-after-an-error), which must be over when you commit.
+- **What you opened with `pgapi`**, such as a table, must be closed before a commit. Postgres closes it, and the compiler does not see that. After a commit, ask for `p.cx()` before you call a function of `pgapi`: many need the snapshot that it takes.
+
 ## What a query sees
 
 It depends on how you declare your function, as in PL/pgSQL:
@@ -149,7 +198,7 @@ It depends on how you declare your function, as in PL/pgSQL:
 
 - An error in a query is an error of your function, and ends the statement that called it. To go on, wrap the query in a subtransaction: [Going on after an error](server.md#going-on-after-an-error), and the example [`attempt`](../examples/attempt). What the query wrote is undone, what was before it stays. This is what `begin .. exception` does in PL/pgSQL.
 - Rows that you read before or in the subtransaction can still be used after it was rolled back.
-- `commit`, `rollback`, and `copy` to or from the client are refused, as in every function.
+- `commit` and `rollback` are refused as text of a query: see [Procedures that commit](#procedures-that-commit). So is `copy` to or from the client.
 - A long query can be cancelled, and that ends your function whatever it does with the error.
 
 ## How long a value is there

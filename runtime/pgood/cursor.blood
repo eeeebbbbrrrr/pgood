@@ -14,6 +14,7 @@ pub linear struct Cursor { priv name: str, priv batch: u64, priv at: view Contex
 
 /// Opens a cursor for a query that reads. It sees what was written before this, and nothing that is written later. It does not see
 /// the transition tables of a trigger: `rows` does.
+/// It ends with the transaction: a procedure that commits meanwhile takes `p.cursor`.
 pub fn Context.cursor<A: Arguments>(cx: Context, sql: view str, args: A) -> Cursor from { cx } needs { Spi, Mem } fails { Error } { Spi.open(cx, sql, given(cx, args)?, false)? }
 /// The same, for `fetch_back`, `move_by` with less than 0, and `move_to`. Postgres may have to keep all rows for it.
 pub fn Context.scroll_cursor<A: Arguments>(cx: Context, sql: view str, args: A) -> Cursor from { cx } needs { Spi, Mem } fails { Error } { Spi.open(cx, sql, given(cx, args)?, true)? }

@@ -111,7 +111,7 @@ An annotated item must be `pub`: glue lives in another package, and Blood hides 
 | `search_path: "..."` | none | Emitted as `SET search_path = ...`. |
 | `support: path` | none | A planner support function. Adds a dependency. |
 | `returns: "sql type"`, `returns_table: "a, b"` | from the result type | |
-| `procedure` | off | `CREATE PROCEDURE`; result must be `()`. |
+| `procedure` | off | `CREATE PROCEDURE`; result must be `()`. Only with it can a parameter be a `pgood.Procedure`, which commits (05, section 3). |
 | `requires: [path]` | none | Extra ordering edges. |
 | `sql: "..."`, `sql: false` | generated | Replaces or omits the statement. The C entry still exists. |
 

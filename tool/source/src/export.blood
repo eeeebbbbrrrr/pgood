@@ -2,6 +2,8 @@
 /// something ignored in silence.
 namespace source
 
+/// What a procedure takes that commits.
+pub const PROCEDURE: str = "pgood.Procedure"
 /// For a `mut` parameter that is an argument of SQL.
 pub const OWN_COPY: str = "an argument belongs to Postgres: write `move`, which gives the function a copy of its own, and change that"
 
@@ -173,7 +175,13 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
             .LogHook }
     }
     for p in s.params {
-        if p.mode == .Mut && !p.ty.text.starts_with("pgood.Cache<") && !p.ty.text.starts_with("pgood.Session<") && p.ty.text != BENCH { fail wrong(p.span, UNFIT, OWN_COPY) }
+        if p.mode == .Mut && !p.ty.text.starts_with("pgood.Cache<") && !p.ty.text.starts_with("pgood.Session<") && p.ty.text != BENCH && p.ty.text != PROCEDURE { fail wrong(p.span, UNFIT, OWN_COPY) }
+        if p.ty.text == PROCEDURE {
+            if e.role != .Function || !n.has("procedure") { fail wrong(p.span, UNFIT, "only a procedure can commit: write `@pg.fn(procedure)`. A function takes a `pgood.Context`") }
+            if n.has("security_definer") || !n.text("search_path").is_empty() { fail wrong(p.span, CONTRADICTION, "Postgres lets no procedure commit that is `security_definer` or has a `search_path`. Take a `pgood.Context`, or write the schemas into the queries") }
+            if s.params.any({ x => x.ty.text == "pgood.Context" || x.ty.text == "pgapi.MemoryContext" }) { fail wrong(p.span, CONTRADICTION, "a `$PROCEDURE` has the context: `${p.name}.cx()`. What is read in another one would not end with the transaction") }
+            if (s.params.find { x => x.ty.text.contains("pgood.Any") }) is .Some(x) { fail wrong(x.span, UNFIT, "a procedure that commits takes no `pgood.Any`: its value can be stored in a table that changes meanwhile") }
+        }
         e.params.push(p.clone())
     }
     e.result = s.result.clone()

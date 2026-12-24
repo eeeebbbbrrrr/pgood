@@ -90,3 +90,8 @@ test "what a function keeps is taken out for the call, and put back however it e
     assert g.blood.contains("let h0_: pgood.Held<a.Model> = pgood.cached(std.ffi.MutPtr.from_raw<pgsys.FmgrInfo>(site_), 0, Parked.dropper().raw())?; let c0_ = pgood.Cache { value: h0_.take(), home: pgood.home_of(site_) }; defer h0_.put(move c0_.value); a.f(mut c0_, pgood.lent(pgood.text_in(cx_, a0, a0_1)?))")
     assert g.blood.contains("0 => { let h: pgood.Held<a.Model> = pgood.Held.at(p); h.drop() }") && g.c.contains("PGOOD_CALLBACK(pgood_drop((uint64) p));")
 }
+test "a procedure that commits gets what ends with the call, and arguments that are not stored elsewhere" {
+    let g = made("namespace a\n@pg.fn(procedure) pub fn f(mut p: pgood.Procedure, a: Option<pgood.Text>) { }\n@pg.fn pub fn g(a: pgood.Text) { }")
+    assert g.blood.contains("let p_ = pgood.procedure(f_)?; defer p_.ended(); a.f(mut p_, ")
+    assert g.c.contains("PG_ARGISNULL(0) ? 0 : (uint64) PG_DETOAST_DATUM_PACKED(PG_GETARG_DATUM(0))") && g.c.contains("pgood_fn_g((uint64) PG_GETARG_DATUM(0))")
+}

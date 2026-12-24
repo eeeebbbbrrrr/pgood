@@ -129,7 +129,7 @@ priv fn fixed_length(t: str) -> Option<(str, i32)> {
 pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool, keep: bool) -> Option<Taken> {
     if typ == "pgood.Context" { return .Some(Taken { value: "cx_" }) }
     if typ == "pgapi.MemoryContext" { return .Some(Taken { value: "pgapi.MemoryContext.lent(cx_, cx_.raw())" }) }
-    if kept_type(typ).is_some() || typ == CALL || typ == COLLATION { return .Some(Taken {}) }          // Glue.passed knows more
+    if kept_type(typ).is_some() || typ == CALL || typ == COLLATION || typ == source.PROCEDURE { return .Some(Taken {}) }          // Glue.passed knows more
     let own = inside(typ, "Option<", ">")
     let t = unviewed(own ?? typ)
     if t.starts_with("Option<") { return .None }

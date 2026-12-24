@@ -1,0 +1,8 @@
+namespace wrong
+
+@pg.fn(procedure) pub fn never_ended(mut p: pgood.Procedure) needs { pgood.Commit, pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let c = p.cursor("select 1", ())?
+    p.commit()?
+}
+
+// check src/wrong.blood:4:13: linear value `c` must be consumed before scope exit; a `linear` value must be consumed exactly once: pass it on to the function that consumes it (`close(move x)`, `send(move x)`), or return it [linear_not_consumed]

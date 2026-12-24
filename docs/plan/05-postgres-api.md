@@ -73,9 +73,9 @@ Two more exist only at some roots:
 | Service | Provided to |
 |---|---|
 | `TopXact` | worker mains: start and commit top-level transactions |
-| `ProcXact` | functions called by `CALL` in a non-atomic context: commit and roll back |
+| `Commit` | procedures with a parameter `mut p: pgood.Procedure`: commit and roll back (section 3) |
 
-`needs { pgood.TopXact }` in an SQL function is a compile error, where C gives a runtime failure.
+`needs { pgood.TopXact }` in an SQL function is a compile error, where C gives a runtime failure. So is a `pgood.Procedure` as a parameter of a function. Whether a procedure may commit in one call is up to its caller, and only Postgres knows it.
 
 ### 2.2 What each entry provides
 
@@ -251,10 +251,22 @@ Where the time of 100,000 rows goes (`perf`, amd): about 3.5 ms of C's and 4 of 
 | `cx.execute(sql, args)?` | an `Outcome`: rows, count, SPI's code, and `columns()?` also without rows |
 | `r.tuple()?` | the row as a `pgood.Tuple` |
 | transition tables | no API, for `value`, `rows`, `run`, `execute` and kept plans. Glue gives a trigger function the layer `Spi.Within(event, false)`, which registers them with each connection that it opens. A kept plan is found by the trigger's table too, because the same text over another table has other columns. A cursor does not see them: since 15.20, 16.16, 17.12 and 18.7, `SPI_finish` closes every portal that belongs to such a connection (`DropQueryEnvPortals`), because the tables end with it (RAN on 18.7 and 19.0: the portal was gone; before, it read freed memory unless one took care). The error 42P01 has a hint that names `rows` |
+| `mut p: pgood.Procedure` with `p.cx()`, `p.commit()?`, `p.rollback()?`, and both `_and_chain` | commit in procedures, below |
+| `p.cursor(sql, args)?` | a linear `HeldCursor` with `fetch` and `close`, for a loop that commits. Its portal is pinned, as PL/pgSQL does for `for r in select`, so `SPI_commit` keeps its rows |
+| `p.call(sql, args)?` | `call` and `do` that may commit themselves, and `set transaction` |
 
-Planned: commit in procedures.
+The compiler refuses these, in `query_rows.blood` and `cursors.blood` of [`wrong`](../../tool/testing/live/wrong): a row after its context was deleted, a text after a reset, a text kept outside `cx.scratch`, a value of a child context that is returned, and a query in a function that does not say `needs { pgood.Spi }`. Also a batch that is read after the next fetch, after the cursor moved or was closed, a cursor that is never ended, and a text kept outside the block of `cx.each`. For procedures, `commits.blood`, `held_cursors.blood` and `procedures.blood`: a row, a text, a context or a batch that is used after a commit, a cursor of `p.cx()` across one, a held cursor that is never ended, and a `pgood.Procedure` in a function.
 
-The compiler refuses these, in `query_rows.blood` and `cursors.blood` of [`wrong`](../../tool/testing/live/wrong): a row after its context was deleted, a text after a reset, a text kept outside `cx.scratch`, a value of a child context that is returned, and a query in a function that does not say `needs { pgood.Spi }`. Also a batch that is read after the next fetch, after the cursor moved or was closed, a cursor that is never ended, and a text kept outside the block of `cx.each`.
+Commit in procedures, compared with the same procedure in PL/pgSQL where that can do the same (`commits.blood` of [`runtime/tests`](../../runtime/tests)):
+
+- **What is unsafe after a commit** is a value that is still stored elsewhere (nobody keeps its table), an ordinary cursor, a relation or lock, and a snapshot. The first two borrow from `p`, and what ends a transaction takes `mut p`, so the compiler refuses them. Numbers, Blood's own memory, `Cache`, `Session` and kept plans stay, and nothing refuses them.
+- **Arguments are fetched whole at the start**, so they outlast the commit without borrowing from `p`. `pgood.Any` is refused, because its type is known only at run time. The context of the transaction is made the current one by the first `p.cx()` and not before: fields of a composite are copied into the current context while the arguments are read, and the first version lost them at the first commit.
+- **`p.cx()` is emptied at each commit**, so a loop does not grow: after 1000 commits with 10 kB each, a session has the memory that it had after 500, to within 100 kB.
+- **There is no snapshot after a commit.** `p.cx()` takes one. `p.call` does not, because `set transaction` must come first.
+- **A commit that fails can be caught**, which PL/pgSQL cannot do. The next transaction has begun, and held cursors go on, unless it was the cursor's own query that failed: then it is gone (34000). `PersistHoldablePortal` fails before Postgres has forgotten the snapshot of the CALL, so PGOOD clears `portalSnapshot`. Without that a server with assertions stops at the next query.
+- **A commit within `with_setting` is refused** (2D000), also one of a procedure that is called there. It would end the level of settings, which `with_setting` then ends again: a server with assertions stopped.
+- **Not refused when compiling: a relation, lock or snapshot that was opened with `pgapi`.** Those handles borrow nothing. Refusing them needs a context or a `Procedure` in each function of `pgapi` that opens something. The page for authors says to close them before.
+- **An error in a subtransaction** that is open after a commit leaves it open, as before one (02, section 4.3).
 
 Decisions:
 
@@ -282,7 +294,7 @@ Every function of `spi.h` and `spi_priv.h`, in 15 to 19:
 | `SPI_modifytuple` | `pgood.Tuple`, in triggers |
 | `SPI_getrelname`, `SPI_getnspname` | `pgood.Trigger`, and `pgapi` for any relation |
 | the parameter `tcount` of the functions that execute | `cx.value` asks for one row. No option for the author: `limit` in the SQL says it, where the planner sees it too, and `c.fetch(n)` of a cursor takes some at a time |
-| `SPI_execute_extended`, `SPI_execute_plan_extended` | API-4b: only for `allow_nonatomic`, in procedures. Its receiver of rows would run the author's code inside SPI; a cursor does that better |
+| `SPI_execute_extended`, `SPI_execute_plan_extended` | `p.call` uses the first, for `allow_nonatomic`. Its receiver of rows would run the author's code inside SPI; a cursor does that better |
 | `SPI_execute_snapshot` | not planned: for foreign keys, with snapshots of the caller |
 | `SPI_prepare`, `SPI_keepplan`, `SPI_execute_plan`, `SPI_freeplan`, `SPI_plan_is_valid`, `SPI_getargcount`, `SPI_getargtypeid` | `cx.prepared`. An author has the plan itself never in hand |
 | `SPI_saveplan` | not needed: it copies a plan where `SPI_keepplan` moves it |
@@ -291,13 +303,12 @@ Every function of `spi.h` and `spi_priv.h`, in 15 to 19:
 | `SPI_plan_get_plan_sources`, `SPI_plan_get_cached_plan` | not planned: the inside of a plan, for PL/pgSQL's short cuts |
 | `SPI_cursor_open`, `SPI_cursor_open_with_args`, `SPI_cursor_find`, `SPI_cursor_fetch`, `SPI_cursor_move`, `SPI_scroll_cursor_fetch`, `SPI_scroll_cursor_move`, `SPI_cursor_close` | `cx.cursor`, `cx.scroll_cursor`, `cx.find_cursor`. **From 15.20, 16.16, 17.12, 18.7 and 19.0 on, `SPI_finish` closes every cursor of a connection that has transition tables** (`DropQueryEnvPortals`); with older ones it stays open and points at tables that are gone. So a cursor never sees them, in any version |
 | `SPI_register_trigger_data`, `SPI_register_relation`, `SPI_unregister_relation` | `Spi.Within` uses the first, which calls the second. The third: not needed, the connection ends with the call |
-| `SPI_connect_ext`, `SPI_commit`, `SPI_commit_and_chain`, `SPI_rollback`, `SPI_rollback_and_chain`, `SPI_inside_nonatomic_context` | API-4b: procedures |
+| `SPI_connect_ext`, `SPI_commit`, `SPI_commit_and_chain`, `SPI_rollback`, `SPI_rollback_and_chain`, `SPI_inside_nonatomic_context` | `pgood.Procedure`. The last is not needed: SPI itself refuses |
 | `SPI_start_transaction` | not needed: it has been empty since 11 |
 | `SPI_push`, `SPI_pop`, `SPI_push_conditional`, `SPI_pop_conditional`, `SPI_restore_connection` | not needed: empty, and gone in 17 |
 
 What is known for the planned parts:
 
-- **Commit in procedures.** What was read before a commit cannot be used after it. If a procedure gets its context as `mut cx` and commits with a service operation that takes `mut cx`, the compiler refuses rows from before, because a service operation ends borrows there (section 1).
 - **Kept plans follow their types.** The values of a query are of Postgres's own types, whose numbers never change. If a type of an extension becomes possible as a value, its OID is part of what a plan is found by, so a type that was dropped and made again gets a plan of its own.
 
 ## 4. Settings
@@ -946,7 +957,7 @@ The generated parts are RULES items in 07. IDs that covered them keep their numb
 | API-2 | Failures of entries with state | RUNTIME-W7, TOOLING-11 | **done** without a harness: failures and traps in entries with state are tested in `traps`, `keeping`, `states` and `crossing` of [`runtime/tests`](../../runtime/tests/), and 100,000 values are each dropped once |
 | API-3 | Glue for callback tables | CODEGEN-W5, RULES-W7 | **done** as layers, in place of companions: a misspelled hook, a table with a member missing and a state of the wrong type are told at the author's line ([`wrong`](../../tool/testing/live/wrong/)) |
 | API-4 | SPI: queries with typed parameters, typed columns, statements that write | RUNTIME-W5, TYPES-W4 | the programs of the section 3 table that concern rows are refused, each for its reason; insert then count is right in a volatile function; `survey`, `expire` and `attempt` use it without `pgsys.Raw` for their queries |
-| API-4b | The rest of SPI: plans, also kept ones, cursors, results with columns known only at run time, transition tables, commit in procedures | API-4 | each function of `spi.h` has something that covers it, or a reason; a kept plan survives drop and recreate of its type; rows of an earlier batch, or from before a commit, are refused when compiling |
+| API-4b | The rest of SPI: plans, also kept ones, cursors, results with columns known only at run time, transition tables, commit in procedures (**done**) | API-4 | each function of `spi.h` has something that covers it, or a reason; a kept plan survives drop and recreate of its type; rows of an earlier batch, or from before a commit, are refused when compiling |
 | API-5 | Settings **Done** | CODEGEN-W5 | all types against `pg_settings`, contexts, check functions and `with_setting`; survives a failed load, the postmaster and parallel worker startup (`runtime/tests/src/settings.blood`) |
 | API-6 | Hooks | RULES-W6, RUNTIME-W9 | **done**, with one form in place of four modes: a layer calls `h.next()` or `h.skip()`. `tool/bindgen/tests` has a layer for each hook, from one source for five majors. Two libraries in one session are RUNTIME-W13 |
 | API-7 | Triggers first; then workers, `transaction`, latches | CODEGEN-W5, RUNTIME-W6, TYPES-W7 | a worker recovers from 10,000 failed transactions without growth; restart after a trap; `triggers` example passes |

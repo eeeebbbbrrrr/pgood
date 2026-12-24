@@ -48,3 +48,9 @@ test "what a file says for all its functions" {
     let said = [std.text.join([if a.value is .Name(w) { w.clone() } else { "" } for a in i.notes[0].args], " ") for i in f.items]
     assert said == ["immutable parallel_safe", "immutable parallel_safe", "volatile parallel_safe", "procedure", "immutable parallel_safe"]
 }
+test "who can commit" {
+    assert exported("namespace a\n@pg.fn(procedure) pub fn f(mut p: pgood.Procedure, n: i32) { }\n@pg.fn(procedure) pub fn g(p: pgood.Procedure) { }").len() == 2
+    assert refused("@pg.fn pub fn f(mut p: pgood.Procedure) { }") == "2:17 only a procedure can commit: write `@pg.fn(procedure)`. A function takes a `pgood.Context`"
+    assert refused("@pg.fn(procedure, security_definer, search_path: \"a\") pub fn f(mut p: pgood.Procedure) { }").contains("Postgres lets no procedure commit")
+    assert refused("@pg.fn(procedure) pub fn f(cx: pgood.Context, mut q: pgood.Procedure) { }").contains("has the context: `q.cx()`")
+}

@@ -12,7 +12,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Context.bytea_builder(cx: Context, room: u64) -> ByteaBuilder` ?: The same for bytes: `room` is a guess at their number.
 - `Context.new_array<T: Shaped + Flat + Copy>(cx: Context, n: u64) -> NewArray<T>` ?: An array of `n` elements to write in place, for a type of a fixed size.
 - `Context.function(cx: Context, name: view str) -> Function` ?: `name` is written as in `'..'::regprocedure`, with the types of the arguments: `"lower(text)"`. Without a schema, the `search_path` decides. A function that returns a set, an aggregate and a procedure are refused: they need SPI.
-- `Context.cursor<A: Arguments>(cx: Context, sql: view str, args: A) -> Cursor` ?: Opens a cursor for a query that reads. It sees what was written before this, and nothing that is written later. It does not see the transition tables of a trigger: `rows` does.
+- `Context.cursor<A: Arguments>(cx: Context, sql: view str, args: A) -> Cursor` ?: Opens a cursor for a query that reads. It sees what was written before this, and nothing that is written later. It does not see the transition tables of a trigger: `rows` does. It ends with the transaction: a procedure that commits meanwhile takes `p.cursor`.
 - `Context.scroll_cursor<A: Arguments>(cx: Context, sql: view str, args: A) -> Cursor` ?: The same, for `fetch_back`, `move_by` with less than 0, and `move_to`. Postgres may have to keep all rows for it.
 - `Context.find_cursor(cx: Context, name: view str) -> Cursor` ?: An open cursor by its name, such as a `refcursor` that a function in PL/pgSQL gave: an argument that is a `view str`. If there is none, that is an error (34000).
 - `Context.each<A: Arguments>(cx: Context, sql: view str, args: A, body: (Row) -> () fails E)` ?: Calls `body` with each row of a query, of which only some are in memory at a time. A row is there until `body` returns.
@@ -433,6 +433,24 @@ out.finish()
 - `count: u64`: How many rows it gave or changed.
 - `code: i32`: What it was: `pgsys.SPI_OK_SELECT`, `pgsys.SPI_OK_INSERT_RETURNING`, `pgsys.SPI_OK_UTILITY` and so on.
 - `Outcome.columns(move o: Outcome) -> Vec<Column>` ?: The names and types of the columns, also if there is no row. None if the statement gives no rows.
+
+## Procedures that commit
+
+**`pgood.Procedure`** What a procedure gets if it ends transactions. One that does not takes a `pgood.Context`, as any function.
+
+- `Procedure.cx(p: Procedure) -> view Context`: Where to ask queries and make values, until the transaction ends: `p.cx().rows("select ..", ())?`. To keep something longer, own it: a number, `t.as_str()?.to_owned()`, a `Vec`.
+- `Procedure.commit(mut p: Procedure)` ?: Commits, and begins the next transaction. If that fails, as with a deferred constraint, all since the last commit is undone, and the next transaction has begun as well. The caller decides whether this is allowed. It is not within `begin`, in a function, or in a block with `exception`: then it is the error 2D000.
+- `Procedure.rollback(mut p: Procedure)` ?: Undoes all since the last commit, and begins the next transaction. It is allowed where `commit` is.
+- `Procedure.commit_and_chain(mut p: Procedure)` ?: As `commit`. The next transaction has the same isolation level, and is as this one `read only` and `deferrable` or not.
+- `Procedure.rollback_and_chain(mut p: Procedure)` ?: As `rollback`, with a next transaction as after `commit_and_chain`.
+- `Procedure.call<A: Arguments>(mut p: Procedure, sql: view str, args: A)` ?: Runs a `call` or a `do` that may end transactions itself: `p.call("call clean($1)", (7i32,))?`. Also what must come first in a transaction: `p.call("set transaction isolation level serializable", ())?`. All else belongs to `p.cx().run`, which sees what others have committed meanwhile.
+- `Procedure.cursor<A: Arguments>(p: Procedure, sql: view str, args: A) -> HeldCursor` ?: Opens a cursor that lives past a commit. One from `p.cx().cursor` does not. The first commit or rollback reads all rows that are left, and Postgres keeps them, on disk if they are many. They are as they were when the cursor was opened.
+- `Procedure.ended(p: Procedure)`: The current context is again what it was before the call.
+
+**`pgood.HeldCursor`** A cursor that lives past a commit, as a `for` loop over a query does in PL/pgSQL. End it with `close`.
+
+- `HeldCursor.fetch(mut c: HeldCursor, p: Procedure, n: u64) -> [Row]` ?: The next `n` rows, or fewer at the end. They are there until the next `fetch`, and until the transaction ends.
+- `HeldCursor.close(move c: HeldCursor)`: Ends the query and frees its rows.
 
 ## Calling functions of SQL
 

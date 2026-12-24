@@ -86,6 +86,14 @@ priv fn with_ending(f: Fault, pgapi: str, w: Projected) -> Fault {
     Fault { more, ..f.clone() }
 }
 
+/// What to do about something that was read before a commit. Blood says only that it is still lent.
+priv fn with_commit(f: Fault) -> Fault {
+    if f.code != "live_view" || !([".commit()", ".rollback()", ".commit_and_chain()", ".rollback_and_chain()"].any { c => f.text.contains(c) }) { return f.clone() }
+    let more = [m.clone() for m in f.more if !m.starts_with("hint: ")]
+    more.push("hint: what comes from the `cx()` of a procedure ends with the transaction. Own what you need later, as with `.to_owned()`. A cursor that lives past a commit is `p.cursor(..)`, not `p.cx().cursor(..)`")
+    Fault { more, ..f.clone() }
+}
+
 /// `path:12:5` in three parts.
 priv fn place(s: str) -> Option<(str, u64, u64)> {
     let parts = s.split(":")

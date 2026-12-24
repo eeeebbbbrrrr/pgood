@@ -316,7 +316,7 @@ priv fn blood(p: Project, w: Projected, m: Plan, b: Bindings, ws: str, args: Vec
         for f in base.files_in("$ws/pgsys/src") catch { _ => [] } { if f.starts_with("pgapi") { pgapi.push(base.read("$ws/pgsys/src/$f")?) } }
         all = [with_wanted(with_call(with_ending(f, pgapi, w), pgapi), pgapi, w.text(f.file)) for f in all]
     }
-    fail Faults { all }
+    fail Faults { all: [with_commit(f) for f in all] }
 }
 
 /// Reads all of the author's code, also what nothing calls. Compiles nothing.

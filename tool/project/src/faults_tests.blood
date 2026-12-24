@@ -75,3 +75,9 @@ test "pgapi's parts have no names for the author" {
     std.test.expect(faults_in(bad, "q", "", p)[0].why, "pgapi.Backend has no `nothing`: `pgood show nothing` lists the names like it")
     assert whole_names("pgapi.Transaction_12 pgapi.Transaction_x pgapi.Fields_1") == "pgapi.Transaction pgapi.Transaction_x pgapi.Fields"
 }
+fn commit_told(code: str, text: str) -> str { std.text.join(with_commit(Fault { more: ["hint: finish it", "note"], ..fault("a", 1, 1, code, "why", text) }).more, "\n") }
+test "what was read before a commit has a hint of its own" {
+    assert commit_told("live_view", "    p.commit()?").contains("`p.cursor(..)`") && !commit_told("live_view", "    p.commit()?").contains("finish it")
+    assert commit_told("live_view", "    p.rollback_and_chain()?").starts_with("note\nhint: what comes from")
+    assert commit_told("live_view", "    v.push(1)") == "hint: finish it\nnote" && commit_told("type_mismatch", "    p.commit()?") == "hint: finish it\nnote"
+}

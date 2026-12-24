@@ -45,6 +45,8 @@ namespace geo
 | rows | | a last parameter `row: T -> () fails E`, or a tuple `(A, B) -> ..` with `returns_table: "a, b"` |
 | `bit`, `varbit`, `path`, `polygon`, multiranges, types of other extensions | `pgsys.Datum` with `@pg.arg(type: "varbit")`, for the functions of Postgres | `pgsys.Datum` with `@pg.fn(returns: "varbit")` |
 
+**A procedure** has `@pg.fn(procedure)` and returns nothing. It takes the same parameters. Only if it commits, it takes a `mut p: pgood.Procedure` in place of a `pgood.Context`: [Procedures that commit](queries.md#procedures-that-commit).
+
 **Arguments are lent.** A text, a list or a row stays where Postgres has it, and its texts too, also in an `Option`, an array, a composite or a type of your own. Reading one copies no text. (A value that Postgres keeps outside its row is fetched, once.) You write nothing for that, and Blood refuses to change or keep what is lent. To do that, make a copy, in one of two ways:
 
 - `s.clone()`, where it is needed.

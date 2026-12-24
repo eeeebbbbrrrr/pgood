@@ -32,7 +32,7 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
     // The typed bindings are there for those who say that they need them.
     for s in ["pgapi.Transaction", "pgapi.Backend", "pgapi.Fields"] { if all.any({ i => signature(i).needs.contains(s) }) { g.typed.push(", $s") } }
     let define = g.add_settings(settings, library)
-    if all.any({ i => signature(i).needs.contains("pgood.Spi") }) { g.typed.push(", pgood.Spi.Live") }
+    for s in ["pgood.Spi", "pgood.Commit"] { if all.any({ i => signature(i).needs.contains(s) }) { g.typed.push(", $s.Live") } }
     let hook = items.any { i => i.role == .LogHook }
     if !more.entries.is_empty() { g.services.push(", Joined"); g.blood.push(more.blood); g.c.push(more.c); g.layers = more.layers.clone() }
     for (head, around, body) in more.entries {
@@ -170,6 +170,11 @@ priv fn Owns.outlasts(o: Owns, typ: str) -> bool {
     let t = unviewed(inside(typ, "Option<", ">") ?? typ)
     t == "str" || t == "[u8]" || t == "pgood.Context" || t == COLLATION || by_value(t).is_some() || handle(t).is_some() || o.in_pieces(t).is_some() || o.form(t) is .Some(.Laid { .. })
 }
+/// Whether a parameter of this type can be a place in another table, from which it is read later.
+priv fn Owns.can_be_elsewhere(o: Owns, typ: str) -> bool {
+    let t = unviewed(inside(typ, "Option<", ">") ?? typ)
+    t.starts_with("pgood.Array<") || o.in_pieces(t).is_some() || (handle(t).is_some() && t != "pgood.Name")
+}
 /// The parameters of an author's function: `params` and `types` of the export, in Blood and in C, `gives` and `before` what C
 /// passes, `args` what Blood calls the function with, `setup` what it does before. `nulls`: the parameters that must not be
 /// NULL, and when they are.
@@ -180,6 +185,8 @@ pub struct Passed { pub params: Vec<str> = [], pub types: Vec<str> = [], pub giv
 pub fn Glue.passed(mut g: Glue, space: str, all: Vec<source.Param>, from: u64, strict: bool, beside: bool) -> Passed fails { source.Problem } {
     let out = Passed {}
     let n = from
+    // After a commit nobody keeps a value that is stored elsewhere, so all of it is fetched before.
+    let commits = all.any { p => p.ty.text == source.PROCEDURE }
     for p in all {
         let typ = g.own.full(space, p.ty.text)
         if typ == source.BENCH {
@@ -198,6 +205,12 @@ pub fn Glue.passed(mut g: Glue, space: str, all: Vec<source.Param>, from: u64, s
             out.args.push("mut c${i}_")
             continue
         }
+        if typ == source.PROCEDURE {
+            out.params.push("f_: u64"); out.types.push("uint64"); out.gives.push("(uint64) fcinfo")
+            out.setup.push("let p_ = pgood.procedure(f_)?; defer p_.ended(); ")
+            out.args.push(if p.mode == .Mut { "mut p_" } else { "p_" })
+            continue
+        }
         if typ == CALL {
             out.params.push("f_: u64"); out.types.push("uint64"); out.gives.push("(uint64) fcinfo")
             out.args.push("std.ffi.MutPtr.from_raw(f_)")
@@ -213,7 +226,7 @@ pub fn Glue.passed(mut g: Glue, space: str, all: Vec<source.Param>, from: u64, s
 fail g.own.not_taken(typ, p.ty) }
         for w in 0..k.abi.len() { out.params.push("a$n${if w == 0 { "" } else { "_$w" }}: ${k.abi[w]}") }
         for c in k.c { out.types.push(c.clone()) }
-        for c in k.gives { out.gives.push(c.clone()) }
+        for c in k.gives { out.gives.push(if commits && g.own.can_be_elsewhere(typ) { c.replace("PG_GETARG_DATUM($n)", "PG_DETOAST_DATUM_PACKED(PG_GETARG_DATUM($n))") } else { c.clone() }) }
         out.before.push(k.before)
         out.args.push(if beside && typ == "str" && p.mode == .View && !p.viewed { owned(k.value, "false") } else { k.value.clone() })
         if k.fallible { out.fallible = true }
