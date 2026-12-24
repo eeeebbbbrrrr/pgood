@@ -1,4 +1,4 @@
-/// Reads one file of an author, and writes it as Blood sees it for one major (00, section 6.3).
+/// Reads one file of an author, and writes it as Blood sees it for one major.
 namespace source
 
 pub struct File { pub items: Vec<Item>, l: Lexed, runs: Vec<Run>, cuts: Vec<Cut> }

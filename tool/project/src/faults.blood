@@ -1,4 +1,4 @@
-/// Mistakes in the author's code, at the author's places (06, section 6.5).
+/// Mistakes in the author's code, at the author's places.
 namespace project
 
 /// `line` is as written, before aorta took the annotations out. `more`: hints and other places.

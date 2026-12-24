@@ -1,4 +1,4 @@
-/// SQL arrays (03 section 8). A parameter written `[f64]` is a view of the elements, and a result written `Vec<f64>` makes an
+/// SQL arrays. A parameter written `[f64]` is a view of the elements, and a result written `Vec<f64>` makes an
 /// array. `Array<T>` is for NULLs, for elements like `Text`, and for more than one dimension.
 namespace aorta
 

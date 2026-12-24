@@ -1,4 +1,4 @@
-/// The development servers of a checkout, one for each major: ~/.aorta/instances/NAME-ID/MAJOR (06, section 5.5).
+/// The development servers of a checkout, one for each major: ~/.aorta/instances/NAME-ID/MAJOR.
 /// Each has its own image, data, log and port, so two checkouts of one extension never see each other.
 namespace postgres
 

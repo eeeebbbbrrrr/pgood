@@ -1,4 +1,4 @@
-/// Settings, which Postgres's own code calls GUCs (05 section 4). Your own are a service with `@pg.settings`. This changes any setting
+/// Settings, which Postgres's own code calls GUCs. Your own are a service with `@pg.settings`. This changes any setting
 /// for a while:
 ///
 ///     aorta.with_setting("work_mem", aorta.mb(64)) { sort_it()? }?

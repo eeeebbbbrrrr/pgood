@@ -1,5 +1,5 @@
 /// Misuse of Postgres that the compiler has to refuse, with the reason above each function. `package_tests.blood` compiles
-/// this file. The numbers are those of section 6 of docs/plan/07-rules-and-pgapi.md.
+/// this file.
 namespace refused
 
 // 1. a relation used after table_close: use_after_move
@@ -200,7 +200,7 @@ pub fn left_locked(mut b: pgapi.Buffer) needs { pgapi.Backend } fails { aorta.Er
 // no relation, for a function that reads through it before it asks: type_mismatch
 pub fn no_relation() needs { pgapi.Transaction } fails { aorta.Error } { pgapi.Transaction.ReleaseBuffer(move pgapi.Transaction.ReadBufferExtended(.None, 0, 0, 0, .None)?) }
 
-// What a result still depends on: 4.1.2 of docs/plan/07-rules-and-pgapi.md.
+// What a result still depends on.
 
 // a list used after it grew, and perhaps moved: use_after_move
 pub fn list_before_it_grew(cx: view pgapi.MemoryContext) -> i32 needs { pgapi.Backend } fails { aorta.Error } {

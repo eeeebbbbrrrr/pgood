@@ -1,4 +1,4 @@
-/// Runs @pg.bench functions, for `aorta bench` (06, section 11).
+/// Runs @pg.bench functions, for `aorta bench`.
 namespace testing
 
 /// Times of one round in picoseconds: the middle one of all samples, and the quarter below and above it.

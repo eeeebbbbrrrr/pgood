@@ -1,4 +1,4 @@
-/// Values that outlive a call (02 section 6.4), used the way that generated code does: taken out for the call, and put back.
+/// Values that outlive a call, used the way that generated code does: taken out for the call, and put back.
 namespace runtime_tests
 
 /// Owns memory of Blood's. `gone` is the address of a counter: how often one was dropped by Postgres.

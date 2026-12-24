@@ -1,4 +1,4 @@
-/// The order of the script (04, section 8.2).
+/// The order of the script.
 namespace schema
 
 /// The nodes of a cycle: each needs the next, and the last needs the first.

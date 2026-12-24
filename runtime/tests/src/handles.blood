@@ -1,4 +1,4 @@
-/// What stands behind a handle can be written, and C can change it (03 section 13.1). Only a release build can get this wrong,
+/// What stands behind a handle can be written, and C can change it. Only a release build can get this wrong,
 /// and only where the compiler does not see where the handle came from, so none of these is inlined. They read and write
 /// the whole struct: LLVM loses sight of the handle when an offset is added to its address.
 namespace runtime_tests

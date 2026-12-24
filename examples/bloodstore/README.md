@@ -1,6 +1,6 @@
 # bloodstore
 
-A map from text to text as a type, like `hstore`, with its functions and operators. A query moves over by changing the name of the type. This is the largest example, and it is still growing: [the plan](../../docs/plan/08-bloodstore.md).
+A map from text to text as a type, like `hstore`, with its functions and operators. A query moves over by changing the name of the type. This is the largest example.
 
 ```text
 select 'color=>red, size=>10'::bloodstore || 'size=>12' as changed;

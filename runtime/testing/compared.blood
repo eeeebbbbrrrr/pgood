@@ -1,6 +1,6 @@
 /// What a failed `assert a == b` says of `a` and `b`. `aorta test` writes `assert aorta.testing.eq(a, b)` in its own copy
 /// of a test, and `needs { aorta.testing.Asserts }` in its signature, because Blood tells only the place of an assert
-/// outside its own tests (06, section 8.2). Each function is the operator that it is named for.
+/// outside its own tests. Each function is the operator that it is named for.
 namespace aorta.testing
 
 pub service Asserts { fn failed(a: str, b: str); }

@@ -1,4 +1,4 @@
-/// The commands for a checkout's development servers (06, section 5.5).
+/// The commands for a checkout's development servers.
 namespace aorta
 
 @derive(cli.Value, Eq) pub enum Mode { Smart, Fast, Immediate }

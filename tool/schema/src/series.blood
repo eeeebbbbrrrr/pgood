@@ -1,4 +1,4 @@
-/// `@pg.series`: a set that makes a row when Postgres asks for one (03, section 10.4). `start` takes the arguments of the SQL
+/// `@pg.series`: a set that makes a row when Postgres asks for one. `start` takes the arguments of the SQL
 /// function and returns the state, `next` returns a row or `.None` at the end.
 namespace schema
 

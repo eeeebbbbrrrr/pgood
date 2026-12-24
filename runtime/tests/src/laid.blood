@@ -1,4 +1,4 @@
-/// Types with @pg.type that are structs of views (03 section 9.2): each kind of field, in each way that Postgres stores a value.
+/// Types with @pg.type that are structs of views: each kind of field, in each way that Postgres stores a value.
 namespace runtime_tests
 
 pub struct NewTrail { pub id: i64, pub closed: bool, pub xs: Vec<f64>, pub steps: Vec<i32>, pub note: Option<str>, pub name: str }

@@ -1,4 +1,4 @@
-/// Types with @pg.type (03 section 9): what examples/version does not show.
+/// Types with @pg.type: what examples/version does not show.
 namespace runtime_tests
 
 /// Floats: `-0` equals `0`, and NaN equals NaN and comes last, as in Postgres.

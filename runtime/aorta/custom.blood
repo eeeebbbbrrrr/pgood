@@ -1,4 +1,4 @@
-/// Types that an author gives to SQL with `@pg.type` (03, section 9). The traits are what an author writes for one. The rest
+/// Types that an author gives to SQL with `@pg.type`. The traits are what an author writes for one. The rest
 /// is for generated code.
 ///
 ///     @pg.type @pg.ordered @pg.hashed

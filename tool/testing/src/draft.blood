@@ -1,4 +1,4 @@
-/// `aorta upgrade`: the script from one version to the next (04, section 11.4). What each version has comes from a server.
+/// `aorta upgrade`: the script from one version to the next. What each version has comes from a server.
 /// Nothing that could lose a user's data or objects is written as a statement: it becomes a comment, with DECIDE in it.
 namespace testing
 

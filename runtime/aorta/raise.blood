@@ -1,4 +1,4 @@
-/// How an error leaves Blood, and what a trap becomes (02, sections 2.4 and 4). Generated entry points call these.
+/// How an error leaves Blood, and what a trap becomes. Generated entry points call these.
 namespace aorta
 
 pub const OUT_OF_MEMORY: i32 = 8389

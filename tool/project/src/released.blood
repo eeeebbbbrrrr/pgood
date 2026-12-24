@@ -1,4 +1,4 @@
-/// Released versions and the scripts between them, as the author's project keeps them (04, section 11):
+/// Released versions and the scripts between them, as the author's project keeps them:
 ///   sql/released/geo--1.0.sql     the install script of a release; geo--1.0.pg17.sql if the majors differ
 ///   sql/geo--1.0--1.1.sql         the author's upgrade script; geo--1.0--1.1.pg17.sql for one major
 namespace project

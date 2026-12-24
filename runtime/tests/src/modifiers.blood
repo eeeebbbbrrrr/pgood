@@ -1,4 +1,4 @@
-/// Types with a modifier, as in `vec(3)` (03 section 9.3): one of each form in which a type is stored.
+/// Types with a modifier, as in `vec(3)`: one of each form in which a type is stored.
 namespace runtime_tests
 
 /// A struct of views, with a list, a text that can be missing, and a struct inside.

@@ -539,7 +539,7 @@ pub fn emit(headers_: headers.Model, facts: headers.Facts, bound: Map<str, bool>
 }
 
 /// What is in the struct of a handle, of which there are only views. The `Cell` tells the compiler that others change what is
-/// there: C, and writes through `raw()`. Without it a release build drops such a write (03 section 13.1).
+/// there: C, and writes through `raw()`. Without it a release build drops such a write.
 const BEHIND: str = "{ priv first: std.cell.Cell<u8> }"
 /// `x.get()` for all that points at a struct: a copy of the struct. That `x` is still there is all it takes, so it is safe.
 /// Pointers in the copy are as C has them, since no contract says how long they last.

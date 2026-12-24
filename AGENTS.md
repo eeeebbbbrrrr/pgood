@@ -2,13 +2,11 @@
 
 A framework and toolchain for writing PostgreSQL extensions in the Blood language.
 
-**Status: the tool works, and nothing is released yet.** What is done and what is not: `docs/plan/PLAN.md`.
+**Status: the tool works, and nothing is released yet.** Safe APIs for queries, settings and memory are there. For background workers, WAL, shared memory and access methods there are the generated bindings, and safe APIs around them come next.
 
 ## Where things are
 
-- [`docs/README.md`](docs/README.md): every document, with what it answers. To write an extension, read the first part of it; to change Aorta, the second.
-- `docs/plan/PACKAGES.md`: one-page outline of every part of the project. Start here to change Aorta.
-- `docs/plan/REQUIREMENTS.md`: what the maintainer asked for. Only the maintainer changes it.
+- [`docs/README.md`](docs/README.md): every document, with what it answers.
 - `tool/`: the command-line tools, in Blood. `tool/cli` is the command that authors use ([how to build and test it](tool/cli/README.md)); `tool/bindgen` generates bindings; `tool/macros` finds the types of its macros; `tool/analyze` infers how Postgres functions must be used; `tool/reread` lists the reviewed rules whose C code a new minor version changed.
 - `rules/`: how each Postgres function must be used. [`rules/SKILL.md`](rules/SKILL.md) is the process for reading more of them, for a new version of Postgres, and for a rule that is wrong.
 - `runtime/aorta`: the handwritten part of every extension. `runtime/testing` is added to test builds only, and `runtime/tests` is the project that tests the runtime.
@@ -29,7 +27,7 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
 
 - Mark a claim about Blood's behavior **VERIFIED** (with the source that shows it) or **ASSUMED**.
 - "Verified" from reading source is not the same as run. Say which.
-- Settle every assumption the design relies on with a probe before building on it.
+- Settle every assumption that the code relies on with a probe before building on it.
 - Never record a probe as passed unless it was compiled and run. Record the Blood version used.
 
 ## Testing
@@ -55,8 +53,8 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
 
 - A probe is a throwaway program that answers a question about how something works. Write one whenever reading is not enough.
 - Record the answer in the document that needs it, with the Blood version, then delete the probe. Never collect probes or rerun them.
-- If a probe contradicts the plan, fix the plan in the same commit. When a change to Blood is merged, update what the plan says about Blood.
-- Product code never lives with probes. A probe lives in a scratch directory, never in the repository; its finding goes into a spec.
+- If a probe contradicts a document, fix the document in the same commit.
+- Product code never lives with probes. A probe lives in a scratch directory, never in the repository; its finding goes into a document or a comment.
 
 ## Design rules
 
@@ -72,6 +70,7 @@ Blood is pre-alpha and changes quickly. Its guides can lag its compiler; the com
 - **No logic in C.** Only generated wrappers, generated entry points, and one small helper that catches a Postgres error. If a fix seems to need special-case C, the design is wrong.
 - **Cleanup after an error belongs to Postgres.** Do not repair Postgres's state.
 - Bind only what Postgres's headers declare or refer to. No lists of external libraries.
+- **Installing is one command, and everything is in `~/.aorta`.** Aorta changes nothing else on a user's machine.
 - No Rust, anywhere. The command-line tool and generators are written in Blood.
 - One extension source tree supports several Postgres majors.
 - No Postgres `ERROR` may `longjmp` across a live Blood frame.

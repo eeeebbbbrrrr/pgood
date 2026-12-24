@@ -1,6 +1,6 @@
 # analyze
 
-Reads the source of Postgres with clang and works out how each function must be used: who owns its result, what it borrows, what may be NULL, whether it raises errors, and what must be true before the call. It does the same for every hook and callback. The result is `rules/contracts.jsonl`, from which `bindgen` makes `pgapi`; see [sections 2.3 and 4 of the rules document](../../docs/plan/07-rules-and-pgapi.md#23-the-contracts-file). It runs when Aorta is developed, never on a user's machine.
+Reads the source of Postgres with clang and works out how each function must be used: who owns its result, what it borrows, what may be NULL, whether it raises errors, and what must be true before the call. It does the same for every hook and callback. The result is `rules/contracts.jsonl`, from which `bindgen` makes `pgapi`; see [`rules/SKILL.md`](../../rules/SKILL.md). It runs when Aorta is developed, never on a user's machine.
 
 ```sh
 cd tool && blood build analyze.main --release -o analyze.out
@@ -8,7 +8,7 @@ cd tool && blood build analyze.main --release -o analyze.out
 ./analyze.out ~/pg/18.6 --why table_open --evidence table_open
 ```
 
-Each `TREE` is a source tree in which `./configure --enable-cassert` and `make` have run, with the server installed in a directory of it (`TREE/*/bin/pg_config`). Give all majors at once, because they settle each other's guesses. `rules/contracts.jsonl` holds on macOS arm64 and Linux x86-64: run it on Linux first, on trees that were built there, and then on the Mac with `--also` and the file from Linux. Several minors of one major become one contract that is safe on all of them; give the older first ([a new minor](../../docs/plan/07-rules-and-pgapi.md#84-a-new-minor)). Each function about which two minors differ gets a line.
+Each `TREE` is a source tree in which `./configure --enable-cassert` and `make` have run, with the server installed in a directory of it (`TREE/*/bin/pg_config`). Give all majors at once, because they settle each other's guesses. `rules/contracts.jsonl` holds on macOS arm64 and Linux x86-64: run it on Linux first, on trees that were built there, and then on the Mac with `--also` and the file from Linux. Several minors of one major become one contract that is safe on all of them; give the older first ([a new minor](../../rules/SKILL.md#a-new-minor-of-postgres)). Each function about which two minors differ gets a line.
 
 | Option | Does |
 |---|---|

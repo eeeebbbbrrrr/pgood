@@ -1,4 +1,4 @@
-/// Errors from Postgres and from Blood, across calls in both directions (02, sections 2 to 4).
+/// Errors from Postgres and from Blood, across calls in both directions.
 namespace runtime_tests
 
 @pg.test

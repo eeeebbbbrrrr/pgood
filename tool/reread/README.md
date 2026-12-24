@@ -1,6 +1,6 @@
 # reread
 
-Lists the answers in `rules/reviewed.jsonl` that were read from other C code than a source tree of Postgres has. People and agents read a function once; the next minor version can change it. This runs when Aorta is developed, for each new minor ([the steps](../../docs/plan/07-rules-and-pgapi.md#84-a-new-minor)).
+Lists the answers in `rules/reviewed.jsonl` that were read from other C code than a source tree of Postgres has. People and agents read a function once; the next minor version can change it. This runs when Aorta is developed, for each new minor ([the steps](../../rules/SKILL.md#a-new-minor-of-postgres)).
 
 ```sh
 cd tool && blood build reread.main --release -o reread.out

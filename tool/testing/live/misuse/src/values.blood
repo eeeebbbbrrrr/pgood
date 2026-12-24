@@ -1,4 +1,4 @@
-/// What a function may do with its arguments, and what it must say in its signature (03).
+/// What a function may do with its arguments, and what it must say in its signature.
 namespace misuse
 
 // refused: cannot_mutate_immutable_borrow

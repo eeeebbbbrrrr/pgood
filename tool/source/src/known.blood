@@ -1,4 +1,4 @@
-/// Every annotation of the plan, where it may stand and what it takes (04, section 2.2; 05; 06, section 8.2).
+/// Every annotation of the plan, where it may stand and what it takes.
 namespace source
 
 /// One line for each: the name, the places, and the arguments with their types. `_` is a value without a key, and `+` lets it

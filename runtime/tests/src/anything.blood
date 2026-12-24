@@ -1,4 +1,4 @@
-/// Arguments of any type and of any number, and arrays whose length is in their type (03 section 10.2).
+/// Arguments of any type and of any number, and arrays whose length is in their type.
 namespace runtime_tests
 
 /// Each value with its type.

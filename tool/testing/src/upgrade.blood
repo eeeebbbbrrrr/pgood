@@ -1,4 +1,4 @@
-/// Whether `ALTER EXTENSION UPDATE` from a released version gives what `CREATE EXTENSION` of this one gives (04, section 11.5).
+/// Whether `ALTER EXTENSION UPDATE` from a released version gives what `CREATE EXTENSION` of this one gives.
 /// Both are done in one database, one after the other, in a transaction that is rolled back, and their catalogs are compared.
 namespace testing
 

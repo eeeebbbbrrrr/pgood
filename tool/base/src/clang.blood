@@ -1,4 +1,4 @@
-/// The C compiler (06, section 4.3).
+/// The C compiler.
 namespace base
 
 /// Blood gives it a kind of code that older ones cannot read.

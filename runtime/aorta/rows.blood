@@ -1,4 +1,4 @@
-/// Enums, composites, arrays of an author's own types, and sets (03 sections 7.6, 7.8 and 10.3). Only generated code calls
+/// Enums, composites, arrays of an author's own types, and sets. Only generated code calls
 /// these: it knows which SQL type a word has. An author sees Blood enums, structs and lists.
 namespace aorta
 

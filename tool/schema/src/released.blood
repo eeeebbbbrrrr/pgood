@@ -1,4 +1,4 @@
-/// What earlier versions of an extension have left behind (04, sections 6 and 11): the C names that their scripts use, and
+/// What earlier versions of an extension have left behind: the C names that their scripts use, and
 /// the ways that upgrade scripts lead.
 namespace schema
 

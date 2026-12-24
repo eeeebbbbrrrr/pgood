@@ -1,4 +1,4 @@
-/// The sweep (06, section 10): each test again and again, and each time another allocation fails. It is for aorta's own
+/// The sweep: each test again and again, and each time another allocation fails. It is for aorta's own
 /// tests, so no command has it; AORTA_FAULTS=postgres or =blood in the environment of `aorta test` asks for it.
 namespace testing
 

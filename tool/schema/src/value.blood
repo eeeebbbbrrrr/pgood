@@ -1,4 +1,4 @@
-/// How the types of an author's function cross: what C gives to Blood, and what Blood makes of it (03 section 3). C applies
+/// How the types of an author's function cross: what C gives to Blood, and what Blood makes of it. C applies
 /// Postgres's own argument macros, before any Blood frame exists. So a value that is stored elsewhere is fetched without a
 /// guard, as in a function written in C.
 namespace schema

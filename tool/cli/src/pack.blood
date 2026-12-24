@@ -1,4 +1,4 @@
-/// `aorta package`: an extension for people who do not have aorta (06, section 12.2).
+/// `aorta package`: an extension for people who do not have aorta.
 namespace aorta
 
 @derive(std.Json) priv struct PackedFile { path: str, sha256: str }

@@ -1,4 +1,4 @@
-/// The proof that C and Blood agree about every record, made when the wrappers compile (01, section 6.1).
+/// The proof that C and Blood agree about every record, made when the wrappers compile.
 ///
 /// Blood lays out a `@repr(C)` struct as C lays out the same declaration. So `layout.h` has each struct as `types.blood`
 /// declares it, spelled in C, and compares it and the server's own with the numbers that the rest of the package uses.

@@ -1,4 +1,4 @@
-/// Blood values that outlive a call (02 section 6.4). They are parked in Postgres memory, and dropped with it.
+/// Blood values that outlive a call. They are parked in Postgres memory, and dropped with it.
 ///
 /// An author names one as a parameter, which is no SQL argument:
 ///

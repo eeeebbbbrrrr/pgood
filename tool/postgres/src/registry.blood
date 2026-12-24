@@ -1,4 +1,4 @@
-/// Which installs this machine has: `[pg.17]` and so on in ~/.aorta/config.toml (06, section 5.1). `aorta init` writes it.
+/// Which installs this machine has: `[pg.17]` and so on in ~/.aorta/config.toml. `aorta init` writes it.
 namespace postgres
 
 @derive(Eq, Show) pub struct Registered { pub major: u32, pub pg_config: str, pub built: bool = false }

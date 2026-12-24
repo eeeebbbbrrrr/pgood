@@ -1,4 +1,4 @@
-/// The stored form of an author's struct, which is read where it lies (03 section 9.2). Only generated code calls these.
+/// The stored form of an author's struct, which is read where it lies. Only generated code calls these.
 ///
 /// After Postgres's header: a byte that says which form this is; then all numbers, one after another; then for each text or
 /// list but the last, how many bytes it has, as a u32; then all texts and lists. A list of numbers begins at a multiple of their

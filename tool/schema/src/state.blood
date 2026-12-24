@@ -1,5 +1,4 @@
-/// What lives longer than a call: the states of `@pg.aggregate`, and the `aorta.Cache` and `aorta.Session` of a function
-/// (03, section 11; 02, section 6.4).
+/// What lives longer than a call: the states of `@pg.aggregate`, and the `aorta.Cache` and `aorta.Session` of a function.
 ///
 /// The functions of an aggregate are methods of its state: `step`, `finish`, and if there is a use for them `start`, `combine` and
 /// `inverse`. So the annotation says only what Blood cannot.

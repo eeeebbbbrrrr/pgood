@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs server tests under conditions that find what an ordinary run does not (06, sections 9.4 and 10). Needs Docker.
+# Runs server tests under conditions that find what an ordinary run does not. Needs Docker.
 #   tool/linux/strict caches [PROJECT...]     Postgres forgets its caches whenever it may (debug_discard_caches=1)
 #   tool/linux/strict asan [PROJECT...]       Blood, the wrappers and the glue with AddressSanitizer
 #   tool/linux/strict faults [PROJECT...]     each allocation of a test fails once

@@ -1,4 +1,4 @@
-/// Downloads, checks, builds and installs Postgres into ~/.aorta/pg (06, section 5.2).
+/// Downloads, checks, builds and installs Postgres into ~/.aorta/pg.
 namespace postgres
 
 /// `again` builds also when the version is there already. `beside` is added to the name of its directory, for a second build of the same version.

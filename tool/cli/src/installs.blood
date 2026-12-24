@@ -1,4 +1,4 @@
-/// `aorta init` and `aorta pg`: which Postgres installs there are (06, sections 5.1 and 5.2).
+/// `aorta init` and `aorta pg`: which Postgres installs there are.
 namespace aorta
 
 @derive(cli.Value) pub enum Switch { On, Off }

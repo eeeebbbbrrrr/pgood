@@ -1,4 +1,4 @@
-/// SQL arrays (03 section 8).
+/// SQL arrays.
 namespace runtime_tests
 
 @pg.fn pub fn total(xs: [f64]) -> f64 { let s = 0.0f64

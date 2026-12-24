@@ -1,4 +1,4 @@
-/// The types that an author makes for SQL: `@pg.enum`, `@pg.composite`, `@pg.domain` and `@pg.type` (04, section 7).
+/// The types that an author makes for SQL: `@pg.enum`, `@pg.composite`, `@pg.domain` and `@pg.type`.
 /// Glue has one function that reads each of them and one that writes it, so that they work wherever a value can stand: as an
 /// argument, in an array, in a field of another, in a row of a set.
 namespace schema

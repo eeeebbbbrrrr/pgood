@@ -1,4 +1,4 @@
-/// `jsonb`, read where Postgres has it: nothing is parsed, and nothing is copied (03 section 5).
+/// `jsonb`, read where Postgres has it: nothing is parsed, and nothing is copied.
 ///
 ///     pub fn city(doc: aorta.Jsonb) -> Option<str> needs { aorta.Mem } fails { aorta.Error } {
 ///         match doc.read()?.get("city")? { .Some(.Text(name)) => .Some(name.to_owned()), _ => .None }

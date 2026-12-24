@@ -1,4 +1,4 @@
-/// Compiles C and links the library that Postgres loads (06, section 6.3).
+/// Compiles C and links the library that Postgres loads.
 namespace link
 
 priv const C_FLAGS: [str; 5] = ["-g0", "-O2", "-fPIC", "-ffunction-sections", "-c"]

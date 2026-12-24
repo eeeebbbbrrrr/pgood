@@ -1,4 +1,4 @@
-/// Databases that are not UTF-8 (02 section 3.3, 03 section 5.3). A backend can be told that it is in one.
+/// Databases that are not UTF-8. A backend can be told that it is in one.
 namespace runtime_tests
 
 /// Runs `body` as in a database of this encoding.

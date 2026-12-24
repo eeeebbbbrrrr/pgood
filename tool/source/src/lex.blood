@@ -1,12 +1,12 @@
 /// Blood's tokens, as far as a reader of declarations needs them: words, strings, brackets and operators, with the
-/// strings, characters and `${..}` holes read as Blood's own lexer reads them (06, section 4.4). An `@pg.` annotation is
+/// strings, characters and `${..}` holes read as Blood's own lexer reads them. An `@pg.` annotation is
 /// one token. Text that Blood refuses may pass: Blood reports it better, at the same place.
 namespace source
 
 /// A place in an author's file. The line and the column count from 1, and the column counts characters, as Blood's do.
 @derive(Eq, Show) pub struct Span { pub file: str, pub line: u64, pub col: u64, pub len: u64 }
 @derive(Eq, Show) pub struct Problem { pub span: Span, pub code: str, pub why: str }
-/// The codes of mistakes in annotated source (04, section 2.5). They never change their meaning.
+/// The codes of mistakes in annotated source. They never change their meaning.
 pub const UNREADABLE: str = "PG0101"        // a string, a bracket or an annotation that does not end or parse
 pub const UNKNOWN: str = "PG0102"           // no such annotation, argument or value
 pub const MISPLACED: str = "PG0103"         // not where this annotation can stand

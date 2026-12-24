@@ -1,4 +1,4 @@
-/// What trigger functions share (04, section 7.5).
+/// What trigger functions share.
 namespace aorta
 
 /// What shall happen to the row. Postgres asks only before the change of a row, and instead of one.

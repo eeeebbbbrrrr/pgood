@@ -1,4 +1,4 @@
-/// `doctor` and `clean` (06, sections 5.6 and 5.3).
+/// `doctor` and `clean`.
 namespace aorta
 
 /// One thing that was looked at. `state` is `ok`, `missing` (something will not work) or `note` (all works, but). `fix` is

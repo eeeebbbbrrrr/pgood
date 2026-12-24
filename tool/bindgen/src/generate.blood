@@ -1,5 +1,5 @@
 /// From the declarations of an install to the package `pgsys`, its C wrappers and `pgapi`. Bound are the declarations in
-/// PLACES, and the types from elsewhere that those mention. The design is docs/plan/01-bindings.md. The fixed part of every
+/// PLACES, and the types from elsewhere that those mention. The fixed part of every
 /// package is in base/, runtime/c and runtime/aorta.
 namespace bindgen
 

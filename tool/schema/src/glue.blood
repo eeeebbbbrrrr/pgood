@@ -1,5 +1,5 @@
-/// The code between Postgres and an author's functions: Blood exports, C entry points and SQL (02 section 2.1, 04).
-/// How each type crosses is in `value.blood`. CODEGEN-W4 to W6 replace it.
+/// The code between Postgres and an author's functions: Blood exports, C entry points and SQL.
+/// How each type crosses is in `value.blood`.
 namespace schema
 
 /// `services`: what the author's functions may need, besides those that `provided` adds.

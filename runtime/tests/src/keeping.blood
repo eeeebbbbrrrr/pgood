@@ -1,4 +1,4 @@
-/// Parameters that keep a value (02 section 6.4), and the parts of aggregates that examples/stats does not show.
+/// Parameters that keep a value, and the parts of aggregates that examples/stats does not show.
 namespace runtime_tests
 
 pub struct Seen { pub words: Vec<str> }

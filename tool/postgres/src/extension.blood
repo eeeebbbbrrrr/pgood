@@ -1,4 +1,4 @@
-/// The extension in a development server's database, brought up to date with what was built (06, section 5.5).
+/// The extension in a development server's database, brought up to date with what was built.
 namespace postgres
 
 /// `same` decides whether SQL objects change: the script without what is only about the source. `library` names the build. `first`: other extensions to create before.

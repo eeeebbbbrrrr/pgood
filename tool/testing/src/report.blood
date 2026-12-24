@@ -1,4 +1,4 @@
-/// What the user reads (06, section 8.5). Pure.
+/// What the user reads. Pure.
 namespace testing
 
 pub struct Heading { pub files: Vec<(str, str)>, pub major: u32, pub project: str, pub release: bool, pub seed: u64 }

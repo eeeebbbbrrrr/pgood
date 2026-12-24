@@ -1,4 +1,4 @@
-/// SQL types of a fixed size that have no counterpart among Blood's numbers: dates and times, and `uuid` (03 section 7.2).
+/// SQL types of a fixed size that have no counterpart among Blood's numbers: dates and times, and `uuid`.
 ///
 /// These are the numbers that Postgres stores, so an array of them is read in place. Whatever needs a time zone, such as
 /// `date_trunc` or formatting, is a call to Postgres, because Blood's own zones can give another answer than SQL.

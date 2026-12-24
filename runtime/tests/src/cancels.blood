@@ -1,4 +1,4 @@
-/// A cancel or a timeout is raised in the end, whatever the author does with it (02, section 5.2). Every way to handle
+/// A cancel or a timeout is raised in the end, whatever the author does with it. Every way to handle
 /// errors in up to two calls is in replay.blood; these are loops as authors write them.
 namespace runtime_tests
 

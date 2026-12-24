@@ -1,4 +1,4 @@
-/// The item model: every annotated item of a file, as written, for all majors at once (04, section 3).
+/// The item model: every annotated item of a file, as written, for all majors at once.
 namespace source
 
 /// A type as written, without the word that says how it is passed.

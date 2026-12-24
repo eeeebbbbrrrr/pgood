@@ -1,4 +1,4 @@
-/// The `aorta` command. See docs/plan/06-tooling-and-testing.md.
+/// The `aorta` command.
 Package {
     name: "aorta"
     src: "src"

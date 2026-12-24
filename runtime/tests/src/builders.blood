@@ -1,4 +1,4 @@
-/// Results that are written in place, and the types of a fixed size (03, sections 6.2 and 7.2).
+/// Results that are written in place, and the types of a fixed size.
 namespace runtime_tests
 
 @pg.test

@@ -1,4 +1,4 @@
-/// Released versions, and the upgrades from them (04, section 11).
+/// Released versions, and the upgrades from them.
 namespace aorta
 
 @derive(std.Json) priv struct ReleaseEvent { format: u32, event: str, version: str, did: str, file: str }

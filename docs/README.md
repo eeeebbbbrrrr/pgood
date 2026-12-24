@@ -24,23 +24,6 @@ What the documents do not say, the tool does: `aorta --help` and `aorta COMMAND 
 
 **Agents:** a new project has an `AGENTS.md` with the commands, the exit codes and the rules of the code. `show`, `check`, `build`, `run`, `expand`, `install` and `upgrade` take `--json`.
 
-## How Aorta is made
+## To change Aorta
 
-Start with the [outline](plan/PACKAGES.md), one page on all parts, and the [plan](plan/PLAN.md), which says what is done and what is not. Then the one that you need:
-
-| Document | Answers |
-|---|---|
-| [Requirements](plan/REQUIREMENTS.md) | what the maintainer asked for |
-| [00 Architecture](plan/00-architecture.md) | what all parts share: errors, lifetimes, effects, versions |
-| [01 Bindings](plan/01-bindings.md) | how `pgsys` is made from Postgres's headers |
-| [02 Runtime and safety](plan/02-runtime-safety.md) | how errors and traps cross between C and Blood; memory contexts |
-| [03 Types and calls](plan/03-types-and-calls.md) | how values cross, and what each crossing copies |
-| [04 Code generation and schema](plan/04-codegen-and-schema.md) | the annotations, the SQL and the glue made from them |
-| [05 Postgres API](plan/05-postgres-api.md) | safe APIs for queries, settings, workers and more; much of it for the next version |
-| [06 Tooling and testing](plan/06-tooling-and-testing.md) | the `aorta` command, servers, tests, packages, releases |
-| [07 Rules and pgapi](plan/07-rules-and-pgapi.md) | how Postgres's rules are found in its source and put into types |
-| [08 bloodstore](plan/08-bloodstore.md) | the extension that proves it, and how fast it is |
-| [90 Review](plan/90-review.md) | what a hostile reader found in the design, and what was done about it |
-| [Probes](plan/PROBES.md) | what small programs showed about Blood and Postgres |
-
-To change something, read [`AGENTS.md`](../AGENTS.md) first.
+[`AGENTS.md`](../AGENTS.md) has the parts, the rules of the design and how to test. [`rules/SKILL.md`](../rules/SKILL.md) is how Postgres's rules are read from its source. Each tool has a `README.md`.

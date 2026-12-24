@@ -211,7 +211,7 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
     e
 }
 
-/// Options of @pg.fn that exclude each other, or do not fit the function (04, section 2.3). The rest needs all of the
+/// Options of @pg.fn that exclude each other, or do not fit the function. The rest needs all of the
 /// extension, or what an SQL type is, so tool/schema looks at it.
 priv fn agree(n: Note, s: Signature) fails { Problem } {
     for group in GROUPS.split("\n") {

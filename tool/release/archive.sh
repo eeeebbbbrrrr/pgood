@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes the archive that people install (docs/plan/06, section 12.4), for the machine that this runs on.
+# Makes the archive that people install, for the machine that this runs on.
 #   tool/release/archive.sh BLOOD-DIR OUT-DIR
 # BLOOD-DIR is what tool/blood/build.sh made. Linux archives come from ./linux, which runs this in an old enough system.
 set -eu

@@ -1,4 +1,4 @@
-/// The states of aggregates (03, section 11). Only generated code calls these. A state is one block in the memory of the
+/// The states of aggregates. Only generated code calls these. A state is one block in the memory of the
 /// aggregate: the bytes of a `Copy` struct, or a `Held` for one that owns something.
 namespace aorta
 

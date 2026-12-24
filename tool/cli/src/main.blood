@@ -1,4 +1,4 @@
-/// The `aorta` command (06, section 2.2).
+/// The `aorta` command.
 namespace aorta
 
 @derive(cli.Command)

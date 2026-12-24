@@ -151,4 +151,4 @@ They come from Postgres's own source: who calls the function, with what, and wha
 
 A layer must be `pub`, and each hook can have one.
 
-**Do not use `emit_log_hook` yet.** Postgres calls it with its message still on the error stack. Every guarded call into Postgres clears that stack, so the message is lost or the server crashes, and the compiler does not stop you ([02, section 8.1](plan/02-runtime-safety.md)).
+**Do not use `emit_log_hook` yet.** Postgres calls it with its message still on the error stack. Every guarded call into Postgres clears that stack, so the message is lost or the server crashes, and the compiler does not stop you.

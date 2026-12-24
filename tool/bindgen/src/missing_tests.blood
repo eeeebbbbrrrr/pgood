@@ -1,4 +1,4 @@
-/// Headers that include a library which is not installed: what needs it is left out, and nothing else (01, section 3.3.1).
+/// Headers that include a library which is not installed: what needs it is left out, and nothing else.
 namespace bindgen
 
 /// A library that no one has. `many` more types make far more errors than the 20 after which clang stops by default.

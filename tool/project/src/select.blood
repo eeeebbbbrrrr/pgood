@@ -1,4 +1,4 @@
-/// Which majors and which tests the words of a command name (06, section 2.2).
+/// Which majors and which tests the words of a command name.
 namespace project
 
 @derive(Eq, Show) pub struct Selection { pub majors: Vec<u32>, pub filters: Vec<str> }

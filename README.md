@@ -54,9 +54,9 @@ Postgres's internal C functions come with rules that C cannot express: this resu
 
 The initial targets are Postgres 15 to 19 on macOS arm64 and Linux x86-64 and arm64.
 
-## The plan
+## Status
 
-How it is designed, and why, is in [`docs/plan`](docs/README.md#how-aorta-is-made). [`PLAN.md`](docs/plan/PLAN.md) says what is done and what comes next.
+This is a first version: the bindings in both directions, with safe APIs for queries, settings and memory. Safe APIs for background workers, WAL, shared memory and access methods come next. Until then you use the generated bindings for them.
 
 Blood itself is early pre-alpha, with no backward compatibility before 1.0, so Aorta will be experimental for as long as Blood is.
 

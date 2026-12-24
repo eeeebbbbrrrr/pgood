@@ -1,4 +1,4 @@
-/// Messages, and the parts of an error that are for authors (02 section 3).
+/// Messages, and the parts of an error that are for authors.
 namespace runtime_tests
 
 @pg.fn pub fn tell(level: str, m: str) needs { aorta.Log } fails { aorta.Error } {

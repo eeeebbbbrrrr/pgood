@@ -1,4 +1,4 @@
-/// Nothing in Postgres's memory can be used when that memory is gone (02 section 6).
+/// Nothing in Postgres's memory can be used when that memory is gone.
 namespace misuse
 
 pub fn len(t: aorta.Text) -> u64 needs { aorta.Mem } fails { aorta.Error } { t.as_str()?.len() }

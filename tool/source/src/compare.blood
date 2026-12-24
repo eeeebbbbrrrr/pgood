@@ -1,5 +1,4 @@
-/// `assert a == b` as `aorta test` compiles it: `assert aorta.testing.eq( a , b )`, which keeps both values for the report
-/// (06, section 8.2). Only in the functions of @pg.test, whose signatures get the service for it, and only comparisons at the top of an assert, or of the parts that `&&` joins.
+/// `assert a == b` as `aorta test` compiles it: `assert aorta.testing.eq( a , b )`, which keeps both values for the report. Only in the functions of @pg.test, whose signatures get the service for it, and only comparisons at the top of an assert, or of the parts that `&&` joins.
 namespace source
 
 /// The lines of one assert, first and last.

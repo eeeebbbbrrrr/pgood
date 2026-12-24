@@ -1,5 +1,5 @@
 /// @pg.type on a struct of views: how its fields are stored one by one, and the Blood that makes such a struct from a stored
-/// value without a copy, and a stored value from the struct (03, section 9.2). The form itself is in runtime/aorta/laid.blood.
+/// value without a copy, and a stored value from the struct. The form itself is in runtime/aorta/laid.blood.
 namespace schema
 
 /// A field, or one of a struct inside the struct: `path` is `.head.count`. A number is `at` bytes after the first one, and has

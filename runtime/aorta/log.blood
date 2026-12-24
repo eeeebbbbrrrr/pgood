@@ -1,4 +1,4 @@
-/// Messages that are not errors (02 section 3.1). They can fail, as anything that calls Postgres can.
+/// Messages that are not errors. They can fail, as anything that calls Postgres can.
 ///
 ///     aorta.notice("read $n rows")?
 ///     aorta.log(.Warning, aorta.Error { state: pgsys.ERRCODE_WARNING, message: "the file is old", hint: "Make a new one." })?

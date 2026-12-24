@@ -1,4 +1,4 @@
-/// A private copy of an install, so that an extension can be added without writing to the install (06, section 5.4).
+/// A private copy of an install, so that an extension can be added without writing to the install.
 /// Postgres finds its files relative to its own program: the program is copied, and everything else is a link.
 namespace postgres
 

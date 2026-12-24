@@ -1,6 +1,6 @@
 # aorta
 
-The command that extension authors use. It starts projects, builds extensions, runs them in development servers, tests and installs them, and sets up Postgres. [06](../../docs/plan/06-tooling-and-testing.md) specifies it, with what is still to come.
+The command that extension authors use. It starts projects, builds extensions, runs them in development servers, tests and installs them, and sets up Postgres.
 
 [docs/install.md](../../docs/install.md) says how people will get a release. To build it from this repository, you need [the Blood that Aorta needs](../../tool/blood/README.md) on your `PATH`, and clang. Postgres is optional: `aorta init` builds it.
 

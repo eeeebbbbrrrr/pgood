@@ -1,4 +1,4 @@
-/// Sets that make one row per call (03, section 10.4). Only generated code calls these. Postgres's own functions for such
+/// Sets that make one row per call. Only generated code calls these. Postgres's own functions for such
 /// sets do the work: they keep a context for the state, and end it if the query stops early.
 namespace aorta
 

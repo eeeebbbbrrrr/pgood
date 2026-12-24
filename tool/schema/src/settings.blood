@@ -1,4 +1,4 @@
-/// `@pg.settings` and `@pg.guc`: a service whose operations are settings of Postgres (05, section 4). Postgres keeps each value in
+/// `@pg.settings` and `@pg.guc`: a service whose operations are settings of Postgres. Postgres keeps each value in
 /// a variable of the library, which a layer in glue reads. What it writes for them is in `settled.blood`.
 namespace schema
 

@@ -1,4 +1,4 @@
-/// Every type that crosses, both ways, with NULL (03 sections 3 to 8). Each function is what an author would write.
+/// Every type that crosses, both ways, with NULL. Each function is what an author would write.
 namespace runtime_tests
 
 @pg.fn pub fn same_bool(x: bool) -> bool { x }

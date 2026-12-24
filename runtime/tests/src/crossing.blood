@@ -1,4 +1,4 @@
-/// Errors that cross between Postgres and Blood (02, sections 2 and 3), as a state machine.
+/// Errors that cross between Postgres and Blood, as a state machine.
 ///
 /// crossing_tests.blood proves what holds in every state, and replay.blood has the real code take every step.
 ///

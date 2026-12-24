@@ -1,4 +1,4 @@
-/// `numeric` and ranges (03, sections 7.4 and 7.7).
+/// `numeric` and ranges.
 namespace runtime_tests
 
 priv fn ask(sql: str) -> str needs { aorta.testing.Server } fails { aorta.Error } { aorta.testing.Server.value(sql)? }

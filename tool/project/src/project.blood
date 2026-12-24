@@ -1,4 +1,4 @@
-/// The author's project: aorta.toml and package.blood (06, section 3.3).
+/// The author's project: aorta.toml and package.blood.
 namespace project
 
 /// `create`: extensions that `aorta run` creates first. `conf`: settings of the development server.

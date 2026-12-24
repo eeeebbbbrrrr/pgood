@@ -1,4 +1,4 @@
-/// `@pg.type`, `@pg.ordered`, `@pg.hashed` and casts without a function (04, sections 7.1 to 7.3): how a type of the author is
+/// `@pg.type`, `@pg.ordered`, `@pg.hashed` and casts without a function: how a type of the author is
 /// stored, and the C functions through which Postgres reads, writes, orders and hashes it.
 namespace schema
 

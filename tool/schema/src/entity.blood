@@ -1,4 +1,4 @@
-/// What an extension makes in SQL (04, sections 7 and 8), as plain values. `script` turns them into the install script.
+/// What an extension makes in SQL, as plain values. `script` turns them into the install script.
 namespace schema
 
 /// Where the author wrote it.

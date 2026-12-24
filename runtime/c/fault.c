@@ -1,4 +1,4 @@
-/* Only for the test build: failures on purpose (docs/plan/06-tooling-and-testing.md, section 10). */
+/* Only for the test build: failures on purpose. */
 #include "aorta.h"
 #include "access/xact.h"
 #include "storage/lock.h"

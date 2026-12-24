@@ -1,4 +1,4 @@
-/// The commands that turn a project into an extension: check, build, run, expand and install (06, sections 2.2 and 6).
+/// The commands that turn a project into an extension: check, build, run, expand and install.
 namespace aorta
 
 @derive(cli.Command)

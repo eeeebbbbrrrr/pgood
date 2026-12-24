@@ -1,4 +1,4 @@
-/// Postgres releases: what a word such as `18` or `18.6` asks for, and which one is the latest (06, section 5.2).
+/// Postgres releases: what a word such as `18` or `18.6` asks for, and which one is the latest.
 namespace postgres
 
 /// The majors that Aorta supports; `all` means these.

@@ -1,4 +1,4 @@
-/// Memory contexts, and how long what is in them can be used (02 section 6).
+/// Memory contexts, and how long what is in them can be used.
 ///
 ///     pub fn longest(cx: aorta.Context, rows: [str]) -> aorta.Text from { cx } needs { aorta.Mem } fails { aorta.Error }
 ///

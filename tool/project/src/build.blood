@@ -1,4 +1,4 @@
-/// The stages between an author's sources and a library that Postgres loads (06, section 6).
+/// The stages between an author's sources and a library that Postgres loads.
 namespace project
 
 /// `flags`: the C compiler, and what it needs to compile against them. `blood`: Blood, told to use that compiler.
@@ -417,7 +417,7 @@ priv fn compiled(p: Project, w: Projected, m: Plan, b: Bindings, ws: str, how: M
 }
 
 /// `Package` is a release for the machines of others: for every processor of its kind, and with its line numbers in files
-/// of their own (06, section 6.2).
+/// of their own.
 @derive(Eq, Show, Copy) pub enum Mode { Dev, Release, Package }
 pub fn Mode.name(m: Mode) -> str { match m { .Dev => "dev", .Release => "release", .Package => "package" } }
 

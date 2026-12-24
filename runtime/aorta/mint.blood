@@ -1,4 +1,4 @@
-/// The one place where an address becomes a view, and a view an address (00 section 4.4, 03 section 13.1). `at` lends the
+/// The one place where an address becomes a view, and a view an address. `at` lends the
 /// view: it cannot be used once `at` is gone. That is all the compiler knows, so the caller must be right about it.
 ///
 /// Blood has no function for this. A view in a C struct is an address and a length, so both are written to `aorta_slot`
@@ -40,7 +40,7 @@ const BORROWED: u64 = 0xB000_0000_0000_0000
 ///
 /// These addresses are for reading. Blood tells the optimizer that nobody changes what a parameter shows, unless it is `mut`
 /// or its type has a `std.cell.Cell` in it, as every handle has. A write through the address of anything else is dropped in
-/// a release build, and what C changes there is not seen (03 section 13.1).
+/// a release build, and what C changes there is not seen.
 @inline(always) pub fn address_of<T: Copy>(v: [T]) -> u64 needs { std.Unsafe, Core } {
     let s = Core.slot().raw()
     std.ffi.MutPtr.from_raw<Slice<T>>(s).write(Slice { v })

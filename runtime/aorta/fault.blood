@@ -1,4 +1,4 @@
-/// Points where the test build can make the runtime itself fail (06, section 10). `aorta test` puts
+/// Points where the test build can make the runtime itself fail. `aorta test` puts
 /// runtime/testing/fault.blood in place of this file.
 namespace aorta
 

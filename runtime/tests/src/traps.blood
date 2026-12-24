@@ -1,4 +1,4 @@
-/// A trap is one failed statement, wherever it happens, and nothing remembers it afterwards (02, section 4).
+/// A trap is one failed statement, wherever it happens, and nothing remembers it afterwards.
 namespace runtime_tests
 
 priv const BOUNDS: str = "Blood trap: bounds_check"

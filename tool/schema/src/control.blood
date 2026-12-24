@@ -1,4 +1,4 @@
-/// The control file (04, section 9): `[extension]` of aorta.toml as Postgres reads it.
+/// The control file: `[extension]` of aorta.toml as Postgres reads it.
 namespace schema
 
 @derive(Eq, Show) pub struct Control {

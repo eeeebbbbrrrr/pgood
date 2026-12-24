@@ -1,5 +1,4 @@
-/// The entry points for what Postgres calls by itself: `_PG_init`, a callback that must not raise, and the log hook (02,
-/// section 8).
+/// The entry points for what Postgres calls by itself: `_PG_init`, a callback that must not raise, and the log hook.
 namespace runtime_tests
 
 priv const WARNING: i32 = 19

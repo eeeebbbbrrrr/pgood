@@ -1,4 +1,4 @@
-/// From what the author wrote to what SQL gets: the entities of one major (04, sections 2 and 3).
+/// From what the author wrote to what SQL gets: the entities of one major.
 namespace schema
 
 /// Everything of the package that ends up in SQL. `sql`: the files that @pg.sql_file names, by their path in the project.

@@ -1,4 +1,4 @@
-/// `@pg.settings`: every type that a setting can have, against what Postgres itself says of it (05, section 4).
+/// `@pg.settings`: every type that a setting can have, against what Postgres itself says of it.
 namespace runtime_tests
 
 pub enum Compress { @pg.label("off", also: ["false", "no"]) Off, @pg.label("on", also: ["true", "yes"]) On, Auto }

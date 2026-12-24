@@ -1,4 +1,4 @@
-/* The fixed C of docs/plan/02-runtime-safety.md, section 2. Everything else in C is generated and uses these macros. */
+/* The fixed C. Everything else in C is generated and uses these macros. */
 #include "postgres.h"
 #include "fmgr.h"
 #include "miscadmin.h"
@@ -17,7 +17,7 @@ typedef struct AortaCall
 } AortaCall;
 
 extern AortaCall *aorta_call;
-extern uint64 aorta_slot[3];	/* an address and a length, which Blood reads back as a view (03, section 13.1); 1 if the
+extern uint64 aorta_slot[3];	/* an address and a length, which Blood reads back as a view; 1 if the
 								 * database is known to be UTF-8 */
 extern uint64 pgsys_session;	/* Blood: the values that it keeps for the session (held.blood) */
 extern ErrorData *aorta_catch(MemoryContext cxt);

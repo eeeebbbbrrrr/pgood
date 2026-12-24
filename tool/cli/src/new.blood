@@ -1,4 +1,4 @@
-/// `aorta new`: a project from templates/basic, which is itself a project that Aorta's own tests build (06, section 13.1).
+/// `aorta new`: a project from templates/basic, which is itself a project that Aorta's own tests build.
 namespace aorta
 
 /// The template's name for itself, in its files and in their names.

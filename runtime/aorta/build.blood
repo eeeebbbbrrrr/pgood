@@ -1,4 +1,4 @@
-/// Results that are written where Postgres will read them, so that nothing is copied at the end (03 section 6.2). A result
+/// Results that are written where Postgres will read them, so that nothing is copied at the end. A result
 /// written `str` or `Vec<f64>` costs one copy and is simpler; these are for large results, and for many small pieces.
 namespace aorta
 

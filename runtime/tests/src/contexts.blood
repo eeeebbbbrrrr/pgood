@@ -1,4 +1,4 @@
-/// Memory contexts (02 section 6).
+/// Memory contexts.
 namespace runtime_tests
 
 @pg.fn pub fn joined(cx: aorta.Context, a: aorta.Text, b: str) -> aorta.Text from { cx } needs { aorta.Mem } fails { aorta.Error } { cx.text("${a.as_str()?}$b")? }

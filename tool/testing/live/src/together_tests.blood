@@ -1,4 +1,4 @@
-/// Two extensions in one session, each with its own copy of the runtime (02, section 10.3), and a library that is replaced
+/// Two extensions in one session, each with its own copy of the runtime, and a library that is replaced
 /// while a session has the old one (10.4). Both extensions are made of together/side.blood.
 namespace live
 
