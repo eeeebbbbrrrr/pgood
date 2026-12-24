@@ -15,7 +15,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Context.inet(cx: Context, text: view str) -> Inet` ?: Text that is no address is Postgres's own error.
 - `Context.cidr(cx: Context, text: view str) -> Inet` ?: The same for a `cidr`, whose address has no bits beyond the network's. The function needs `@pg.fn(returns: "cidr")`.
 - `Context.jsonb(cx: Context, text: view str) -> Jsonb` ?: Makes a `jsonb` of JSON text, such as `std.json.encode` writes. Text that is not JSON is Postgres's own error.
-- `Context.child(cx: Context) -> Child` ?: A child context, for as long as you want: `let scratch = cx.child()?`, then `defer scratch.delete()`.
+- `Context.child(cx: Context) -> Child` ?: A child context, for as long as you want: `let scratch = cx.child()?`, then `defer scratch.delete()`. What has to outlast it is copied first, with `copy_to(cx)`. The compiler refuses to let it out otherwise, but does not see it through `Vec.append_copy`, `Vec.fold`, or a generic function of yours that returns what a closure gave and has no `from`.
 - `Context.scratch<T>(cx: Context, body: Context -> T from { body } fails E) -> T` ?: Runs `body` with a context that is deleted afterwards. What is made there cannot leave it; copy it to `cx` first.
 - `Context.enter<T>(cx: Context, body: () -> T from { body } fails E) -> T` ?: Makes `cx` the current context while `body` runs, for functions of `pgsys` that allocate there.
 - `Context.used(cx: Context) -> u64`: Bytes that Postgres has set aside for this context and its children.

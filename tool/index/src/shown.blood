@@ -36,19 +36,36 @@ pub fn Names.like(x: Names, asked: str) -> Vec<Name> {
 }
 pub fn Kind.word(k: Kind) -> str { match k { .Fn | .Method => "function", .Field => "field", .Struct => "type", .Enum => "enum", .Variant => "variant", .Const => "constant", .Service => "service", .Layer => "layer", .Module => "namespace", .Test => "test" } }
 
-/// The line about a function in rules/contracts.jsonl. Reading all 13,000 would take longer than everything else.
-pub fn claim_for(contracts: str, function: str, major: u32) -> Option<rules.Claim> {
+/// The lines about a function in rules/contracts.jsonl or rules/reviewed.jsonl. Reading all 13,000 would take longer than
+/// everything else.
+priv fn lines_about(text: str, function: str) -> Vec<str> {
     let key = "\"function\":\"$function\","
+    let out: Vec<str> = []
     let at: u64 = 0
     loop {
-        let here = std.text.find_from(contracts, key, at) ?? return .None
-        let from = (contracts[0..here].rfind("\n") ?? return .None) + 1
-        let end = std.text.find_from(contracts, "\n", here) ?? contracts.len()
+        let here = std.text.find_from(text, key, at) ?? return out
+        let from = here
+        while from > 0 && text.byte(from - 1) != '\n' { from -= 1 }
+        let end = std.text.find_from(text, "\n", here) ?? text.len()
+        out.push(text[from..end].clone())
         at = end
-        let c: rules.Claim = std.json.decode(contracts[from..end]) catch { _ => continue }
-        if c.majors.contains(major) { return .Some(c) }
     }
 }
+/// What is known of a function in this major: what was inferred, with the answers of those who read the C code.
+pub fn claim_for(texts: Contracts, function: str, major: u32) -> Option<rules.Claim> {
+    let claims: Vec<rules.Claim> = []
+    for l in lines_about(texts.inferred, function) {
+        let c: rules.Claim = std.json.decode(l) catch { _ => continue }
+        if c.majors.contains(major) { claims.push(move c) }
+    }
+    if claims.is_empty() { return .None }
+    let all: Vec<rules.Contracts> = [rules.Contracts { version: "$major", claims: move claims, callbacks: [], modes: Map.new() }]
+    let answers = rules.read_answers(std.text.join(lines_about(texts.reviewed, function), "\n")) catch { _ => [] }
+    let _ = rules.join_answers(mut all, answers)
+    .Some(all[0].claims[0].clone())
+}
+/// The texts of rules/contracts.jsonl and rules/reviewed.jsonl.
+pub struct Contracts { pub inferred: str, pub reviewed: str = "" }
 
 /// A parameter: its name, its type, and whether the call takes it over.
 priv struct Param { name: str, typ: str, moved: bool }
@@ -115,10 +132,13 @@ priv fn Names.enders(x: Names, typ: str, name: str) -> Vec<str> {
     out
 }
 
-pub fn Names.shown(x: Names, n: Name, contracts: str, major: u32) -> Shown {
+/// The rules end with who has read them, so the comment need not say it too.
+priv fn said_below(l: str) -> bool { l.starts_with("Its contract was ") || l.starts_with("What was open in its contract ") }
+
+pub fn Names.shown(x: Names, n: Name, contracts: Contracts, major: u32) -> Shown {
     let about: Vec<str> = []
     let out = Shown { name: n.full.clone(), kind: n.kind.word(), signature: n.sig.clone(), about: "", file: n.file.clone(), line: n.line }
-    for l in n.doc.split("\n") { if l.starts_with("OPEN: ") { out.unchecked.push(l[6..l.len()].clone()) } else if !l.is_empty() { about.push(l.trim().clone()) } }
+    for l in n.doc.split("\n") { if l.starts_with("OPEN: ") { out.unchecked.push(l[6..l.len()].clone()) } else if !l.is_empty() && !said_below(l.trim()) { about.push(l.trim().clone()) } }
     out.about = std.text.join(about, " ")
     for m in x.below(n.full) { if x.find("${n.full}.$m") is .Some(k) { if !inner_part(k) { out.members.push(k.sig.clone()) } } }
     if n.is_inner() { out.also = "It is for the code that pgood generates. docs/reference.md has what is for you." }
@@ -134,11 +154,14 @@ pub fn Names.shown(x: Names, n: Name, contracts: str, major: u32) -> Shown {
     if n.full.starts_with("pgapi.") { if x.find("pgsys.${n.last()}") is .Some(raw) { out.also = "The same with C's own pointers, and nothing checked: ${raw.full}${raw.sig[(raw.sig.find("(") ?? 0)..(raw.sig.find(" needs {") ?? raw.sig.len())]}" } }
     if !typed && c is .Some(k) {
         let why = if !k.raw.is_empty() { k.raw.clone() } else { std.text.join(k.open, "; ") }
-        out.also = if why.is_empty() { "" } else { "It is not in pgapi, because this is not known: $why" }
+        out.also = match (x.all.find { m => m.full.starts_with("pgapi.") && m.last() == n.last() }) {
+            .Some(m) => "The same with types: pgood show ${m.full}",
+            .None => if why.is_empty() { "" } else { "It is not in pgapi, because this is not known: $why" },
+        }
     }
     out
 }
-priv fn Names.claimed(x: Names, n: Name, contracts: str, major: u32) -> Option<rules.Claim> {
+priv fn Names.claimed(x: Names, n: Name, contracts: Contracts, major: u32) -> Option<rules.Claim> {
     if !n.full.starts_with("pgapi.") && !n.full.starts_with("pgsys.") { return .None }
     claim_for(contracts, n.last(), major)
 }
@@ -176,8 +199,14 @@ priv fn Names.rules_of(x: Names, n: Name, c: Option<rules.Claim>, typed: bool, m
         if !said.is_empty() { out.rules.push("${p.name} ${std.text.join(said, ", and ")}.") }
     }
     if c is .Some(k) {
-        for d in k.documents { out.rules.push(d.clone()) }
-        if k.documents.is_empty() { out.unchecked.push("These rules were inferred from Postgres's source and from its callers. Nobody has reviewed them.") }
+        for a in k.hold_context { out.rules.push("$a points into the current memory context from now on, so it can be used as long as that.") }
+        // The comment of a function in pgapi has these already, and why its result is a bare address.
+        if !typed { for d in k.documents { out.rules.push(d.clone()) } }
+        match k.read {
+            .Some(true) => out.rules.push("These rules were read from the C code."),
+            .Some(false) => out.unchecked.push("What was open in these rules was read from the C code. The rest was inferred."),
+            .None => out.unchecked.push("These rules were inferred from Postgres's source and from its callers. Nobody has reviewed them."),
+        }
     }
 }
 
@@ -202,12 +231,15 @@ priv fn Names.call_of(x: Names, n: Name, typed: bool, mut out: Shown) {
         if n.sig.contains("<${p.typ}: LockMode") { out.call.push("// ${p.name}: such as pgapi.AccessShareLock {}, or pgapi.AnyLock { mode: n } for one that is known only when it runs") }
         let core = core_of(p.typ)
         if core == "MemoryContext" { out.call.push("// ${p.name}: a parameter `cx: pgapi.MemoryContext` of your function, or pgapi.here().cx()"); continue }
+        if core == "CString" { out.call.push("// ${p.name}: cx.c_string(text)?"); continue }
         for f in ["pgapi.$core.lent", "pgapi.lent_$core"] { if n.full.starts_with("pgapi.") && x.find(f) is .Some(l) { out.call.push("// ${p.name}: $f(cx, p), where p is a ${params_of(l.sig)[1].typ} that lasts as long as cx") } }
     }
     let needs: Vec<str> = []
     if x.find(space) is .Some(s) { if s.kind == .Service { needs.push(space.clone()) } }
-    if n.full.starts_with("pgsys.") || (std.text.join(out.call, "").contains(".lent")) { needs.push("pgsys.Raw") }
-    else { for w in whole_row(n, "needs") { if !needs.contains(w) { needs.push(w.clone()) } } }
+    if n.full.starts_with("pgsys.") { needs.push("pgsys.Raw") } else { for w in whole_row(n, "needs") { if !needs.contains(w) { needs.push(w.clone()) } } }
+    let lines = std.text.join(out.call, "")
+    if lines.contains("cx.c_string(") { needs.push("pgood.Mem") }
+    if lines.contains(".lent") && !needs.contains("pgsys.Raw") { needs.push("pgsys.Raw") }
     let fails = whole_row(n, "fails")
     if !needs.is_empty() || !fails.is_empty() { out.call.push("// in a function with${braced("needs", needs)}${braced("fails", fails)}") }
 }
@@ -246,7 +278,8 @@ test "a function with an owner, and what is not known" {
         }
         pub fn table_close<L: std.Copy>(move relation: Table<L>, lockmode: i32) needs { Transaction } {
         """, false)
-    let contracts = "{\"format\":1}\n{\"majors\":[18],\"function\":\"table_try\",\"header\":\"a.h\",\"c_type\":\"Relation (Oid)\",\"result\":\"owned\",\"state\":\"transaction\",\"state_grade\":\"proved\",\"throws\":\"error\",\"params\":[{\"name\":\"tm\",\"written\":\"written\"}]}\n"
+    let inferred = "{\"format\":1}\n{\"majors\":[18],\"function\":\"table_try\",\"header\":\"a.h\",\"c_type\":\"Relation (Oid)\",\"result\":\"owned\",\"state\":\"transaction\",\"state_grade\":\"proved\",\"throws\":\"error\",\"params\":[{\"name\":\"tm\",\"written\":\"written\"}]}\n"
+    let contracts = Contracts { inferred: inferred.clone() }
     let found = x.named("table_try")
     let s = x.shown(found[0], contracts, 18)
     assert s.rules == ["Only in a transaction. Functions that SQL calls always have one.", "It can raise an error.", "The result can be .None: C gives NULL.", "The result is yours, and has to be ended, or it does not compile: pgapi.table_close(move r, lockmode). Best with `defer`, right after the call.", "tm is filled in by the call.", "opt can be .None, for NULL."]
@@ -258,4 +291,8 @@ test "a function with an owner, and what is not known" {
     assert both.rules[1] == "`spi`, the Spi in the result, is yours, and has to be ended, or it does not compile: pgapi.Transaction.SPI_finish(move spi)?. Best with `defer`, right after the call."
     assert both.call[0..2] == ["let (_, spi) = pgapi.Transaction.SPI_connect()?", "defer pgapi.Transaction.SPI_finish(move spi)?"]
     assert x.named("nothing").is_empty() && claim_for(contracts, "table_try", 17).is_none()
+    assert s.unchecked[1].contains("Nobody has reviewed them")
+    let whole = "{\"c_type\":\"Relation (Oid)\",\"documents\":[\"Close it.\"],\"evidence\":[{\"file\":\"a.c\",\"symbol\":\"table_try\"}],\"function\":\"table_try\",\"majors\":[18],\"set\":{\"result\":\"owned\",\"release\":[\"table_close\"]},\"whole\":true}\n"
+    let read = x.shown(found[0], Contracts { inferred, reviewed: whole }, 18)
+    assert read.rules[read.rules.len() - 1] == "These rules were read from the C code." && read.unchecked.len() == 1
 }

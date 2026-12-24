@@ -78,7 +78,9 @@ pub service Mem {
     fn made(move m: Making, sizes: [u64]) -> u64 fails { Error };
 }
 
-/// A child context, for as long as you want: `let scratch = cx.child()?`, then `defer scratch.delete()`.
+/// A child context, for as long as you want: `let scratch = cx.child()?`, then `defer scratch.delete()`. What has to outlast it
+/// is copied first, with `copy_to(cx)`. The compiler refuses to let it out otherwise, but does not see it through `Vec.append_copy`,
+/// `Vec.fold`, or a generic function of yours that returns what a closure gave and has no `from`.
 pub fn Context.child(cx: Context) -> Child from { cx } needs { Mem } fails { Error } { Mem.child(cx)? }
 /// Runs `body` with a context that is deleted afterwards. What is made there cannot leave it; copy it to `cx` first.
 pub fn Context.scratch<T>(cx: Context, body: Context -> T from { body } fails E) -> T needs { Mem } fails { Error, E } {

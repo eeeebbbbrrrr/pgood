@@ -154,6 +154,8 @@ priv fn fault_in(d: str, package: str, glue: str, w: Projected) -> (Fault, bool)
             else { "`${i.name}` cannot be called from Postgres: $head" }
         return (fault(i.file, i.line, 1, code, why, w.text(i.file)), false)
     }
+    // A generic function of Blood's library is compiled with what the author gave it, and refused there.
+    if at.0.starts_with("std/") { return (Fault { file: "blood", line: at.1, col: at.2, code, why: "Blood's own library cannot be compiled with what a call gives it, most likely one of yours. It says of ${at.0}: $head", more }, false) }
     (Fault { file: "pgood", line: at.1, col: at.2, code, why: "this is a bug in PGOOD, not in your code: ${at.0}: $head", more }, false)
 }
 

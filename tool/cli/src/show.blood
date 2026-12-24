@@ -10,7 +10,8 @@ priv fn show_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host }
     if asked.is_empty() { fail base.Stop { code: 2, why: "show what? For example: pgood show table_open" } }
     let paths = base.paths()?
     let i = install_to_show(majors, o.directory)?
-    let contracts = base.read("${base.above(paths.rules)}/contracts.jsonl")?
+    let rules_in = base.above(paths.rules)
+    let contracts = index.Contracts { inferred: base.read("$rules_in/contracts.jsonl")?, reviewed: base.read("$rules_in/reviewed.jsonl")? }
     let dir = "${project.bindings(paths, i)?.dir}/src"
     let x = index.names_in(dir, paths, (asked.any { a => a.starts_with("std.") }))?
     let missing = false
