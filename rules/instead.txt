@@ -31,8 +31,10 @@ lengthof	`.len()`.
 likely unlikely pg_unreachable pg_attribute_* pg_nodiscard pg_noreturn pg_noinline pg_always_inline pg_restrict PG_USED_FOR_ASSERTS_ONLY PGDLLIMPORT PGDLLEXPORT	Nothing: it only tells the C compiler something.
 CppAsString* CppConcat VA_ARGS_NARGS* INT64CONST UINT64CONST INT64_FORMAT UINT64_FORMAT INT64_MODIFIER LSN_FORMAT_ARGS UInt64GetDatumFast	Nothing: `"$x"` prints any number, and a number has no suffix.
 _ gettext_noop gettext dgettext ngettext dngettext PG_TEXTDOMAIN	Nothing: pgood does not translate messages.
-printf fprintf sprintf snprintf vsnprintf vsprintf vfprintf vprintf appendStringInfo psprintf pg_snprintf pg_sprintf pg_fprintf pg_printf	Text with values in it: `"$n rows of ${t.name}"`.
-write_stderr	`pgood.log(.LogServerOnly, ..)`.
+printf fprintf sprintf snprintf vsnprintf vsprintf vfprintf vprintf appendStringInfo psprintf pg_snprintf pg_sprintf pg_fprintf pg_printf format_elog_string pg_vsnprintf pg_vsprintf pg_vfprintf pg_vprintf pvsnprintf appendStringInfoVA	Text with values in it: `"$n rows of ${t.name}"`.
+write_stderr vwrite_stderr	`pgood.log(.LogServerOnly, ..)`.
+replace_percent_placeholders	`replace`: `command.replace("%f", file)`.
+check_amproc_signature	A query: compare `pronargs`, `proargtypes` and `prorettype` in `pg_proc` with what the access method wants.
 pg_fatal pg_log_error* pg_log_warning* pg_log_info* pg_log_debug*	Nothing: it is for programs beside the server.
 VALGRIND_*	Nothing: it is for a server that runs under Valgrind.
 CATALOG BKI_* DECLARE_* MAKE_SYSCACHE	Nothing: it is for the program that makes the catalogs of Postgres.
