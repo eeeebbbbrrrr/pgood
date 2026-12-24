@@ -104,8 +104,23 @@ pub fn JsonList.jsonb(l: JsonList, cx: Context) -> Jsonb from { cx } needs { Mem
 /// The same object as a `jsonb` of its own: one copy.
 pub fn JsonObject.jsonb(o: JsonObject, cx: Context) -> Jsonb from { cx } needs { Mem } fails { Error } { Jsonb { v: Mem.bytes(cx, o.b)?.v } }
 /// Any part of a document as a `jsonb` of its own, or one that you make: `pgood.Json.Text("new").jsonb(cx)?`.
-pub fn Json.jsonb(j: Json, cx: Context) -> Jsonb from { cx } needs { Mem } fails { Error } {
-    match j { .List(l) => l.jsonb(cx)?, .Object(o) => o.jsonb(cx)?, .Text(s) => cx.jsonb(std.json.encode<str>(s))?, .Number(n) => cx.jsonb(n.text())?, .Bool(b) => cx.jsonb(if b { "true" } else { "false" })?, .Null => cx.jsonb("null")? }
+pub fn Json.jsonb(j: Json, cx: Context) -> Jsonb from { cx } needs { Mem } fails { Error } { match j { .List(l) => l.jsonb(cx)?, .Object(o) => o.jsonb(cx)?, _ => cx.jsonb_of(j)? } }
+/// The JSON text, as SQL prints it.
+pub fn Json.text(j: Json) -> str needs { Mem } fails { Error } {
+    match j { .List(l) => Mem.json_text(l.b)?, .Object(o) => Mem.json_text(o.b)?, .Number(n) => n.text(), .Bool(b) => if b { "true" } else { "false" }, .Null => "null"
+        .Text(s) => Mem.json_quoted(s)? }
+}
+/// Whether the two are equal, as with SQL's `=`: 1.0 equals 1. It is no `==`, because Postgres compares, and that can fail.
+pub fn Json.equals(a: Json, b: Json) -> bool needs { Mem } fails { Error } {
+    match (a, b) {
+        (.Null, .Null) => true
+        (.Bool(x), .Bool(y)) => x == y
+        (.Text(x), .Text(y)) => x == y
+        (.Number(x), .Number(y)) => x.equals(y)?
+        (.List(x), .List(y)) => Mem.json_equal(x.b, y.b)?
+        (.Object(x), .Object(y)) => Mem.json_equal(x.b, y.b)?
+        _ => false
+    }
 }
 
 /// The value of `key`, or `.None` if this is no object or has no such key.

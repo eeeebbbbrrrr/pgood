@@ -1,0 +1,9 @@
+/// `pushJsonbValue` as it is from 19 on, with its state in a struct.
+namespace pgood
+
+/// The value with its keys sorted, ready for `JsonbValueToJsonb`. It must be a list or an object.
+priv fn pushed(v: std.ffi.MutPtr<pgsys.JsonbValue>) -> std.ffi.MutPtr<pgsys.JsonbValue> needs { pgsys.Raw } fails { Error } {
+    let state = std.ffi.MutPtr.from_raw<pgsys.JsonbInState>(pgsys.palloc0(std.mem.size_of<pgsys.JsonbInState>())?.raw())
+    pgsys.pushJsonbValue(state, pgsys.WJB_ELEM, v)?
+    pgsys.JsonbInState.result(state).read()
+}

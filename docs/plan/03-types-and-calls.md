@@ -502,7 +502,15 @@ match doc.read()?.get("city")? { .Some(.Text(name)) => .Some(name.to_owned()), _
 - Every offset is checked against the length of the value, because that is how Blood reads a slice.
 - `part.jsonb(cx)?` makes a value of its own of any part: one copy of a list or an object, and through text for a single value.
 
-**Writing** goes through text: `cx.jsonb(text)?` calls `jsonb_in`, so Postgres sorts and de-duplicates the keys. `std.json.encode` writes the text for a struct with `@derive(std.Json)`. `pushJsonbValue` would save the parsing. It is there in `pgapi`, and changed in 19.
+- `a.equals(b)?` is `compareJsonbContainers` and `numeric_eq`, and `j.text()?` is `JsonbToCString`. It is not `==`, because Blood's `Eq` can neither fail nor need a service. A comparison in Blood alone would be a second `numeric_eq`.
+
+**Writing** ([`jsonb_new.blood`](../../runtime/pgood/jsonb_new.blood)): `NewObject.put(key, x)` and `NewList.push(x)` take whatever is `IntoJson`, and `cx.jsonb_of(x)?` makes the `jsonb`. An object has only `put` and a list only `push`, so the types refuse a value without a key.
+
+- What is put is copied into a buffer of Blood's, and copied once more for each level that it is nested. This needs no service and cannot fail.
+- `jsonb_of` lays the buffer out as a tree of `JsonbValue`, in a context that is deleted afterwards, and calls `pushJsonbValue` once with all of it. That sorts the keys, keeps the last of equal ones and takes parts of other documents apart. It has another signature in 19, so there is a file for each form.
+- An `f64` goes through `float8out` and `numeric_in`, as in `to_jsonb`. The cast from `float8` to `numeric` would keep only 15 digits.
+- Blood 0.0.19 gives a literal no type where a parameter is generic, so it is `put("n", 5i64)`.
+- `cx.jsonb(text)?` calls `jsonb_in` for JSON text, such as `std.json.encode` writes for a struct with `@derive(std.Json)`.
 
 ### 7.6 Composites and tuples
 
@@ -1060,7 +1068,7 @@ Open:
 | TYPES-W7 | `Tuple`, `TupleBuilder`, `@pg.composite` support | TYPES-W4, CODEGEN-W5 | `@pg.composite` **done** (7.6): added and dropped columns are tested. `Tuple` opens, changes and makes a row of any type. **Next version:** access to its fields by type, because it is what rows of a query need, and safe SPI comes then |
 | TYPES-W8 | Dates and times | TYPES-W3 | the types and their conversions **done** (7.2), and dates agree with Postgres from year 1 to 9999. **Next version:** arithmetic with time zones. Postgres's own functions for it are in `pgapi`, and an API of ours would only repeat them |
 | TYPES-W9 | `Numeric`: conversions, arithmetic | TYPES-W4 | **done** (7.4): equal to Postgres's own output, casts and order for signs, fractions, extremes, NaN, and values of 80,000 digits |
-| TYPES-W10 | `Json`, `Jsonb` reader and writer | TYPES-W4 | the reader **done**, in place (7.5): equal to what Postgres prints for documents of 1 to 400 keys. Writing goes through text |
+| TYPES-W10 | `Json`, `Jsonb` reader and writer | TYPES-W4 | the reader **done**, in place (7.5): equal to what Postgres prints for documents of 1 to 400 keys; the writer **done**, through `pushJsonbValue`: the bytes are those that Postgres makes |
 | TYPES-W11 | Ranges, multiranges, network, geometric, bit types | TYPES-W3, TYPES-W4 | the six built-in ranges **done** (7.7): taken apart and made again, they are the same. Structs of the headers and `inet` **done** (7.10). Not built: `bit`, `varbit`, `path`, `polygon`, multiranges. They stay a `pgsys.Datum` |
 | TYPES-W12 | Enums, domains, `Any` | TYPES-W3 | enums and domains **done** (7.8). `anyelement` is a `pgsys.Datum` or a `pgood.Any` (7.9) |
 | TYPES-W13 | Custom types: fixed, laid out, packed, I/O, hashing | TYPES-W5, CODEGEN-W5 | fixed, packed and read in place, text and binary I/O, `HashKey`, subscripts, statistics, results made in place (9) and modifiers (9.3) **done** |

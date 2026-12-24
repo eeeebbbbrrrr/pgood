@@ -40,6 +40,13 @@ pub service Mem {
     /// What jsonb.blood uses. `b` lasts as long as `at`.
     fn text_of(at: Context, b: [u8]) -> view str from { at, b } fails { Error };
     fn jsonb(cx: Context, text: view str) -> Contents from { cx } fails { Error };
+    /// `b` is one value as jsonb_new.blood writes it.
+    fn jsonb_of(cx: Context, b: [u8]) -> Contents from { cx } fails { Error };
+    fn json_quoted(s: view str) -> str fails { Error };
+    /// `b` is a list or an object, as `a` and `b` of `json_equal` are.
+    fn json_text(b: [u8]) -> str fails { Error };
+    fn json_equal(a: [u8], b: [u8]) -> bool fails { Error };
+    fn digits_equal(a: [u8], b: [u8]) -> bool fails { Error };
     // What inet.blood uses. `f` is the number of Postgres's function.
     fn inet(cx: Context, f: i32, text: view str) -> Contents from { cx } fails { Error };
     // What call.blood uses.
@@ -156,14 +163,17 @@ priv fn left(was: u64) needs { pgsys.Raw } { pgsys.Globals.CurrentMemoryContext(
 priv fn sql1(f: i32, a: u64) -> u64 needs { pgsys.Raw } fails { Error } { pgsys.OidFunctionCall1Coll(pgsys.Oid { v: f.to_u32() }, pgsys.Oid { v: 0 }, pgsys.Datum { v: a })?.v }
 priv fn sql2(f: i32, a: u64, b: u64) -> u64 needs { pgsys.Raw } fails { Error } { pgsys.OidFunctionCall2Coll(pgsys.Oid { v: f.to_u32() }, pgsys.Oid { v: 0 }, pgsys.Datum { v: a }, pgsys.Datum { v: b })?.v }
 
+priv fn new_child(cx: Context) -> Child from { cx } needs { pgsys.Raw } fails { Error } {
+    Child { parent: cx, p: pgsys.AllocSetContextCreateInternal(cx.raw(), std.ffi.MutPtr.from_raw(c"pgood".as_ptr()), 0, 1024, pgsys.ALLOCSET_DEFAULT_MAXSIZE.to_u64())?.raw() }
+}
+priv fn delete_child(move c: Child) needs { pgsys.Raw } { let Child { p, .. } = move c
+    try { pgsys.MemoryContextDelete(pointer(p))? } catch { _ => {} } }
+
 pub layer Mem.Live: Mem needs { pgsys.Raw } {
-    fn child(cx: Context) -> Child fails { Error } {
-        Child { parent: cx, p: pgsys.AllocSetContextCreateInternal(cx.raw(), std.ffi.MutPtr.from_raw(c"pgood".as_ptr()), 0, 1024, pgsys.ALLOCSET_DEFAULT_MAXSIZE.to_u64())?.raw() }
-    }
+    fn child(cx: Context) -> Child fails { Error } { new_child(cx)? }
     // An error in the next three is as rare as one can be. It waits, and is raised when Blood returns.
     fn reset(mut c: Child) { try { pgsys.MemoryContextReset(pointer(c.p))? } catch { _ => {} } }
-    fn delete(move c: Child) { let Child { p, .. } = move c
-        try { pgsys.MemoryContextDelete(pointer(p))? } catch { _ => {} } }
+    fn delete(move c: Child) { delete_child(move c) }
     fn keep(move c: Child, longer: Context) -> view Context {
         let Child { p, .. } = move c
         try { pgsys.MemoryContextSetParent(pointer(p), longer.raw())? } catch { _ => {} }
@@ -260,6 +270,52 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
         let was = entered(cx)
         defer left(was)
         Contents { d: pgsys.OidFunctionCall1Coll(pgsys.Oid { v: pgsys.F_JSONB_IN.to_u32() }, pgsys.Oid { v: 0 }, pgsys.Datum { v: c_string(text)?.raw() })?.v, at: cx }
+    }
+    fn jsonb_of(cx: Context, b: [u8]) -> Contents fails { Error } {
+        let c = new_child(cx)?
+        defer delete_child(move c)
+        let was = entered(lend<Child, Context>(c, c.p))
+        defer left(was)
+        let v = std.ffi.MutPtr.from_raw<pgsys.JsonbValue>(pgsys.palloc(std.mem.size_of<pgsys.JsonbValue>())?.raw())
+        let end: u64 = 0
+        lay_out(b, mut end, v)?
+        if end != b.len() { fail not_one_value() }
+        let whole = if pgsys.JsonbValue.r#type(v).read() == pgsys.jbvArray || pgsys.JsonbValue.r#type(v).read() == pgsys.jbvObject { pushed(v)? } else { v }
+        let _ = entered(cx)
+        Contents { d: pgsys.JsonbValueToJsonb(whole)?.raw(), at: cx }
+    }
+    fn json_quoted(s: view str) -> str fails { Error } {
+        let h = here()
+        let c = new_child(h.cx())?
+        defer delete_child(move c)
+        let was = entered(lend<Child, Context>(c, c.p))
+        defer left(was)
+        let to = pgsys.makeStringInfo()?
+        pgsys.escape_json(to, c_string(s)?)?
+        label_at(lend<Child, Context>(c, c.p), pgsys.StringInfoData.data(to).read().raw())?.to_owned()
+    }
+    fn json_text(b: [u8]) -> str fails { Error } {
+        let h = here()
+        let c = new_child(h.cx())?
+        defer delete_child(move c)
+        let was = entered(lend<Child, Context>(c, c.p))
+        defer left(was)
+        let p = pgsys.JsonbToCString(std.ffi.MutPtr.null(), container(b)?.0, b.len().to_i32())?.raw()
+        label_at(lend<Child, Context>(c, c.p), p)?.to_owned()
+    }
+    fn json_equal(a: [u8], b: [u8]) -> bool fails { Error } {
+        let ((p, p_copied), (q, q_copied)) = (container(a)?, container(b)?)
+        let same = pgsys.compareJsonbContainers(p, q)? == 0
+        if p_copied { pgsys.pfree(std.ffi.MutPtr.from_raw(p.raw() - HEADER))? }
+        if q_copied { pgsys.pfree(std.ffi.MutPtr.from_raw(q.raw() - HEADER))? }
+        same
+    }
+    fn digits_equal(a: [u8], b: [u8]) -> bool fails { Error } {
+        let (p, q) = (bytes_out(a)?, bytes_out(b)?)
+        let same = sql2(pgsys.F_NUMERIC_EQ, p, q)? & 255 != 0
+        pgsys.pfree(std.ffi.MutPtr.from_raw(p))?
+        pgsys.pfree(std.ffi.MutPtr.from_raw(q))?
+        same
     }
     fn function(cx: Context, name: view str) -> Function fails { Error } { found_function(cx, cx.raw(), name)? }
     fn kept_function(cx: Context, home: u64, name: view str) -> Function fails { Error } { found_function(cx, pointer(home), name)? }

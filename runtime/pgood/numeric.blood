@@ -98,6 +98,8 @@ pub fn Digits.text(n: Digits) -> str {
 }
 priv fn four(x: i64) -> str { let s = "${10000 + x}"
     s[1..5].clone() }
+/// Whether the two are equal, as with SQL's `=`: 1.0 equals 1, and NaN itself. It is no `==`, because Postgres compares, and that can fail.
+pub fn Digits.equals(a: Digits, b: Digits) -> bool needs { Mem } fails { Error } { Mem.digits_equal(a.b, b.b)? }
 /// The three values that are no number, as Postgres writes them.
 pub fn Digits.special(n: Digits) -> Option<str> { match half_at(n.b, 0) & 0xf000 { 0xc000 => .Some("NaN"), 0xd000 => .Some("Infinity"), 0xf000 => .Some("-Infinity"), _ => .None } }
 /// Whether it is `NaN`.

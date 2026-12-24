@@ -27,14 +27,15 @@ Lists are replaced as a whole. A patch cannot set a key to null, because null ta
 About PGOOD:
 
 - **`jsonb` without parsing.** `doc.read()?` gives a `pgood.Json`, an enum to match on. It lies over Postgres's bytes, and a key is found by halving.
-- **Making a `jsonb`.** Write JSON text, and `cx.jsonb(text)?` makes one of it. `x.jsonb(cx)?` makes one of any part of a document, as `changes` does.
+- **Making a `jsonb`.** Put values into a `pgood.NewObject`, among them parts of other documents as they are, and `cx.jsonb_of(o)?` makes one of it. `x.jsonb(cx)?` makes one of any part of a document, as `changes` does.
+- **Comparing.** `a.equals(b)?` is SQL's `=`: 1.0 and 1 are the same number.
 - **Recursion.** `pgapi.Backend.check_stack_depth()?` at each level turns a document that is too deep into an error. Without it the session would crash.
 - **An error with a detail.** `pgood.Error { state: .., message: .., detail: .. }` has all the fields that Postgres has for one.
 
 About [Blood](https://blood-lang.org):
 
-- **Matching on two values at once.** `same` compares two documents with `match (a, b)`.
-- **`mut out: str`** is a text that belongs to the caller, and to which each function adds its part.
+- **`let .Object(p) = patch else { return .. }`** takes what is in one case of an enum, and leaves the function in all others.
+- **`if d.entry(i)? is .Some((key, was))`** does the same for one block.
 
 ## Before you start
 
@@ -65,7 +66,7 @@ pgood stop                                                 # stop the server
 pgood test
 ```
 
-This runs the tests at the end of the source file: those marked `test` without a server, and those marked `@pg.test` in a server that is made for the run and removed after it. The development server is not touched.
+This runs the tests at the end of the source file in a server that is made for the run and removed after it. The development server is not touched.
 
 ```sh
 pgood test standard   # only tests with "standard" in their name

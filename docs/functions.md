@@ -34,7 +34,7 @@ namespace geo
 | `uuid` | `std.Uuid` | the same |
 | `numeric` | `pgood.Numeric` | the same, made with `cx.numeric_of(5)?` or `cx.numeric("1.19")?` |
 | `int4range`, `int8range`, `numrange`, `daterange`, `tsrange`, `tstzrange` | `pgood.Range<i32>`, `<i64>`, `<pgood.Numeric>`, `<pgood.Date>`, `<pgood.Timestamp>`, `<pgood.TimestampTz>` | the same, made with `cx.range(.Inclusive(a), .Exclusive(b))?` |
-| `jsonb` | `pgood.Jsonb` | the same, made with `cx.jsonb(text)?` |
+| `jsonb` | `pgood.Jsonb` | the same, made with `cx.jsonb_of(x)?` or `cx.jsonb(text)?` |
 | `inet` | `pgood.Inet`: `a.address()?`, `a.bits()?`, `a.text(cx)?` | the same, made with `cx.inet("10.0.0.0/8")?` |
 | `point`, `box`, `lseg`, `line`, `circle` | `pgsys.Point`, `pgsys.BOX`, `pgsys.LSEG`, `pgsys.LINE`, `pgsys.CIRCLE` | the same |
 | `timetz`, `macaddr`, `macaddr8`, `tid` | `pgsys.TimeTzADT`, `pgsys.macaddr`, `pgsys.macaddr8`, `pgsys.ItemPointerData` | the same |
@@ -295,7 +295,41 @@ pub fn city(doc: pgood.Jsonb) -> Option<str> needs { pgood.Mem } fails { pgood.E
 }
 ```
 
-A number keeps all its decimals: `n.text()`, `n.to_f64()`, or `n.to_i64()`, which is `.None` for a fraction. To make a `jsonb`, write JSON text, for example with `std.json.encode`, and call `cx.jsonb(text)?`, where `cx: pgood.Context` is a parameter that SQL does not see. `part.jsonb(cx)?` makes one of any part of a document.
+A number keeps all its decimals: `n.text()`, `n.to_f64()`, or `n.to_i64()`, which is `.None` for a fraction. `a.equals(b)?` compares two values as `=` does in SQL, so 1.0 equals 1, and `j.text()?` is what SQL prints.
+
+To make one, put values into a `pgood.NewObject` or push them to a `pgood.NewList`. `cx`, a `pgood.Context`, is a parameter that SQL does not see:
+
+```blood
+/// {"name": "x", "count": 5, "ok": true}
+@pg.fn(stable)
+pub fn state(cx: pgood.Context, name: view str, count: Option<i64>) -> pgood.Jsonb from { cx } needs { pgood.Mem } fails { pgood.Error } {
+    let o = pgood.NewObject.new()
+    o.put("name", name)
+    o.put("count", count)
+    o.put("ok", true)
+    cx.jsonb_of(o)?
+}
+```
+
+- **What can be put:** `bool`, `i16`, `i32`, `i64`, `f64`, `str`, an `Option` of these with null for `.None`, any part of another `jsonb`, and objects and lists. Each is copied. A number that you write yourself needs its type: `o.put("count", 5i64)`.
+- **It is what `to_jsonb` makes.** Every `i64` is exact. NaN and the infinities are no numbers in JSON, and become texts.
+- **A type of your own** goes in once it is `pgood.IntoJson`: build an object in `write`, and `pgood.IntoJson.write(o, mut to)`.
+- `part.jsonb(cx)?` makes a `jsonb` of any part of a document. `cx.jsonb(text)?` reads JSON text, for example what `std.json.encode` makes of a struct with `@derive(std.Json)`.
+
+Documents are made of others in the same way. This keeps what is there, and adds a key:
+
+```blood
+/// The document with the time of the change in it.
+@pg.fn(immutable, parallel_safe)
+pub fn marked(cx: pgood.Context, doc: pgood.Jsonb, at: i64) -> pgood.Jsonb from { cx } needs { pgood.Mem } fails { pgood.Error } {
+    let o = pgood.NewObject.new()
+    if doc.read()? is .Object(old) { for i in 0..old.len() { if old.entry(i)? is .Some((key, value)) { o.put(key, value) } } }
+    o.put("changed", at)       // of two with the same key, the last counts
+    cx.jsonb_of(o)?
+}
+```
+
+[`patch`](../examples/patch) merges documents and compares them.
 
 ## Examples
 

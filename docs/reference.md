@@ -15,6 +15,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Context.inet(cx: Context, text: view str) -> Inet` ?: Text that is no address is Postgres's own error.
 - `Context.cidr(cx: Context, text: view str) -> Inet` ?: The same for a `cidr`, whose address has no bits beyond the network's. The function needs `@pg.fn(returns: "cidr")`.
 - `Context.jsonb(cx: Context, text: view str) -> Jsonb` ?: Makes a `jsonb` of JSON text, such as `std.json.encode` writes. Text that is not JSON is Postgres's own error.
+- `Context.jsonb_of<T: IntoJson>(cx: Context, x: T) -> Jsonb` ?: Makes a `jsonb`: `cx.jsonb_of(o)?`. No JSON text is written or read for it.
 - `Context.child(cx: Context) -> Child` ?: A child context, for as long as you want: `let scratch = cx.child()?`, then `defer scratch.delete()`. What has to outlast it is copied first, with `copy_to(cx)`. The compiler refuses to let it out otherwise.
 - `Context.scratch<T>(cx: Context, body: Context -> T from { body } fails E) -> T` ?: Runs `body` with a context that is deleted afterwards. What is made there cannot leave it; copy it to `cx` first.
 - `Context.enter<T>(cx: Context, body: () -> T from { body } fails E) -> T` ?: Makes `cx` the current context while `body` runs, for functions of `pgsys` that allocate there.
@@ -175,6 +176,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Digits.to_i64(n: Digits) -> Option<i64>`: `.None` if it has a fraction, or does not fit.
 - `Digits.to_f64(n: Digits) -> f64`: The nearest `f64`.
 - `Digits.text(n: Digits) -> str`: All its decimals, as Postgres prints it.
+- `Digits.equals(a: Digits, b: Digits) -> bool` ?: Whether the two are equal, as with SQL's `=`: 1.0 equals 1, and NaN itself. It is no `==`, because Postgres compares, and that can fail.
 - `Digits.special(n: Digits) -> Option<str>`: The three values that are no number, as Postgres writes them.
 - `Digits.is_nan(n: Digits) -> bool`: Whether it is `NaN`.
 
@@ -292,6 +294,8 @@ out.finish()
 - `List(JsonList)`
 - `Object(JsonObject)`
 - `Json.jsonb(j: Json, cx: Context) -> Jsonb` ?: Any part of a document as a `jsonb` of its own, or one that you make: `pgood.Json.Text("new").jsonb(cx)?`.
+- `Json.text(j: Json) -> str` ?: The JSON text, as SQL prints it.
+- `Json.equals(a: Json, b: Json) -> bool` ?: Whether the two are equal, as with SQL's `=`: 1.0 equals 1. It is no `==`, because Postgres compares, and that can fail.
 - `Json.get(move j: Json, key: view str) -> Option<Json>` ?: The value of `key`, or `.None` if this is no object or has no such key.
 - `Json.at(move j: Json, i: u64) -> Option<Json>` ?: Element `i`, or `.None` if this is no list or a shorter one.
 - `Json.as_str(move j: Json) -> Option<view str>`: The text, or `.None` if it is something else.
@@ -311,6 +315,22 @@ out.finish()
 - `JsonList.len(l: JsonList) -> u64`: How many elements it has.
 - `JsonList.at(move l: JsonList, i: u64) -> Option<Json>` ?: Element `i`, counted from 0, or `.None` behind the last.
 - `JsonList.jsonb(l: JsonList, cx: Context) -> Jsonb` ?: The same list or object as a `jsonb` of its own: one copy.
+
+**`pgood.NewObject`** An object to be. `put` takes everything that is `IntoJson`.
+
+- `NewObject.new() -> NewObject`: An empty object.
+- `NewObject.put<T: IntoJson>(mut o: NewObject, key: view str, x: T)`: Copies a key and its value. Of two with the same key, the last counts.
+
+**`pgood.NewList`** A list to be. `push` takes everything that is `IntoJson`.
+
+- `NewList.new() -> NewList`: An empty list.
+- `NewList.push<T: IntoJson>(mut l: NewList, x: T)`: Copies a value to the end.
+
+**`pgood.NewJson`** One value of any kind on its way to `jsonb`: `NewJson.of(5i64)`.
+
+- `NewJson.of<T: IntoJson>(x: T) -> NewJson`: The value by itself, for a function that may give an object, a list, or anything else.
+
+**`pgood.IntoJson`** What can be put into an object or a list: `bool`, whole numbers, `f64`, `str`, `Option` of them with null for `.None`, any part of another `jsonb`, and objects and lists. For a type of your own, build one of these, and `IntoJson.write` that. Write one value.
 
 ## Addresses
 

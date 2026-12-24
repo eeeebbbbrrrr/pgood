@@ -12,7 +12,7 @@ priv const SECTIONS: str = """
     Dates and times: Date Time Timestamp TimestampTz Interval
     Arrays: Array NewArray Elements Extent
     Ranges: Range RangeOf RangeBound
-    JSON: Jsonb Json JsonObject JsonList
+    JSON: Jsonb Json JsonObject JsonList NewObject NewList NewJson IntoJson
     Addresses: Inet
     Values of any type, and rows: Any Tuple Column
     Settings: Size kb mb gb with_setting with_settings set_local IntoSetting

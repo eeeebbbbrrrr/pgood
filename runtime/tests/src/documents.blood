@@ -39,3 +39,78 @@ priv fn written(j: pgood.Json) -> str needs { pgood.Mem } fails { pgood.Error } 
     for t in ["0.1", "1e300", "-2.5e-7", "123456.789", "9007199254740993"] { assert pgood.testing.Server.value("select jsonb_f64('$t') = '$t'::float8")? == "t" }
 }
 @pg.test(sqlstate: "22P02") pub fn bad_json_is_the_error_of_postgres() needs { pgood.testing.Server } fails { pgood.Error } { pgood.testing.Server.run("select jsonb_of('{a}')")? }
+
+// ---- made: runtime/pgood/jsonb_new.blood
+
+priv struct Spot { x: i64, name: str }
+impl pgood.IntoJson for Spot { fn write(p: Spot, mut to: pgood.NewJson) { let o = pgood.NewObject.new()
+    o.put("x", p.x)
+    o.put("name", p.name)
+    pgood.IntoJson.write(o, mut to) } }
+priv struct Twice {}
+impl pgood.IntoJson for Twice { fn write(p: Twice, mut to: pgood.NewJson) { pgood.IntoJson.write(1i64, mut to); pgood.IntoJson.write(2i64, mut to) } }
+
+@pg.fn pub fn json_small(cx: pgood.Context, name: Option<view str>, n: Option<i64>, x: Option<f64>, small: i32, ok: bool) -> pgood.Jsonb from { cx } needs { pgood.Mem } fails { pgood.Error } {
+    let o = pgood.NewObject.new()
+    o.put("name", name)
+    o.put("n", n)
+    o.put("x", x)
+    o.put("small", small)
+    o.put("ok", ok)
+    o.put("count", 5i64)
+    o.put("text", "it's \"so\"\n")
+    cx.jsonb_of(o)?
+}
+/// The same document, value by value, and with its parts as they are.
+@pg.fn pub fn json_again(cx: pgood.Context, j: pgood.Jsonb, whole: bool) -> pgood.Jsonb from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.jsonb_of(rebuilt(j.read()?, whole)?)? }
+priv fn rebuilt(j: pgood.Json, whole: bool) -> pgood.NewJson needs { pgood.Mem } fails { pgood.Error } {
+    match j {
+        .List(l) => { let to = pgood.NewList.new()
+            for i in 0..l.len() { if l.at(i)? is .Some(x) { if whole { to.push(x) } else { to.push(rebuilt(x, whole)?) } } }
+            pgood.NewJson.of(to) }
+        // Backwards, so that Postgres has something to sort, and the first key twice.
+        .Object(o) => { let to = pgood.NewObject.new()
+            if o.entry(0)? is .Some((k, _)) { to.put(k, "not this one") }
+            for i in 0..o.len() { if o.entry(o.len() - 1 - i)? is .Some((k, x)) { if whole { to.put(k, x) } else { to.put(k, rebuilt(x, whole)?) } } }
+            pgood.NewJson.of(to) }
+        _ => pgood.NewJson.of(j)
+    }
+}
+@pg.fn pub fn json_text(j: pgood.Jsonb) -> str needs { pgood.Mem } fails { pgood.Error } { j.read()?.text()? }
+@pg.fn pub fn json_texts(j: pgood.Jsonb) -> Vec<str> needs { pgood.Mem } fails { pgood.Error } { let all: Vec<str> = []
+    if j.read()? is .List(l) { for i in 0..l.len() { if l.at(i)? is .Some(x) { all.push(x.text()?) } } }
+    all }
+@pg.fn pub fn json_equal(a: pgood.Jsonb, b: pgood.Jsonb) -> bool needs { pgood.Mem } fails { pgood.Error } { a.read()?.equals(b.read()?)? }
+/// Element by element, so that lists and objects are compared where they lie in others.
+@pg.fn pub fn json_equal_parts(a: pgood.Jsonb, i: i64, k: i64) -> bool needs { pgood.Mem } fails { pgood.Error } { let l = a.read()?
+    if l.at(i.to_u64())? is .Some(x) && l.at(k.to_u64())? is .Some(y) { x.equals(y)? } else { false } }
+@pg.fn pub fn json_of_f64(cx: pgood.Context, x: f64) -> pgood.Jsonb from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.jsonb_of(x)? }
+@pg.fn pub fn json_of_i64(cx: pgood.Context, x: i64) -> pgood.Jsonb from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.jsonb_of(x)? }
+@pg.fn pub fn json_of_numeric(cx: pgood.Context, x: pgood.Numeric) -> pgood.Jsonb from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.jsonb_of(x.read()?)? }
+@pg.fn pub fn json_of_own(cx: pgood.Context, twice: bool) -> pgood.Jsonb from { cx } needs { pgood.Mem } fails { pgood.Error } { let l = pgood.NewList.new()
+    l.push(Spot { x: 1, name: "here" })
+    if twice { l.push(Twice {}) }
+    cx.jsonb_of(l)? }
+@pg.fn pub fn json_with_zero_byte(cx: pgood.Context) -> pgood.Jsonb from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.jsonb_of("a\0b")? }
+
+priv const PARTS: str = "'[null, true, false, 0, -0.00, 1, 1.0, 1.50, 1e40, -12345678901234567890.000123, \"\", \"a\", \"é\\n\\t\\u0001 \\\"\\\\ </x>\", [], {}, [[]], [1.0, {\"a\": null}], [1, {\"a\": null}], {\"b\": 1, \"aa\": {\"c\": [1.5, \"x\"]}, \"a\": null}, {\"b\": 1.0, \"aa\": {\"c\": [1.50, \"x\"]}, \"a\": null}, {\"b\": 1}]'::jsonb"
+@pg.test pub fn a_jsonb_is_made_as_postgres_makes_it() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select json_small('x', 9007199254740993, 0.1, -7, true)")? == "{\"n\": 9007199254740993, \"x\": 0.1, \"ok\": true, \"name\": \"x\", \"text\": \"it's \\\"so\\\"\\n\", \"count\": 5, \"small\": -7}"
+    assert pgood.testing.Server.value("select json_small(null, null, null, 0, false) = '{\"name\": null, \"n\": null, \"x\": null, \"small\": 0, \"ok\": false, \"count\": 5, \"text\": \"it''s \\\"so\\\"\\n\"}'")? == "t"
+    // The bytes too, because an index and `hashtext` see them.
+    for whole in ["true", "false"] { assert pgood.testing.Server.value("select bool_and(jsonb_send(json_again(j, $whole)) = jsonb_send(j) and pg_column_size(json_again(j, $whole)) = pg_column_size(j || '[]'::jsonb) or jsonb_typeof(j) <> 'array') and bool_and(json_again(j, $whole)::text = j::text) from (select $PARTS j union all select jsonb_array_elements($PARTS)) x")? == "t" }
+    assert pgood.testing.Server.value("select bool_and(json_again(j, i % 2 = 0) = j) from (select i, (select jsonb_object_agg('k' || k, jsonb_build_object('n', k * 1.25, 't', repeat('x', k % 7), 'l', array[k, k + 1])) from generate_series(1, i) k) j from generate_series(1, 200, 7) i) x")? == "t"
+    assert pgood.testing.Server.value("select json_of_own(false)")? == "[{\"x\": 1, \"name\": \"here\"}]"
+    assert pgood.testing.Server.error("select json_of_own(true)")?.message.contains("exactly one value")
+    assert pgood.testing.Server.error("select json_with_zero_byte()")?.sqlstate() == "22021"
+}
+@pg.test pub fn numbers_become_jsonb_as_with_to_jsonb() needs { pgood.testing.Server } fails { pgood.Error } {
+    for t in ["0", "-0", "0.1", "1e300", "5e-324", "-1.7976931348623157e308", "9007199254740993", "0.30000000000000004", "NaN", "Infinity", "-Infinity", "1e15", "1e16"] { assert "$t ${pgood.testing.Server.value("select json_of_f64('$t')::text = to_jsonb('$t'::float8)::text")?}" == "$t t" }
+    assert pgood.testing.Server.value("select bool_and(json_of_f64(x)::text = to_jsonb(x)::text) from (select (random() - 0.5) * 10 ^ (i % 600 - 300) x from generate_series(1, 5000) i) y")? == "t"
+    for t in ["0", "-1", "9999", "10000", "9223372036854775807", "-9223372036854775808", "9007199254740993"] { assert pgood.testing.Server.value("select json_of_i64($t)::text = '$t'")? == "t" }
+    for t in ["0", "-0.00", "1.50", "1e40", "-12345678901234567890.000123", "NaN", "Infinity", "-Infinity"] { assert "$t ${pgood.testing.Server.value("select json_of_numeric('$t')::text = to_jsonb('$t'::numeric)::text")?}" == "$t t" }
+}
+@pg.test pub fn json_text_and_equality_are_those_of_sql() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select bool_and(json_text(j) = j::text) and json_texts($PARTS) = array(select e::text from jsonb_array_elements($PARTS) e) from (select $PARTS j union all select jsonb_array_elements($PARTS)) x")? == "t"
+    assert pgood.testing.Server.value("select bool_and(json_equal(a, b) = (a = b) and json_equal_parts($PARTS, i - 1, k - 1) = (a = b)) and count(*) filter (where a = b) > count(distinct i) from jsonb_array_elements($PARTS) with ordinality x (a, i), jsonb_array_elements($PARTS) with ordinality y (b, k)")? == "t"
+}
