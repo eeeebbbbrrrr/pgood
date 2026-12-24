@@ -91,3 +91,10 @@ test "what was closed has no copy, and the names of aorta are nearer than those 
         std.test.expect(with_near(Fault { file: "src/a.blood", line: 1, col: 1, code: "unbound_name", why: "aorta.$name is not bound; did you mean std.Log.warn?" }, own).why, wanted)
     }
 }
+test "what a defer ends while it is lent is told once" {
+    let lent = Fault { ..fault("src/a.blood", 3, 5, "view_escapes", "borrowed view", "    c.x()") }
+    let ended = Fault { more: ["  src/a.blood:3:5: borrowed here"], ..fault("src/a.blood", 2, 11, "live_view", "cannot move `c`", "    defer c.delete()") }
+    assert [f.code.clone() for f in once([ended.clone(), lent.clone()])] == ["live_view"]
+    let alone = once([Fault { line: 9, ..ended }, Fault { line: 4, ..lent }])
+    assert alone.len() == 2 && alone[1].why.starts_with("what is borrowed here")
+}

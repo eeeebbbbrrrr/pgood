@@ -94,6 +94,19 @@ priv fn with_commit(f: Fault) -> Fault {
     Fault { more, ..f.clone() }
 }
 
+/// Blood refuses what is returned from something that a `defer` ends twice: at the end, where it is still lent, and where it is
+/// lent, as "borrowed view". The first says all of it.
+priv fn once(all: Vec<Fault>) -> Vec<Fault> {
+    let out: Vec<Fault> = []
+    for f in all {
+        if f.code != "view_escapes" || f.why != "borrowed view" { out.push(f.clone()); continue }
+        let place = "${f.file}:${f.line}:${f.col}: borrowed here"
+        if all.any({ g => g.code == "live_view" && g.more.any({ m => m.trim() == place }) }) { continue }
+        out.push(Fault { why: "what is borrowed here is kept longer than it is there", ..f.clone() })
+    }
+    out
+}
+
 /// Blood advises a copy of whatever was moved. What stands for something of Postgres has none, and is gone when it was closed.
 priv fn with_moved(f: Fault) -> Fault {
     let at = f.why.find(" — `.clone()` ") ?? return f.clone()

@@ -31,6 +31,6 @@ namespace wrong
 
 // check src/wrong.blood:6:5: cannot mutate or move `c` while a view of it is still live — finish the view or `.clone()` it [live_view]
 // check src/wrong.blood:13:5: cannot mutate or move `c` while a view of it is still live — finish the view or `.clone()` it [live_view]
-// check src/wrong.blood:18:27: borrowed view [view_escapes]
+// check src/wrong.blood:18:27: what is borrowed here is kept longer than it is there [view_escapes]
 // check src/wrong.blood:24:11: cannot mutate or move `c` while a view of it is still live — finish the view or `.clone()` it [live_view]
 // check src/wrong.blood:28:33: this call needs `aorta.Spi`, which the enclosing definition does not hold — write `needs { aorta.Spi }` on it, or provide it at the root [service_wiring]
