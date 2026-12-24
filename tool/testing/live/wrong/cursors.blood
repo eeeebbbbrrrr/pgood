@@ -1,0 +1,36 @@
+namespace wrong
+
+@pg.fn pub fn an_older_batch(cx: pgood.Context) -> Option<i32> needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let c = cx.cursor("select 1", ())?
+    defer c.close()
+    let first = c.fetch(1)?
+    let second = c.fetch(1)?
+    if second.is_empty() { first[0].get(1)? } else { .None }
+}
+@pg.fn pub fn after_it_moved(cx: pgood.Context) -> Option<i32> needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let c = cx.scroll_cursor("select 1", ())?
+    defer c.close()
+    let first = c.fetch(1)?
+    c.move_to(0)?
+    first[0].get(1)?
+}
+@pg.fn pub fn after_it_closed(cx: pgood.Context) -> Option<i32> needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let c = cx.cursor("select 1", ())?
+    let rows = c.fetch(1) catch { e => { c.close(); fail move e } }
+    c.close()
+    rows[0].get(1)?
+}
+@pg.fn pub fn never_ended(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let c = cx.cursor("select 1", ())?
+}
+@pg.fn pub fn kept_from_a_loop(cx: pgood.Context) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let all: Vec<pgood.Text> = []
+    cx.each("select 'a'", ()) { r => if r.get<pgood.Text>(1)? is .Some(t) { all.push(t) } }?
+    all.len().to_i64()
+}
+
+// check src/wrong.blood:7:18: cannot mutate or move `c` while view `first` borrows it (borrowed at expr 11) — finish using `first` first or `.clone()` it [live_view]
+// check src/wrong.blood:14:5: cannot mutate or move `c` while view `first` borrows it (borrowed at expr 11) — finish using `first` first or `.clone()` it [live_view]
+// check src/wrong.blood:20:5: cannot mutate or move `c` while view `rows` borrows it (borrowed at expr 9) — finish using `rows` first or `.clone()` it [live_view]
+// check src/wrong.blood:24:13: linear value `c` must be consumed before scope exit; a `linear` value must be consumed exactly once: pass it on to the function that consumes it (`close(move x)`, `send(move x)`), or return it [linear_not_consumed]
+// check src/wrong.blood:28:38: borrowed view [view_escapes]

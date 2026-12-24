@@ -56,7 +56,7 @@ pub fn implement(callbacks: str, layers: Vec<Layer>) -> Joined fails { std.json.
             if p.state > 0 && state == "" { j.problems.push((n, "${entry_name(p.callback)} needs one more parameter at its end, for your own state: `mut state: T`, with a type of yours. pgood takes the type from there")); continue }
             enter(mut j, mut addresses, p, name)
             let provided: Vec<str> = []
-            if p.transaction { provided.push("pgapi.Transaction") }
+            if p.transaction { provided.push("pgapi.Transaction, pgood.Spi.Live") }
             provided.push("pgapi.Backend, pgapi.Fields")
             if p.kind == "hook" { provided.push("pgapi.Chain") }
             j.entries.push(("@export(\"pgood_on_$name\") pub fn on_$name${p.head}", [std.text.join(provided, ", "), l.name.clone()], p.body.replace("@NAME@", name).replace("@STATE@", state)))
@@ -143,7 +143,7 @@ priv fn join_events(mut j: Joined, mut addresses: str, p: Piece, pieces: Vec<Pie
             if state == "" { state = own; first = n }
         }
         let event = p.events[e]
-        cases.push("${event.value} => { provide { ${if event.transaction { "pgapi.Transaction, " } else { "" }}pgapi.Backend, pgapi.Fields } { provide { ${l.name} } { ${event.body.replace("@EVENT@", service)} } } }, ")
+        cases.push("${event.value} => { provide { ${if event.transaction { "pgapi.Transaction, pgood.Spi.Live, " } else { "" }}pgapi.Backend, pgapi.Fields } { provide { ${l.name} } { ${event.body.replace("@EVENT@", service)} } } }, ")
         typed.push(event.typed.replace("@EVENT@", service))
     }
     if cases == "" { return }

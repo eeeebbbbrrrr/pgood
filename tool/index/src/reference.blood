@@ -16,6 +16,7 @@ priv const SECTIONS: str = """
     Addresses: Inet
     Values of any type, and rows: Any Tuple Column
     Settings: Size kb mb gb millis with_setting with_settings set_local IntoSetting
+    Queries: Row Prepared Cursor Outcome
     Calling functions of SQL: Function Functions
     What stays between calls: Cache Session
     A type of your own: InOut Binary Parse Print Recv Send Modified HashKey Made Stored compare compare_text compare_lists
@@ -24,8 +25,8 @@ priv const SECTIONS: str = """
     """
 /// What glue, the bindings and the runtime itself call. A name that is new has to be put here or above.
 priv const INNER: str = """
-    Mem Log Guc Core Call Here Held Laid Made Making Numbers Plain Rest EndsInText EndsInBytes Part Shape Shaped Word Element Cell
-    IntoCell Room Window Flat Arguments NumericFrom Contents Ranged Edge Fault Row Record Walk Items Set testing.Sessions
+    Mem Spi Log Guc Core Call Here Held Laid Made Making Numbers Plain Rest EndsInText EndsInBytes Part Shape Shaped Word Element Cell
+    IntoCell Room Window Flat Arguments NumericFrom Contents Ranged Edge Fault Fields Given Record Walk Items Set testing.Sessions
     testing.Descriptors  here argument arguments shape_of word array_in modifier_words elements_in exactly held word_of
     array_out one_f64 one_f32 key_part key_f64 key_f32 bytes_of hash hash_seeded fixed_in timetz_in fixed_out packed_in
     packed_out QUERY_CANCELED read null_argument waiting set_waiting release is_cancel pass_on keep ok fault said kind_at lost

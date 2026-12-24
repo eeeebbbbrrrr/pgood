@@ -22,7 +22,7 @@ test "layers are found with their service, line and parameters" {
 test "a hook and an argument are joined, with the author's own state" {
     let j = joined(AUTHOR)
     assert j.problems == []
-    assert j.entries == [("@export(\"pgood_on_start_hook\") pub fn on_start_hook(a0: u64)", ["pgapi.Transaction, pgapi.Backend, pgapi.Fields, pgapi.Chain", "ext.OnStart"], "start_hook "), ("@export(\"pgood_on_scan_callback_mine\") pub fn on_scan_callback_mine(a0: u64)", ["pgapi.Transaction, pgapi.Backend, pgapi.Fields", "ext.Rows"], "scan_callback_mine Vec<ext.Row>")]
+    assert j.entries == [("@export(\"pgood_on_start_hook\") pub fn on_start_hook(a0: u64)", ["pgapi.Transaction, pgood.Spi.Live, pgapi.Backend, pgapi.Fields, pgapi.Chain", "ext.OnStart"], "start_hook "), ("@export(\"pgood_on_scan_callback_mine\") pub fn on_scan_callback_mine(a0: u64)", ["pgapi.Transaction, pgood.Spi.Live, pgapi.Backend, pgapi.Fields", "ext.Rows"], "scan_callback_mine Vec<ext.Row>")]
     assert j.callbacks.ends_with("scan_callback_mine scan_mine Vec<ext.Row>")
     assert j.symbols == ["standard_start"]
     assert j.init.contains("pgsys.Globals.start_hook()")
@@ -45,7 +45,7 @@ priv fn at_events(text: str) -> Joined { try { implement(EVENTS, layers_in("a.bl
 test "the layers for the events of one callback are joined, each with what holds there" {
     let j = at_events("namespace ext\npub layer A: callbacks.At_callback_end_all_mine { fn call(mut s: Row) { } }\npub layer B: callbacks.At_callback_end_mine { fn call(mut s: Row) { } }\n")
     assert j.problems == []
-    assert j.entries == [("@export(\"pgood_on_At_callback_mine\") pub fn on_At_callback_mine(a0: u32)", [], "match a0 { 4 => { provide { pgapi.Backend, pgapi.Fields } { provide { ext.A } { At_callback_end_all_mine ext.Row } } }, 3 => { provide { pgapi.Transaction, pgapi.Backend, pgapi.Fields } { provide { ext.B } { At_callback_end_mine ext.Row } } }, _ => {} }")]
+    assert j.entries == [("@export(\"pgood_on_At_callback_mine\") pub fn on_At_callback_mine(a0: u32)", [], "match a0 { 4 => { provide { pgapi.Backend, pgapi.Fields } { provide { ext.A } { At_callback_end_all_mine ext.Row } } }, 3 => { provide { pgapi.Transaction, pgood.Spi.Live, pgapi.Backend, pgapi.Fields } { provide { ext.B } { At_callback_end_mine ext.Row } } }, _ => {} }")]
     assert j.callbacks.ends_with("typed At_callback_end_all_mine;typed At_callback_end_mine;At_callback_mine ext.Row At_mine;")
 }
 test "one layer for all events, and two kinds of state, are mistakes" {

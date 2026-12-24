@@ -59,7 +59,7 @@ pub fn priced(cx: pgood.Context, amount: f64, currency: view str) -> Option<f64>
 - A `STRICT` function is not called for a NULL, as in SQL.
 - `f.collated(oid)` calls it with another collation than the database's. That of the call you are in is `c.oid`, with a [`c: pgood.Collation`](functions.md#text-and-other-long-values).
 - Whether the user may call the function is not asked. Ask with `pgapi.Backend.object_aclcheck`, which is `pg_proc_aclcheck` on 15, if the name comes from the user.
-- Functions that return sets, aggregates, procedures, and arguments or results of types that you made need a query: `pgapi.Transaction.SPI_execute`.
+- Functions that return sets, aggregates, procedures, and arguments or results of types that you made need a [query](queries.md).
 
 **In a loop, and for each row.** `cx.function` looks into the catalogs, which takes about ten times as long as a short call. In a loop, call it once before the loop. A function of yours that a query calls for each row keeps what it found in a `pgood.Cache`:
 

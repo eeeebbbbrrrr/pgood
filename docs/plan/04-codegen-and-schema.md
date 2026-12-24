@@ -75,7 +75,7 @@ string     = Blood string, raw string or """ block, WITHOUT interpolation: "$" i
 | `@pg.fn` | `pub fn` | SQL function or procedure |
 | `@pg.operator` | a `@pg.fn` function | operator over it |
 | `@pg.cast` | a one-argument `@pg.fn` function | cast |
-| `@pg.trigger`, `@pg.event_trigger` | `pub fn` taking a `pgapi.TriggerData` or `pgsys.EventTriggerData` | trigger function |
+| `@pg.trigger`, `@pg.event_trigger` | `pub fn` that may take a `pgapi.TriggerData` or `pgsys.EventTriggerData`, and a context | trigger function |
 | `@pg.type` | struct | base type, with its I/O functions |
 | `@pg.enum` | enum without payloads | `CREATE TYPE ... AS ENUM` |
 | `@pg.composite` | struct | `CREATE TYPE ... AS (...)` |

@@ -12,6 +12,10 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Context.bytea_builder(cx: Context, room: u64) -> ByteaBuilder` ?: The same for bytes: `room` is a guess at their number.
 - `Context.new_array<T: Shaped + Flat + Copy>(cx: Context, n: u64) -> NewArray<T>` ?: An array of `n` elements to write in place, for a type of a fixed size.
 - `Context.function(cx: Context, name: view str) -> Function` ?: `name` is written as in `'..'::regprocedure`, with the types of the arguments: `"lower(text)"`. Without a schema, the `search_path` decides. A function that returns a set, an aggregate and a procedure are refused: they need SPI.
+- `Context.cursor<A: Arguments>(cx: Context, sql: view str, args: A) -> Cursor` ?: Opens a cursor for a query that reads. It sees what was written before this, and nothing that is written later. It does not see the transition tables of a trigger: `rows` does.
+- `Context.scroll_cursor<A: Arguments>(cx: Context, sql: view str, args: A) -> Cursor` ?: The same, for `fetch_back`, `move_by` with less than 0, and `move_to`. Postgres may have to keep all rows for it.
+- `Context.find_cursor(cx: Context, name: view str) -> Cursor` ?: An open cursor by its name, such as a `refcursor` that a function in PL/pgSQL gave: an argument that is a `view str`. If there is none, that is an error (34000).
+- `Context.each<A: Arguments>(cx: Context, sql: view str, args: A, body: (Row) -> () fails E)` ?: Calls `body` with each row of a query, of which only some are in memory at a time. A row is there until `body` returns.
 - `Context.inet(cx: Context, text: view str) -> Inet` ?: Text that is no address is Postgres's own error.
 - `Context.cidr(cx: Context, text: view str) -> Inet` ?: The same for a `cidr`, whose address has no bits beyond the network's. The function needs `@pg.fn(returns: "cidr")`.
 - `Context.jsonb(cx: Context, text: view str) -> Jsonb` ?: Makes a `jsonb` of JSON text, such as `std.json.encode` writes. Text that is not JSON is Postgres's own error.
@@ -22,7 +26,7 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Context.used(cx: Context) -> u64`: Bytes that Postgres has set aside for this context and its children.
 - `Context.text(cx: Context, s: str) -> Text` ?: A `text` in this context: one copy.
 - `Context.bytes(cx: Context, b: [u8]) -> Bytea` ?: A `bytea` in this context: one copy.
-- `Context.c_string(cx: Context, s: str) -> view pgapi.CString` ?: A C string in this context, in the server's encoding, for a function of `pgapi`: `pgapi.Transaction.SPI_execute(cx.c_string(sql)?, true, 0)?`. A zero byte would end it, so that becomes `\0`.
+- `Context.c_string(cx: Context, s: str) -> view pgapi.CString` ?: A C string in this context, in the server's encoding, for a function of `pgapi`: `pgapi.Transaction.get_namespace_oid(cx.c_string("public")?, false)?`. A zero byte would end it, so that becomes `\0`.
 - `Context.name(cx: Context, s: str) -> Name` ?: A `name` in this context. More than 63 bytes are an error.
 - `Context.raw(cx: Context) -> std.ffi.MutPtr<pgsys.MemoryContextData>`: The C pointer, for a function of `pgsys` that takes a context.
 - `Context.place<T: Copy>(cx: Context, move x: T) -> std.ffi.MutPtr<T>` ?: Copies `x` into the context, for Postgres to keep: `cx.place(pgsys.GISTENTRY { key, ..old })?`.
@@ -31,6 +35,14 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Context.numeric(cx: Context, text: view str) -> Numeric` ?: A `numeric` from text, as SQL reads it: `cx.numeric("1.19")?`. Text that is no number is Postgres's own error.
 - `Context.numeric_of(cx: Context, n: i64) -> Numeric` ?: A `numeric` of a whole number.
 - `Context.numeric_of_f64(cx: Context, x: f64) -> Numeric` ?: Of the 15 digits that a `float8` is sure of, as in SQL.
+- `Context.prepared(cx: Context, sql: view str) -> Prepared`: A statement whose plan is kept until the session ends, for a function that is called for each row. The first call makes the plan, and later ones find it by the text and the types of the values. Postgres makes it anew when a table changes. About 250 plans are kept, and then the one that was used longest ago makes room. So this is for a text that is the same each time. For one that is put together for each call, `cx.rows` is cheaper.
+- `Context.value<A: Arguments, T: Element + Shaped + Copy>(cx: Context, sql: view str, args: A) -> Option<T>` ?: The first column of the first row: `let n: Option<i64> = cx.value("select count(*) from t", ())?`. It is `.None` for NULL and also if there is no row; to tell them apart, ask with `rows`. Nothing else of the query stays in `cx`, so this can be called in a long loop. A text or the like is there as long as `cx`. A statement that writes may give one row or none: `insert .. returning id`. More are an error, P0003.
+- `Context.rows<A: Arguments>(cx: Context, sql: view str, args: A) -> [Row]` ?: Every row that a query finds. They stay where SPI has put them, until `cx` ends. In a loop, ask in a context that ends each time: `cx.scratch() { cx => .. }`. The query only reads. It sees what this transaction has written. A statement that writes or locks needs `run_rows`.
+- `Context.run<A: Arguments>(cx: Context, sql: view str, args: A) -> u64` ?: Runs a statement that may write, and gives the number of rows that it wrote, deleted or found.
+- `Context.run_rows<A: Arguments>(cx: Context, sql: view str, args: A) -> [Row]` ?: The same, for a statement that gives rows: `insert .. returning`, `select .. for update`. They stay until `cx` ends.
+- `Context.execute<A: Arguments>(cx: Context, sql: view str, args: A) -> Outcome` ?: Runs a statement of any kind, such as one that a user typed, and tells what came of it.
+- `Context.quote_ident(cx: Context, name: view str) -> view str` ?: A name for the text of a query, in quotes if it needs them: `my_table`, `"My table"`.
+- `Context.quote_literal(cx: Context, s: view str) -> view str` ?: A text for a statement that takes no `$1`, such as `create role`: `'It''s'`.
 - `Context.range<T: Ranged + IntoCell + Copy>(cx: Context, lower: RangeBound<T>, upper: RangeBound<T>) -> Range<T>` ?: Makes a range. It is empty if nothing lies between the bounds. A lower bound above the upper one is Postgres's error.
 - `Context.empty_range<T: Ranged>(cx: Context) -> Range<T>` ?: The range in which nothing lies.
 
@@ -390,6 +402,39 @@ out.finish()
 - `set_local<V: IntoSetting>(name: view str, value: V)` ?: Changes a setting until the end of the transaction, as `SET LOCAL` does.
 
 **`pgood.IntoSetting`** What a setting can be set to: a `bool`, a number, a text, a `std.time.Duration`, or a `Size`.
+
+## Queries
+
+**`pgood.Row`** One row of what a query found, with `cx.rows` in a function that `needs { pgood.Spi }`. It is there as long as the context that the query was asked of.
+
+- `Row.get<T: Element + Shaped + Copy>(move r: Row, n: u64) -> Option<T>` ?: The value in a column, counted from 1, or `.None` for NULL: `r.get<i64>(1)?`. If the column is of another type, that is an error. A domain is read as the type below it, and a `varchar` also as a `Text`.
+- `Row.named<T: Element + Shaped + Copy>(move r: Row, name: view str) -> Option<T>` ?: The same for the first column with this name: `r.named<pgood.Text>("name")?`.
+- `Row.any(move r: Row, n: u64) -> Any` ?: A column of any type, from 1, for a query that is only known when it runs.
+- `Row.columns(move r: Row) -> Vec<Column>` ?: The names and types of the columns.
+- `Row.tuple(move r: Row) -> Tuple` ?: The whole row, whose columns `t.get(c)` and `t.text(c)` give.
+
+**`pgood.Prepared`** A statement to run often: `cx.prepared("select name from thing where id = $1").value((id,))?`.
+
+- `Prepared.value<A: Arguments, T: Element + Shaped + Copy>(move p: Prepared, args: A) -> Option<T>` ?: As `cx.value`.
+- `Prepared.rows<A: Arguments>(move p: Prepared, args: A) -> [Row]` ?: As `cx.rows`.
+- `Prepared.run<A: Arguments>(move p: Prepared, args: A) -> u64` ?: As `cx.run`.
+- `Prepared.run_rows<A: Arguments>(move p: Prepared, args: A) -> [Row]` ?: As `cx.run_rows`.
+
+**`pgood.Cursor`** A query that gives its rows when they are asked for. End it with `close` or with `keep`.
+
+- `Cursor.fetch(mut c: Cursor, n: u64) -> [Row]` ?: The next `n` rows, or fewer at the end. They are there until the next call for this cursor: `copy_to` keeps a text longer.
+- `Cursor.fetch_back(mut c: Cursor, n: u64) -> [Row]` ?: The `n` rows before the place where the cursor is, the nearest first.
+- `Cursor.move_by(mut c: Cursor, n: i64) -> u64` ?: Passes `n` rows, or goes back if it is less than 0, and gives how many there were.
+- `Cursor.move_to(mut c: Cursor, n: u64)` ?: Goes to row `n`, counted from 1, so that `fetch` gives the one after it: 0 is before the first.
+- `Cursor.close(move c: Cursor)`: Ends the query and frees its rows.
+- `Cursor.keep(move c: Cursor) -> str`: Leaves the query open, and gives its name, for a function that returns a `refcursor`. Whoever gets the name closes it, with `close` in SQL or `find_cursor` here; else the end of the transaction does.
+
+**`pgood.Outcome`** What a statement did, of which nobody knew what it is: `cx.execute`.
+
+- `rows: [Row]`: Its rows, if it gives some.
+- `count: u64`: How many rows it gave or changed.
+- `code: i32`: What it was: `pgsys.SPI_OK_SELECT`, `pgsys.SPI_OK_INSERT_RETURNING`, `pgsys.SPI_OK_UTILITY` and so on.
+- `Outcome.columns(move o: Outcome) -> Vec<Column>` ?: The names and types of the columns, also if there is no row. None if the statement gives no rows.
 
 ## Calling functions of SQL
 

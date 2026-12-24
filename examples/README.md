@@ -17,7 +17,7 @@ Each is a complete extension with its tests. Its README says what it does, what 
 | [`stamps`](stamps) | trigger functions, for tables and for events |
 | [`squeeze`](squeeze) | `bytea`, and a function of Postgres that wants a pointer |
 | [`skim`](skim) | a memory context of your own, and large values a piece at a time |
-| [`survey`](survey) | queries from a function, through SPI |
+| [`survey`](survey) | queries from a function |
 | [`attempt`](attempt) | errors that are caught, and subtransactions |
 | [`hidden`](hidden) | rewriting a query, and walking its tree |
 | [`announce`](announce) | what happens when a transaction ends, and `NOTIFY` |

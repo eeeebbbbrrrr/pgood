@@ -27,7 +27,7 @@ namespace runtime_tests
     assert pgood.testing.Server.value("select led('a', 1, 2) || led('b', variadic null::int[]) || led('c', variadic '{}'::int[])")? == "a 2b nonec 0"
     assert pgood.testing.Server.error("select led(null, 1)")?.sqlstate() == "22004"
     assert pgood.testing.Server.value("select adds(1, null::int, 5)")? == "6"
-    assert pgood.testing.Server.error("select adds(1, 5::bigint)")?.message == "a value has the type bigint, not integer"
+    assert pgood.testing.Server.error("select adds(1, 5::bigint)")?.message == "a value is bigint, not integer"
 }
 @pg.test pub fn one_argument_of_any_type() needs { pgood.testing.Server } fails { pgood.Error } {
     assert pgood.testing.Server.value("select kind_of(1) || kind_of('x') || kind_of(null::uuid) || kind_of(row(1))")? == "integertextuuidrecord"
@@ -58,7 +58,7 @@ namespace runtime_tests
     assert pgood.testing.Server.value("select each_of(array[row(1, 'x')::record, row(2, 'y')])")? == "record (1,x), record (2,y)"
     assert pgood.testing.Server.value("select each_of(array[true, false]) || each_of('{}'::uuid[]) || coalesce(each_of(null::int[]), '-')")? == "boolean t, boolean f-"
     assert pgood.testing.Server.value("select sum_of(array[1, null, 5])")? == "6"
-    assert pgood.testing.Server.error("select sum_of(array[1.5])")?.message == "a value has the type numeric, not integer"
+    assert pgood.testing.Server.error("select sum_of(array[1.5])")?.message == "a value is numeric, not integer"
     assert pgood.testing.Server.error("select any_length(5)")?.message == "a value has the type integer, which is no array"
 }
 

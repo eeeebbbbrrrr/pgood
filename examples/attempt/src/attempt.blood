@@ -4,23 +4,23 @@ namespace attempt
 
 /// Runs a statement. NULL if it worked, else what went wrong.
 @pg.fn
-pub fn attempt(cx: pgood.Context, statement: view str) -> Option<str> needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+pub fn attempt(cx: pgood.Context, statement: view str) -> Option<str> needs { pgapi.Transaction, pgood.Spi, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
     match failure(cx, statement)? { .Some(e) => .Some(e.message), .None => .None }
 }
 
 /// Runs statements one after the other, and tells how each went.
 @pg.fn(returns_table: "statement, sqlstate, message")
-pub fn attempt_all(cx: pgood.Context, statements: [str], row: (view str, str, str) -> () fails E) needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error, E } {
+pub fn attempt_all(cx: pgood.Context, statements: [str], row: (view str, str, str) -> () fails E) needs { pgapi.Transaction, pgood.Spi, pgood.Mem, pgsys.Raw } fails { pgood.Error, E } {
     for s in statements {
         match failure(cx, s)? { .Some(e) => row(s, e.sqlstate(), e.message)?, .None => row(s, "00000", "ok")? }
     }
 }
 
 /// The error that a statement ends with.
-fn failure(cx: pgood.Context, statement: view str) -> Option<pgood.Error> needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+fn failure(cx: pgood.Context, statement: view str) -> Option<pgood.Error> needs { pgapi.Transaction, pgood.Spi, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
     let owner = pgsys.Globals.CurrentResourceOwner().read()
     let part = pgapi.Transaction.BeginInternalSubTransaction(.None)?
-    let failed: Option<pgood.Error> = try { run(cx, statement)?; .None } catch { e => .Some(e) }
+    let failed: Option<pgood.Error> = try { let _ = cx.run(statement, ())?; .None } catch { e => .Some(e) }
     if failed is .None {
         // If there is no memory to end it well, it is still open, and nobody else would roll it back.
         try { pgapi.Transaction.ReleaseCurrentSubTransaction(move part)? } catch { e => { pgsys.RollbackAndReleaseCurrentSubTransaction()?; fail e } }
@@ -32,19 +32,13 @@ fn failure(cx: pgood.Context, statement: view str) -> Option<pgood.Error> needs 
     if failed is .Some(e) { pgood.recover(e.clone())? }
     failed
 }
-fn run(cx: pgood.Context, statement: view str) needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
-    let (_, spi) = pgapi.Transaction.SPI_connect()?
-    defer pgapi.Backend.SPI_finish(move spi)?
-    let code = pgapi.Transaction.SPI_execute(cx.c_string(statement)?, false, 0, spi)?
-    if code < 0 { fail pgood.Error.new(pgsys.ERRCODE_FEATURE_NOT_SUPPORTED, "this cannot run inside a function: $statement") }
-}
 
 // ---- tests
 
 @pg.test pub fn what_fails_is_undone_and_the_rest_stays() needs { pgood.testing.Server } fails { pgood.Error } {
     pgood.testing.Server.run("create temp table t (n int primary key)")?
     let all = pgood.testing.Server.rows("select sqlstate, message from attempt_all(array['insert into t values (1), (2)', 'insert into t values (3), (1)', 'insert into t values (4)', 'insert into u values (1)', 'commit'])")?
-    assert all == [["00000", "ok"], ["23505", "duplicate key value violates unique constraint \"t_pkey\""], ["00000", "ok"], ["42P01", "relation \"u\" does not exist"], ["0A000", "this cannot run inside a function: commit"]]
+    assert all == [["00000", "ok"], ["23505", "duplicate key value violates unique constraint \"t_pkey\""], ["00000", "ok"], ["42P01", "relation \"u\" does not exist"], ["0A000", "a query cannot be a command that begins or ends a transaction"]]
     assert pgood.testing.Server.value("select string_agg(n::text, ' ' order by n) from t")? == "1 2 4"
 }
 @pg.test pub fn one_alone() needs { pgood.testing.Server } fails { pgood.Error } {

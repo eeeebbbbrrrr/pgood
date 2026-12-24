@@ -1,0 +1,139 @@
+/// Plans that are kept, and cursors.
+namespace runtime_tests
+
+@pg.sql(name: "numbered", "CREATE TABLE numbered (n int4, word text); INSERT INTO numbered SELECT i, 'word ' || i FROM generate_series(1, 250) i;")
+
+@pg.fn pub fn kept_word(cx: pgood.Context, n: i32) -> Option<pgood.Text> from { cx } needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    cx.prepared("select word from numbered where n = $1").value((n,))?
+}
+@pg.fn pub fn kept_text(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let n: Option<i64> = cx.prepared(sql).value(())?
+    n ?? -1
+}
+@pg.test pub fn a_plan_is_kept(cx: pgood.Context) needs { pgood.Spi, pgood.Mem, pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select string_agg(kept_word(i), ',') from generate_series(249, 251) i")? == "word 249,word 250"
+    // The table changes below the plan, and so does the search path.
+    pgood.testing.Server.run("alter table numbered alter word type varchar(100) using upper(word)")?
+    assert pgood.testing.Server.value("select kept_word(1)")? == "WORD 1"
+    pgood.testing.Server.run("create temp table numbered as select 1 as n, 'mine'::text as word")?
+    assert pgood.testing.Server.value("select kept_word(1)")? == "mine"
+    // The same text with other types is another plan.
+    let same = cx.prepared("select $1::text")
+    let (a, b): (Option<pgood.Text>, Option<pgood.Text>) = (same.value((7i32,))?, same.value(("x",))?)
+    assert a.unwrap_or(cx.text("")?).as_str()? == "7" && b.unwrap_or(cx.text("")?).as_str()? == "x"
+    let e = pgood.testing.Server.error("select kept_text('select')")?
+    assert e.sqlstate() == "42703"
+    assert pgood.testing.Server.error("select kept_text('nonsense')")?.sqlstate() == "42601"
+    assert pgood.testing.Server.error("select kept_text('commit')")?.sqlstate() == "0A000"
+    let ins = cx.prepared("insert into numbered values ($1, $2) returning n")
+    assert ins.run((5i32, "five"))? == 1 && ins.run_rows((6i32, "six"))?[0].get<i32>(1)? == .Some(6)
+    assert cx.prepared("select n from numbered order by n").rows(())?.len() == 3
+}
+/// More texts than are kept: the first ones make room, and all give what they should. The memory does not grow for ever.
+@pg.test pub fn plans_make_room() needs { pgood.testing.Server } fails { pgood.Error } {
+    let sizes: Vec<i64> = []
+    for round in 1..=4 {
+        assert pgood.testing.Server.value("select sum(kept_text('select ' || i || '::int8')) from generate_series(1, 1000) i")? == "500500"
+        sizes.push(std.num.parse_i64(pgood.testing.Server.value("select sum(total_bytes)::int8 from pg_backend_memory_contexts")?) catch { _ => 0 })
+    }
+    assert sizes[3] < sizes[1] + 200000
+}
+/// A plan that runs is needed until its end, however many others are asked for meanwhile.
+@pg.fn pub fn goes_deeper(cx: pgood.Context, n: i32) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    if n == 0 { return 0 }
+    let one: Option<i64> = cx.prepared("select goes_deeper($1 - 1) + kept_text('select 1::int8 + 0 * ' || $1)").value((n,))?
+    one ?? -1
+}
+@pg.test pub fn a_plan_that_runs_stays() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select goes_deeper(40)")? == "40"
+    assert pgood.testing.Server.value("select sum(kept_text('select ' || i || '::int8 + goes_deeper(1)')) from generate_series(1, 600) i")? == "180900"
+    assert pgood.testing.Server.value("select goes_deeper(40)")? == "40"
+}
+/// A type and a table that were dropped and made again have other numbers, and a kept plan goes by the new ones. The values cannot
+/// go wrong in this way: they are of Postgres's own types, whose numbers never change.
+@pg.test pub fn a_plan_sees_a_new_type() needs { pgood.testing.Server } fails { pgood.Error } {
+    for words in ["''sad'', ''glad''", "''glad'', ''sad'', ''mad''"] {
+        pgood.testing.Server.run("create type mood as enum (${words.replace("''", "'")}); create table moody (m mood); insert into moody values ('glad'), ('sad')")?
+        assert pgood.testing.Server.value("select kept_text('select count(*) from moody where m > ''glad''::mood')")? == (if words.starts_with("''sad") { "0" } else { "1" })
+        pgood.testing.Server.run("drop table moody; drop type mood")?
+        assert pgood.testing.Server.error("select kept_text('select count(*) from moody where m > ''glad''::mood')")?.sqlstate() == "42P01"
+    }
+}
+
+// ---- cursors
+
+@pg.fn pub fn counts_by_cursor(cx: pgood.Context, batch: i32) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let c = cx.cursor("select n, word from numbered where n > $1 order by n", (0i32,))?
+    defer c.close()
+    let sum: i64 = 0
+    loop {
+        let rows = c.fetch(batch.to_u64())?
+        if rows.is_empty() { return sum }
+        for r in rows { sum += (r.get<i32>(1)? ?? 0).to_i64(); if r.get<pgood.Text>(2)? is .Some(t) { sum += t.size()?.to_i64() } }
+    }
+}
+@pg.test pub fn a_cursor_gives_all(cx: pgood.Context) needs { pgood.Spi, pgood.Mem, pgood.testing.Server } fails { pgood.Error } {
+    let want = pgood.testing.Server.value("select sum(n + length(word)) from numbered")?
+    for batch in [1i32, 7, 250, 1000] { assert pgood.testing.Server.value("select counts_by_cursor($batch)")? == want }
+    let (n, sum) = (0i64, 0i64)
+    cx.each("select n from numbered", ()) { r => n += 1; sum += (r.get<i32>(1)? ?? 0).to_i64() }?
+    assert n == 250 && sum == 31375
+    // Nothing is left open, also not after an error of the author.
+    let failed = try { cx.each("select n from numbered", ()) { _ => fail pgood.Error.new(pgood.sqlstate("MY001"), "enough") }?; false } catch { e => e.sqlstate() == "MY001" }
+    assert failed && pgood.testing.Server.value("select count(*) from pg_cursors where name like '<unnamed%'")? == "0"
+}
+@pg.test pub fn a_cursor_goes_both_ways(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let saw: Vec<i64> = []
+    { let c = cx.scroll_cursor("select n from numbered order by n", ())?
+        defer c.close()
+        saw.push(number_of(c.fetch(3)?)?); saw.push(number_of(c.fetch(3)?)?)
+        saw.push(number_of(c.fetch_back(2)?)?)
+        saw.push(c.move_by(10)?.to_i64()); saw.push(number_of(c.fetch(1)?)?)
+        saw.push(c.move_by(-3)?.to_i64()); saw.push(number_of(c.fetch(1)?)?)
+        c.move_to(100)?
+        saw.push(number_of(c.fetch(1)?)?)
+        c.move_to(0)?
+        saw.push(number_of(c.fetch(1)?)?)
+        saw.push(c.move_by(1000)?.to_i64()); saw.push(c.fetch(1)?.len().to_i64()); saw.push(number_of(c.fetch_back(1)?)?) }
+    assert saw == [1, 4, 5, 10, 15, 3, 13, 101, 1, 249, 0, 250]
+}
+priv fn number_of(rows: [pgood.Row]) -> i64 needs { pgood.Mem } fails { pgood.Error } { if rows.is_empty() { -1 } else { (rows[0].get<i32>(1)? ?? -1).to_i64() } }
+/// What a cursor sees was there when it was opened. A text that was copied outlives its batch and the cursor.
+@pg.test pub fn a_cursor_and_what_comes_later(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let kept: Option<pgood.Text> = .None
+    let n = 0u64
+    { let c = cx.cursor("select word || repeat('.', 3000) from numbered order by n", ())?
+        defer c.close()
+    loop {
+        let rows = c.fetch(50)?
+        if rows.is_empty() { break }
+        n += rows.len()
+        if kept is .None { if rows[0].get<pgood.Text>(1)? is .Some(t) { kept = .Some(t.copy_to(cx)?) } }
+        let _ = cx.run("insert into numbered values (1000, 'later')", ())?
+    } }
+    assert n == 250
+    if kept is .Some(t) { assert t.as_str()?.starts_with("word 1...") && t.size()? == 3006 } else { assert false }
+}
+/// From here to PL/pgSQL and back, by name.
+@pg.fn pub fn opens_one(cx: pgood.Context) -> str needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let c = cx.cursor("select word from numbered order by n", ())?
+    errdefer c.close()
+    let _ = c.fetch(2)?
+    c.keep()
+}
+@pg.fn pub fn next_of(cx: pgood.Context, name: view str) -> Option<pgood.Text> from { cx } needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let c = cx.find_cursor(name)?
+    let t: Option<pgood.Text> = .None
+    { errdefer c.close()
+        let rows = c.fetch(1)?
+        if !rows.is_empty() { if rows[0].get<pgood.Text>(1)? is .Some(x) { t = .Some(x.copy_to(cx)?) } } }
+    let _ = c.keep()
+    t
+}
+@pg.test pub fn cursors_have_names() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("create function pg_temp.theirs() returns text language plpgsql as 'declare c refcursor := opens_one(); a text; b text; d refcursor; begin
+        fetch c into a; b := next_of(c::text); close c;
+        open d for select 7; return concat_ws('','', a, b, (select count(*) from pg_cursors where name = c::text)); end'")?
+    assert pgood.testing.Server.value("select pg_temp.theirs()")? == "word 3,word 4,0"
+    assert pgood.testing.Server.error("select next_of('nobody')")?.sqlstate() == "34000"
+}

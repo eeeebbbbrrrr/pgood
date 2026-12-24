@@ -62,4 +62,4 @@ fn works(project: str, names: [str]) needs { std.sys.Process, std.sys.Env, std.s
 }
 // Two, because an extension has one @pg.init.
 test "the code in the pages compiles, and does what they say" { provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } { works("pages", ["README", "callbacks", "functions", "server", "testing"])? } }
-test "and so does each recipe" { provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } { works("recipes", ["recipes"])? } }
+test "and so does each recipe" { provide { std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemFs } { works("recipes", ["recipes", "queries"])? } }

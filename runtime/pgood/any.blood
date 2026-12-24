@@ -15,7 +15,7 @@ pub fn Any.datum(a: Any) -> Option<pgsys.Datum> { if a.null { .None } else { .So
 /// The value as a `T`, or `.None` for NULL: `a.get<i32>()?`, `a.get<pgood.Text>()?`. If it is of another type, that is an error.
 pub fn Any.get<T: Element + Shaped + Copy>(move a: Any) -> Option<T> from { a } needs { Mem } fails { Error } {
     let s = shape_of<T>()
-    if a.oid.v != s.oid.to_u32() { fail Error.new(pgsys.ERRCODE_DATATYPE_MISMATCH, "a value has the type ${Mem.type_name(a.oid.v)?}, not ${Mem.type_name(s.oid.to_u32())?}") }
+    Mem.check_type(a.oid.v, s.oid)?
     if a.null { return .None }
     .Some(Element.from_word(a.at, opened_word(s, a.d)))
 }

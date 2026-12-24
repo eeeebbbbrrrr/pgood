@@ -91,6 +91,23 @@ priv fn found<T: std.Storable>(first: u64, cx: std.ffi.MutPtr<pgsys.MemoryContex
     h
 }
 
+/// Memory that this library keeps once for the session, all 0 at first. It stands in the same list, with a number that no type has.
+priv fn session_room(size: u64) -> u64 needs { pgsys.Raw } fails { Error } {
+    let head = Core.session()
+    let p = head.read()
+    while p != 0 {
+        let b = std.ffi.MutPtr.from_raw<Block>(p).read()
+        if b.kind == NO_TYPE { return p + std.mem.size_of<Block>() }
+        p = b.next
+    }
+    let new = pgsys.MemoryContextAllocZero(pgsys.Globals.TopMemoryContext().read(), std.mem.size_of<Block>() + size)?.raw()
+    let b = std.ffi.MutPtr.from_raw<Block>(new)
+    b.write(Block { next: head.read(), kind: NO_TYPE, ..b.read() })
+    head.write(new)
+    new + std.mem.size_of<Block>()
+}
+priv const NO_TYPE: u64 = 0xffffffff
+
 priv fn Held.bytes<T>(h: Held<T>) -> u64 { h.p + std.mem.size_of<Block>() }
 // The list is a parameter in both, so it lives until its bytes have moved. A `.None` owns nothing, so it may be doubled.
 priv fn started<T>(nothing: [Option<T>], p: u64) needs { std.Unsafe, Core } { copy_words(p, address_in(nothing), std.mem.size_of<Option<T>>()) }

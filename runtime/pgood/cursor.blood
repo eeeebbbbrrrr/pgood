@@ -1,0 +1,130 @@
+/// Cursors: the rows of a query, some at a time.
+///
+///     let c = cx.cursor("select id, name from thing", ())?
+///     defer c.close()
+///     loop {
+///         let rows = c.fetch(1000)?
+///         if rows.is_empty() { break }
+///         ..
+///     }
+namespace pgood
+
+/// A query that gives its rows when they are asked for. End it with `close` or with `keep`.
+pub linear struct Cursor { priv name: str, priv batch: u64, priv at: view Context }
+
+/// Opens a cursor for a query that reads. It sees what was written before this, and nothing that is written later. It does not see
+/// the transition tables of a trigger: `rows` does.
+pub fn Context.cursor<A: Arguments>(cx: Context, sql: view str, args: A) -> Cursor from { cx } needs { Spi, Mem } fails { Error } { Spi.open(cx, sql, given(cx, args)?, false)? }
+/// The same, for `fetch_back`, `move_by` with less than 0, and `move_to`. Postgres may have to keep all rows for it.
+pub fn Context.scroll_cursor<A: Arguments>(cx: Context, sql: view str, args: A) -> Cursor from { cx } needs { Spi, Mem } fails { Error } { Spi.open(cx, sql, given(cx, args)?, true)? }
+/// An open cursor by its name, such as a `refcursor` that a function in PL/pgSQL gave: an argument that is a `view str`. If there is none, that is an error (34000).
+pub fn Context.find_cursor(cx: Context, name: view str) -> Cursor from { cx } needs { Spi } fails { Error } { Spi.find(cx, name)? }
+/// Calls `body` with each row of a query, of which only some are in memory at a time. A row is there until `body` returns.
+pub fn Context.each<A: Arguments>(cx: Context, sql: view str, args: A, body: (Row) -> () fails E) needs { Spi, Mem } fails { Error, E } {
+    let c = cx.cursor(sql, args)?
+    defer c.close()
+    loop {
+        let rows = c.fetch(100)?
+        if rows.is_empty() { return }
+        for r in rows { body(r)? }
+    }
+}
+
+/// The next `n` rows, or fewer at the end. They are there until the next call for this cursor: `copy_to` keeps a text longer.
+pub fn Cursor.fetch(mut c: Cursor, n: u64) -> [Row] from { c } needs { Spi } fails { Error } { Spi.fetch(mut c, pgsys.FETCH_FORWARD, n.to_i64())? }
+/// The `n` rows before the place where the cursor is, the nearest first.
+pub fn Cursor.fetch_back(mut c: Cursor, n: u64) -> [Row] from { c } needs { Spi } fails { Error } { Spi.fetch(mut c, pgsys.FETCH_BACKWARD, n.to_i64())? }
+/// Passes `n` rows, or goes back if it is less than 0, and gives how many there were.
+pub fn Cursor.move_by(mut c: Cursor, n: i64) -> u64 needs { Spi } fails { Error } { if n < 0 { Spi.move_on(mut c, pgsys.FETCH_BACKWARD, -n)? } else { Spi.move_on(mut c, pgsys.FETCH_FORWARD, n)? } }
+/// Goes to row `n`, counted from 1, so that `fetch` gives the one after it: 0 is before the first.
+pub fn Cursor.move_to(mut c: Cursor, n: u64) needs { Spi } fails { Error } { let _ = Spi.move_on(mut c, pgsys.FETCH_ABSOLUTE, n.to_i64())? }
+/// Ends the query and frees its rows.
+pub fn Cursor.close(move c: Cursor) needs { Spi } { let _ = Spi.close(move c, true) }
+/// Leaves the query open, and gives its name, for a function that returns a `refcursor`. Whoever gets the name closes it, with
+/// `close` in SQL or `find_cursor` here; else the end of the transaction does.
+pub fn Cursor.keep(move c: Cursor) -> str needs { Spi } { Spi.close(move c, false) }
+
+// ---- for Spi
+
+priv fn open_cursor(event: u64, cx: Context, sql: view str, move given: Given, scroll: bool) -> Cursor from { cx } needs { pgsys.Raw } fails { Error } {
+    let was = entered(cx)
+    defer left(was)
+    let text = c_string(sql)?
+    given.name_types()?
+    let reads = only_reads(false)?
+    let (types, words, nulls) = given.addresses()
+    let _ = pgsys.SPI_connect()?
+    let options = pgsys.CURSOR_OPT_PARALLEL_OK | (if scroll { pgsys.CURSOR_OPT_SCROLL } else { 0 })
+    let portal = pgsys.SPI_cursor_open_with_args(std.ffi.MutPtr.null(), text, given.types.len().to_i32(), types, words, nulls, reads, options) catch { e => fail not_for_cursors(move e, event) }
+    let name = c_text(pgsys.PortalData.name(portal).read().raw())
+    let _ = pgsys.SPI_finish()?
+    if !sql.is_empty() { pgsys.pfree(std.ffi.MutPtr.from_raw(text.raw()))? }
+    given.free()?
+    cursor_of(cx, move name)?
+}
+/// The transition tables of a trigger end with the connection to SPI, and Postgres closes every cursor that could read them. So
+/// they are not there for a cursor at all.
+priv fn not_for_cursors(move e: Error, event: u64) -> Error needs { std.Unsafe } {
+    if e.state != pgsys.ERRCODE_UNDEFINED_TABLE || table_of(event) == 0 { return e }
+    Error { raised: false, hint: "A cursor does not see the transition tables of a trigger. Use `rows`.", ..move e }
+}
+priv fn cursor_of(cx: Context, move name: str) -> Cursor from { cx } needs { pgsys.Raw } fails { Error } {
+    let batch = pgsys.AllocSetContextCreateInternal(cx.raw(), std.ffi.MutPtr.from_raw(c"a batch of rows".as_ptr()), 0, 8192, 8388608)?
+    Cursor { name, batch: batch.raw(), at: cx }
+}
+/// By its name each time, because SQL can close it, and so does the end of a subtransaction.
+priv fn portal_named(s: view str) -> std.ffi.MutPtr<pgsys.PortalData> needs { pgsys.Raw } fails { Error } {
+    // The one without a name is the client's own statement.
+    let p: std.ffi.MutPtr<pgsys.PortalData> = std.ffi.MutPtr.null()
+    if !s.is_empty() {
+        let name = c_string(s)?
+        p = pgsys.SPI_cursor_find(name)?
+        pgsys.pfree(std.ffi.MutPtr.from_raw(name.raw()))?
+    }
+    if p.is_null() { fail Error.new(pgsys.ERRCODE_UNDEFINED_CURSOR, "cursor \"$s\" does not exist") }
+    p
+}
+priv fn find_cursor(cx: Context, name: view str) -> Cursor from { cx } needs { pgsys.Raw } fails { Error } {
+    let was = entered(cx)
+    defer left(was)
+    let _ = portal_named(name)?
+    cursor_of(cx, name.to_owned())?
+}
+priv fn fetch_rows(mut c: Cursor, way: u32, n: i64) -> [Row] from { c } needs { pgsys.Raw } fails { Error } {
+    let batch = std.ffi.MutPtr.from_raw<pgsys.MemoryContextData>(c.batch)
+    let was = entered(c.at)
+    defer left(was)
+    pgsys.MemoryContextReset(batch)?
+    let portal = portal_named(c.name)?
+    let _ = pgsys.SPI_connect()?
+    pgsys.SPI_scroll_cursor_fetch(portal, way, n)?
+    let table = pgsys.Globals.SPI_tuptable().read()
+    if !table.is_null() { pgsys.MemoryContextSetParent(table.read().tuptabcxt, batch)? }
+    let _ = pgsys.SPI_finish()?
+    all_rows(lend<Cursor, Context>(c, c.batch), table)?
+}
+priv fn move_cursor(mut c: Cursor, way: u32, n: i64) -> u64 needs { pgsys.Raw } fails { Error } {
+    let was = entered(c.at)
+    defer left(was)
+    let portal = portal_named(c.name)?
+    let _ = pgsys.SPI_connect()?
+    pgsys.SPI_scroll_cursor_move(portal, way, n)?
+    let passed = pgsys.Globals.SPI_processed().read()
+    let _ = pgsys.SPI_finish()?
+    passed
+}
+// After an error of Postgres the query is left to the end of the transaction, as in PL/pgSQL.
+priv fn close_cursor(move c: Cursor, ends: bool) -> str needs { pgsys.Raw } {
+    let Cursor { name, batch, at } = move c
+    if ends && waiting().is_null() {
+        let was = entered(at)
+        defer left(was)
+        try {
+            let portal = pgsys.SPI_cursor_find(c_string(name)?)?
+            if !portal.is_null() { pgsys.SPI_cursor_close(portal)? }
+        } catch { _ => {} }
+    }
+    try { pgsys.MemoryContextDelete(std.ffi.MutPtr.from_raw(batch))? } catch { _ => {} }
+    name
+}
+

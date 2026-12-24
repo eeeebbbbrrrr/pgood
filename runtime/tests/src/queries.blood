@@ -1,0 +1,311 @@
+/// Queries: `cx.value`, `cx.rows`, `cx.run`, `cx.run_rows`, and the rows that they give.
+namespace runtime_tests
+
+@pg.sql(name: "for_queries", """
+    CREATE TABLE asked (id int4 PRIMARY KEY, name text, price float8, small varchar(10), tags int4[]);
+    CREATE DOMAIN positive AS int4 CHECK (value > 0);
+    """)
+
+priv fn counted(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { let n: Option<i64> = cx.value(sql, ())?
+    n ?? -1 }
+
+@pg.test pub fn one_value(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let n: Option<i64> = cx.value("select count(*) from asked", ())?
+    assert n == .Some(0)
+    let n: Option<i32> = cx.value("select $$1 + $$2", (40i32, 2i32))?
+    assert n == .Some(42)
+    let t: Option<pgood.Text> = cx.value("select $$1 || ' ü ' || $$2", ("a", "b"))?
+    assert if t is .Some(t) { t.as_str()? == "a ü b" } else { false }
+    // NULL, and no row at all.
+    let n: Option<i32> = cx.value("select null::int4", ())?
+    assert n == .None
+    let n: Option<i32> = cx.value("select id from asked", ())?
+    assert n == .None && cx.rows("select null::int4", ())?.len() == 1 && cx.rows("select id from asked", ())?.is_empty()
+    // A NULL has a type too, or `$1 is null` would be of none.
+    let b: Option<bool> = cx.value("select $$1 is null and pg_typeof($$1) = 'bigint'::regtype", (Option<i64>.None,))?
+    assert b == .Some(true)
+    // Only the first row is asked for.
+    let n: Option<i32> = cx.value("select generate_series(7, 2000000000)", ())?
+    assert n == .Some(7)
+}
+@pg.test pub fn values_that_are_no_word(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let i: Option<pgood.Interval> = cx.value("select $$1 * 2", (pgood.Interval { days: 1, us: 5 },))?
+    assert if i is .Some(i) { i.days == 2 && i.us == 10 } else { false }
+    let a: Option<pgood.Array<i32>> = cx.value("select array[1, 2, 3]", ())?
+    let .Some(a) = a else { assert false; return }
+    let n: Option<i64> = cx.value("select sum(x) from unnest($$1) x", (a,))?
+    assert n == .Some(6)
+    let t: Option<pgood.Array<pgood.Text>> = cx.value("select array['x', null, 'yy']", ())?
+    let .Some(t) = t else { assert false; return }
+    let n: Option<i32> = cx.value("select cardinality($$1)", (t,))?
+    assert n == .Some(3)
+    let x: Option<pgood.Numeric> = cx.value("select 1.50::numeric", ())?
+    assert x is .Some(_)
+}
+
+@pg.test pub fn rows_and_their_columns(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    assert cx.run("insert into asked values (1, 'one', 1.5, 'eins', '{1}'), (2, null, null, null, null), ($$1, $$2, 3.5, 'drei', '{3,4}')", (3i32, "three"))? == 3
+    let seen: Vec<str> = []
+    for r in cx.rows("select id, name, price, small from asked where id >= $$1 order by id", (1i32,))? {
+        let name = if r.named<pgood.Text>("name")? is .Some(t) { t.as_str()?.to_owned() } else { "-" }
+        let small = if r.get<pgood.Text>(4)? is .Some(t) { t.as_str()?.to_owned() } else { "-" }
+        seen.push("${r.get<i32>(1)? ?? 0} $name ${r.named<f64>("price")? ?? 0.0} $small")
+    }
+    assert seen == ["1 one 1.5 eins", "2 - 0.0 -", "3 three 3.5 drei"]
+    let all = cx.rows("select 5::positive as \"The One\", 'x'::char(3) as c, null::json", ())?
+    assert all.len() == 1 && all[0].named<i32>("The One")? == .Some(5)
+    assert [c.name.to_owned() for c in all[0].columns()?] == ["The One", "c", "json"]
+    let a = all[0].any(1)?
+    assert if a.text(cx)? is .Some(s) { s == "5" } else { false }
+    assert all[0].any(3)?.is_null()
+}
+@pg.fn pub fn read_column(cx: pgood.Context, sql: view str, n: i32) -> Option<i32> needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.rows(sql, ())?[0].get(n.to_u64())? }
+@pg.fn pub fn read_name(cx: pgood.Context, sql: view str, name: view str) -> Option<i32> needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.rows(sql, ())?[0].named(name)? }
+@pg.fn pub fn read_array(cx: pgood.Context, sql: view str) -> bool needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { let a: Option<pgood.Array<i32>> = cx.value(sql, ())?
+    a is .Some(_) }
+@pg.fn pub fn asks(cx: pgood.Context, sql: view str) -> Option<i32> needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.value(sql, ())? }
+@pg.fn pub fn runs(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.run(sql, ())?.to_i64() }
+@pg.fn pub fn runs_rows(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.run_rows(sql, ())?.len().to_i64() }
+@pg.fn pub fn finds(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.rows(sql, ())?.len().to_i64() }
+
+@pg.test pub fn what_a_query_does_not_give() needs { pgood.testing.Server } fails { pgood.Error } {
+    for (sql, state, message) in [
+        ("read_column('select 1::int8 as big', 1)", "42804", "column 1 (\"big\") is bigint, not integer"),
+        ("read_column('select ''{1}''::int4[] as a', 1)", "42804", "column 1 (\"a\") is integer[], not integer"),
+        ("read_array('select 1 as n')", "42804", "column 1 (\"n\") is integer, not integer[]"),
+        ("asks('select id::int8 as id from asked')", "42804", "column 1 (\"id\") is bigint, not integer"),
+        ("read_column('select 1, 2', 0)", "42703", "the query has no column 0: it has 2, counted from 1"),
+        ("read_column('select 1, 2', 3)", "42703", "the query has no column 3: it has 2, counted from 1"),
+        ("read_name('select 1 as a', 'A')", "42703", "the query has no column \"A\""),
+        ("asks('select from asked')", "42703", "the query has no column 1: it has 0, counted from 1"),
+        ("runs_rows('delete from asked')", "42601", "this statement gives no rows"),
+        ("runs('copy asked to stdout')", "0A000", "a query cannot be COPY to or from the client"),
+        ("runs('commit')", "0A000", "a query cannot be a command that begins or ends a transaction"),
+        ("asks('selec 1')", "42601", "syntax error at or near \"selec\""),
+        ("asks('select 1/0')", "22012", "division by zero")
+    ] {
+        let e = pgood.testing.Server.error("select $sql")?
+        assert e.sqlstate() == state && e.message == message
+    }
+}
+/// `rows` and `value` only read, until the transaction has written. Then SPI asks nobody, and lets a write pass.
+@pg.test pub fn a_query_that_writes() needs { pgood.testing.Server } fails { pgood.Error } {
+    for f in ["finds('insert into asked values (1) returning id')", "asks('insert into asked values (1) returning id')", "finds('select id from asked for update')", "finds('create table t ()')"] {
+        let e = pgood.testing.Server.error("select $f")?
+        assert e.sqlstate() == "0A000" && e.message.ends_with("is not allowed in a non-volatile function") && e.hint.contains("`run_rows`")
+    }
+    assert pgood.testing.Server.value("select runs('insert into asked values (1), (2)')")? == "2"
+    assert pgood.testing.Server.value("select finds('insert into asked values (3) returning id')")? == "1"
+    assert pgood.testing.Server.value("select runs_rows('select id from asked for update')")? == "3"
+    assert pgood.testing.Server.value("select runs('create table made as select * from asked')")? == "3"
+    assert pgood.testing.Server.value("select runs('create table made_too ()')")? == "0"
+    // Another error with this state keeps its own hint.
+    assert !pgood.testing.Server.error("select finds('select count(distinct id) over () from asked')")?.hint.contains("run_rows")
+}
+@pg.test pub fn names_and_texts_in_a_statement(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    for s in ["plain", "Two Words", "a\"b", "select", "", "ü", "it's", "back\\slash", "$$$$"] {
+        let s: view str = s
+        let t: Option<bool> = cx.value("select $$1 = quote_ident($$2) and $$3 = quote_literal($$2)", (cx.quote_ident(s)?, s, cx.quote_literal(s)?))?
+        assert t == .Some(true)
+    }
+}
+
+// ---- trap 1: what a statement sees
+
+/// The same statements in PL/pgSQL and here: what each of them counts.
+@pg.sql(name: "to_compare", """
+    CREATE TABLE seen (n int4);
+    CREATE FUNCTION theirs_count() RETURNS int8 LANGUAGE plpgsql AS 'BEGIN RETURN (SELECT count(*) FROM seen); END';
+    CREATE FUNCTION theirs_stable() RETURNS int8 LANGUAGE plpgsql STABLE AS 'BEGIN RETURN (SELECT count(*) FROM seen); END';
+    CREATE FUNCTION theirs_mixed() RETURNS text LANGUAGE plpgsql AS $$
+        DECLARE a int8; b int8; c int8; d int8; e int8; BEGIN
+        SELECT count(*) INTO a FROM seen; INSERT INTO seen VALUES (1), (2); SELECT count(*) INTO b FROM seen;
+        WITH w AS (INSERT INTO seen VALUES (3) RETURNING n) SELECT count(*) INTO c FROM seen;
+        UPDATE seen SET n = n + 10; SELECT count(*) INTO d FROM seen WHERE n > 10; SELECT theirs_count() INTO e;
+        RETURN concat_ws(' ', a, b, c, d, e); END $$;
+    """)
+@pg.fn pub fn ours_count(cx: pgood.Context) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { counted(cx, "select count(*) from seen")? }
+@pg.fn(stable) pub fn ours_stable(cx: pgood.Context) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { counted(cx, "select count(*) from seen")? }
+@pg.fn pub fn ours_mixed(cx: pgood.Context) -> str needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let a = counted(cx, "select count(*) from seen")?
+    let _ = cx.run("insert into seen values (1), (2)", ())?
+    let b = counted(cx, "select count(*) from seen")?
+    let c = cx.run_rows("with w as (insert into seen values (3) returning n) select count(*) from seen", ())?[0].get<i64>(1)? ?? -1
+    let _ = cx.run("update seen set n = n + 10", ())?
+    let d = counted(cx, "select count(*) from seen where n > 10")?
+    "$a $b $c $d ${counted(cx, "select ours_count()")?}"
+}
+@pg.test pub fn a_function_sees_what_it_wrote() needs { pgood.testing.Server } fails { pgood.Error } {
+    let ours = pgood.testing.Server.value("select ours_mixed()")?
+    pgood.testing.Server.run("truncate seen")?
+    assert pgood.testing.Server.value("select theirs_mixed()")? == ours && ours == "0 2 2 3 3"
+}
+/// A command that inserts, and asks for each of its rows how many there are.
+@pg.test pub fn what_the_calling_command_wrote() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert each("ours_count")? == each("theirs_count")?
+    // As in pgrx, and not as in PL/pgSQL: `rows` and `value` go by whether the transaction has written, not by `stable`.
+    assert each("ours_stable")? == [["1"], ["2"], ["3"]] && each("theirs_stable")? == [["0"], ["0"], ["0"]]
+}
+priv fn each(f: str) -> Vec<Vec<str>> needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("truncate seen")?
+    pgood.testing.Server.rows("insert into seen select i from generate_series(1, 3) i returning $f()")?
+}
+
+// ---- trap 2: transactions
+
+/// The same in PL/pgSQL and here: a subtransaction that is rolled back, and what goes on after it.
+@pg.sql(name: "to_compare_too", """
+    CREATE FUNCTION theirs_after_an_error() RETURNS text LANGUAGE plpgsql AS '
+        DECLARE a int8; b int8; BEGIN
+        INSERT INTO seen VALUES (1);
+        BEGIN INSERT INTO seen VALUES (2); SELECT count(*) INTO a FROM seen; PERFORM 1 / 0; EXCEPTION WHEN division_by_zero THEN NULL; END;
+        SELECT count(*) INTO b FROM seen; INSERT INTO seen VALUES (3);
+        RETURN concat_ws('' '', a, b, (SELECT count(*) FROM seen)); END';
+    CREATE FUNCTION count_at_row() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN NEW.n = theirs_count(); RETURN NEW; END';
+    CREATE FUNCTION count_at_row_here() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN NEW.n = ours_count(); RETURN NEW; END';
+    """)
+@pg.fn pub fn ours_after_an_error(cx: pgood.Context) -> str needs { pgood.Spi, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+    let _ = cx.run("insert into seen values (1)", ())?
+    let a: i64 = 0
+    try { attempt() {
+        let _ = cx.run("insert into seen values (2)", ())?
+        a = counted(cx, "select count(*) from seen")?
+        let _ = cx.run("select 1 / 0", ())?
+    }? } catch { e => pgood.recover(move e)? }
+    let b = counted(cx, "select count(*) from seen")?
+    let _ = cx.run("insert into seen values (3)", ())?
+    "$a $b ${counted(cx, "select count(*) from seen")?}"
+}
+@pg.test pub fn after_an_error_that_was_caught() needs { pgood.testing.Server } fails { pgood.Error } {
+    let ours = pgood.testing.Server.value("select ours_after_an_error()")?
+    pgood.testing.Server.run("truncate seen")?
+    assert pgood.testing.Server.value("select theirs_after_an_error()")? == ours && ours == "2 1 2"
+}
+@pg.test pub fn a_query_in_a_trigger() needs { pgood.testing.Server } fails { pgood.Error } {
+    for f in ["count_at_row", "count_at_row_here"] {
+        pgood.testing.Server.run("drop trigger if exists t on seen; truncate seen; create trigger t before insert on seen for each row execute function $f()")?
+        assert pgood.testing.Server.rows("insert into seen select 100 from generate_series(1, 3) returning n")? == [["0"], ["1"], ["2"]]
+    }
+}
+
+/// Rows that were read before a subtransaction, in it, and after it are all there when it has been rolled back: they belong to
+/// `cx`, and SPI knows them no more. This server checks what it frees, and overwrites it.
+@pg.fn pub fn rows_and_a_rollback(cx: pgood.Context) -> str needs { pgood.Spi, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+    let before = cx.rows("select repeat('b', 10)", ())?
+    let owner = pgsys.Globals.CurrentResourceOwner().read()
+    pgsys.BeginInternalSubTransaction(std.ffi.MutPtr.null())?
+    let inside = cx.rows("select repeat('i', 10)", ())?
+    let _ = cx.run("insert into seen values (1)", ())?
+    pgsys.RollbackAndReleaseCurrentSubTransaction()?
+    pgsys.Globals.CurrentMemoryContext().write(cx.raw())
+    pgsys.Globals.CurrentResourceOwner().write(owner)
+    let after = cx.rows("select repeat('a', 10)", ())?
+    let out = ""
+    for all in [before, inside, after] { if all[0].get<pgood.Text>(1)? is .Some(t) { out.push(t.as_str()?) } }
+    out
+}
+@pg.fn pub fn a_context_that_ends(cx: pgood.Context, n: i32) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    cx.scratch() { s => s.rows("select repeat('x', $1) from generate_series(1, 100)", (n,))?.len().to_i64() }?
+}
+@pg.test pub fn rows_and_the_stack_of_spi() needs { pgood.testing.Server } fails { pgood.Error } {
+    let all = "bbbbbbbbbbiiiiiiiiiiaaaaaaaaaa"
+    assert pgood.testing.Server.value("select rows_and_a_rollback()")? == all
+    // From PL/pgSQL, which has a connection of its own open, with rows in it, before and after a subtransaction of its own.
+    pgood.testing.Server.run("create function pg_temp.outer_one() returns text language plpgsql as 'declare r record; out text := ''''; begin
+        for r in select i from generate_series(1, 200) i loop
+            begin out := rows_and_a_rollback(); perform a_context_that_ends(r.i); perform 1 / (r.i % 2); exception when division_by_zero then null; end;
+            if out <> ''$all'' or a_context_that_ends(3) <> 100 then raise exception ''lost''; end if;
+        end loop; return out; end'")?
+    assert pgood.testing.Server.value("select pg_temp.outer_one()")? == all
+}
+/// An error, a trap, and an error of the author, each caught by PL/pgSQL while its own connection is open.
+@pg.fn pub fn ends_badly(cx: pgood.Context, how: i32) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let all = cx.rows("select i from generate_series(1, 3) i", ())?
+    if how == 1 { let _ = cx.run("select 1 / 0", ())? }
+    if how == 2 { return all[7].get<i32>(1)?.unwrap_or(0).to_i64() }
+    if how == 3 { fail pgood.Error.new(pgood.sqlstate("MY001"), "enough") }
+    all.len().to_i64()
+}
+@pg.test pub fn the_stack_after_an_error() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("create function pg_temp.goes_on() returns text language plpgsql as 'declare n int; out text := ''''; begin
+        for i in 1..30 loop
+            begin perform ends_badly(i % 4); exception when others then out := out || left(sqlstate, 1); end;
+            select count(*) into n from generate_series(1, i); if n <> i then raise exception ''lost''; end if;
+        end loop; return out; end'")?
+    assert pgood.testing.Server.value("select pg_temp.goes_on()")? == "2XM2XM2XM2XM2XM2XM2XM2X"
+}
+
+@pg.fn pub fn waits_long(cx: pgood.Context, drop: bool) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let n: Option<i64> = cx.value("select count(*) from generate_series(1, 2000000000)", ()) catch { e => { if !drop { fail move e }; .None } }
+    n ?? 0
+}
+@pg.test(isolated) pub fn a_long_query_is_canceled() needs { pgood.testing.Sessions } fails { pgood.Error } {
+    let s = pgood.testing.session()?
+    s.run("set statement_timeout = 200")?
+    for drop in ["false", "true"] { assert s.error("select waits_long($drop)")?.sqlstate() == "57014" }
+    s.run("set statement_timeout = 0")?
+    assert s.value("select finds('select 1')")? == "1"
+}
+
+// ---- trap 3: where a value is
+
+/// A value of each kind, read and kept while a lot else runs. A server that overwrites what it frees shows if one is gone.
+@pg.sql(name: "for_kept", """
+    CREATE TABLE stored (id int4, wide text, squeezed text, short text, bytes bytea, numbers int8[], words text[], amount numeric, doc jsonb, name name);
+    ALTER TABLE stored ALTER wide SET STORAGE EXTERNAL;
+    INSERT INTO stored SELECT i, repeat(chr(64 + i), 9000), repeat('ab', 5000 * i), 'short ' || i, decode(repeat('00ff', 2000), 'hex'),
+        array(SELECT generate_series(1, 2000 * i)), array['a', null, repeat('w', 3000)], repeat('9', 300)::numeric / 7, jsonb_build_object('k', repeat('v', 3000)), 'n' || i FROM generate_series(1, 3) i;
+    CREATE FUNCTION busy() RETURNS int8 LANGUAGE sql AS 'SELECT count(*) FROM (SELECT repeat(md5(i::text), 50) FROM generate_series(1, 2000) i ORDER BY 1) x';
+    """)
+priv fn hash_of(cx: pgood.Context, x: view str) -> str needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let h: Option<pgood.Text> = cx.value("select md5($1)", (x,))?
+    if h is .Some(h) { h.as_str()?.to_owned() } else { "" }
+}
+@pg.test pub fn values_stay_while_other_queries_run(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let r = cx.rows("select wide, squeezed, short, bytes, numbers, words, amount, doc, name, s from stored s where id = 2", ())?[0]
+    let single: Vec<pgood.Text> = []
+    for column in ["wide", "squeezed", "short"] { let t: Option<pgood.Text> = cx.value("select ${cx.quote_ident(column)?} from stored where id = 2", ())?
+        if t is .Some(t) { single.push(t) } }
+    // Opened before the others run, and read after them.
+    let early: Vec<view str> = [t.as_str()? for t in single]
+    for _ in 0..3 { assert counted(cx, "select busy()")? == 2000 }
+    let columns: Vec<str> = []
+    for n in 1u64..=3 { if r.get<pgood.Text>(n)? is .Some(t) { columns.push(hash_of(cx, t.as_str()?)?) } }
+    assert columns == [hash_of(cx, "B".repeat(9000))?, hash_of(cx, "ab".repeat(10000))?, hash_of(cx, "short 2")?]
+    assert [hash_of(cx, s)? for s in early] == columns
+    let again: Option<bool> = cx.value("select ($1, $2, $3, $4, $5) = (select bytes, numbers, words, amount, name from stored where id = 2)",
+        (r.get<pgood.Bytea>(4)?, r.get<pgood.Array<i64>>(5)?, r.get<pgood.Array<pgood.Text>>(6)?, r.get<pgood.Numeric>(7)?, r.get<pgood.Name>(9)?))?
+    assert again == .Some(true)
+    let doc: Option<bool> = cx.value("select $1 = (select doc from stored where id = 2)", (r.get<pgood.Jsonb>(8)?,))?
+    assert doc == .Some(true)
+    // A whole row, as text: its texts are fetched now, by an output function.
+    let whole = r.any(10)?
+    let theirs: Option<pgood.Text> = cx.value("select s::text from stored s where id = 2", ())?
+    assert if whole.text(cx)? is .Some(a) { if theirs is .Some(b) { a == b.as_str()? } else { false } } else { false }
+}
+/// Returned from the function, where only what is in `cx` is left.
+@pg.fn pub fn wide_of(cx: pgood.Context, id: i32) -> Option<pgood.Text> from { cx } needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.value("select wide from stored where id = $1", (id,))? }
+@pg.fn pub fn last_of(cx: pgood.Context) -> Option<pgood.Text> from { cx } needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let kept: Option<pgood.Text> = .None
+    for id in 1i32..=3 {
+        let c = cx.child()?
+        defer c.delete()
+        let t: Option<pgood.Text> = c.cx().value("select squeezed from stored where id = $1", (id,))?
+        if t is .Some(t) { kept = .Some(t.copy_to(cx)?) }
+    }
+    kept
+}
+@pg.test pub fn values_that_are_returned() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select bool_and(wide_of(id) = wide) and last_of() = max(squeezed) from stored, busy()")? == "t"
+}
+/// What stays of each of many small queries is nothing, or the value.
+@pg.test pub fn a_loop_of_queries_keeps_no_memory(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    let from = cx.used()
+    for i in 0i32..5000 { let n: Option<i32> = cx.value("select $1 + length($2)", (i, "abc"))?
+        assert n == .Some(i + 3)
+        let _ = cx.run("select $1", ("abc",))? }
+    assert cx.used() - from < 100000
+    for _ in 0..5000 { let t: Option<pgood.Text> = cx.value("select 'abc'::text", ())?
+        assert t is .Some(_) }
+    assert cx.used() - from < 1000000
+}

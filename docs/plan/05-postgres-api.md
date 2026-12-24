@@ -207,74 +207,99 @@ C is generated: wrappers that pass a call on, and entry points through which Pos
 
 ## 3. SPI
 
-```blood
-pub linear struct SpiConn { .. }
-pub struct SpiRows { .., priv conn: view SpiConn }
-pub struct Row    { .., priv rows: view SpiRows }
-pub linear struct Cursor { .., priv conn: view SpiConn }
-pub linear struct Plan   { .., priv conn: view SpiConn }
-pub struct Batch  { .., priv cur: view Cursor }
+For authors: [Queries](../queries.md). The code is `runtime/pgood/query.blood`.
 
-pub fn Spi.connect() -> SpiConn fails { Error }                                   // service operations
-pub fn Spi.finish(move c: SpiConn)
+**There is no connection to see.** Each call opens SPI, runs the statement, takes the table of the result and closes SPI:
 
-pub fn SpiConn.query(c: SpiConn, sql: str, args: [Arg]) -> SpiRows from { c } ..  // read_only chosen as pgrx does
-pub fn SpiConn.query_as_of_start(c: SpiConn, sql: str, args: [Arg]) -> SpiRows from { c } ..  // always read-only
-pub fn SpiConn.run(mut c: SpiConn, sql: str, args: [Arg]) -> SpiRows from { c } ..  // may write
-pub fn SpiConn.prepare(c: SpiConn, sql: str, types: [pgsys.Oid]) -> Plan from { c } ..
-pub fn SpiConn.query_plan(c: SpiConn, p: Plan, args: [Arg]) -> SpiRows from { c } ..
-pub fn SpiConn.open(c: SpiConn, sql: str, args: [Arg]) -> Cursor from { c } ..
-pub fn SpiConn.find(c: SpiConn, name: str) -> Option<Cursor> from { c } ..
-
-pub fn SpiRows.len(r: SpiRows) -> u64
-pub fn SpiRows.row(r: SpiRows, i: u64) -> Row from { r }
-pub fn Row.get<T: pgood.FromCell>(r: Row, col: u32) -> Option<T> .. fails { Error }
-pub fn Row.text(move r: Row, col: u32) -> Option<Text> from { r } ..
-pub fn Text.copy_to(t: Text, cx: Context) -> Text from { cx } ..
-pub fn Cursor.fetch(mut c: Cursor, n: i64) -> Batch from { c } ..
-pub fn Cursor.detach(move c: Cursor) -> str                                       // keeps the portal open
+```text
+arguments and text into cx  ->  SPI_connect  ->  SPI_execute_with_args  ->  MemoryContextSetParent(tuptabcxt, cx)  ->  SPI_finish
 ```
 
-All of these `needs { Spi }` and `fails { Error }` unless they only read a handle. Convenience forms, as free functions because service operations cannot be generic: `pgood.query_one<T>(sql, args)? -> Option<T>`, `query_two`, `query_three`, `run(sql, args)? -> u64`, `explain(sql, args)?`, and `pgood.spi() { c => .. }?`. `Spi.get_i64` in 00 becomes `query_one<i64>`; the name can stay as an alias.
+The first design had a linear `SpiConn`. It was dropped, because two of them can be ended in the wrong order, which Blood's types do not see and SPI does not allow. What makes the short form right, read in `spi.c` of 15.19, 16.15, 17.11, 18.6 and 19rc1:
 
-```blood
-@pg.fn(name: "geo_names", stable)
-pub fn names(cx: pgood.Context, min_id: i64) -> Vec<pgood.Text> from { cx } needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
-    let c = pgood.Spi.connect()?
-    defer pgood.Spi.finish(move c)
-    let rows = c.query("select name from places where id >= $$1", [pgood.arg(min_id)])?
-    let out: Vec<pgood.Text> = []
-    for i in 0..rows.len() { if rows.row(i).text(1)? is .Some(t) { out.push(t.copy_to(cx)?) } }
-    out
-}
-```
+- All of a result, its description included, is in one memory context, `tuptabcxt`. Moved below `cx`, it lasts as long as `cx`, and `SPI_finish` frees only what is still below SPI's own context.
+- SPI walks its list of tables only at the end of a subtransaction, for connections that are still open. Ours is closed by then.
+- Between `SPI_connect` and `SPI_finish` only Postgres can fail. What it raises leaves the connection to the end of the transaction or subtransaction, as in C.
+- No code of the author runs while SPI is open, so its memory context is never the current one for that code.
 
-*A stub of this shape passed the checker.* The checker rejects (API-P3):
-
-| Program | Code |
+| Built (API-4) | |
 |---|---|
-| Return or read `SpiRows` after `finish` | `live_view` |
-| Read batch 1 after fetching batch 2 | `live_view` |
-| Finish the connection with a cursor open | `live_view` |
-| Read rows after `ProcXact.commit` | `live_view` |
-| Forget `finish` | `linear_not_consumed` |
-| Push a `Row` into an outer `Vec` from inside `pgood.spi` | `view_escapes` |
+| `cx.value(sql, args)?` | one value. It is copied if it has up to 8 kB, and the table is freed at once, so a loop keeps nothing else; if it is larger, the table stays |
+| `cx.rows(sql, args)?`, `cx.run_rows(sql, args)?` | `[Row]`; the second may write |
+| `cx.run(sql, args)?` | the number of rows |
+| `r.get<T>(n)?`, `r.named<T>(name)?` | a column. Read in place, unless Postgres has to unpack it |
+| `r.any(n)?`, `r.columns()?` | for a query that is only known when it runs |
+| `cx.quote_ident(s)?`, `cx.quote_literal(s)?` | |
+
+Measured on Linux x86-64 with Postgres 18, a release build, and the same function in C and in pgrx 0.20.1. The machine was busy, so differences of a few percent say nothing:
+
+| | C | PGOOD | pgrx |
+|---|---|---|---|
+| `select $1 + 1`, one value, for each call | 4.5 µs | 4.9 µs | 4.9 µs |
+| the same with a plan that is kept: in a static variable in C, found by its text here, in a thread-local in pgrx | 1.27 µs | 1.54 µs | 1.57 µs |
+| 100,000 rows with an `int8` and a `text` | 8.7 ms | 12.5 ms | 24.5 ms |
+| the same with `cx.each` | | 9.4 ms | |
+
+Where the time of 100,000 rows goes (`perf`, amd): about 3.5 ms of C's and 4 of ours is the kernel handing out fresh pages for all the rows, which a cursor saves by using one batch's memory again. What we need beyond C is the guard around `SPI_getbinval` for each value, about 1 ms, the list of rows, about 0.7, and the check of the column's type.
+
+
+| Built (API-4b) | |
+|---|---|
+| `cx.prepared(sql)` with `value`, `rows`, `run`, `run_rows` | a plan that is kept for the session, found by its text and the types of the values. 32 buckets of 8 in the memory of the session; the one that was used longest ago makes room, but never one that is running |
+| `cx.cursor(sql, args)?`, `cx.scroll_cursor(sql, args)?`, `cx.find_cursor(name)?` | a linear `Cursor` with `fetch`, `fetch_back`, `move_by`, `move_to`, `close`, and `keep`, which leaves it open and gives its name. A batch is a context of its own that the next fetch empties. The portal is looked up by name each time, because SQL or a rollback can end it |
+| `cx.each(sql, args) { r => .. }?` | a loop over a cursor |
+| `cx.execute(sql, args)?` | an `Outcome`: rows, count, SPI's code, and `columns()?` also without rows. `explain` too, which SPI counts as a statement that writes |
+| `r.tuple()?` | the row as a `pgood.Tuple` |
+| transition tables | no API, for `value`, `rows`, `run`, `execute` and kept plans. Glue gives a trigger function the layer `Spi.InTrigger(event)`, which registers them with each connection that it opens. A kept plan is found by the trigger's table too, because the same text over another table has other columns. A cursor does not see them: since 15.20, 16.16, 17.12 and 18.7, `SPI_finish` closes every portal that belongs to such a connection (`DropQueryEnvPortals`), because the tables end with it (RAN on 18.7 and 19.0: the portal was gone; before, it read freed memory unless one took care). The error 42P01 has a hint that names `rows` |
+
+Planned: commit in procedures.
+
+The compiler refuses these, in `query_rows.blood` and `cursors.blood` of [`wrong`](../../tool/testing/live/wrong): a row after its context was deleted, a text after a reset, a text kept outside `cx.scratch`, a value of a child context that is returned, and a query in a function that does not say `needs { pgood.Spi }`. Also a batch that is read after the next fetch, after the cursor moved or was closed, a cursor that is never ended, and a text kept outside the block of `cx.each`.
 
 Decisions:
 
-- **SPI's `read_only` flag is chosen as pgrx chooses it**: read-only until the transaction writes. `run` always passes false. Otherwise SPI's own rules apply, unchanged. `query_as_of_start` asks for the read-only form by name. The generator warns when a function declared `stable` or `immutable` calls `run` in its own body. RAN on five majors ([`spi`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api/spi)): a function that inserts a row and counts with `query` gets 1; the same count with `query_as_of_start` gets 0. Three consequences:
-  - **`query` can refuse a write.** `query("insert ..")` fails with `0A000` while the transaction has not written, and works once it has. Authors must use `run` for anything that writes.
-  - **`run` always assigns an XID**, even for a statement that writes nothing, because that is how pgrx marks the transaction. pgrx's `get_one` family goes the same way (`Spi::get_one` in `pgrx/src/spi.rs`, read, not run). `query_one` here uses `query`, so a plain read needs no XID, which a standby could not assign.
-  - **The test is `GetTopTransactionIdIfAny`.** pgrx asks `GetCurrentTransactionIdIfAny`, which looks only at the current subtransaction, so a function that inserts a row and then counts inside a subtransaction gets 0 (RAN, five majors). The top transaction's XID gives 1, which is what pgrx's own comment on `is_xact_still_immutable` describes.
-- **`fetch` frees the previous batch.** That is safe because the type system proves nobody holds it. pgrx keeps every batch until the connection closes.
-- **Arguments carry their type.** `pgood.arg(x)` yields OID, datum and null flag. `pgood.null_of<T>()` gives a typed null.
-- **Copy cost.** A by-value column is a load. `Row.text` borrows from the SPI tuple table with no copy unless the value is toasted or compressed (03). Returning it needs one copy, because SPI frees its memory at `finish`.
-- **Tuple conversion is batched.** `rows.columns(..)` deforms a whole row in one guard (03's batched reader).
-- **Static plans.** `Plans.by_id()` prepares on first use, calls `SPI_keepplan` and caches the pointer in its C static. This removes pgrx's `OwnedPreparedStatement` in a thread-local.
-- **Static plans follow their types.** Postgres revalidates the query, but not the argument types the caller supplied. After `DROP EXTENSION` and `CREATE EXTENSION` in one session, an extension's type has a new OID and a kept plan would be wrong for good. So the static holds the plan and the resolved argument OIDs. A `TYPEOID` or `PROCOID` invalidation marks it stale; the next use resolves the names again, and frees and prepares it anew if an OID changed. Enum maps and `site.function` lookups (03) use the same check.
-- **Triggers.** `c.with_transition_tables(trigger)?` calls `SPI_register_trigger_data`.
-- **Commit in procedures.** `ProcXact.commit(mut c: SpiConn)` takes the connection `mut`, so rows and cursors from before the commit are rejected (API-P3). It is a service operation, which is what makes the `mut` count (section 1).
-- **Quoting.** `pgood.quote_ident`, `quote_literal` and `quote_qualified` are Blood functions returning owned `str`, tested against Postgres's own.
+- **`value` asks for as many rows as `into` in PL/pgSQL does** (`exec_stmt_execsql`, the same in five majors): one for a select, two for a statement that writes, where a second row is the error P0003. Before that, `insert .. select .. returning` stopped after one row of three, without a word (RAN on 18). Always two would make a select look for a row that nobody needs, which can mean a whole table, and `for update` would lock it. PL/pgSQL knows the kind of statement from its plan; here a text that begins with `select` gets one, any other two, and one with a `;` has no limit. SPI's code then says whether it wrote.
+- **`read_only` is chosen as pgrx means to choose it**: `value` and `rows` are read-only until the transaction writes, and `run` and `run_rows` never are. Otherwise SPI's own rules apply. Three consequences:
+  - **`rows` can refuse a write.** `rows("insert .. returning")` fails with `0A000` while the transaction has not written, with a hint that names `run_rows`, and works once it has.
+  - **The test is `GetTopTransactionIdIfAny`.** pgrx asks `GetCurrentTransactionIdIfAny`, which looks only at the current subtransaction, so a function that inserts a row and then counts inside a subtransaction gets 0 (RAN, five majors).
+  - **It differs from PL/pgSQL for `stable` functions.** RAN on 18: in `insert into t select .. from generate_series(1, 3) returning f()`, a `stable` `f` that counts the rows of `t` gives 1, 2, 3 here and 0, 0, 0 in PL/pgSQL, which goes by the volatility of the function. The glue knows the volatility too, so it could be done. [REQUIREMENTS.md](REQUIREMENTS.md) says "as pgrx intends to".
+- **`run` assigns no transaction number of its own accord.** A statement that writes gets one from Postgres. So a `run` that only reads works on a standby.
+- **A tuple of arguments**, as in `cx.function`. The types come from Blood, and `Option<T>.None` is a typed NULL.
+- **A column of another type is an error that names both.** A domain is read as its base type, and what is binary coercible as that.
+- **Types of the author** are not read with `get`. `r.any(n)?` has them, or `x::text` in the query.
+- **`$1` stays as it is in a Blood text**, because only a letter begins a variable there.
+
+Every function of `spi.h` and `spi_priv.h`, in 15 to 19:
+
+| | Covered by |
+|---|---|
+| `SPI_connect`, `SPI_finish`, `SPI_execute_with_args`, `SPI_result_code_string` | `value`, `rows`, `run`, `run_rows` |
+| `SPI_execute`, `SPI_exec`, `SPI_execp` | the same with `()`. The last two are the old names |
+| `SPI_getbinval`, `SPI_gettypeid`, `SPI_fnumber`, `SPI_fname`, `SPI_gettype` | `get`, `named`, `any`, `columns` |
+| `SPI_getvalue` | `r.any(n)?` as text, or `x::text` in the query |
+| `SPI_processed`, `SPI_tuptable`, `SPI_result` | read within the call. An author never sees them |
+| `SPI_freetuptable` | the end of the context |
+| `SPI_palloc`, `SPI_repalloc`, `SPI_pfree`, `SPI_copytuple`, `SPI_returntuple`, `SPI_freetuple` | not needed: they allocate outside SPI's memory, where the author always is |
+| `SPI_modifytuple` | `pgood.Tuple`, in triggers |
+| `SPI_getrelname`, `SPI_getnspname` | `pgood.Trigger`, and `pgapi` for any relation |
+| the parameter `tcount` of the functions that execute | `cx.value` asks for one row. No option for the author: `limit` in the SQL says it, where the planner sees it too, and `c.fetch(n)` of a cursor takes some at a time |
+| `SPI_execute_extended`, `SPI_execute_plan_extended` | API-4b: only for `allow_nonatomic`, in procedures. Its receiver of rows would run the author's code inside SPI; a cursor does that better |
+| `SPI_execute_snapshot` | not planned: for foreign keys, with snapshots of the caller |
+| `SPI_prepare`, `SPI_keepplan`, `SPI_execute_plan`, `SPI_freeplan`, `SPI_plan_is_valid`, `SPI_getargcount`, `SPI_getargtypeid` | `cx.prepared`. An author has the plan itself never in hand |
+| `SPI_saveplan` | not needed: it copies a plan where `SPI_keepplan` moves it |
+| `SPI_prepare_cursor`, `SPI_prepare_extended`, `SPI_is_cursor_plan` | `cx.prepared` uses the first, to allow parallel plans. The others: not needed so far |
+| `SPI_prepare_params`, `SPI_execute_plan_with_paramlist`, `SPI_cursor_open_with_paramlist`, `SPI_cursor_parse_open` | not planned: for languages that look up names of variables in a query while it is parsed |
+| `SPI_plan_get_plan_sources`, `SPI_plan_get_cached_plan` | not planned: the inside of a plan, for PL/pgSQL's short cuts |
+| `SPI_cursor_open`, `SPI_cursor_open_with_args`, `SPI_cursor_find`, `SPI_cursor_fetch`, `SPI_cursor_move`, `SPI_scroll_cursor_fetch`, `SPI_scroll_cursor_move`, `SPI_cursor_close` | `cx.cursor`, `cx.scroll_cursor`, `cx.find_cursor` |
+| `SPI_register_trigger_data`, `SPI_register_relation`, `SPI_unregister_relation` | `Spi.InTrigger` uses the first, which calls the second. The third: not needed, the connection ends with the call |
+| `SPI_connect_ext`, `SPI_commit`, `SPI_commit_and_chain`, `SPI_rollback`, `SPI_rollback_and_chain`, `SPI_inside_nonatomic_context` | API-4b: procedures |
+| `SPI_start_transaction` | not needed: it has been empty since 11 |
+| `SPI_push`, `SPI_pop`, `SPI_push_conditional`, `SPI_pop_conditional`, `SPI_restore_connection` | not needed: empty, and gone in 17 |
+
+What is known for the planned parts:
+
+- **Commit in procedures.** What was read before a commit cannot be used after it. If a procedure gets its context as `mut cx` and commits with a service operation that takes `mut cx`, the compiler refuses rows from before, because a service operation ends borrows there (section 1).
+- **Kept plans follow their types.** The values of a query are of Postgres's own types, whose numbers never change. If a type of an extension becomes possible as a value, its OID is part of what a plan is found by, so a type that was dropped and made again gets a plan of its own.
 
 ## 4. Settings
 

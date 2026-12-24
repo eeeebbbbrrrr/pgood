@@ -73,7 +73,7 @@ pgood test all             # pure tests and in-server tests, on every major
 pgood package 17           # files for the Postgres on this machine
 ```
 
-*(Illustrative: `pgood.Spi` is being built (API-4). Today a query goes through `pgapi`, as in [`survey`](../../examples/survey). `pgood init` does not install Blood: it comes with PGOOD.)*
+*(Illustrative: Queries are written `cx.value(..)` and `cx.rows(..)` now: [Queries](../queries.md). `pgood init` does not install Blood: it comes with PGOOD.)*
 
 What an author gets that is worth the trouble:
 
@@ -239,13 +239,13 @@ Designed by hand on top of a boundary that works. Until then, extensions reach a
 
 The last six, from AR-10 on, are dropped or closed. They are here so that no milestone waits for them; their rows say why.
 
-**State: not begun as safe APIs.** Triggers came early, as `@pg.trigger`, and settings are done (API-5). The others are used through `pgapi` and `pgsys`, and the examples show how: SPI, subtransactions, a worker, shared memory, transaction callbacks, logical decoding, planner trees.
+**State: not begun as safe APIs.** Triggers came early, as `@pg.trigger`, and queries (API-4, 4b) and settings (API-5) are done, except commit in procedures. The others are used through `pgapi` and `pgsys`, and the examples show how: subtransactions, a worker, shared memory, transaction callbacks, logical decoding, planner trees.
 
 That is: triggers, workers, shared memory, WAL and row writes, caches, planner trees, foreign data wrappers, custom scans, access methods, decoding and parallel scans. Also postponed: a launcher that picks the pinned release, editor extensions, `.deb`, `.rpm` and PGXN output, `[[library]]`, headers and macros of an author's own (`[bindings]` in `pgood.toml`), a fixed port for a development server, and `pgood install --remove`, `run --wait-debugger` and `symbolize`.
 
 ### Order of work
 
-1. What the milestones above leave open and authors would meet first: queries (API-4). Settings are done (API-5).
+1. What the milestones above left open and authors would meet first: queries (API-4) and settings (API-5) are done, commit in procedures is left.
 2. The contracts that inference leaves open (M6). The functions that extensions use most have answers. This is most of the work that is left.
 3. A first release, when the maintainer wants one.
 4. The other safe APIs (M8).
@@ -346,7 +346,7 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 - **Linux arm64 is tested now and then**, in a virtual machine and not on a server of that kind. The last time all suites passed on five majors, and so did the archive in Debian 12, Ubuntu 24.04 and AlmaLinux 9, and the tutorial in Debian 13.
 - **No musl and no Intel Macs.** Blood does not support musl, and has no toolchain for Intel Macs, so neither does PGOOD.
 - **Inferred contracts are incomplete.** 83 to 85% of internal functions have nothing open, but where the tool says nothing, something may be missing: half of the silences sampled hid a requirement, mostly a page lock, and those accept bad code (07 §1). 1,290 functions have an answer that was read from the C code (M6).
-- **No safe APIs yet for SPI and settings, which are being built, nor for workers and shared memory, which are for the next version.** Extensions that need them work, as the examples show, but with more code and more to know than in pgrx.
+- **No safe APIs yet for workers and shared memory, which are for the next version.** Extensions that need them work, as the examples show, but with more code and more to know than in pgrx.
 - **No Valgrind or sanitizer mode for an extension's author.** `tool/linux/strict asan` runs in this repository only. `pgood test` has no `--json` yet.
 - **Drop-and-recreate of an extension's types within one session** has a design (05 §3) and no test yet (TYPES-P19).
 - **No equivalent of Cargo's features.** Code is gated by major only. That is left to Blood.

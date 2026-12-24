@@ -60,7 +60,7 @@ fn look_around() fails { pgood.Error } { }
 
 `x.get()` copies the C struct behind `x`. It needs `pgapi.Fields`, and is safe. Pointers inside the copy are raw, because nothing says how long they last: following one needs `pgsys.Raw`, and `ffi: Ffi {}` in `package.blood`. A parameter that may be NULL is an `Option`, so the compiler asks you to test it.
 
-A function that wants a C string gets one from a context: `pgapi.Transaction.SPI_execute(cx.c_string(sql)?, true, 0, spi)?`, where `spi` is what `SPI_connect` gave. In a hook, `pgood.here().cx()` is the current one.
+A function that wants a C string gets one from a context: `pgapi.Transaction.get_namespace_oid(cx.c_string("public")?, false)?`. In a hook, `pgood.here().cx()` is the current one.
 
 To return a struct, put it where Postgres can keep it:
 
@@ -145,7 +145,7 @@ At the other events nothing happens. An error in `Forget` does not compile, and 
 They come from Postgres's own source: who calls the function, with what, and what they do with the answer. To see one, look for its service in `src/pgapi.blood` of the generated `pgsys`.
 
 - **No `fails`** means that Postgres calls it where it cannot take an error: in a critical section, while a transaction is aborted, while the process ends or while an error is reported. The comment above the operation says which, and through which functions. Handle the error yourself. Everywhere else you may raise one, as in C. If your code traps, that becomes a `WARNING`, and the result is zero.
-- **`needs`** can have `pgapi.Transaction` unless Postgres also calls it without a transaction. Then the compiler refuses it. `pgapi.Backend`, `pgapi.Fields`, `pgsys.Raw`, `pgood.Mem` and `pgood.Log` are always there, and `pgapi.Chain` in hooks. Services of your own are not.
+- **`needs`** can have `pgapi.Transaction`, and `pgood.Spi` for [queries](queries.md), unless Postgres also calls it without a transaction. Then the compiler refuses it. `pgapi.Backend`, `pgapi.Fields`, `pgsys.Raw`, `pgood.Mem` and `pgood.Log` are always there, and `pgapi.Chain` in hooks. Services of your own are not.
 - **A number that C wants through a pointer** is part of the result.
 - **`OPEN`** marks what the source does not say. About memory the type is then the strict one. About errors and transactions it allows what C allows, so read the comment.
 

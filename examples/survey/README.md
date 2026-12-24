@@ -25,15 +25,15 @@ select * from where_is('public', 'Oslo');
 
 About PGOOD:
 
-- **Queries from an extension.** Postgres has an interface for this, called SPI. PGOOD has none of its own yet, so `ask` calls `SPI_execute_with_args` through the bindings that `pgood` makes from the headers. Copy `ask` if you need the same.
-- **What is opened gets closed.** `SPI_connect` gives a `spi`, and without `SPI_finish(move spi)` the function does not compile. With `defer` it is said once, for errors too.
-- **Values are arguments, not text in the query.** `ask` hands them over as `$1` and `$2`, so a quote in one is harmless. Names of tables cannot be arguments: `regclass` and `quote_ident` write them so that they can stand in a query.
+- **Queries from an extension.** `cx.rows` gives every row of a query, and `cx.value` its one value. Postgres runs them through its interface for that, called SPI, which PGOOD opens and closes.
+- **Values are arguments, not text in the query.** The tuple behind the query has them, as `$1` and `$2`, so a quote in one is harmless. Names of tables cannot be arguments: `regclass` and `quote_ident` write them so that they can stand in a query.
+- **Columns have types.** `t.get<pgood.Text>(1)?` is an `Option`, because any column can be NULL. A column of another type is an error that names both.
 - **Rows are given away one at a time**, to `row`, the last parameter.
 
 About [Blood](https://blood-lang.org):
 
-- **Linear types.** `spi` must be used up exactly once. No other language feature is needed to never forget it.
-- **Comprehensions.** `[.. for t in ..]` makes a list, and one inside another makes rows of columns.
+- **Views.** A row and its texts are read where Postgres put them, without a copy. The compiler knows that they last as long as `cx`, and refuses to keep one longer.
+- **`let .Some(name) = .. else { continue }`** takes the value out of an `Option`, or goes on with the next row.
 
 ## Before you start
 

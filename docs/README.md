@@ -8,6 +8,7 @@
 | [Your first extension](tutorial.md) | learn it, with a function, a type, a set, a hook, tests and a package. No Blood needed before |
 | [Functions and their types](functions.md) | know which Blood type stands for which SQL type; NULL, arrays, text, `jsonb` |
 | [Hooks and callbacks](callbacks.md) | have Postgres call your code: planner, executor, index access methods, transactions |
+| [Queries](queries.md) | ask the database from a function, and write to it |
 | [Working with the server](server.md) | write SQL of your own, run code at start, keep values between calls, go on after an error |
 | [Tests](testing.md) | test it, also with commits, workers and more than one session |
 | [Recipes](recipes.md) | copy a setting, a query with typed results, an aggregate, an error with a hint, a cached lookup |
@@ -35,7 +36,7 @@ Start with the [outline](plan/PACKAGES.md), one page on all parts, and the [plan
 | [02 Runtime and safety](plan/02-runtime-safety.md) | how errors and traps cross between C and Blood; memory contexts |
 | [03 Types and calls](plan/03-types-and-calls.md) | how values cross, and what each crossing copies |
 | [04 Code generation and schema](plan/04-codegen-and-schema.md) | the annotations, the SQL and the glue made from them |
-| [05 Postgres API](plan/05-postgres-api.md) | safe APIs for SPI, workers and more; mostly for the next version |
+| [05 Postgres API](plan/05-postgres-api.md) | safe APIs for queries, settings, workers and more; much of it for the next version |
 | [06 Tooling and testing](plan/06-tooling-and-testing.md) | the `pgood` command, servers, tests, packages, releases |
 | [07 Rules and pgapi](plan/07-rules-and-pgapi.md) | how Postgres's rules are found in its source and put into types |
 | [08 bloodstore](plan/08-bloodstore.md) | the extension that proves it, and how fast it is |

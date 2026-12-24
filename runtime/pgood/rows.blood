@@ -27,9 +27,9 @@ pub fn label_out(oid: u32, label: str) -> u64 needs { pgsys.Raw } fails { Error 
 // ---- composites
 
 /// The fields that were asked for, in that order. Texts stay where they are, in the composite.
-pub struct Row { words: [u64], nulls: [bool] }
+pub struct Fields { words: [u64], nulls: [bool] }
 /// Opens a composite. Fields are found by name, so that `ALTER TYPE ... ADD ATTRIBUTE` does not shift them.
-pub fn row_in(cx: Context, d: u64, names: [view str]) -> Row from { cx } needs { pgsys.Raw } fails { Error } {
+pub fn row_in(cx: Context, d: u64, names: [view str]) -> Fields from { cx } needs { pgsys.Raw } fails { Error } {
     let p = opened_row(d)?
     let t = std.ffi.MutPtr.from_raw<pgsys.HeapTupleHeaderData>(p).read().t_choice.t_datum
     let desc = pgsys.lookup_rowtype_tupdesc(t.datum_typeid, t.datum_typmod)?
@@ -40,12 +40,12 @@ pub fn row_in(cx: Context, d: u64, names: [view str]) -> Row from { cx } needs {
     let (all, all_nulls, words, nulls) = (space, space + (n + m) * 8, space + n * 8, space + (n + m) * 8 + n)
     deform(tuple, p, desc, all, all_nulls)?
     for i in 0..m {
-        let k = column(desc, n, names[i])?
+        let k = field(desc, names[i])?
         std.ffi.MutPtr.from_raw<u64>(words).write_at(i, std.ffi.MutPtr.from_raw<u64>(all).read_at(k))
         std.ffi.MutPtr.from_raw<bool>(nulls).write_at(i, std.ffi.MutPtr.from_raw<bool>(all_nulls).read_at(k))
     }
     unpin(desc)?
-    Row { words: lend_slice<Context, u64>(cx, words, m), nulls: lend_slice<Context, bool>(cx, nulls, m) }
+    Fields { words: lend_slice<Context, u64>(cx, words, m), nulls: lend_slice<Context, bool>(cx, nulls, m) }
 }
 /// The header of a row, detoasted. Since 15.20, 16.16, 17.12 and 18.7 a row carries the version of its type, and
 /// `heap_deform_tuple` refuses one that no longer fits its type, where older minors read garbage. See pgood_open_row.
@@ -60,20 +60,23 @@ priv fn deform(tuple: u64, p: u64, desc: std.ffi.MutPtr<pgsys.TupleDescData>, wo
     tuple.write(pgsys.HeapTupleData { t_len: varsize(p), t_data: std.ffi.MutPtr.from_raw(p), ..tuple.read() })
     pgsys.heap_deform_tuple(tuple, desc, std.ffi.MutPtr.from_raw(words), std.ffi.MutPtr.from_raw(nulls))?
 }
-pub fn Row.at(r: Row, i: u64) -> Option<u64> { if r.nulls[i] { .None } else { .Some(r.words[i]) } }
+pub fn Fields.at(r: Fields, i: u64) -> Option<u64> { if r.nulls[i] { .None } else { .Some(r.words[i]) } }
 /// For a field that is not an Option.
-pub fn Row.get(r: Row, i: u64, name: view str) -> u64 fails { Error } {
+pub fn Fields.get(r: Fields, i: u64, name: view str) -> u64 fails { Error } {
     if r.nulls[i] { fail Error { state: pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, message: "field \"$name\" must not be null", column: name.to_owned() } }
     r.words[i]
 }
 priv fn varsize(p: u64) -> u32 needs { pgsys.Raw } { pgsys.VARSIZE_ANY_EXHDR(std.ffi.MutPtr.from_raw(p)).to_u32() + 4 }
 priv fn unpin(desc: std.ffi.MutPtr<pgsys.TupleDescData>) needs { pgsys.Raw } fails { Error } { if desc.read().tdrefcount >= 0 { pgsys.DecrTupleDescRefCount(desc)? } }
-priv fn column(desc: std.ffi.MutPtr<pgsys.TupleDescData>, n: u64, name: view str) -> u64 needs { pgsys.Raw } fails { Error } {
-    for i in 0..n {
+priv fn column(desc: std.ffi.MutPtr<pgsys.TupleDescData>, name: view str) -> Option<u64> needs { pgsys.Raw } {
+    for i in 0..desc.read().natts.to_u64() {
         let a = pgsys.TupleDescAttr(desc, i.to_i32())
-        if !pgsys.FormData_pg_attribute.attisdropped(a).read() && same(pgsys.FormData_pg_attribute.attname(a).raw(), name) { return i }
+        if !pgsys.FormData_pg_attribute.attisdropped(a).read() && same(pgsys.FormData_pg_attribute.attname(a).raw(), name) { return .Some(i) }
     }
-    fail Error { state: pgsys.ERRCODE_UNDEFINED_COLUMN, message: "the composite type has no field \"$name\"", column: name.to_owned() }
+    .None
+}
+priv fn field(desc: std.ffi.MutPtr<pgsys.TupleDescData>, name: view str) -> u64 needs { pgsys.Raw } fails { Error } {
+    match column(desc, name) { .Some(i) => i, .None => fail Error { state: pgsys.ERRCODE_UNDEFINED_COLUMN, message: "the composite type has no field \"$name\"", column: name.to_owned() } }
 }
 /// Whether the C string at `p` is `name`.
 priv fn same(p: u64, name: str) -> bool needs { std.Unsafe } {
@@ -90,7 +93,7 @@ priv fn record(desc: std.ffi.MutPtr<pgsys.TupleDescData>, names: [view str]) -> 
     let space = pgsys.palloc(n * 9)?.raw()
     let r = Record { desc, words: std.ffi.MutPtr.from_raw(space), nulls: std.ffi.MutPtr.from_raw(space + n * 8), n, columns: [] }
     if names.is_empty() { for i in 0..n { r.columns.push(i) } }
-    for x in names { r.columns.push(column(desc, n, x)?) }
+    for x in names { r.columns.push(field(desc, x)?) }
     r.clear()
     r
 }

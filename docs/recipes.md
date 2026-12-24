@@ -86,40 +86,14 @@ The old value is back after the block, also after an error or a trap. `pgood.set
 
 ## A query
 
-Postgres runs queries for an extension through SPI. This one has two parameters, and columns with types:
-
 ```blood
 /// The dearest things of a kind.
 @pg.fn(returns_table: "name, price", stable)
-pub fn dearest(cx: pgood.Context, kind: view str, n: i32, row: (view str, Option<f64>) -> () fails E) needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error, E } {
-    let (_, spi) = pgapi.Transaction.SPI_connect()?
-    defer pgapi.Backend.SPI_finish(move spi)?
-    let found = query(cx, spi, "select name, price from thing where kind = $$1 order by price desc nulls last limit $$2",
-        [pgsys.TEXTOID, pgsys.INT4OID], [cx.text(kind)?.datum(), pgsys.Int32GetDatum(n)?])?
-    for r in 0..found.rows {
-        let name: Option<pgood.Text> = found.at(cx, r, 1)?.get()?
-        let price: Option<f64> = found.at(cx, r, 2)?.get()?
-        row(match name { .Some(t) => t.as_str()?, .None => "(no name)" }, price)?
+pub fn dearest(cx: pgood.Context, kind: view str, n: i32, row: (view str, Option<f64>) -> () fails E) needs { pgood.Spi, pgood.Mem } fails { pgood.Error, E } {
+    for r in cx.rows("select name, price from thing where kind = $1 order by price desc nulls last limit $2", (kind, n))? {
+        let name = r.get<pgood.Text>(1)?
+        row(match name { .Some(t) => t.as_str()?, .None => "(no name)" }, r.named("price")?)?
     }
-}
-
-/// What a query found. It is there until `SPI_finish`: copy what you want to keep.
-@derive(Copy) struct Found { table: std.ffi.MutPtr<pgsys.SPITupleTable>, rows: u64 }
-
-/// `$1`, `$2` and so on in `sql` have these types and values. Never put a value into the text of a query.
-fn query(cx: pgood.Context, spi: view pgapi.Spi, sql: str, types: Vec<i32>, values: Vec<pgsys.Datum>) -> Found needs { pgapi.Transaction, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
-    let oids = cx.place_all([pgsys.Oid { v: t.to_u32() } for t in types])?
-    // `true` is for a query that only reads, and 0 for all rows.
-    let _ = pgapi.Transaction.SPI_execute_with_args(cx.c_string(sql)?, types.len().to_i32(),
-        .Some(pgapi.Oid_pointer.lent(cx, oids)), .Some(pgapi.Datum_pointer.lent(cx, cx.place_all(values)?)), .None, true, 0, spi)?
-    Found { table: pgsys.Globals.SPI_tuptable().read(), rows: pgsys.Globals.SPI_processed().read() }
-}
-/// Column `c`, from 1, of row `r`, from 0. `get` gives its value, and is an error if the column is of another type.
-fn Found.at(f: Found, cx: pgood.Context, r: u64, c: i32) -> pgood.Any from { cx } needs { pgsys.Raw } fails { pgood.Error } {
-    let t = f.table.read()
-    let null = std.ffi.MutPtr.from_raw<bool>(pgsys.palloc0(1)?.raw())
-    let d = pgsys.SPI_getbinval(t.vals.read_at(r), t.tupdesc, c, null)?
-    pgood.Any.from_datum(cx, pgsys.SPI_gettypeid(t.tupdesc, c)?, if null.read() { .None } else { .Some(d) })
 }
 ```
 
@@ -128,14 +102,10 @@ fn Found.at(f: Found, cx: pgood.Context, r: u64, c: i32) -> pgood.Any from { cx 
     pgood.testing.Server.run("create table thing (name text, kind text, price float8); insert into thing values ('cup', 'dish', 4), ('pan', 'dish', 9.5), (null, 'dish', null), ('hat', 'cloth', 20)")?
     assert pgood.testing.Server.rows("select * from dearest('dish', 2)")? == [["pan", "9.5"], ["cup", "4"]]
     assert pgood.testing.Server.rows("select * from dearest('dish', 5)")?[2] == ["(no name)", "NULL"]
-    pgood.testing.Server.run("alter table thing alter price type int")?
-    assert pgood.testing.Server.error("select * from dearest('dish', 5)")?.message == "a value has the type integer, not double precision"
 }
 -->
 
-The types of the parameters have names in `pgsys`: `BOOLOID`, `INT4OID`, `INT8OID`, `FLOAT8OID`, `TEXTOID`, `TIMESTAMPTZOID`. Their values come from `pgsys.Int64GetDatum(n)?`, `pgsys.Float8GetDatum(x)?` and the like, and from `.datum()` of a type of `pgood`. `numeric` is not `float8`: ask for a `pgood.Numeric`, or write `price::float8` in the query.
-
-For a function that writes, pass `false`, and leave out `stable`. To call one function of SQL there is a [shorter way](functions.md), `cx.function`.
+`cx.value` gives one value, `cx.run` runs a statement that writes, and `cx.run_rows` one that also gives rows: [Queries](queries.md). To call one function of SQL there is a [shorter way](functions.md), `cx.function`.
 
 ## An aggregate
 

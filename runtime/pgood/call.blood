@@ -91,12 +91,21 @@ priv fn called_function(f: Function, types: [i32], words: [u64], nulls: [bool], 
     pgsys.pfree(space)?
     if null { .None } else { .Some(d.v) }
 }
+priv fn agree(sql: u32, blood: i32, what: str) needs { pgsys.Raw } fails { Error } { if !same_type(sql, blood)? { fail other_type(sql, blood, "$what of the function")? } }
 /// Blood names an array by its elements, as the number of their type below zero: only the catalogs have the number of the array.
-priv fn agree(sql: u32, blood: i32, what: str) needs { pgsys.Raw } fails { Error } {
-    let element = if blood < 0 { pgsys.Oid { v: (0 - blood).to_u32() } } else { pgsys.Oid { v: 0 } }
-    if blood < 0 && pgsys.get_element_type(pgsys.Oid { v: sql })?.v == element.v || blood >= 0 && sql == blood.to_u32() { return }
-    let has = if blood < 0 { pgsys.get_array_type(element)? } else { pgsys.Oid { v: blood.to_u32() } }
-    fail Error.new(pgsys.ERRCODE_DATATYPE_MISMATCH, "$what of the function is ${c_text(pgsys.format_type_be(pgsys.Oid { v: sql })?.raw())}, not ${c_text(pgsys.format_type_be(has)?.raw())}")
+priv fn same_type(sql: u32, blood: i32) -> bool needs { pgsys.Raw } fails { Error } {
+    if blood >= 0 { sql == blood.to_u32() } else { pgsys.get_element_type(pgsys.Oid { v: sql })?.v == (0 - blood).to_u32() }
+}
+/// Whether a value of the type `sql` is also one of the type that Blood has: a domain over it, or `varchar` for `text`.
+priv fn reads_as(sql: u32, blood: i32) -> bool needs { pgsys.Raw } fails { Error } {
+    if same_type(sql, blood)? { return true }
+    pgsys.IsBinaryCoercible(pgsys.Oid { v: sql }, type_in_sql(blood)?)?
+}
+priv fn type_in_sql(blood: i32) -> pgsys.Oid needs { pgsys.Raw } fails { Error } {
+    if blood < 0 { pgsys.get_array_type(pgsys.Oid { v: (0 - blood).to_u32() })? } else { pgsys.Oid { v: blood.to_u32() } }
+}
+priv fn other_type(sql: u32, blood: i32, what: str) -> Error needs { pgsys.Raw } fails { Error } {
+    Error.new(pgsys.ERRCODE_DATATYPE_MISMATCH, "$what is ${c_text(pgsys.format_type_be(pgsys.Oid { v: sql })?.raw())}, not ${c_text(pgsys.format_type_be(type_in_sql(blood)?)?.raw())}")
 }
 
 impl<T: Shaped> Shaped for Option<T> { fn shape() -> Shape { shape_of<T>() } }

@@ -54,11 +54,11 @@ pub fn work(arg: pgsys.Datum) needs { Settings, pgapi.Backend, pgood.Mem, pgood.
     loop {
         let begun = begin()?
         let all: Vec<Rule> = []
-        let failed: Option<pgood.Error> = try { provide { pgapi.Transaction } { all = rules()? }; .None } catch { e => .Some(e) }
+        let failed: Option<pgood.Error> = try { provide { pgood.Spi.Live } { all = rules()? }; .None } catch { e => .Some(e) }
         end(move begun, move failed)?
         for r in all {
             let begun = begin()?
-            let failed: Option<pgood.Error> = try { provide { pgapi.Transaction } { let _ = delete(r)? }; .None } catch { e => .Some(e) }
+            let failed: Option<pgood.Error> = try { provide { pgood.Spi.Live } { let _ = delete(r)? }; .None } catch { e => .Some(e) }
             // One rule that fails keeps none of the others from its work.
             try { end(move begun, move failed)? } catch { e => {
                 pgood.warning("expire: ${r.name}: ${e.message}")?
@@ -101,38 +101,35 @@ fn end(move begun: pgapi.StartedTransaction, move failed: Option<pgood.Error>) n
 struct Rule { name: str, owner: pgsys.Oid, delete: str }
 
 /// None if the extension is not in this database.
-fn rules() -> Vec<Rule> needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
-    let place = ask("select quote_ident(nspname) from pg_extension join pg_namespace n on n.oid = extnamespace where extname = 'expire'")?
-    if place.is_empty() { return [] }
-    let all = ask("select c.oid::regclass, relowner, format('delete from %s where %I < now() - %L::interval', c.oid::regclass, col, keep) from ${place[0][0]}.expiry join pg_class c on c.oid = name order by 1")?
-    [Rule { name: r[0].clone(), owner: pgsys.Oid { v: std.num.parse_u32(r[1]) catch { _ => 0 } }, delete: r[2].clone() } for r in all]
+fn rules() -> Vec<Rule> needs { pgood.Spi, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+    let here = pgood.here()
+    let place: Option<pgood.Text> = here.cx().value("select quote_ident(nspname) from pg_extension join pg_namespace n on n.oid = extnamespace where extname = 'expire'", ())?
+    let .Some(place) = place else { return [] }
+    let out: Vec<Rule> = []
+    for r in here.cx().rows("select c.oid::regclass::text, relowner, format('delete from %s where %I < now() - %L::interval', c.oid::regclass, col, keep) from ${place.as_str()?}.expiry join pg_class c on c.oid = name order by c.oid", ())? {
+        let .Some(name) = r.get<pgood.Text>(1)? else { continue }
+        let .Some(owner) = r.get<pgsys.Oid>(2)? else { continue }
+        let .Some(delete) = r.get<pgood.Text>(3)? else { continue }
+        out.push(Rule { name: name.as_str()?.to_owned(), owner, delete: delete.as_str()?.to_owned() })
+    }
+    out
 }
 /// As the owner of the table: its triggers are the owner's code, and must not run with the rights of the worker.
-fn delete(r: Rule) -> i64 needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+fn delete(r: Rule) -> u64 needs { pgapi.Backend, pgood.Spi, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
     let here = pgood.here()
     let (user, context) = (here.cx().place(pgsys.Oid { v: 0 })?, here.cx().place(0i32)?)
     pgsys.GetUserIdAndSecContext(user, context)?
     pgapi.Backend.SetUserIdAndSecContext(r.owner, context.read() | pgsys.SECURITY_RESTRICTED_OPERATION)
-    let (_, spi) = pgapi.Transaction.SPI_connect()?
-    defer pgapi.Backend.SPI_finish(move spi)?
-    let _ = pgapi.Transaction.SPI_execute(here.cx().c_string(r.delete)?, false, 0, spi)?
+    let deleted = here.cx().run(r.delete, ())?
     // After an error, the end of the transaction does this.
     pgapi.Backend.SetUserIdAndSecContext(user.read(), context.read())
-    pgsys.Globals.SPI_processed().read().to_i64()
-}
-fn ask(sql: str) -> Vec<Vec<str>> needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
-    let here = pgood.here()
-    let (_, spi) = pgapi.Transaction.SPI_connect()?
-    defer pgapi.Backend.SPI_finish(move spi)?
-    let _ = pgapi.Transaction.SPI_execute(here.cx().c_string(sql)?, true, 0, spi)?
-    let found = pgsys.Globals.SPI_tuptable().read().read()
-    [[pgood.c_text(pgsys.SPI_getvalue(found.vals.read_at(n), found.tupdesc, c)?.raw()) for c in 1..=found.tupdesc.read().natts] for n in 0..pgsys.Globals.SPI_processed().read()]
+    deleted
 }
 
 /// Deletes what is old now, and tells how much. An error in one rule is the error of all.
 @pg.fn(returns_table: "name, deleted")
-pub fn expire_now(row: (view str, i64) -> () fails E) needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error, E } {
-    for r in rules()? { row(r.name, delete(r)?)? }
+pub fn expire_now(row: (view str, i64) -> () fails E) needs { pgapi.Backend, pgood.Spi, pgood.Mem, pgsys.Raw } fails { pgood.Error, E } {
+    for r in rules()? { row(r.name, delete(r)?.to_i64())? }
 }
 @pg.sql(name: "rights", requires: ["expire_now"], """
     REVOKE EXECUTE ON FUNCTION expire_now() FROM PUBLIC;
