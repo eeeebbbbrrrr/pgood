@@ -21,7 +21,10 @@ fn failure(cx: pgood.Context, statement: view str) -> Option<pgood.Error> needs 
     let owner = pgsys.Globals.CurrentResourceOwner().read()
     let part = pgapi.Transaction.BeginInternalSubTransaction(.None)?
     let failed: Option<pgood.Error> = try { run(cx, statement)?; .None } catch { e => .Some(e) }
-    if failed is .None { pgapi.Transaction.ReleaseCurrentSubTransaction(move part)? } else { pgapi.Transaction.RollbackAndReleaseCurrentSubTransaction(move part)? }
+    if failed is .None {
+        // If there is no memory to end it well, it is still open, and nobody else would roll it back.
+        try { pgapi.Transaction.ReleaseCurrentSubTransaction(move part)? } catch { e => { pgsys.RollbackAndReleaseCurrentSubTransaction()?; fail e } }
+    } else { pgapi.Transaction.RollbackAndReleaseCurrentSubTransaction(move part)? }
     // Postgres leaves its own memory context and resource owner behind.
     pgsys.Globals.CurrentMemoryContext().write(cx.raw())
     pgsys.Globals.CurrentResourceOwner().write(owner)

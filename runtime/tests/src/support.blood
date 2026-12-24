@@ -24,10 +24,8 @@ pub fn attempt<T>(body: () -> T from { body } fails E) -> T needs { pgsys.Raw } 
     defer { pgsys.Globals.CurrentMemoryContext().write(cxt)
         pgsys.Globals.CurrentResourceOwner().write(owner) }
     pgsys.Globals.CurrentMemoryContext().write(cxt)
-    let r = {
-        errdefer { try { pgsys.RollbackAndReleaseCurrentSubTransaction()? } catch { _ => {} } }
-        body()?
-    }
+    errdefer { try { pgsys.RollbackAndReleaseCurrentSubTransaction()? } catch { _ => {} } }      // also if the release fails
+    let r = body()?
     pgsys.ReleaseCurrentSubTransaction()?
     r
 }

@@ -156,7 +156,8 @@ let owner = pgsys.Globals.CurrentResourceOwner().read()
 let part = pgapi.Transaction.BeginInternalSubTransaction(.None)?
 let failed: Option<pgood.Error> = try { risky()?; .None } catch { e => .Some(e) }
 match failed {
-    .None => pgapi.Transaction.ReleaseCurrentSubTransaction(move part)?
+    // Without the memory to end it well, it is still open, and nobody else would roll it back.
+    .None => try { pgapi.Transaction.ReleaseCurrentSubTransaction(move part)? } catch { e => { pgsys.RollbackAndReleaseCurrentSubTransaction()?; fail e } }
     .Some(e) => {
         pgapi.Transaction.RollbackAndReleaseCurrentSubTransaction(move part)?
         pgood.recover(e)?
