@@ -239,13 +239,13 @@ Designed by hand on top of a boundary that works. Until then, extensions reach a
 
 The last six, from AR-10 on, are dropped or closed. They are here so that no milestone waits for them; their rows say why.
 
-**State: not begun as safe APIs.** Triggers came early, as `@pg.trigger`, and queries (API-4, 4b) and settings (API-5) are done, except commit in procedures. The others are used through `pgapi` and `pgsys`, and the examples show how: subtransactions, a worker, shared memory, transaction callbacks, logical decoding, planner trees.
+**State: not begun as safe APIs.** Triggers came early, as `@pg.trigger`, and queries (API-4, 4b) and settings (API-5) are done. The others are used through `pgapi` and `pgsys`, and the examples show how: subtransactions, a worker, shared memory, transaction callbacks, logical decoding, planner trees.
 
 That is: triggers, workers, shared memory, WAL and row writes, caches, planner trees, foreign data wrappers, custom scans, access methods, decoding and parallel scans. Also postponed: a launcher that picks the pinned release, editor extensions, `.deb`, `.rpm` and PGXN output, `[[library]]`, headers and macros of an author's own (`[bindings]` in `pgood.toml`), a fixed port for a development server, and `pgood install --remove`, `run --wait-debugger` and `symbolize`.
 
 ### Order of work
 
-1. What the milestones above left open and authors would meet first: queries (API-4) and settings (API-5) are done, commit in procedures is left.
+1. What the milestones above left open and authors would meet first: queries (API-4), procedures that commit (API-4b) and settings (API-5) are done.
 2. The contracts that inference leaves open (M6). The functions that extensions use most have answers. This is most of the work that is left.
 3. A first release, when the maintainer wants one.
 4. The other safe APIs (M8).

@@ -278,7 +278,7 @@ Written while reconciling the specs. **Fixed** means that the affected specs now
 | M2 | **Fixed**, RAN (F4) | A stronger rule than proposed: rollback always runs to the recorded floor, and the owner is restored only if the transaction is still the same one. Refreshing the frame in the commit shim is RUNTIME-P16's fallback. 02 section 2.2. |
 | M3 | **Fixed**, RAN (F10) | As proposed: `PG_FINALLY` around the decrement, only for hooks that call `depth()`. 05 section 5. |
 | M4 | **Fixed another way**, RAN (F6) | No count of our own. `InterruptHoldoffCount` is raised by LWLocks and page locks on every major and is reset by the server's own error handling. `subxact` and SPI refuse while it is not zero, and writes check that the lock is still held. 02 section 5.2, 05 section 2.6. |
-| M5 | **Fixed, differently** | `read_only` is chosen as pgrx chooses it, by maintainer decision. 05 section 3, 02 section 5.4. |
+| M5 | **Fixed** | `read_only` goes by the declared volatility, as in PL/pgSQL, by maintainer decision. It replaces an earlier one for pgrx's way. There is no form that chooses it for one query. 05 section 3. |
 | M6 | **Fixed** by refusal | `versioned_library` cannot be combined with settings, hooks, shared memory, workers or preload. 04 section 9; each combination gets a test in CODEGEN-W10. |
 | M7 | **Fixed** | A build id heads every serialized state, plan-data blob and shared scan struct; a mismatch is `55000`. 02, 03 section 11.3, 04, 05 sections 11 and 12. Not run; RUNTIME-W13 replays V7. |
 | M8 | **Fixed** | 04's signature. `hand_over` records the chosen error in the frame. 02 sections 2 and 3. |

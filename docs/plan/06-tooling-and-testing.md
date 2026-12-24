@@ -522,7 +522,7 @@ pub fn rejects_garbage() needs { pgood.Spi } fails { pgood.Error } {
 }
 ```
 
-The first test inserts and then counts through `Spi.get_i64`. The insert has given the transaction an XID, so the count sees the row (05, section 3).
+The first test inserts and then counts through `Spi.get_i64`. The function is `volatile`, so the count sees the row (05, section 3).
 
 The runner needs these properties from an annotation. 04 owns the spelling.
 

@@ -35,7 +35,7 @@ Work follows the milestones of [PLAN.md](PLAN.md), starting with M0.
 - **Compile-time features** beyond Postgres version: not now. That is for Blood to provide.
 - **Tracking Blood's changes:** use what Blood 0.0.19 offers. Deal with later versions when they arrive.
 - **Changing the shape of a type already stored in tables** is the extension author's responsibility. PGOOD does not provide migration machinery.
-- **SPI behaves as SPI does.** PGOOD adds no visibility rules of its own and picks the `read_only` flag from whether the transaction has written, as pgrx intends to.
+- **SPI behaves as SPI does.** PGOOD adds no visibility rules of its own. As in PL/pgSQL, how a function is declared decides what its queries see: those of a `volatile` function see everything written before them and may write, those of a `stable` or `immutable` one are read-only and see what the calling command sees.
 - **Crossing between Postgres and Blood costs no more than it does in pgrx**: entering a function, leaving it, and calling a Postgres function that can raise an error. Safety is not traded for it. If it takes a change to Blood, we make one in the maintainer's fork.
 - **Bindings cover what Postgres's headers declare, and the types those declarations refer to.** Nothing else is bound. A symbol that cannot be fully resolved is left out with a warning. This holds for any external library, with no list of known ones.
 - **C is generated, and has no logic.** PGOOD's generators write it; nobody maintains wrappers by hand. It is wrappers that pass a call on, entry points, and one small fixed helper that catches a Postgres error, because Blood cannot call `sigsetjmp`. Everything else is Blood. Cleanup after an error belongs to Postgres.
