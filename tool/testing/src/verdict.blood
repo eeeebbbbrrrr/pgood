@@ -10,7 +10,7 @@ namespace testing
     Absent
 }
 /// One run of one test. `index` is its place in the list of items.
-@derive(Eq, Show) pub struct Ran { pub index: u64, pub pid: u32, pub ms: u64, pub ending: Ending, pub left: str = "" }
+@derive(Eq, Show) pub struct Ran { pub index: u64, pub pid: u32, pub ms: u64, pub ending: Ending, pub left: str = "", pub note: str = "" }
 
 @derive(Eq, Show) pub enum Verdict { Passed, Failed(str), Crashed(str), Hung(str) }
 

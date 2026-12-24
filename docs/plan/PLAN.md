@@ -197,7 +197,7 @@ What SQL can hand to a function and take back: arrays, rows, sets, custom types 
 
 **Exit:** example extensions with a custom type and its operators, a set-returning function, an aggregate and a hook pass on every major and platform, from one source tree each, under the fault sweep. An index and an aggregate built on the custom type agree with built-in equivalents. Other people could try PGOOD now, as a preview and not as a release.
 
-**State: done, without the fault sweep** (TOOLING-12, RUNTIME-W15): single failures are injected in [the runtime's tests](../../runtime/tests/), but not each `palloc` in turn. `Any` and types with a modifier are done. Expanded arrays wait for the next version; multiranges, `bit`, `path` and `polygon` are a `pgsys.Datum` (03, section 15). Dropped: `@pg.opclass`, since `CREATE OPERATOR CLASS` in `@pg.sql` does the work.
+**State: done.** The allocations of [the runtime's tests](../../runtime/tests/) and of `bloodstore` were made to fail one at a time (06, section 10): all of them in most tests, and a sample in those with thousands. `Any` and types with a modifier are done. Expanded arrays wait for the next version; multiranges, `bit`, `path` and `polygon` are a `pgsys.Datum` (03, section 15). Dropped: `@pg.opclass`, since `CREATE OPERATOR CLASS` in `@pg.sql` does the work.
 
 **Parallel:** types and aggregates; the fault sweep.
 
@@ -245,7 +245,7 @@ That is: SPI, settings, triggers, workers, shared memory, WAL and row writes, ca
 
 ### Order of work
 
-1. What the milestones above leave open and authors would meet first: the common macros, the fault sweep, the remaining examples.
+1. What the milestones above leave open and authors would meet first: the common macros, the remaining examples.
 2. The contracts that inference leaves open (M6). The functions that extensions use most have answers. This is most of the work that is left.
 3. A first release, when the maintainer wants one.
 4. Safe APIs (M8), beginning with SPI and settings, where the examples need the most code.
@@ -350,7 +350,6 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 - **Blood accepts three kinds of program that read freed memory** (00 §4.3). `pgood check` does not refuse them, on purpose (AR-11).
 - **No safe APIs for SPI, settings, workers and shared memory.** Extensions that need them work, as the examples show, but with more code and more to know than in pgrx.
 - **No Valgrind or sanitizer mode.** `pgood test` has no `--json` yet.
-- **Not every failure has been tried.** There is no sweep that lets each allocation fail in turn.
 - **Drop-and-recreate of an extension's types within one session** has a design (05 §3) and no test yet (TYPES-P19).
 - **No equivalent of Cargo's features.** Code is gated by major only. That is left to Blood.
 - **Few macros are bound.** `RelationGetRelid`, `ItemIdGetOffset`, `lfirst` and the like are missing on every major, and `VARSIZE` or `GETSTRUCT` on older ones (BINDINGS-W9).

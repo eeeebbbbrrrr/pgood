@@ -89,13 +89,15 @@ pub fn the_rest_of_the_chain_runs_also_when_the_log_hook_traps() needs { pgsys.R
     Entries.chain().write(Entries.next_in_chain().raw())
     let _ = query(TWO)?
     log_hook_does(TRAP)
+    defer log_hook_does(COUNT)
     let _ = query(TWO)?
     assert kept().read().next == 4
 }
 /// Each message is logged while the error stack holds more than it, and the log hook traps on every one.
-@pg.test
+@pg.test(leaks: "its lines stay in the log of the server")
 pub fn a_trap_in_the_log_hook_loses_no_message() needs { pgsys.Raw } fails { pgood.Error } {
     log_hook_does(TRAP)
+    defer log_hook_does(COUNT)
     let before = kept().read().messages
     let _ = query("do $$$$ begin for i in 1..200 loop begin perform 1/0; exception when others then raise log 'line %', i; end; end loop; end $$$$")?
     assert kept().read().messages == before + 200
@@ -105,6 +107,7 @@ pub fn a_trap_in_the_log_hook_loses_no_message() needs { pgsys.Raw } fails { pgo
 @pg.test
 pub fn a_warning_from_a_callback_is_whole_although_the_log_hook_traps_on_it() needs { pgsys.Raw, Entries } fails { pgood.Error } {
     log_hook_does(TRAP)
+    defer log_hook_does(COUNT)
     let (n, text) = call_back(TRAPS)?
     assert n == 1 && text.starts_with("Blood trap: bounds_check") && text.contains("src/hooks.blood:")
 }

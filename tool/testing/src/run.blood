@@ -1,13 +1,13 @@
 /// Runs server tests: each in its own session and in a transaction that is rolled back.
 namespace testing
 
-pub struct Plan { pub items: Vec<source.Export>, pub order: Vec<u64>, pub sessions: u64, pub limit_ms: u64, pub first_only: bool }
-priv linear struct Job { conn: pg.Conn, index: u64, name: str, isolated: bool }
+pub struct Plan { pub items: Vec<source.Export>, pub order: Vec<u64>, pub sessions: u64, pub limit_ms: u64, pub first_only: bool, pub faults: Option<Faults> = .None }
+priv linear struct Job { conn: pg.Conn, index: u64, name: str, isolated: bool, leaks: bool }
 
-priv fn Job.drop(move j: Job) needs { std.sys.Net, std.sys.Poll } { let Job { conn, index: _, name: _, isolated: _ } = move j
+priv fn Job.drop(move j: Job) needs { std.sys.Net, std.sys.Poll } { let Job { conn, index: _, name: _, isolated: _, leaks: _ } = move j
     conn.close() }
 
-priv fn Plan.verdict(p: Plan, r: Ran) -> Verdict { judge(r, p.items[r.index].expects, p.limit_ms) }
+priv fn Plan.verdict(p: Plan, r: Ran) -> Verdict { judge(r, if !r.note.is_empty() { source.Expect { leaks: p.items[r.index].expects.leaks.clone() } } else { p.items[r.index].expects.clone() }, p.limit_ms) }
 
 /// The tests in the order given, apart for each set of server settings. Those that need none come first. A test that
 /// this major does not have is with them, to be counted: the major may not know its settings either. What an isolated test
@@ -93,13 +93,13 @@ priv fn one_round(s: postgres.Server, p: Plan, order: Vec<u64>, sessions: u64) -
     scope {
         let crew: Vec<u64> = []
         for n in 0..std.num.min(sessions, order.len()) { crew.push(n) }
-        let working = fork { std.tasks.par_for(crew) { _ => work(jobs, ended, p.limit_ms) } }
+        let working = fork { std.tasks.par_for(crew) { _ => work(jobs, ended, p.limit_ms, p.faults) } }
         // This thread opens the connections: std.sys.Unix is not shareable, and pkg/pg has no connect of its own for it.
         for i in order {
             let _ = ended.drain(mut out)
             if p.first_only && (out.any { r => !(p.verdict(r) is .Passed) }) { break }
             let conn = s.dial() catch { _ => break }
-            if jobs.send(Job { conn, index: i, name: p.items[i].name.clone(), isolated: p.items[i].expects.isolated }) is .Err(e) {
+            if jobs.send(Job { conn, index: i, name: p.items[i].name.clone(), isolated: p.items[i].expects.isolated, leaks: !p.items[i].expects.leaks.is_empty() }) is .Err(e) {
                 let (.Full { item } | .Closed { item }) = e
                 item.drop()
             }
@@ -111,11 +111,11 @@ priv fn one_round(s: postgres.Server, p: Plan, order: Vec<u64>, sessions: u64) -
     out
 }
 
-priv fn work(jobs: std.sync.Channel<Job>, ended: std.sync.Channel<Ran>, limit_ms: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+priv fn work(jobs: std.sync.Channel<Job>, ended: std.sync.Channel<Ran>, limit_ms: u64, faults: Option<Faults>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
     loop {
         let job = jobs.recv() catch { _ => return }
-        let Job { conn, index, name, isolated } = move job
-        let r = one(mut conn, index, name, isolated, limit_ms)
+        let Job { conn, index, name, isolated, leaks } = move job
+        let r = match faults { .Some(f) if !isolated => swept(mut conn, index, name, leaks, f, limit_ms), _ => one(mut conn, index, name, isolated, limit_ms) }
         conn.close()
         let _ = ended.send(r)
     }

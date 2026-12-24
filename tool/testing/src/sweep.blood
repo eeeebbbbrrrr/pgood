@@ -1,0 +1,111 @@
+/// The sweep (06, section 10): each test again and again, and each time another allocation fails. It is for pgood's own
+/// tests, so no command has it; PGOOD_FAULTS=postgres or =blood in the environment of `pgood test` asks for it.
+namespace testing
+
+/// Which memory runs out: Postgres's, which is an error in the middle of Postgres, or Blood's heap, which is a trap. A test
+/// that allocates more than `most` times has its first ones tried, up to half of that, and then every few. One that takes over
+/// 100 ms is tried a tenth as often.
+@derive(Eq, Show) pub struct Faults { pub blood: bool, pub most: u64 }
+
+/// "postgres", "blood", or one of these with a number: "postgres:500".
+pub fn faults_of(said: str) -> Option<Faults> {
+    let parts = said.split(":")
+    if parts[0] != "postgres" && parts[0] != "blood" { return .None }
+    .Some(Faults { blood: parts[0] == "blood", most: if parts.len() > 1 { std.num.parse_u64(parts[1]) ?? return .None } else { 2000 } })
+}
+
+/// Which of `made` allocations to fail.
+pub fn chosen(made: u64, most: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let near = if made <= most { made } else { most / 2 }
+    for n in 1..=near { out.push(n) }
+    let step = (made - near) / std.num.max(most - near, 1) + 1
+    let n = near + step
+    while n <= made { out.push(n); n += step }
+    out
+}
+
+/// One run of a test, rolled back. `made`: how many allocations, if it came to its end.
+priv struct Once { ending: Ending, made: u64 }
+priv fn once(mut c: pg.Conn, name: str, f: Faults, n: u64) -> Once needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.tasks.Tasks } {
+    let pid = c.backend_pid()
+    scope {
+        let dog = fork { watchdog(pid, HANGS_AFTER_MS) }
+        let r = rolled_back(mut c, name, f, n)
+        std.tasks.Task.cancel(move dog)
+        r
+    }
+}
+const HANGS_AFTER_MS: u64 = 60_000
+priv fn rolled_back(mut c: pg.Conn, name: str, f: Faults, n: u64) -> Once needs { std.sys.Net, std.sys.Poll } {
+    let (p, b) = if f.blood { (0u64, n) } else { (n, 0u64) }
+    let made: u64 = 0
+    let r: Result<(), pg.Error> = try {
+        let _ = c.simple_query("begin")?
+        let row = c.simple_query("select pgood_tests.pgood_fail($p, $b), pgood_tests.\"$name\"(), pgood_tests.pgood_fail(0, 0)")?[0].rows[0].clone()
+        let both = cell(row, 2).split(" ")
+        made = std.num.parse_u64(if f.blood { both[1] } else { both[0] }) ?? 0
+        ()
+    }
+    let ending = ending_of(r, mut c)
+    if ending is .Lost { .. } { return Once { ending, made } }
+    // What is to fail can be still to come. Then the first rollback is what fails, and the second does it.
+    for _ in 0..2 {
+        let back: Result<(), pg.Error> = try { let _ = c.simple_query("rollback")? }
+        let how = ending_of(back, mut c)
+        if how is .Lost { .. } { return Once { ending: how, made } }
+        if how is .Done { break }
+    }
+    let _ = first_cell(mut c, "select pgood_tests.pgood_fail(0, 0)")
+    Once { ending, made }
+}
+
+priv fn first_cell(mut c: pg.Conn, sql: str) -> str needs { std.sys.Net, std.sys.Poll } {
+    let r: Result<str, pg.Error> = try { let all = c.simple_query(sql)?; cell(all[all.len() - 1].rows[0], 0) }
+    match r { .Ok(s) => s.clone(), .Err(e) => "a session that cannot go on: ${std.text.show(e)}" }
+}
+const SIZES: str = "select (select sum(total_bytes) from pg_backend_memory_contexts) || ' ' || pgood_tests.pgood_heap()"
+priv fn short(e: Ending) -> str { match e { .Done => "passed", .Raised { code, message, .. } => "$code ${message.split("\n")[0]}", .Lost { .. } => "the backend died", .Absent => "absent" } }
+
+/// The whole sweep of one test. It is `.Done` if after every failure the session was as before, and the test ran as it does
+/// alone. `leaks`: the test says that it leaves something behind.
+pub fn swept(mut c: pg.Conn, index: u64, name: str, leaks: bool, f: Faults, limit_ms: u64) -> Ran needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.tasks.Tasks } {
+    let from = std.sys.Clock.now()
+    let out = Ran { index, pid: c.backend_pid(), ms: 0, ending: .Done, note: "$name: not swept" }
+    // A trap skips what would have put things back, and such a test says so.
+    if f.blood && leaks { return out }
+    let _ = first_cell(mut c, "set application_name = '$name'; set statement_timeout = $limit_ms; select ''")
+    let clean = first_cell(mut c, "select pgood_tests.pgood_left_behind()")
+    let fresh = once(mut c, name, f, 0)
+    let start = std.sys.Clock.now()
+    let plain = once(mut c, name, f, 0)
+    let took = (std.sys.Clock.now() - start) / 1_000_000
+    let quick = took < 20
+    if plain.ending is .Lost { .. } { out.ending = plain.ending; return out }
+    if fresh.ending != plain.ending { out.note.push(", since it runs only once in a session: ${short(plain.ending)}"); return out }
+    let sizes = first_cell(mut c, SIZES)
+    // A test that ends with an error does not say how much it allocated.
+    let most = if took < 100 { f.most } else { f.most / 10 }
+    let tried = chosen(if plain.made == 0 { most } else { plain.made }, most)
+    let seen: Vec<(str, u64, u64)> = []
+    for i in 0..tried.len() {
+        let n = tried[i]
+        let r = once(mut c, name, f, n)
+        let what = short(r.ending)
+        let known = false
+        for at in 0..seen.len() { if seen[at].0 == what { seen[at].1 += 1; known = true } }
+        if !known { seen.push((what.clone(), 1, n)) }
+        if r.ending is .Lost { .. } { out.ending = r.ending; break }
+        let left = first_cell(mut c, "select pgood_tests.pgood_left_behind()")
+        if left != clean && !leaks { out.ending = .Raised { code: "sweep", message: "allocation $n failed ($what), and left behind: $left" }; break }
+        if quick || i % 25 == 0 || i + 1 == tried.len() {
+            let after = once(mut c, name, f, 0)
+            if after.ending != plain.ending { out.ending = .Raised { code: "sweep", message: "allocation $n failed ($what), and then the test ended with: ${short(after.ending)}" }; break }
+        }
+    }
+    let ends: Vec<str> = []
+    for (what, times, first) in seen { ends.push("  $times × $what (first at $first)") }
+    out.note = "$name: ${plain.made} allocations, ${tried.len()} tried; contexts and heap $sizes -> ${if out.ending is .Lost { .. } { "" } else { first_cell(mut c, SIZES) }}\n${std.text.join(ends, "\n")}"
+    out.ms = (std.sys.Clock.now() - from) / 1_000_000
+    out
+}

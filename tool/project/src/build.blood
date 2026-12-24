@@ -26,7 +26,8 @@ pub fn bindings(p: base.Paths, i: postgres.Install) -> Bindings needs { std.sys.
         } { std.sys.Stdio.eprintln(l) }
         link.compile(b.flags, "$dir/shims.c", "$dir/wrappers.o", [])?
         link.compile(b.flags, "$dir/pgood.c", "$dir/pgood.o", [])?
-        link.compile(b.flags, "$dir/pgood.c", "$dir/pgood-test.o", ["-DCopyErrorData=pgood_copy"])?      // see schema.Glue.add_testing
+        link.compile(b.flags, "$dir/pgood.c", "$dir/pgood-test.o", ["-DCopyErrorData=pgood_copy", "-Dpgood_trapped=pgood_trapped_once"])?
+        link.compile(b.flags, "$dir/fault.c", "$dir/fault.o", [])?
     }?
     b
 }
@@ -122,7 +123,8 @@ priv fn callbacks(w: Projected, i: postgres.Install, paths: base.Paths, sources:
     let layers: Vec<bindgen.Layer> = []
     for (name, text) in sources { if name.ends_with(".blood") && name != "package.blood" { for l in bindgen.layers_in(name, text) { if l.implements() { layers.push(l.clone()) } } } }
     if layers.is_empty() { return bindgen.Joined {} }
-    let j = bindgen.implement(base.read("${bindings(paths, i)?.dir}/callbacks.json")?, layers) catch { _ => fail base.Stop { code: 4, why: "callbacks.json of ${i.version} cannot be read" } }
+    let there = bindings(paths, i)?.dir
+    let j = bindgen.implement(base.read("$there/callbacks.json")?, layers) catch { _ => fail base.Stop { code: 4, why: "callbacks.json of ${i.version} cannot be read" } }
     if !j.problems.is_empty() { fail Faults { all: [fault(layers[n].file, layers[n].at, 1, "PG0108", why, w.text(layers[n].file)) for (n, why) in j.problems] } }
     j
 }
@@ -365,7 +367,7 @@ pub fn build(p: Project, w: Projected, m: Plan, paths: base.Paths, i: postgres.I
     }
     base.put("$out/obj/entries.c", m.glue.c)?
     link.compile(b.flags, "$out/obj/entries.c", "$out/obj/entries.o", ["-ffile-prefix-map=$out/obj/=", "-ffile-prefix-map=${i.include_dir}/=postgres/", "-ffile-prefix-map=${paths.shared}/=pgood/", "-fdebug-compilation-dir=/${p.name}", if how == .Package { "-g" } else { "-g0" }])?
-    link.link(b.flags[0], "${i.bin}/postgres", m.glue.exports, ["${b.dir}/pgood${if m.testing { "-test" } else { "" }}.o", "${b.dir}/wrappers.o", "$out/obj/entries.o", archive.clone()], library, inlines)?
+    link.link(b.flags[0], "${i.bin}/postgres", m.glue.exports, if m.testing { ["${b.dir}/pgood-test.o", "${b.dir}/fault.o", "${b.dir}/wrappers.o", "$out/obj/entries.o", archive.clone()] } else { ["${b.dir}/pgood.o", "${b.dir}/wrappers.o", "$out/obj/entries.o", archive.clone()] }, library, inlines)?
     if how == .Package { link.split(library, r.debug)? }
     // A version that was renamed must not stay beside the new one.
     for e in std.sys.Fs.list(out)? { if e.name.ends_with(".sql") || e.name.ends_with(".control") { std.sys.Fs.remove("$out/${e.name}")? } }

@@ -1,0 +1,11 @@
+namespace testing
+
+test "a sweep is asked for by name, with how many to try" {
+    assert faults_of("postgres") == .Some(Faults { blood: false, most: 2000 })
+    assert faults_of("blood:10") == .Some(Faults { blood: true, most: 10 })
+    assert faults_of("") == .None && faults_of("blood:x") == .None && faults_of("disk") == .None
+}
+test "all allocations are tried, or the first ones and then every few up to the last part" {
+    assert chosen(3, 10) == [1, 2, 3] && chosen(0, 10) == []
+    assert chosen(100, 10) == [1, 2, 3, 4, 5, 25, 45, 65, 85]
+}

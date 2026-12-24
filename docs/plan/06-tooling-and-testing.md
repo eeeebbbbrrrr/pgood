@@ -602,7 +602,7 @@ It differs from this section so far:
 - The keys of `pgood.toml` that work are all of `[extension]` that a control file has, `[postgres] versions` and `default`, `[run] database`, `create` and `conf`, and `[test] timeout` and `jobs`. Others are refused, with a suggestion.
 - No `--json`, `--junit`, `skip` or `timeout` for one test.
 
-**Faults.** A test can make the runtime fail at three points, saving an error, reporting a trap and reporting a callback's error as a `WARNING`, with `pgood.inject`. Shipped code has [a function that returns false](../../runtime/pgood/fault.blood) there; a test build replaces that file. Section 10 describes the general form.
+**Faults.** A test can make the runtime fail at three points, saving an error, reporting a trap and reporting a callback's error as a `WARNING`, with `pgood.inject`. Shipped code has [a function that returns false](../../runtime/pgood/fault.blood) there; a test build replaces that file. Section 10 has the sweep that fails every allocation.
 
 ## 9. Other suites
 
@@ -649,23 +649,24 @@ If Valgrind rejects an instruction, build with `BLOOD_CPU=generic`; its effect o
 
 ## 10. Fault injection
 
-The guards are the most important code in PGOOD and the least exercised by ordinary tests: most guarded calls never fail. So the test build can make them fail.
+The code that runs when something fails is the most important in PGOOD and the least exercised by ordinary tests. So the tests of PGOOD run once more for each allocation they make, and that allocation fails.
 
-With `PGOOD_FAULTS`, bindgen emits one more line in every guarded wrapper, inside `PG_TRY`. It is part of the test build only:
+**The sweep** is ours, not a feature: authors have no command for it, and nothing of it is in what they ship. An environment variable asks for it:
 
-```c
-#define PGOOD_FAULT_POINT(id)  do { if (unlikely(pgood_fault_armed)) pgood_fault_hit(id); } while (0)
+```sh
+PGOOD_FAULTS=postgres pgood test -C runtime/tests 18     # each palloc of a test, one at a time
+PGOOD_FAULTS=blood:200 pgood test -C runtime/tests       # Blood's heap; at most 200 runs of a test
 ```
 
-`pgood_fault_hit` is C, because it raises from inside the guard. It is test support and is never linked into an extension.
+- **`postgres`**: an error by `longjmp`, out of the middle of Postgres. [`fault.c`](../../runtime/c/fault.c) takes the place of `alloc` and `realloc` in the table that nearly every memory context shares, and counts.
+- **`blood`**: a trap. Blood's allocator compares its count with a limit, which `fault.c` sets.
+- **What must hold after each failure** ([`sweep.blood`](../../tool/testing/src/sweep.blood)): the session lives, none of the invariants of 8.4 is broken, no saved error is left, and the same test ends as it does alone. Postgres's own asserts say the rest. Every way in which a test ended is in the report, with how often, and so is the memory of the session before and after.
+- **How many**: 2000 runs of a test, unless the variable has another number. A test that allocates more often has its first 1000 allocations tried and then every few; one that takes over 100 ms has a tenth of that.
+- A test that says `leaks` is not in the sweep of Blood's heap: a trap skips what would have put things back.
 
-A settable point has a mode: `error` raises SQLSTATE `PGF01` before the call; `error_after` raises it after the call has succeeded, so its result is lost; `palloc` fails the Nth allocation inside the call (02, RUNTIME-W15); `cancel` sets the interrupt flags; `trap` makes the next Blood entry trap. In `error_after`, whatever the real call acquired must be released by the abort.
+**What does not fail**, because Postgres itself does not survive it: `ErrorContext` and the context of a rollback, for which it keeps memory back; a critical section, and the start of a subtransaction, where an error means the end of the session; the statistics, where an entry stays without its reference (`pgstat_shmem.c`); and the list of owners of a lock, where the lock stays in the table and the next request in the same transaction writes through NULL (`LockAcquireExtended`).
 
-**The sweep** (`pgood test --faults`): run a test once and count the guarded calls it makes, K. Then run it K times more, failing call 1, 2, ... K. SQLite tests memory failure this way. Every run must end in one of two ways: the test raises `PGF01`, or it recovered from the error by name and passed. All invariants of 8.4 must hold, and the same backend must then answer a query. Tests with more than 500 calls are sampled with a seed.
-
-This finds: a `catch` that swallows an error, an entry point that drops the error, a resource held across a call without `defer`, a context left switched, and rollback mistakes. Extension authors get it for their own code with no extra work.
-
-**Controls.** The suite contains deliberately broken variants: a skipped release, an unguarded call, a waiting error that is dropped. Each must be caught. A checker that has never failed proves nothing.
+Single failures at three points of the runtime are in 8.7. Failures of Postgres functions other than for memory are not made.
 
 ## 11. Benchmarks
 
@@ -801,7 +802,6 @@ P1, P2 and P4 ran on Linux, and `tool/release/try` covers images and packages of
 | From | Need |
 |---|---|
 | 01 | A generator the tool calls per install, writing to `~/.pgood/bindings/<fingerprint>/`; wrappers grouped by object with a table of Blood name, C symbol, class (guarded, nothrow, batched) and majors; a compile-time layout check against installed headers; the oldest minor each set supports |
-| 01 | `PGOOD_FAULT_POINT` in wrappers of a test build |
 | 02 | The trap count and the depth of `pgood_call` as readable values; the source position in `pgood.Error` |
 | 03 | Generators and equality for each type, for property tests |
 | 04 | `items.json` with spans in the author's file; test and bench entries with the properties in 8.2; `geo_tests.sql` separate from the extension SQL; the glue-to-author span table; the export list; a schema step that runs without a server |
@@ -871,7 +871,7 @@ The tool is always built with plain `blood build`, never with `pgood`.
 | TOOLING-9 | `check`, `build`, `run`, `connect`, `expand`, `install` **Done**, `--sudo` not tried | TOOLING-4, TOOLING-7, TOOLING-8, CODEGEN-W5, CODEGEN-W6 | the `geo` example goes from `new` to a query with five commands on a clean machine |
 | TOOLING-10 | Diagnostic mapping **Done** (6.5): 59 wrong programs with 121 mistakes in `tool/testing/live/wrong`, hooks, callbacks, types, sets and aggregates among them | TOOLING-9 | for a corpus of 40 wrong programs, each error names the author's file, line and column |
 | TOOLING-11 | Server test runner | TOOLING-9 | **done**: failure, wrong SQLSTATE, crash, hang, trap and held interrupts are told, each for the right test with 4 at once ([`tool/testing/live`](../../tool/testing/live/)). 8.4 says what is checked after each test |
-| TOOLING-12 | Fault points, sweep, controls | TOOLING-11, RUNTIME-W2 | every control is caught; the sweep passes on `runtime/pgood` for all majors |
+| TOOLING-12 | Fault points and sweep | TOOLING-11, RUNTIME-W2 | **done** (10): the sweep passes on `runtime/tests` and `bloodstore` for all majors |
 | TOOLING-13 | Upgrade and regress suites | TOOLING-11, CODEGEN-W14 | **done**: upgrades (04 section 11) tell a missing script, a wrong one, a removed function and one that takes something else; `pgood regress` (9.1). Sessions in `@pg.test` take the place of isolation files |
 | TOOLING-14 | Property helpers. **Next version**: `verify.property` does it for logic, with shrinking and replay, and in a server `random()` after `setseed` makes the input, as in `bloodstore`'s comparison with `hstore` | TOOLING-11, TYPES-W3 | a planted conversion bug is found and shrunk; the token replays it |
 | TOOLING-15 | Sanitizer and Valgrind modes. **Next version**: they need a Postgres that is built for them, and assert builds with `CLOBBER_FREED_MEMORY` and the leak check find the common mistakes | TOOLING-2, TOOLING-11 | planted bugs are reported |
