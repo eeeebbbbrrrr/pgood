@@ -29,7 +29,7 @@ pub struct Given { priv types: Vec<i32> = [], priv words: Vec<u64> = [], priv nu
 pub service Spi {
     // For the functions below, which know the types.
     fn value(cx: Context, sql: view str, move given: Given, s: Shape) -> Option<u64> fails { Error };
-    fn rows(cx: Context, sql: view str, move given: Given, writes: bool) -> [Row] from { cx } fails { Error };
+    fn rows(cx: Context, sql: view str, move given: Given) -> [Row] from { cx } fails { Error };
     fn run(cx: Context, sql: view str, move given: Given) -> u64 fails { Error };
     fn execute(cx: Context, sql: view str, move given: Given) -> Outcome from { cx } fails { Error };
     fn open(cx: Context, sql: view str, move given: Given, scroll: bool) -> Cursor from { cx } fails { Error };
@@ -51,12 +51,10 @@ pub fn Context.value<A: Arguments, T: Element + Shaped + Copy>(cx: Context, sql:
 /// Every row that a query finds. They stay where SPI has put them, until `cx` ends. In a loop, ask in a context that ends
 /// each time: `cx.scratch() { cx => .. }`.
 ///
-/// The query only reads. It sees what this transaction has written. A statement that writes or locks needs `run_rows`.
-pub fn Context.rows<A: Arguments>(cx: Context, sql: view str, args: A) -> [Row] from { cx } needs { Spi, Mem } fails { Error } { Spi.rows(cx, sql, given(cx, args)?, false)? }
+/// The statement may write: `insert .. returning`, `select .. for update`. In a `stable` or `immutable` function it only reads.
+pub fn Context.rows<A: Arguments>(cx: Context, sql: view str, args: A) -> [Row] from { cx } needs { Spi, Mem } fails { Error } { Spi.rows(cx, sql, given(cx, args)?)? }
 /// Runs a statement that may write, and gives the number of rows that it wrote, deleted or found.
 pub fn Context.run<A: Arguments>(cx: Context, sql: view str, args: A) -> u64 needs { Spi, Mem } fails { Error } { Spi.run(cx, sql, given(cx, args)?)? }
-/// The same, for a statement that gives rows: `insert .. returning`, `select .. for update`. They stay until `cx` ends.
-pub fn Context.run_rows<A: Arguments>(cx: Context, sql: view str, args: A) -> [Row] from { cx } needs { Spi, Mem } fails { Error } { Spi.rows(cx, sql, given(cx, args)?, true)? }
 
 /// Runs a statement of any kind, such as one that a user typed, and tells what came of it.
 pub fn Context.execute<A: Arguments>(cx: Context, sql: view str, args: A) -> Outcome from { cx } needs { Spi, Mem } fails { Error } { Spi.execute(cx, sql, given(cx, args)?)? }
@@ -104,35 +102,36 @@ priv fn given<A: Arguments>(cx: Context, args: A) -> Given needs { Mem } fails {
 }
 
 pub layer Spi.Live: Spi needs { pgsys.Raw } {
-    fn value(cx: Context, sql: view str, move given: Given, s: Shape) -> Option<u64> fails { Error } { value_for(0, cx, sql, move given, s)? }
-    fn rows(cx: Context, sql: view str, move given: Given, writes: bool) -> [Row] fails { Error } { rows_for(0, cx, sql, move given, writes)? }
-    fn run(cx: Context, sql: view str, move given: Given) -> u64 fails { Error } { run_for(0, cx, sql, move given)? }
-    fn execute(cx: Context, sql: view str, move given: Given) -> Outcome fails { Error } { outcome_for(0, cx, sql, move given)? }
-    fn open(cx: Context, sql: view str, move given: Given, scroll: bool) -> Cursor fails { Error } { open_cursor(0, cx, sql, move given, scroll)? }
+    fn value(cx: Context, sql: view str, move given: Given, s: Shape) -> Option<u64> fails { Error } { value_for(0, false, cx, sql, move given, s)? }
+    fn rows(cx: Context, sql: view str, move given: Given) -> [Row] fails { Error } { rows_for(0, false, cx, sql, move given)? }
+    fn run(cx: Context, sql: view str, move given: Given) -> u64 fails { Error } { run_for(0, false, cx, sql, move given)? }
+    fn execute(cx: Context, sql: view str, move given: Given) -> Outcome fails { Error } { outcome_for(0, false, cx, sql, move given)? }
+    fn open(cx: Context, sql: view str, move given: Given, scroll: bool) -> Cursor fails { Error } { open_cursor(0, false, cx, sql, move given, scroll)? }
     fn find(cx: Context, name: view str) -> Cursor fails { Error } { find_cursor(cx, name)? }
     fn fetch(mut c: Cursor, way: u32, n: i64) -> [Row] fails { Error } { fetch_rows(mut c, way, n)? }
     fn move_on(mut c: Cursor, way: u32, n: i64) -> u64 fails { Error } { move_cursor(mut c, way, n)? }
     fn close(move c: Cursor, ends: bool) -> str { close_cursor(move c, ends) }
 }
-/// In a trigger function: `event` is its `TriggerData`. Its transition tables are there by their names, as in PL/pgSQL.
-pub layer Spi.InTrigger(event: u64): Spi needs { pgsys.Raw } {
-    fn value(cx: Context, sql: view str, move given: Given, s: Shape) -> Option<u64> fails { Error } { value_for(event, cx, sql, move given, s)? }
-    fn rows(cx: Context, sql: view str, move given: Given, writes: bool) -> [Row] fails { Error } { rows_for(event, cx, sql, move given, writes)? }
-    fn run(cx: Context, sql: view str, move given: Given) -> u64 fails { Error } { run_for(event, cx, sql, move given)? }
-    fn execute(cx: Context, sql: view str, move given: Given) -> Outcome fails { Error } { outcome_for(event, cx, sql, move given)? }
-    fn open(cx: Context, sql: view str, move given: Given, scroll: bool) -> Cursor fails { Error } { open_cursor(event, cx, sql, move given, scroll)? }
+/// `event`: in a trigger function its `TriggerData`, else 0. Its transition tables are there by their names. `reads`: in a function
+/// that is `stable` or `immutable`. Its statements only read, and see what the calling one sees. Both as in PL/pgSQL.
+pub layer Spi.Within(event: u64, reads: bool): Spi needs { pgsys.Raw } {
+    fn value(cx: Context, sql: view str, move given: Given, s: Shape) -> Option<u64> fails { Error } { value_for(event, reads, cx, sql, move given, s)? }
+    fn rows(cx: Context, sql: view str, move given: Given) -> [Row] fails { Error } { rows_for(event, reads, cx, sql, move given)? }
+    fn run(cx: Context, sql: view str, move given: Given) -> u64 fails { Error } { run_for(event, reads, cx, sql, move given)? }
+    fn execute(cx: Context, sql: view str, move given: Given) -> Outcome fails { Error } { outcome_for(event, reads, cx, sql, move given)? }
+    fn open(cx: Context, sql: view str, move given: Given, scroll: bool) -> Cursor fails { Error } { open_cursor(event, reads, cx, sql, move given, scroll)? }
     fn find(cx: Context, name: view str) -> Cursor fails { Error } { find_cursor(cx, name)? }
     fn fetch(mut c: Cursor, way: u32, n: i64) -> [Row] fails { Error } { fetch_rows(mut c, way, n)? }
     fn move_on(mut c: Cursor, way: u32, n: i64) -> u64 fails { Error } { move_cursor(mut c, way, n)? }
     fn close(move c: Cursor, ends: bool) -> str { close_cursor(move c, ends) }
 }
 
-priv fn value_for(event: u64, cx: Context, sql: view str, move given: Given, s: Shape) -> Option<u64> needs { pgsys.Raw } fails { Error } {
+priv fn value_for(event: u64, reads: bool, cx: Context, sql: view str, move given: Given, s: Shape) -> Option<u64> needs { pgsys.Raw } fails { Error } {
     let was = entered(cx)
     defer left(was)
-    let a = asked(event, cx, sql, move given, false, enough(sql))?
+    let a = asked(event, reads, cx, sql, move given, enough(sql))?
     if a.count > 1 && !a.table.is_null() && a.code != pgsys.SPI_OK_SELECT && a.code != pgsys.SPI_OK_UTILITY {
-        fail Error { state: pgsys.ERRCODE_TOO_MANY_ROWS, message: "a statement that writes gave more than one row", hint: "`value` takes one. Use `run_rows` for all of them, or `run` if you need none." }
+        fail Error { state: pgsys.ERRCODE_TOO_MANY_ROWS, message: "a statement that writes gave more than one row", hint: "`value` takes one. Use `rows` for all of them, or `run` if you need none." }
     }
     first_value(a.table, s)?
 }
@@ -148,24 +147,24 @@ priv fn enough(sql: view str) -> i64 {
     for i in 0..word.len() { if sql.byte(at + i) | 32 != word.byte(i) { return 2 } }
     1
 }
-priv fn rows_for(event: u64, cx: Context, sql: view str, move given: Given, writes: bool) -> [Row] from { cx } needs { pgsys.Raw } fails { Error } {
+priv fn rows_for(event: u64, reads: bool, cx: Context, sql: view str, move given: Given) -> [Row] from { cx } needs { pgsys.Raw } fails { Error } {
     let was = entered(cx)
     defer left(was)
-    let a = asked(event, cx, sql, move given, writes, 0)?
+    let a = asked(event, reads, cx, sql, move given, 0)?
     if a.table.is_null() { fail no_rows() }
     all_rows(cx, a.table)?
 }
-priv fn run_for(event: u64, cx: Context, sql: view str, move given: Given) -> u64 needs { pgsys.Raw } fails { Error } {
+priv fn run_for(event: u64, reads: bool, cx: Context, sql: view str, move given: Given) -> u64 needs { pgsys.Raw } fails { Error } {
     let was = entered(cx)
     defer left(was)
-    let a = asked(event, cx, sql, move given, true, 0)?
+    let a = asked(event, reads, cx, sql, move given, 0)?
     if !a.table.is_null() { pgsys.MemoryContextDelete(a.table.read().tuptabcxt)? }
     a.count
 }
-priv fn outcome_for(event: u64, cx: Context, sql: view str, move given: Given) -> Outcome from { cx } needs { pgsys.Raw } fails { Error } {
+priv fn outcome_for(event: u64, reads: bool, cx: Context, sql: view str, move given: Given) -> Outcome from { cx } needs { pgsys.Raw } fails { Error } {
     let was = entered(cx)
     defer left(was)
-    let a = asked(event, cx, sql, move given, true, 0)?
+    let a = asked(event, reads, cx, sql, move given, 0)?
     Outcome { rows: all_rows(cx, a.table)?, count: a.count, code: a.code, desc: if a.table.is_null() { 0 } else { a.table.read().tupdesc.raw() }, at: cx }
 }
 
@@ -175,9 +174,8 @@ priv fn outcome_for(event: u64, cx: Context, sql: view str, move given: Given) -
 /// Between `SPI_connect` and `SPI_finish` only Postgres can fail, and what it raises leaves the connection to the end of the
 /// transaction, or of the subtransaction, as in C.
 @derive(Copy) priv struct Answer { table: std.ffi.MutPtr<pgsys.SPITupleTable>, count: u64, code: i32 }
-priv fn asked(event: u64, cx: Context, sql: view str, move given: Given, writes: bool, most: i64) -> Answer needs { pgsys.Raw } fails { Error } {
+priv fn asked(event: u64, reads: bool, cx: Context, sql: view str, move given: Given, most: i64) -> Answer needs { pgsys.Raw } fails { Error } {
     given.name_types()?
-    let reads = only_reads(writes)?
     let (types, words, nulls) = given.addresses()
     let table = table_of(event)
     let kept = if given.kept { kept_plan(sql, given.types, table)? } else { std.ffi.MutPtr.null() }
@@ -215,9 +213,6 @@ priv fn with_tables(event: u64, cx: Context) needs { pgsys.Raw } fails { Error }
     defer left(was)
     let _ = pgsys.SPI_register_trigger_data(std.ffi.MutPtr.from_raw(event))?
 }
-/// Which statements may only read, and see no more than the calling one. Only the top transaction's number says whether anything
-/// was written: a subtransaction has none of its own at first.
-priv fn only_reads(writes: bool) -> bool needs { pgsys.Raw } fails { Error } { !writes && pgsys.GetTopTransactionIdIfAny()?.v == 0 }
 fn Given.name_types(mut g: Given) needs { pgsys.Raw } fails { Error } {
     for i in 0..g.types.len() { if g.types[i] < 0 { g.types[i] = type_in_sql(g.types[i])?.v.to_i32() } }
 }
@@ -227,7 +222,7 @@ fn Given.addresses(g: Given) -> (std.ffi.MutPtr<pgsys.Oid>, std.ffi.MutPtr<pgsys
 fn Given.free(g: Given) needs { pgsys.Raw } fails { Error } { for p in g.own { pgsys.pfree(std.ffi.MutPtr.from_raw(p))? } }
 /// SPI says "in a non-volatile function", of which there may be none.
 priv fn explained(move e: Error, reads: bool) -> Error {
-    if reads && e.state == pgsys.ERRCODE_FEATURE_NOT_SUPPORTED && e.function == "_SPI_execute_plan" { Error { raised: false, hint: "`rows` and `value` only read. Use `run`, or `run_rows` for a statement that gives rows.", ..move e } } else { e }
+    if reads && e.state == pgsys.ERRCODE_FEATURE_NOT_SUPPORTED && e.function == "_SPI_execute_plan" { Error { raised: false, hint: "The function is declared `stable` or `immutable`, so its queries only read. If it writes or locks, leave that out.", ..move e } } else { e }
 }
 priv fn refused_by_spi(rc: i32) -> Error {
     let why = if rc == pgsys.SPI_ERROR_COPY { "COPY to or from the client" } else if rc == pgsys.SPI_ERROR_TRANSACTION { "a command that begins or ends a transaction" } else { "this statement (SPI says $rc)" }

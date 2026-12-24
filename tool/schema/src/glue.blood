@@ -159,6 +159,7 @@ priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
     if out.typed { params.push("oid_: u32"); c_types.push("Oid"); c_args.push("get_func_rettype(fcinfo->flinfo->fn_oid)") }
     let anchors = if args.any({ a => a.contains("cx_") }) { "let h_ = pgood.here(); let cx_ = h_.cx(); " } else { "" }
     let body = "$anchors${if fallible { "try { $setup$call } catch { e => { pgood.hand_over(e); ${out.zero} } }" } else { call }}"
+    if i.reads && g.typed.contains("pgood.Spi.Live") { body = "provide { pgood.Spi.Within(0, true) } { $body }" }
     g.blood.push("@export(\"$symbol\") pub fn $symbol(${std.text.join(params, ", ")})${if out.abi == "()" { "" } else { " -> ${out.abi}" }} ${g.provided(body)}\n")
     g.entry_with(symbol, out.c, c_types, c_args, out.made, before, then, if out.nullable { "; fcinfo->isnull = c_.isnull" } else { "" }, if left { "\tif (ret == 1)\n\t\tret = PointerGetDatum(PGOOD_TEXT());\n" } else { "" })
     if i.role == .Bench { g.tests.push("create function pgood_tests.\"bench ${i.name}\"(bigint) returns bigint language c as :library, 'entry_$symbol';\n") }

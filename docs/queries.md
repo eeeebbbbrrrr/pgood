@@ -20,7 +20,7 @@ pub fn how_many(cx: pgood.Context, kind: view str) -> Option<i64> needs { pgood.
 @pg.fn
 pub fn add(cx: pgood.Context, name: view str, kind: view str) -> Option<i32> needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
     let _ = cx.run("delete from thing where name = $1", (name,))?
-    cx.run_rows("insert into thing (name, kind) values ($1, $2) returning id", (name, kind))?[0].get(1)?
+    cx.value("insert into thing (name, kind) values ($1, $2) returning id", (name, kind))?
 }
 ```
 
@@ -36,10 +36,9 @@ pub fn add(cx: pgood.Context, name: view str, kind: view str) -> Option<i32> nee
 
 | | For | Gives |
 |---|---|---|
-| `cx.value(sql, args)?` | one value of a query that reads | `Option<T>`: `.None` for NULL, and also for no row |
-| `cx.rows(sql, args)?` | a query that reads | `[pgood.Row]` |
-| `cx.run(sql, args)?` | a statement that may write | how many rows it wrote, deleted or found |
-| `cx.run_rows(sql, args)?` | one that may write or lock, and gives rows: `insert .. returning`, `select .. for update` | `[pgood.Row]` |
+| `cx.value(sql, args)?` | one value: of a query, or of `insert .. returning id` | `Option<T>`: `.None` for NULL, and also for no row |
+| `cx.rows(sql, args)?` | any statement that gives rows, also `insert .. returning` and `select .. for update` | `[pgood.Row]` |
+| `cx.run(sql, args)?` | a statement of which you need no rows | how many rows it wrote, deleted or found |
 
 - **Values are arguments, not text.** `$1` to `$8` are the values of the tuple: `(a, b)`, `(a,)` for one, `()` for none. Their types come from Blood, so a number needs one: `7i32`. NULL is a `.None` that says of what: `Option<i64>.None`.
 - **The name of a table cannot be an argument.** Put it into the text with `cx.quote_ident(name)?`. For a statement that takes no arguments, such as `create role`, there is `cx.quote_literal(text)?`.
@@ -69,7 +68,7 @@ pub fn name_of(cx: pgood.Context, id: i32) -> Option<pgood.Text> from { cx } nee
 }
 -->
 
-- `cx.prepared(sql)` has `value`, `rows`, `run` and `run_rows`, with the same meaning. The first call makes the plan, and it stays until the session ends.
+- `cx.prepared(sql)` has `value`, `rows` and `run`, with the same meaning. The first call makes the plan, and it stays until the session ends.
 - A plan is found by its text and the types of the values. Postgres makes it anew when a table, a type or the `search_path` changes.
 - About 250 plans are kept. After that, the one that was used longest ago makes room. So use it for a text that is the same each time, and not for one that is put together from values.
 
@@ -136,14 +135,15 @@ A function that the trigger calls with SQL does not see them. Neither does a cur
 
 ## A statement that you do not know
 
-`cx.execute(sql, args)?` runs any statement and tells what came of it: `rows`, the `count`, and the `code` that says what it was, such as `pgsys.SPI_OK_INSERT`. `columns()?` gives the names and types of the columns, also if there are no rows. `r.tuple()?` gives a row whole, as a `pgood.Tuple`, whose `text(c)?` prints a value of any type. The last two need `pgsys.Raw`. `explain` goes this way too, one row for each line.
+`cx.execute(sql, args)?` runs any statement and tells what came of it: `rows`, the `count`, and the `code` that says what it was, such as `pgsys.SPI_OK_INSERT`. `columns()?` gives the names and types of the columns, also if there are no rows. `r.tuple()?` gives a row whole, as a `pgood.Tuple`, whose `text(c)?` prints a value of any type. The last two need `pgsys.Raw`.
 
 ## What a query sees
 
-- `rows` and `value` see what the transaction has written, also what your function wrote a line before.
-- They cannot write. SPI refuses it with "is not allowed in a non-volatile function" as long as the transaction has not written. Afterwards it does not look. So a write in `rows` can work in one test and fail in another: use `run_rows`.
-- `run` and `run_rows` see everything written before them, and nothing that they write themselves, as any statement.
-- **`stable` does not change that**, and here PL/pgSQL differs. If `insert .. returning f()` calls a `stable` function of yours for each row, its queries see the rows inserted so far, once the transaction has written. A `stable` function in PL/pgSQL sees none of them.
+It depends on how you declare your function, as in PL/pgSQL:
+
+- **`volatile`**, which is the default: each query sees everything that was written before it, by your function, by the command that called it, and by other transactions that have committed since. Nothing sees what it writes itself.
+- **`stable`** and **`immutable`**: all queries see the same, which is what the calling command sees. In `insert .. returning f()`, a `stable` function `f` sees none of the new rows. Its queries cannot write or lock: SPI refuses with "is not allowed in a non-volatile function". They cost a little less.
+- A trigger, a procedure, a worker and a callback are like a `volatile` function.
 
 ## Errors, and going on after one
 

@@ -46,12 +46,11 @@ pub fn Cursor.keep(move c: Cursor) -> str needs { Spi } { Spi.close(move c, fals
 
 // ---- for Spi
 
-priv fn open_cursor(event: u64, cx: Context, sql: view str, move given: Given, scroll: bool) -> Cursor from { cx } needs { pgsys.Raw } fails { Error } {
+priv fn open_cursor(event: u64, reads: bool, cx: Context, sql: view str, move given: Given, scroll: bool) -> Cursor from { cx } needs { pgsys.Raw } fails { Error } {
     let was = entered(cx)
     defer left(was)
     let text = c_string(sql)?
     given.name_types()?
-    let reads = only_reads(false)?
     let (types, words, nulls) = given.addresses()
     let _ = pgsys.SPI_connect()?
     let options = pgsys.CURSOR_OPT_PARALLEL_OK | (if scroll { pgsys.CURSOR_OPT_SCROLL } else { 0 })

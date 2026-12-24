@@ -37,6 +37,8 @@ pub const OWN_COPY: str = "an argument belongs to Postgres: write `move`, which 
     pub params: Vec<Param>
     pub result: Option<TypeText>
     pub fallible: bool
+    /// It says that it is `stable` or `immutable`, so its queries only read.
+    pub reads: bool = false
     pub expects: Expect                // for @pg.test
     /// For @pg.export: the name in C, and the function type of the headers.
     pub c_name: str = "", pub c_type: str = ""
@@ -175,7 +177,7 @@ priv fn export_of(i: source.Item) -> Export fails { Problem } {
         e.params.push(p.clone())
     }
     e.result = s.result.clone()
-    if e.role == .Function { agree(n, s)? }
+    if e.role == .Function { agree(n, s)?; e.reads = n.has("stable") || n.has("immutable") }
     e.fallible = !s.fails.is_empty()
     match e.role {
         .Function | .Named => {}

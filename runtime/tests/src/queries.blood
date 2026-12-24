@@ -1,4 +1,4 @@
-/// Queries: `cx.value`, `cx.rows`, `cx.run`, `cx.run_rows`, and the rows that they give.
+/// Queries: `cx.value`, `cx.rows`, `cx.run`, and the rows that they give.
 namespace runtime_tests
 
 @pg.sql(name: "for_queries", """
@@ -65,7 +65,6 @@ priv fn counted(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgoo
     a is .Some(_) }
 @pg.fn pub fn asks(cx: pgood.Context, sql: view str) -> Option<i32> needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.value(sql, ())? }
 @pg.fn pub fn runs(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.run(sql, ())?.to_i64() }
-@pg.fn pub fn runs_rows(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.run_rows(sql, ())?.len().to_i64() }
 @pg.fn pub fn finds(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.rows(sql, ())?.len().to_i64() }
 
 @pg.test pub fn what_a_query_does_not_give() needs { pgood.testing.Server } fails { pgood.Error } {
@@ -78,7 +77,7 @@ priv fn counted(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgoo
         ("read_column('select 1, 2', 3)", "42703", "the query has no column 3: it has 2, counted from 1"),
         ("read_name('select 1 as a', 'A')", "42703", "the query has no column \"A\""),
         ("asks('select from asked')", "42703", "the query has no column 1: it has 0, counted from 1"),
-        ("runs_rows('delete from asked')", "42601", "this statement gives no rows"),
+        ("finds('delete from asked')", "42601", "this statement gives no rows"),
         ("runs('copy asked to stdout')", "0A000", "a query cannot be COPY to or from the client"),
         ("runs('commit')", "0A000", "a query cannot be a command that begins or ends a transaction"),
         ("asks('selec 1')", "42601", "syntax error at or near \"selec\""),
@@ -88,19 +87,27 @@ priv fn counted(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgoo
         assert e.sqlstate() == state && e.message == message
     }
 }
-/// `rows` and `value` only read, until the transaction has written. Then SPI asks nobody, and lets a write pass.
+/// A `stable` function cannot write, whatever the transaction has written before. Any other can, with `rows` too.
+@pg.fn(stable) pub fn stable_finds(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.rows(sql, ())?.len().to_i64() }
+@pg.fn(immutable) pub fn immutable_runs(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgood.Mem } fails { pgood.Error } { cx.run(sql, ())?.to_i64() }
 @pg.test pub fn a_query_that_writes() needs { pgood.testing.Server } fails { pgood.Error } {
-    for f in ["finds('insert into asked values (1) returning id')", "asks('insert into asked values (1) returning id')", "finds('select id from asked for update')", "finds('create table t ()')"] {
-        let e = pgood.testing.Server.error("select $f")?
-        assert e.sqlstate() == "0A000" && e.message.ends_with("is not allowed in a non-volatile function") && e.hint.contains("`run_rows`")
+    for n in 0..2 {
+        for f in ["stable_finds('insert into asked values (1) returning id')", "immutable_runs('insert into asked values (1)')", "stable_finds('select id from asked for update')", "stable_finds('create table t ()')", "stable_finds('explain select 1')"] {
+            let e = pgood.testing.Server.error("select $f")?
+            assert e.sqlstate() == "0A000" && e.message.ends_with("is not allowed in a non-volatile function") && e.hint.contains("`stable`")
+        }
+        pgood.testing.Server.run("insert into asked values ($n)")?
     }
+    pgood.testing.Server.run("truncate asked")?
     assert pgood.testing.Server.value("select runs('insert into asked values (1), (2)')")? == "2"
     assert pgood.testing.Server.value("select finds('insert into asked values (3) returning id')")? == "1"
-    assert pgood.testing.Server.value("select runs_rows('select id from asked for update')")? == "3"
+    assert pgood.testing.Server.value("select finds('select id from asked for update')")? == "3"
+    assert pgood.testing.Server.value("select stable_finds('select id from asked')")? == "3"
+    assert pgood.testing.Server.value("select finds('explain (costs off) select 1')")? == "1"
     assert pgood.testing.Server.value("select runs('create table made as select * from asked')")? == "3"
     assert pgood.testing.Server.value("select runs('create table made_too ()')")? == "0"
     // Another error with this state keeps its own hint.
-    assert !pgood.testing.Server.error("select finds('select count(distinct id) over () from asked')")?.hint.contains("run_rows")
+    assert !pgood.testing.Server.error("select stable_finds('select count(distinct id) over () from asked')")?.hint.contains("`stable`")
 }
 @pg.test pub fn names_and_texts_in_a_statement(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
     for s in ["plain", "Two Words", "a\"b", "select", "", "ü", "it's", "back\\slash", "$$$$"] {
@@ -130,7 +137,7 @@ priv fn counted(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgoo
     let a = counted(cx, "select count(*) from seen")?
     let _ = cx.run("insert into seen values (1), (2)", ())?
     let b = counted(cx, "select count(*) from seen")?
-    let c = cx.run_rows("with w as (insert into seen values (3) returning n) select count(*) from seen", ())?[0].get<i64>(1)? ?? -1
+    let c = cx.rows("with w as (insert into seen values (3) returning n) select count(*) from seen", ())?[0].get<i64>(1)? ?? -1
     let _ = cx.run("update seen set n = n + 10", ())?
     let d = counted(cx, "select count(*) from seen where n > 10")?
     "$a $b $c $d ${counted(cx, "select ours_count()")?}"
@@ -143,8 +150,7 @@ priv fn counted(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgoo
 /// A command that inserts, and asks for each of its rows how many there are.
 @pg.test pub fn what_the_calling_command_wrote() needs { pgood.testing.Server } fails { pgood.Error } {
     assert each("ours_count")? == each("theirs_count")?
-    // As in pgrx, and not as in PL/pgSQL: `rows` and `value` go by whether the transaction has written, not by `stable`.
-    assert each("ours_stable")? == [["1"], ["2"], ["3"]] && each("theirs_stable")? == [["0"], ["0"], ["0"]]
+    assert each("ours_stable")? == each("theirs_stable")? && each("ours_stable")? == [["0"], ["0"], ["0"]] && each("ours_count")? == [["1"], ["2"], ["3"]]
 }
 priv fn each(f: str) -> Vec<Vec<str>> needs { pgood.testing.Server } fails { pgood.Error } {
     pgood.testing.Server.run("truncate seen")?

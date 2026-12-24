@@ -26,7 +26,7 @@ namespace runtime_tests
     assert pgood.testing.Server.error("select kept_text('nonsense')")?.sqlstate() == "42601"
     assert pgood.testing.Server.error("select kept_text('commit')")?.sqlstate() == "0A000"
     let ins = cx.prepared("insert into numbered values ($1, $2) returning n")
-    assert ins.run((5i32, "five"))? == 1 && ins.run_rows((6i32, "six"))?[0].get<i32>(1)? == .Some(6)
+    assert ins.run((5i32, "five"))? == 1 && ins.rows((6i32, "six"))?[0].get<i32>(1)? == .Some(6)
     assert cx.prepared("select n from numbered order by n").rows(())?.len() == 3
 }
 /// More texts than are kept: the first ones make room, and all give what they should. The memory does not grow for ever.

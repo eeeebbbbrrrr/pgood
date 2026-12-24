@@ -16,11 +16,9 @@ pub fn Prepared.value<A: Arguments, T: Element + Shaped + Copy>(move p: Prepared
     match Spi.value(p.at, p.sql, for_a_plan(p.at, args)?, s)? { .Some(d) => .Some(Element.from_word(p.at, opened_word(s, d))), .None => .None }
 }
 /// As `cx.rows`.
-pub fn Prepared.rows<A: Arguments>(move p: Prepared, args: A) -> [Row] from { p } needs { Spi, Mem } fails { Error } { Spi.rows(p.at, p.sql, for_a_plan(p.at, args)?, false)? }
+pub fn Prepared.rows<A: Arguments>(move p: Prepared, args: A) -> [Row] from { p } needs { Spi, Mem } fails { Error } { Spi.rows(p.at, p.sql, for_a_plan(p.at, args)?)? }
 /// As `cx.run`.
 pub fn Prepared.run<A: Arguments>(move p: Prepared, args: A) -> u64 needs { Spi, Mem } fails { Error } { Spi.run(p.at, p.sql, for_a_plan(p.at, args)?)? }
-/// As `cx.run_rows`.
-pub fn Prepared.run_rows<A: Arguments>(move p: Prepared, args: A) -> [Row] from { p } needs { Spi, Mem } fails { Error } { Spi.rows(p.at, p.sql, for_a_plan(p.at, args)?, true)? }
 
 priv fn for_a_plan<A: Arguments>(cx: Context, args: A) -> Given needs { Mem } fails { Error } {
     let g = given(cx, args)?

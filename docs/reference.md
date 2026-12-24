@@ -37,9 +37,8 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `Context.numeric_of_f64(cx: Context, x: f64) -> Numeric` ?: Of the 15 digits that a `float8` is sure of, as in SQL.
 - `Context.prepared(cx: Context, sql: view str) -> Prepared`: A statement whose plan is kept until the session ends, for a function that is called for each row. The first call makes the plan, and later ones find it by the text and the types of the values. Postgres makes it anew when a table changes. About 250 plans are kept, and then the one that was used longest ago makes room. So this is for a text that is the same each time. For one that is put together for each call, `cx.rows` is cheaper.
 - `Context.value<A: Arguments, T: Element + Shaped + Copy>(cx: Context, sql: view str, args: A) -> Option<T>` ?: The first column of the first row: `let n: Option<i64> = cx.value("select count(*) from t", ())?`. It is `.None` for NULL and also if there is no row; to tell them apart, ask with `rows`. Nothing else of the query stays in `cx`, so this can be called in a long loop. A text or the like is there as long as `cx`. A statement that writes may give one row or none: `insert .. returning id`. More are an error, P0003.
-- `Context.rows<A: Arguments>(cx: Context, sql: view str, args: A) -> [Row]` ?: Every row that a query finds. They stay where SPI has put them, until `cx` ends. In a loop, ask in a context that ends each time: `cx.scratch() { cx => .. }`. The query only reads. It sees what this transaction has written. A statement that writes or locks needs `run_rows`.
+- `Context.rows<A: Arguments>(cx: Context, sql: view str, args: A) -> [Row]` ?: Every row that a query finds. They stay where SPI has put them, until `cx` ends. In a loop, ask in a context that ends each time: `cx.scratch() { cx => .. }`. The statement may write: `insert .. returning`, `select .. for update`. In a `stable` or `immutable` function it only reads.
 - `Context.run<A: Arguments>(cx: Context, sql: view str, args: A) -> u64` ?: Runs a statement that may write, and gives the number of rows that it wrote, deleted or found.
-- `Context.run_rows<A: Arguments>(cx: Context, sql: view str, args: A) -> [Row]` ?: The same, for a statement that gives rows: `insert .. returning`, `select .. for update`. They stay until `cx` ends.
 - `Context.execute<A: Arguments>(cx: Context, sql: view str, args: A) -> Outcome` ?: Runs a statement of any kind, such as one that a user typed, and tells what came of it.
 - `Context.quote_ident(cx: Context, name: view str) -> view str` ?: A name for the text of a query, in quotes if it needs them: `my_table`, `"My table"`.
 - `Context.quote_literal(cx: Context, s: view str) -> view str` ?: A text for a statement that takes no `$1`, such as `create role`: `'It''s'`.
@@ -418,7 +417,6 @@ out.finish()
 - `Prepared.value<A: Arguments, T: Element + Shaped + Copy>(move p: Prepared, args: A) -> Option<T>` ?: As `cx.value`.
 - `Prepared.rows<A: Arguments>(move p: Prepared, args: A) -> [Row]` ?: As `cx.rows`.
 - `Prepared.run<A: Arguments>(move p: Prepared, args: A) -> u64` ?: As `cx.run`.
-- `Prepared.run_rows<A: Arguments>(move p: Prepared, args: A) -> [Row]` ?: As `cx.run_rows`.
 
 **`pgood.Cursor`** A query that gives its rows when they are asked for. End it with `close` or with `keep`.
 

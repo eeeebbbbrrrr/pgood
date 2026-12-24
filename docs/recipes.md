@@ -105,7 +105,7 @@ pub fn dearest(cx: pgood.Context, kind: view str, n: i32, row: (view str, Option
 }
 -->
 
-`cx.value` gives one value, `cx.run` runs a statement that writes, and `cx.run_rows` one that also gives rows: [Queries](queries.md). To call one function of SQL there is a [shorter way](functions.md), `cx.function`.
+`cx.value` gives one value, `cx.rows` gives rows, and `cx.run` runs a statement and gives the number of its rows: [Queries](queries.md). To call one function of SQL there is a [shorter way](functions.md), `cx.function`.
 
 ## An aggregate
 
