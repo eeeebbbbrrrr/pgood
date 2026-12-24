@@ -1,0 +1,55 @@
+/// What happens to a mistake while its text is edited, before anything has checked the new text.
+namespace lsp
+
+/// Where line `at` (from 1) of `old` is in `new`; `.None` if it was changed or is gone.
+priv fn line_in(old: str, new: str, at: u64) -> Option<u64> {
+    let a = old.split("\n")
+    let b = new.split("\n")
+    if at == 0 || at > a.len() { return .None }
+    let less = std.num.min(a.len(), b.len())
+    let same: u64 = 0
+    while same < less && a[same] == b[same] { same += 1 }
+    if at <= same { return .Some(at) }
+    let below: u64 = 0
+    while below < less - same && a[a.len() - 1 - below] == b[b.len() - 1 - below] { below += 1 }
+    let left = a.len() - at
+    if left < below { return .Some(b.len() - left) }
+    // Between two places that were edited.
+    if at <= b.len() && a[at - 1] == b[at - 1] { return .Some(at) }
+    if left < b.len() && a[at - 1] == b[b.len() - 1 - left] { return .Some(b.len() - left) }
+    .None
+}
+/// The mistakes that `was` had, as far as their lines are still in `now`.
+priv fn carried(findings: Vec<Finding>, was: Vec<(str, str)>, now: Vec<(str, str)>) -> Vec<Finding> {
+    let out: Vec<Finding> = []
+    for f in findings {
+        let old = was.find { x => x.0 == f.file }
+        let new = now.find { x => x.0 == f.file }
+        // It is about no file of the project.
+        if old is .None { out.push(f.clone()); continue }
+        if old is .Some(o) { if new is .Some(n) { if line_in(o.1, n.1, f.line) is .Some(line) {
+            let moved = f.clone()
+            moved.line = line
+            out.push(moved)
+        } } }
+    }
+    out
+}
+
+test "a mistake goes when its line is edited, and moves with it otherwise" {
+    let old = "a\nb\nwrong\nc\nd"
+    assert line_in(old, old, 3) == .Some(3)
+    assert line_in(old, "a\nb\nright\nc\nd", 3) is .None
+    assert line_in(old, "a\nnew\nb\nwrong\nc\nd", 3) == .Some(4)
+    assert line_in(old, "b\nwrong\nc\nd", 3) == .Some(2)
+    assert line_in(old, "a\nb\nc\nd", 3) is .None
+    assert line_in(old, "A\nb\nwrong\nc\nD", 3) == .Some(3)
+    assert line_in(old, "", 3) is .None
+}
+test "a mistake that is in no file stays, and one in a file that is gone does not" {
+    let all: Vec<Finding> = [Finding { file: "pgood", line: 1, column: 1, code: "", message: "", more: [] }, Finding { file: "a.blood", line: 1, column: 1, code: "", message: "", more: [] }]
+    let was: Vec<(str, str)> = [("a.blood", "x")]
+    let now: Vec<(str, str)> = [("a.blood", "\nx")]
+    assert [f.file.clone() for f in carried(all, was, [])] == ["pgood"]
+    assert carried(all, was, now)[1].line == 2
+}

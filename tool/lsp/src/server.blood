@@ -57,6 +57,7 @@ priv fn send(body: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(framed
 priv fn talk(news: std.sync.Channel<News>, jobs: std.sync.Channel<Job>, major: Option<u32>) needs { std.sys.Fs, std.sys.Stdio } {
     let d = Desk {}
     let shown: Map<str, Set<str>> = Map.new()
+    let last: Map<str, (Vec<(str, str)>, Vec<Finding>)> = Map.new()
     let told = ""
     loop {
         let next = news.recv() catch { _ => return }
@@ -69,18 +70,26 @@ priv fn talk(news: std.sync.Channel<News>, jobs: std.sync.Channel<Job>, major: O
                 // Something that is not a mistake in the code, such as a Postgres that is missing, is said once.
                 if !why.is_empty() && why != told { send(notice("window/showMessage", std.json.encode(Said { kind: 2, message: "pgood: $why" }))) }
                 told = why
-                let before = shown.get_cloned(root) ?? Set.new()
-                let now: Set<str> = Set.new()
-                for (uri, all) in by_file(root, files, findings, d, major) {
-                    now.insert(uri.clone())
-                    send(notice("textDocument/publishDiagnostics", std.json.encode(Published { uri: uri.clone(), diagnostics: all.clone() })))
-                }
-                for uri in before.items() { if !now.contains(uri) { send(notice("textDocument/publishDiagnostics", std.json.encode(Published { uri: uri.clone(), diagnostics: [] }))) } }
-                shown.insert(root, now)
+                // The text may have changed since the check began.
+                let text = d.files.get_cloned(root) ?? files.clone()
+                let found = carried(findings, files, text)
+                publish(root, text, found, d, mut shown, major)
+                last.insert(root, (text, found))
             }
             .Said { message: m } => {
                 if m.method == "exit" { return }
-                if m.id.is_empty() { heard(m, mut d, jobs); continue }
+                if m.id.is_empty() {
+                    heard(m, mut d, jobs)
+                    // A mistake goes as soon as its line is edited. The check says whether it was mended.
+                    for (root, (was, findings)) in last.clone().entries() {
+                        let text = d.files.get_cloned(root) ?? continue
+                        if text == was { continue }
+                        let found = carried(findings, was, text)
+                        if found.len() < findings.len() { publish(root, text, found, d, mut shown, major) }
+                        last.insert(root.clone(), (text, found))
+                    }
+                    continue
+                }
                 if m.method.is_empty() { continue }
                 send(match m.method {
                     "initialize" => answer(m.id, "{\"capabilities\":$ABILITIES,\"serverInfo\":{\"name\":\"pgood\",\"version\":\"${base.VERSION}\"}}")
@@ -90,6 +99,18 @@ priv fn talk(news: std.sync.Channel<News>, jobs: std.sync.Channel<Job>, major: O
             }
         }
     }
+}
+
+/// Shows these mistakes in place of those that the editor has.
+priv fn publish(root: str, files: Vec<(str, str)>, findings: Vec<Finding>, d: Desk, mut shown: Map<str, Set<str>>, major: Option<u32>) needs { std.sys.Stdio } {
+    let before = shown.get_cloned(root) ?? Set.new()
+    let now: Set<str> = Set.new()
+    for (uri, all) in by_file(root, files, findings, d, major) {
+        now.insert(uri.clone())
+        send(notice("textDocument/publishDiagnostics", std.json.encode(Published { uri: uri.clone(), diagnostics: all.clone() })))
+    }
+    for uri in before.items() { if !now.contains(uri) { send(notice("textDocument/publishDiagnostics", std.json.encode(Published { uri: uri.clone(), diagnostics: [] }))) } }
+    shown.insert(root.clone(), now)
 }
 
 /// A notification: a text was opened, changed, saved or closed.
@@ -174,22 +195,51 @@ priv fn diagnostic(f: Finding, text: str) -> Diagnostic {
 
 /// Checks the newest text of each project that has changed. The first check of a project also makes its bindings, and then
 /// their names are read.
+///
+/// A check of a text that has changed again is given up, but not more than `PATIENCE` times in a row: who types with short
+/// pauses wants to see something too.
+priv const PATIENCE: u32 = 3
 priv fn check_all(jobs: std.sync.Channel<Job>, news: std.sync.Channel<News>, own: str, paths: base.Paths, major: Option<u32>) needs { std.sys.Fs, std.sys.Process } {
     let known: Set<str> = Set.new()
+    let waiting: Vec<Job> = []
+    let given_up: u32 = 0
     loop {
-        let waiting: Vec<Job> = [jobs.recv() catch { _ => { let _ = news.send(News.AllChecked); return } }]
+        if waiting.is_empty() { waiting.push(jobs.recv() catch { _ => { let _ = news.send(News.AllChecked); return } }) }
         // While typing goes on there is nothing to say yet.
         while move jobs.recv_timeout(150_000_000) is .Ok(j) { waiting.push(j) }
-        for n in 0..waiting.len() {
-            let j = waiting[n].clone()
-            if (waiting[n + 1..waiting.len()].any { later => later.root == j.root }) { continue }
-            learn(j.root, mut known, news, paths, major)
-            let none: Vec<Finding> = []
-            let (findings, why) = try { check(j, own, major)? } catch { base.Stop { why, .. } => (none, why), std.sys.IoError { kind, path } => (none, "$path: ${std.text.show(kind)}") }
-            let _ = news.send(News.Checked { root: j.root.clone(), files: j.files.clone(), findings, why })
-            learn(j.root, mut known, news, paths, major)
+        let j = waiting.remove(0) ?? continue
+        if (waiting.any { later => later.root == j.root }) { continue }
+        learn(j.root, mut known, news, paths, major)
+        let none: Vec<Finding> = []
+        let (findings, why) = try { check(j, own, major, jobs, mut waiting, given_up < PATIENCE)? } catch {
+            Outdated => { given_up += 1; continue }
+            base.Stop { why, .. } => (none, why)
+            std.sys.IoError { kind, path } => (none, "$path: ${std.text.show(kind)}")
         }
+        given_up = 0
+        let _ = news.send(News.Checked { root: j.root.clone(), files: j.files.clone(), findings, why })
+        learn(j.root, mut known, news, paths, major)
     }
+}
+/// The text of the project changed while it was checked.
+priv struct Outdated {}
+/// Runs a command to its end and gives what it printed, or stops it, and all that it started, when there is a newer text.
+priv fn output_of(args: Vec<str>, root: str, jobs: std.sync.Channel<Job>, mut waiting: Vec<Job>, can_stop: bool) -> str needs { std.sys.Process } fails { Outdated, std.sys.IoError } {
+    let argv: Vec<std.bytes.Bytes> = []
+    for a in args { let one = std.bytes.Bytes.new(); one.push_str(a.clone()); argv.push(move one) }
+    let c = std.sys.spawn_stdout_raw(std.sys.RawCommand.new(move argv), std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Null, own_group: true, reset_sigpipe: false })?
+    let said = std.bytes.Bytes.new()
+    loop {
+        while move jobs.try_recv() is .Ok(j) { waiting.push(j) }
+        if can_stop && (waiting.any { w => w.root == root }) { c.abort(); fail Outdated {} }
+        let n = c.read_within(mut said, 50_000_000) catch {
+            std.sys.IoError { kind: .TimedOut, .. } => continue
+            std.sys.IoError { kind, path } => { c.abort(); fail std.sys.IoError { kind, path } }
+        }
+        if n == 0 { break }
+    }
+    let _ = c.close()?
+    (move said).into_str_lossy()
 }
 /// Reads the names once they are there: from the first check on, or at once if there was one in an earlier session.
 priv fn learn(root: str, mut known: Set<str>, news: std.sync.Channel<News>, paths: base.Paths, major: Option<u32>) needs { std.sys.Fs, std.sys.Process } {
@@ -200,7 +250,7 @@ priv fn learn(root: str, mut known: Set<str>, news: std.sync.Channel<News>, path
     let _ = news.send(News.Learned { root: root.clone(), names: move names })
 }
 priv fn copy_of(root: str) -> str { "$root/.pgood/editor" }
-priv fn check(j: Job, own: str, major: Option<u32>) -> (Vec<Finding>, str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
+priv fn check(j: Job, own: str, major: Option<u32>, jobs: std.sync.Channel<Job>, mut waiting: Vec<Job>, can_stop: bool) -> (Vec<Finding>, str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError, Outdated } {
     let copy = copy_of(j.root)
     std.sys.Fs.make_dir_all(copy)?
     base.put("${j.root}/.pgood/.gitignore", "*\n")?
@@ -209,13 +259,10 @@ priv fn check(j: Job, own: str, major: Option<u32>) -> (Vec<Finding>, str) needs
     for f in base.files_in(copy)? { if !names.contains(f) && f != "package.lock" { std.sys.Fs.remove("$copy/$f")? } }
     let args: Vec<str> = [own.clone(), "check", "--json", "-C", copy]
     if major is .Some(m) { args.push("$m") }
-    let c = std.sys.argv_command(args)
-    c.stdout = .Capture
-    c.stderr = .Capture
-    let r = std.sys.Process.run_status(c) catch { e => fail base.Stop { code: 3, why: "cannot run $own: ${std.text.show(e)}" } }
+    let said = output_of(args, j.root, jobs, mut waiting, can_stop)?
     let out: Vec<Finding> = []
     let why = ""
-    for l in r.stdout.split("\n") {
+    for l in said.split("\n") {
         let f: Finding = std.json.decode(l) catch { _ => {
             let t: Trouble = std.json.decode(l) catch { _ => continue }
             if t.event == "error" { why = t.message.clone() }

@@ -35,7 +35,9 @@ test "an editor gets mistakes in place, what a major does not have, and names" {
                 let told = talk(mut c, changed(file, 2, text.replace("pgapi.table_ ", "")), ["publishDiagnostics", "missing"])?
                 assert told.contains("\"start\":{\"line\":1,\"character\":29}")
                 assert told.contains("not in Postgres 17") == (major == "17")
-                let names = talk(mut c, "${changed(file, 3, text)}${ask(2, "textDocument/completion", "{\"textDocument\":$uri,\"position\":{\"line\":3,\"character\":21}}")}", ["\"id\":2"])?
+                // Before anything has checked the new text.
+                assert !talk(mut c, changed(file, 3, "namespace edited\n@pg.fn pub fn one() -> i32 { 1 }\n"), ["publishDiagnostics"])?.contains("missing")
+                let names = talk(mut c, "${changed(file, 4, text)}${ask(2, "textDocument/completion", "{\"textDocument\":$uri,\"position\":{\"line\":3,\"character\":21}}")}", ["\"id\":2"])?
                 assert names.contains("\"table_open\"")
                 c.write_all(std.bytes.of_str(ask(3, "shutdown", "null")))?
                 c.write_all(std.bytes.of_str(note("exit", "null")))?
