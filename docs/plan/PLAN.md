@@ -145,7 +145,7 @@ M0 to M7 make the first version: Blood code calls any Postgres function, and Pos
 
 Turn scratch programs into a conformance suite and settle Linux. Nothing that depends on how libraries link should be built before this.
 
-**Items:** AR-1, 2, 3, 10; BINDINGS-W1; RUNTIME-W1; TYPES-W1; CODEGEN-W1; API-1; TOOLING-1, 2; RULES-W3.
+**Items:** AR-1, 2, 3; BINDINGS-W1; RUNTIME-W1; TYPES-W1; CODEGEN-W1; API-1; TOOLING-1; RULES-W3.
 
 **Exit:** one command runs every kept probe, with its negative controls, on macOS arm64, Linux x86-64 and Linux arm64. The export list, symbol check and CPU baseline work on Linux, or their fallbacks are adopted in 00 and 06. The analyzer covers five majors. RULES-P3 has measured how often a drafted rule is wrong, and RULES-P8 how much can be inferred instead. The runtime's probes pass without logic in C.
 
@@ -157,11 +157,11 @@ Turn scratch programs into a conformance suite and settle Linux. Nothing that de
 
 The error boundary and the server tooling, tested without any of the later layers, and the inference that everything after M1 is generated from.
 
-**Items:** RUNTIME-W2, 3, 6, 8, 14; BINDINGS-W2, 3; TOOLING-3, 4, 5, 7; RULES-W13; AR-11, 12.
+**Items:** RUNTIME-W2, 3, 6, 14; BINDINGS-W2, 3; TOOLING-3, 4, 5, 7; RULES-W13; AR-11, 12.
 
 **Exit:** P1 to P6 and F1 to F4 pass with the real runtime on assert builds of five majors and three platforms. `pgood pg install`, start and stop work, and two worktrees run at once without sharing anything. The projector keeps every position on its corpus.
 
-**State: done**, but for two items. Not done: lints for large local arrays and for recursion without a stack check (RUNTIME-W8), and numbers from a quiet machine (RUNTIME-W14). AR-11 is closed without a lint (00 §4.3).
+**State: done.** AR-11 is closed without a lint (00 §4.3).
 
 **Parallel:** four tracks: the error boundary; header reading; inference; tool foundations.
 
@@ -169,11 +169,11 @@ The error boundary and the server tooling, tested without any of the later layer
 
 Every function an extension may call, and every place where Postgres may call the extension, with what inference learned about each.
 
-**Items:** BINDINGS-W4, 5, 6, 7, 8, 9, 10, 12, 13; RUNTIME-W4, 5, 9; TYPES-W2; RULES-W1, 2, 5, 8, 9; API-23; AR-9.
+**Items:** BINDINGS-W4, 5, 6, 7, 9, 10, 13; RUNTIME-W4, 5, 9; TYPES-W2; RULES-W1, 2, 5, 8, 9; API-23; AR-9.
 
-**Exit:** `pgsys` for five majors on three platforms, with every layout proven when they are made. `pgapi.access_table` and `lsyscache` generated from rules and called in a real server (RULES-P4). Hooks and callback tables have inferred contracts, and Postgres's own callbacks satisfy them. Every item of every major is listed, most as unreviewed, and the count is visible in CI. The rejection suite runs.
+**Exit:** `pgsys` for five majors on three platforms, with every layout proven when they are made. `pgapi.access_table` and `lsyscache` generated from rules and called in a real server (RULES-P4). Hooks and callback tables have inferred contracts, and Postgres's own callbacks satisfy them. Every function of every major is listed as full, partial or left out. The rejection suite runs.
 
-**State: the bindings and both directions are done**, on three platforms. `pgapi` is generated from inference, called by the examples in real servers, and refuses [the misuses that it covers](../../tool/bindgen/tests/programs/refused.blood). Not done: accounting for every item (RULES-W2), so nothing counts what is unreviewed; the drafting workflow through the tools (RULES-W9); a review of index changes between minor releases (BINDINGS-W10). Dropped: "visible in CI", since nothing runs on GitHub.
+**State: the bindings and both directions are done**, on three platforms. `pgapi` is generated from inference, called by the examples in real servers, and refuses [the misuses that it covers](../../tool/bindgen/tests/programs/refused.blood). `typed.txt` beside the bindings counts what is full, partial and left out, and the diff of `rules/contracts.jsonl` shows what a new release changes. Not done: most macros (BINDINGS-W9), which authors would notice first; the drafting workflow through the tools (RULES-W9).
 
 **Parallel:** once BINDINGS-W4 has a model, work on what inference left open starts and **continues alongside everything until M6**.
 
@@ -195,7 +195,7 @@ What SQL can hand to a function and take back: arrays, rows, sets, custom types 
 
 **Items:** TYPES-W5, 6, 7, 12, 13, 14, 15; CODEGEN-W7, 8, 9, 17; TOOLING-12.
 
-**Exit:** example extensions with a custom type and its operators, a set-returning function, an aggregate and a hook pass on every major and platform, from one source tree each, under the failure matrix and the fault sweep. An index and an aggregate built on the custom type agree with built-in equivalents. Other people could try PGOOD now, as a preview and not as a release.
+**Exit:** example extensions with a custom type and its operators, a set-returning function, an aggregate and a hook pass on every major and platform, from one source tree each, under the fault sweep. An index and an aggregate built on the custom type agree with built-in equivalents. Other people could try PGOOD now, as a preview and not as a release.
 
 **State: done, without the fault sweep** (TOOLING-12, RUNTIME-W15): single failures are injected in [the runtime's tests](../../runtime/tests/), but not each `palloc` in turn. `Any` and types with a modifier are done. Expanded arrays wait for the next version; multiranges, `bit`, `path` and `polygon` are a `pgsys.Datum` (03, section 15). Dropped: `@pg.opclass`, since `CREATE OPERATOR CLASS` in `@pg.sql` does the work.
 
@@ -207,17 +207,17 @@ What SQL can hand to a function and take back: arrays, rows, sets, custom types 
 
 **Exit:** `bloodstore`, the hstore equivalent of [08](08-bloodstore.md), agrees with contrib `hstore` on every shared operation and beats it in the two measured cases. Its index support uses generated bindings only. `pgood lsp` and `bench` work.
 
-**State: `bloodstore` and the types are done**: it agrees with `hstore` on generated input, with btree, hash, GIN and GiST. [08](08-bloodstore.md) has the measurements so far; index build time and size are missing. `pgood lsp` (TOOLING-16) and `pgood bench` (TOOLING-17) work. For the next version: Valgrind and sanitizer modes (TOOLING-15), helpers for properties (TOOLING-14).
+**State: `bloodstore` and the types are done**: it agrees with `hstore` on generated input, with btree, hash, GIN and GiST. [08](08-bloodstore.md) has the measurements. Not done: subscripts (STORE-W6) and their cost (STORE-W7). `pgood lsp` (TOOLING-16) and `pgood bench` (TOOLING-17) work. For the next version: Valgrind and sanitizer modes (TOOLING-15), helpers for properties (TOOLING-14).
 
 **Parallel:** wide. Types and tooling are mostly independent.
 
 ### M6. Complete coverage
 
-**Items:** RULES-W10, 11, 12; BINDINGS-W14.
+**Items:** RULES-W10, 12; BINDINGS-W14.
 
-**Exit:** every function that `contrib`, `src/pl` and `src/test/modules` use has a contract that was read from the C source, in five majors. Every other one says that its contract is inferred, or is only in `pgsys` (R14). Contract tests pass on assert builds. The reference documentation states what each item owns, requires and does not check. Dropped: "zero unreviewed". Reading thousands of functions that no extension calls would hold back those that all of them call.
+**Exit:** every function that `contrib`, `src/pl` and `src/test/modules` use has a contract that was read from the C source, in five majors. Every other one says that its contract is inferred, or is only in `pgsys` (R14). `pgood show` states what each item owns, requires and does not check. Dropped: "zero unreviewed". Reading thousands of functions that no extension calls would hold back those that all of them call.
 
-**State: not begun.** [`rules/reviewed.jsonl`](../../rules/) is empty. What inference leaves open is marked `OPEN` in the comments of `pgapi`, and what it cannot give is raw in `pgsys`.
+**State: under way.** [`rules/reviewed.jsonl`](../../rules/) has 1,963 answers for 1,290 functions, and 1,501 of them are whole contracts that somebody read from the C code. `pgood show NAME` says what an item owns, needs and does not check. Audits found that 7 of 100 whole answers were unsafe, and 18 of 50 inferred contracts (07 §8). What inference leaves open is marked `OPEN` in the comments of `pgapi`, and what it cannot give is raw in `pgsys`. `pgood show` also says what to write in place of a macro that is not bound (BINDINGS-W14).
 
 ### M7. Complete first implementation
 
@@ -225,9 +225,9 @@ Upgrades, packaging and proof on machines that are not ours.
 
 **Items:** CODEGEN-W11, 12, 13, 14, 15; TOOLING-13, 18, 19, 20, 21, 22; API-22.
 
-**Exit:** the pgrx examples listed in 05 pass on every major. A tar package built in Debian, Ubuntu and RHEL-family containers installs, loads, upgrades and is removed. `ALTER EXTENSION UPDATE` from each earlier version equals a fresh install. A clean machine follows the tutorial with only the documented prerequisites.
+**Exit:** the pgrx examples that 05 §14 wants pass on every major. A tar package built in Debian, Ubuntu and RHEL-family containers installs, loads, upgrades and is removed. `ALTER EXTENSION UPDATE` from each earlier version equals a fresh install. A clean machine follows the tutorial with only the documented prerequisites.
 
-**State: upgrades, archives, `package`, the tutorial and `doctor` are done**, and so are `pgood regress` (TOOLING-13) and a test that compiles every block of the documentation (TOOLING-20). `pgood upgrade` writes the script from one version to the next and proves it (R20, CODEGEN-W13; it was planned for M8). An upgrade from each released version is compared with a new extension, and archives were tried in bare Debian, Ubuntu and AlmaLinux on x86-64 and arm64. Not done: some of the pgrx examples (API-22), and comparing the SQL of majors (CODEGEN-W11). There is no release: making one is the maintainer's decision. 
+**State: upgrades, archives, `package`, the tutorial and `doctor` are done**, and so are `pgood regress` (TOOLING-13) and a test that compiles every block of the documentation (TOOLING-20). `pgood upgrade` writes the script from one version to the next and proves it (R20, CODEGEN-W13; it was planned for M8). An upgrade from each released version is compared with a new extension, and archives were tried in bare Debian, Ubuntu and AlmaLinux on x86-64 and arm64. Not done: examples for arrays with strings, `jsonb` and memory contexts (API-22), one command each for ASan and `debug_discard_caches=1` (TOOLING-21), and comparing the SQL of majors (CODEGEN-W11). There is no release: making one is the maintainer's decision.
 
 The checklists are [06, section 2.1](06-tooling-and-testing.md#21-coming-from-cargo-pgrx) and the parts of [05, section 14](05-postgres-api.md#14-parity-with-pgrx) that need no safe API.
 
@@ -235,16 +235,18 @@ The checklists are [06, section 2.1](06-tooling-and-testing.md#21-coming-from-ca
 
 Designed by hand on top of a boundary that works. Until then, extensions reach all of this through generated bindings.
 
-**Items:** API-4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20; CODEGEN-W10; TOOLING-8b, 14, 15, 16b, 18b, 23.
+**Items:** API-4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20; CODEGEN-W10; TOOLING-8b, 14, 15, 16b, 18b, 23; AR-10; TOOLING-2; RUNTIME-W8; BINDINGS-W8, 12; RULES-W11.
+
+The last six, from AR-10 on, are dropped or closed. They are here so that no milestone waits for them; their rows say why.
 
 **State: not begun as safe APIs.** Triggers came early, as `@pg.trigger`. The others are used through `pgapi` and `pgsys`, and the examples show how: SPI, subtransactions, a worker with settings, shared memory, transaction callbacks, logical decoding, planner trees.
 
-That is: SPI, settings, triggers, workers, shared memory, WAL and row writes, caches, planner trees, foreign data wrappers, custom scans, access methods, decoding and parallel scans. Also postponed: a launcher that picks the pinned release, editor extensions, `.deb`, `.rpm` and PGXN output, and `[[library]]`.
+That is: SPI, settings, triggers, workers, shared memory, WAL and row writes, caches, planner trees, foreign data wrappers, custom scans, access methods, decoding and parallel scans. Also postponed: a launcher that picks the pinned release, editor extensions, `.deb`, `.rpm` and PGXN output, `[[library]]`, headers and macros of an author's own (`[bindings]` in `pgood.toml`), a fixed port for a development server, and `pgood install --remove`, `run --wait-debugger` and `symbolize`.
 
 ### Order of work
 
-1. What the milestones above leave open and authors would meet first: the fault sweep, the remaining examples.
-2. The contracts that inference leaves open, for the functions that people use most (RULES-W9), then the rest (M6). This is most of the work that is left.
+1. What the milestones above leave open and authors would meet first: the common macros, the fault sweep, the remaining examples.
+2. The contracts that inference leaves open (M6). The functions that extensions use most have answers. This is most of the work that is left.
 3. A first release, when the maintainer wants one.
 4. Safe APIs (M8), beginning with SPI and settings, where the examples need the most code.
 
@@ -253,7 +255,7 @@ That is: SPI, settings, triggers, workers, shared memory, WAL and row writes, ca
 ```text
 AR-1 → RUNTIME-W1 → ... → CODEGEN-W5 → TOOLING-9 → TOOLING-11       done
       → RULES-W13 → API-23 → RULES-W6, W7 → API-3 → API-6, API-21   done (callbacks)
-      → RULES-W2 → RULES-W9 → RULES-W10 (M6) → TOOLING-21           open
+      → RULES-W2 → RULES-W9 → RULES-W10 (M6) → TOOLING-21           open (RULES-W2 is done)
 ```
 
 **RULES-W10 is the largest item by volume**, and what is left of the critical path. Drafting by agents measured 11.3% wrong, 3.1% after one refuter (07 §9.1), which is why inference (RULES-W13) came first: it decides how much is left to draft.
@@ -269,11 +271,11 @@ In order of how much they would hurt.
 | 3 | **The rules are wrong or never finished** | The analyzer works at scale. Drafts by agents were 3.1% wrong after a refuter, above the 2% target. About 1,600 functions per major return pointers whose ownership must be known. 83 to 85% of functions get a signature without one, on each major (RULES-P8). | Infer first. Keep what is proved apart from what is only a habit of callers. `Option` and guards by default, a second agent for what is drafted. |
 | 4 | **Blood's checker misses an escape**, so a safe function reads freed memory | Every program we wrote to break it was rejected, once the API was shaped right. One builder API had a hole. Blood calls its checker incomplete. | A rejection suite that blocks upgrades; freed memory is overwritten in our Postgres builds; the docs say "catches", not "guarantees". |
 | 5 | **Traps leak** what the frame owned, and long-lived pooled backends collect it | About 32 bytes for a small `Vec`. `defer` does not run. | Input errors are never traps, and the documentation says it. |
-| 6 | **Stack overflow is a crash**, not an error, when a frame is very large or Blood recurses without `check_stack_depth` | Blood allows 16 MiB frames; Postgres keeps 512 KiB spare. | Documentation, a lint for direct recursion, a lint for large arrays, upstream request U5. |
+| 6 | **Stack overflow is a crash**, not an error, when a frame is very large or Blood recurses without `check_stack_depth` | Blood allows 16 MiB frames; Postgres keeps 512 KiB spare. | Documentation, and upstream request U5. |
 | 7 | **Build time or memory grows too large** with every struct and accessor | After an edit, `pgood check` takes 4 to 7 s for a small extension and for `bloodstore`, and 0.03 s if nothing changed. The first build of a project takes about a minute. | Bindings are made once for each Postgres and shared. Generating only the headers that a project uses stays possible. |
-| 8 | **C on the wrong side of the boundary**: something throws that was listed as safe | The analyzer found that harmless-looking functions can throw. | Proof required for every such entry; an assertion in debug builds. |
+| 8 | **C on the wrong side of the boundary**: something throws that was listed as safe | The analyzer found that harmless-looking functions can throw. | The list has 12 names, and only the runtime uses them. |
 | 9 | **x86-64 libraries crash on older CPUs** | Blood targets AVX2 by default. | Archives and packages always set the baseline. |
-| 10 | **Scope** | 138 work items, 21 of them for the next version. | What is there is useful without the rest. M8 is the next version. |
+| 10 | **Scope** | 139 work items, 29 of them for the next version or dropped. | What is there is useful without the rest. M8 is the next version. |
 
 ## 6. Open probes
 
@@ -288,18 +290,17 @@ What was asked, and what is still open. Most were answered by building the thing
 | | RULES-P8 | How much of a function's contract can be inferred from source and callers, and how often is it right? | **Answered on five majors**: 83 to 85% have nothing open. In a blind sample 68 of 74 claims were right, and the 6 wrong ones refuse good code; 7 of 14 silences hid a requirement. Postgres's own code breaks 1% of the claims. Agents get what is open | done; repeated per major |
 | 5 | RULES-P5 | How much do derived facts change between versions? (P2, whether they are right, is answered in 07.) | what to hash | M2 |
 | 6 | A15, A16, A13 | **Answered.** Anchors hold through every holder, but not through some generic functions; settings can be faked in tests; an external package cannot depend on `pgood` | 00 section 4.3 (AR-11, closed without a lint); `[[library]]` | done |
-| 7 | BINDINGS-P2, P3, P7, P8, P9 | Does the clang route hold for every version, type, layout and compiler flag? **Answered: yes**, on five majors, with and without assertions | one reader for all | done |
+| 7 | BINDINGS-P7, P8, P9 | Does the clang route hold for every type, layout and compiler flag? **Answered: yes**, on five majors, with and without assertions | one reader for all | done |
 | 8 | RUNTIME-P17, P18 | Does a failed load recover? (P16, a call after `COMMIT`, is answered: it is right.) | refuse reload | M1 to M3 |
 | 9 | RUNTIME-P15, P20 | **Answered.** Blood can run during an abort, and inside the log hook | | done |
-| 10 | RULES-P4, BINDINGS-P5, P6 | Does the generated API work in a real server? **Answered: yes**; the examples use it. Services with hundreds of functions are fine | the shape of `pgapi` | done |
-| 11 | RULES-P1 | How much do class rules cover? | how rule work is staffed | M2 |
+| 10 | RULES-P4 | Does the generated API work in a real server? **Answered: yes**; the examples use it. Services with hundreds of functions are fine | the shape of `pgapi` | done |
 | 12 | TOOLING-P9 | How large and slow are complete bindings? **Answered**: seconds to make, once for each Postgres, and what is not used costs nothing in the library | the whole API | done |
 | 13 | TOOLING-P7, P8, P4 | Is the toolchain isolated? Do parallel builds corrupt a cache? Do images work with split distribution layouts? **Answered**: a cache per project; images work with Debian's layout | | done |
 | 14 | CODEGEN-P12, P13, P15, P11 | Do parallel aggregates work? **Answered: yes.** Does glue scale to 1,000 functions? Open | one glue file or many | open |
 | 15 | RUNTIME-P13, P19, TYPES-P12, P19, RULES-P6 | Is parked state right in caches, after `fork`, in parallel plans, and after an extension is recreated? | accessor form; which entries may own state | M3 to M4 |
 | 16 | TYPES-P10, P18 | Is the packed format stable? (P5, flat types as designed, is answered: yes.) | our own codec | M4 |
 | 17 | TYPES-P9, P11, P15, P16 | Is the `jsonb` reader right? Arrays in place? Other encodings? | fallbacks that cost a copy or a call | M3 to M5 |
-| 18 | TOOLING-P3 | Is Blood code clean in a `USE_VALGRIND` server? (P6 is not needed; P2, ASan, is answered: yes.) | which memory tools our tests can trust | M0 to M5 |
+| 18 | TOOLING-P3 | Is Blood code clean in a `USE_VALGRIND` server? (P6 is not needed; P2, ASan, is answered: yes.) | which memory tools our tests can trust | M8 |
 | 19 | API-P6, P7, P8, P9, P11, P12, P13 | Cost per row of callbacks; parallel scans; recovery; tree walking; deep hooks; shared memory | batching; raw-only features | M4 to M5 |
 | 20 | RUNTIME-P14 | Do soft errors work with `COPY ... ON_ERROR`? | soft errors, or hard ones only | M5 |
 
@@ -310,7 +311,7 @@ What was asked, and what is still open. Most were answered by building the thing
 | R1 bindgen | 01 | BINDINGS-W2 to W13 | M1, M2 |
 | R2 schema generation | 04 | CODEGEN-W2 to W6, W15 | M3, M7 |
 | R3 errors both ways | 00 §3, 02, 06 §10 | RUNTIME-W2 to W4, W9, W15; TOOLING-12; AR-12 | M1, M2, M4, M5 |
-| R4 direct access | 00 §5.2, 01, 05 §13 | BINDINGS-W5, W6, W12; API-21 | M2, M3 |
+| R4 direct access | 00 §5.2, 01, 05 §13 | BINDINGS-W5, W6; API-21 | M2, M3 |
 | R5 memory contexts | 00 §4, 02 §6 | RUNTIME-W5, W7 | M2, M3 |
 | R6 zero-copy types | 03 | TYPES-W2 to W7, W10, W13 | M2 to M5 |
 | R7 development environment | 06 | TOOLING-3 to TOOLING-22 | M1 to M7 |
@@ -320,7 +321,7 @@ What was asked, and what is still open. Most were answered by building the thing
 | R11 extension points | 05 §5, §11; 07 §5.4, §5.5 | API-23; RULES-W6 to W8; API-3, API-6, API-21. Safe APIs: API-13 to API-16, API-20 | M2, M3; M8 |
 | R12 schema descriptions | 04 §2 | CODEGEN-W2, W6 to W9 | M3, M4 |
 | R13 generated, not maintained | 07; 05 §0 | RULES-W1, W5 to W7, W13; BINDINGS-W6, W9; API-23 | M1 to M3 |
-| R14 complete coverage | 07 §2, §7, §8 | RULES-W2, W4, W9 to W11 | starts in M2, done in M6 |
+| R14 complete coverage | 07 §2, §7, §8 | RULES-W2, W4, W9, W10 | starts in M2, done in M6 |
 | R15 generated on demand | 01 §9, 06 §6.1, §12.2 | BINDINGS-W11; TOOLING-18 | M3, M7 |
 | R17 interrupts | 00 §3.6, 02 §5.2 | RUNTIME-W4 | M1, M2 |
 | R18 Linux and macOS | 06, PROBES P7 | AR-2, TOOLING-1 | M0, then every milestone |
@@ -345,13 +346,14 @@ None of these blocks the plan. Each would delete something we would otherwise ma
 
 - **Linux arm64 is tested now and then**, in a virtual machine and not on a server of that kind. The last time all suites passed on five majors, and so did the archive in Debian 12, Ubuntu 24.04 and AlmaLinux 9, and the tutorial in Debian 13.
 - **No musl and no Intel Macs.** Blood does not support musl, and has no toolchain for Intel Macs, so neither does PGOOD.
-- **Inferred contracts are incomplete.** 83 to 85% of internal functions have nothing open, but where the tool says nothing, something may be missing: half of the silences sampled hid a requirement, mostly a page lock, and those accept bad code (07 §1). Nobody has reviewed the rest (M6).
+- **Inferred contracts are incomplete.** 83 to 85% of internal functions have nothing open, but where the tool says nothing, something may be missing: half of the silences sampled hid a requirement, mostly a page lock, and those accept bad code (07 §1). 1,290 functions have an answer that was read from the C code (M6).
 - **Blood accepts three kinds of program that read freed memory** (00 §4.3). `pgood check` does not refuse them, on purpose (AR-11).
 - **No safe APIs for SPI, settings, workers and shared memory.** Extensions that need them work, as the examples show, but with more code and more to know than in pgrx.
 - **No Valgrind or sanitizer mode.** `pgood test` has no `--json` yet.
 - **Not every failure has been tried.** There is no sweep that lets each allocation fail in turn.
 - **Drop-and-recreate of an extension's types within one session** has a design (05 §3) and no test yet (TYPES-P19).
 - **No equivalent of Cargo's features.** Code is gated by major only. That is left to Blood.
+- **Few macros are bound.** `RelationGetRelid`, `ItemIdGetOffset`, `lfirst` and the like are missing on every major, and `VARSIZE` or `GETSTRUCT` on older ones (BINDINGS-W9).
 - **There is no release.** Archives are made by hand, on a machine of each kind (06 §12.4).
 - **Nobody has estimated effort.** This plan orders the work; it does not date it.
 

@@ -10,16 +10,14 @@ Blood's unit of code is a **package** (a crate, in Rust terms). A **workspace** 
 runtime/                 linked into every extension
   pgood/                 the core, four things only: errors, SQL values, memory contexts, SQL generation
   testing/               what a test build adds: faults, and a check for what a test left behind
-  tests/                 the tests of the runtime, run by `pgood test`
-  c/                     one small C helper that catches a Postgres error; no logic
-  testing/               added to test builds only: faults on demand, and what a test left behind
   tests/                 the tests of the runtime, a PGOOD project like any other
+  c/                     one small C helper that catches a Postgres error; no logic
 
 (generated on the developer's machine, never committed)
   pgsys/                 raw Postgres: structs, constants, globals, functions
     src/pgapi.blood      the namespace `pgapi`: services, hooks and callback tables for all of Postgres
 
-rules/                   data: contracts.jsonl, what `analyze` found out; reviewed.jsonl, answers to what it leaves open
+rules/                   data: core.txt, what the runtime needs; contracts.jsonl, what `analyze` found out; reviewed.jsonl, answers to what it leaves open
 
 tool/                    the `pgood` command; package.lock pins the Blood packages it uses
   base/                  files, running programs, where things are
@@ -28,7 +26,7 @@ tool/                    the `pgood` command; package.lock pins the Blood packag
   postgres/              install, run and stop several Postgres versions
   headers/               read Postgres headers into a model
   analyze/               infer from Postgres's source how each function must be used: what it owns, borrows, needs and raises
-  rules/                 what a contract is, and reading and writing rules/contracts.jsonl; later also the hand-written rules
+  rules/                 what a contract is, and reading and writing rules/, and joining contracts with answers
   bindgen/               model + inferred contracts + rules -> pgsys, pgapi and C wrappers; `base/` holds pgsys's few hand-written types, `tests/` a project that runs over real bindings
   source/                read the author's Blood source and its @pg annotations
   schema/                annotations -> SQL, upgrade scripts, glue code
@@ -55,12 +53,11 @@ docs/
 | `tool/rules` | Contracts, and joining them with reviewed answers |
 | `tool/release` | Not a package: scripts that make the archives which people install, the installer, and a trial of both in bare containers (06, section 12.4) |
 | `runtime/c`, `runtime/pgood` | Errors, traps, messages, memory contexts, and values: numbers, dates and times, uuid, text, bytes, names, arrays, NULL; addresses (`inet.blood`); calls of SQL functions by name (`call.blood`); builders for text, bytea and arrays; soft errors; and state that outlives a call (`Cache`, `Session`). It is compiled into `pgsys`, because generated wrappers return `pgood.Error`. A file `x_from16.blood` is only for 16 and later, `x_to15.blood` only for 15 and earlier. A file here cannot have the name of a generated one, such as `types` or `calls`: making the bindings fails then. `any.blood` is a value whose type the caller decides. `tuple.blood` is a row whose type is known only when it comes. `custom.blood`, `rows.blood`, `totals.blood`, `series.blood` and `trigger.blood` are what the glue of those annotations calls |
-| `rules/` | `core.txt`: the macros and functions that the runtime itself needs. `contracts.jsonl`: the contracts of five majors. `reviewed.jsonl`: answers to what they leave open. `instead.txt`: what a macro that is not bound is in Blood |
+| `rules/` | `core.txt`: the macros and functions that the runtime itself needs. `contracts.jsonl`: the contracts of five majors. `reviewed.jsonl`: answers for 1,290 functions, read from the C code. `instead.txt`: what a macro that is not bound is in Blood |
 | `examples/` | One extension for each subject, each with tests: [the list](../../examples/README.md) |
 | `docs/functions.md`, `docs/callbacks.md` | For authors: functions and which type to write; hooks and callbacks |
 | `tool/index` | Reads the names of the bindings, line by line because they are generated, and joins them with the contracts: `pgood show`, and docs/reference.md. In 0.1 s, once the bindings are there |
 | `tool/lsp` | `pgood lsp`: mistakes from `pgood check`, names from `tool/index`. Tested in a session over pipes, in `tool/testing/live` |
-| `vendor` | Not started |
 
 New code goes into its package here from the first commit. If none fits, change this page first.
 
@@ -94,7 +91,7 @@ Postgres source  ─► analyze ─┼─► bindgen ─► pgsys, pgapi, C wrap
 rules/           ─► rules   ─┘
 ```
 
-The tool runs this itself, the first time it sees a Postgres install, and caches the result under a fingerprint of everything that can change it: the headers, build flags, target platform, compiler, rules and PGOOD version. A debug server and a distribution's packages therefore never share bindings, and packaging always generates from the target's own headers.
+The tool runs this itself, the first time it sees a Postgres install, and caches the result under a key of what can change it: the install with its version and flags, the rules, and PGOOD itself. A debug server and a distribution's packages therefore never share bindings, and packaging always generates from the target's own headers.
 
 `analyze` is the exception. It needs Postgres source, so it runs when PGOOD is developed, and its findings ship as part of `rules/`.
 
@@ -106,9 +103,9 @@ We do not write a C preprocessor or parser. `clang` reads the headers and `bindg
 |---|---|
 | Are `pgood` and `pgapi` one package or two? | Two namespaces. `pgapi` is generated and `pgood` is written by hand. Both are compiled in the generated package `pgsys`, because each names types of the others. |
 | Is generated code committed or shipped? | No. Layouts depend on build flags and platform, so one copy cannot be right for everyone. This reverses an earlier decision (R15). |
-| Do authors run bindgen? | Not by hand. The tool runs it when needed. Forks and extra headers work the same way, through configuration. |
+| Do authors run bindgen? | Not by hand. The tool runs it when needed. |
 | Is `bindgen` a separate command? | No, it is part of `pgood`. |
-| Do we commit a list of each major's API? | Yes, `rules/api/pg15.txt` to `pg19.txt`, for review. No build reads it. |
+| Do we commit a list of each major's API? | Yes: `rules/contracts.jsonl` has every function of five majors, with its C type and its contract. |
 | Who owns the rules and `pgapi`? | [07-rules-and-pgapi.md](07-rules-and-pgapi.md). |
 | Is packaging done inside the target distribution? | Yes, in a container or on a machine for the target. Cross-packaging later. |
 
@@ -120,9 +117,5 @@ We do not write a C preprocessor or parser. `clang` reads the headers and `bindg
 
 ## Not proven yet
 
-- Anything beyond the error boundary on Linux arm64. The finished suites pass on Linux x86-64.
 - Inference of every page lock a function needs (07, RULES-P8).
-
-- Build time with all structs, accessors and wrappers. `pgapi` alone, with 18.6's real signatures, checks in under 3 seconds and is cached when only the extension changes ([PROBES.md](PROBES.md), F8).
 - That the stricter drafting workflow brings errors under 2%. The first trial reached 3.1% (07, RULES-P3).
-- `pgapi` against a real server. It compiles for five majors; its shape ran with stand-ins (F7). The source analysis ran over all of 18.6's backend with clang (F9).

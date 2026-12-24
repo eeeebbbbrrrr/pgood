@@ -35,6 +35,7 @@ rules/
   core.txt                  the macros that the runtime needs, and its functions without a guard (01, section 7)
   contracts.jsonl           what the analyzer found out, for all majors (2.3): generated, committed, never edited
   reviewed.jsonl            answers to what it leaves open (2.4): written by people and agents
+  instead.txt               what to write in place of a macro that is not bound; `pgood show` prints it
 ```
 
 They are data, not Blood: nobody compiles them, and a tool can check, rewrite and count them. The first plan had TOML files with a rule for each item, rules for classes of items, and tables of hooks and entries. Inference took their place.
