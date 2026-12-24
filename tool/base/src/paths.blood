@@ -24,7 +24,8 @@ pub fn Paths.run_blood(p: Paths, arguments: Vec<str>) -> Vec<str> { p.run_blood_
 pub fn Paths.run_blood_with(p: Paths, clang: str, arguments: Vec<str>) -> Vec<str> {
     let argv = ["env", "XDG_CACHE_HOME=${p.shared}/cache/.cache", "XDG_STATE_HOME=${p.shared}/cache/.cache"]
     // Blood's cache of object files looks only at HOME. To fetch packages, git needs the author's.
-    if arguments.is_empty() || arguments[0] != "pkg" { argv.push("HOME=${p.shared}/cache") }
+    // A test that runs `aorta` still has to find this directory.
+    if arguments.is_empty() || arguments[0] != "pkg" { argv.push("HOME=${p.shared}/cache"); argv.push("AORTA_HOME=${p.shared}") }
     if clang != "clang" { argv.push("BLOOD_CC=$clang") }
     argv.push(p.blood.clone())
     for a in arguments { argv.push(a.clone()) }
