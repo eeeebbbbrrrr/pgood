@@ -225,7 +225,7 @@ pub fn flat_copy(all: view pgapi.List, cx: view pgapi.MemoryContext) -> Option<p
 // an open file that outlives the context it is in: view_escapes
 pub fn file_without_its_context(set: view pgapi.FileSet, name: view pgapi.CString, cx: view pgapi.MemoryContext) -> Option<pgapi.BufFile> from { set } needs { pgapi.Transaction } fails { pgood.Error } { pgapi.Transaction.BufFileOpenFileSet(set, name, 0, true, cx)? }
 // a slot that outlives the executor state that will drop it: view_escapes
-pub fn slot_without_its_estate(mut estate: view pgapi.EState, desc: view pgapi.TupleDesc, ops: view pgapi.TupleTableSlotOps, cx: view pgapi.MemoryContext) -> view pgapi.TupleTableSlot from { cx, ops, desc } needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error } { pgapi.Transaction.ExecInitExtraTupleSlot(mut estate, desc, ops, cx)? }
+pub fn slot_without_its_estate(mut estate: view pgapi.EState, desc: view pgapi.TupleDesc, ops: view pgapi.TupleTableSlotOps, cx: view pgapi.MemoryContext) -> view pgapi.TupleTableSlot from { cx, ops, desc } needs { pgapi.Transaction } fails { pgood.Error } { pgapi.Transaction.ExecInitExtraTupleSlot(mut estate, desc, ops, cx)? }
 // an index scan ended by a function that also closes what this one never opened: type_mismatch
 pub fn ended_by_too_much(index: view pgapi.Relation, cx: view pgapi.MemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } { pgapi.Transaction.index_endscan(move pgapi.Backend.RelationGetIndexScan(index, 1, 0, cx)?) }
 // a page that comes back locked, which no type says, so pgapi has no such name: closure

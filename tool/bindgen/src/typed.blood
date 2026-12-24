@@ -85,10 +85,35 @@ priv fn unowned(known: rules.Claim, pointer: bool) -> rules.Claim {
     c
 }
 
-/// A contract that somebody has read is offered in any case. Where the types here have no form for it, its function says why.
-priv fn Module.offer(mut m: Module, s: Install, c: rules.Claim) {
+/// What a function ends or locks, where no type here can say whose that is: the contract without it, and a note. Nothing if
+/// `why` is another reason.
+priv fn without_owner(known: rules.Claim, why: str) -> Option<rules.Claim> {
+    let c = known.clone()
+    if why.starts_with("it begins a ") { c.begins = ""; c.begins_if = ""; c.ended_by = []; c.notes.push("it comes back with a ${known.begins} that the caller has to end, and no type here says which") }
+    else if why.starts_with("it ends a ") { c.finishes = ""; c.notes.push("it ends a ${known.finishes} that an earlier call began, and no type here says which") }
+    else {
+        let .Some(i) = c.params.find_index({ a => a.ends != "" && why == "it ends ${rules.argument_name(a.name)}, $NO_GIVER" }) else { return .None }
+        c.params[i].ends = ""
+        c.notes.push("it ends ${rules.argument_name(c.params[i].name)}, which nothing may use afterwards, and no type here says who may give that away")
+    }
+    .Some(c)
+}
+const NO_GIVER: str = "and nothing says who gives such a thing"
+
+/// Where the types here have no form for a contract, the function says why. If somebody has read it, it needs `pgsys.Raw`.
+/// Otherwise what no type can say is left out of its form.
+priv fn Module.offer(mut m: Module, s: Install, known: rules.Claim) {
     let before = m.left_out.len()
+    let c = known.clone()
     m.function(s, c)
+    // Each round takes one thing out.
+    for _ in 0..c.params.len() + 2 {
+        if m.left_out.len() == before || c.read == .Some(true) { break }
+        let .Some(less) = without_owner(c, m.left_out[before][c.function.len() + 2..m.left_out[before].len()].clone()) else { break }
+        c = less
+        m.left_out = m.left_out[0..before].to_vec()
+        m.function(s, c)
+    }
     if m.left_out.len() == before || c.read != .Some(true) && c.bare == "" || c.open.contains("variadic") || s.bound.get_view(c.function) is .None { return }
     let why = m.left_out[before].clone()
     m.left_out = m.left_out[0..before].to_vec()
@@ -191,7 +216,7 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
                     o.about.push("    /// It gives NULL for $name, which it would end: no type here says who may give that away.\n")
                     continue
                 }
-                else { m.leave(c.function, "it ends $name, and nothing says who gives such a thing"); return }
+                else { m.leave(c.function, "it ends $name, $NO_GIVER"); return }
             } else {
                 let words = a.needs.split_whitespace()
                 if words.len() == 3 && words[0] == "LOCKMODE" { t = "$kind${rules.type_name(mode_words(words[2]))}" }
@@ -308,7 +333,7 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
             else { o.about.push("    /// OPEN: $a keeps a pointer to $what for as long as $a lasts, and no type here says so. Nobody has read it.\n") }
         }
     }
-    if !o.loans.is_empty() && c.read != .Some(true) { o.is_bare = true; o.about.push("    /// Whoever calls it answers for this: nobody has read yet what its arguments keep after the call. What the types say of it was inferred.\n") }
+    if !o.loans.is_empty() && c.read != .Some(true) { o.about.push("    /// OPEN: what its arguments keep after the call was inferred, and nobody has read it.\n") }
     if is_raw { o.is_bare = true; if c.bare == "" { o.about.push("    /// Whoever calls it answers for this: ${known.raw}\n") } }
     for n in c.notes { o.about.push("    /// OPEN: $n.\n") }
     for q in c.open { if q.starts_with(rules.DOUBT) { o.about.push("    /// OPEN: $q.\n") } }

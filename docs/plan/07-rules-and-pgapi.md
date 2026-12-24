@@ -73,9 +73,10 @@ An answer cites the C files and symbols that were read, and names the C type of 
 ```
 
 - Every key and its values are documented where they are defined, at `Claim`, `ParamClaim`, `CallbackClaim` and `ArgumentClaim` in [`tool/rules/src/contract.blood`](../../tool/rules/src/contract.blood). An empty value is left out.
-- `open` lists what is not known. A function with a question about NULL, about what its result is part of, or about what it ends is left out of `pgapi`, and the end of `pgapi.blood` lists it with the reason: nothing unknown is passed as NULL without a word. Three kinds of question do not leave it out, since the types can take the closest form and the comment has an `OPEN` line:
+- `open` lists what is not known. A function with a question about NULL, or about what its result is part of is left out of `pgapi`, and the end of `pgapi.blood` lists it with the reason: nothing unknown is passed as NULL without a word. Four kinds of question do not leave it out, since the types can take the closest form and the comment has an `OPEN` line:
   - How long an argument is kept. `Lasting<X>` then asks for one that lasts as long as the process. If the function also changes the argument, it takes it as it is, and the line says that a pointer to it stays behind.
   - What one argument keeps of another, if no loan can say it (3.3), as `CopyFrom` keeps memory of the current context in its `cstate`.
+  - What it ends or locks, if no type says whose that is, as `hash_destroy` ends a table that nothing gives away. The form leaves it out, and the line says what the caller must see to.
   - A doubt, which starts with "nobody has read" (`rules.DOUBT`): the analysis found a contract, and also a sign that it may be too lax.
 
   `notes` lists what is not known but does no harm.
@@ -187,7 +188,7 @@ The branch never runs, and costs nothing. But the compiler reads that `values` m
 
 - The loan is on the variable that was passed. Another view of the same object, such as a second call of `state.state()`, does not know of it.
 - If two arguments point at each other, as the head of a list and its member do, only the first borrows.
-- If nobody has read such a function, but only inference says what it keeps, it needs `pgsys.Raw` as well. The loan is there all the same.
+- If nobody has read such a function, but only inference says what it keeps, the loan is there all the same, and an `OPEN` line says that nobody has read it. `pgsys.Raw` is for what somebody has read and found to need it: a doubt of the inference takes no function away from an author.
 - Where no type can say it, as for a by-reference `Datum`, the comment says "Not checked" and what is kept where.
 
 **A condition travels as a type** from the call that establishes it to the call that needs it, so nothing is tested when it is used. Lock modes, page locks and filled slots are inferred (4.1). There are no such types for an MVCC snapshot, a bitmap scan or the next TID of an index scan: that is knowledge of one subsystem, which the requirements exclude (rows 11 to 16 of section 6).

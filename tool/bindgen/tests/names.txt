@@ -718,6 +718,7 @@ DecodingWorkerFileName: 19
 Decomp_hash_func: 15 16 17 18 19
 DeconstructFkConstraintRow: 15 16 17 18 19
 DeconstructQualifiedName: 15 16 17 18 19
+DecrTupleDescRefCount: 15 16 17 18 19
 DeescapeQuotedString: 15 16 17 18 19
 DefineAggregate: 15 16 17 18 19
 DefineAttr: 15 16 17 18 19
@@ -884,7 +885,9 @@ EvictAllUnpinnedBuffers: 18 19
 EvictRelUnpinnedBuffers: 18 19
 EvictUnpinnedBuffer: 17 18 19
 ExceptionalCondition: 15 16 17 18 19
+ExecARDeleteTriggers: 15 16 17 18 19
 ExecARInsertTriggers: 15 16 17 18 19
+ExecARUpdateTriggers: 15 16 17 18 19
 ExecASDeleteTriggers: 15 16 17 18 19
 ExecASInsertTriggers: 15 16 17 18 19
 ExecASTruncateTriggers: 15 16 17 18 19
@@ -981,6 +984,7 @@ ExecCustomScanInitializeWorker: 15 16 17 18 19
 ExecCustomScanReInitializeDSM: 15 16 17 18 19
 ExecDoInitialPruning: 18 19
 ExecDropSingleTupleTableSlot: 15 16 17 18 19
+ExecEndAgg: 15 16 17 18 19
 ExecEndAppend: 15 16 17 18 19
 ExecEndBitmapAnd: 15 16 17 18 19
 ExecEndBitmapHeapScan: 15 16 17 18 19
@@ -1001,15 +1005,19 @@ ExecEndIndexScan: 15 16 17 18 19
 ExecEndLimit: 15 16 17 18 19
 ExecEndLockRows: 15 16 17 18 19
 ExecEndMaterial: 15 16 17 18 19
+ExecEndMemoize: 15 16 17 18 19
 ExecEndMergeAppend: 15 16 17 18 19
 ExecEndMergeJoin: 15 16 17 18 19
 ExecEndModifyTable: 15 16 17 18 19
 ExecEndNamedTuplestoreScan: 15 16
 ExecEndNestLoop: 15 16 17 18 19
+ExecEndNode: 15 16 17 18 19
 ExecEndProjectSet: 15 16 17 18 19
+ExecEndRecursiveUnion: 15 16 17 18 19
 ExecEndResult: 15 16 17 18 19
 ExecEndSampleScan: 15 16 17 18 19
 ExecEndSeqScan: 15 16 17 18 19
+ExecEndSetOp: 15 16 17 18 19
 ExecEndSort: 15 16 17 18 19
 ExecEndSubqueryScan: 15 16 17 18 19
 ExecEndTableFuncScan: 15 16 17 18 19
@@ -1017,6 +1025,7 @@ ExecEndTidRangeScan: 15 16 17 18 19
 ExecEndTidScan: 15 16 17 18 19
 ExecEndUnique: 15 16 17 18 19
 ExecEndValuesScan: 15 16
+ExecEndWindowAgg: 15 16 17 18 19
 ExecEndWorkTableScan: 15 16
 ExecEstimateCacheEntryOverheadBytes: 15 16 17 18 19
 ExecEvalAggOrderedTransDatum: 15 16 17 18 19
@@ -1072,6 +1081,7 @@ ExecFindMatchingSubPlans: 15 16 17 18 19
 ExecFindPartition: 15 16 17 18 19
 ExecFindRowMark: 15 16 17 18 19
 ExecForceStoreHeapTuple: 15 16 17 18 19
+ExecForceStoreMinimalTuple: 15 16 17 18 19
 ExecForeignScanEstimate: 15 16 17 18 19
 ExecForeignScanInitializeDSM: 15 16 17 18 19
 ExecForeignScanInitializeWorker: 15 16 17 18 19
@@ -1106,12 +1116,15 @@ ExecHashJoinInitializeWorker: 15 16 17 18 19
 ExecHashJoinReInitializeDSM: 15 16 17 18 19
 ExecHashJoinSaveTuple: 15 16 17 18 19
 ExecHashRetrieveInstrumentation: 15 16 17 18 19
+ExecHashTableDestroy: 15 16 17 18 19
 ExecHashTableDetach: 15 16 17 18 19
 ExecHashTableDetachBatch: 15 16 17 18 19
 ExecHashTableInsert: 15 16 17 18 19
 ExecHashTableReset: 15 16 17 18 19
 ExecHashTableResetMatchFlags: 15 16 17 18 19
+ExecIRDeleteTriggers: 15 16 17 18 19
 ExecIRInsertTriggers: 15 16 17 18 19
+ExecIRUpdateTriggers: 15 16 17 18 19
 ExecIncrementalSortEstimate: 15 16 17 18 19
 ExecIncrementalSortInitializeDSM: 15 16 17 18 19
 ExecIncrementalSortInitializeWorker: 15 16 17 18 19
@@ -1255,6 +1268,7 @@ ExecRelGenVirtualNotNull: 18 19
 ExecRelationIsTargetRelation: 15 16 17 18 19
 ExecRenameStmt: 15 16 17 18 19
 ExecRepack: 19
+ExecResetTupleTable: 15 16 17 18 19
 ExecRestrPos: 15 16 17 18 19
 ExecResultMarkPos: 15 16 17 18 19
 ExecResultRestrPos: 15 16 17 18 19
@@ -1449,6 +1463,7 @@ FreePageManagerGet: 15 16 17 18 19
 FreePageManagerInitialize: 15 16 17 18 19
 FreePageManagerPut: 15 16 17 18 19
 FreeQueryDesc: 15 16 17 18 19
+FreeSnapshotBuilder: 15 16 17 18 19
 FreeSpaceMapPrepareTruncateRel: 15 16 17 18 19
 FreeSpaceMapVacuum: 15 16 17 18 19
 FreeSpaceMapVacuumRange: 15 16 17 18 19
@@ -2266,6 +2281,7 @@ MultiXactSetNextMXact: 15 16 17 18 19
 MultiXactShmemInit: 15 16 17 18
 MultiXactShmemSize: 15 16 17 18
 MultirangeTypePGetDatum: 15 16 17 18 19
+NIFinishBuild: 15 16 17 18 19
 NIImportAffixes: 15 16 17 18 19
 NIImportDictionary: 15 16 17 18 19
 NISortAffixes: 15 16 17 18 19
@@ -2362,6 +2378,7 @@ PageIsPredicateLocked: 15 16 17 18 19
 PageIsVerified: 18 19
 PageIsVerifiedExtended: 15 16 17
 PageRepairFragmentation: 15 16 17 18 19
+PageRestoreTempPage: 15 16 17 18 19
 PageSetAllVisible: 15 16 17 18 19
 PageSetChecksum: 19
 PageSetChecksumInplace: 15 16 17 18
@@ -2389,6 +2406,7 @@ ParseConfigFp: 15 16 17 18 19
 ParseDateTime: 15 16 17 18 19
 ParseExplainOptionList: 18 19
 ParseExprKindName: 15 16 17 18 19
+ParseFuncOrColumn: 15 16 17 18 19
 ParseLongOption: 15 16 17 18 19
 ParsePrepareRecord: 15 16 17 18 19
 PartConstraintImpliedByRelConstraint: 15 16 17 18 19
@@ -2422,10 +2440,12 @@ PopOverrideSearchPath: 15 16
 PortalCleanup: 15 16 17 18 19
 PortalCreateHoldStore: 15 16 17 18 19
 PortalDefineQuery: 15 16 17 18 19
+PortalDrop: 15 16 17 18 19
 PortalErrorCleanup: 15 16 17 18 19
 PortalGetPrimaryStmt: 15 16 17 18 19
 PortalHashTableDeleteAll: 15 16 17 18 19
 PortalRun: 15 16 17 18 19
+PortalRunFetch: 15 16 17 18 19
 PortalSetResultFormat: 15 16 17 18 19
 PortalStart: 15 16 17 18 19
 PostPrepare_Inval: 15 16 17 18 19
@@ -2632,6 +2652,8 @@ RelationAssumeNewRelfilenode: 15
 RelationBuildPublicationDesc: 15 16 17 18 19
 RelationBuildRowSecurity: 15 16 17 18 19
 RelationBuildTriggers: 15 16 17 18 19
+RelationCacheInitFilePostInvalidate: 15 16 17 18 19
+RelationCacheInitFilePreInvalidate: 15 16 17 18 19
 RelationCacheInitFileRemove: 15 16 17 18 19
 RelationCacheInitialize: 15 16 17 18 19
 RelationCacheInitializePhase2: 15 16 17 18 19
@@ -2644,6 +2666,7 @@ RelationCloseSmgr: 15 16 17 18 19
 RelationCloseSmgrByOid: 15 16
 RelationCopyStorage: 15 16 17 18 19
 RelationCreateStorage: 15 16 17 18 19
+RelationDecrementReferenceCount: 15 16 17 18 19
 RelationDropStorage: 15 16 17 18 19
 RelationExtensionLockWaiterCount: 15 16 17 18 19
 RelationFindDeletedTupleInfoByIndex: 19
@@ -2708,12 +2731,13 @@ ReleaseAuxProcessResources: 15 16 17 18 19
 ReleaseBuffer: 15 16 17 18 19
 ReleaseBulkInsertStatePin: 15 16 17 18 19
 ReleaseCachedPlan: 15 16 17 18 19
+ReleaseCatCache: 15 16 17 18 19
 ReleaseCatCacheList: 15 16 17 18 19
 ReleaseCurrentSubTransaction: 15 16 17 18 19
 ReleaseCurrentSubTransaction_or_back: 15 16 17 18 19
 ReleaseDeletionLock: 15 16 17 18 19
 ReleaseExternalFD: 15 16 17 18 19
-ReleasePostmasterChildSlot: 15 16 17
+ReleasePostmasterChildSlot: 15 16 17 18 19
 ReleasePredicateLocks: 15 16 17 18 19
 ReleaseSavepoint: 15 16 17 18 19
 ReleaseSysCache: 15 16 17 18 19
@@ -2779,7 +2803,10 @@ ReorderBufferCommit: 15 16 17 18 19
 ReorderBufferCommitChild: 15 16 17 18 19
 ReorderBufferFinishPrepared: 15 16 17 18 19
 ReorderBufferForget: 15 16 17 18 19
+ReorderBufferFree: 15 16 17 18 19
 ReorderBufferFreeChange: 18 19
+ReorderBufferFreeRelids: 18 19
+ReorderBufferFreeTupleBuf: 18 19
 ReorderBufferGetCatalogChangesXacts: 16 17 18 19
 ReorderBufferGetInvalidations: 15 16 17 18 19
 ReorderBufferGetOldestTXN: 15 16 17 18 19
@@ -2792,6 +2819,8 @@ ReorderBufferQueueChange: 15 16 17 18 19
 ReorderBufferQueueMessage: 15 16 17 18 19
 ReorderBufferRememberPrepareInfo: 15 16 17 18 19
 ReorderBufferReturnChange: 15 16 17
+ReorderBufferReturnRelids: 15 16 17
+ReorderBufferReturnTupleBuf: 15 16 17
 ReorderBufferSetBaseSnapshot: 15 16 17 18 19
 ReorderBufferSetRestartPoint: 15 16 17 18 19
 ReorderBufferSkipPrepare: 15 16 17 18 19
@@ -2833,7 +2862,7 @@ ReplicationSlotsDropDBSlots: 15 16 17 18 19
 ReplicationSlotsShmemInit: 15 16 17 18
 ReplicationSlotsShmemSize: 15 16 17 18
 ReportApplyConflict: 18 19
-ReportBackgroundWorkerExit: 15 16 17
+ReportBackgroundWorkerExit: 15 16 17 18 19
 ReportBackgroundWorkerPID: 15 16 17 18 19
 ReportChangedGUCOptions: 15 16 17 18 19
 RequestAddinShmemSpace: 15 16 17 18 19
@@ -2888,8 +2917,11 @@ ResourceOwnerEnlargeRelationRefs: 15 16
 ResourceOwnerEnlargeSnapshots: 15 16
 ResourceOwnerEnlargeTupleDescs: 15 16
 ResourceOwnerForget: 17 18 19
+ResourceOwnerForgetAioHandle: 18 19
 ResourceOwnerForgetBuffer: 15 16 17 18 19
 ResourceOwnerForgetBufferIO: 16 17 18 19
+ResourceOwnerForgetCatCacheListRef: 15 16
+ResourceOwnerForgetCatCacheRef: 15 16
 ResourceOwnerForgetCryptoHash: 15 16
 ResourceOwnerForgetDSM: 15 16
 ResourceOwnerForgetFile: 15 16
@@ -2897,6 +2929,9 @@ ResourceOwnerForgetHMAC: 15 16
 ResourceOwnerForgetJIT: 15 16
 ResourceOwnerForgetLock: 15 16 17 18 19
 ResourceOwnerForgetPlanCacheRef: 15 16
+ResourceOwnerForgetRelationRef: 15 16
+ResourceOwnerForgetSnapshot: 15 16
+ResourceOwnerForgetTupleDesc: 15 16
 ResourceOwnerGetParent: 15 16 17 18 19
 ResourceOwnerNewParent: 15 16 17 18 19
 ResourceOwnerRelease: 15 16 17 18 19
@@ -2998,6 +3033,7 @@ SPI_finish: 15 16 17 18 19
 SPI_fname: 15 16 17 18 19
 SPI_fnumber: 15 16 17 18 19
 SPI_freeplan: 15 16 17 18 19
+SPI_freetuple: 15 16 17 18 19
 SPI_freetuptable: 15 16 17 18 19
 SPI_getargcount: 15 16 17 18 19
 SPI_getargtypeid: 15 16 17 18 19
@@ -3011,6 +3047,7 @@ SPI_inside_nonatomic_context: 15 16 17 18 19
 SPI_is_cursor_plan: 15 16 17 18 19
 SPI_keepplan: 15 16 17 18 19
 SPI_palloc: 15 16 17 18 19
+SPI_pfree: 15 16 17 18 19
 SPI_plan_get_cached_plan: 15 16 17 18 19
 SPI_plan_get_plan_sources: 15 16 17 18 19
 SPI_plan_is_valid: 15 16 17 18 19
@@ -3472,6 +3509,7 @@ UnpinPortal: 15 16 17 18 19
 UnregisterExprContextCallback: 15 16 17 18 19
 UnregisterResourceReleaseCallback: 15 16 17 18 19
 UnregisterSnapshot: 15 16 17 18 19
+UnregisterSnapshotFromOwner: 15 16 17 18 19
 UnregisterSubXactCallback: 15 16 17 18 19
 UnregisterXactCallback: 15 16 17 18 19
 UpdateActiveSnapshotCommandId: 15 16 17 18 19
@@ -3835,6 +3873,7 @@ add_new_column_to_pathtarget: 15 16 17 18 19
 add_new_columns_to_pathtarget: 15 16 17 18 19
 add_nulling_relids: 16 17 18 19
 add_other_rels_to_query: 15 16 17 18 19
+add_partial_path: 15 16 17 18 19
 add_partial_path_precheck: 15 16 17 18 19
 add_path: 15 16 17 18 19
 add_path_precheck: 15 16 17 18 19
@@ -4029,6 +4068,7 @@ bms_intersect: 15 16 17 18 19
 bms_is_empty: 15 16 17 18 19
 bms_is_member: 15 16 17 18 19
 bms_is_subset: 15 16 17 18 19
+bms_join: 15 16 17 18 19
 bms_make_singleton: 15 16 17 18 19
 bms_member_index: 15 16 17 18 19
 bms_membership: 15 16 17 18 19
@@ -4062,6 +4102,7 @@ brinRevmapTerminate: 15 16 17 18 19
 brinSetHeapBlockItemptr: 15 16 17 18 19
 brin_build_desc: 15 16 17 18 19
 brin_can_do_samepage_update: 15 16 17 18 19
+brin_copy_tuple: 15 16 17 18 19
 brin_deform_tuple: 15 16 17 18 19
 brin_desc: 15 16 17 18 19
 brin_doinsert: 15 16 17 18 19
@@ -4316,7 +4357,7 @@ close_lo_relation: 15 16 17 18 19
 close_tsvector_parser: 15 16 17 18 19
 closerel: 15 16 17 18 19
 cluster: 15 16 17 18
-cluster_rel: 15 16 17
+cluster_rel: 15 16 17 19
 coerce_null_to_domain: 15 16 17 18 19
 coerce_to_boolean: 15 16 17 18 19
 coerce_to_common_type: 15 16 17 18 19
@@ -4673,6 +4714,7 @@ enable_timeout_every: 15 16 17 18 19
 enable_timeouts: 15 16 17 18 19
 encrypt_password: 15 16 17 18 19
 end_MultiFuncCall: 15 16 17 18 19
+end_heap_rewrite: 15 16 17 18 19
 end_tup_output: 15 16 17 18 19
 enforce_generic_type_consistency: 15 16 17 18 19
 enlargeStringInfo: 15 16 17 18 19
@@ -4914,15 +4956,19 @@ format_procedure_parts: 15 16 17 18 19
 format_type_be: 15 16 17 18 19
 format_type_extended: 15 16 17 18 19
 format_type_with_typemod: 15 16 17 18 19
+freeGISTstate: 15 16 17 18 19
 freeGinBtreeStack: 15 16 17 18 19
 freeHyperLogLog: 15 16 17 18 19
 freeJsonLexContext: 17 18 19
 free_attrmap: 15 16 17 18 19
 free_attstatsslot: 15 16 17 18 19
 free_auth_file: 16 17 18 19
+free_chromo: 15 16 17 18 19
 free_conversion_map: 15 16 17 18 19
+free_edge_table: 15 16 17 18 19
 free_object_addresses: 15 16 17 18 19
 free_parsestate: 15 16 17 18 19
+free_pool: 15 16 17 18 19
 fsm_get_avail: 15 16 17 18 19
 fsm_get_max_avail: 15 16 17 18 19
 fsm_rebuild_page: 15 16 17 18 19
@@ -5401,6 +5447,7 @@ ginadjustmembers: 15 16 17 18 19
 ginbuild: 15 16 17 18 19
 ginbuildempty: 15 16 17 18 19
 gincostestimate: 15 16 17 18 19
+ginendscan: 15 16 17 18 19
 gingetbitmap: 15 16 17 18 19
 gininsert: 15 16 17 18 19
 ginoptions: 15 16 17 18 19
@@ -5454,6 +5501,7 @@ gistgetbitmap: 15 16 17 18 19
 gistgettuple: 15 16 17 18 19
 gistinitpage: 15 16 17 18 19
 gistinsert: 15 16 17 18 19
+gistjoinvector: 15 16 17 18 19
 gistnospace: 15 16 17 18 19
 gistoptions: 15 16 17 18 19
 gistpenalty: 15 16 17 18 19
@@ -5534,6 +5582,7 @@ hash_combine64: 15 16 17 18 19
 hash_combine: 15 16 17 18 19
 hash_create: 15 16 17 18 19
 hash_desc: 15 16 17 18 19
+hash_destroy: 15 16 17 18 19
 hash_estimate_size: 15 16 17 18 19
 hash_freeze: 15 16 17 18 19
 hash_get_num_entries: 15 16 17 18 19
@@ -6248,6 +6297,7 @@ makeVacuumRelation: 15 16 17 18 19
 makeVar: 15 16 17 18 19
 makeVarFromTargetEntry: 15 16 17 18 19
 makeWholeRowVar: 15 16 17 18 19
+make_SAOP_expr: 18 19
 make_agg: 15 16 17 18 19
 make_and_qual: 15 16 17 18 19
 make_andclause: 15 16 17 18 19
@@ -6458,6 +6508,7 @@ pa_stream_abort: 16 17 18 19
 pa_switch_to_partial_serialize: 16 17 18 19
 pa_unlock_stream: 16 17 18 19
 pa_unlock_transaction: 16 17 18 19
+pa_xact_finish: 16 17 18 19
 pairingheap_add: 15 16 17 18 19
 pairingheap_allocate: 15 16 17 18 19
 pairingheap_first: 15 16 17 18 19
@@ -6474,6 +6525,7 @@ palloc_mul: 15 16 17 18 19
 palloc_mul_extended: 15 16 17 18 19
 parallel_vacuum_bulkdel_all_indexes: 15 16 17 18 19
 parallel_vacuum_cleanup_all_indexes: 15 16 17 18 19
+parallel_vacuum_end: 15 16 17 18 19
 parallel_vacuum_get_dead_items: 15 16 17 18 19
 parallel_vacuum_main: 15 16 17 18 19
 parallel_vacuum_propagate_shared_delay_params: 19
@@ -6494,6 +6546,7 @@ parse_int: 15 16 17 18 19
 parse_jsonb_index_flags: 15 16 17 18 19
 parse_real: 15 16 17 18 19
 parse_scram_secret: 15 16 17 18 19
+parse_sub_analyze: 15 16 17 18 19
 parse_tar_compress_algorithm: 19
 parse_tsquery: 15 16 17 18 19
 parserOpenTable: 15 16 17 18 19
@@ -6518,6 +6571,7 @@ path_is_safe_for_extraction: 15 16 17 18 19
 pathkeys_contained_in: 15 16 17 18 19
 pathkeys_count_contained_in: 15 16 17 18 19
 pchomp: 15 16 17 18 19
+pclose_check: 15 16 17 18 19
 per_MultiFuncCall: 15 16 17 18 19
 performDeletion: 15 16 17 18 19
 performMultipleDeletions: 15 16 17 18 19
@@ -6690,6 +6744,7 @@ pg_foreign_data_wrapper_ownercheck: 15
 pg_foreign_server_aclcheck: 15
 pg_foreign_server_aclmask: 15
 pg_foreign_server_ownercheck: 15
+pg_freeaddrinfo_all: 15 16 17 18 19
 pg_fsync: 15 16 17 18 19
 pg_fsync_no_writethrough: 15 16 17 18 19
 pg_fsync_writethrough: 15 16 17 18 19
@@ -6803,6 +6858,7 @@ pg_parse_json_or_ereport: 15 16 17 18 19
 pg_parse_json_or_errsave: 16 17 18 19
 pg_parse_query: 15 16 17 18 19
 pg_plan_queries: 15 16 17 18 19
+pg_plan_query: 15 16 17 18 19
 pg_popcount32: 15 16 17 18 19
 pg_popcount64: 15 16 17 18 19
 pg_popcount: 15 16 17 18 19
@@ -6996,6 +7052,7 @@ pgaio_io_perform_synchronously: 18 19
 pgaio_io_process_completion: 18 19
 pgaio_io_register_callbacks: 18 19
 pgaio_io_release: 18 19
+pgaio_io_release_resowner: 18 19
 pgaio_io_reopen: 18 19
 pgaio_io_set_flag: 18 19
 pgaio_io_set_handle_data_32: 18 19
@@ -8413,6 +8470,7 @@ statext_is_kind_built: 15 16 17 18 19
 statext_mcv_build: 15 16 17 18 19
 statext_mcv_deserialize: 15 16 17 18 19
 statext_mcv_free: 19
+statext_mcv_import: 19
 statext_mcv_load: 15 16 17 18 19
 statext_mcv_serialize: 15 16 17 18 19
 statext_ndistinct_build: 15 16 17 18 19
@@ -8454,11 +8512,12 @@ sts_initialize: 15 16 17 18 19
 sts_parallel_scan_next: 15 16 17 18 19
 sts_puttuple: 15 16 17 18 19
 sts_reinitialize: 15 16 17 18 19
+subquery_planner: 15 16 17 18 19
 substitute_path_macro: 18 19
 superuser: 15 16 17 18 19
 superuser_arg: 15 16 17 18 19
 surrogate_pair_to_codepoint: 15 16 17 18 19
-syncrep_scanner_finish: 15 16 17
+syncrep_scanner_finish: 15 16 17 18 19
 syncrep_scanner_init: 15 16 17 18 19
 syncrep_yyerror: 15 16 17 18 19
 syncrep_yylex: 15 16 17 18 19
@@ -8470,6 +8529,8 @@ systable_endscan_ordered: 15 16 17 18 19
 systable_getnext: 15 16 17 18 19
 systable_getnext_ordered: 15 16 17 18 19
 systable_inplace_update_begin: 15 16 17 18 19
+systable_inplace_update_cancel: 15 16 17 18 19
+systable_inplace_update_finish: 15 16 17 18 19
 systable_recheck_tuple: 15 16 17 18 19
 t_isalnum: 16 17 18 19
 t_isalnum_cstr: 16 17 18 19
@@ -8715,6 +8776,7 @@ tuplehash_stat: 15 16 17 18 19
 tuplesort_attach_shared: 15 16 17 18 19
 tuplesort_begin_datum: 15 16 17 18 19
 tuplesort_begin_heap: 15 16 17 18 19
+tuplesort_end: 15 16 17 18 19
 tuplesort_estimate_shared: 15 16 17 18 19
 tuplesort_get_stats: 15 16 17 18 19
 tuplesort_getdatum: 15 16 17 18 19
@@ -8799,7 +8861,9 @@ unicode_utf8len: 17 18 19
 unpack_sql_state: 15 16 17 18 19
 unregister_ENR: 15 16 17 18 19
 untransformRelOptions: 15 16 17 18 19
+updateAclDependencies: 15 16 17 18 19
 updateClosestMatch: 16 17 18 19
+updateInitAclDependencies: 17 18 19
 updateTargetListEntry: 15 16 17 18 19
 update_controlfile: 15 16 17 18 19
 update_default_partition_oid: 15 16 17 18 19
@@ -8808,6 +8872,7 @@ update_placeholder_eval_levels: 15
 update_spins_per_delay: 15 16 17 18 19
 utf8_to_unicode: 15 16 17 18 19
 vac_cleanup_one_index: 15 16 17 18 19
+vac_close_indexes: 15 16 17 18 19
 vac_estimate_reltuples: 15 16 17 18 19
 vac_max_items_to_alloc_size: 15 16
 vac_open_indexes: 15 16 17 18 19
