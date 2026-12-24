@@ -30,12 +30,14 @@ test "an operator finds its function" {
 test "custom SQL comes after what it requires, from the source and from files" {
     let files: Map<str, str> = Map.new()
     files.insert("sql/v.sql", "-- @pg.only(max: 17)\nSELECT 17;\n-- @pg.end\nCREATE VIEW v AS SELECT z();\n")
-    let s = sql_of("namespace geo\n@pg.sql_file(\"sql/v.sql\", requires: [z])\n@pg.sql(name: \"t\", creates: [table: \"t\"], \"\"\"\n    CREATE TABLE t ();\n    \"\"\")\n@pg.fn pub fn z() -> i32 { 1 }", files)
+    let s = sql_of("namespace geo\n@pg.sql_file(\"sql/v.sql\", requires: [\"z\"])\n@pg.sql(name: \"t\", creates: [table: \"t\"], \"\"\"\n    CREATE TABLE t ();\n    \"\"\")\n@pg.fn pub fn z() -> i32 { 1 }", files)
     assert s.contains("CREATE TABLE t ();") && !s.contains("SELECT 17")
     assert (s.find("z()") ?? 0) < (s.find("CREATE VIEW") ?? 0)
 }
 test "mistakes have the place of what is wrong" {
-    std.test.expect(sql_for("\n@pg.fn(requires: [nothing]) pub fn a() { }"), "src/geo.blood:3:29: nothing is called `nothing` [PG0303]")
+    std.test.expect(sql_for("\n@pg.fn(requires: [nothing]) pub fn a() { }"), "src/geo.blood:3:19: nothing is called `nothing` [PG0303]")
+    std.test.expect(sql_for("\n@pg.sql(name: \"tables\", \"SELECT 1;\")\n@pg.fn(requires: [\"tabels\"]) pub fn a() { }"), "src/geo.blood:4:19: nothing is called `tabels`. Did you mean `tables`? [PG0303]")
+    assert sql_for("@pg.fn(requires: [1]) pub fn a() { }").starts_with("src/geo.blood:2:19: `requires` lists names")
     assert sql_for("@pg.fn pub fn a(p: point) { }").starts_with("src/geo.blood:2:20: ")
 }
 test "types, contexts and NULL" {

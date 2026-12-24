@@ -66,9 +66,13 @@ pub fn Reader.resolve(r: Reader, i: source.Item, name: str) -> str {
     let near = "${i.namespace_}.$name"
     if r.paths.contains(near) { near } else { name.clone() }
 }
-pub fn Reader.names(r: Reader, i: source.Item, n: source.Note, key: str) -> Vec<str> {
-    let out: Vec<str> = []
-    if n.get(key) is .Some(.List(all)) { for a in all { if a.value is .Name(w) { out.push(r.resolve(i, w)) } } }
+/// What `requires` lists, each with its place.
+pub fn Reader.needed(mut r: Reader, i: source.Item, n: source.Note) -> Vec<(str, At)> {
+    let out: Vec<(str, At)> = []
+    if n.get("requires") is .Some(.List(all)) { for a in all { match a.value {
+        .Name(w) | .Text(w) => out.push((r.resolve(i, w), at_span(a.span)))
+        _ => r.problems.push(Problem { code: source.UNFIT, at: at_span(a.span), why: "`requires` lists names: of functions and types of yours, and of other blocks of SQL" })
+    } } }
     out
 }
 
@@ -101,7 +105,7 @@ pub fn Reader.add_function(mut r: Reader, i: source.Item, n: source.Note, name: 
     out.name = name.clone()
     if !n.text("name").is_empty() { out.name = n.text("name") }
     if !n.text("schema").is_empty() { out.schema = n.text("schema") }
-    out.after = r.names(i, n, "requires")
+    out.after = r.needed(i, n)
     r.out.push(out)
 }
 
@@ -162,7 +166,7 @@ priv fn Reader.custom(mut r: Reader, i: source.Item, n: source.Note, text: str) 
     } }
     let e = r.entity(i, .Custom(Custom { text: dedent(body), creates, position }))
     e.name = ""
-    e.after = r.names(i, n, "requires")
+    e.after = r.needed(i, n)
     r.out.push(e)
 }
 
@@ -193,6 +197,6 @@ priv fn Reader.own_type(mut r: Reader, i: source.Item, n: source.Note) {
     let e = r.entity(i, what)
     e.name = type_name(i, n)
     if !n.text("schema").is_empty() { e.schema = n.text("schema") }
-    e.after = r.names(i, n, "requires")
+    e.after = r.needed(i, n)
     r.out.push(e)
 }

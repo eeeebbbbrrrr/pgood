@@ -108,7 +108,7 @@ pub fn Reader.aggregate(mut r: Reader, i: source.Item, n: source.Note) {
     let e = r.entity(i, .Aggregate(a))
     e.name = type_name(i, n)
     if !n.text("schema").is_empty() { e.schema = n.text("schema") }
-    e.after = r.names(i, n, "requires")
+    e.after = r.needed(i, n)
     r.out.push(e)
 }
 priv fn aggregate_symbol(path: str) -> str { "pgood_aggregate_${joined_name(path)}" }

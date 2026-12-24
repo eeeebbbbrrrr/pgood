@@ -4,5 +4,9 @@ namespace wrong
 @pg.fn(name: "a") pub fn b() { }
 @pg.fn(requires: [nothing]) pub fn c() { }
 
+@pg.sql(name: "tables", "CREATE TABLE one (i int);")
+@pg.fn(requires: ["tabels"]) pub fn d() { }
+
 // check src/wrong.blood:4:19: two items make function a() [PG0302]
-// check src/wrong.blood:5:29: nothing is called `nothing` [PG0303]
+// check src/wrong.blood:5:19: nothing is called `nothing` [PG0303]
+// check src/wrong.blood:8:19: nothing is called `tabels`. Did you mean `tables`? [PG0303]

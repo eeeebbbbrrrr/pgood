@@ -93,7 +93,8 @@ priv fn Plan.not_builtin(mut p: Plan, e: Entity, name: str) {
 priv fn operator_key(schema: str, op: str, left: str, right: str) -> str { "operator ${operator_name(schema, op)} (${if left.is_empty() { "NONE" } else { folded(left) }}, ${folded(right)})" }
 
 /// A path as the author wrote it: an item of the same namespace, a full path, or the name of custom SQL.
-priv fn Plan.find(mut p: Plan, e: Entity, name: str) -> Option<str> {
+priv fn Plan.find(mut p: Plan, e: Entity, name: str) -> Option<str> { p.find_at(e, name, e.at) }
+priv fn Plan.find_at(mut p: Plan, e: Entity, name: str, at: At) -> Option<str> {
     let near = "${namespace_of(e.path)}$name"
     if p.paths.contains(near) { return .Some(near) }
     if p.paths.contains(name) { return .Some(name.clone()) }
@@ -101,8 +102,12 @@ priv fn Plan.find(mut p: Plan, e: Entity, name: str) -> Option<str> {
     for k in p.paths.keys() { if k.ends_with(".$name") { found.push(k.clone()) } }
     if found.len() == 1 { return .Some(found[0].clone()) }
     found.sort()
-    if found.is_empty() { p.wrong("PG0303", e.at, "nothing is called `$name`") }
-    else { p.wrong("PG0304", e.at, "`$name` can mean ${std.text.join(found, " or ")}: write the whole path") }
+    if found.is_empty() {
+        let near = [if name.contains(".") { k.clone() } else { k[namespace_of(k).len()..k.len()].clone() } for k in p.paths.keys() if k != e.path]
+        near.sort()
+        p.wrong("PG0303", at, "nothing is called `$name`${source.nearest(name, near)}")
+    }
+    else { p.wrong("PG0304", at, "`$name` can mean ${std.text.join(found, " or ")}: write the whole path") }
     .None
 }
 priv fn namespace_of(path: str) -> str { let dot = path.rfind(".") catch { _ => return "" }; path[0..dot + 1].clone() }
@@ -141,7 +146,7 @@ priv fn Plan.type_text(mut p: Plan, at: At, t: Type, support: str, mut needs: Ve
 
 priv fn Plan.node(mut p: Plan, all: Vec<Entity>, e: Entity, move n: Node) {
     if !e.schema.is_empty() && !(e.what is .Schema { .. }) { n.needs.push(Need { name: "schema ${e.schema}", lost: "no @pg.schema makes `${e.schema}`" }) }
-    for name in e.after { if p.find(e, name) is .Some(path) { if path != e.path { n.needs.push(Need { name: "item $path", lost: "`$path` makes no SQL" }) } } }
+    for (name, at) in e.after { if p.find_at(e, name, at) is .Some(path) { if path != e.path { n.needs.push(Need { name: "item $path", lost: "`$path` makes no SQL" }) } } }
     n.gives.push("item ${e.path}")
     p.nodes.push(n)
 }

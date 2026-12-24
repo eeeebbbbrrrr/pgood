@@ -16,7 +16,7 @@ pub struct Entity {
     /// The SQL name. Casts, classes and custom SQL have none.
     pub name: str = ""
     /// Paths of items that must come first.
-    pub after: Vec<str> = []
+    pub after: Vec<(str, At)> = []
     pub what: What
 }
 

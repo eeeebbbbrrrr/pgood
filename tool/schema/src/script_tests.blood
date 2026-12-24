@@ -11,7 +11,7 @@ priv fn simple(line: u32, path: str, name: str, args: Vec<Arg>, returns: Type) -
 }
 priv fn block(line: u32, path: str, text: str, after: Vec<str>) -> Entity {
     let e = entity(line, path, "", .Custom(Custom { text: text.clone() }))
-    e.after = after.clone()
+    e.after = [(n.clone(), at(line)) for n in after]
     e
 }
 priv fn told(x: Extension, all: Vec<Entity>) -> str {
@@ -519,6 +519,7 @@ test "a type that uses itself through its own functions is a cycle" {
 }
 test "names that lead nowhere, or to two items" {
     assert told(ext(), [block(4, "geo.a", "SELECT 1;", ["b"])]) == "error[PG0303]: src/geo.blood:4: nothing is called `b`"
+    assert told(ext(), [block(1, "geo.tables", "SELECT 1;", []), block(4, "geo.a", "SELECT 1;", ["tabels"])]).ends_with("nothing is called `tabels`. Did you mean `tables`?")
     assert told(ext(), [block(1, "geo.x.b", "SELECT 1;", []), block(2, "geo.y.b", "SELECT 1;", []), block(4, "geo.a", "SELECT 1;", ["b"])]) == "error[PG0304]: src/geo.blood:4: `b` can mean geo.x.b or geo.y.b: write the whole path"
     assert told(ext(), [block(1, "geo.x.b", "SELECT 1;", []), block(2, "geo.b", "SELECT 1;", []), block(4, "geo.a", "SELECT 1;", ["b"])]).contains("geo.a")
 }
