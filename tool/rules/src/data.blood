@@ -53,12 +53,14 @@ pub fn write_contracts(all: Vec<Contracts>) -> str {
         for c in v.claims {
             if !is_worth_a_line(c) { continue }
             let k = c.clone()
+            k.majors = []
             k.callers = []
             for i in 0..k.params.len() { k.params[i].c_type = "" }
             add(mut functions, "${c.function} ${c.header}", std.json.encode(k), major)
         }
         for c in v.callbacks {
             let k = c.clone()
+            k.majors = []
             k.calls = .None
             k.called_at = []
             k.implemented_by = []

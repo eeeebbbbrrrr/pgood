@@ -217,7 +217,7 @@ What SQL can hand to a function and take back: arrays, rows, sets, custom types 
 
 **Exit:** every function that `contrib`, `src/pl` and `src/test/modules` use has a contract that was read from the C source, in five majors. Every other one says that its contract is inferred, or is only in `pgsys` (R14). `pgood show` states what each item owns, requires and does not check. Dropped: "zero unreviewed". Reading thousands of functions that no extension calls would hold back those that all of them call.
 
-**State: under way.** [`rules/reviewed.jsonl`](../../rules/) has 2,864 answers for 1,997 functions, and 2,458 of them are whole contracts that somebody read from the C code. All 1,290 functions that `contrib`, `src/pl` and `src/test/modules` use have one, on each major and in both minors of it that we read (07 §8.4). Of the 420 macros that they use, 374 have a contract that is inferred, and says so. `pgood show NAME` says what an item owns, needs and does not check. Audits found that 7 of 100 whole answers were unsafe, and 18 of 50 inferred contracts (07 §8). What inference leaves open is marked `OPEN` in the comments of `pgapi`, and what it cannot give is raw in `pgsys`. `pgood show` also says what to write in place of a macro that is not bound (BINDINGS-W14).
+**State: done.** [`rules/reviewed.jsonl`](../../rules/) has 3,283 answers for 2,240 functions and macros, and 2,877 of them are whole contracts that somebody read from the C code. All 1,290 functions and 420 macros that `contrib`, `src/pl` and `src/test/modules` use have one, on each major and in both minors of it that we read (07 §8.4). `pgood show NAME` says what an item owns, needs and does not check. Audits found that 7 of 100 whole answers were unsafe, and 18 of 50 inferred contracts (07 §8). What inference leaves open is marked `OPEN` in the comments of `pgapi`, and what it cannot give is raw in `pgsys`. `pgood show` also says what to write in place of a macro that is not bound (BINDINGS-W14).
 
 ### M7. Complete first implementation
 
@@ -246,7 +246,7 @@ That is: triggers, workers, shared memory, WAL and row writes, caches, planner t
 ### Order of work
 
 1. What the milestones above left open and authors would meet first: queries (API-4), procedures that commit (API-4b) and settings (API-5) are done.
-2. The contracts that inference leaves open (M6). The functions that extensions use most have answers. This is most of the work that is left.
+2. The contracts that inference leaves open, for functions that no extension in Postgres's tree calls (after M6). They say `OPEN` or are raw.
 3. A first release, when the maintainer wants one.
 4. The other safe APIs (M8).
 
@@ -255,10 +255,10 @@ That is: triggers, workers, shared memory, WAL and row writes, caches, planner t
 ```text
 AR-1 → RUNTIME-W1 → ... → CODEGEN-W5 → TOOLING-9 → TOOLING-11       done
       → RULES-W13 → API-23 → RULES-W6, W7 → API-3 → API-6, API-21   done (callbacks)
-      → RULES-W2 → RULES-W9 → RULES-W10 (M6) → TOOLING-21           open: RULES-W10
+      → RULES-W2 → RULES-W9 → RULES-W10 (M6) → TOOLING-21           done
 ```
 
-**RULES-W10 is the largest item by volume**, and what is left of the critical path. Drafting by agents measured 11.3% wrong, 3.1% after one refuter (07 §9.1), which is why inference (RULES-W13) came first: it decides how much is left to draft.
+**RULES-W10 was the largest item by volume.** Drafting by agents measured 11.3% wrong, 3.1% after one refuter (07 §9.1), which is why inference (RULES-W13) came first: it decides how much is left to draft.
 
 ## 5. Risks
 

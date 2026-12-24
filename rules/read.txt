@@ -1,5 +1,16 @@
 AARR_DIMS	src/include/utils/array.h	AARR_DIMS	6c01c43efdfc 15 16 17 18 19
 AARR_LBOUND	src/include/utils/array.h	AARR_LBOUND	635914dd09ae 15 16 17 18 19
+AGGKIND_IS_ORDERED_SET	src/include/catalog/pg_aggregate_d.h	AGGKIND_IS_ORDERED_SET	23516df39c69 15 16 17 18 19
+ARRPTR	src/include/tsearch/ts_type.h	ARRPTR	c09f439ae4a5 15 16 17 18 19
+ARR_DATA_OFFSET	src/include/utils/array.h	ARR_DATA_OFFSET	b1a0611b3dcf 15 16 17 18 19
+ARR_DATA_PTR	src/include/utils/array.h	ARR_DATA_PTR	657487b557ef 15 16 17 18 19
+ARR_DIMS	src/include/utils/array.h	ARR_DIMS	68ab9976c932 15 16 17 18 19
+ARR_ELEMTYPE	src/include/utils/array.h	ARR_ELEMTYPE	9d53c7d44e72 15 16 17 18 19
+ARR_HASNULL	src/include/utils/array.h	ARR_HASNULL	62226c28156f 15 16 17 18 19
+ARR_LBOUND	src/include/utils/array.h	ARR_LBOUND	8a7f534c052b 15 16 17 18 19
+ARR_NDIM	src/include/utils/array.h	ARR_NDIM	cb8fa794194b 15 16 17 18 19
+ARR_NULLBITMAP	src/include/utils/array.h	ARR_NULLBITMAP	2575b37f91e0 19	f4fbceaa17b6 15 16 17 18
+ARR_OVERHEAD_NONULLS	src/include/utils/array.h	ARR_OVERHEAD_NONULLS	06dda0f9c07e 15 16 17 18 19
 AbortCurrentTransaction	src/backend/access/transam/xact.c	AbortCurrentTransaction	87347f0ecf28 15 16	d193a956f71a 17 18 19
 AcceptInvalidationMessages	src/backend/replication/logical/worker.c	LogicalRepApplyLoop	0d2c2eab8b2f 17 18	23f52c1f8d37 16	7841ca5e6725 19	dbd677905655 15
 AcceptInvalidationMessages	src/backend/utils/cache/inval.c	AcceptInvalidationMessages	f1188c9761be 15 16 17 18 19
@@ -34,14 +45,24 @@ AtEOXact_GUC	src/backend/utils/misc/guc.c	AtEOXact_GUC	09b48c123dd8 16 17 18	4eb
 AtEOXact_GUC	src/backend/utils/misc/guc.c	NewGUCNestLevel	9f235cf1666a 15 16 17 18 19
 AtEOXact_MultiXact	src/backend/access/transam/multixact.c	AtEOXact_MultiXact	764b8c38cebc 17 18 19	9e742b9afe77 15	da0d1d14d9f6 16
 AtEOXact_MultiXact	src/backend/access/transam/xact.c	CommitTransaction	16cd25c86b86 16	178bdcefa0c0 15	3e6ae70b6670 16	4c15b6c5aa98 19	57ec8e4efb8c 18	7e87454e891c 18	e34bd690367a 17	ec961b0b6bd8 15	fd05bc3cfa32 17
+AttributeNumberIsValid	src/include/access/attnum.h	AttributeNumberIsValid	6b0f1090e649 15 16 17 18 19
 AuxiliaryPidGetProc	src/backend/storage/lmgr/proc.c	AuxiliaryPidGetProc	0c3a7f95d231 15 16 17 18 19
-BITMAPLEN	src/include/access/htup_details.h	BITMAPLEN	0f1465c40115 18 19
+BITMAPLEN	src/include/access/htup_details.h	BITMAPLEN	0f1465c40115 18 19	62570e18a63b 15 16 17
+BMPG_MASK	src/include/access/hash.h	BMPG_MASK	23c2de637837 15 16 17 18 19
+BMPG_SHIFT	src/include/access/hash.h	BMPG_SHIFT	a7d19bffafec 15 16 17 18 19
 BMR_REL	src/include/storage/bufmgr.h	BMR_REL	1e97e19b9bfa 19	34c10bf90d6f 16 17 18
 BMR_SMGR	src/include/storage/bufmgr.h	BMR_SMGR	3b78b8de24dc 16 17 18	435bd8254bd9 19
+BTMaxItemSize	src/include/access/nbtree.h	BTMaxItemSize	328cfe70b72d 16 17	95a531850ced 15
+BTMaxItemSizeNoHeapTid	src/include/access/nbtree.h	BTMaxItemSizeNoHeapTid	3d2c80f5fd1e 15 16 17
 BTPageGetDeleteXid	src/include/access/nbtree.h	BTPageGetDeleteXid	e8fda64ac648 15 16 17 18 19
+BTPageGetMeta	src/include/access/nbtree.h	BTPageGetMeta	8e5b6ce4bcab 15 16 17 18 19
+BTPageGetMeta	src/include/storage/bufpage.h	PageGetContents	438520f3ae53 15	d2a9222cc152 16 17 18 19
+BTPageGetOpaque	src/include/access/nbtree.h	BTPageGetOpaque	0e7484283f60 15 16 17 18 19
+BTPageGetOpaque	src/include/storage/bufpage.h	PageGetSpecialPointer	392e2b81317e 16 17	7de2ed3a0eda 15	c7f1858a5590 18 19
 BTreeTupleGetDownLink	src/include/access/nbtree.h	BTreeTupleGetDownLink	f640f1e58053 15 16 17 18 19
 BTreeTupleGetHeapTID	src/include/access/nbtree.h	BTreeTupleGetHeapTID	8b8400037f04 15 16 17 18 19
 BTreeTupleGetMaxHeapTID	src/include/access/nbtree.h	BTreeTupleGetMaxHeapTID	9ca86ba92624 15 16 17 18 19
+BTreeTupleGetNAtts	src/include/access/nbtree.h	BTreeTupleGetNAtts	1accaff97921 15 16 17 18 19
 BTreeTupleGetNPosting	src/include/access/nbtree.h	BTreeTupleGetNPosting	38fa1ae4baa3 15 16 17 18 19
 BTreeTupleGetPosting	src/include/access/nbtree.h	BTreeTupleGetPosting	6aa9c1c4118c 15 16 17 18 19
 BTreeTupleGetPostingN	src/include/access/nbtree.h	BTreeTupleGetPostingN	a5a185bf7090 15 16 17 18 19
@@ -49,6 +70,8 @@ BTreeTupleGetPostingOffset	src/include/access/nbtree.h	BTreeTupleGetPostingOffse
 BTreeTupleGetTopParent	src/include/access/nbtree.h	BTreeTupleGetTopParent	5d0c87e3177e 15 16 17 18 19
 BTreeTupleIsPivot	src/include/access/nbtree.h	BTreeTupleIsPivot	3e4423d7ea12 15 16 17 18 19
 BTreeTupleIsPosting	src/include/access/nbtree.h	BTreeTupleIsPosting	0401db9fdc91 15 16 17 18 19
+BUF_STATE_GET_REFCOUNT	src/include/storage/buf_internals.h	BUF_STATE_GET_REFCOUNT	09452a6ee4c0 19	a0d0502edb15 15 16 17 18
+BUF_STATE_GET_USAGECOUNT	src/include/storage/buf_internals.h	BUF_STATE_GET_USAGECOUNT	4c032eebb142 15 16 17 18	db9c673cb888 19
 BackendPidGetProc	src/backend/storage/ipc/procarray.c	BackendPidGetProc	9c7d1359493b 15 16 17 18 19
 BackendPidGetProcWithLock	src/backend/storage/ipc/procarray.c	BackendPidGetProcWithLock	738ea45e3751 15 16 17 18 19
 BackendXidGetPid	src/backend/storage/ipc/procarray.c	BackendXidGetPid	ce137f4895ef 17 18 19	fc44a15c7c60 15 16
@@ -67,20 +90,23 @@ BeginInternalSubTransaction	src/backend/access/transam/xact.c	BeginInternalSubTr
 BlessTupleDesc	src/backend/executor/execTuples.c	BlessTupleDesc	13289e70f2e6 15 16 17 18	1723de9c2ab4 19
 BlessTupleDesc	src/backend/utils/cache/typcache.c	assign_record_type_typmod	0c7a650579bf 16 17 18 19	ebb9e00f547f 15
 BlockIdGetBlockNumber	src/include/storage/block.h	BlockIdGetBlockNumber	d43e863f0e6f 16 17 18 19
-BlockNumberIsValid	src/include/storage/block.h	BlockNumberIsValid	5a3fc8158e29 16 17 18 19
-BoolGetDatum	src/include/postgres.h	BoolGetDatum	fe3e4f521373 16 17 18 19
+BlockNumberIsValid	src/include/storage/block.h	BlockNumberIsValid	5a3fc8158e29 16 17 18 19	9e638b8880ac 15
+BoolGetDatum	src/include/postgres.h	BoolGetDatum	dac7d859b951 15	fe3e4f521373 16 17 18 19
+BrinPageType	src/include/access/brin_page.h	BrinPageType	58aa18016683 15 16 17 18 19
 BufMappingPartitionLock	src/include/storage/buf_internals.h	BufMappingPartitionLock	afd7f77a8acb 16 17 18 19	ec7539f6c25c 15
 BufMappingPartitionLockByIndex	src/include/storage/buf_internals.h	BufMappingPartitionLockByIndex	7953e1bc4ae4 16 17 18 19	c881f503f93b 15
 BufTagGetForkNum	src/include/storage/buf_internals.h	BufTagGetForkNum	d1663e4f6d78 16 17 18 19
 BufTagGetRelNumber	src/include/storage/buf_internals.h	BufTagGetRelNumber	a46c32a1d35f 16 17 18 19
-BufferDescriptorGetBuffer	src/include/storage/buf_internals.h	BufferDescriptorGetBuffer	d2edb5d513fc 16 17 18 19
+BufferDescriptorGetBuffer	src/include/storage/buf_internals.h	BufferDescriptorGetBuffer	d2239d61fa73 15	d2edb5d513fc 16 17 18 19
 BufferDescriptorGetIOCV	src/include/storage/buf_internals.h	BufferDescriptorGetIOCV	7d066de529a9 15	ae4a42350ba5 16 17 18 19
 BufferGetBlock	src/include/storage/bufmgr.h	BufferGetBlock	6ab14d42926a 16 17 18 19
 BufferGetBlockNumber	src/backend/storage/buffer/bufmgr.c	BufferGetBlockNumber	f0ebcfbbfd79 15 16 17 18 19
-BufferGetPage	src/include/storage/bufmgr.h	BufferGetPage	5da1a96f8423 16 17 18 19
+BufferGetPage	src/include/storage/bufmgr.h	BufferGetBlock	2661ca82eff0 15
+BufferGetPage	src/include/storage/bufmgr.h	BufferGetPage	5da1a96f8423 16 17 18 19	a8d738380663 15
 BufferGetPageSize	src/include/storage/bufmgr.h	BufferGetPageSize	df112301a491 16 17	ffc4fa9c55e3 18 19
 BufferGetTag	src/backend/storage/buffer/bufmgr.c	BufferGetTag	51dc17d84e9c 19
-BufferIsValid	src/include/storage/bufmgr.h	BufferIsValid	02c3449e32e5 16 17 18 19
+BufferIsLocal	src/include/storage/buf.h	BufferIsLocal	bf06ab3f29fa 15 16 17 18 19
+BufferIsValid	src/include/storage/bufmgr.h	BufferIsValid	02c3449e32e5 16 17 18 19	4e4a712962d2 15
 BufferUsageAccumDiff	src/backend/executor/instrument.c	BufferUsageAccumDiff	0b0e9f337820 15 16	90cf04ba4017 17 18 19
 BuildIndexInfo	src/backend/catalog/index.c	BuildIndexInfo	43005ed99c8f 18 19	99921a3357ed 16	d5a5a2302b87 15	f4e3490d78c1 17
 BuildIndexValueDescription	src/backend/access/index/genam.c	BuildIndexValueDescription	158be6fdadb5 15 16	82cfea201c00 17 18 19
@@ -94,10 +120,16 @@ BuildTupleHashTable	src/backend/executor/execGrouping.c	ResetTupleHashTable	29d7
 BumpContextCreate	src/backend/utils/mmgr/bump.c	BumpContextCreate	ac928b81098f 19	b4a8902c8216 17 18
 BumpContextCreate	src/backend/utils/mmgr/mcxt.c	MemoryContextCreate	8657f4e61c4c 17	d252b5eb68a2 19	e23c56f1bf11 18
 BumpContextCreate	src/backend/utils/mmgr/mcxt.c	MemoryContextDelete	2a2594ea8000 17 18 19
+CALCDATASIZE	src/include/tsearch/ts_type.h	CALCDATASIZE	14da6f82bcaa 15 16 17 18 19
+CALLED_AS_EVENT_TRIGGER	src/include/commands/event_trigger.h	CALLED_AS_EVENT_TRIGGER	8bcbce61c5b9 15 16 17 18 19
+CALLED_AS_TRIGGER	src/include/commands/trigger.h	CALLED_AS_TRIGGER	736956e1b8e2 15 16 17 18 19
 CHECK_FOR_INTERRUPTS	src/include/miscadmin.h	CHECK_FOR_INTERRUPTS	7ef1d4c306b6 15 16 17 18 19
+CLAMP_PROBABILITY	src/include/utils/selfuncs.h	CLAMP_PROBABILITY	e01f60733af8 15 16 17 18 19
+CLRBIT	src/include/access/hash.h	CLRBIT	f13f6764625e 15 16 17 18 19
+COMPUTESIZE	src/include/tsearch/ts_type.h	COMPUTESIZE	f2a61852f414 15 16 17 18 19
 COMP_CRC32C	src/include/port/pg_crc32c.h	COMP_CRC32C	1a93c019c68c 19	875844551003 17	97e4b85cef94 15 16	e50257467046 18
 CStringGetDatum	src/backend/utils/fmgr/fmgr.c	InputFunctionCall	3df847c8cd52 16 17 18 19
-CStringGetDatum	src/include/postgres.h	CStringGetDatum	69b3b283451e 16 17 18 19
+CStringGetDatum	src/include/postgres.h	CStringGetDatum	68d122774a51 15	69b3b283451e 16 17 18 19
 CStringGetTextDatum	src/include/utils/builtins.h	CStringGetTextDatum	b29543b2462b 15 16 17 18 19
 CacheRegisterRelcacheCallback	src/backend/utils/cache/inval.c	CacheRegisterRelcacheCallback	64ad424c9465 15 16 17 18 19
 CacheRegisterSyscacheCallback	src/backend/utils/cache/inval.c	CacheRegisterSyscacheCallback	c56ade2459f2 15 16 17 18	d0965e9cc7f6 19
@@ -108,8 +140,8 @@ CachedPlanIsSimplyValid	src/backend/utils/cache/plancache.c	ReleaseCachedPlan	1c
 CallerFInfoFunctionCall2	src/backend/tsearch/ts_parse.c	parsetext	14433192a6e4 16 17	337262b1ff65 18 19	486f1c3cc717 18	9bead498ec77 15	c8808159a93d 16 17	ccf38afd86ac 15
 CallerFInfoFunctionCall2	src/backend/tsearch/wparser_def.c	prsd_end	b45655b00fae 15 16 17 18 19
 CallerFInfoFunctionCall2	src/backend/utils/fmgr/fmgr.c	CallerFInfoFunctionCall2	1e13401eea91 15 16 17 18 19
-CashGetDatum	src/include/utils/cash.h	CashGetDatum	4f8849362f3d 16 17 18 19
-CharGetDatum	src/include/postgres.h	CharGetDatum	8c7787d2b1a0 16 17 18 19
+CashGetDatum	src/include/utils/cash.h	CashGetDatum	43271ed0379e 15	4f8849362f3d 16 17 18 19
+CharGetDatum	src/include/postgres.h	CharGetDatum	8c7787d2b1a0 16 17 18 19	ddc3d7e5de51 15
 CheckFunctionValidatorAccess	src/backend/utils/fmgr/fmgr.c	CheckFunctionValidatorAccess	b43e54eed461 15	c0a401dca6f0 16 17 18 19
 CheckIndexCompatible	src/backend/commands/indexcmds.c	CheckIndexCompatible	288014c71e40 18	76f2d2a5aca6 16	994781d32922 15	ae5a6c013b73 19	f26542a2c11a 17
 CleanQuerytext	src/backend/nodes/queryjumblefuncs.c	CleanQuerytext	51c537e5ab1f 16 17 18 19
@@ -184,13 +216,13 @@ CreateTupleDescTruncatedCopy	src/backend/access/common/tupdesc.c	CreateTupleDesc
 CreateWaitEventSet	src/backend/executor/nodeAppend.c	ExecAppendAsyncEventWait	6331791b526f 15 16
 CreateWaitEventSet	src/backend/storage/ipc/latch.c	CreateWaitEventSet	ade3ac4393cd 15 16
 CreateWaitEventSet	src/backend/storage/ipc/latch.c	FreeWaitEventSet	c323417f1e4a 15 16
-DateADTGetDatum	src/include/utils/date.h	DateADTGetDatum	6fa093d91424 16 17 18 19
+DateADTGetDatum	src/include/utils/date.h	DateADTGetDatum	6fa093d91424 16 17 18 19	bb12aa43e8e6 15
 DatumGetAclItemP	src/include/utils/acl.h	DatumGetAclItemP	ec3f8fba939a 15 16 17 18 19
 DatumGetAclP	src/include/utils/acl.h	DatumGetAclP	4191b0897a2c 15 16 17 18 19
 DatumGetAclPCopy	src/include/utils/acl.h	DatumGetAclPCopy	2ee3831cbb8d 15 16 17 18 19
 DatumGetArrayTypeP	src/include/utils/array.h	DatumGetArrayTypeP	376b4cc3183d 15 16 17 18 19
 DatumGetArrayTypePCopy	src/include/utils/array.h	DatumGetArrayTypePCopy	d24f6799d4eb 15 16 17 18 19
-DatumGetBool	src/include/postgres.h	DatumGetBool	44939d90006c 16 17 18 19
+DatumGetBool	src/include/postgres.h	DatumGetBool	44939d90006c 16 17 18 19	d78d4414b8e8 15
 DatumGetBoxP	src/include/utils/geo_decls.h	DatumGetBoxP	8cd5cd98e0e5 16 17 18 19	e399a58d2358 15
 DatumGetBpCharPP	src/include/fmgr.h	DatumGetBpCharPP	50e616422b55 15 16 17 18 19
 DatumGetByteaP	src/include/fmgr.h	DatumGetByteaP	5ba25f06aac5 15 16 17 18 19
@@ -198,9 +230,9 @@ DatumGetByteaPCopy	src/include/fmgr.h	DatumGetByteaPCopy	3f7ce0844963 15 16 17 1
 DatumGetByteaPP	src/include/fmgr.h	DatumGetByteaPP	d9a9f2428881 15 16 17 18 19
 DatumGetByteaPSlice	src/include/fmgr.h	DatumGetByteaPSlice	e0625d7317a0 15 16 17 18 19
 DatumGetCString	src/include/postgres.h	DatumGetCString	3d84823003f0 15	54c9fd97bc33 16 17 18 19
-DatumGetCash	src/include/utils/cash.h	DatumGetCash	b03e2ae188a8 16 17 18 19
+DatumGetCash	src/include/utils/cash.h	DatumGetCash	1a7d9389f9ec 15	b03e2ae188a8 16 17 18 19
 DatumGetCircleP	src/include/utils/geo_decls.h	DatumGetCircleP	2b1559023e9c 15	67dadebe43d8 16 17 18 19
-DatumGetDateADT	src/include/utils/date.h	DatumGetDateADT	d41d4b5fc2f5 16 17 18 19
+DatumGetDateADT	src/include/utils/date.h	DatumGetDateADT	552df86f58bc 15	d41d4b5fc2f5 16 17 18 19
 DatumGetEOHP	src/backend/utils/adt/expandeddatum.c	DatumGetEOHP	9aa8988693d3 15 16 17 18 19
 DatumGetFloat4	src/include/postgres.h	DatumGetFloat4	59a221c0c4c3 15 16 17 18 19
 DatumGetFloat8	src/include/postgres.h	DatumGetFloat8	055347e8f57e 16 17 18	18e0ff9feea3 19	ed25b409cca1 15
@@ -213,9 +245,9 @@ DatumGetHeapTupleHeaderExt	src/backend/access/common/heaptuple.c	DatumGetHeapTup
 DatumGetHeapTupleHeaderExt	src/backend/access/common/heaptuple.c	DatumGetHeapTupleHeaderImpl	- 15 16 17 18 19	37e467b06c16 15 16 17 18 19
 DatumGetInetP	src/include/utils/inet.h	DatumGetInetP	0a0195f0d085 15	e04e9ef4ea37 16 17 18 19
 DatumGetInetPP	src/include/utils/inet.h	DatumGetInetPP	3eb6c472e607 15	6c3a63c463f3 16 17 18 19
-DatumGetInt16	src/include/postgres.h	DatumGetInt16	eb09b6dc64c3 16 17 18 19
-DatumGetInt32	src/include/postgres.h	DatumGetInt32	0fcb378174b9 16 17 18 19
-DatumGetInt64	src/include/postgres.h	DatumGetInt64	541eec79330b 16 17 18	e58355545ced 19
+DatumGetInt16	src/include/postgres.h	DatumGetInt16	3399c9616ebd 15	eb09b6dc64c3 16 17 18 19
+DatumGetInt32	src/include/postgres.h	DatumGetInt32	0fcb378174b9 16 17 18 19	c262bb1ab0bc 15
+DatumGetInt64	src/include/postgres.h	DatumGetInt64	3f57765e2f5c 15	541eec79330b 16 17 18	e58355545ced 19
 DatumGetIntervalP	src/include/utils/timestamp.h	DatumGetIntervalP	dcf1b1c56296 16 17 18 19	f44c7a6188f2 15
 DatumGetItemPointer	src/include/storage/itemptr.h	DatumGetItemPointer	8d917478ff9a 16 17 18 19
 DatumGetJsonPathP	src/include/utils/jsonpath.h	DatumGetJsonPathP	395b4599813e 15	a7920154a615 16 17 18 19
@@ -232,11 +264,11 @@ DatumGetName	src/include/postgres.h	DatumGetName	05274a225c8a 15	396c89ee3e8a 16
 DatumGetNumeric	src/backend/utils/fmgr/fmgr.c	pg_detoast_datum	256ce883a720 16 17 18	d3a1fd78350f 19
 DatumGetNumeric	src/include/utils/numeric.h	DatumGetNumeric	5f2c0e5131fd 16 17 18 19	eb82aa50c0b7 15
 DatumGetNumericCopy	src/include/utils/numeric.h	DatumGetNumericCopy	4bdad54aadab 16 17 18 19	71837755a9d1 15
-DatumGetObjectId	src/include/postgres.h	DatumGetObjectId	d58f72882427 16 17 18 19
+DatumGetObjectId	src/include/postgres.h	DatumGetObjectId	4f4f032d0ddd 15	d58f72882427 16 17 18 19
 DatumGetPathP	src/include/utils/geo_decls.h	DatumGetPathP	76b1e11060c1 16 17 18 19	f3a67b23f646 15
 DatumGetPathPCopy	src/include/utils/geo_decls.h	DatumGetPathPCopy	009792a3365a 15	9ba6778c42b6 16 17 18 19
 DatumGetPointP	src/include/utils/geo_decls.h	DatumGetPointP	7c31f27fc42c 16 17 18 19	cd7ee70b3d30 15
-DatumGetPointer	src/include/postgres.h	DatumGetPointer	cbee222048ec 19	e1cb4e3f86ab 16 17 18
+DatumGetPointer	src/include/postgres.h	DatumGetPointer	cbee222048ec 19	d4382e74a7e3 15	e1cb4e3f86ab 16 17 18
 DatumGetPolygonP	src/include/utils/geo_decls.h	DatumGetPolygonP	28fa6cf4e954 16 17 18 19	9dec4b150df5 15
 DatumGetPolygonPCopy	src/include/utils/geo_decls.h	DatumGetPolygonPCopy	020f9f6ec3c7 15	94d2e40855a3 16 17 18 19
 DatumGetRangeTypeP	src/include/utils/rangetypes.h	DatumGetRangeTypeP	a8d130927149 16 17 18 19	ddecf42591e1 15
@@ -249,17 +281,18 @@ DatumGetTextP	src/include/fmgr.h	DatumGetTextP	2d30495fdea2 15 16 17 18 19
 DatumGetTextPCopy	src/include/fmgr.h	DatumGetTextPCopy	bd05d198cdac 15 16 17 18 19
 DatumGetTextPP	src/include/fmgr.h	DatumGetTextPP	4ae403d32ed3 15 16 17 18 19
 DatumGetTextPSlice	src/include/fmgr.h	DatumGetTextPSlice	e9c186a1fb7c 15 16 17 18 19
-DatumGetTimeADT	src/include/utils/date.h	DatumGetTimeADT	ac77656919c7 16 17 18 19
+DatumGetTimeADT	src/include/utils/date.h	DatumGetTimeADT	ac77656919c7 16 17 18 19	b612676c91f7 15
 DatumGetTimeTzADTP	src/include/utils/date.h	DatumGetTimeTzADTP	0fd2adbf68a6 16 17 18 19	d7a02d05425a 15
-DatumGetTimestamp	src/include/utils/timestamp.h	DatumGetTimestamp	5d09529f90a2 16 17 18 19
-DatumGetTimestampTz	src/include/utils/timestamp.h	DatumGetTimestampTz	faadb2e2e069 16 17 18 19
-DatumGetUInt32	src/include/postgres.h	DatumGetUInt32	4e6fe1266255 16 17 18 19
+DatumGetTimestamp	src/include/utils/timestamp.h	DatumGetTimestamp	10fd8520912e 15	5d09529f90a2 16 17 18 19
+DatumGetTimestampTz	src/include/utils/timestamp.h	DatumGetTimestampTz	2983b391fa3a 15	faadb2e2e069 16 17 18 19
+DatumGetUInt32	src/include/postgres.h	DatumGetUInt32	4e6fe1266255 16 17 18 19	90e25f1ebe72 15
 DatumGetUInt64	src/include/postgres.h	DatumGetUInt64	262b64b62a85 16 17 18	9e66fc5f00f3 19
 DatumGetUUIDP	src/include/utils/uuid.h	DatumGetUUIDP	29b41bae24e7 16 17 18 19	a038afb9ae94 15
 DatumGetVarBitP	src/include/utils/varbit.h	DatumGetVarBitP	47d3b22faddc 15	6eb367e58a9f 16 17 18 19
 DatumGetVarBitPCopy	src/include/utils/varbit.h	DatumGetVarBitPCopy	a3023ca7de8e 16 17 18 19	acaca393463e 15
 DatumGetVarCharPP	src/include/fmgr.h	DatumGetVarCharPP	acf6f6427ec6 15 16 17 18 19
 DatumGetXmlP	src/include/utils/xml.h	DatumGetXmlP	893d37d71e41 16 17 18 19	fb84fc87fa55 15
+DatumIsReadWriteExpandedObject	src/include/utils/expandeddatum.h	DatumIsReadWriteExpandedObject	b4323daf997c 15 16 17 18 19
 DebugPrintBufferRefcount	src/backend/storage/buffer/bufmgr.c	DebugPrintBufferRefcount	3ff39135d99d 17	a3236f324b7a 18	dad22d0eac6d 19
 DecodeDateTime	src/backend/access/transam/xlogrecovery.c	check_recovery_target_time	4192f968fc7b 18 19	fcc15e3be27a 16 17
 DecodeDateTime	src/backend/utils/adt/datetime.c	DecodeDateTime	2ca8a03204b9 16 17 18 19	93fe65e51a1f 15
@@ -288,16 +321,19 @@ DefineCustomStringVariable	src/backend/utils/misc/guc.c	define_custom_variable	4
 DefineCustomStringVariable	src/backend/utils/misc/guc.c	init_custom_variable	0be0a77c5886 15 16 17	6fa7df8bb82b 18	ff976ee94d9f 19
 DefineCustomStringVariable	src/backend/utils/misc/help_config.c	printMixedStruct	1c1909ff0f96 15 16 17 18	58922236891d 19
 DeleteExpandedObject	src/backend/utils/adt/expandeddatum.c	DeleteExpandedObject	c69f7ed2c273 15 16 17 18 19
+DirectFunctionCall1	src/backend/utils/fmgr/fmgr.c	DirectFunctionCall1Coll	02b029aaaad6 15 16 17 18 19
 DirectFunctionCall1	src/include/fmgr.h	DirectFunctionCall1	a8402dac1b20 15 16 17 18 19
 DirectFunctionCall1Coll	src/backend/tsearch/ts_parse.c	parsetext	14433192a6e4 16 17	337262b1ff65 18 19	486f1c3cc717 18	9bead498ec77 15	c8808159a93d 16 17	ccf38afd86ac 15
 DirectFunctionCall1Coll	src/backend/tsearch/wparser_def.c	prsd_end	b45655b00fae 15 16 17 18 19
 DirectFunctionCall1Coll	src/backend/utils/fmgr/fmgr.c	DirectFunctionCall1Coll	02b029aaaad6 15 16 17 18 19
+DirectFunctionCall2	src/backend/utils/fmgr/fmgr.c	DirectFunctionCall2Coll	4727fbe37eff 15 16 17 18 19
 DirectFunctionCall2	src/include/fmgr.h	DirectFunctionCall2	1ea843430756 15 16 17 18 19
 DirectFunctionCall2Coll	src/backend/tsearch/ts_parse.c	parsetext	14433192a6e4 16 17	337262b1ff65 18 19	486f1c3cc717 18	9bead498ec77 15	c8808159a93d 16 17	ccf38afd86ac 15
 DirectFunctionCall2Coll	src/backend/tsearch/wparser_def.c	prsd_end	b45655b00fae 15 16 17 18 19
 DirectFunctionCall2Coll	src/backend/utils/fmgr/fmgr.c	DirectFunctionCall2Coll	4727fbe37eff 15 16 17 18 19
 DoCopyTo	src/backend/commands/copyto.c	DoCopyTo	270a59667a0c 17	484878842d10 19	6021f474820c 16	7b2937e0eb96 18	c6b8a28e72f3 15
 DoCopyTo	src/backend/utils/time/snapmgr.c	GetActiveSnapshot	95798b28aae4 15 16 17 18 19
+DsaPointerIsValid	src/include/utils/dsa.h	DsaPointerIsValid	5e76831cbad0 15 16 17 18 19
 END_CRIT_SECTION	src/include/miscadmin.h	END_CRIT_SECTION	de8e53beef2b 15 16 17 18 19
 EOH_flatten_into	src/backend/utils/adt/array_expanded.c	EA_flatten_into	5c6919c9d110 15 16 17 18 19
 EOH_flatten_into	src/backend/utils/adt/expandeddatum.c	EOH_flatten_into	0c87931eae52 15 16 17 18 19
@@ -305,6 +341,8 @@ EOH_flatten_into	src/backend/utils/adt/expandedrecord.c	ER_flatten_into	718afd7e
 EOH_get_flat_size	src/backend/utils/adt/expandeddatum.c	EOH_get_flat_size	89961abe30cd 15 16 17 18 19
 EOH_get_flat_size	src/backend/utils/adt/expandedrecord.c	ER_get_flat_size	7e69cb16e9bb 15 16 17	f2b2acb99cbf 18 19
 EOH_get_flat_size	src/backend/utils/adt/expandedrecord.c	expanded_record_set_field_internal	13c1ec70905a 15 16 17	89357287dbda 18	da5961a8e11e 19
+ERRCODE_IS_CATEGORY	src/include/utils/elog.h	ERRCODE_IS_CATEGORY	fe47d539faab 15 16 17 18 19
+ERRCODE_TO_CATEGORY	src/include/utils/elog.h	ERRCODE_TO_CATEGORY	bafd0854354a 15 16 17 18 19
 EmitErrorReport	src/backend/utils/error/elog.c	EmitErrorReport	922b43230d21 15 16	ecc967fcc013 17 18 19
 EnableQueryId	src/backend/nodes/queryjumblefuncs.c	EnableQueryId	e99a517e4d0a 16 17 18 19
 EnableQueryId	src/backend/utils/misc/queryjumble.c	EnableQueryId	e99a517e4d0a 15
@@ -313,6 +351,7 @@ EndCopyTo	src/backend/commands/copyto.c	EndCopy	068d5fd9108d 19	ff9e5194d816 15 
 EndCopyTo	src/backend/commands/copyto.c	EndCopyTo	25bfa05ec924 15 16 17 18 19
 EnsurePortalSnapshotExists	src/backend/tcop/pquery.c	EnsurePortalSnapshotExists	4b15abee1f30 15 16 17 18 19
 EnsurePortalSnapshotExists	src/backend/utils/mmgr/portalmem.c	ForgetPortalSnapshots	ad34ca287fe2 15 16 17 18 19
+EpochFromFullTransactionId	src/include/access/transam.h	EpochFromFullTransactionId	e0f4faa07427 15 16 17 18 19
 EvalPlanQual	src/backend/executor/execMain.c	EvalPlanQual	b26d83ab800f 16 17 18 19	d519734aa1da 15
 EvalPlanQual	src/backend/executor/execMain.c	EvalPlanQualEnd	161308968213 15	1bf724aeae43 16 17	21c03c427183 18 19
 EvalPlanQual	src/backend/executor/execMain.c	EvalPlanQualStart	0324fa7b6204 15	572ef94088c0 16 17	5e596657ccac 19	929a49060c5f 18	a8fbe02dcadd 19	d32634c41eea 18
@@ -480,7 +519,10 @@ ExecStoreHeapTuple	src/backend/executor/execTuples.c	ExecStoreHeapTuple	21a1923d
 ExecStoreHeapTuple	src/backend/executor/execTuples.c	tts_heap_clear	79da17730964 15 16 17 18 19
 ExecStoreHeapTuple	src/backend/executor/execTuples.c	tts_heap_store_tuple	12d4b87a27a1 15 16 17 18 19	c4459bdb4785 15 16 17 18 19
 ExecStoreVirtualTuple	src/backend/executor/execTuples.c	ExecStoreVirtualTuple	e29350a0bdce 15 16 17 18 19
-ExpandedRecordGetDatum	src/include/utils/expandedrecord.h	ExpandedRecordGetDatum	1bff1df113c7 16 17 18 19
+ExpandedRecordGetDatum	src/include/utils/expandeddatum.h	EOHPGetRWDatum	7ef1693e1e97 15
+ExpandedRecordGetDatum	src/include/utils/expandedrecord.h	ExpandedRecordGetDatum	1bff1df113c7 16 17 18 19	e94a1635619d 15
+ExpandedRecordIsDomain	src/include/utils/expandedrecord.h	ExpandedRecordIsDomain	795c1381f3b1 15 16 17 18 19
+ExpandedRecordIsEmpty	src/include/utils/expandedrecord.h	ExpandedRecordIsEmpty	b49bfd0fa140 15 16 17 18 19
 ExplainBeginOutput	src/backend/commands/explain.c	ExplainBeginOutput	585d60a42bee 15 16 17
 ExplainBeginOutput	src/backend/commands/explain_format.c	ExplainBeginOutput	585d60a42bee 18 19
 ExplainCloseGroup	src/backend/commands/explain.c	ExplainCloseGroup	813a32da1ec8 15 16 17
@@ -532,6 +574,7 @@ FinishPreparedTransaction	src/backend/access/transam/xact.c	XactLogCommitRecord	
 Float4GetDatum	src/include/postgres.h	Float4GetDatum	3ce90e658d93 15 16 17 18 19
 Float8GetDatum	src/backend/utils/fmgr/fmgr.c	Float8GetDatum	- 19	fa2460719943 15 16 17 18
 Float8GetDatum	src/include/postgres.h	Float8GetDatum	b857835be3e6 15 16 17 18 19
+Float8GetDatumFast	src/include/postgres.h	Float8GetDatumFast	c79305349845 19	c93b4fdb0d10 16 17 18	d51bbea92db6 15
 FloatExceptionHandler	src/backend/tcop/postgres.c	FloatExceptionHandler	0bba0bf9ce1b 15 16 17 18 19
 FlushErrorState	src/backend/utils/error/elog.c	EmitErrorReport	922b43230d21 15 16	ecc967fcc013 17 18 19
 FlushErrorState	src/backend/utils/error/elog.c	FlushErrorState	2be9392dc08e 17 18 19	e973517de47e 15 16
@@ -550,9 +593,15 @@ FreeSnapshotBuilder	src/backend/replication/logical/snapbuild.c	AllocateSnapshot
 FreeSnapshotBuilder	src/backend/replication/logical/snapbuild.c	FreeSnapshotBuilder	2e7570aa2ec2 15 16 17 18 19
 FreeSnapshotBuilder	src/backend/replication/logical/snapbuild.c	SnapBuildProcessChange	0f4f3320bba0 15 16 17 18 19
 FreeTupleDesc	src/backend/access/common/tupdesc.c	FreeTupleDesc	0dfda6c5f429 15 16 17 18 19
+FullTransactionIdEquals	src/include/access/transam.h	FullTransactionIdEquals	251252c0ff4c 15 16 17 18 19
+FullTransactionIdFollowsOrEquals	src/include/access/transam.h	FullTransactionIdFollowsOrEquals	fd89ff62a8e3 15 16 17 18 19
 FullTransactionIdFromAllowableAt	src/include/access/transam.h	FullTransactionIdFromAllowableAt	8229506299d2 17 18 19
 FullTransactionIdFromEpochAndXid	src/include/access/transam.h	FullTransactionIdFromEpochAndXid	9039d567a39d 15 16 17 18 19
 FullTransactionIdFromU64	src/include/access/transam.h	FullTransactionIdFromU64	6042925f0591 15 16 17 18 19
+FullTransactionIdIsNormal	src/include/access/transam.h	FullTransactionIdIsNormal	13a61c17014f 15 16 17 18 19
+FullTransactionIdPrecedes	src/include/access/transam.h	FullTransactionIdPrecedes	196f264e11fc 15 16 17 18 19
+FullTransactionIdPrecedesOrEquals	src/include/access/transam.h	FullTransactionIdPrecedesOrEquals	10105e199a81 15 16 17 18 19
+FunctionCall1	src/backend/utils/fmgr/fmgr.c	FunctionCall1Coll	d507050e96a2 15 16 17 18 19
 FunctionCall1	src/include/fmgr.h	FunctionCall1	09af649092d3 15 16 17 18 19
 FunctionCall1Coll	src/backend/tsearch/ts_parse.c	parsetext	14433192a6e4 16 17	337262b1ff65 18 19	486f1c3cc717 18	9bead498ec77 15	c8808159a93d 16 17	ccf38afd86ac 15
 FunctionCall1Coll	src/backend/tsearch/wparser_def.c	prsd_end	b45655b00fae 15 16 17 18 19
@@ -568,6 +617,7 @@ FunctionCall3Coll	src/backend/tsearch/ts_parse.c	parsetext	14433192a6e4 16 17	33
 FunctionCall3Coll	src/backend/tsearch/wparser_def.c	prsd_end	b45655b00fae 15 16 17 18 19
 FunctionCall3Coll	src/backend/utils/fmgr/fmgr.c	FunctionCall3Coll	472c11b7fcb3 15 16 17 18 19
 FunctionCall3Coll	src/pl/plpgsql/src/pl_exec.c	plpgsql_exec_function	8617dfc04d35 18 19	f47f80df8a62 15 16 17
+FunctionCall4	src/backend/utils/fmgr/fmgr.c	FunctionCall4Coll	50d955409b30 15 16 17 18 19
 FunctionCall4	src/include/fmgr.h	FunctionCall4	b5da49228284 15 16 17 18 19
 FunctionCall4Coll	src/backend/tsearch/ts_parse.c	parsetext	14433192a6e4 16 17	337262b1ff65 18 19	486f1c3cc717 18	9bead498ec77 15	c8808159a93d 16 17	ccf38afd86ac 15
 FunctionCall4Coll	src/backend/tsearch/wparser_def.c	prsd_end	b45655b00fae 15 16 17 18 19
@@ -579,7 +629,12 @@ FunctionCall6	src/include/fmgr.h	FunctionCall6	7ed7119c5933 15 16 17 18 19
 FunctionCall7Coll	src/backend/access/gin/ginscan.c	ginNewScanKey	5f9200135a8f 15 16 17	956bac601d6c 18 19
 FunctionCall7Coll	src/backend/utils/fmgr/fmgr.c	FunctionCall7Coll	20c31902957b 15 16 17 18 19
 FunctionCall7Coll	src/pl/plpgsql/src/pl_exec.c	plpgsql_exec_function	8617dfc04d35 18 19	f47f80df8a62 15 16 17
-GETSTRUCT	src/include/access/htup_details.h	GETSTRUCT	9ee41b2ce89d 18 19
+FunctionCallInvoke	src/backend/utils/fmgr/fmgr.c	FunctionCall1Coll	d507050e96a2 15 16 17 18 19
+FunctionCallInvoke	src/include/fmgr.h	FunctionCallInvoke	1fedbedb869f 15 16 17 18 19
+GETOPERAND	src/include/tsearch/ts_type.h	GETOPERAND	feab90409875 15 16 17 18 19
+GETQUERY	src/include/tsearch/ts_type.h	GETQUERY	62017abc9035 15 16 17 18 19
+GETSTRUCT	src/include/access/htup_details.h	GETSTRUCT	9ee41b2ce89d 18 19	b6ff9ef31312 15 16 17
+GIST_LEAF	src/include/access/gist.h	GIST_LEAF	8f6a31ffcbf1 15 16 17 18 19
 GUCCheckBooleanExplainOption	src/backend/commands/explain_state.c	GUCCheckBooleanExplainOption	e483e9add484 19
 GUCCheckExplainExtensionOption	src/backend/commands/explain_state.c	GUCCheckExplainExtensionOption	46a7f1596046 19
 GUC_check_errcode	src/backend/utils/misc/guc.c	GUC_check_errcode	87644374f686 15 16 17 18 19
@@ -672,6 +727,7 @@ GetNewTransactionId	src/backend/access/transam/varsup.c	GetNewTransactionId	418e
 GetNewTransactionId	src/backend/access/transam/xact.c	AssignTransactionId	375cc9771351 15 16	b962f26238de 19	e464477e8945 18	fffabcb28006 17
 GetNumRegisteredWaitEvents	src/backend/storage/ipc/latch.c	GetNumRegisteredWaitEvents	95f455e5c367 15 16 17
 GetNumRegisteredWaitEvents	src/backend/storage/ipc/waiteventset.c	GetNumRegisteredWaitEvents	95f455e5c367 18 19
+GetNumberFromPGProc	src/include/storage/proc.h	GetNumberFromPGProc	7b9a24419b2d 17 18 19
 GetOAuthHBAOption	src/backend/libpq/auth-oauth.c	GetOAuthHBAOption	7cb8eb3d02df 19
 GetOAuthHBAOption	src/backend/libpq/auth-oauth.c	load_validator_library	a7dc7c83482d 19
 GetOAuthHBAOption	src/backend/libpq/hba.c	load_hba	aeda82bb2c1a 19
@@ -692,6 +748,8 @@ GetRmgr	src/include/access/xlog_internal.h	GetRmgr	b2fa96fa1979 15 16 17 18 19
 GetRunningTransactionData	src/backend/storage/ipc/procarray.c	GetRunningTransactionData	41068bd57987 18 19	41a656e0bcba 17	823869567334 16	e68fd2761d25 15
 GetScanKeyword	src/include/common/kwlookup.h	GetScanKeyword	8025f1e973f0 15 16 17 18 19
 GetSecurityLabel	src/backend/commands/seclabel.c	GetSecurityLabel	f5dcdcc2b2bc 15 16 17 18 19
+GetSysCacheHashValue1	src/include/utils/syscache.h	GetSysCacheHashValue1	a1d78a6beb65 15 16 17 18 19
+GetSysCacheOid2	src/include/utils/syscache.h	GetSysCacheOid2	692c1eb65f5d 15 16 17 18 19
 GetTopReadOnlyTransactionNestLevel	src/backend/access/transam/xact.c	GetTopReadOnlyTransactionNestLevel	d985275cc4c6 19
 GetTopTransactionId	src/backend/access/transam/xact.c	AssignTransactionId	375cc9771351 15 16	b962f26238de 19	e464477e8945 18	fffabcb28006 17
 GetTopTransactionId	src/backend/access/transam/xact.c	GetTopTransactionId	c5ab9cab2701 15 16 17 18 19
@@ -707,59 +765,100 @@ GetUserNameFromId	src/backend/utils/init/miscinit.c	GetUserNameFromId	333a08417b
 GetXLogReplayRecPtr	src/backend/access/transam/xlogrecovery.c	GetXLogReplayRecPtr	c3d504a55c48 15 16 17 18 19
 GinDataLeafPageGetItems	src/backend/access/gin/gindatapage.c	GinDataLeafPageGetItems	4fbaaca160c8 15 16 17 18	d03111e338ec 19
 GinDataLeafPageGetItems	src/backend/access/gin/ginpostinglist.c	ginPostingListDecodeAllSegments	f33d4260fa8b 15 16 17 18 19
+GinDataLeafPageGetPostingList	src/include/access/ginblock.h	GinDataLeafPageGetPostingList	13f29d4b8a88 15 16 17 18 19
+GinDataLeafPageGetPostingListSize	src/include/access/ginblock.h	GinDataLeafPageGetPostingListSize	df2d1bac6419 15 16 17 18 19
+GinDataPageGetPostingItem	src/include/access/ginblock.h	GinDataPageGetPostingItem	1c9dfd5c386a 15 16 17 18 19
+GinDataPageGetRightBound	src/include/access/ginblock.h	GinDataPageGetRightBound	a1ea3fad2d3c 15 16 17 18 19
 GinFormTuple	src/backend/access/common/indextuple.c	index_form_tuple	976d4e443963 15 16	b1edb4714e74 17 18 19
 GinFormTuple	src/backend/access/gin/ginentrypage.c	GinFormTuple	08578366514a 15 16 17 18 19
+GinGetDownlink	src/include/access/ginblock.h	GinGetDownlink	aadab1926877 15 16 17 18 19
+GinGetNPosting	src/include/access/ginblock.h	GinGetNPosting	449c114cfcbc 15 16 17 18 19
+GinGetPosting	src/include/access/ginblock.h	GinGetPosting	62d7e479129d 15 16 17 18 19
+GinGetPostingTree	src/include/access/ginblock.h	GinGetPostingTree	b1f64c1d117f 15 16 17 18 19
+GinIsPostingTree	src/include/access/ginblock.h	GinIsPostingTree	e7caceee0885 15 16 17 18 19
+GinItupIsCompressed	src/include/access/ginblock.h	GinItupIsCompressed	38fc2b243c44 15 16 17 18 19
 GinNewBuffer	src/backend/access/gin/ginutil.c	GinNewBuffer	15f1e33540f6 16 17 18 19	96b6ca77b494 15
+GinNextPostingListSegment	src/include/access/ginblock.h	GinNextPostingListSegment	2453bbc7745c 15 16 17 18 19
+GinPageGetMeta	src/include/access/ginblock.h	GinPageGetMeta	1af42ee52d66 15 16 17 18 19
+GinPageGetOpaque	src/include/access/ginblock.h	GinPageGetOpaque	31f02768f852 15 16 17 18 19
+GinPageIsData	src/include/access/ginblock.h	GinPageIsData	1738fc0b3ecc 15 16 17 18 19
+GinPageIsDeleted	src/include/access/ginblock.h	GinPageIsDeleted	6dc20f41faff 15 16 17 18 19
+GinPageIsLeaf	src/include/access/ginblock.h	GinPageIsLeaf	9e9e36177ab2 15 16 17 18 19
+GistPageGetNSN	src/include/access/gist.h	GistPageGetNSN	3d8ffa24c985 15 16 17 18	f38198decd03 19
+GistPageGetOpaque	src/include/access/gist.h	GistPageGetOpaque	53b689054fda 15 16 17 18 19
+GistPageIsDeleted	src/include/access/gist.h	GistPageIsDeleted	682e2fc9c7cd 15 16 17 18 19
+GistPageIsLeaf	src/include/access/gist.h	GistPageIsLeaf	35f02e52fe52 15 16 17 18 19
 GlobalVisTestFor	src/backend/storage/ipc/procarray.c	GlobalVisTestFor	4cb354da2f30 15 16 17 18 19
-HEAP_LOCKED_UPGRADED	src/include/access/htup_details.h	HEAP_LOCKED_UPGRADED	f4607fb13e12 18 19
-HEAP_XMAX_IS_EXCL_LOCKED	src/include/access/htup_details.h	HEAP_XMAX_IS_EXCL_LOCKED	8e71242c4792 18	bc1485f2ca43 19
-HEAP_XMAX_IS_KEYSHR_LOCKED	src/include/access/htup_details.h	HEAP_XMAX_IS_KEYSHR_LOCKED	0df7a88170d1 19	d659187962d7 18
-HEAP_XMAX_IS_LOCKED_ONLY	src/include/access/htup_details.h	HEAP_XMAX_IS_LOCKED_ONLY	cc1293e4b28b 18 19
-HEAP_XMAX_IS_SHR_LOCKED	src/include/access/htup_details.h	HEAP_XMAX_IS_SHR_LOCKED	9c58cf19dcd6 18	b3db192f634b 19
+HEAP_LOCKED_UPGRADED	src/include/access/htup_details.h	HEAP_LOCKED_UPGRADED	b747641788ec 15 16 17	f4607fb13e12 18 19
+HEAP_XMAX_IS_EXCL_LOCKED	src/include/access/htup_details.h	HEAP_XMAX_IS_EXCL_LOCKED	8e71242c4792 18	bc1485f2ca43 19	c00c859cb532 15 16 17
+HEAP_XMAX_IS_KEYSHR_LOCKED	src/include/access/htup_details.h	HEAP_XMAX_IS_KEYSHR_LOCKED	0df7a88170d1 19	d4e053717a83 15 16 17	d659187962d7 18
+HEAP_XMAX_IS_LOCKED_ONLY	src/include/access/htup_details.h	HEAP_XMAX_IS_LOCKED_ONLY	cc1293e4b28b 18 19	d92464761793 15 16 17
+HEAP_XMAX_IS_SHR_LOCKED	src/include/access/htup_details.h	HEAP_XMAX_IS_SHR_LOCKED	9c58cf19dcd6 18	b3db192f634b 19	c17898b9f91c 15 16 17
 HOLD_CANCEL_INTERRUPTS	src/include/miscadmin.h	HOLD_CANCEL_INTERRUPTS	07de9b619eb4 15 16 17 18 19
 HOLD_INTERRUPTS	src/include/miscadmin.h	HOLD_INTERRUPTS	1f7884876fbe 15 16 17 18 19
 HasRelationExtStatistics	src/backend/statistics/extended_stats.c	HasRelationExtStatistics	74da687abe2a 19
+HashPageGetBitmap	src/include/access/hash.h	HashPageGetBitmap	53e8e607ec74 15 16 17 18 19
+HashPageGetMeta	src/include/access/hash.h	HashPageGetMeta	ffd5e99e2cd7 15 16 17 18 19
+HashPageGetOpaque	src/include/access/hash.h	HashPageGetOpaque	c0327ac0ddca 15 16 17 18 19
 HaveCompleteError	src/backend/utils/error/elog.c	HaveCompleteError	- 15 16 17 18 19	b93e937d90ac 15 16 17 18 19
 HaveCompleteError	src/pl/plperl/plperl.h	HaveCompleteError	- 15 16 17 18 19	6d0f34e26d6a 15 16 17 18 19
-HeapTupleGetDatum	src/backend/executor/execTuples.c	HeapTupleHeaderGetDatum	7b4ea5c3e190 16 17 18 19
-HeapTupleGetDatum	src/include/funcapi.h	HeapTupleGetDatum	8e42bcc654fe 16 17 18 19
+HeapTupleGetDatum	src/backend/executor/execTuples.c	HeapTupleHeaderGetDatum	7b4ea5c3e190 15 16 17 18 19
+HeapTupleGetDatum	src/include/funcapi.h	HeapTupleGetDatum	8e42bcc654fe 16 17 18 19	9cc78af4b1dd 15
 HeapTupleGetUpdateXid	src/backend/access/heap/heapam.c	HeapTupleGetUpdateXid	63633f846783 18 19	b9b4a05f623d 15 16 17
 HeapTupleHeaderGetDatum	src/backend/executor/execTuples.c	HeapTupleHeaderGetDatum	7b4ea5c3e190 15 16 17 18 19
-HeapTupleHeaderGetDatumLength	src/include/access/htup_details.h	HeapTupleHeaderGetDatumLength	278c4abeeab0 18 19
-HeapTupleHeaderGetRawCommandId	src/include/access/htup_details.h	HeapTupleHeaderGetRawCommandId	261be6d709cb 18 19
-HeapTupleHeaderGetRawXmax	src/include/access/htup_details.h	HeapTupleHeaderGetRawXmax	3c75abd49908 18 19
-HeapTupleHeaderGetRawXmin	src/include/access/htup_details.h	HeapTupleHeaderGetRawXmin	556813c8d8c9 18 19
+HeapTupleHeaderGetDatumLength	src/include/access/htup_details.h	HeapTupleHeaderGetDatumLength	278c4abeeab0 18 19	adce87e8f4b4 15 16 17
+HeapTupleHeaderGetNatts	src/include/access/htup_details.h	HeapTupleHeaderGetNatts	e4679d906255 15 16 17 18 19
+HeapTupleHeaderGetRawCommandId	src/include/access/htup_details.h	HeapTupleHeaderGetRawCommandId	261be6d709cb 18 19	7e625b2d2ff3 15 16 17
+HeapTupleHeaderGetRawXmax	src/include/access/htup_details.h	HeapTupleHeaderGetRawXmax	3c75abd49908 18 19	a16e1a255ef1 15 16 17
+HeapTupleHeaderGetRawXmin	src/include/access/htup_details.h	HeapTupleHeaderGetRawXmin	556813c8d8c9 18 19	f25a476cb814 15 16 17
 HeapTupleHeaderGetTypMod	src/include/access/htup_details.h	HeapTupleHeaderGetTypMod	3804320402c6 18 19	4e77997cac4f 15 16 17 18 19	78fbf309ead4 15 16 17
-HeapTupleHeaderGetTypeId	src/include/access/htup_details.h	HeapTupleHeaderGetTypeId	d5b84168c0a0 18 19
-HeapTupleHeaderGetUpdateXid	src/include/access/htup_details.h	HeapTupleHeaderGetUpdateXid	5308a84e34ce 18 19
-HeapTupleHeaderGetXmin	src/include/access/htup_details.h	HeapTupleHeaderGetXmin	8d556b8ebf0c 18 19
-HeapTupleHeaderGetXvac	src/include/access/htup_details.h	HeapTupleHeaderGetXvac	3f91559b27c6 18 19
+HeapTupleHeaderGetTypeId	src/include/access/htup_details.h	HeapTupleHeaderGetTypeId	d5b84168c0a0 18 19	fef28ca85abc 15 16 17
+HeapTupleHeaderGetUpdateXid	src/include/access/htup_details.h	HeapTupleHeaderGetUpdateXid	5308a84e34ce 18 19	57c2cf4f9b0b 15 16 17
+HeapTupleHeaderGetXmin	src/include/access/htup_details.h	HeapTupleHeaderGetXmin	8d556b8ebf0c 18 19	9026e63cff29 15 16 17
+HeapTupleHeaderGetXvac	src/include/access/htup_details.h	HeapTupleHeaderGetXvac	3f91559b27c6 18 19	de971d385df4 15 16 17
 HeapTupleHeaderIsDatum	src/include/access/htup_details.h	HeapTupleHeaderIsDatum	- 15 16 17 18 19	1c8e21bf5ca0 15 16 17 18 19
-HeapTupleHeaderIsHeapOnly	src/include/access/htup_details.h	HeapTupleHeaderIsHeapOnly	cd53d44a4a6d 18 19
-HeapTupleHeaderIsHotUpdated	src/include/access/htup_details.h	HeapTupleHeaderIsHotUpdated	1cb6ddca4a9e 18 19
+HeapTupleHeaderIsHeapOnly	src/include/access/htup_details.h	HeapTupleHeaderIsHeapOnly	a81899089a64 15 16 17	cd53d44a4a6d 18 19
+HeapTupleHeaderIsHotUpdated	src/include/access/htup_details.h	HeapTupleHeaderIsHotUpdated	1cb6ddca4a9e 18 19	2b06fe93a1ac 15 16 17
 HeapTupleHeaderIsVersionedDatum	src/include/access/htup_details.h	HeapTupleHeaderIsDatum	- 15 16 17 18 19	1c8e21bf5ca0 15 16 17 18 19
 HeapTupleHeaderIsVersionedDatum	src/include/access/htup_details.h	HeapTupleHeaderIsVersionedDatum	- 15 16 17 18 19	6b75640b7207 15 16 17 18 19
-HeapTupleHeaderSetCmin	src/include/access/htup_details.h	HeapTupleHeaderSetCmin	4f80d51eb290 18 19
-HeapTupleHeaderSetTypMod	src/include/access/htup_details.h	HeapTupleHeaderSetTypMod	e5ddc11e11c1 18 19
-HeapTupleHeaderSetTypeId	src/include/access/htup_details.h	HeapTupleHeaderSetTypeId	753a7c66e2f7 18 19
-HeapTupleHeaderSetXmax	src/include/access/htup_details.h	HeapTupleHeaderSetXmax	3d2fd1888293 18 19
-HeapTupleHeaderSetXmin	src/include/access/htup_details.h	HeapTupleHeaderSetXmin	a6386b887172 18 19
-HeapTupleHeaderSetXvac	src/include/access/htup_details.h	HeapTupleHeaderSetXvac	a623e081e3f7 18 19
-HeapTupleHeaderXminCommitted	src/include/access/htup_details.h	HeapTupleHeaderXminCommitted	a5a39641accd 18 19
-HeapTupleHeaderXminInvalid	src/include/access/htup_details.h	HeapTupleHeaderXminInvalid	968d52e43e8f 18 19
+HeapTupleHeaderSetCmin	src/include/access/htup_details.h	HeapTupleHeaderSetCmin	4f80d51eb290 18 19	fc5f63926551 15 16 17
+HeapTupleHeaderSetTypMod	src/include/access/htup_details.h	HeapTupleHeaderSetTypMod	948703860fa4 15 16 17	e5ddc11e11c1 18 19
+HeapTupleHeaderSetTypeId	src/include/access/htup_details.h	HeapTupleHeaderSetTypeId	753a7c66e2f7 18 19	9540b6e6b81d 15 16 17
+HeapTupleHeaderSetXmax	src/include/access/htup_details.h	HeapTupleHeaderSetXmax	3d2fd1888293 18 19	9ffee2fd1105 15 16 17
+HeapTupleHeaderSetXmin	src/include/access/htup_details.h	HeapTupleHeaderSetXmin	1229b3976f84 15 16 17	a6386b887172 18 19
+HeapTupleHeaderSetXvac	src/include/access/htup_details.h	HeapTupleHeaderSetXvac	8bc56be223d8 15 16 17	a623e081e3f7 18 19
+HeapTupleHeaderXminCommitted	src/include/access/htup_details.h	HeapTupleHeaderXminCommitted	a5a39641accd 18 19	cc39feed29f6 15 16 17
+HeapTupleHeaderXminInvalid	src/include/access/htup_details.h	HeapTupleHeaderXminInvalid	968d52e43e8f 18 19	aa72aef182ed 15 16 17
+HeapTupleIsValid	src/include/access/htup.h	HeapTupleIsValid	4b26c1aacdc4 15 16 17 18	66f2c9455fa5 19
 HeapTupleSatisfiesUpdate	src/backend/access/heap/heapam_visibility.c	HeapTupleSatisfiesUpdate	5daae5e430f2 15 16 17 18	9072f67b0e2c 19
 HeapTupleSatisfiesUpdate	src/backend/access/heap/heapam_visibility.c	SetHintBits	202f7f38838e 15 16 17 18	8c148df59cc5 19
 HeapTupleSatisfiesVacuum	src/backend/access/heap/heapam_visibility.c	HeapTupleSatisfiesVacuum	d4999985485f 15 16 17 18 19
 HeapTupleSatisfiesVacuum	src/backend/access/heap/heapam_visibility.c	SetHintBits	202f7f38838e 15 16 17 18	8c148df59cc5 19
 HeapTupleSatisfiesVisibility	src/backend/access/heap/heapam_visibility.c	HeapTupleSatisfiesVisibility	1acf54e60aad 15	3ba1fb65c419 16 17 18	b0bca2283ade 19
 HeapTupleSatisfiesVisibility	src/backend/access/heap/heapam_visibility.c	SetHintBits	202f7f38838e 15 16 17 18	8c148df59cc5 19
+INSTR_TIME_GET_MILLISEC	src/include/portability/instr_time.h	INSTR_TIME_GET_MILLISEC	646af5a7aa92 15	66bbe09daf6e 16 17 18 19
+INSTR_TIME_SET_CURRENT	src/include/portability/instr_time.h	INSTR_TIME_SET_CURRENT	4fe5a4d05e75 15	96a738caa492 16 17 18	c602b04641e9 19
+INSTR_TIME_SUBTRACT	src/include/portability/instr_time.h	INSTR_TIME_SUBTRACT	6d40755e354d 15	c6e17f76aa7f 16 17 18 19
+INTALIGN	src/include/c.h	INTALIGN	8aa98b40c054 15 16 17 18 19
+INTERVAL_NOBEGIN	src/include/datatype/timestamp.h	INTERVAL_NOBEGIN	041770bd6298 17 18 19
+ISOPERATOR	src/include/tsearch/ts_utils.h	ISOPERATOR	ea0707677f8c 15 16 17 18 19
+ISSET	src/include/access/hash.h	ISSET	73632d9754ba 15 16 17 18 19
+IS_HIGHBIT_SET	src/include/c.h	IS_HIGHBIT_SET	eacd1186ce8c 15 16 17 18 19
+IS_JOIN_REL	src/include/nodes/pathnodes.h	IS_JOIN_REL	ee120708b426 15 16 17 18 19
+IS_OTHER_REL	src/include/nodes/pathnodes.h	IS_OTHER_REL	a2c223155d3d 15 16 17 18 19
+IS_OUTER_JOIN	src/include/nodes/nodes.h	IS_OUTER_JOIN	890f72665ece 15	bf63073896f4 16 17 18 19
+IS_SIMPLE_REL	src/include/nodes/pathnodes.h	IS_SIMPLE_REL	73ac88a24992 15 16 17 18 19
+IS_SPECIAL_VARNO	src/include/nodes/primnodes.h	IS_SPECIAL_VARNO	3f98d3f8176a 15 16 17 18 19
+IS_UPPER_REL	src/include/nodes/pathnodes.h	IS_UPPER_REL	793cec6cbbae 15 16 17 18 19
 ImportForeignSchema	src/backend/commands/foreigncmds.c	ImportForeignSchema	0c80e1036ed8 18	19c6bf5344b1 16 17	89f300275be9 15	c628289758cb 19
 IndexFreeSpaceMapVacuum	src/backend/storage/freespace/indexfsm.c	IndexFreeSpaceMapVacuum	811104a1abbc 15 16 17 18 19
 IndexGetRelation	src/backend/catalog/index.c	IndexGetRelation	dadd17cbaad0 15 16 17 18 19
-IndexInfoFindDataOffset	src/include/access/itup.h	IndexInfoFindDataOffset	ec138543d073 16 17 18 19
-IndexTupleHasNulls	src/include/access/itup.h	IndexTupleHasNulls	bf804c8e1763 18 19
-IndexTupleHasVarwidths	src/include/access/itup.h	IndexTupleHasVarwidths	a2b365797304 18 19
-IndexTupleSize	src/include/access/itup.h	IndexTupleSize	eb914404fb3e 18 19
+IndexInfoFindDataOffset	src/include/access/itup.h	IndexInfoFindDataOffset	22415f32a299 15	ec138543d073 16 17 18 19
+IndexRelationGetNumberOfKeyAttributes	src/include/utils/rel.h	IndexRelationGetNumberOfKeyAttributes	2c8f5e2790d9 15 16 17 18 19
+IndexTupleHasNulls	src/include/access/itup.h	IndexTupleHasNulls	9f2c67c9f3d4 15 16 17	bf804c8e1763 18 19
+IndexTupleHasVarwidths	src/include/access/itup.h	IndexTupleHasVarwidths	41e087b6d954 15 16 17	a2b365797304 18 19
+IndexTupleSize	src/include/access/itup.h	IndexTupleSize	773e94a71a6c 15 16 17	eb914404fb3e 18 19
+InitDirtySnapshot	src/include/utils/snapmgr.h	InitDirtySnapshot	d87e381fb0a4 15 16 17 18 19
 InitMaterializedSRF	src/backend/utils/fmgr/funcapi.c	InitMaterializedSRF	09067ca95f9f 15 16 17 18	e1b16729308b 19
 InitializeSessionUserIdStandalone	src/backend/utils/init/miscinit.c	InitializeSessionUserIdStandalone	3214c6a544dc 15	c0383fc3df5b 17 18 19	c7eff566544a 16
 InjectionPointAttach	src/backend/utils/misc/injection_point.c	InjectionPointAttach	132660683e53 17 18	415be31b4f59 19
@@ -770,25 +869,45 @@ InputFunctionCall	src/backend/utils/fmgr/fmgr.c	InputFunctionCall	3df847c8cd52 1
 InstrAlloc	src/backend/executor/instrument.c	InstrAlloc	5ca804002219 19	ca69bfe180bf 15 16 17 18
 InstrEndLoop	src/backend/executor/instrument.c	InstrEndLoop	0cba3c7fa042 15 16 17 18	48813a73fc7b 19
 InstrUpdateTupleCount	src/backend/executor/instrument.c	InstrUpdateTupleCount	1fb5907ac55f 15 16 17 18	ca9dd301fd6a 19
-Int16GetDatum	src/include/postgres.h	Int16GetDatum	d226a423d275 16 17 18 19
-Int32GetDatum	src/include/postgres.h	Int32GetDatum	7ebc33d1cedf 16 17 18 19
+Int16GetDatum	src/include/postgres.h	Int16GetDatum	d226a423d275 16 17 18 19	f1ec5759f863 15
+Int32GetDatum	src/include/postgres.h	Int32GetDatum	7ebc33d1cedf 16 17 18 19	c4905181632e 15
 Int64GetDatum	src/backend/utils/fmgr/fmgr.c	Int64GetDatum	- 19	947140c60d6f 16 17 18
-Int64GetDatum	src/include/postgres.h	Int64GetDatum	976d03c38c09 16 17 18 19
-IntervalPGetDatum	src/include/utils/timestamp.h	IntervalPGetDatum	27e6a23183ce 16 17 18 19
+Int64GetDatum	src/include/postgres.h	Int64GetDatum	174dd9bb1f7d 15	976d03c38c09 16 17 18 19
+Int64GetDatumFast	src/include/postgres.h	Int64GetDatumFast	0250c6641303 16 17 18	26b9043c446b 19	7c4337280639 15
+IntervalPGetDatum	src/include/utils/timestamp.h	IntervalPGetDatum	27e6a23183ce 16 17 18 19	9656649b22cc 15
 InvalidateLocalBuffer	src/backend/storage/buffer/localbuf.c	InvalidateLocalBuffer	10f83805f9b0 19	e3d4dd9ed565 18
+InvokeFunctionExecuteHook	src/backend/catalog/objectaccess.c	RunFunctionExecuteHook	f111def9d37f 15 16 17 18 19
+InvokeFunctionExecuteHook	src/include/catalog/objectaccess.h	InvokeFunctionExecuteHook	01b4d677ad90 15 16 17 18 19
 IsCatalogRelationOid	src/backend/catalog/catalog.c	IsCatalogRelationOid	aeaae710aede 15 16 17 18 19
+IsParallelWorker	src/include/access/parallel.h	IsParallelWorker	ada16d82e9de 15 16 17 18 19
+IsPolymorphicType	src/include/catalog/pg_type_d.h	IsPolymorphicType	48924ae5e97d 15 16 17 18 19
+IsTrueArrayType	src/include/catalog/pg_type_d.h	IsTrueArrayType	32fd9ee4f195 15 16 17 18 19
 IsValidJsonNumber	src/common/jsonapi.c	IsValidJsonNumber	0cc19551ec14 18 19	6277bf81d272 17	d3f75e534a97 15 16
+IsolationIsSerializable	src/include/access/xact.h	IsolationIsSerializable	810daa475c19 15 16 17 18 19
+IsolationUsesXactSnapshot	src/include/access/xact.h	IsolationUsesXactSnapshot	4c8962bc5869 15 16 17 18 19
+ItemIdGetFlags	src/include/storage/itemid.h	ItemIdGetFlags	de4a58776612 15 16 17 18 19
+ItemIdGetLength	src/include/storage/itemid.h	ItemIdGetLength	6544bd0e3a03 15 16 17 18 19
+ItemIdGetOffset	src/include/storage/itemid.h	ItemIdGetOffset	466ad7a6e863 15 16 17 18 19
+ItemIdGetRedirect	src/include/storage/itemid.h	ItemIdGetRedirect	e743ff74a4dd 15 16 17 18 19
+ItemIdHasStorage	src/include/storage/itemid.h	ItemIdHasStorage	f980645b9554 15 16 17 18 19
+ItemIdIsDead	src/include/storage/itemid.h	ItemIdIsDead	e78904932bd8 15 16 17 18 19
+ItemIdIsNormal	src/include/storage/itemid.h	ItemIdIsNormal	6f7910912e9c 15 16 17 18 19
+ItemIdIsRedirected	src/include/storage/itemid.h	ItemIdIsRedirected	85213ba29277 15 16 17 18 19
+ItemIdIsUsed	src/include/storage/itemid.h	ItemIdIsUsed	a5c62fb27179 15 16 17 18 19
+ItemIdIsValid	src/include/storage/itemid.h	ItemIdIsValid	60fffc511f8e 15 16 17 18	fa808b4c8457 19
+ItemIdSetDead	src/include/storage/itemid.h	ItemIdSetDead	9fbfee06848e 15 16 17 18 19
 ItemPointerCompare	src/backend/storage/page/itemptr.c	ItemPointerCompare	327f48f4d251 15 16 17 18	7cd0e488fce4 19
-ItemPointerCopy	src/include/storage/itemptr.h	ItemPointerCopy	ab1da3f841ce 19	f58e7a77461b 16 17 18
+ItemPointerCopy	src/include/storage/itemptr.h	ItemPointerCopy	084f65c787df 15	ab1da3f841ce 19	f58e7a77461b 16 17 18
 ItemPointerEquals	src/backend/storage/page/itemptr.c	ItemPointerEquals	4af58a880d37 19	67536b90e259 16 17 18	7e8ce2ae57f2 15
-ItemPointerGetBlockNumber	src/include/storage/itemptr.h	ItemPointerGetBlockNumber	523fc1ffadf7 16 17 18 19
-ItemPointerGetBlockNumberNoCheck	src/include/storage/itemptr.h	ItemPointerGetBlockNumberNoCheck	cb2790cfda2c 16 17 18 19
+ItemPointerGetBlockNumber	src/include/storage/itemptr.h	ItemPointerGetBlockNumber	523fc1ffadf7 16 17 18 19	cca9711a7bd3 15
+ItemPointerGetBlockNumberNoCheck	src/include/storage/itemptr.h	ItemPointerGetBlockNumberNoCheck	6a6b53cbdf31 15	cb2790cfda2c 16 17 18 19
 ItemPointerGetDatum	src/include/storage/itemptr.h	ItemPointerGetDatum	011c8dad24cf 16 17 18 19
-ItemPointerGetOffsetNumber	src/include/storage/itemptr.h	ItemPointerGetOffsetNumber	e32d551c011b 16 17 18 19
-ItemPointerGetOffsetNumberNoCheck	src/include/storage/itemptr.h	ItemPointerGetOffsetNumberNoCheck	b9a405d60b9d 16 17 18 19
-ItemPointerIsValid	src/include/storage/itemptr.h	ItemPointerIsValid	5065660e0988 16 17 18	6894a18bd8cc 19
-ItemPointerSet	src/include/storage/itemptr.h	ItemPointerSet	eac9c3dd24c6 16 17 18	ee1f1a013fcb 19
-ItemPointerSetInvalid	src/include/storage/itemptr.h	ItemPointerSetInvalid	41688a6f7909 16 17 18	418233fd9a17 19
+ItemPointerGetOffsetNumber	src/include/storage/itemptr.h	ItemPointerGetOffsetNumber	3e1df92e3198 15	e32d551c011b 16 17 18 19
+ItemPointerGetOffsetNumberNoCheck	src/include/storage/itemptr.h	ItemPointerGetOffsetNumberNoCheck	42d0bfb8fb11 15	b9a405d60b9d 16 17 18 19
+ItemPointerIsValid	src/include/storage/itemptr.h	ItemPointerIsValid	086fec56d98b 15	5065660e0988 16 17 18	6894a18bd8cc 19
+ItemPointerSet	src/include/storage/itemptr.h	ItemPointerSet	67bc7a4e4ff8 15	eac9c3dd24c6 16 17 18	ee1f1a013fcb 19
+ItemPointerSetInvalid	src/include/storage/itemptr.h	ItemPointerSetInvalid	3a6a62eaa408 15	41688a6f7909 16 17 18	418233fd9a17 19
+ItemPointerSetMin	src/include/access/ginblock.h	ItemPointerSetMin	228410cd2cf8 15 16 17 18 19
 JsonbIteratorInit	src/backend/utils/adt/jsonb_util.c	JsonbIteratorInit	c15e08d36d49 15 16 17 18 19
 JsonbIteratorInit	src/backend/utils/adt/jsonb_util.c	freeAndGetParent	c6a360de2bec 15 16 17 18 19
 JsonbIteratorInit	src/backend/utils/adt/jsonb_util.c	iteratorFromContainer	02df918822d1 15 16 17 18	6e8659397174 19
@@ -797,7 +916,7 @@ JsonbIteratorNext	src/backend/utils/adt/jsonb_util.c	fillJsonbValue	e2e7dd12ef41
 JsonbIteratorNext	src/backend/utils/adt/jsonb_util.c	freeAndGetParent	c6a360de2bec 15 16 17 18 19
 JsonbValueToJsonb	src/backend/utils/adt/jsonb_util.c	JsonbValueToJsonb	84c14cc9ad45 19	896c43cdba3b 15 16 17 18
 JsonbValueToJsonb	src/backend/utils/adt/jsonb_util.c	convertToJsonb	6efad2278c99 15 16 17 18 19
-LSNGetDatum	src/include/utils/pg_lsn.h	LSNGetDatum	9d424c04daf2 16 17 18 19
+LSNGetDatum	src/include/utils/pg_lsn.h	LSNGetDatum	2ed0f554553b 15	9d424c04daf2 16 17 18 19
 LWLockAcquire	src/backend/storage/lmgr/lwlock.c	LWLockAcquire	3a8f501b0e46 16 17 18	828d1d2a5250 15	ea73bae596b5 19
 LWLockHeldByMe	src/backend/storage/lmgr/lwlock.c	LWLockHeldByMe	a3d73d8c6a6e 16 17 18 19	c6e4226f5563 15
 LWLockHeldByMeInMode	src/backend/storage/lmgr/lwlock.c	LWLockHeldByMeInMode	3ae49d30935c 15	7fad3c861d67 16 17 18 19
@@ -820,8 +939,13 @@ LogicalTapeSetCreate	src/backend/utils/sort/logtape.c	LogicalTapeSetCreate	05d67
 LookupFuncName	src/backend/parser/parse_func.c	LookupFuncName	b1f89f793e32 15 16 17 18 19
 LookupFuncName	src/backend/parser/parse_func.c	LookupFuncNameInternal	019dbeb6d622 15 16 17 18	2dd14a2c1794 19
 LookupTypeName	src/backend/parser/parse_type.c	LookupTypeNameExtended	0561ba99c956 15 16 17 18 19
-Macaddr8PGetDatum	src/include/utils/inet.h	Macaddr8PGetDatum	6c0d3ab514e8 16 17 18 19
-MacaddrPGetDatum	src/include/utils/inet.h	MacaddrPGetDatum	357afad13df8 16 17 18 19
+MAKE_SQLSTATE	src/include/utils/elog.h	MAKE_SQLSTATE	59d069ab6ed4 15 16 17 18 19
+MAXALIGN	src/include/c.h	MAXALIGN	470409000e89 15 16 17 18 19
+MAXALIGN_DOWN	src/include/c.h	MAXALIGN_DOWN	d5c9df1c17b8 15 16 17 18 19
+Macaddr8PGetDatum	src/include/utils/inet.h	Macaddr8PGetDatum	6c0d3ab514e8 16 17 18 19	a818ef2b257b 15
+MacaddrPGetDatum	src/include/utils/inet.h	MacaddrPGetDatum	357afad13df8 16 17 18 19	95cff85ac611 15
+MakeExpandedObjectReadOnly	src/backend/utils/adt/expandeddatum.c	MakeExpandedObjectReadOnlyInternal	8bb8bec48957 15 16 17 18 19
+MakeExpandedObjectReadOnly	src/include/utils/expandeddatum.h	MakeExpandedObjectReadOnly	f2bd442c6839 15 16 17 18 19
 MakePGDirectory	src/backend/storage/file/fd.c	MakePGDirectory	123e727765f8 15 16 17 18 19
 MakeSingleTupleTableSlot	src/backend/executor/execGrouping.c	BuildTupleHashTable	7f33af50369b 17	dea379b5c6cc 18
 MakeSingleTupleTableSlot	src/backend/executor/execTuples.c	ExecDropSingleTupleTableSlot	870b46e028d2 17 18
@@ -845,6 +969,7 @@ MemoryContextDelete	src/backend/utils/mmgr/mcxt.c	MemoryContextDelete	23debd2e7f
 MemoryContextDeleteChildren	src/backend/utils/mmgr/mcxt.c	MemoryContextDeleteChildren	8b5351d6e656 15	f22897107a8f 16 17 18 19
 MemoryContextGetParent	src/backend/utils/mmgr/mcxt.c	MemoryContextGetParent	6d2981428425 16 17 18 19	79fe92a111cc 15
 MemoryContextGetParent	src/backend/utils/mmgr/mcxt.c	MemoryContextSetParent	5fb9d453f1d8 15	db255a714ccc 16 17 18 19
+MemoryContextIsValid	src/include/nodes/memnodes.h	MemoryContextIsValid	e7bbd9633c2f 17 18 19	f62c0d3e681c 15 16
 MemoryContextRegisterResetCallback	src/backend/utils/mmgr/mcxt.c	MemoryContextRegisterResetCallback	0d2b1b9de207 16 17 18 19	b8aaaafb4f3a 15
 MemoryContextReset	src/backend/utils/mmgr/mcxt.c	MemoryContextReset	59a655115902 15	bf9de7197128 16 17 18 19
 MemoryContextReset	src/backend/utils/mmgr/mcxt.c	MemoryContextResetOnly	326660408c12 15	840722e908ce 16 17 18	df583fbff10b 19
@@ -873,7 +998,7 @@ NIFinishBuild	src/backend/tsearch/spell.c	NIStartBuild	c69017968a29 15 16 17 18 
 NIStartBuild	src/backend/tsearch/dict_ispell.c	dispell_init	1d1f590796c4 18	3f8d99dfdb36 15 16 17	d33db64088a0 19
 NIStartBuild	src/backend/tsearch/spell.c	NIFinishBuild	4691d7c773a7 15 16 17 18 19
 NIStartBuild	src/backend/tsearch/spell.c	NIStartBuild	c69017968a29 15 16 17 18 19
-NameGetDatum	src/include/postgres.h	NameGetDatum	1be89654d593 16 17 18 19
+NameGetDatum	src/include/postgres.h	NameGetDatum	1be89654d593 16 17 18 19	72bed070a659 15
 NameListToString	src/backend/catalog/namespace.c	NameListToString	3397c21f2f6f 17 18 19	9cbb37f65679 15 16
 NameStr	src/include/c.h	NameStr	00143e11056f 15 16 17 18 19
 NewExplainState	src/backend/commands/explain.c	NewExplainState	8257852c5390 15 16 17
@@ -883,10 +1008,13 @@ NewGUCNestLevel	src/backend/utils/misc/guc.c	NewGUCNestLevel	9f235cf1666a 15 16 
 NewGUCNestLevel	src/backend/utils/misc/guc.c	push_old_value	8de68692fbf1 15	ec3dada1daf3 16 17 18 19
 NextCopyFrom	src/backend/commands/copyfrom.c	BeginCopyFrom	1b914bd85c11 18	5e72105944cb 15	82173aa77def 17	90552eb71867 16	b01c91acd0bc 19
 NextCopyFrom	src/backend/commands/copyfromparse.c	NextCopyFrom	1eac08008c5e 15	4394a403e600 16	908e49b7daad 17	a7bda4b264d0 18 19	b3761f988264 17
-NumericGetDatum	src/include/utils/numeric.h	NumericGetDatum	32875305c3d3 16 17 18 19
-ObjectIdGetDatum	src/include/postgres.h	ObjectIdGetDatum	092bd6c23fe3 16 17 18 19
+NumericGetDatum	src/include/utils/numeric.h	NumericGetDatum	32875305c3d3 16 17 18 19	32bd01aa3738 15
+ObjectIdGetDatum	src/include/postgres.h	ObjectIdGetDatum	092bd6c23fe3 16 17 18 19	ba3b5f8c00f4 15
+OffsetNumberIsValid	src/include/storage/off.h	OffsetNumberIsValid	d3960fbf0fa1 15 16 17 18 19
+OffsetNumberNext	src/include/storage/off.h	OffsetNumberNext	9ee409323c81 15 16 17 18 19
 OffsetToPointer	src/include/c.h	OffsetToPointer	d99cc9b9d24b 15 16 17 18 19
 OidFunctionCall0	src/include/fmgr.h	OidFunctionCall0	db67cfcf7a09 15 16 17 18 19
+OidFunctionCall1	src/backend/utils/fmgr/fmgr.c	OidFunctionCall1Coll	a761f7528a61 15 16 17 18 19
 OidFunctionCall1	src/include/fmgr.h	OidFunctionCall1	082fde372e8e 15 16 17 18 19
 OidFunctionCall1Coll	src/backend/commands/functioncmds.c	ExecuteDoStmt	bd43cd986bf4 15	e76678467f8b 16 17 18 19
 OidFunctionCall1Coll	src/backend/utils/fmgr/fmgr.c	OidFunctionCall1Coll	a761f7528a61 15 16 17 18 19
@@ -899,6 +1027,7 @@ OidInputFunctionCall	src/backend/executor/nodeAgg.c	GetAggInitVal	903dbcccb5a5 1
 OidInputFunctionCall	src/backend/executor/nodeWindowAgg.c	GetAggInitVal	903dbcccb5a5 15 16 17 18 19
 OidInputFunctionCall	src/backend/utils/adt/arrayfuncs.c	CopyArrayEls	20f1749e46f7 19	6edb5974b8ab 15 16 17 18
 OidInputFunctionCall	src/backend/utils/fmgr/fmgr.c	OidInputFunctionCall	082ed7846c2c 15 16 17 18 19
+OidIsValid	src/include/c.h	OidIsValid	0a9af0aa99f5 15 16 17 18 19
 OidOutputFunctionCall	src/backend/utils/fmgr/fmgr.c	OidOutputFunctionCall	2269f50c36ca 15 16 17 18 19
 OidReceiveFunctionCall	src/backend/commands/copyfromparse.c	CopyReadBinaryAttribute	eb66c8f0a50d 15 16 17 18 19
 OidReceiveFunctionCall	src/backend/replication/logical/worker.c	slot_store_data	331c156add0d 15 16 17 18	840f0b765f5f 15 16 17 18 19
@@ -921,23 +1050,35 @@ PG_DETOAST_DATUM	src/include/fmgr.h	PG_DETOAST_DATUM	8671c79c0702 19	dbf6bc2569f
 PG_DETOAST_DATUM_COPY	src/include/fmgr.h	PG_DETOAST_DATUM_COPY	2fe9ce5a2bc9 15 16 17 18	c5cb125bd7b6 19
 PG_DETOAST_DATUM_PACKED	src/include/fmgr.h	PG_DETOAST_DATUM_PACKED	344efd7815bf 19	bfb5787f2a23 15 16 17 18
 PG_DETOAST_DATUM_SLICE	src/include/fmgr.h	PG_DETOAST_DATUM_SLICE	4980ba892984 15 16 17 18	9ba94108a402 19
-PageClearAllVisible	src/include/storage/bufpage.h	PageClearAllVisible	1a5cb01f0ce6 16 17 18 19
-PageGetContents	src/include/storage/bufpage.h	PageGetContents	d2a9222cc152 16 17 18 19
+PG_VALID_BE_ENCODING	src/include/mb/pg_wchar.h	PG_VALID_BE_ENCODING	a3525bb28328 15 16 17 18	cb223ab3e228 19
+P_FIRSTDATAKEY	src/include/access/nbtree.h	P_FIRSTDATAKEY	5a0d81253401 15 16 17 18 19
+P_HAS_FULLXID	src/include/access/nbtree.h	P_HAS_FULLXID	bcf65b1d995e 15 16 17 18 19
+P_HAS_GARBAGE	src/include/access/nbtree.h	P_HAS_GARBAGE	52611bb23c1d 15 16 17 18 19
+P_IGNORE	src/include/access/nbtree.h	P_IGNORE	b4d2262b0e45 15 16 17 18 19
+P_INCOMPLETE_SPLIT	src/include/access/nbtree.h	P_INCOMPLETE_SPLIT	7f91936b0e11 15 16 17 18 19
+P_ISDELETED	src/include/access/nbtree.h	P_ISDELETED	1efcbe404292 15 16 17 18 19
+P_ISHALFDEAD	src/include/access/nbtree.h	P_ISHALFDEAD	0afe3e433889 15 16 17 18 19
+P_ISLEAF	src/include/access/nbtree.h	P_ISLEAF	4e2281fc62af 15 16 17 18 19
+P_ISMETA	src/include/access/nbtree.h	P_ISMETA	de69ea559309 15 16 17 18 19
+P_ISROOT	src/include/access/nbtree.h	P_ISROOT	7008ae43a1fc 15 16 17 18 19
+P_RIGHTMOST	src/include/access/nbtree.h	P_RIGHTMOST	665580842966 15 16 17 18 19
+PageClearAllVisible	src/include/storage/bufpage.h	PageClearAllVisible	1a5cb01f0ce6 16 17 18 19	6dc2d2a81a00 15
+PageGetContents	src/include/storage/bufpage.h	PageGetContents	438520f3ae53 15	d2a9222cc152 16 17 18 19
 PageGetExactFreeSpace	src/backend/storage/page/bufpage.c	PageGetExactFreeSpace	22136e349b12 18 19	34190b8f0ef8 15 16 17
 PageGetFreeSpace	src/backend/storage/page/bufpage.c	PageGetFreeSpace	3d51fba986ee 18 19	c28f5e718800 15 16 17
 PageGetHeapFreeSpace	src/backend/storage/page/bufpage.c	PageGetHeapFreeSpace	3f26f7398ef2 16 17	5d8a86304a5b 18 19	e602b2a52151 15
-PageGetItem	src/include/storage/bufpage.h	PageGetItem	cb16398b5f78 16 17	e84265272954 19	fc4887ec01bb 18
-PageGetItemId	src/include/storage/bufpage.h	PageGetItemId	36bcb9510851 16 17 18 19
-PageGetLSN	src/include/storage/bufpage.h	PageGetLSN	333d63f1365e 18	38c0eddde1ee 16 17	471ef053ff1b 19
-PageGetMaxOffsetNumber	src/include/storage/bufpage.h	PageGetMaxOffsetNumber	5bb5e0ef6250 16 17	e943d4e6bead 18 19
-PageGetPageLayoutVersion	src/include/storage/bufpage.h	PageGetPageLayoutVersion	198893dd5dc7 16 17	19ef1becc1b8 18 19
-PageGetPageSize	src/include/storage/bufpage.h	PageGetPageSize	1ff62793ec2c 18 19	7ba20dcb594e 16 17
-PageGetSpecialPointer	src/include/storage/bufpage.h	PageGetSpecialPointer	392e2b81317e 16 17
-PageGetSpecialSize	src/include/storage/bufpage.h	PageGetSpecialSize	1efb798d4707 18 19	37dff1824098 16 17
+PageGetItem	src/include/storage/bufpage.h	PageGetItem	0b79a721a5bb 15	cb16398b5f78 16 17	e84265272954 19	fc4887ec01bb 18
+PageGetItemId	src/include/storage/bufpage.h	PageGetItemId	36bcb9510851 16 17 18 19	8c026074b559 15
+PageGetLSN	src/include/storage/bufpage.h	PageGetLSN	333d63f1365e 18	38c0eddde1ee 16 17	40bd843b280e 15	471ef053ff1b 19
+PageGetMaxOffsetNumber	src/include/storage/bufpage.h	PageGetMaxOffsetNumber	5bb5e0ef6250 16 17	d8d932f619db 15	e943d4e6bead 18 19
+PageGetPageLayoutVersion	src/include/storage/bufpage.h	PageGetPageLayoutVersion	198893dd5dc7 16 17	19ef1becc1b8 18 19	a0715acf524e 15
+PageGetPageSize	src/include/storage/bufpage.h	PageGetPageSize	1ff62793ec2c 18 19	664b1d89b656 15	7ba20dcb594e 16 17
+PageGetSpecialPointer	src/include/storage/bufpage.h	PageGetSpecialPointer	392e2b81317e 16 17	7de2ed3a0eda 15	c7f1858a5590 18 19
+PageGetSpecialSize	src/include/storage/bufpage.h	PageGetSpecialSize	1efb798d4707 18 19	37dff1824098 16 17	ec0c016616e0 15
 PageInit	src/backend/storage/page/bufpage.c	PageInit	e5569ffc841c 15 16 17 18 19
-PageIsAllVisible	src/include/storage/bufpage.h	PageIsAllVisible	4f793929de44 16 17	56cda5602943 18 19
-PageIsEmpty	src/include/storage/bufpage.h	PageIsEmpty	920015becce4 16 17	db144f793954 18 19
-PageIsNew	src/include/storage/bufpage.h	PageIsNew	06c6684f01ef 16 17	c3198830688b 18 19
+PageIsAllVisible	src/include/storage/bufpage.h	PageIsAllVisible	4f793929de44 16 17	56cda5602943 18 19	e452473fa8be 15
+PageIsEmpty	src/include/storage/bufpage.h	PageIsEmpty	6f85231454b1 15	920015becce4 16 17	db144f793954 18 19
+PageIsNew	src/include/storage/bufpage.h	PageIsNew	06c6684f01ef 16 17	c3198830688b 18 19	c41ebf847555 15
 PageRestoreTempPage	src/backend/access/nbtree/nbtdedup.c	_bt_dedup_pass	350e95f8d28a 15	3f89076f2289 16 17	8799cacdb153 19	9a89542e3120 18
 PageRestoreTempPage	src/backend/storage/page/bufpage.c	PageRestoreTempPage	b9c610a2af56 15 16 17	e8b36454db17 18 19
 PageSetChecksum	src/backend/storage/page/bufpage.c	PageSetChecksum	a84f42cfec24 19
@@ -957,11 +1098,15 @@ PartitionDirectoryLookup	src/backend/utils/cache/relcache.c	RelationClose	b6c442
 PartitionDirectoryLookup	src/backend/utils/cache/relcache.c	RelationCloseCleanup	1a658f139390 17	d58dece009e9 18 19
 PinPortal	src/backend/utils/mmgr/portalmem.c	PinPortal	89023679d410 15 16 17 18 19
 PinPortal	src/backend/utils/mmgr/portalmem.c	PreCommit_Portals	e9f10523f1fa 15 16 17 18 19
-PointerGetDatum	src/include/postgres.h	PointerGetDatum	47f387e73dcb 16 17 18
+PinTupleDesc	src/backend/access/common/tupdesc.c	IncrTupleDescRefCount	72bb2db5cd84 17 18 19	edffc006709b 15 16
+PinTupleDesc	src/include/access/tupdesc.h	PinTupleDesc	19a5042f0288 15 16 17 18 19
+PinTupleDesc	src/include/access/tupdesc.h	ReleaseTupleDesc	593b8cd8b770 15 16 17 18 19
+PointerGetDatum	src/include/postgres.h	PointerGetDatum	47f387e73dcb 16 17 18	75957903bd82 15	a55731495983 19
 PopActiveSnapshot	src/backend/utils/time/snapmgr.c	PopActiveSnapshot	35004906bb8d 18 19	cc34c77eefd0 15 16 17
 PopActiveSnapshot	src/backend/utils/time/snapmgr.c	PushActiveSnapshotWithLevel	073d924f8cfa 18 19	54b0510c32a2 16 17	a58a5ef05441 15
 PortalDrop	src/backend/utils/mmgr/portalmem.c	AtCleanup_Portals	58b8b65f28a1 19	d11410f3d25f 15 16 17 18
 PortalDrop	src/backend/utils/mmgr/portalmem.c	PortalDrop	1955287abfa3 15	2d2a1eef15de 19	5cd0536ddfba 16 17 18	75b669e9a0a5 15	e051fd77ff6a 19	ef3f0fc08731 16 17 18
+PortalIsValid	src/include/utils/portal.h	PortalIsValid	821003c843e1 15 16 17 18	fa187a54180c 19
 PortalRunFetch	src/backend/commands/portalcmds.c	PerformPortalFetch	4d0a6119ae60 15 16 17 18 19
 PortalRunFetch	src/backend/tcop/pquery.c	PortalRunFetch	890f6a2af3d2 16 17 18 19	ca896179789f 15
 PortalRunFetch	src/backend/tcop/pquery.c	PortalRunSelect	7610c8d6a150 15 16 17	c206658d41b3 18 19
@@ -986,8 +1131,15 @@ ProcessUtility	src/backend/tcop/utility.c	standard_ProcessUtility	6b11ca63711d 1
 PushActiveSnapshot	src/backend/utils/time/snapmgr.c	PopActiveSnapshot	35004906bb8d 18 19	cc34c77eefd0 15 16 17
 PushActiveSnapshot	src/backend/utils/time/snapmgr.c	PushActiveSnapshot	c1f6c36f065e 15	d78c79979db9 16 17 18 19
 PushActiveSnapshot	src/backend/utils/time/snapmgr.c	PushActiveSnapshotWithLevel	073d924f8cfa 18 19	54b0510c32a2 16 17	a58a5ef05441 15
+RELATION_IS_LOCAL	src/include/utils/rel.h	RELATION_IS_LOCAL	d4496fcc491c 15 16 17 18 19
+RELATION_IS_OTHER_TEMP	src/include/utils/rel.h	RELATION_IS_OTHER_TEMP	b852d462e90e 15 16 17 18 19
+RELKIND_HAS_STORAGE	src/include/catalog/pg_class_d.h	RELKIND_HAS_STORAGE	501b723d2a8f 15 16 17 18 19
+RELKIND_HAS_TABLE_AM	src/include/catalog/pg_class_d.h	RELKIND_HAS_TABLE_AM	c5540e47fbc9 15 16 17 18 19
 RESUME_CANCEL_INTERRUPTS	src/include/miscadmin.h	RESUME_CANCEL_INTERRUPTS	451e37f5e46d 15 16 17 18 19
 RESUME_INTERRUPTS	src/include/miscadmin.h	RESUME_INTERRUPTS	150ef2f4da8a 15 16 17 18 19
+RINFO_IS_PUSHED_DOWN	src/include/nodes/pathnodes.h	RINFO_IS_PUSHED_DOWN	63b27d22c5e0 15 16 17 18 19
+RangeVarGetRelid	src/backend/catalog/namespace.c	RangeVarGetRelidExtended	cf956e76c3c2 15 16 17 18 19
+RangeVarGetRelid	src/include/catalog/namespace.h	RangeVarGetRelid	1fdc597bfbc8 15 16 17 18 19
 RangeVarGetRelidExtended	src/backend/catalog/namespace.c	RangeVarGetRelidExtended	cf956e76c3c2 15 16 17 18 19
 ReThrowError	src/backend/utils/error/elog.c	ReThrowError	2f4abc40335f 15	3dff259ca008 16 17 18 19	a0449bdc4d7a 15	ce869ff095dc 16 17 18 19
 ReadBuffer	src/backend/storage/buffer/bufmgr.c	ReadBuffer	e61fccdfbebc 15 16 17 18 19
@@ -1053,6 +1205,9 @@ RelationGetIndexScan	contrib/bloom/blscan.c	blbeginscan	15306ef2196f 19	7b7f332a
 RelationGetIndexScan	src/backend/access/index/genam.c	IndexScanEnd	c64841051093 15 16 17 18 19
 RelationGetIndexScan	src/backend/access/index/genam.c	RelationGetIndexScan	83f7a38de743 19	8b467ffc93d3 18	cfccf3eeef8b 15 16 17
 RelationGetIndexScan	src/backend/access/index/indexam.c	index_endscan	63768b1bdf13 15 16 17 18 19
+RelationGetNamespace	src/include/utils/rel.h	RelationGetNamespace	d3f534f6f94c 15 16 17 18 19
+RelationGetNumberOfBlocks	src/backend/storage/buffer/bufmgr.c	RelationGetNumberOfBlocksInFork	0f39b3ae92a3 15 16 17 18 19
+RelationGetNumberOfBlocks	src/include/storage/bufmgr.h	RelationGetNumberOfBlocks	06cc7848b330 15 16 17 18 19
 RelationGetNumberOfBlocksInFork	src/backend/storage/buffer/bufmgr.c	RelationGetNumberOfBlocksInFork	0f39b3ae92a3 15 16 17 18 19
 RelationGetPartitionDesc	src/backend/partitioning/partdesc.c	RelationBuildPartitionDesc	071a2d3b5915 17 18 19	595aae564697 16	f31eb3bbb9ff 15
 RelationGetPartitionDesc	src/backend/partitioning/partdesc.c	RelationGetPartitionDesc	02a737b23300 15 16 17 18 19
@@ -1060,11 +1215,15 @@ RelationGetPartitionDesc	src/backend/utils/cache/relcache.c	RelationClose	6b3311
 RelationGetPartitionQual	src/backend/partitioning/partbounds.c	get_qual_from_partbound	4fdd8dfe2c23 16 17 18 19	59ccbd6f9d4e 15
 RelationGetPartitionQual	src/backend/utils/cache/partcache.c	RelationGetPartitionQual	84d602bb90a2 15 16 17 18 19
 RelationGetPartitionQual	src/backend/utils/cache/partcache.c	generate_partition_qual	34b575aed46d 17 18 19	a9112c324c3b 15 16
+RelationGetRelationName	src/include/utils/rel.h	RelationGetRelationName	53398ec36122 15 16 17 18 19
+RelationGetRelid	src/include/utils/rel.h	RelationGetRelid	41424fe0f9c0 15 16 17 18 19
 RelationGetSmgr	src/backend/storage/smgr/smgr.c	smgrpin	249efc4d71d7 17 18 19
 RelationGetSmgr	src/backend/utils/cache/relcache.c	RelationCloseSmgr	1b6eb65fd1b7 15 16
 RelationGetSmgr	src/include/utils/rel.h	RelationGetSmgr	129e7141a391 17 18 19	6ad409e385a6 15	dc69b33617f0 16
 RelationIsVisible	src/backend/catalog/namespace.c	RelationIsVisible	71bf23c5554d 17 18 19	84548af335ba 15 16
+RelationNeedsWAL	src/include/utils/rel.h	RelationNeedsWAL	4acbb91e931c 16 17 18 19	cd6d7483fc99 15
 RelationTruncate	src/backend/catalog/storage.c	RelationTruncate	4883d696ff54 16 17	74c276eac949 15	ca26df82bf88 18 19
+RelationUsesLocalBuffers	src/include/utils/rel.h	RelationUsesLocalBuffers	b1bfc7565272 15 16 17 18 19
 ReleaseAllPlanCacheRefsInOwner	src/backend/utils/cache/plancache.c	ReleaseAllPlanCacheRefsInOwner	bdaced0c927b 17 18 19
 ReleaseAllPlanCacheRefsInOwner	src/backend/utils/resowner/resowner.c	ResourceOwnerReleaseAllOfKind	58be4038fce1 17 18 19
 ReleaseAndReadBuffer	src/backend/storage/buffer/bufmgr.c	ReleaseAndReadBuffer	1d83955fbdcf 15	a5000e3c2b46 16 17 18 19
@@ -1086,6 +1245,10 @@ ReleasePostmasterChildSlot	src/backend/storage/ipc/pmsignal.c	ReleasePostmasterC
 ReleaseSysCache	src/backend/utils/cache/syscache.c	ReleaseSysCache	b3a1e585e6fd 15 16 17 18 19
 ReleaseSysCacheList	src/include/utils/syscache.h	ReleaseSysCacheList	c6b53cad6f90 15 16 17 18 19
 ReleaseTupleDesc	src/include/access/tupdesc.h	ReleaseTupleDesc	593b8cd8b770 15 16 17 18 19
+ReleaseVariableStats	src/backend/utils/adt/selfuncs.c	examine_variable	260eab18556b 17	720be825b69b 18	9cc6092b70c5 18 19	a5b53dee9b27 15	b9644b906516 16	d6b8f1867767 16	de82bd4bf4bd 15	e56ab9f9b2c0 17
+ReleaseVariableStats	src/backend/utils/cache/catcache.c	ReleaseCatCache	3aefe5fc55b6 15 16	fd081734a17d 17 18 19
+ReleaseVariableStats	src/backend/utils/cache/syscache.c	ReleaseSysCache	b3a1e585e6fd 15 16 17 18 19
+ReleaseVariableStats	src/include/utils/selfuncs.h	ReleaseVariableStats	45eaae3a9be3 15 16 17 18 19
 RelidByRelfilenode	src/backend/utils/cache/relfilenodemap.c	RelidByRelfilenode	191db6dbd6c7 15
 RelidByRelfilenumber	src/backend/utils/cache/relfilenumbermap.c	RelidByRelfilenumber	0ee75e8b2f04 18 19	81bae79e1a94 16 17
 RelnameGetRelid	src/backend/catalog/namespace.c	RelnameGetRelid	c41eedc7113c 15 16 17 18 19
@@ -1117,7 +1280,11 @@ ReportBackgroundWorkerExit	src/backend/postmaster/bgworker.c	ForgetBackgroundWor
 ReportBackgroundWorkerExit	src/backend/postmaster/bgworker.c	ReportBackgroundWorkerExit	3acf178ccb09 15 16 17	a7f63d9edab8 18 19
 RequestAddinShmemSpace	src/backend/storage/ipc/ipci.c	RequestAddinShmemSpace	ec801d6da219 15 16 17 18 19
 RequestNamedLWLockTranche	src/backend/storage/lmgr/lwlock.c	RequestNamedLWLockTranche	4ec4460ba45a 19	cceeb67fe927 15 16 17 18
+ResetExprContext	src/backend/utils/mmgr/mcxt.c	MemoryContextReset	59a655115902 15	bf9de7197128 16 17 18 19
+ResetExprContext	src/include/executor/executor.h	ResetExprContext	4de43dd08240 15 16 17 18 19
 ResetLatch	src/backend/storage/ipc/latch.c	ResetLatch	a54b647cfe79 15 16 17 18 19
+ResetPerTupleExprContext	src/include/executor/executor.h	ResetExprContext	4de43dd08240 15 16 17 18 19
+ResetPerTupleExprContext	src/include/executor/executor.h	ResetPerTupleExprContext	8e1b0db9481a 15 16 17 18 19
 ResourceOwnerCreate	src/backend/utils/resowner/resowner.c	ResourceOwnerCreate	5438786c4494 18 19	7fb31513b5c8 16	9be69c5c0f4b 15	d0e2d60f3741 17
 ResourceOwnerCreate	src/backend/utils/resowner/resowner.c	ResourceOwnerDelete	90f026c826ca 15	9be96aee2465 16	c2f3a60819cf 17 18 19
 ResourceOwnerDelete	src/backend/utils/resowner/resowner.c	ResourceOwnerDelete	90f026c826ca 15	9be96aee2465 16	c2f3a60819cf 17 18 19
@@ -1148,11 +1315,16 @@ RestoreSnapshot	src/backend/utils/time/snapmgr.c	RestoreSnapshot	114716352b8a 15
 RestrictSearchPath	src/backend/utils/misc/guc.c	RestrictSearchPath	df17e56f5a05 17 18 19
 RestrictSearchPath	src/backend/utils/misc/guc.c	push_old_value	ec3dada1daf3 17 18 19
 RmgrIdExists	src/include/access/xlog_internal.h	RmgrIdExists	70aa2c172cb0 15 16 17 18 19
+RmgrIdIsValid	src/include/access/rmgr.h	RmgrIdIsValid	131c644afdec 15 16 17 18 19
 RollbackAndReleaseCurrentSubTransaction	src/backend/access/transam/xact.c	AbortSubTransaction	174e32f4fd3f 16	391def5e24de 19	494c5f3beef2 17	ded55de22f32 15	e49e3b453e6d 18
 RollbackAndReleaseCurrentSubTransaction	src/backend/access/transam/xact.c	AtSubCleanup_Memory	1ce90c40f665 17	5be36475e2ef 18 19	70532a1293f3 15 16
 RollbackAndReleaseCurrentSubTransaction	src/backend/access/transam/xact.c	RollbackAndReleaseCurrentSubTransaction	2cbb62db4dec 16	4953e91c9e2f 16	52431dd9bce6 17 18 19	8f5822deaac1 15	9acdb415158c 15	dca72c2abb71 17 18
-SET_VARSIZE	src/include/varatt.h	SET_VARSIZE	460e8d7202b9 19
-SET_VARSIZE_SHORT	src/include/varatt.h	SET_VARSIZE_SHORT	487b9bd5aca2 19
+SETBIT	src/include/access/hash.h	SETBIT	d221655794af 15 16 17 18 19
+SET_VARSIZE	src/include/postgres.h	SET_VARSIZE	5ee48ce3dc80 15
+SET_VARSIZE	src/include/varatt.h	SET_VARSIZE	460e8d7202b9 19	5ee48ce3dc80 16 17 18
+SET_VARSIZE_SHORT	src/include/postgres.h	SET_VARSIZE_SHORT	22a5deddd25d 15
+SET_VARSIZE_SHORT	src/include/varatt.h	SET_VARSIZE_SHORT	22a5deddd25d 16 17 18	487b9bd5aca2 19
+SOFT_ERROR_OCCURRED	src/include/nodes/miscnodes.h	SOFT_ERROR_OCCURRED	71c148ba7ac2 16 17 18 19
 SPIN_DELAY	src/include/storage/s_lock.h	SPIN_DELAY	ef9a6db274a7 15 16 17 18 19
 SPI_commit	src/backend/executor/spi.c	SPI_commit	9753b4c10223 15 16 17 18 19
 SPI_commit	src/backend/executor/spi.c	_SPI_commit	b2dccfb2ddf5 15 16 17 18 19
@@ -1269,7 +1441,9 @@ SPI_scroll_cursor_fetch	src/backend/tcop/pquery.c	PortalRunFetch	890f6a2af3d2 16
 SPI_scroll_cursor_move	src/backend/executor/spi.c	SPI_scroll_cursor_move	066d25dc27b4 15 16 17 18 19
 SPI_scroll_cursor_move	src/backend/executor/spi.c	_SPI_cursor_operation	a5907729faa1 15 16 17 18 19
 SPI_scroll_cursor_move	src/backend/tcop/pquery.c	PortalRunFetch	890f6a2af3d2 16 17 18 19	ca896179789f 15
+SQL_STR_DOUBLE	src/include/c.h	SQL_STR_DOUBLE	b821acb8f82a 15 16 17 18 19
 START_CRIT_SECTION	src/include/miscadmin.h	START_CRIT_SECTION	253e63c2b600 15 16 17 18 19
+STRPTR	src/include/tsearch/ts_type.h	STRPTR	e54ec6e127e5 15 16 17 18 19
 ScanKeyInit	src/backend/access/common/scankey.c	ScanKeyInit	6703e3ee00ea 15 16 17 18 19
 ScanKeyInit	src/backend/utils/fmgr/fmgr.c	fmgr_info	e3fbe76a48be 15 16 17 18 19
 ScanKeywordLookup	src/common/kwlookup.c	ScanKeywordLookup	d418bcd01006 15 16 17 18 19
@@ -1346,6 +1520,7 @@ SimpleLruTruncate	src/backend/access/transam/slru.c	SimpleLruTruncate	05112e5baf
 SimpleLruWriteAll	src/backend/access/transam/slru.c	SimpleLruWriteAll	4fa79e93fc14 15 16	b5a4cbe83161 17 18	c2e8cda40d24 19
 SimpleLruWritePage	src/backend/access/transam/slru.c	SimpleLruWritePage	5e2a0eeb15f5 19	e1aef6982932 17 18	ee1785db29f2 15 16
 SimpleLruZeroPage	src/backend/access/transam/slru.c	SimpleLruZeroPage	524b461558b4 17 18	96e3197e51dc 15 16	ee28fd9a2b8b 19
+SizeOfGinPostingList	src/include/access/ginblock.h	SizeOfGinPostingList	aa88a3cb2f8b 15 16 17 18 19
 SlabContextCreate	src/backend/utils/mmgr/mcxt.c	MemoryContextCreate	8657f4e61c4c 16 17	d252b5eb68a2 19	e23c56f1bf11 18	e26965d9a6a5 15
 SlruDeleteSegment	src/backend/access/transam/slru.c	SlruDeleteSegment	7ceb727d4890 17 18	cd90c1a53f1a 15 16	dcaf519d3460 19
 SlruScanDirCbDeleteAll	src/backend/access/transam/slru.c	SlruScanDirCbDeleteAll	3b7b8b53d112 17 18	845c32ec985e 19	9c5207fc6a88 15 16
@@ -1355,10 +1530,10 @@ SnapBuildRestoreSnapshot	src/backend/replication/logical/snapbuild.c	SnapBuildRe
 SpGistGetBuffer	src/backend/access/spgist/spgutils.c	SpGistGetBuffer	874db8a25ed4 15 16 17 18 19
 SpGistNewBuffer	src/backend/access/spgist/spgutils.c	SpGistNewBuffer	2116341578b2 16 17 18 19	b7f436ed99c7 15
 SpinLockAcquire	src/include/storage/s_lock.h	S_LOCK	d40142c0b5b0 19
-SpinLockAcquire	src/include/storage/spin.h	SpinLockAcquire	ec21f4140170 19
-SpinLockInit	src/include/storage/spin.h	SpinLockInit	15f5331dae79 19
+SpinLockAcquire	src/include/storage/spin.h	SpinLockAcquire	2631dc953b34 15 16 17 18	ec21f4140170 19
+SpinLockInit	src/include/storage/spin.h	SpinLockInit	158a17cf2804 15 16 17 18	15f5331dae79 19
 SpinLockRelease	src/include/storage/s_lock.h	S_UNLOCK	66a0f0fba32d 19
-SpinLockRelease	src/include/storage/spin.h	SpinLockRelease	75081db2c31e 19
+SpinLockRelease	src/include/storage/spin.h	SpinLockRelease	0320c3cb2aa2 15 16 17 18	75081db2c31e 19
 SplitIdentifierString	src/backend/utils/adt/varlena.c	SplitIdentifierString	055d217747ed 19	29215133969f 15 16 17 18
 SplitIdentifierString	src/backend/utils/adt/varlena.c	scan_identifier	d56262b3ecc8 19
 StartBufferIO	src/backend/storage/buffer/bufmgr.c	StartBufferIO	a49f4f060e41 19	cb51428277c6 18
@@ -1375,6 +1550,20 @@ SystemAttributeByName	src/backend/catalog/heap.c	SysAtt	084c399245fe 17 18 19	b6
 SystemAttributeByName	src/backend/catalog/heap.c	SystemAttributeByName	60652de41c2d 15 16 17 18 19
 SystemAttributeDefinition	src/backend/catalog/heap.c	SysAtt	084c399245fe 17 18 19	b688c73bbaca 15 16
 SystemAttributeDefinition	src/backend/catalog/heap.c	SystemAttributeDefinition	c2637a8e68a5 15 16 17 18 19
+TIMESTAMP_IS_NOEND	src/include/datatype/timestamp.h	TIMESTAMP_IS_NOEND	bece866e7d5a 15 16 17 18 19
+TIMESTAMP_NOT_FINITE	src/include/datatype/timestamp.h	TIMESTAMP_NOT_FINITE	e82a2cd5b764 15 16 17 18 19
+TOAST_COMPRESS_METHOD	src/include/access/toast_internals.h	TOAST_COMPRESS_METHOD	845fe4d6e447 15 16 17 18 19
+TRIGGER_FIRED_AFTER	src/include/commands/trigger.h	TRIGGER_FIRED_AFTER	155a27af3dae 15 16 17 18 19
+TRIGGER_FIRED_BEFORE	src/include/commands/trigger.h	TRIGGER_FIRED_BEFORE	c3ebfd59e771 15 16 17 18 19
+TRIGGER_FIRED_BY_DELETE	src/include/commands/trigger.h	TRIGGER_FIRED_BY_DELETE	5dd292edbd80 15 16 17 18 19
+TRIGGER_FIRED_BY_INSERT	src/include/commands/trigger.h	TRIGGER_FIRED_BY_INSERT	3b11f48e587f 15 16 17 18 19
+TRIGGER_FIRED_BY_TRUNCATE	src/include/commands/trigger.h	TRIGGER_FIRED_BY_TRUNCATE	44c2efa41b7b 15 16 17 18 19
+TRIGGER_FIRED_BY_UPDATE	src/include/commands/trigger.h	TRIGGER_FIRED_BY_UPDATE	0f39cbaa3257 15 16 17 18 19
+TRIGGER_FIRED_FOR_ROW	src/include/commands/trigger.h	TRIGGER_FIRED_FOR_ROW	22d0d4770169 15 16 17 18 19
+TRIGGER_FIRED_FOR_STATEMENT	src/include/commands/trigger.h	TRIGGER_FIRED_FOR_STATEMENT	9f79173aed06 15 16 17 18 19
+TRIGGER_FIRED_INSTEAD	src/include/commands/trigger.h	TRIGGER_FIRED_INSTEAD	d082df38da84 15 16 17 18 19
+TYPEALIGN	src/include/c.h	TYPEALIGN	505a889c9ee8 15 16 17 18 19
+TYPEALIGN_DOWN	src/include/c.h	TYPEALIGN_DOWN	be551e9373c8 15 16 17 18 19
 TerminateBackgroundWorker	src/backend/postmaster/bgworker.c	TerminateBackgroundWorker	31908e4d2621 15 16 17 18 19
 TerminateBufferIO	src/backend/storage/buffer/bufmgr.c	TerminateBufferIO	0c96476e7766 18	3d8c7a298e4c 19
 TerminateLocalBufferIO	src/backend/storage/buffer/localbuf.c	TerminateLocalBufferIO	1c0c51e5b355 18	d41ee82da97f 19
@@ -1401,21 +1590,28 @@ TidStoreMemoryUsage	src/backend/access/common/tidstore.c	TidStoreMemoryUsage	f78
 TidStoreSetBlockOffsets	src/backend/access/common/tidstore.c	TidStoreSetBlockOffsets	9a368d9f599c 17 18 19
 TidStoreSetBlockOffsets	src/include/lib/radixtree.h	RT_SET	e224c258317f 17 18 19
 TidStoreUnlock	src/backend/access/common/tidstore.c	TidStoreUnlock	917dd9097928 17 18 19
-TimeADTGetDatum	src/include/utils/date.h	TimeADTGetDatum	725bbf6ef688 16 17 18 19
-TimeTzADTPGetDatum	src/include/utils/date.h	TimeTzADTPGetDatum	47fb343df8b9 16 17 18 19
+TimeADTGetDatum	src/include/utils/date.h	TimeADTGetDatum	725bbf6ef688 16 17 18 19	e886d32e4f98 15
+TimeTzADTPGetDatum	src/include/utils/date.h	TimeTzADTPGetDatum	47fb343df8b9 16 17 18 19	b4b2bd795f9a 15
 TimestampDifferenceMilliseconds	src/backend/utils/adt/timestamp.c	TimestampDifferenceMilliseconds	2c1c1b41bd62 15	c8d53e680e9a 16 17 18 19
-TimestampGetDatum	src/include/utils/timestamp.h	TimestampGetDatum	94b2965dc843 16 17 18 19
-TimestampTzGetDatum	src/include/utils/timestamp.h	TimestampTzGetDatum	df9f0aca8c55 16 17 18 19
+TimestampGetDatum	src/include/utils/timestamp.h	TimestampGetDatum	94b2965dc843 16 17 18 19	a8e369813790 15
+TimestampTzGetDatum	src/include/utils/timestamp.h	TimestampTzGetDatum	1e6f8ff6a74c 15	df9f0aca8c55 16 17 18 19
+TimestampTzPlusMilliseconds	src/include/utils/timestamp.h	TimestampTzPlusMilliseconds	246deee65744 15 16 17 18 19
 TransactionIdDidCommit	src/backend/access/transam/transam.c	TransactionIdDidCommit	7e414206be8e 15 16 17 18 19
 TransactionIdDidCommit	src/backend/access/transam/transam.c	TransactionLogFetch	96a5153c6ff2 15 16 17 18 19
-TransactionIdGetDatum	src/include/postgres.h	TransactionIdGetDatum	becb21c17f86 16 17 18 19
+TransactionIdEquals	src/include/access/transam.h	TransactionIdEquals	71a37a69d50e 15 16 17 18 19
+TransactionIdGetDatum	src/include/postgres.h	TransactionIdGetDatum	becb21c17f86 16 17 18 19	f71d31855d24 15
 TransactionIdIsCurrentTransactionId	src/backend/access/transam/xact.c	TransactionIdIsCurrentTransactionId	7fb40f078e38 15 16 17 18 19
 TransactionIdIsInProgress	src/backend/storage/ipc/procarray.c	TransactionIdIsInProgress	3c3c76eb2b07 16	612a9c54ed56 17 18 19	8139233d2031 15
+TransactionIdIsNormal	src/include/access/transam.h	TransactionIdIsNormal	f9567d3157a5 15 16 17 18 19
+TransactionIdIsValid	src/include/access/transam.h	TransactionIdIsValid	6d685f546a68 15 16 17 18 19
 TransactionIdPrecedes	src/backend/access/transam/transam.c	TransactionIdPrecedes	50f7b4b442f8 19	f698bb69712e 15 16 17 18
 TransactionIdPrecedes	src/include/access/transam.h	TransactionIdPrecedes	9a859b0673ce 15 16 17 18	f698bb69712e 19
 TransferExpandedObject	src/backend/utils/adt/expandeddatum.c	TransferExpandedObject	8d0eb8117c2f 15 16 17 18 19
 TransferExpandedObject	src/backend/utils/mmgr/mcxt.c	MemoryContextSetParent	5fb9d453f1d8 15	db255a714ccc 16 17 18 19
-TupleDescAttr	src/include/access/tupdesc.h	TupleDescAttr	7e4809671bb8 19	bf53574c0cc8 18
+TransferExpandedRecord	src/backend/utils/mmgr/mcxt.c	MemoryContextSetParent	5fb9d453f1d8 15	db255a714ccc 16 17 18 19
+TransferExpandedRecord	src/include/utils/expandedrecord.h	TransferExpandedRecord	ada140ac9067 15 16 17 18 19
+TupIsNull	src/include/executor/tuptable.h	TupIsNull	2581a75e4e2a 15 16 17 18 19
+TupleDescAttr	src/include/access/tupdesc.h	TupleDescAttr	4c4f6eff053b 15 16 17	7e4809671bb8 19	bf53574c0cc8 18
 TupleDescCompactAttr	src/include/access/tupdesc.h	TupleDescCompactAttr	0517cb1c5fc0 18 19
 TupleDescCopy	src/backend/access/common/tupdesc.c	TupleDescCopy	1b3b5ba3cffb 15 16 17	2375cf7566a5 18 19	3826955376c2 15 16 17	8f422565ed21 19	aa2f5681210a 18
 TupleDescFinalize	src/backend/access/common/tupdesc.c	TupleDescFinalize	f5c06fe61007 19
@@ -1426,12 +1622,13 @@ TupleDescInitEntry	src/backend/access/common/tupdesc.c	TupleDescInitEntry	0557b4
 TupleDescInitEntryCollation	src/backend/access/common/tupdesc.c	TupleDescInitEntryCollation	845cad3fee83 19	887f032c27a4 16 17 18	b13ffd934629 15
 TuplesortstateGetPublic	src/include/utils/tuplesort.h	TuplesortstateGetPublic	df75b39617f7 16 17 18 19
 TypeNameToString	src/backend/parser/parse_type.c	TypeNameToString	0f1468ef78fd 15 16 17 18 19
-UInt16GetDatum	src/include/postgres.h	UInt16GetDatum	9759b4623304 16 17 18 19
-UInt32GetDatum	src/include/postgres.h	UInt32GetDatum	c06d4b3c68a9 16 17 18 19
-UInt64GetDatum	src/include/postgres.h	UInt64GetDatum	6502790aa86e 19	672be4a7ab6f 16 17 18
-UInt8GetDatum	src/include/postgres.h	UInt8GetDatum	ad5a06621af2 16 17 18 19
-UUIDPGetDatum	src/include/utils/uuid.h	UUIDPGetDatum	ee44e8975817 16 17 18 19
-UnlockBufHdr	src/include/storage/buf_internals.h	UnlockBufHdr	e89e1b564131 19	ebb025161ed8 16 17 18
+U64FromFullTransactionId	src/include/access/transam.h	U64FromFullTransactionId	6248256ec62d 15 16 17 18 19
+UInt16GetDatum	src/include/postgres.h	UInt16GetDatum	869fb611860e 15	9759b4623304 16 17 18 19
+UInt32GetDatum	src/include/postgres.h	UInt32GetDatum	8daecfc7fd42 15	c06d4b3c68a9 16 17 18 19
+UInt64GetDatum	src/include/postgres.h	UInt64GetDatum	6502790aa86e 19	672be4a7ab6f 16 17 18	6ca1659d65f1 15
+UInt8GetDatum	src/include/postgres.h	UInt8GetDatum	5f3cc8929190 15	ad5a06621af2 16 17 18 19
+UUIDPGetDatum	src/include/utils/uuid.h	UUIDPGetDatum	72b4df8f2ee0 15	ee44e8975817 16 17 18 19
+UnlockBufHdr	src/include/storage/buf_internals.h	UnlockBufHdr	e64297824544 15	e89e1b564131 19	ebb025161ed8 16 17 18
 UnlockBufHdrExt	src/include/storage/buf_internals.h	UnlockBufHdrExt	646d73853f30 19
 UnlockRelationForExtension	src/backend/storage/lmgr/lmgr.c	UnlockRelationForExtension	da8a9286526a 15 16 17 18 19
 UnlockRelationOid	src/backend/storage/lmgr/lmgr.c	UnlockRelationOid	da42832c0bd7 15 16 17 18 19
@@ -1442,20 +1639,37 @@ UnregisterSnapshot	src/backend/utils/time/snapmgr.c	UnregisterSnapshot	6d922857b
 UnregisterSnapshot	src/backend/utils/time/snapmgr.c	UnregisterSnapshotFromOwner	c45f97c6279b 15 16	d0df032f3e60 17 18 19
 UnregisterSnapshotFromOwner	src/backend/utils/mmgr/portalmem.c	PortalDrop	1955287abfa3 15	2d2a1eef15de 19	5cd0536ddfba 16 17 18	75b669e9a0a5 15	e051fd77ff6a 19	ef3f0fc08731 16 17 18
 UnregisterSnapshotFromOwner	src/backend/utils/time/snapmgr.c	UnregisterSnapshotFromOwner	c45f97c6279b 15 16	d0df032f3e60 17 18 19
-VARATT_CAN_MAKE_SHORT	src/include/varatt.h	VARATT_CAN_MAKE_SHORT	8de74f524dbc 19
-VARATT_CONVERTED_SHORT_SIZE	src/include/varatt.h	VARATT_CONVERTED_SHORT_SIZE	96a190b61b12 19
-VARATT_EXTERNAL_GET_EXTSIZE	src/include/varatt.h	VARATT_EXTERNAL_GET_EXTSIZE	ea4e2caa7d79 19
-VARATT_EXTERNAL_IS_COMPRESSED	src/include/varatt.h	VARATT_EXTERNAL_IS_COMPRESSED	1ba680427bb2 19
-VARATT_IS_COMPRESSED	src/include/varatt.h	VARATT_IS_COMPRESSED	3e1fe669b893 19
-VARATT_IS_EXTENDED	src/include/varatt.h	VARATT_IS_EXTENDED	c20ae73456af 19
-VARATT_IS_EXTERNAL	src/include/varatt.h	VARATT_IS_EXTERNAL	73d481c5fbf0 19
-VARATT_IS_EXTERNAL_EXPANDED	src/include/varatt.h	VARATT_IS_EXTERNAL_EXPANDED	96e1e5249107 19
-VARATT_IS_EXTERNAL_EXPANDED_RO	src/include/varatt.h	VARATT_IS_EXTERNAL_EXPANDED_RO	d93e30891c84 19
-VARATT_IS_EXTERNAL_EXPANDED_RW	src/include/varatt.h	VARATT_IS_EXTERNAL_EXPANDED_RW	3d809b77db0e 19
-VARATT_IS_EXTERNAL_INDIRECT	src/include/varatt.h	VARATT_IS_EXTERNAL_INDIRECT	ec6ca5d8b44a 19
-VARATT_IS_EXTERNAL_NON_EXPANDED	src/include/varatt.h	VARATT_IS_EXTERNAL_NON_EXPANDED	be36ff5da1b9 19
-VARATT_IS_EXTERNAL_ONDISK	src/include/varatt.h	VARATT_IS_EXTERNAL_ONDISK	5c0b1aec2970 19
-VARATT_IS_SHORT	src/include/varatt.h	VARATT_IS_SHORT	fe165220f0b8 19
+VARATT_CAN_MAKE_SHORT	src/include/postgres.h	VARATT_CAN_MAKE_SHORT	8368477d0dd2 15
+VARATT_CAN_MAKE_SHORT	src/include/varatt.h	VARATT_CAN_MAKE_SHORT	8368477d0dd2 16 17 18	8de74f524dbc 19
+VARATT_CONVERTED_SHORT_SIZE	src/include/postgres.h	VARATT_CONVERTED_SHORT_SIZE	8f95a9c6d476 15
+VARATT_CONVERTED_SHORT_SIZE	src/include/varatt.h	VARATT_CONVERTED_SHORT_SIZE	8f95a9c6d476 16 17 18	96a190b61b12 19
+VARATT_EXTERNAL_GET_EXTSIZE	src/include/postgres.h	VARATT_EXTERNAL_GET_EXTSIZE	bbec34736ab0 15
+VARATT_EXTERNAL_GET_EXTSIZE	src/include/varatt.h	VARATT_EXTERNAL_GET_EXTSIZE	bbec34736ab0 16 17 18	ea4e2caa7d79 19
+VARATT_EXTERNAL_GET_POINTER	src/include/access/detoast.h	VARATT_EXTERNAL_GET_POINTER	dbc60cff7346 15 16 17 18 19
+VARATT_EXTERNAL_IS_COMPRESSED	src/include/postgres.h	VARATT_EXTERNAL_IS_COMPRESSED	e4d2bb4c27ab 15
+VARATT_EXTERNAL_IS_COMPRESSED	src/include/varatt.h	VARATT_EXTERNAL_IS_COMPRESSED	1ba680427bb2 19	e4d2bb4c27ab 16 17 18
+VARATT_IS_COMPRESSED	src/include/postgres.h	VARATT_IS_COMPRESSED	4d048a011744 15
+VARATT_IS_COMPRESSED	src/include/varatt.h	VARATT_IS_COMPRESSED	3e1fe669b893 19	4d048a011744 16 17 18
+VARATT_IS_EXTENDED	src/include/postgres.h	VARATT_IS_EXTENDED	fbb8b9ee2f9a 15
+VARATT_IS_EXTENDED	src/include/varatt.h	VARATT_IS_EXTENDED	c20ae73456af 19	fbb8b9ee2f9a 16 17 18
+VARATT_IS_EXTERNAL	src/include/postgres.h	VARATT_IS_EXTERNAL	c34b0b719ec4 15
+VARATT_IS_EXTERNAL	src/include/varatt.h	VARATT_IS_EXTERNAL	73d481c5fbf0 19	c34b0b719ec4 16 17 18
+VARATT_IS_EXTERNAL_EXPANDED	src/include/postgres.h	VARATT_IS_EXTERNAL_EXPANDED	fe8837a5fe07 15
+VARATT_IS_EXTERNAL_EXPANDED	src/include/varatt.h	VARATT_IS_EXTERNAL_EXPANDED	96e1e5249107 19	fe8837a5fe07 16 17 18
+VARATT_IS_EXTERNAL_EXPANDED_RO	src/include/postgres.h	VARATT_IS_EXTERNAL_EXPANDED_RO	0462614f6eb6 15
+VARATT_IS_EXTERNAL_EXPANDED_RO	src/include/varatt.h	VARATT_IS_EXTERNAL_EXPANDED_RO	0462614f6eb6 16 17 18	d93e30891c84 19
+VARATT_IS_EXTERNAL_EXPANDED_RW	src/include/postgres.h	VARATT_IS_EXTERNAL_EXPANDED_RW	4b81fbe55cad 15
+VARATT_IS_EXTERNAL_EXPANDED_RW	src/include/varatt.h	VARATT_IS_EXTERNAL_EXPANDED_RW	3d809b77db0e 19	4b81fbe55cad 16 17 18
+VARATT_IS_EXTERNAL_INDIRECT	src/include/postgres.h	VARATT_IS_EXTERNAL_INDIRECT	5f72b978e753 15
+VARATT_IS_EXTERNAL_INDIRECT	src/include/varatt.h	VARATT_IS_EXTERNAL_INDIRECT	5f72b978e753 16 17 18	ec6ca5d8b44a 19
+VARATT_IS_EXTERNAL_NON_EXPANDED	src/include/postgres.h	VARATT_IS_EXTERNAL_NON_EXPANDED	4ffaf9201c54 15
+VARATT_IS_EXTERNAL_NON_EXPANDED	src/include/varatt.h	VARATT_IS_EXTERNAL_NON_EXPANDED	4ffaf9201c54 16 17 18	be36ff5da1b9 19
+VARATT_IS_EXTERNAL_ONDISK	src/include/postgres.h	VARATT_IS_EXTERNAL_ONDISK	754e40417125 15
+VARATT_IS_EXTERNAL_ONDISK	src/include/varatt.h	VARATT_IS_EXTERNAL_ONDISK	5c0b1aec2970 19	754e40417125 16 17 18
+VARATT_IS_SHORT	src/include/postgres.h	VARATT_IS_SHORT	2fad4e70bc68 15
+VARATT_IS_SHORT	src/include/varatt.h	VARATT_IS_SHORT	2fad4e70bc68 16 17 18	fe165220f0b8 19
+VARBITBYTES	src/include/utils/varbit.h	VARBITBYTES	b3942af32b93 15 16 17 18 19
+VARBITS	src/include/utils/varbit.h	VARBITS	daf3bd7441fe 15 16 17 18 19
 VARDATA	src/include/postgres.h	VARDATA	ad02ac49e32c 15
 VARDATA	src/include/varatt.h	VARDATA	69d2a682ca53 19	ad02ac49e32c 16 17 18
 VARDATA_ANY	src/include/postgres.h	VARDATA_ANY	eb3c8a34ce2b 15
@@ -1464,11 +1678,20 @@ VARDATA_EXTERNAL	src/include/postgres.h	VARDATA_EXTERNAL	150226a9ade7 15
 VARDATA_EXTERNAL	src/include/varatt.h	VARDATA_EXTERNAL	0d4e90ace89f 19	150226a9ade7 16 17 18
 VARDATA_SHORT	src/include/postgres.h	VARDATA_SHORT	67086be07e93 15
 VARDATA_SHORT	src/include/varatt.h	VARDATA_SHORT	67086be07e93 16 17 18	9d0e44a6b1ba 19
-VARSIZE	src/include/varatt.h	VARSIZE	131c7ecce3c9 19
-VARSIZE_ANY	src/include/varatt.h	VARSIZE_ANY	430d298d981c 19
-VARSIZE_ANY_EXHDR	src/include/varatt.h	VARSIZE_ANY_EXHDR	64e8e5f986e0 19
-VARSIZE_SHORT	src/include/varatt.h	VARSIZE_SHORT	ac325f259cf7 19
-VARTAG_EXTERNAL	src/include/varatt.h	VARTAG_EXTERNAL	173323f143b9 19
+VARSIZE	src/include/postgres.h	VARSIZE	c70086f68912 15
+VARSIZE	src/include/varatt.h	VARSIZE	131c7ecce3c9 19	c70086f68912 16 17 18
+VARSIZE_ANY	src/include/postgres.h	VARSIZE_ANY	231d71af7aec 15
+VARSIZE_ANY	src/include/varatt.h	VARSIZE_ANY	231d71af7aec 16 17 18	430d298d981c 19
+VARSIZE_ANY_EXHDR	src/include/postgres.h	VARSIZE_ANY_EXHDR	bc8b273bce88 15
+VARSIZE_ANY_EXHDR	src/include/varatt.h	VARSIZE_ANY_EXHDR	64e8e5f986e0 19	bc8b273bce88 16 17 18
+VARSIZE_SHORT	src/include/postgres.h	VARSIZE_SHORT	5b6a8f71bbac 15
+VARSIZE_SHORT	src/include/varatt.h	VARSIZE_SHORT	5b6a8f71bbac 16 17 18	ac325f259cf7 19
+VARTAG_EXTERNAL	src/include/postgres.h	VARTAG_EXTERNAL	9240d0c82d42 15
+VARTAG_EXTERNAL	src/include/varatt.h	VARTAG_EXTERNAL	173323f143b9 19	9240d0c82d42 16 17 18
+VM_ALL_FROZEN	src/backend/access/heap/visibilitymap.c	visibilitymap_get_status	8c57f3806382 19	c63f49cff2dc 16 17 18	da6d4e4ce8f4 15
+VM_ALL_FROZEN	src/include/access/visibilitymap.h	VM_ALL_FROZEN	a9e13c581965 15 16 17 18 19
+VM_ALL_VISIBLE	src/backend/access/heap/visibilitymap.c	visibilitymap_get_status	8c57f3806382 19	c63f49cff2dc 16 17 18	da6d4e4ce8f4 15
+VM_ALL_VISIBLE	src/include/access/visibilitymap.h	VM_ALL_VISIBLE	59149720fb61 15 16 17 18 19
 WaitEventExtensionNew	src/backend/utils/activity/wait_event.c	WaitEventCustomNew	4008337b68bb 19	b60540051c73 17 18
 WaitEventExtensionNew	src/backend/utils/activity/wait_event.c	WaitEventExtensionNew	5033c8486ad2 17 18 19
 WaitEventInjectionPointNew	src/backend/utils/activity/wait_event.c	WaitEventCustomNew	4008337b68bb 19	b60540051c73 17 18
@@ -1501,9 +1724,24 @@ XLogReadRecord	src/backend/access/transam/xlogreader.c	XLogReadRecordAlloc	8b9c9
 XLogReaderAllocate	src/backend/access/transam/xlogreader.c	XLogReaderAllocate	12a32586cb98 15 16 17 18 19
 XLogReaderAllocate	src/backend/access/transam/xlogreader.c	XLogReaderFree	00335a16696f 15 16 17 18 19	34d8c2b12111 15 16 17 18 19
 XLogReaderFree	src/backend/access/transam/xlogreader.c	XLogReaderFree	00335a16696f 15 16 17 18 19	34d8c2b12111 15 16 17 18 19
+XLogRecGetBlock	src/include/access/xlogreader.h	DecodedXLogRecord	cde19bc407c9 15 16 17 18 19
+XLogRecGetBlock	src/include/access/xlogreader.h	XLogRecGetBlock	8068ec145d8c 15 16 17 18 19
 XLogRecGetBlockRefInfo	src/backend/access/rmgrdesc/xlogdesc.c	XLogRecGetBlockRefInfo	0197aec98441 15	8692a5389c9c 16 17 18 19
 XLogRecGetBlockRefInfo	src/common/stringinfo.c	enlargeStringInfo	111732d573e3 18 19	13363c829fc6 15 16	cf31829ed068 17
 XLogRecGetBlockTagExtended	src/backend/access/transam/xlogreader.c	XLogRecGetBlockTagExtended	2c8a8dbed1d2 15	68684f9b95ce 16 17 18 19
+XLogRecGetData	src/backend/access/transam/xlogreader.c	DecodeXLogRecord	0073364df6d0 16 17 18	64f0c66d2356 16 17 18	9b7d93cd243c 19	aa7539216461 15	ba07b46b6f24 15	c58f7f20b17f 19
+XLogRecGetData	src/include/access/xlogreader.h	XLogRecGetData	50a9b8202b35 15 16 17 18 19
+XLogRecGetDataLen	src/include/access/xlogreader.h	XLogRecGetDataLen	836cc1da7ebc 15 16 17 18 19
+XLogRecGetInfo	src/include/access/xlogreader.h	XLogRecGetInfo	69b1d11f7fbc 15 16 17 18 19
+XLogRecGetPrev	src/include/access/xlogreader.h	XLogRecGetPrev	66f0151ce81d 15 16 17 18 19
+XLogRecGetRmid	src/include/access/xlogreader.h	XLogRecGetRmid	4a78d5162a23 15 16 17 18 19
+XLogRecGetTotalLen	src/include/access/xlogreader.h	XLogRecGetTotalLen	36044d8b9b68 15 16 17 18 19
+XLogRecGetXid	src/include/access/xlogreader.h	XLogRecGetXid	d79d069bdb26 15 16 17 18 19
+XLogRecHasAnyBlockRefs	src/include/access/xlogreader.h	XLogRecHasAnyBlockRefs	e50f1e75093d 15 16 17 18 19
+XLogRecHasBlockRef	src/include/access/xlogreader.h	XLogRecHasBlockRef	a9c31023eb19 15 16 17 18 19
+XLogRecMaxBlockId	src/include/access/xlogreader.h	XLogRecMaxBlockId	432131917636 15 16 17 18 19
+XLogRecPtrIsInvalid	src/include/access/xlogdefs.h	XLogRecPtrIsInvalid	209520c28489 15 16 17 18 19
+XLogRecPtrIsValid	src/include/access/xlogdefs.h	XLogRecPtrIsValid	2fee616e6972 15 16 17 18 19
 XLogRecStoreStats	src/backend/access/transam/xlogstats.c	XLogRecStoreStats	cbe51a0466f3 15 16 17 18 19
 XLogRegisterBufData	src/backend/access/transam/xloginsert.c	XLogRegisterBufData	3ed3b37cb0e8 16 17	4703e646d437 18 19	789bb5f7873e 15
 XLogRegisterBuffer	src/backend/access/transam/xloginsert.c	XLogRecordAssemble	26b880462bfc 19	401530f1ef99 19	a217fe7946e3 15	b14e36e9f11b 18	b4a64d4916a9 18	cb9db0aecb99 17	e2ef9262843d 16 17
@@ -1513,6 +1751,7 @@ XLogResetInsertion	src/backend/access/transam/xloginsert.c	XLogResetInsertion	c4
 XLogSaveBufferForHint	src/backend/access/transam/xloginsert.c	XLogSaveBufferForHint	34a43a62629f 19
 XLogSaveBufferForHint	src/backend/storage/buffer/bufmgr.c	BufferIsDirty	55df1fa213b6 19
 XLogSetRecordFlags	src/backend/access/transam/xloginsert.c	XLogSetRecordFlags	d87be92907ec 15 16 17 18 19
+XidFromFullTransactionId	src/include/access/transam.h	XidFromFullTransactionId	7120b643db4b 15 16 17 18 19
 _bt_allequalimage	src/backend/access/nbtree/nbtutils.c	_bt_allequalimage	83b82aed1e74 15 16 17 18 19
 _bt_allocbuf	src/backend/access/nbtree/nbtpage.c	_bt_allocbuf	c9f8e2f79aed 16 17	e367ea4cb5c9 18 19
 _bt_binsrch_insert	src/backend/access/nbtree/nbtsearch.c	_bt_binsrch_insert	2ce49755c0e0 15 16 17 18 19
@@ -1618,6 +1857,8 @@ appendStringInfo	src/common/stringinfo.c	appendStringInfoVA	3c64b2c54c4d 15 16 1
 appendStringInfo	src/common/stringinfo.c	enlargeStringInfo	111732d573e3 18 19	13363c829fc6 15 16	cf31829ed068 17
 appendStringInfoChar	src/common/stringinfo.c	appendStringInfoChar	ad22661e7a82 15 16 17 18 19
 appendStringInfoChar	src/common/stringinfo.c	enlargeStringInfo	111732d573e3 18 19	13363c829fc6 15 16	cf31829ed068 17
+appendStringInfoCharMacro	src/common/stringinfo.c	appendStringInfoChar	ad22661e7a82 15 16 17 18 19
+appendStringInfoCharMacro	src/include/lib/stringinfo.h	appendStringInfoCharMacro	cbd59d3e4bc8 15 16 17 18 19
 appendStringInfoSpaces	src/common/stringinfo.c	appendStringInfoSpaces	75f6d1d1a2b5 16 17 18 19	b47591b1a468 15
 appendStringInfoSpaces	src/common/stringinfo.c	enlargeStringInfo	111732d573e3 18 19	13363c829fc6 15 16	cf31829ed068 17
 appendStringInfoString	src/common/stringinfo.c	appendBinaryStringInfo	0a13fdba1a8b 16 17 18 19	12f5c4048d4d 15
@@ -1645,7 +1886,13 @@ array_set_element	src/backend/utils/adt/arrayfuncs.c	array_set_element	125211d7a
 array_set_element	src/backend/utils/adt/arrayfuncs.c	array_set_element_expanded	98ec5e6aedf7 19	e6c8c97d7c28 15 16 17 18
 array_set_element	src/backend/utils/adt/expandeddatum.c	DeleteExpandedObject	c69f7ed2c273 15 16 17 18 19
 assign_expr_collations	src/backend/parser/parse_collate.c	assign_expr_collations	fc391b81c682 15 16 17 18 19
-att_isnull	src/include/access/tupmacs.h	att_isnull	0c66f5f6a703 19	7bda6c7c58f5 16 17 18
+atooid	src/include/postgres_ext.h	atooid	302647832f5c 15 16 17 18 19
+att_addlength_pointer	src/include/access/tupmacs.h	att_addlength_pointer	c3c5ba46341a 15 16 17 18	ef39ee819eb2 19
+att_align_nominal	src/include/access/tupmacs.h	att_align_nominal	2502f8106fba 19	fa6a2fa54099 15 16 17 18
+att_align_pointer	src/include/access/tupmacs.h	att_align_pointer	830d1eaacf55 15 16 17 18 19
+att_isnull	src/include/access/tupmacs.h	att_isnull	0c66f5f6a703 19	7bda6c7c58f5 16 17 18	bf7147d319b4 15
+att_nominal_alignby	src/include/access/tupmacs.h	att_nominal_alignby	6e811b53453e 18 19
+att_pointer_alignby	src/include/access/tupmacs.h	att_pointer_alignby	5e3621ff9b1e 18 19
 attribute_is_analyzable	src/backend/commands/analyze.c	attribute_is_analyzable	995b2842ecf5 19
 before_shmem_exit	src/backend/storage/ipc/ipc.c	before_shmem_exit	65466be8b691 15 16 17 18 19
 begin_heap_rewrite	src/backend/access/heap/heapam_handler.c	heapam_relation_copy_for_cluster	2e97bb8bbc1e 19	5fbdf1ed140c 15 16 17	ac56d4a853f9 18
@@ -1661,14 +1908,17 @@ binaryheap_add_unordered	src/common/binaryheap.c	binaryheap_add_unordered	3b37a2
 binaryheap_allocate	src/backend/lib/binaryheap.c	binaryheap_allocate	5c0c57ccb9d6 15 16
 binaryheap_allocate	src/common/binaryheap.c	binaryheap_allocate	cbd69eaf8ba8 17 18 19
 binaryheap_build	src/include/lib/binaryheap.h	binaryheap_build	034d06e7eb15 15 16 17 18 19
+binaryheap_empty	src/include/lib/binaryheap.h	binaryheap_empty	95f02eae2a0c 15 16 17 18 19
 binaryheap_first	src/backend/lib/binaryheap.c	binaryheap_first	a3b2f0f54730 15 16
 binaryheap_first	src/common/binaryheap.c	binaryheap_first	a3b2f0f54730 17 18 19
+binaryheap_get_node	src/include/lib/binaryheap.h	binaryheap_get_node	1bbe26712781 17 18 19
 binaryheap_remove_first	src/backend/lib/binaryheap.c	binaryheap_remove_first	2371e4fbdfea 15 16
 binaryheap_remove_first	src/common/binaryheap.c	binaryheap_remove_first	60a35825594e 17 18 19
 binaryheap_remove_node	src/common/binaryheap.c	binaryheap_remove_node	b76422d1bdac 17 18 19
 binaryheap_replace_first	src/backend/lib/binaryheap.c	binaryheap_replace_first	b5c5870f867c 15 16
 binaryheap_replace_first	src/common/binaryheap.c	binaryheap_replace_first	1c53d8fda0ac 17 18 19
 binaryheap_reset	src/include/lib/binaryheap.h	binaryheap_reset	59f4a9703565 15 16 17 18 19
+binaryheap_size	src/include/lib/binaryheap.h	binaryheap_size	3fd6aaed3d1d 17 18 19
 bitmap_hash	src/backend/nodes/bitmapset.c	bitmap_hash	1d7cdd840ddb 15 16 17 18 19
 bitmap_match	src/backend/nodes/bitmapset.c	bitmap_match	0c0db89db72d 15 16 17 18 19
 block_range_read_stream_cb	src/backend/storage/aio/read_stream.c	block_range_read_stream_cb	aaefb1c29455 18 19
@@ -1696,6 +1946,7 @@ bms_hash_value	src/backend/nodes/bitmapset.c	bms_hash_value	c6064c1d8e15 17 18 1
 bms_int_members	src/backend/nodes/bitmapset.c	bms_int_members	001c257651da 16	19036b4febec 15	c2c5b58c0972 17 18 19
 bms_intersect	src/backend/nodes/bitmapset.c	bms_intersect	07bd173732e6 16	978bde6d3b03 15	c09c031bd5ad 17 18 19
 bms_is_empty	src/backend/nodes/bitmapset.c	bms_is_empty	1efabb4c72b2 15
+bms_is_empty	src/include/nodes/bitmapset.h	bms_is_empty	7321b865ccbf 16 17 18 19
 bms_is_member	src/backend/nodes/bitmapset.c	bms_is_member	35cd2d49a4e8 17 18 19	5bbee878e8ff 15 16
 bms_is_subset	src/backend/nodes/bitmapset.c	bms_is_subset	2d7f687b49e7 15	bd7909364edb 17 18 19	d53f1eef4917 16
 bms_join	src/backend/nodes/bitmapset.c	bms_join	b1e7256a1035 15 16	e04b685306da 17 18 19
@@ -1712,6 +1963,7 @@ bms_replace_members	src/backend/nodes/bitmapset.c	bms_replace_members	2008be96ae
 bms_singleton_member	src/backend/nodes/bitmapset.c	bms_singleton_member	a0d60dd4a549 15 16	e75a7087dd72 17 18 19
 bms_subset_compare	src/backend/nodes/bitmapset.c	bms_subset_compare	09c891ac3568 15	0a45f3be2cb1 16	6986db38d361 17 18 19
 bms_union	src/backend/nodes/bitmapset.c	bms_union	9d2f0f3675a0 15 16	b832cc9451c1 17 18 19
+boolVal	src/include/nodes/value.h	boolVal	6f66240a3530 15 16 17 18 19
 brin_build_desc	src/backend/access/brin/brin.c	brin_build_desc	20f438749e0f 16 17 18	7f94cf3f59f5 15	a1d8c7e73e14 19
 brin_build_desc	src/backend/access/brin/brin.c	brin_free_desc	edef7659324d 15 16 17 18 19
 brin_copy_tuple	src/backend/access/brin/brin.c	bringetbitmap	2edfa5fe82b0 18 19	9f10575d419a 16	a16fe2d90419 17	c05518587499 15
@@ -1881,6 +2133,9 @@ domain_check	src/backend/utils/adt/domains.c	domain_state_setup	b257560083ca 15 
 downcase_identifier	src/backend/parser/scansup.c	downcase_identifier	a4899065df93 15 16 17 18 19
 downcase_truncate_identifier	src/backend/parser/scansup.c	downcase_identifier	a4899065df93 15 16 17 18 19
 downcase_truncate_identifier	src/backend/parser/scansup.c	downcase_truncate_identifier	9a9f327c650b 15 16 17 18 19
+dsa_allocate	src/backend/utils/mmgr/dsa.c	check_for_freed_segments_locked	7c868d386066 15 16 17 18 19
+dsa_allocate	src/backend/utils/mmgr/dsa.c	dsa_allocate_extended	bd404d65d899 15 16 17 18 19
+dsa_allocate	src/include/utils/dsa.h	dsa_allocate	40b02d9e8138 15 16 17 18 19
 dsa_attach	src/backend/utils/mmgr/dsa.c	attach_internal	44d28e29f79b 15 16	a386e4637152 19	a7c70165474d 17 18
 dsa_attach	src/backend/utils/mmgr/dsa.c	dsa_attach	2e5af30df542 15 16 17 18 19
 dsa_attach_in_place	src/backend/access/common/session.c	AttachSession	42229ed8151c 15 16 17 18 19
@@ -1888,7 +2143,10 @@ dsa_attach_in_place	src/backend/utils/activity/pgstat_shmem.c	pgstat_detach_shme
 dsa_attach_in_place	src/backend/utils/mmgr/dsa.c	attach_internal	44d28e29f79b 15 16	a386e4637152 19	a7c70165474d 17 18
 dsa_attach_in_place	src/backend/utils/mmgr/dsa.c	dsa_attach_in_place	0b5eb67ab984 15	cc298eb41b8f 16 17 18 19
 dsa_attach_in_place	src/backend/utils/mmgr/dsa.c	dsa_release_in_place	ee2ec52de98e 15 16 17 18 19
+dsa_create	src/backend/utils/mmgr/dsa.c	create_internal	c362c2d893f8 17 18	d54f01b8dc15 19
 dsa_create	src/backend/utils/mmgr/dsa.c	dsa_create	9da3e926061a 15 16
+dsa_create	src/backend/utils/mmgr/dsa.c	dsa_create_ext	e42a024573c1 17 18 19
+dsa_create	src/include/utils/dsa.h	dsa_create	46b53a049985 17 18	c0b01592a2cb 19
 dsa_create_ext	src/backend/utils/mmgr/dsa.c	dsa_create_ext	e42a024573c1 17 18 19
 dsa_create_in_place	src/backend/utils/mmgr/dsa.c	dsa_create_in_place	8fe9b155f41a 15 16
 dsa_create_in_place_ext	src/backend/utils/mmgr/dsa.c	dsa_create_in_place_ext	af544cecf3c4 17 18 19
@@ -1912,6 +2170,9 @@ dshash_find	src/backend/lib/dshash.c	dshash_delete_entry	36da47abd3e0 15 16 17 1
 dshash_find	src/backend/lib/dshash.c	dshash_find	8f8d525ba64e 15 16 17 18 19
 dshash_find	src/backend/lib/dshash.c	dshash_release_lock	afd055a47716 15 16 17 18 19
 dshash_find_or_insert	src/backend/lib/dshash.c	dshash_find_or_insert	1d29122024bb 15 16 17 18
+dshash_find_or_insert	src/backend/lib/dshash.c	dshash_find_or_insert_extended	d76c12a859ab 19
+dshash_find_or_insert	src/backend/lib/dshash.c	dshash_release_lock	afd055a47716 19
+dshash_find_or_insert	src/include/lib/dshash.h	dshash_find_or_insert	8c6621e045a4 19
 dshash_find_or_insert_extended	src/backend/lib/dshash.c	dshash_delete_entry	36da47abd3e0 19
 dshash_find_or_insert_extended	src/backend/lib/dshash.c	dshash_find_or_insert_extended	d76c12a859ab 19
 dshash_find_or_insert_extended	src/backend/lib/dshash.c	dshash_release_lock	afd055a47716 19
@@ -1986,6 +2247,8 @@ expanded_record_get_tupdesc	src/backend/utils/adt/expandedrecord.c	expanded_reco
 expanded_record_get_tupdesc	src/include/utils/expandedrecord.h	expanded_record_get_tupdesc	b3b8936308dd 15 16 17 18 19	dd6d4d204b51 15 16 17 18 19
 expanded_record_get_tuple	src/backend/utils/adt/expandedrecord.c	expanded_record_get_tuple	b4bd1c89cb93 15 16 17 18 19
 expanded_record_lookup_field	src/backend/utils/adt/expandedrecord.c	expanded_record_lookup_field	8e3b6a699e3f 15 16 17 18 19
+expanded_record_set_field	src/backend/utils/adt/expandedrecord.c	expanded_record_set_field_internal	13c1ec70905a 15 16 17	89357287dbda 18	da5961a8e11e 19
+expanded_record_set_field	src/include/utils/expandedrecord.h	expanded_record_set_field	480316f48646 15 16 17 18 19
 expanded_record_set_field_internal	src/backend/utils/adt/expandedrecord.c	expanded_record_set_field_internal	13c1ec70905a 15 16 17	89357287dbda 18	da5961a8e11e 19
 expanded_record_set_fields	src/backend/utils/adt/expandedrecord.c	expanded_record_set_fields	00e0ec7a82de 15 16 17	8c0bdb5da536 19	e70cc8439265 18
 expanded_record_set_tuple	src/backend/utils/adt/expandedrecord.c	expanded_record_set_tuple	2e8858cdd757 19	66d9cdc79225 19	a7d1f5d84e03 15 16 17 18	f35797df2511 15 16 17 18
@@ -2008,7 +2271,7 @@ fastgetattr	src/include/access/htup_details.h	fastgetattr	32adc51c9fac 18	45e045
 fasthash_accum_cstring	src/include/common/hashfn_unstable.h	fasthash_accum_cstring	1e033a07f359 17 18 19
 fasthash_final32	src/include/common/hashfn_unstable.h	fasthash_final32	09486af94738 17 18 19
 fasthash_init	src/include/common/hashfn_unstable.h	fasthash_init	83a45850ff38 17 18 19
-fetch_att	src/include/access/tupmacs.h	fetch_att	bceae2c9090b 16 17 18	e7ee3ff0a568 19
+fetch_att	src/include/access/tupmacs.h	fetch_att	bceae2c9090b 16 17 18	e7ee3ff0a568 19	ff38b2051f57 15
 fetch_upper_rel	src/backend/optimizer/util/relnode.c	fetch_upper_rel	fd9dd7c00236 15 16
 find_all_inheritors	src/backend/catalog/pg_inherits.c	find_all_inheritors	e42e51ad9bae 15 16 17 18 19
 find_base_rel	src/backend/optimizer/util/relnode.c	find_base_rel	70554d445a0a 17 18 19	cb0708002078 15 16
@@ -2136,6 +2399,7 @@ get_opfamily_member_for_cmptype	src/backend/utils/cache/lsyscache.c	get_opfamily
 get_opfamily_name	src/backend/utils/cache/lsyscache.c	get_opfamily_name	eb527d546fd6 18 19
 get_partition_ancestors	src/backend/catalog/partition.c	get_partition_ancestors	e710853112a1 15 16 17 18 19
 get_partition_ancestors	src/backend/catalog/partition.c	get_partition_ancestors_worker	6b1b787fbfd4 15 16 17 18 19
+get_pathtarget_sortgroupref	src/include/nodes/pathnodes.h	get_pathtarget_sortgroupref	7cd55ce2a3f7 15 16 17 18 19
 get_plan_rowmark	src/backend/optimizer/prep/preptlist.c	get_plan_rowmark	23bb2a8ba249 15 16 17 18 19
 get_progname	src/port/path.c	get_progname	12d6950cbc39 15 16 17 18 19
 get_ps_display	src/backend/utils/misc/ps_status.c	get_ps_display	edf9a2c95c38 15 16 17 18 19
@@ -2187,6 +2451,8 @@ gistbeginscan	src/backend/access/gist/gistscan.c	gistbeginscan	f8b79b21459c 19	f
 gistbeginscan	src/backend/access/index/indexam.c	index_beginscan_internal	e8fb874f7f3c 15 16 17 18 19
 gistendscan	src/backend/access/gist/gistscan.c	gistendscan	2903bcd4acfe 15 16 17 18	eab7be4e1c08 15 16 17 18 19
 gistendscan	src/backend/access/index/indexam.c	index_endscan	63768b1bdf13 15 16 17 18 19
+gistentryinit	src/backend/access/gist/gistutil.c	gistdentryinit	ba136e6704a5 15 16 17 18 19
+gistentryinit	src/include/access/gist.h	gistentryinit	c91d31b91edd 15 16 17 18 19
 gistgetadjusted	src/backend/access/common/indextuple.c	index_form_tuple	976d4e443963 15 16	b1edb4714e74 17 18 19
 gistgetadjusted	src/backend/access/gist/gistutil.c	gistFormTuple	5b85c3123b1b 17 18 19	a6a7c36b08ba 15 16
 gistgetadjusted	src/backend/access/gist/gistutil.c	gistgetadjusted	f7b61b77ab0b 15 16 17 18 19
@@ -2249,6 +2515,7 @@ heap_modify_tuple	src/backend/access/common/heaptuple.c	heap_modify_tuple	5a6df2
 heap_modify_tuple_by_cols	src/backend/access/common/heaptuple.c	heap_modify_tuple_by_cols	2aded32cc292 15 16	6fcacba3afe7 17 18	70e519133418 17 18	a2fc1055ff7a 19	aab3680c0f8d 19	b39e7f51b5c4 15 16
 heap_tuple_needs_eventual_freeze	src/backend/access/heap/heapam.c	heap_tuple_needs_eventual_freeze	eebe2ed8136d 15 16 17 18 19
 heap_tuple_set_datum	src/backend/access/common/heaptuple.c	heap_tuple_set_datum	- 15 16 17 18 19	f4de53e82d08 15 16 17 18 19
+i64abs	src/include/c.h	i64abs	6224c6cc2b2a 16 17	e530e524f0ae 18 19
 identify_opfamily_groups	src/backend/access/index/amvalidate.c	identify_opfamily_groups	0914e65e6dff 19	de0e97c55c7c 15 16 17 18
 import_attribute_statistics	src/backend/access/common/toast_internals.c	get_toast_snapshot	ce9c70a10f33 19
 import_attribute_statistics	src/backend/statistics/attribute_stats.c	attribute_statistics_update_internal	20c6e01f3e67 19	bf8624063682 19
@@ -2264,7 +2531,8 @@ index_close	src/backend/access/index/indexam.c	index_close	0022075f6175 15 16 17
 index_deform_tuple	src/backend/access/common/indextuple.c	index_deform_tuple	26f55ff7feee 15 16 17 18	cc0e73444d79 19
 index_form_tuple	src/backend/access/common/detoast.c	detoast_external_attr	08f95177099f 18	3996d10457d9 19	4f5fb4a51ba6 19	8031a9992a7e 18	ae0d0896b56b 15 16 17	dcfe1c6ae683 15 16 17
 index_form_tuple	src/backend/access/common/indextuple.c	index_form_tuple	976d4e443963 15 16	b1edb4714e74 17 18 19
-index_getattr	src/include/access/itup.h	index_getattr	3b9b108e59d0 16 17	5444037c0e7d 19	9f509ae6bf0b 18
+index_getattr	src/backend/access/common/indextuple.c	nocache_index_getattr	3f7e4d7b384e 15
+index_getattr	src/include/access/itup.h	index_getattr	3b9b108e59d0 16 17	5444037c0e7d 19	9d050faaff05 15	9f509ae6bf0b 18
 index_getnext_tid	src/backend/access/index/indexam.c	index_getnext_tid	b9452deec945 15 16 17 18 19
 index_getprocinfo	src/backend/access/index/indexam.c	index_getprocinfo	d265c717611c 15 16 17 18 19
 index_getprocinfo	src/backend/utils/cache/relcache.c	RelationReloadIndexInfo	0f589cffe700 15 16 17	4edae9a0781e 15 16 17	52bba914252b 18 19	966b2aba5d54 18 19
@@ -2293,6 +2561,7 @@ int128_sub_int64_mul_int64	src/include/common/int128.h	int128_sub_int64_mul_int6
 int128_sub_uint64	src/include/common/int128.h	int128_sub_uint64	1452cbaea34e 19
 int64_to_numeric	src/backend/utils/adt/numeric.c	int64_to_numeric	c1e8f19ac3df 15 16 17 18 19
 int64_to_numeric	src/backend/utils/adt/numeric.c	make_result_safe	4906eb38dcea 19
+intVal	src/include/nodes/value.h	intVal	b4e51c72b0d4 15 16 17 18 19
 internalerrposition	src/backend/utils/error/elog.c	internalerrposition	023b3f45c8e3 15 16 17 18 19
 internalerrquery	src/backend/utils/error/elog.c	internalerrquery	e96bc151d423 15 16 17 18 19
 intset_add_member	src/backend/lib/integerset.c	intset_add_member	8bac05951712 15 16 17 18 19
@@ -2304,6 +2573,7 @@ intset_is_member	src/backend/lib/integerset.c	intset_is_member	bab0a8316dd2 16 1
 intset_iterate_next	src/backend/lib/integerset.c	intset_iterate_next	fa2f278442ed 15 16 17 18 19
 intset_memory_usage	src/backend/lib/integerset.c	intset_memory_usage	b65f2f3672be 15 16 17 18 19
 intset_num_entries	src/backend/lib/integerset.c	intset_num_entries	d7f28b6483a9 15 16 17 18 19
+is_absolute_path	src/include/port.h	is_absolute_path	e6abfab903a2 15 16 17 18 19
 is_projection_capable_path	src/backend/optimizer/plan/createplan.c	is_projection_capable_path	e1e94ba730cb 15 16 17 18 19
 join_clause_is_movable_to	src/backend/optimizer/util/restrictinfo.c	join_clause_is_movable_to	2a8b09afd9b1 15	eccb08288971 16 17 18 19
 json_errdetail	src/common/jsonapi.c	freeJsonLexContext	7bfca2254a24 17	9202838761fb 18 19
@@ -2322,7 +2592,13 @@ lappend_oid	src/backend/nodes/list.c	enlarge_list	1662b718dda1 15 16 17 18 19
 lappend_oid	src/backend/nodes/list.c	lappend_oid	09ca211f4651 15 16 17 18 19
 lcons	src/backend/nodes/list.c	enlarge_list	1662b718dda1 15 16 17 18 19
 lcons	src/backend/nodes/list.c	lcons	96973e99726b 15 16 17 18 19
+lfirst	src/include/nodes/pg_list.h	lfirst	b2a65216a7b7 15 16 17 18 19
+lfirst_int	src/include/nodes/pg_list.h	lfirst_int	c38f7c33399f 15 16 17 18 19
+lfirst_oid	src/include/nodes/pg_list.h	lfirst_oid	eb3a465e8a67 15 16 17 18 19
 limit_needed	src/backend/optimizer/plan/planner.c	limit_needed	e6f7b9297b6f 15 16 17 18 19
+linitial	src/include/nodes/pg_list.h	linitial	f31f50f6c861 15 16 17 18 19
+linitial	src/include/nodes/pg_list.h	list_nth_cell	91acfdff9c62 15 16 17 18 19
+linitial_oid	src/include/nodes/pg_list.h	linitial_oid	bb096f3aa961 15 16 17 18 19
 list_append_unique_ptr	src/backend/nodes/list.c	lappend	d15235a610da 15 16 17 18 19
 list_append_unique_ptr	src/backend/nodes/list.c	list_append_unique_ptr	253aeeb64927 15 16 17 18 19
 list_append_unique_ptr	src/backend/nodes/list.c	list_member_ptr	41641c68de5b 15 16 17 18 19
@@ -2344,6 +2620,18 @@ list_free_deep	src/backend/nodes/list.c	list_free_deep	ebb904012f5a 15 16 17 18 
 list_free_deep	src/backend/nodes/list.c	list_free_private	7c7fe29b432c 15 16 17 18 19
 list_head	src/include/nodes/pg_list.h	list_head	d0b18e2072ef 15 16 17 18 19
 list_length	src/include/nodes/pg_list.h	list_length	7edff33bd22c 15 16 17 18 19
+list_make1	src/backend/nodes/list.c	list_make1_impl	a4975c520571 15 16 17 18 19
+list_make1	src/include/nodes/pg_list.h	list_make1	193dc04e9b65 15 16 17 18 19
+list_make1_oid	src/backend/nodes/list.c	list_make1_impl	a4975c520571 15 16 17 18 19
+list_make1_oid	src/include/nodes/pg_list.h	list_make1_oid	e9ca6ee60d13 15 16 17 18 19
+list_make2	src/backend/nodes/list.c	list_make2_impl	f8cc44acbcd2 15 16 17 18 19
+list_make2	src/include/nodes/pg_list.h	list_make2	75e73540e43e 15 16 17 18 19
+list_make3	src/backend/nodes/list.c	list_make3_impl	cb88b04c75ef 15 16 17 18 19
+list_make3	src/include/nodes/pg_list.h	list_make3	f6e4ab8ca9c2 15 16 17 18 19
+list_make4	src/backend/nodes/list.c	list_make4_impl	a2fca3ba3eaf 15 16 17 18 19
+list_make4	src/include/nodes/pg_list.h	list_make4	8447cc9e2a5d 15 16 17 18 19
+list_make5	src/backend/nodes/list.c	list_make5_impl	181fb695af74 15 16 17 18 19
+list_make5	src/include/nodes/pg_list.h	list_make5	c4e1988d2607 15 16 17 18 19
 list_make_int_cell	src/include/nodes/pg_list.h	list_make_int_cell	6b92e8bbf3cb 15 16 17 18	f00d6b5394d9 19
 list_make_oid_cell	src/include/nodes/pg_list.h	list_make_oid_cell	0370a4d0d626 19	4a03131f5372 15 16 17 18
 list_make_ptr_cell	src/include/nodes/pg_list.h	list_make_ptr_cell	7385e4134a61 15 16 17 18	fcbf7045cb55 19
@@ -2357,6 +2645,8 @@ list_nth	contrib/postgres_fdw/postgres_fdw.c	postgresBeginForeignScan	5440190ca1
 list_nth	src/include/nodes/pg_list.h	list_nth	9d55934af63a 15 16 17 18 19
 list_nth	src/include/nodes/pg_list.h	list_nth_cell	91acfdff9c62 15 16 17 18 19
 list_truncate	src/backend/nodes/list.c	list_truncate	d228b0f5aff2 15 16 17 18 19
+llast	src/include/nodes/pg_list.h	list_last_cell	f2ee92cc8deb 15 16 17 18 19
+llast	src/include/nodes/pg_list.h	llast	cc245bfdba47 15 16 17 18 19
 lnext	src/include/nodes/pg_list.h	lnext	9d6658bb966f 15 16 17 18 19
 load_external_function	src/backend/utils/fmgr/dfmgr.c	internal_load_library	0b46746de714 18 19	122f4d39a102 15	f69c68b66c6f 16 17
 load_external_function	src/backend/utils/fmgr/dfmgr.c	load_external_function	66cf09762df5 18 19	a113ae5b414e 15 16 17
@@ -2382,6 +2672,10 @@ lookup_type_cache	src/backend/utils/cache/typcache.c	lookup_type_cache	08e778a7c
 lowerstr	src/backend/tsearch/ts_locale.c	lowerstr	fb17e0f55a56 15 16 17
 lowerstr	src/backend/tsearch/ts_locale.c	lowerstr_with_len	546751f740d0 15 16 17
 lowerstr_with_len	src/backend/tsearch/ts_locale.c	lowerstr_with_len	546751f740d0 15 16 17
+lsecond	src/include/nodes/pg_list.h	list_nth_cell	91acfdff9c62 15 16 17 18 19
+lsecond	src/include/nodes/pg_list.h	lsecond	f605243df81e 15 16 17 18 19
+lthird	src/include/nodes/pg_list.h	list_nth_cell	91acfdff9c62 15 16 17 18 19
+lthird	src/include/nodes/pg_list.h	lthird	e09426ef379e 15 16 17 18 19
 makeAlias	src/backend/nodes/makefuncs.c	makeAlias	f958c1a90b2d 15 16
 makeAlias	src/include/nodes/nodes.h	newNode	3116ab2aeab9 15 16
 makeArrayResult	src/backend/utils/adt/arrayfuncs.c	makeArrayResult	15f0fc485d85 15 16 17 18 19
@@ -2472,6 +2766,7 @@ multirange_get_typcache	src/backend/utils/cache/typcache.c	lookup_type_cache	08e
 multirange_get_typcache	src/backend/utils/fmgr/funcapi.c	init_MultiFuncCall	37cf98a6d993 15 16 17 18 19
 multirange_get_typcache	src/backend/utils/fmgr/funcapi.c	per_MultiFuncCall	22d3aa6d090f 15 16 17 18 19
 nocachegetattr	src/backend/access/common/heaptuple.c	nocachegetattr	17daa4e8ad1b 15	210733064e18 19	260d6c827009 18	7a97fb7c5463 16 17	9737f60c5f3b 19	a5556e2dfd35 15	ed976b08aead 16 17	f11dbd3a7ac7 18
+nodeTag	src/include/nodes/nodes.h	nodeTag	a9f211459fe0 15 16 17 18 19
 nodeToString	src/backend/nodes/outfuncs.c	nodeToString	9466274d9ead 15 16	edaf862c017c 17 18 19
 nodeToString	src/backend/nodes/outfuncs.c	outNode	6f2bcd7cb524 19	d3f784b390df 16 17 18	db7a27e09447 15
 numeric_is_inf	src/backend/utils/adt/numeric.c	numeric_is_inf	d7a04e0e016d 15 16 17 18 19
@@ -2486,6 +2781,8 @@ on_proc_exit	src/backend/storage/ipc/ipc.c	on_proc_exit	087afc165577 15 16 17 18
 on_shmem_exit	src/backend/storage/ipc/ipc.c	on_shmem_exit	4f9d6ec7c327 15 16 17 18 19
 oprid	src/backend/parser/parse_oper.c	oprid	7aa90bb6ce94 15 16 17 18 19
 outBitmapset	src/backend/nodes/outfuncs.c	outBitmapset	a6a8224087b9 15 16 17 18 19
+outerPlan	src/include/nodes/plannodes.h	outerPlan	dabc53eb69df 15 16 17 18 19
+outerPlanState	src/include/nodes/execnodes.h	outerPlanState	a1516998a1d3 15 16 17 18 19
 pa_find_worker	src/backend/replication/logical/applyparallelworker.c	pa_find_worker	d1a4298af9ea 16 17 18 19
 pa_find_worker	src/backend/replication/logical/applyparallelworker.c	pa_free_worker	985f1627394d 16 17 18 19
 pa_xact_finish	src/backend/replication/logical/applyparallelworker.c	pa_free_worker	985f1627394d 16 17 18 19
@@ -2538,6 +2835,7 @@ pg_atomic_unlocked_write_u64	src/include/port/atomics.h	pg_atomic_unlocked_write
 pg_b64_enc_len	src/common/base64.c	pg_b64_enc_len	0c5b220712bf 16 17 18 19	234e534db964 15
 pg_b64_encode	src/common/base64.c	pg_b64_encode	6b3c491f3c5e 18 19	d3eb685efb49 15 16 17
 pg_bindtextdomain	src/backend/utils/init/miscinit.c	pg_bindtextdomain	d77af3fda54b 15 16 17 18 19
+pg_bswap64	src/include/port/pg_bswap.h	pg_bswap64	af425081a864 15 16 17 18 19
 pg_checksum_page	src/include/storage/checksum_impl.h	pg_checksum_page	21b3b1950cf3 16 17 18 19	f69af1ee8cf2 15
 pg_class_aclcheck	src/backend/catalog/aclchk.c	pg_class_aclcheck	a3d11fb7e9e4 15 16 17 18 19
 pg_class_aclcheck	src/backend/catalog/aclchk.c	pg_class_aclcheck_ext	343fd7db2d6d 15 16 17 18 19
@@ -2577,6 +2875,9 @@ pg_get_indexdef_columns_extended	src/backend/utils/adt/ruleutils.c	pg_get_indexd
 pg_get_shmem_pagesize	src/backend/storage/ipc/shmem.c	pg_get_shmem_pagesize	4893810ed810 18	a8a557185eff 18 19
 pg_getaddrinfo_all	src/common/ip.c	pg_freeaddrinfo_all	25f464c58df1 15	c5e8ea43705f 16 17 18 19
 pg_getaddrinfo_all	src/common/ip.c	pg_getaddrinfo_all	8038b323a4da 16 17 18 19	8c06260dd343 15
+pg_hton16	src/include/port/pg_bswap.h	pg_hton16	63a5ee6dbe68 15 16 17 18 19
+pg_hton32	src/include/port/pg_bswap.h	pg_hton32	aee7688af8e9 15 16 17 18 19
+pg_integer_constant_p	src/include/c.h	pg_integer_constant_p	c7d4b7e75323 19
 pg_is_ascii	src/common/string.c	pg_is_ascii	8aca33596a12 15 16 17 18 19
 pg_localtime	src/backend/utils/error/elog.c	get_formatted_log_time	f9b168616df2 15 16 17 18 19
 pg_localtime	src/timezone/localtime.c	localsub	45cae1d4d575 19	de351e9c8cfd 15 16 17 18
@@ -2597,6 +2898,8 @@ pg_mul_u64_overflow	src/include/common/int.h	pg_mul_u64_overflow	57df4cdffb7c 15
 pg_newlocale_from_collation	src/backend/utils/adt/pg_locale.c	create_pg_locale	6abc8c57437a 19	797c9c86df96 18
 pg_newlocale_from_collation	src/backend/utils/adt/pg_locale.c	pg_newlocale_from_collation	1541150e7d62 19	248501f7651a 15	a10fba9fcf2b 17	b537981e23a9 16	e5a295d6efc8 18
 pg_nextpower2_32	src/include/port/pg_bitutils.h	pg_nextpower2_32	5d4e171b0f7c 15 16 17 18 19
+pg_ntoh16	src/include/port/pg_bswap.h	pg_ntoh16	57f87c594bfe 15 16 17 18 19
+pg_ntoh32	src/include/port/pg_bswap.h	pg_ntoh32	c8235fa5aeb6 15 16 17 18 19
 pg_parse_json	src/backend/replication/walsender.c	UploadManifest	0f154b1fbb2f 17	c43d332fb895 18 19
 pg_parse_json	src/common/jsonapi.c	json_lex	a91b45d08975 15	ce0b73b8a445 17	d4fde1073312 18 19	e47d57bfeb0e 16
 pg_parse_json	src/common/jsonapi.c	pg_parse_json	38d3d77153fe 17	640ff39a4731 15 16	fd4ebcec5bb8 18 19
@@ -2705,6 +3008,9 @@ pgstat_bestart_final	src/backend/utils/activity/backend_status.c	pgstat_bestart_
 pgstat_bestart_initial	src/backend/utils/activity/backend_status.c	pgstat_beinit	c4111844c4b3 18 19
 pgstat_bestart_initial	src/backend/utils/activity/backend_status.c	pgstat_bestart_initial	cd247be04875 18 19
 pgstat_copy_changecounted_stats	src/include/utils/pgstat_internal.h	pgstat_copy_changecounted_stats	529e02bc9629 15 16 17 18 19
+pgstat_count_index_scan	src/backend/utils/activity/pgstat_relation.c	pgstat_assoc_relation	9eb39f829460 15 16 17 18 19
+pgstat_count_index_scan	src/backend/utils/activity/pgstat_relation.c	pgstat_unlink_relation	e8ba4df78353 15 16 17 18 19
+pgstat_count_index_scan	src/include/pgstat.h	pgstat_count_index_scan	0af8e0f0de6f 15	15c2055d6f0e 16 17 18 19
 pgstat_drop_entry	src/backend/utils/activity/pgstat_relation.c	AtEOXact_PgStat_Relations	794a3af3e257 19
 pgstat_drop_entry	src/backend/utils/activity/pgstat_shmem.c	pgstat_drop_entry	795e2641d126 19	ac71266a4ac4 18	ad4c5334441b 15 16 17
 pgstat_drop_entry	src/backend/utils/activity/pgstat_shmem.c	pgstat_drop_entry_ext	2f4178dcb025 18	7a5d14ca2437 15 16 17
@@ -2829,6 +3135,10 @@ rbt_insert	src/backend/lib/rbtree.c	rbt_insert	3bfde6419ddd 15 16 17 18 19
 rbt_iterate	src/backend/lib/rbtree.c	rbt_iterate	896bb7e52865 15 16 17 18 19
 rbt_iterate	src/backend/lib/rbtree.c	rbt_left_right_iterator	c9ea76eef782 15 16 17 18 19
 rbt_leftmost	src/backend/lib/rbtree.c	rbt_leftmost	ddb1450381f6 15 16 17 18 19
+rbtxn_get_toptxn	src/backend/replication/logical/reorderbuffer.c	ReorderBufferAssignChild	2daf3db0e775 16 17 18 19
+rbtxn_get_toptxn	src/backend/replication/logical/reorderbuffer.c	ReorderBufferCleanupTXN	aa3db90a6719 17	d5d0cfc6bd8d 18 19	f6fc61784341 16
+rbtxn_get_toptxn	src/include/replication/reorderbuffer.h	rbtxn_get_toptxn	ea9e7921af56 16 17 18 19
+rbtxn_is_toptxn	src/include/replication/reorderbuffer.h	rbtxn_is_toptxn	bc23f4581e05 16 17 18 19
 read_local_xlog_page_no_wait	src/backend/access/transam/xlogutils.c	read_local_xlog_page_guts	04fd75091f75 17 18 19	1d1ce5c942ee 16	796fd6378d28 15
 read_local_xlog_page_no_wait	src/backend/access/transam/xlogutils.c	read_local_xlog_page_no_wait	c0ce665c65b1 15 16 17 18 19
 read_stream_begin_relation	src/backend/storage/aio/read_stream.c	read_stream_begin_relation	062ed77ecb87 18 19	7f09e8f3eb14 17
@@ -2889,6 +3199,9 @@ shm_toc_allocate	src/backend/storage/ipc/shm_toc.c	shm_toc_allocate	159aec1233c7
 shm_toc_attach	src/backend/storage/ipc/shm_toc.c	shm_toc_attach	52a28bdd6198 15 16 17 18 19
 shm_toc_create	src/backend/storage/ipc/shm_toc.c	shm_toc_create	83e0f623084b 15 16 17 18 19
 shm_toc_estimate	src/backend/storage/ipc/shm_toc.c	shm_toc_estimate	5da6dfad1212 15 16 17 18 19
+shm_toc_estimate_chunk	src/include/storage/shm_toc.h	shm_toc_estimate_chunk	024821e9d188 15 16 17 18 19
+shm_toc_estimate_keys	src/include/storage/shm_toc.h	shm_toc_estimate_keys	aba88852d3ca 15 16 17 18 19
+shm_toc_initialize_estimator	src/include/storage/shm_toc.h	shm_toc_initialize_estimator	5c8ac5dcaec9 15 16 17 18 19
 shm_toc_insert	src/backend/storage/ipc/shm_toc.c	shm_toc_insert	317879fd2a0e 19	97a08b43ccc4 15 16 17 18
 shm_toc_lookup	src/backend/storage/ipc/shm_toc.c	shm_toc_lookup	a222b8553e4c 15 16 17 18 19
 slot_getallattrs	src/backend/executor/execTuples.c	slot_getsomeattrs_int	4b009743377a 19	c9a4de93d946 15 16 17 18
@@ -2936,6 +3249,8 @@ statext_mcv_import	src/backend/statistics/mcv.c	statext_mcv_import	60161b798418 
 std_typanalyze	src/backend/commands/analyze.c	examine_attribute	0b02b0761e52 18	25de7310ba8b 15 16	6696087296e9 19	da9ec372f012 17
 std_typanalyze	src/backend/commands/analyze.c	std_typanalyze	7fe17535f63d 19	c693f6e08c67 15 16	d6782c478cc3 17 18
 store_att_byval	src/include/access/tupmacs.h	store_att_byval	6b4db4ddd376 19	7f4717334348 16 17 18	fecd298e138e 15
+strVal	src/backend/nodes/outfuncs.c	_outString	fbee320f45eb 15 16 17 18 19
+strVal	src/include/nodes/value.h	strVal	44661cdb045f 15 16 17 18 19
 str_initcap	src/backend/utils/adt/formatting.c	str_initcap	2bde7961dcbf 18 19	b52494d9a9b9 15 16	fe7dbf23782c 17
 str_tolower	src/backend/utils/adt/formatting.c	str_tolower	b041fbfd7317 15 16	bf94849fa05c 18 19	bf9f5f4a6604 17
 str_toupper	src/backend/utils/adt/formatting.c	str_toupper	cc212c9026c1 18 19	d70a5444703f 17	e41995137e65 15 16
@@ -2943,7 +3258,9 @@ stringToNode	src/backend/nodes/read.c	nodeRead	1273558382a9 18 19	b0e5a7653fef 1
 stringToNode	src/backend/nodes/read.c	stringToNode	ac6c0e6a364b 15 16 17 18 19
 stringToQualifiedNameList	src/backend/utils/adt/regproc.c	stringToQualifiedNameList	3d4ee3cb4fac 16 17 18 19	9dff9472c73b 15
 strip_implicit_coercions	src/backend/nodes/nodeFuncs.c	strip_implicit_coercions	120ee16c146c 15 16 17 18 19
+strtoi64	src/include/c.h	strtoi64	0c21e562fb47 15 16 17 18 19
 strtoint	src/common/string.c	strtoint	4eaa6462eea5 15 16 17 18 19	79bc96c36638 15 16 17 18 19
+strtou64	src/include/c.h	strtou64	a3cb2f53df0c 15 16 17 18 19
 subquery_planner	src/backend/optimizer/plan/planner.c	standard_planner	30a170137a01 16	353fc1fb5489 17	5d84dcf965e8 19	700b934943ea 18	d956dffc3aa0 15
 subquery_planner	src/backend/optimizer/plan/planner.c	subquery_planner	188d08fb74a0 18	3c5741c75a74 16	52821a6c2823 15	7d3c9d5fe154 19	9fa896b729aa 17	c0a4f752b6b2 17	c1f51f940f08 19	c71c2a9f08a4 15	ce3c21bc6d90 18	ed77ceb05f80 16
 superuser	src/backend/utils/misc/superuser.c	superuser	a36d22ccd84a 15 16 17 18 19
@@ -2983,6 +3300,7 @@ t_isdigit_cstr	src/backend/utils/mb/mbutils.c	pg_mblen_cstr	b144276a7f0f 15 16 1
 t_isdigit_unbounded	src/backend/tsearch/ts_locale.c	GENERATE_T_ISCLASS_DEF	5fb67b524304 15 16 17
 t_isdigit_unbounded	src/backend/utils/mb/mbutils.c	pg_mblen_unbounded	35e3666b5339 15 16 17
 t_isdigit_with_len	src/backend/tsearch/ts_locale.c	GENERATE_T_ISCLASS_DEF	5fb67b524304 15 16 17
+t_iseq	src/include/tsearch/ts_locale.h	t_iseq	844615b65c9c 15 16 17 18 19
 t_isspace_cstr	src/backend/tsearch/ts_locale.c	GENERATE_T_ISCLASS_DEF	5fb67b524304 15 16 17
 t_isspace_cstr	src/backend/utils/mb/mbutils.c	pg_mblen_cstr	b144276a7f0f 15 16 17
 t_isspace_unbounded	src/backend/tsearch/ts_locale.c	GENERATE_T_ISCLASS_DEF	5fb67b524304 15 16 17

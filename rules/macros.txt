@@ -85,9 +85,9 @@
 15 16 17 18 19	bool BUFFER_OVERFLOWED(GISTNodeBuffer *nodeBuffer, GISTBuildBuffers *gfbb)	quiet
 19	unsigned long long BUF_DEFINE_FLAG(int flagno)	quiet
 19	uint32 BUF_STATE_GET_REFCOUNT(uint64 state)	quiet
-15 16 17 18	uint64 BUF_STATE_GET_REFCOUNT(uint64 state)	quiet
+15 16 17 18	uint32 BUF_STATE_GET_REFCOUNT(uint32 state)	quiet
 19	uint32 BUF_STATE_GET_USAGECOUNT(uint64 state)	quiet
-15 16 17 18	uint64 BUF_STATE_GET_USAGECOUNT(uint64 state)	quiet
+15 16 17 18	uint32 BUF_STATE_GET_USAGECOUNT(uint32 state)	quiet
 15 16	BackendId BackendIdForTempRelations()	quiet
 15	void BackupHistoryFileName(char *fname, TimeLineID tli, XLogSegNo logSegNo, XLogRecPtr startpoint, int wal_segsz_bytes)
 15	void BackupHistoryFilePath(char *path, TimeLineID tli, XLogSegNo logSegNo, XLogRecPtr startpoint, int wal_segsz_bytes)
@@ -227,7 +227,7 @@
 15	VarBit *DatumGetVarBitPCopy(Datum X)
 15 16 17 18 19	VarChar *DatumGetVarCharPP(Datum X)
 15	xmltype *DatumGetXmlP(Datum X)
-15 16 17 18 19	int DatumIsReadWriteExpandedObject(Datum d, bool isnull, int16 typlen)	quiet
+15 16 17 18 19	bool DatumIsReadWriteExpandedObject(Datum d, bool isnull, int16 typlen)	quiet
 15 16 17 18 19	Datum DirectFunctionCall1(PGFunction func, Datum arg1)
 15 16 17 18 19	Datum DirectFunctionCall2(PGFunction func, Datum arg1, Datum arg2)
 15 16 17 18 19	Datum DirectFunctionCall3(Datum (*)(FunctionCallInfo) func, Datum arg1, Datum arg2, Datum arg3)
@@ -299,10 +299,10 @@
 15 16 17 18 19	unsigned int GetProcessingMode()	quiet
 15 16 17 18 19	uint32 GetSysCacheHashValue1(int cacheId, Datum key1)
 15 16 17 18 19	uint32 GetSysCacheHashValue2(int cacheId, Datum key1, Datum key2)
-15 16 17 18 19	Oid GetSysCacheOid1(int cacheId, int oidcol, Datum key1)
-15 16 17 18 19	Oid GetSysCacheOid2(int cacheId, int oidcol, Datum key1, Datum key2)
-15 16 17 18 19	Oid GetSysCacheOid3(int cacheId, int oidcol, Datum key1, Datum key2, Datum key3)
-15 16 17 18 19	Oid GetSysCacheOid4(int cacheId, int oidcol, Datum key1, Datum key2, Datum key3, Datum key4)
+15 16 17 18 19	Oid GetSysCacheOid1(int cacheId, AttrNumber oidcol, Datum key1)
+15 16 17 18 19	Oid GetSysCacheOid2(int cacheId, AttrNumber oidcol, Datum key1, Datum key2)
+15 16 17 18 19	Oid GetSysCacheOid3(int cacheId, AttrNumber oidcol, Datum key1, Datum key2, Datum key3)
+15 16 17 18 19	Oid GetSysCacheOid4(int cacheId, AttrNumber oidcol, Datum key1, Datum key2, Datum key3, Datum key4)
 15 16 17 18 19	unsigned long GinCategoryOffset(IndexTuple itup, GinState *ginstate)	quiet
 15 16 17 18 19	Size GinDataLeafPageGetFreeSpace(Page page)
 15 16 17 18 19	GinPostingList *GinDataLeafPageGetPostingList(Page page)	quiet
@@ -364,10 +364,10 @@
 15 16 17 18 19	void GistTupleSetValid(IndexTuple itup)	quiet
 15 16 17 18 19	char *HASH_CHUNK_DATA(HashMemoryChunk hc)	quiet
 15 16 17	bool HEAP_LOCKED_UPGRADED(uint16 infomask)
-15 16 17	bool HEAP_XMAX_IS_EXCL_LOCKED(int16 infomask)
-15 16 17	bool HEAP_XMAX_IS_KEYSHR_LOCKED(int16 infomask)
+15 16 17	bool HEAP_XMAX_IS_EXCL_LOCKED(uint16 infomask)
+15 16 17	bool HEAP_XMAX_IS_KEYSHR_LOCKED(uint16 infomask)
 15 16 17	bool HEAP_XMAX_IS_LOCKED_ONLY(uint16 infomask)
-15 16 17	bool HEAP_XMAX_IS_SHR_LOCKED(int16 infomask)
+15 16 17	bool HEAP_XMAX_IS_SHR_LOCKED(uint16 infomask)
 15 16 17 18 19	MinimalTuple HJTUPLE_MINTUPLE(HashJoinTuple hjtup)	quiet
 15 16 17 18 19	void HOLD_CANCEL_INTERRUPTS()	quiet
 15 16 17 18 19	void HOLD_INTERRUPTS()	quiet
@@ -952,7 +952,7 @@
 15 16 17 18 19	bool TTS_IS_VIRTUAL(TupleTableSlot *slot)	quiet
 15 16 17 18 19	bool TTS_SHOULDFREE(TupleTableSlot *slot)	quiet
 15 16 17 18	bool TTS_SLOW(TupleTableSlot *slot)	quiet
-15 16 17 18 19	uintptr_t TYPEALIGN(uint8 ALIGNVAL, uintptr_t LEN)	quiet
+15 16 17 18 19	uintptr_t TYPEALIGN(Size ALIGNVAL, uintptr_t LEN)	quiet
 15 16 17 18 19	uint64 TYPEALIGN64(int ALIGNVAL, XLogRecPtr LEN)	quiet
 15 16 17 18 19	uintptr_t TYPEALIGN_DOWN(Size ALIGNVAL, uintptr_t LEN)	quiet
 15 16 17 18 19	void TermTupleHashIterator(TupleHashIterator *iter)	quiet
@@ -989,7 +989,7 @@
 15 16 17 18	Size VARATT_CONVERTED_SHORT_SIZE(const void *PTR)
 15 16 17 18	uint32 VARATT_EXTERNAL_GET_COMPRESS_METHOD(varatt_external toast_pointer)
 15 16 17 18	Size VARATT_EXTERNAL_GET_EXTSIZE(varatt_external toast_pointer)
-15 16 17 18 19	void VARATT_EXTERNAL_GET_POINTER(struct varatt_external toast_pointer, struct varlena *attr)	quiet
+15 16 17 18 19	void VARATT_EXTERNAL_GET_POINTER(struct varatt_external &toast_pointer, struct varlena *attr)	quiet
 15 16 17 18	bool VARATT_EXTERNAL_IS_COMPRESSED(varatt_external toast_pointer)
 15 16 17 18 19	void VARATT_EXTERNAL_SET_SIZE_AND_COMPRESS_METHOD(struct varatt_external &toast_pointer, int32 len, uint32 cm)	quiet
 15 16 17 18 19	bool VARATT_IS_1B(varattrib_1b *PTR)	quiet
@@ -1126,7 +1126,7 @@
 17 18 19	dsa_area *dsa_create(int tranche_id)
 17 18 19	dsa_area *dsa_create_in_place(void *place, size_t size, int tranche_id, dsm_segment *segment)
 19	void *dshash_find_or_insert(dshash_table *hash_table, const void *key, bool *found)
-15 16 17 18 19	void expanded_record_set_field(ExpandedRecordHeader *erh, int fnumber, Datum newValue, bool isnull, int expand_external)
+15 16 17 18 19	void expanded_record_set_field(ExpandedRecordHeader *erh, int fnumber, Datum newValue, bool isnull, bool expand_external)
 16 17 18 19	Node *expression_tree_mutator(Node *n, Node *(*)() m, void *c)
 16 17 18 19	bool expression_tree_walker(Node *n, bool (*)() w, void *c)
 15	Datum fetch_att(const void *T, bool attbyval, int attlen)
@@ -1178,7 +1178,7 @@
 15 16 17 18 19	List *list_make2(void *x1, void *x2)
 15 16 17 18 19	List *list_make3(void *x1, void *x2, void *x3)
 15 16 17 18 19	List *list_make4(void *x1, void *x2, void *x3, void *x4)
-15 16 17 18 19	List *list_make5(String *x1, List *x2, Integer *x3, Boolean *x4, List *x5)
+15 16 17 18 19	List *list_make5(void *x1, void *x2, void *x3, void *x4, void *x5)
 15 16 17 18	ListCell list_make_int_cell(int v)
 15 16 17 18	ListCell list_make_oid_cell(Oid v)
 15 16 17 18	ListCell list_make_ptr_cell(void *v)
@@ -1294,9 +1294,9 @@
 15 16 17 18 19	void slist_check(slist_head *head)	quiet
 15	void store_att_byval(void *T, Datum newdatum, int attlen)
 15 16 17 18 19	char *strVal(void *v)	quiet
-15 16 17 18 19	int64 strtoi64(char *str, void *endptr, int base)
-15 16 17 18 19	uint64 strtou64(char *str, void *endptr, int base)
-15 16 17 18 19	bool t_iseq(char *x, int c)	quiet
+15 16 17 18 19	int64 strtoi64(const char *str, char **endptr, int base)
+15 16 17 18 19	uint64 strtou64(const char *str, char **endptr, int base)
+15 16 17 18 19	bool t_iseq(const char *x, int c)	quiet
 15 16 17 18 19	int timestamptz_cmp_internal(TimestampTz dt1, TimestampTz dt2)
 15 16 17 18 19	bool type_is_array(Oid typid)
 15 16 17 18 19	bool type_is_array_domain(Oid typid)

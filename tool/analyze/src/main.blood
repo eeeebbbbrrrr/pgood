@@ -5,6 +5,7 @@ namespace analyze
 priv struct Options {
     @cli.Command(positional: true, value_name: "TREE", help: "built Postgres source trees, older minor versions first, each with an installed server in it (TREE/*/bin/pg_config)") trees: Vec<str>,
     @cli.Command(short: "o", value_name: "FILE", default: "", help: "write what is known about all of them here") output: str,
+    @cli.Command(value_name: "FILE", default: "", help: "contracts that `analyze` wrote on another system: what -o writes holds there too") also: str,
     @cli.Command(value_name: "FILE", default: "", help: "compare these answers of people with what is known; without a TREE, with what -o FILE says already") reviewed: str,
     @cli.Command(value_name: "FILE", default: "", help: "the signatures of macros, rules/macros.txt: each macro is read like a function of the server") macros: str,
     @cli.Command(value_name: "FUNCTION", help: "print what is known about FUNCTION and what each caller does with its result (repeatable)") evidence: Vec<str>,
@@ -61,11 +62,21 @@ priv fn run(o: Options) -> bool needs { std.sys.Host, std.os.Libc } fails { std.
     let (joined, differ) = one_for_each_major(all, links)
     all = joined
     for d in differ { std.sys.Stdio.write_out("minors differ: $d\n")? }
-    if o.trees.is_empty() && o.output != "" { let text = std.sys.Fs.read_text(o.output)?
-        all = rules.read_contracts(text) catch { rules.BadContracts { line, why } => fail base.Stop { code: 2, why: "${o.output}:$line: $why" } } }
+    if o.also != "" {
+        for v in contracts_of(o.also)? { all.push(v.clone()) }
+        let (both, differ) = one_for_each_major(all, [])
+        all = both
+        for d in differ { std.sys.Stdio.write_out("systems differ: $d\n")? }
+    }
+    if o.trees.is_empty() && o.output != "" { all = contracts_of(o.output)? }
     else if o.output != "" { std.sys.write_text(o.output, rules.write_contracts(all))? }
     if o.reviewed != "" { whole = compare(mut all, o.reviewed)? && whole }
     whole
+}
+
+priv fn contracts_of(file: str) -> Vec<rules.Contracts> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, base.Stop } {
+    let text = std.sys.Fs.read_text(file)?
+    rules.read_contracts(text) catch { rules.BadContracts { line, why } => fail base.Stop { code: 2, why: "$file:$line: $why" } }
 }
 
 /// Says how the answers in `file` go with what is known. False if one is wrong.

@@ -262,11 +262,11 @@ The four above it are how the tool learns rows 9, 13, 17 and 18 of section 6. No
 
 **How C passes a struct depends on the processor, so nothing goes by position.** On x86-64 a `RelFileLocator` of 12 bytes takes two arguments in the IR, on arm64 one, and a large struct result adds an argument in front. The analyzer matches arguments to C parameters by name: clang calls the parts `x.coerce0` and `x.coerce1`, and no C name has a dot. If the count still differs from the declaration, the function is left open. Before this, every argument after such a struct had its neighbor's name on Linux: in 22 to 27 public functions of each major, and in 6 to 10 of them a claim about NULL or writing sat on the wrong argument (RAN, old and new analyzer on 15.19 to 19.0). `ReadRecentBuffer` showed it by not compiling. In `ReadBufferWithoutRelcache` nothing failed: "may be NULL" sat on `permanent`, a `bool`, and was missing from `strategy`.
 
-The claims for 18.6 now differ between the platforms for 22 of 11,019 functions, and no argument has another name. Three things follow from the comparison:
+After that the claims for 18.6 differed between the platforms for 22 of 11,019 functions, and no argument had another name. Three things follow from the comparison:
 
 - **A type that the IR does not show proves nothing.** Whether it names a small struct depends on the processor, and LLVM shows a union as one of its members. A struct passed by value counts as free of pointers only if it was seen to be; otherwise what becomes of its pointers is open.
 - **A lock is an atomic store on arm64 and assembly on x86-64.** Both the atomic and the volatile accesses count as reads and writes.
-- **Real differences remain**: `bms_num_members` calls through a function pointer on x86-64 only, so it can raise an error only there. So a claim made on one platform can accept bad code on another. How the shipped claims cover all platforms is open: joining them as majors are joined (4.2) is the obvious way, and nothing does it yet.
+- **Real differences remain**: `bms_num_members` calls through a function pointer on x86-64 only, so it can raise an error only there. So a claim made on one platform can accept bad code on another. **The shipped claims therefore hold on both**: `analyze --also` joins what it found on ten Linux trees with the ten of the Mac, and takes what is safe on either, as for two minors (8.4). An extension means the same on both systems. The join changed 151 functions and callbacks in one major or more, and dropped none (RAN). Linux arm64 was not read.
 
 #### 4.1.1 What an earlier result points at
 
@@ -684,7 +684,7 @@ They also write what no type can say: the sentences in `documents` (3.5), and th
 | Inferred contracts of the hard kind | 60 | 20 are unsafe, 12 of them in memory |
 | Whole answers for the functions that extensions use | 100 | 7 are unsafe, and corrected since by their kind |
 
-So `pgapi` does not make Postgres's API safe today, and correcting inference class by class did not bring the share down. For the 1,290 functions that core's own extensions use on any of the five majors, the contract is therefore an answer, but for macros it is mostly inferred. The comment above each operation says "was read from the C code" or "was inferred": trust the second less.
+So `pgapi` does not make Postgres's API safe today, and correcting inference class by class did not bring the share down. For the 1,290 functions that core's own extensions use on any of the five majors, and for the 420 macros, the contract is therefore an answer. The comment above each operation says "was read from the C code" or "was inferred": trust the second less.
 
 ### 8.1 Rules for drafters
 
@@ -793,9 +793,9 @@ Done: F7 (shape), F8 (scale), F9 (analysis), P2 and P8 (section 4). P3 is answer
 | RULES-W7 | Emit callback tables | RULES-W5, RUNTIME-W7 | **done** as layers: `X_table.fill` puts them into the struct, and a missing member is reported by its name |
 | RULES-W8 | Which services exist at each entry | RULES-W1 | **done**: glue provides the services that the inferred contract allows; asking for another is refused (`service_wiring` in `refused.blood`). There is no table in a file |
 | RULES-W9 | Drafting and refutation workflow, sampling | RULES-W2, RULES-W3 | **Done**: `analyze --reviewed` says where an answer and inference differ, `tool/rules` tests each answer, `reread` finds those that are out of date. Second readers checked 524 answers: 18 unsafe and 2 too strict, 3.8%, before their correction; P3 had 11.3% there. How many are wrong after it was not measured again |
-| RULES-W10 | The rules themselves, all majors | RULES-W4, RULES-W7, RULES-W8, RULES-W9 | those that `contrib`, `src/pl` and `src/test/modules` use were read from C; the others say that they are inferred. **Done for functions**: all 1,290, in five majors. 374 of the 420 macros used there have an inferred contract |
+| RULES-W10 | The rules themselves, all majors | RULES-W4, RULES-W7, RULES-W8, RULES-W9 | those that `contrib`, `src/pl` and `src/test/modules` use were read from C; the others say that they are inferred. **Done**: all 1,290 functions and 420 macros, in five majors |
 | RULES-W11 | Generated contract tests | RULES-W5, TOOLING-11 | **dropped**: arguments that a program makes up test Postgres more than PGOOD. The examples and the fault sweep run the wrappers |
-| RULES-W13 | Infer contracts, with proved facts, habits of callers and guesses kept apart. **Done** for signatures on five majors, macOS and Linux x86-64. Callback contracts are in 4.4, and layers fulfill them (5.4), and what begins and must end is in 4.5. Left: joining platforms as majors are joined | RULES-W3 | [`refused.blood`](../../tool/bindgen/tests/programs/refused.blood) passes: a module generated from source alone compiles in five majors and refuses the misuses of section 6 that it covers |
+| RULES-W13 | Infer contracts, with proved facts, habits of callers and guesses kept apart. **Done** for signatures on five majors, macOS and Linux x86-64. Callback contracts are in 4.4, and layers fulfill them (5.4), and what begins and must end is in 4.5. **What macOS and Linux x86-64 say is joined**, by what is safe on both (4.1) | RULES-W3 | [`refused.blood`](../../tool/bindgen/tests/programs/refused.blood) passes: a module generated from source alone compiles in five majors and refuses the misuses of section 6 that it covers |
 | RULES-W12 | Reference documentation from contracts | RULES-W10 | **done** as `pgood show NAME`, in place of pages: the signature, the rules in words, what nobody checks, and a call |
 
 ## 11. Costs measured

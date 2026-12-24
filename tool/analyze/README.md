@@ -8,7 +8,7 @@ cd tool && blood build analyze.main --release -o analyze.out
 ./analyze.out ~/pg/18.6 --why table_open --evidence table_open
 ```
 
-Each `TREE` is a source tree in which `./configure --enable-cassert` and `make` have run, with the server installed in a directory of it (`TREE/*/bin/pg_config`). Give all majors at once, because they settle each other's guesses. Several minors of one major become one contract that is safe on all of them; give the older first ([a new minor](../../docs/plan/07-rules-and-pgapi.md#84-a-new-minor)). Each function about which two minors differ gets a line.
+Each `TREE` is a source tree in which `./configure --enable-cassert` and `make` have run, with the server installed in a directory of it (`TREE/*/bin/pg_config`). Give all majors at once, because they settle each other's guesses. `rules/contracts.jsonl` holds on macOS arm64 and Linux x86-64: run it on Linux first, on trees that were built there, and then on the Mac with `--also` and the file from Linux. Several minors of one major become one contract that is safe on all of them; give the older first ([a new minor](../../docs/plan/07-rules-and-pgapi.md#84-a-new-minor)). Each function about which two minors differ gets a line.
 
 | Option | Does |
 |---|---|
@@ -17,6 +17,7 @@ Each `TREE` is a source tree in which `./configure --enable-cassert` and `make` 
 | `--why FUNCTION` | Prints how it can throw |
 | `--reviewed FILE` | Compares the answers in `rules/reviewed.jsonl` with what is known. Without a TREE it takes what is known from `-o FILE` |
 | `--check` | Holds each claim against every call in core and contrib: kind, grade, function, calls, broken calls and where, separated by tabs |
+| `--also FILE` | Contracts that `-o` wrote on another system. What `-o` writes now holds there too, and each function about which the systems differ gets a line |
 | `--clang PATH`, `-j N` | The clang to use, and how many compilations at once |
 
 ```text

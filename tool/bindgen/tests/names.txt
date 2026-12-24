@@ -1695,6 +1695,7 @@ FunctionCall4Coll: 15 16 17 18 19
 FunctionCall5Coll: 15 16 17 18 19
 FunctionCall6: 15 16 17 18 19
 FunctionCall7Coll: 15 16 17 18 19
+FunctionCallInvoke: 15 16 17 18 19
 FunctionIsVisible: 15 16 17 18 19
 GBUF_INNER_PARITY: 15 16 17 18 19
 GBUF_REQ_LEAF: 15 16 17 18 19

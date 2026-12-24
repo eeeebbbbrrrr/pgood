@@ -1,5 +1,6 @@
 /// Joins what is known about two minor versions of one major. An extension that was built with one of them runs on the other,
-/// so what `rules/contracts.jsonl` says of a major has to hold on both. This is no vote, as between majors: where the two
+/// so what `rules/contracts.jsonl` says of a major has to hold on both. The same goes for two systems, where one source has to
+/// mean the same. This is no vote, as between majors: where the two
 /// differ, the answer is the one that is safe on either.
 namespace analyze
 
@@ -61,7 +62,7 @@ priv fn mark_missing(mut claims: Vec<rules.Claim>, old: Linked, new: Linked, ver
 
 priv fn safe_on_both(old: rules.Contracts, new: rules.Contracts, mut said: Vec<str>) -> rules.Contracts {
     let out = new.clone()
-    out.version = "${old.version} ${new.version}"
+    if old.version != new.version { out.version = "${old.version} ${new.version}" }
     old.modes.for_each { n, name => out.modes.insert(n.clone(), name.clone()) }
     let at: Map<str, u64> = Map.new()
     for i in 0..out.claims.len() { at.insert("${out.claims[i].header} ${out.claims[i].function} ${out.claims[i].c_type}", i) }
@@ -95,6 +96,8 @@ priv fn how_much(needs: str) -> u64 { let w = needs.split_whitespace(); if w.len
 priv fn safer(a: rules.Claim, b: rules.Claim) -> (rules.Claim, Vec<str>) {
     let k = b.clone()
     let differ: Vec<str> = []
+    if k.since == "" { k.since = a.since.clone() }
+    if k.until == "" { k.until = a.until.clone() }
     // What the caller must allow for: it raises, it answers NULL. What the caller must have: a transaction, a snapshot.
     k.throws = either(a.throws, b.throws, ["error", "unknown", "indirect", "no"])
     if a.throws == "no" && b.throws != "no" { differ.push("only the newer can raise") }
@@ -107,7 +110,7 @@ priv fn safer(a: rules.Claim, b: rules.Claim) -> (rules.Claim, Vec<str>) {
     if a.result != b.result {
         differ.push("its result: ${a.result}, ${b.result}")
         k.open.push("where its result comes from")
-        k.notes.push("its result: ${a.result} in one minor version, ${b.result} in another")
+        k.notes.push("its result: ${a.result} in one server, ${b.result} in another")
     } else {
         k.result_grade = weaker(a.result_grade, b.result_grade)
         if !same_list(a.from, b.from) { differ.push("what its result comes from") }
@@ -134,7 +137,7 @@ priv fn safer(a: rules.Claim, b: rules.Claim) -> (rules.Claim, Vec<str>) {
         k.params[i] = move p
     }
     let duties = [("what it locks", a.locks.clone(), b.locks.clone()), ("what it begins", "${a.begins} ${a.begins_if}", "${b.begins} ${b.begins_if}"), ("what it finishes", "${a.finishes} ${a.if_it_fails}", "${b.finishes} ${b.if_it_fails}"), ("what must have begun", a.during.clone(), b.during.clone())]
-    for (what, x, y) in duties { if x != y { differ.push("$what: $x, $y"); k.open.push("$what: minor versions differ") } }
+    for (what, x, y) in duties { if x != y { differ.push("$what: $x, $y"); k.open.push("$what: two servers differ") } }
     with_all(mut k.ended_by, a.ended_by)
     (move k, move differ)
 }
@@ -188,4 +191,22 @@ test "a function says since when it is there, and so does an inline one that nee
     let (all, _) = one_for_each_major([only("18.6", one), only("18.7", one)], [move old, move new])
     assert all[0].claims[0].since == "18.7" && all[0].claims[0].until == "18.7"
     assert all[0].claims[0].where_it_loads().len() == 2
+}
+
+test "two systems with the same minors are one entry, and it keeps what only one of them has" {
+    let one = rules.Claim { function: "f", header: "h", c_type: "void (void)", result: "void", state: "anytime", state_grade: "proved", throws: "no", since: "18.7" }
+    let two = one.clone()
+    two.since = ""
+    two.throws = "error"
+    let three = one.clone()
+    three.function = "only_here"
+    let here = only("18.6 18.7", one)
+    here.claims.push(three)
+    let (all, said) = one_for_each_major([here, only("18.6 18.7", two)], [])
+    assert all.len() == 1 && all[0].version == "18.6 18.7" && all[0].claims.len() == 2
+    assert all[0].claims.any({ c => c.function == "only_here" }) && said.len() == 1
+    assert all[0].claims.any({ c => c.function == "f" && c.throws == "error" && c.since == "18.7" })
+    // One of them comes from a file. It is written as if it had not.
+    let text = rules.write_contracts(all)
+    assert rules.write_contracts(rules.read_contracts(text)?) == text
 }
