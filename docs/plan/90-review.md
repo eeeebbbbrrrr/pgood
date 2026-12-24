@@ -279,7 +279,7 @@ Written while reconciling the specs. **Fixed** means that the affected specs now
 | M3 | **Fixed**, RAN (F10) | As proposed: `PG_FINALLY` around the decrement, only for hooks that call `depth()`. 05 section 5. |
 | M4 | **Fixed another way**, RAN (F6) | No count of our own. `InterruptHoldoffCount` is raised by LWLocks and page locks on every major and is reset by the server's own error handling. `subxact` and SPI refuse while it is not zero, and writes check that the lock is still held. 02 section 5.2, 05 section 2.6. |
 | M5 | **Fixed** | `read_only` goes by the declared volatility, as in PL/pgSQL, by maintainer decision. It replaces an earlier one for pgrx's way. There is no form that chooses it for one query. 05 section 3. |
-| M6 | **Fixed** by refusal | `versioned_library` cannot be combined with settings, hooks, shared memory, workers or preload. 04 section 9; each combination gets a test in CODEGEN-W10. |
+| M6 | **Fixed**, in another way | The refusal at build time was dropped: many extensions have settings, and those who run servers want this for them too. A library with a `_PG_init` refuses to load where another version is loaded, before it defines anything, and says to reconnect or restart. 04 section 9; tested on 15 and 18 with and without a setting. |
 | M7 | **Fixed** | A build id heads every serialized state, plan-data blob and shared scan struct; a mismatch is `55000`. 02, 03 section 11.3, 04, 05 sections 11 and 12. Not run; RUNTIME-W13 replays V7. |
 | M8 | **Fixed** | 04's signature. `hand_over` records the chosen error in the frame. 02 sections 2 and 3. |
 | M9 | **Fixed** | 02 owns `Held<T>`, with a type tag and an empty mark. Boxes and `Slot` are gone, and there is one `<ext>_drop_state(kind, addr)`. |
@@ -319,7 +319,7 @@ Written while reconciling the specs. **Fixed** means that the affected specs now
 | `Kept<T>` | RUNTIME-W7, F5 through the Blood API |
 | `finally` and `emit_log` under failure | RUNTIME-W9; rows in 05's failure matrix |
 | `h.depth()` after errors | API-6 |
-| Versioned libraries with settings | refused; CODEGEN-W10 tests each refusal |
+| Versioned libraries with settings | tested on 15 and 18: the update in a session that has used the old version is refused, and works in the next |
 | Library replacement under a live session | RUNTIME-W13 |
 | `[[library]]` | TOOLING-23 |
 | `pgood vendor` | TOOLING-19 |

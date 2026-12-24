@@ -26,6 +26,8 @@ pgood creates both versions in a server, compares what the catalogs have, and wr
 
 `pgood test` runs the scripts from every released version, on every major that you test, and fails if something differs from a new 1.1. `pgood install` and `pgood package` take them along.
 
+Whether each version has a library file of its own is for those who run the servers: [one library, or one for each version](../tool/cli/README.md#one-library-or-one-for-each-version). The scripts in your project are the same for both.
+
 ## What is asked
 
 Nothing that could lose data, or an object that somebody built on, is written as a statement. It becomes a comment:

@@ -456,13 +456,15 @@ The script begins with:
 
 ### Versioned libraries
 
-`versioned_library = true` installs `geo-1.1.so`, omits `module_pathname` and writes `'$libdir/geo-1.1'` in SQL. Old and new versions can then coexist on disk.
+Opt-in, because it is a choice of those who run servers: `--versioned` and `--no-versioned` on `pgood package` and `pgood install`, and `versioned_library = true` in `pgood.toml` for the default. The library is `geo-1.1.so`, and `module_pathname` and the scripts name `$libdir/geo-1.1`. Old and new versions are then on disk together. Scripts name it themselves, because a server has one control file, that of the version installed last, while `geo--1.0.sql` of the version before can still be there.
 
-The catch: `ALTER EXTENSION UPDATE` does not touch functions the script does not mention, and they keep pointing at the old library. The tool therefore appends `CREATE OR REPLACE FUNCTION` for **every** C function to each upgrade script in this mode. That ran on 15 to 19 with a view depending on one of the functions: the view survived, and only `geo-1.1` remained in `pg_proc.probin` (C7). Tombstones are still needed for chains.
+**Scripts are neutral in a project.** The install script, `sql/released` and the upgrade scripts say `MODULE_PATHNAME`. The name goes in when they are put into a build (`Control.installed`).
 
-**What it cannot be combined with.** Two versions in one backend each run `_PG_init`. The second fails when it defines a setting the first already has (V6, RAN), would install every hook twice and would ask for the same shared memory with another layout. `pgood check` therefore refuses `versioned_library = true` in an extension that has settings, hooks, declared shared memory, workers, a WAL resource manager or `shared_preload_libraries` in its documentation keys. Splitting those into a small unversioned library is possible by hand and is not planned.
+**Repointing.** `ALTER EXTENSION UPDATE` does not touch functions the script does not mention, and they keep pointing at the old library. So each upgrade script, in both modes, begins with a statement that pgood adds as it is installed (`Control.installed_step`): it finds the extension's C functions that name another library of the extension, and runs what `pg_get_functiondef` gives for each with the new name. An earlier design appended `CREATE OR REPLACE` with the text of the new install script. That would undo what an administrator has changed, such as the cost, and it would come after statements that may already load the old library. If the name stays the same, nothing is moved. Tombstones are still needed for chains, since every step runs with the newest library. RAN on 15 and 18: both directions, two steps at once, and two databases with different versions (`tool/testing/live/src/versioned_tests.blood`).
 
-Default: one unversioned library. Versioned ones suit servers that hold many databases at different extension versions, for extensions that are only functions and types.
+**Two versions in one session.** Each runs `_PG_init`. The second would fail where it defines a setting that the first has (V6, RAN), would install every hook twice, and would ask for the same shared memory with another layout. So a library that has a `_PG_init`, which are those with settings, hooks, workers, shared memory or `@pg.init`, first looks at the rendezvous variable `pgood geo`. If another version is there, it raises `55000` before it defines anything, with the hint to reconnect, or to name the new library in `shared_preload_libraries` and restart. Functions and types only: both can be loaded. On Linux the linker gets `-Bsymbolic`, so that each keeps to its own symbols.
+
+Default: one unversioned library. When to choose which is in [the command's README](../../tool/cli/README.md#one-library-or-one-for-each-version).
 
 The library file suffix differs on macOS: 15 looks for `.so`, 16 and later for `.dylib` (C8, RAN). 06 must name the file by asking the installation.
 
@@ -644,7 +646,7 @@ None is open.
 | CODEGEN-W7 | Operators, casts, ordering, hashing | W5, W6, TYPES-W13 | **done** |
 | CODEGEN-W8 | The `@pg.aggregate` annotation and SQL | W6, TYPES-W15 | **done**: the methods of the state (7.4) |
 | CODEGEN-W9 | Enums, composites, domains, and the SQL of triggers | W6, TYPES-W7, TYPES-W12 | **done** |
-| CODEGEN-W10 | Control file, versioned libraries | W6, TOOLING-6 | **Libraries with a version in their name: next version**, since `pgood upgrade` covers the usual case, a library that is replaced in place. Control file, library name and refusals **done** (`control.blood`). Upgrade scripts for versioned libraries, and the refusal together with settings or hooks, are to come. P7 with generated files; each refused combination has a test |
+| CODEGEN-W10 | Control file, versioned libraries | W6, TOOLING-6 | **done** (`control.blood`, `versioned_tests.blood`) |
 | CODEGEN-W11 | Tombstones and surface comparison | W5, W12 | Tombstones **done** (`released.blood`). Comparing majors needs no code: a `diff` of what `pgood expand` prints (10) |
 | CODEGEN-W12 | The record of a release, and `pgood release` | W6 | **done** (11.1) |
 | CODEGEN-W13 | Upgrade scripts written from version to version (11.5) | W14 | **done**: equal to a new extension on 15 to 19 for every kind of change that needs no answer; the others are asked |

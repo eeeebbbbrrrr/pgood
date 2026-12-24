@@ -613,7 +613,7 @@ Each library links its own copy of the runtime and of `pgood.c`, with its own `p
 
 - **`--rt-prefix` is not needed.** It renames five host functions (VERIFIED, `cdylib_host_hooks_for`). The export list hides those and about 100 more. Using both would only mean a different `pgood.c` per extension.
 - **State cannot be confused.** A `Held` block carries the kind number of the library that made it and is reached only through that library's statics or callbacks.
-- **Settings.** PGOOD defines none of its own in the first release, so two libraries cannot collide. An extension that ships versioned libraries can collide with itself; 04 section 9 refuses the combinations that do (V6).
+- **Settings.** PGOOD defines none of its own in the first release, so two libraries cannot collide. An extension that ships versioned libraries can collide with itself; so such a library refuses to load where another version is loaded (04 section 9, V6).
 - **Cost.** Each library carries its own runtime. 06 measures the size.
 - **On Linux**, a leaked symbol would bind across libraries because Postgres loads with `RTLD_GLOBAL` (VERIFIED, `dfmgr.c`). The final link must use a version script and `-Bsymbolic`. The export audit in architecture section 10 is what proves it.
 

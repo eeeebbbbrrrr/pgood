@@ -223,11 +223,11 @@ What SQL can hand to a function and take back: arrays, rows, sets, custom types 
 
 Upgrades, packaging and proof on machines that are not ours.
 
-**Items:** CODEGEN-W11, 12, 13, 14, 15; TOOLING-13, 18, 19, 20, 21, 22; API-4, 4b, 5, 22.
+**Items:** CODEGEN-W10, 11, 12, 13, 14, 15; TOOLING-13, 18, 19, 20, 21, 22; API-4, 4b, 5, 22.
 
 **Exit:** the pgrx examples that 05 §14 wants pass on every major. A tar package built in Debian, Ubuntu and RHEL-family containers installs, loads, upgrades and is removed. `ALTER EXTENSION UPDATE` from each earlier version equals a fresh install. A clean machine follows the tutorial with only the documented prerequisites.
 
-**State: upgrades, archives, `package`, the tutorial and `doctor` are done**, and so are `pgood regress` (TOOLING-13) and a test that compiles every block of the documentation (TOOLING-20). `pgood upgrade` writes the script from one version to the next and proves it (R20, CODEGEN-W13; it was planned for M8). **The safe APIs of this version are done too**: queries with cursors and kept plans, procedures that commit (API-4, 4b), and settings (API-5). See [Queries](../queries.md). An upgrade from each released version is compared with a new extension, and archives were tried in bare Debian, Ubuntu and AlmaLinux on x86-64 and arm64. `tool/linux/strict` runs the tests with AddressSanitizer, without Postgres's caches, or with each allocation failing once, and `tool/release/try` builds without a network (TOOLING-21). Comparing the SQL of majors needs no code: a `diff` of what `pgood expand` prints (CODEGEN-W11). For the next version: a library with its version in the file name (CODEGEN-W10). There is no release: making one is the maintainer's decision.
+**State: upgrades, archives, `package`, libraries with their version in the name for those who want them, the tutorial and `doctor` are done**, and so are `pgood regress` (TOOLING-13) and a test that compiles every block of the documentation (TOOLING-20). `pgood upgrade` writes the script from one version to the next and proves it (R20, CODEGEN-W13; it was planned for M8). **The safe APIs of this version are done too**: queries with cursors and kept plans, procedures that commit (API-4, 4b), and settings (API-5). See [Queries](../queries.md). An upgrade from each released version is compared with a new extension, and archives were tried in bare Debian, Ubuntu and AlmaLinux on x86-64 and arm64. `tool/linux/strict` runs the tests with AddressSanitizer, without Postgres's caches, or with each allocation failing once, and `tool/release/try` builds without a network (TOOLING-21). Comparing the SQL of majors needs no code: a `diff` of what `pgood expand` prints (CODEGEN-W11). For the next version: a library with its version in the file name (CODEGEN-W10). There is no release: making one is the maintainer's decision.
 
 The checklists are [06, section 2.1](06-tooling-and-testing.md#21-coming-from-cargo-pgrx) and the parts of [05, section 14](05-postgres-api.md#14-parity-with-pgrx) that need no safe API.
 
@@ -235,7 +235,7 @@ The checklists are [06, section 2.1](06-tooling-and-testing.md#21-coming-from-ca
 
 Designed by hand on top of a boundary that works. Until then, extensions reach all of this through generated bindings.
 
-**Items:** API-7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20; CODEGEN-W10; TOOLING-8b, 14, 15, 16b, 18b, 23; AR-10; TOOLING-2; RUNTIME-W8; BINDINGS-W8, 12; RULES-W11.
+**Items:** API-7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20; TOOLING-8b, 14, 15, 16b, 18b, 23; AR-10; TOOLING-2; RUNTIME-W8; BINDINGS-W8, 12; RULES-W11.
 
 The last six, from AR-10 on, are dropped or closed. They are here so that no milestone waits for them; their rows say why.
 
