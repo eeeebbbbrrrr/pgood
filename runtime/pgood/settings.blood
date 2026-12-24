@@ -6,8 +6,11 @@ namespace pgood
 
 /// An amount of memory or disk.
 @derive(Copy, Eq, Ord, Show) pub struct Size { pub bytes: i64 }
+/// For 64 kB: `pgood.kb(64)`.
 pub fn kb(n: i64) -> Size { Size { bytes: n * 1024 } }
+/// For 64 MB: `pgood.mb(64)`.
 pub fn mb(n: i64) -> Size { Size { bytes: n * 1048576 } }
+/// For 2 GB: `pgood.gb(2)`.
 pub fn gb(n: i64) -> Size { Size { bytes: n * 1073741824 } }
 /// Whole kilobytes. What is left over is cut off.
 pub fn Size.kb(s: Size) -> i64 { s.bytes / 1024 }
@@ -118,8 +121,9 @@ pub fn refuse(e: Error) -> bool needs { pgsys.Raw } {
         let here = pgsys.Globals.CurrentMemoryContext().read()
         pgsys.GUC_check_errcode(e.state)?
         pgsys.Globals.GUC_check_errmsg_string().write(c_string_in(here, e.message)?)
-        pgsys.Globals.GUC_check_errdetail_string().write(c_string_in(here, e.detail)?)
-        pgsys.Globals.GUC_check_errhint_string().write(c_string_in(here, e.hint)?)
+        // They are null here, which leaves the line out.
+        if !e.detail.is_empty() { pgsys.Globals.GUC_check_errdetail_string().write(c_string_in(here, e.detail)?) }
+        if !e.hint.is_empty() { pgsys.Globals.GUC_check_errhint_string().write(c_string_in(here, e.hint)?) }
     } catch { _ => {} }
     false
 }

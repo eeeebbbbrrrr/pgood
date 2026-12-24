@@ -30,7 +30,7 @@ About PGOOD:
 - **A hook around something.** What stands before `h.next()?` happens before the query runs, what stands after it happens afterwards. If the query fails, the rest is skipped.
 - **Take what you need first.** `next` uses `h` up, so `Watch` takes the query out of it before. Reading `h.queryDesc` afterwards does not compile.
 - **Notices.** `pgood.notice` sends a message to the client. It is not an error, and the query goes on.
-- **A setting of your own**, with a unit: `'100ms'` and `'2s'` both work.
+- **A setting with a unit.** `after` returns an `Option<std.time.Duration>`: users write `'100ms'` or `'2s'`, and nobody has to remember in what it is kept. With `off: -1` the number that means "never" is `.None`, so no code can compute with it.
 - **A test that sees notices.** `pgood.testing.session()` opens a session of its own, and `notices()` gives what it was told. [More about tests](../../docs/testing.md).
 
 About [Blood](https://blood-lang.org):

@@ -278,28 +278,41 @@ Decisions:
 
 ## 4. Settings
 
-00 fixes `@pg.settings` and `@pg.guc`. Full attribute set:
-
-| Attribute | Values |
-|---|---|
-| `default`, `min`, `max` | constants |
-| `context` | `userset` (default), `suset`, `sighup`, `postmaster`, `backend`, `su_backend`, `internal` |
-| `unit` | `kb`, `mb`, `blocks`, `xblocks`, `byte`, `ms`, `s`, `min` |
-| `flags` | `no_show_all`, `superuser_only`, `not_in_sample`, `explain`, `report`, `list_input`, `runtime_computed`, `disallow_in_file` |
-| `check` | name of a pure function |
-| `doc`, `long_doc` | text |
-
-Types: `bool`, `i32`, `f64`, `str`, and a fieldless enum with `@pg.guc_enum`. Reading a scalar is one load. **A string returns an owned `str`, one copy**, because a nested `SET` can free the C string while a view is alive. RAN on 16 to 19: the second `SET` in a transaction frees the first one's string, while the value from before the transaction is kept for a rollback.
+**Built** (API-5). [recipes.md](../recipes.md#a-setting) is the page for authors. `tool/schema/src/settings.blood` reads the declarations, `settled.blood` writes the glue, and `runtime/pgood/settings.blood` has what runs.
 
 ```blood
-priv fn check_dir(v: str) -> Result<(), pgood.GucReject> {
-    if v.starts_with("/") { .Ok(()) } else { .Err(pgood.GucReject.new("must be an absolute path").hint("Use a full path.")) }
+@pg.settings pub service Settings {
+    /// How long to wait. -1 waits without an end.
+    @pg.guc(default: "30s", max: "1h", off: -1) fn timeout() -> Option<std.time.Duration>;
 }
 ```
 
-- Check functions are pure: they run in the postmaster, in parallel worker startup and outside transactions. They become `GUC_check_errmsg` and friends. A trap is written as a `WARNING`, and the value is refused. RAN in a session, in the postmaster and in a starting parallel worker ([`settings`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/api/settings)). A bad value in the configuration file is logged, and the default is used.
-- **No assign hooks.** They must not fail and run during abort. Instead a generated Blood callback bumps a counter, and `pgood.Session` state declared with `depends: "max_rows"` is rebuilt on next use. Authors who need the hook use `@pg.callback` (section 13).
-- **Scoped changes**: `pgood.with_settings([("work_mem", "64MB")]) { .. }?` uses `NewGUCNestLevel` and `AtEOXact_GUC`. `pgood.set_setting(name, value, .Transaction)?` is a guarded `set_config_option`. pgrx has neither. RAN: the old values are back after success, a Postgres error, a trap and an author failure.
+| Argument | Values |
+|---|---|
+| `default`, `min`, `max` | constants of the type. A length is text with a unit. A default may be missing only for `Option<str>` |
+| `off` | the number, below `min`, that means `.None` |
+| a context | `userset` (default), `suset`, `sighup`, `backend`, `su_backend`, `postmaster`, as a bare word |
+| `unit` | `ms`, `s`, `min` for a `Duration`; `kb`, `byte`, `mb`, `blocks`, `wal_blocks` for a `Size` |
+| `fraction` | keeps a length as a double |
+| flags | `no_show_all`, `superuser_only`, `explain`, `report`, `disallow_in_file`, as bare words |
+| `check` | a `pub fn` that takes the new value, needs nothing and `fails { pgood.Error }` |
+| `name` | if it cannot be the name of the operation |
+
+The doc comment is the short description, and its further paragraphs the long one.
+
+- **Types**: `bool`, `i32`, `f64`, `str`, `std.time.Duration`, `pgood.Size`, `Vec<str>`, a fieldless enum with `@pg.label`, and `Option` of a number, a length or a `str`. Postgres has no settings of 64 bits in 15 to 19.
+- **The unit is in the type.** An `i32` with a unit is refused, because every reader would have to remember it. The limits are read by the rules of `parse_int`, but stricter: a unit is needed, and what the kept unit cannot hold exactly, or in 32 bits, is a mistake at its place. Postgres would round it.
+- **Lengths in blocks** assume pages of 8 kB when limits are read, and use `BLCKSZ` when a value is. In a server built with other pages the default and the limits are other sizes.
+- **`off` is told from the limits.** If there is a gap between `off` and `min`, glue has a check that refuses it with Postgres's own words. If `min` is one more, Postgres's limit does it.
+- **Reading a number is one load**, and for a length a multiplication. **A string returns an owned `str`, one copy**, because a nested `SET` can free the C string while a view is alive. RAN on 16 to 19: the second `SET` in a transaction frees the first one's string, while the value from before the transaction is kept for a rollback.
+- **Lists** have `GUC_LIST_INPUT`. `GUC_LIST_QUOTE` is refused for extensions, so `SET x = a, 'B c'` loses the quotes, as it does for Postgres's own settings without that flag; `SET x = 'a, "B c"'` works. The syntax is checked when it is set.
+- **Check functions need nothing**: they run in the postmaster, in parallel worker startup and outside of transactions. An error becomes `GUC_check_errmsg` and friends. A trap is written as a `WARNING`, and the value is refused.
+- **A default that its own check refuses** would be a `FATAL` in Postgres. Glue calls the check first and raises an error that names the setting. The compiler cannot call the function, so `pgood run` and `pgood test` find it, and show the declaration (PG0319).
+- **Loaded twice.** After a failed load `_PG_init` runs again, and Postgres refuses to define a setting twice. The library counts what it has defined, and goes on from there.
+- **`postmaster`** needs `shared_preload_libraries`. Whether a user has it there cannot be known when compiling. `pgood run`, `test`, `bench` and `regress` add it. Loaded later, the library raises an error that says so; Postgres's own would be a `FATAL`.
+- **No assign hooks.** They must not fail and run during abort. Read the setting where it is needed. An author who needs the hook defines the setting by hand, with a layer for `callbacks.DefineCustom..Variable_assign_hook`, as [`hidden`](../../examples/hidden) does to throw kept plans away. State that is rebuilt when a setting changes (`depends:`) is not built.
+- **Left out**: `internal`, which an extension can only set through a hook; `runtime_computed`, which is for the postmaster; `not_in_sample`, which only matters for Postgres's own file (it comes with `no_show_all`, as Postgres wants).
+- **For a while**: `pgood.with_setting("work_mem", pgood.mb(64)) { .. }?` takes typed values, `with_settings([..])` several as text, and `set_local` lasts until the end of the transaction. They use `NewGUCNestLevel`, `set_config_option` and `AtEOXact_GUC`. After a trap the end of the transaction or subtransaction restores the values.
 
 ## 5. Hooks
 
@@ -910,7 +923,7 @@ The generated parts are RULES items in 07. IDs that covered them keep their numb
 | API-3 | Glue for callback tables | CODEGEN-W5, RULES-W7 | **done** as layers, in place of companions: a misspelled hook, a table with a member missing and a state of the wrong type are told at the author's line ([`wrong`](../../tool/testing/live/wrong/)) |
 | API-4 | SPI: queries with typed parameters, typed columns, statements that write | RUNTIME-W5, TYPES-W4 | the programs of the section 3 table that concern rows are refused, each for its reason; insert then count is right in a volatile function; `survey`, `expire` and `attempt` use it without `pgsys.Raw` for their queries |
 | API-4b | The rest of SPI: plans, also kept ones, cursors, results with columns known only at run time, transition tables, commit in procedures | API-4 | each function of `spi.h` has something that covers it, or a reason; a kept plan survives drop and recreate of its type; rows of an earlier batch, or from before a commit, are refused when compiling |
-| API-5 | Settings | CODEGEN-W5 | all types, contexts, check functions and `with_settings`; survives parallel worker startup |
+| API-5 | Settings **Done** | CODEGEN-W5 | all types against `pg_settings`, contexts, check functions and `with_setting`; survives a failed load, the postmaster and parallel worker startup (`runtime/tests/src/settings.blood`) |
 | API-6 | Hooks | RULES-W6, RUNTIME-W9 | **done**, with one form in place of four modes: a layer calls `h.next()` or `h.skip()`. `tool/bindgen/tests` has a layer for each hook, from one source for five majors. Two libraries in one session are RUNTIME-W13 |
 | API-7 | Triggers first; then workers, `transaction`, latches | CODEGEN-W5, RUNTIME-W6, TYPES-W7 | a worker recovers from 10,000 failed transactions without growth; restart after a trap; `triggers` example passes |
 | API-8 | `SlotWriter`, page locks and views, row writes, WAL record insertion | RULES-W5, TYPES-W7 | a page-writing example passes the recovery suite; row writes keep indexes and constraints right |

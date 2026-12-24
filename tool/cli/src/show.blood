@@ -20,6 +20,7 @@ priv fn show_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host }
     let missing = false
     for a in asked {
         if a == "pgood" { say(x.reference()); continue }
+        if index.annotation(a) is .Some(text) { say(text); continue }
         let these = x.named(a)
         if (these.all { n => n.kind is .Field }) { if left.about(a) is .Some(u) { say(if o.json { "${std.json.encode(u)}\n" } else { u.text() }); continue } }
         let near = if these.is_empty() { x.like(a) } else { [] }

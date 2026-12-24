@@ -33,7 +33,8 @@ About PGOOD:
 - **Locks that cannot be left locked.** `LWLockAcquire` gives a `held` that has to go to `LWLockRelease`, and that knows its lock. Without that the code does not compile. `defer` does it, also after an error.
 - **Atomics.** A counter that exists needs only the shared lock, so sessions count at the same time.
 - **`pgood.Session<Place>`.** What a function found is kept for its next call in the session.
-- **A setting that is fixed at the start**, and `@pg.only` for a function that has other parameters in 19.
+- **A setting in two lines.** `hits.max` is an operation of a service with `@pg.settings`, and `Settings.max()` reads it as an `i32`. `postmaster` says that Postgres takes it only when it starts. So `pgood run` and `pgood test` load the library then, and a session that loads it later gets an error that says what to do.
+- **One source for all versions.** `@pg.only` is for a function that has other parameters in 19.
 - **Where it is still low level.** The hash table is used through `pgsys`, so the compiler does not check that the lock is held when it is read.
 
 About [Blood](https://blood-lang.org):

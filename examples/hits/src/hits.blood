@@ -11,27 +11,21 @@ const NAME: u64 = 64                                    // bytes, with the zero 
 
 // ---- when the server starts
 
-@pg.init
-pub fn settings() needs { pgsys.Raw } fails { pgood.Error } {
-    // Loaded later, by a session, it is too late for shared memory. The functions say so.
-    if !pgsys.Globals.process_shared_preload_libraries_in_progress().read() { return }
-    let value = std.ffi.MutPtr.from_raw<i32>(pgsys.MemoryContextAllocZero(pgsys.Globals.TopMemoryContext().read(), 4)?.raw())
-    pgsys.DefineCustomIntVariable(text(c"hits.max"), text(c"How many counters there can be."), std.ffi.MutPtr.null(), value, 1000, 1, 1000000, pgsys.PGC_POSTMASTER, 0, std.ffi.CFn.null(), std.ffi.CFn.null(), std.ffi.CFn.null())?
+@pg.settings pub service Settings {
+    /// How many counters there can be.
+    @pg.guc(default: 1000, min: 1, max: 1000000, postmaster) fn max() -> i32;
 }
 fn text(s: std.ffi.CStr) -> std.ffi.MutPtr<u8> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(s.as_ptr()) }
-fn most() -> i64 needs { pgsys.Raw } fails { pgood.Error } {
-    std.num.parse_i64(pgood.c_text(pgsys.GetConfigOption(text(c"hits.max"), true, false)?.raw())) catch { _ => 0 }
-}
 
-pub layer Ask: pgapi.shmem_request_hook needs { pgapi.Chain, pgapi.Backend, pgsys.Raw } {
+pub layer Ask: pgapi.shmem_request_hook needs { Settings, pgapi.Chain, pgapi.Backend, pgsys.Raw } {
     fn call(move h: pgapi.shmem_request) -> pgapi.Chained fails { pgood.Error } {
         let here = pgood.here()
-        pgapi.Backend.RequestAddinShmemSpace(pgapi.Backend.hash_estimate_size(most()?, std.mem.size_of<Counter>())?)?
+        pgapi.Backend.RequestAddinShmemSpace(pgapi.Backend.hash_estimate_size(Settings.max().to_i64(), std.mem.size_of<Counter>())?)?
         pgapi.Backend.RequestNamedLWLockTranche(pgapi.CString.lent(here, text(c"hits")), 1)?
         h.next()?
     }
 }
-pub layer Make: pgapi.shmem_startup_hook needs { pgapi.Chain, pgsys.Raw } {
+pub layer Make: pgapi.shmem_startup_hook needs { Settings, pgapi.Chain, pgsys.Raw } {
     fn call(move h: pgapi.shmem_startup) -> pgapi.Chained fails { pgood.Error } {
         let done = h.next()?
         let _ = found()?
@@ -39,9 +33,8 @@ pub layer Make: pgapi.shmem_startup_hook needs { pgapi.Chain, pgsys.Raw } {
     }
 }
 /// The first call makes the table, in the process that starts the server. Later ones find it.
-fn found() -> Place needs { pgsys.Raw } fails { pgood.Error } {
-    let most = most()?
-    if most == 0 { fail pgood.Error { state: pgsys.ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE, message: "hits needs shared memory", hint: "Add hits to shared_preload_libraries and start the server again." } }
+fn found() -> Place needs { Settings, pgsys.Raw } fails { pgood.Error } {
+    let most = Settings.max().to_i64()
     let here = pgood.here()
     let shape: std.ffi.MutPtr<pgsys.HASHCTL> = here.cx().zeroed()?
     shape.write(pgsys.HASHCTL { keysize: NAME, entrysize: std.mem.size_of<Counter>(), ..shape.read() })
@@ -57,7 +50,7 @@ fn found() -> Place needs { pgsys.Raw } fails { pgood.Error } {
 
 /// Adds one to a counter, and returns it. The first time makes the counter.
 @pg.fn
-pub fn hit(mut place: pgood.Session<Place>, name: view str) -> i64 needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+pub fn hit(mut place: pgood.Session<Place>, name: view str) -> i64 needs { Settings, pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
     if name.is_empty() || name.len() >= NAME { fail pgood.Error.new(pgsys.ERRCODE_INVALID_NAME, "the name of a counter has 1 to ${NAME - 1} bytes") }
     let p = place.get() { found()? }?
     let key = std.ffi.MutPtr.from_raw<()>(pgood.c_string(name)?.raw())
@@ -72,13 +65,13 @@ fn known(p: Place, key: std.ffi.MutPtr<()>) -> Option<i64> needs { pgapi.Backend
     if c.is_null() { .None } else { .Some(pgsys.pg_atomic_add_fetch_u64(count_of(c), 1)?.to_i64()) }
 }
 /// A new counter needs the table for itself. Another session may have made it in between.
-fn made(p: Place, key: std.ffi.MutPtr<()>) -> i64 needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+fn made(p: Place, key: std.ffi.MutPtr<()>) -> i64 needs { Settings, pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
     let lock = pgapi.LWLock.lent(p, p.lock)
     let (_, held) = pgapi.Backend.LWLockAcquire(lock, pgsys.LW_EXCLUSIVE)?
     defer pgapi.Backend.LWLockRelease(move held)?
     let c = pgsys.hash_search(p.table, key, pgsys.HASH_FIND, std.ffi.MutPtr.null())?
     if c.is_null() {
-        if pgsys.hash_get_num_entries(p.table)? >= most()? { fail pgood.Error { state: pgsys.ERRCODE_CONFIGURATION_LIMIT_EXCEEDED, message: "there are as many counters as fit", hint: "Raise hits.max and start the server again." } }
+        if pgsys.hash_get_num_entries(p.table)? >= Settings.max().to_i64() { fail pgood.Error { state: pgsys.ERRCODE_CONFIGURATION_LIMIT_EXCEEDED, message: "there are as many counters as fit", hint: "Raise hits.max and start the server again." } }
         c = pgsys.hash_search(p.table, key, pgsys.HASH_ENTER, std.ffi.MutPtr.null())?
         pgsys.pg_atomic_init_u64(count_of(c), 0)?
     }
@@ -88,7 +81,7 @@ fn count_of(c: std.ffi.MutPtr<()>) -> std.ffi.MutPtr<pgsys.pg_atomic_uint64> nee
 
 /// Every counter.
 @pg.fn(returns_table: "name, hits")
-pub fn hits(mut place: pgood.Session<Place>, row: (str, i64) -> () fails E) needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error, E } {
+pub fn hits(mut place: pgood.Session<Place>, row: (str, i64) -> () fails E) needs { Settings, pgapi.Backend, pgsys.Raw } fails { pgood.Error, E } {
     // Under the lock is only the reading. What takes the rows could be slow.
     for (name, n) in all(place.get() { found()? }?)? { row(name.clone(), n)? }
 }
@@ -110,7 +103,7 @@ fn all(p: Place) -> Vec<(str, i64)> needs { pgapi.Backend, pgsys.Raw } fails { p
 
 // ---- tests
 
-@pg.test(conf: "shared_preload_libraries=hits") pub fn hits_are_counted() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn hits_are_counted() needs { pgood.testing.Server } fails { pgood.Error } {
     assert pgood.testing.Server.value("select hit('home')")? == "1"
     assert pgood.testing.Server.value("select max(hit('home')) from generate_series(1, 999)")? == "1000"
     assert pgood.testing.Server.value("select hit('about us')")? == "1"
@@ -121,7 +114,7 @@ fn all(p: Place) -> Vec<(str, i64)> needs { pgapi.Backend, pgsys.Raw } fails { p
     for bad in ["''", "repeat('x', 64)"] { assert pgood.testing.Server.error("select hit($bad)")?.sqlstate() == "42602" }
 }
 /// Parallel workers are other processes, and one table serves them all.
-@pg.test(conf: "shared_preload_libraries=hits") pub fn other_processes_see_them() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test pub fn other_processes_see_them() needs { pgood.testing.Server } fails { pgood.Error } {
     pgood.testing.Server.run("create table visit as select 'page ' || n % 10 as page from generate_series(1, 20000) n")?
     pgood.testing.Server.run("alter function hit parallel safe; alter table visit set (parallel_workers = 4)")?
     for s in ["parallel_setup_cost = 0", "parallel_tuple_cost = 0", "min_parallel_table_scan_size = 0"] { pgood.testing.Server.run("set local $s")? }
@@ -129,11 +122,8 @@ fn all(p: Place) -> Vec<(str, i64)> needs { pgapi.Backend, pgsys.Raw } fails { p
     pgood.testing.Server.run("select count(hit(page)) from visit")?
     assert pgood.testing.Server.value("select count(*) || ' ' || sum(hits) from hits() where name like 'page %'")? == "10 20000"
 }
-@pg.test(conf: "shared_preload_libraries=hits, hits.max=2") pub fn there_is_a_limit() needs { pgood.testing.Server } fails { pgood.Error } {
+@pg.test(conf: "hits.max=2") pub fn there_is_a_limit() needs { pgood.testing.Server } fails { pgood.Error } {
     assert pgood.testing.Server.value("select hit('a') + hit('b')")? == "2"
     assert pgood.testing.Server.error("select hit('c')")?.hint.starts_with("Raise hits.max")
     assert pgood.testing.Server.value("select hit('a')")? == "2"
-}
-@pg.test pub fn without_shared_memory() needs { pgood.testing.Server } fails { pgood.Error } {
-    assert pgood.testing.Server.error("select hit('a')")?.message == "hits needs shared memory"
 }

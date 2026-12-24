@@ -15,6 +15,7 @@ priv const SECTIONS: str = """
     JSON: Jsonb Json JsonObject JsonList
     Addresses: Inet
     Values of any type, and rows: Any Tuple Column
+    Settings: Size kb mb gb with_setting with_settings set_local IntoSetting
     Calling functions of SQL: Function Functions
     What stays between calls: Cache Session
     A type of your own: InOut Binary Parse Print Recv Send Modified HashKey Made Stored compare compare_text compare_lists
@@ -23,7 +24,7 @@ priv const SECTIONS: str = """
     """
 /// What glue, the bindings and the runtime itself call. A name that is new has to be put here or above.
 priv const INNER: str = """
-    Mem Log Core Call Here Held Laid Made Making Numbers Plain Rest EndsInText EndsInBytes Part Shape Shaped Word Element Cell
+    Mem Log Guc Core Call Here Held Laid Made Making Numbers Plain Rest EndsInText EndsInBytes Part Shape Shaped Word Element Cell
     IntoCell Room Window Flat Arguments NumericFrom Contents Ranged Edge Fault Row Record Walk Items Set testing.Sessions
     testing.Descriptors  here argument arguments shape_of word array_in modifier_words elements_in exactly held word_of
     array_out one_f64 one_f32 key_part key_f64 key_f32 bytes_of hash hash_seeded fixed_in timetz_in fixed_out packed_in
@@ -33,7 +34,7 @@ priv const INNER: str = """
     OUT_OF_MEMORY INTERNAL_ERROR c_string hand_over hand_over_softly without_hashes trapped report  value null_element label_at
     label_in label_out row_in record_of walk_in items_of outside set_of first_row begin_series series_at more_rows end_series
     series_row text_in bytes_in text_out text_left bytes_left whole datum_around bytes_out name_out cstring_out new_state
-    new_held held_at hold in_place state_out state_in packed_state_out packed_state_in fired row_of
+    setting_text setting_list split_list refuse default_refused only_at_start new_held held_at hold in_place state_out state_in packed_state_out packed_state_in fired row_of
     """
 
 /// A signature without what `pgood show` tells: where a result is borrowed from, and what the function needs.
@@ -63,6 +64,15 @@ priv fn flowing(doc: str) -> str {
 priv fn with_doc(n: Name) -> str { let doc = flowing(n.doc)
     "${plain(n.sig)}${if doc.is_empty() { "" } else { ": $doc" }}" }
 
+priv fn arguments_text(name: str) -> str { std.text.join(["`${w.strip_prefix("_=") ?? w}`" for w in source.arguments_of(name)], ", ") }
+/// `@pg.guc`: what it goes on, and what it takes. None if there is no such annotation.
+pub fn annotation(asked: str) -> Option<str> {
+    let name = asked.strip_prefix("@pg.") ?? return .None
+    if !source.known_names().any({ n => n == name }) { return .None }
+    let takes = arguments_text(name)
+    .Some("$asked   annotation\n\nIt goes on: ${source.place_of(name).replace("/", ", ")}\nIt takes: ${if takes.is_empty() { "nothing" } else { takes }}\n\n`cost=number` is written `cost: 10`. The pages in docs/ say what they mean.\n")
+}
+
 pub fn Names.reference(x: Names) -> str {
     let out = "# Reference\n\n<!-- Made from the sources of pgood by `pgood show pgood`. Do not edit. -->\n\n"
     out.push("All that `pgood` itself offers. A `?` behind a signature says that the call can fail, so that it needs a `?` in your code too. `pgood show NAME` prints everything about one of these, with what the calling function `needs`, and knows Postgres's own functions as well. How things are used together is in the [other pages](README.md), and in the [recipes](recipes.md).\n")
@@ -77,7 +87,7 @@ pub fn Names.reference(x: Names) -> str {
         }
     }
     out.push("\n## Annotations\n\nWhat each goes on, and what can be in its parentheses. `cost=number` is written `cost: 10`, and a kind alone, such as `text`, is a value without a name. The pages say what they mean.\n\n| | On | Takes |\n|---|---|---|\n")
-    for a in source.known_names() { out.push("| `@pg.$a` | ${source.place_of(a).replace("/", ", ")} | ${std.text.join(["`${w.strip_prefix("_=") ?? w}`" for w in source.arguments_of(a)], ", ")} |\n") }
+    for a in source.known_names() { out.push("| `@pg.$a` | ${source.place_of(a).replace("/", ", ")} | ${arguments_text(a)} |\n") }
     out.replace("\n\n\n", "\n\n")
 }
 /// The names of pgood that are in no list.

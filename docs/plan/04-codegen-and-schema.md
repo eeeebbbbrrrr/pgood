@@ -92,7 +92,8 @@ string     = Blood string, raw string or """ block, WITHOUT interpolation: "$" i
 | `@pg.label`, `@pg.other` | an enum variant | its SQL label; the variant that receives labels the code does not know |
 | `@pg.state`, `@pg.session` | struct, or a function making one | no SQL; state that outlives a call (02, section 6.4) |
 | `@pg.export(name:, type:)` | function | no SQL; a C function that Postgres finds in the library by `name`: a worker's main function, `_PG_output_plugin_init`, `_PG_archive_module_init`. `type` is a function type of the headers, with which the signature is compared (docs/callbacks.md) |
-| `@pg.init`, `@pg.settings`, `@pg.guc`, `@pg.hook`, `@pg.worker` | see 05 | no SQL; the tool generates the C entry |
+| `@pg.settings`, `@pg.guc` | a service, its operations | no SQL; settings of Postgres, defined when the library loads (05, section 4) |
+| `@pg.init`, `@pg.hook`, `@pg.worker` | see 05 | no SQL; the tool generates the C entry |
 
 An annotated item must be `pub`: glue lives in another package, and Blood hides `priv` items from it even inside the same namespace (C3, RAN). The tool reports this itself, before Blood does.
 
@@ -148,6 +149,7 @@ A code never changes its meaning, so that tools and agents can rely on it. `PG01
 | PG0316 | a file that `@pg.sql_file` names is not there |
 | PG0317 | a source declares a C symbol that `package.blood` does not name |
 | PG0318 | an upgrade script to this version names a C function that neither the library nor an earlier version has |
+| PG0319 | the default of a setting is refused by its own check. Found when the library loads |
 
 
 ## 3. The item model

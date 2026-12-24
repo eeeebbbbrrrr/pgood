@@ -239,13 +239,13 @@ Designed by hand on top of a boundary that works. Until then, extensions reach a
 
 The last six, from AR-10 on, are dropped or closed. They are here so that no milestone waits for them; their rows say why.
 
-**State: not begun as safe APIs.** Triggers came early, as `@pg.trigger`. The others are used through `pgapi` and `pgsys`, and the examples show how: SPI, subtransactions, a worker with settings, shared memory, transaction callbacks, logical decoding, planner trees.
+**State: not begun as safe APIs.** Triggers came early, as `@pg.trigger`, and settings are done (API-5). The others are used through `pgapi` and `pgsys`, and the examples show how: SPI, subtransactions, a worker, shared memory, transaction callbacks, logical decoding, planner trees.
 
 That is: triggers, workers, shared memory, WAL and row writes, caches, planner trees, foreign data wrappers, custom scans, access methods, decoding and parallel scans. Also postponed: a launcher that picks the pinned release, editor extensions, `.deb`, `.rpm` and PGXN output, `[[library]]`, headers and macros of an author's own (`[bindings]` in `pgood.toml`), a fixed port for a development server, and `pgood install --remove`, `run --wait-debugger` and `symbolize`.
 
 ### Order of work
 
-1. What the milestones above leave open and authors would meet first: queries and settings (API-4, API-5).
+1. What the milestones above leave open and authors would meet first: queries (API-4). Settings are done (API-5).
 2. The contracts that inference leaves open (M6). The functions that extensions use most have answers. This is most of the work that is left.
 3. A first release, when the maintainer wants one.
 4. The other safe APIs (M8).

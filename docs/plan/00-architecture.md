@@ -89,8 +89,8 @@ priv fn bad_point(s: str) -> pgood.Error {
 /// Settings are a service, so tests can supply their own layer.
 @pg.settings(prefix: "geo")
 pub service Settings {
-    @pg.guc(default: 1000, min: 1, max: 100000, doc: "Most rows geo_grid may return.")
-    fn max_rows() -> i32;
+    /// Most rows geo_grid may return.
+    @pg.guc(default: 1000, min: 1, max: 100000) fn max_rows() -> i32;
 }
 
 @pg.fn(name: "geo_distance", immutable, strict, parallel_safe)

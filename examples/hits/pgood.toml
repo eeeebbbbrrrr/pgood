@@ -5,7 +5,3 @@ comment = "Counters in shared memory"
 [postgres]
 versions = [15, 16, 17, 18, 19]
 default = 18
-
-[run]
-# Shared memory is set aside when the server starts.
-conf = { shared_preload_libraries = "hits" }

@@ -2,48 +2,86 @@
 
 Five things that most extensions need, each complete enough to copy. All of them are compiled and run by the tests of PGOOD.
 
-They call Postgres's own functions, as C does. The next version will have shorter ways for settings and queries; what is here will go on working. For everything that is named here, `pgood show NAME` says more, and the [reference](reference.md) has all of `pgood`.
+Where `pgood` has no shorter way, they call Postgres's own functions, as C does. For everything that is named here, `pgood show NAME` says more, and the [reference](reference.md) has all of `pgood`.
 
 Code that calls `pgapi` or `pgsys` needs `ffi: Ffi {}` in `package.blood`. `pgood new` leaves it out on purpose: without it, Blood refuses all code in your package that follows a raw pointer. Add it when you first call Postgres yourself.
 
 ## A setting
 
-`SET shop.max_rows = 10`, or a line in `postgresql.conf`:
+`SET shop.max_rows = 10`, or a line in `postgresql.conf`. Postgres's own word for a setting is GUC.
 
 ```blood
-@pg.init
-pub fn settings() needs { pgsys.Raw } fails { pgood.Error } {
-    // Postgres keeps the address of the value, so it is in memory that stays: 4 bytes for a C int.
-    let value = pgsys.MemoryContextAllocZero(pgsys.Globals.TopMemoryContext().read(), 4)?
-    pgsys.DefineCustomIntVariable(
-        c(c"shop.max_rows"), c(c"How many rows a list may have."), std.ffi.MutPtr.null(), std.ffi.MutPtr.from_raw(value.raw()),
-        100, 1, 1000000,                // the default, the least and the most
-        pgsys.PGC_USERSET, 0,           // who may change it, and its unit: pgsys.GUC_UNIT_MS lets users write '2s'
-        std.ffi.CFn.null(), std.ffi.CFn.null(), std.ffi.CFn.null())?
-    // From now on `SET shop.max_row = 10` is an error, and not a new setting that nobody reads.
-    pgsys.MarkGUCPrefixReserved(c(c"shop"))?
+pub enum Rounding { Up, Down, @pg.label("bank", also: ["even"]) Bank }
+
+@pg.settings pub service Settings {
+    /// How many rows a list may have.
+    @pg.guc(default: 100, min: 1, max: 1000000) fn max_rows() -> i32;
+    /// How long to wait for a price. -1 waits without an end.
+    @pg.guc(default: "30s", off: -1) fn patience() -> Option<std.time.Duration>;
+    /// Memory for the cache of prices.
+    @pg.guc(default: "64MB", min: "1MB") fn cache_size() -> pgood.Size;
+    @pg.guc(default: Bank) fn rounding() -> Rounding;
+    /// Where the lists go.
+    @pg.guc(default: "/srv/lists", check: absolute, suset) fn directory() -> str;
 }
-/// The value now, as text without a unit: "on" or "off" for a bool.
-fn setting(name: std.ffi.CStr) -> str needs { pgsys.Raw } fails { pgood.Error } { pgood.c_text(pgsys.GetConfigOption(c(name), false, false)?.raw()) }
-fn max_rows() -> i64 needs { pgsys.Raw } fails { pgood.Error } { std.num.parse_i64(setting(c"shop.max_rows")?) ?? 100 }
-/// A text in the library itself, for a parameter that Postgres keeps.
-fn c(s: std.ffi.CStr) -> std.ffi.MutPtr<u8> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(s.as_ptr()) }
+pub fn absolute(new: view str) fails { pgood.Error } {
+    if !new.starts_with("/") { fail pgood.Error { state: pgsys.ERRCODE_INVALID_PARAMETER_VALUE, message: "\"$new\" is not an absolute path", hint: "Begin it with a /." } }
+}
+
+@pg.fn pub fn most() -> i32 needs { Settings } { Settings.max_rows() }
 ```
 
 <!-- with:
-@pg.fn pub fn most() -> i64 needs { pgsys.Raw } fails { pgood.Error } { max_rows()? }
 @pg.test pub fn a_setting() needs { pgood.testing.Server } fails { pgood.Error } {
     assert pgood.testing.Server.value("select most()")? == "100"
-    pgood.testing.Server.run("set shop.max_rows = 7")?
+    pgood.testing.Server.run("set shop.max_rows = 7; set shop.patience = '2min'; set shop.cache_size = '1.5GB'; set shop.rounding = even")?
     assert pgood.testing.Server.value("select most()")? == "7"
+    assert pgood.testing.Server.value("show shop.rounding")? == "bank"
     assert pgood.testing.Server.error("set shop.max_rows = 0")?.sqlstate() == "22023"
     assert pgood.testing.Server.error("set shop.max_row = 7")?.sqlstate() == "42602"
+    assert pgood.testing.Server.error("set shop.directory = 'x'")?.hint == "Begin it with a /."
 }
 -->
 
-`DefineCustomBoolVariable`, `DefineCustomRealVariable`, `DefineCustomStringVariable` and `DefineCustomEnumVariable` do the same for other types. The value takes 1 byte for a bool, and 8 for a number with a fraction or a text.
+The comment is what `pg_settings` shows. The name starts with the name of the extension, or with `@pg.settings(prefix: "..")`. A name with that prefix that is not here, such as `shop.max_row`, is an error and not a new setting that nobody reads.
 
-A session knows the setting once it has loaded the library, which the first call of a function does. If users shall be able to `SET` it before that, the library has to be [loaded at start](server.md#when-the-library-loads).
+| Returns | Default, for example | |
+|---|---|---|
+| `bool`, `i32`, `f64` | `true`, `100`, `1.5` | Postgres has none of 64 bits |
+| `std.time.Duration` | `"30s"` | kept in `ms`, up to 24.8 days. `unit: s` and `unit: min` go further |
+| `pgood.Size` | `"64MB"` | kept in `kb`, up to 2 TB. Others: `byte`, `mb`, `blocks`, `wal_blocks` |
+| `Option` of a number or of these two | `off` | `off: -1` says which number is `.None` |
+| `str` | `"/srv"` | a copy, since the next `SET` frees the text of the last one |
+| `Option<str>` | none | `.None` until somebody sets it |
+| `Vec<str>` | `["public"]` | users write `'a, "B c"'` |
+| an enum of yours without fields | `Bank` | `@pg.label` gives other words. Those in `also` are taken, but not listed |
+
+- **Units.** Lengths are written as in `postgresql.conf`, and `kB` is not `KB` there. What cannot be kept exactly is a mistake when compiling. `fraction` keeps a double, for `"0.5ms"`.
+- **Who may change it**: `userset` (everybody, if you say nothing), `suset` (superusers), `sighup` (only the configuration file), `backend` and `su_backend` (when a session starts), `postmaster` (when the server starts). With a `postmaster` setting the library must be in `shared_preload_libraries`. `pgood run` and `pgood test` do that by themselves.
+- **A check** gets the new value, and refuses it with an error. It can need nothing, because Postgres also calls it where there is no transaction. It is for one value: what depends on two settings is looked at where you read them.
+- **When it changes, nothing is called.** Postgres could, with an assign hook, but that must not fail and also runs while a transaction is undone. Read the setting where you need it, which costs as much as reading a variable, and compare it with the last value if something has to be made again. If that is not enough, define the setting yourself as in [`hidden`](../examples/hidden).
+
+A session knows a setting once it has loaded the library, which the first call of a function does. Before that `SET` takes any value, and the check comes with the load. If users shall see it at once, the library has to be [loaded at start](server.md#when-the-library-loads).
+
+**Any setting for a while**, yours or Postgres's own:
+
+```blood
+@pg.fn
+pub fn careful() -> str needs { pgood.Guc, pgsys.Raw } fails { pgood.Error } {
+    pgood.with_setting("work_mem", pgood.mb(64)) {
+        pgood.with_settings([("statement_timeout", "5s"), ("jit", "off")]) { "sorted" }?
+    }?
+}
+```
+
+<!-- with:
+@pg.test pub fn for_a_while() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select careful()")? == "sorted"
+    assert pgood.testing.Server.value("select setting = reset_val from pg_settings where name = 'work_mem'")? == "t"
+}
+-->
+
+The old value is back after the block, also after an error or a trap. `pgood.set_local(name, value)?` changes it until the end of the transaction. It is the user of the query who has to have the right to change it.
 
 ## A query
 

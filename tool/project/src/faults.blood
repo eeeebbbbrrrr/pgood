@@ -249,7 +249,7 @@ pub fn refused_default(text: str, w: Projected, m: Plan) -> Option<Fault> {
         let at = text.find(start) ?? continue
         let line = text[at..text.len()].clone()
         let why = line[0..line.find("\n") ?? line.len()].clone()
-        return .Some(Fault { majors: [m.major], ..fault(s.at.file, s.at.line.to_u64(), s.at.col.to_u64(), "PG0319", why, w.text(s.at.file)) })
+        return .Some(fault(s.at.file, s.at.line.to_u64(), s.at.col.to_u64(), "PG0319", why, w.text(s.at.file)))
     }
     .None
 }

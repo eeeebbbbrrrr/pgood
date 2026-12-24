@@ -202,6 +202,8 @@ test "show says how to use a name, and lists for a part of one" {
         assert did(["show", "18", "pgood.TimestampTz"]).contains("pub us: i64")
         assert did(["show", "18", "syscache"]).contains("pgapi.Transaction.SearchSysCache1")
         assert did(["show", "18", "ERRCODE_DIVISION_BY_ZERO", "--json"]).contains("\"kind\":\"constant\"")
+        assert did(["show", "18", "@pg.guc"]).contains("It goes on: operation")
+        assert !did(["show", "18", "pgood.with_setting"]).contains("has to be ended")
         assert did(["show", "18", "nonsense"]).starts_with("code(1)")
         let min = did(["show", "18", "std.num.min"])
         assert min.contains("It raises no error.") && !min.contains("pgapi.")

@@ -38,7 +38,7 @@ About PGOOD:
 
 - **Rewriting a query.** A layer for `planner_hook` changes the tree before Postgres plans it. The condition is put where row level security puts its own.
 - **Walking a tree.** Postgres knows the parts of each kind of node, and calls `Part` for each. `callbacks.query_tree_walker_impl` passes a value of yours along, here a `Mark`, and another type does not compile.
-- **A setting with a callback.** When `hidden.show` changes, `Changed` has Postgres make its kept plans again. It must not raise an error, and one that could would not compile.
+- **A setting with a callback.** [`@pg.settings`](../../docs/recipes.md#a-setting) is the short way for a setting, and has none. Here it is needed: a kept plan is run without asking the planner again, so nobody would notice the change. When `hidden.show` changes, `Changed` has Postgres make its kept plans again. It must not raise an error, and one that could would not compile.
 - **Foreign keys.** Postgres checks them with queries of its own. Those must see every row, or `ON DELETE CASCADE` would leave rows behind.
 - **Where it is still low level.** The nodes are read and made through `pgsys`. The compiler checks the types of their fields, not the meaning.
 

@@ -39,7 +39,7 @@ pub fn start() needs { pgsys.Raw } fails { pgood.Error } {
 }
 ```
 
-This is `_PG_init` in C: the place for settings and for registering a background worker. Each session runs it when it first loads the library, and the postmaster does if the library is in `shared_preload_libraries`. There is one in an extension. If it fails, the load fails, and the next use of the library runs it again from its start. A setting that it had defined is then defined already, which Postgres refuses, so do what can fail first and define settings last. Hooks need none: `pgood` installs them. [`expire`](../examples/expire) has settings and a worker, and a crash here is told by `pgood test` with the signal.
+This is `_PG_init` in C: the place for registering a background worker, for example. Each session runs it when it first loads the library, and the postmaster does if the library is in `shared_preload_libraries`. There is one in an extension. If it fails, the load fails, and the next use of the library runs it again from its start. [Settings](recipes.md#a-setting) and hooks need none: `pgood` defines the settings before this runs, and installs the hooks after it. [`expire`](../examples/expire) has settings and a worker, and a crash here is told by `pgood test` with the signal.
 
 ## Calling a function of SQL
 

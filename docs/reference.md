@@ -346,6 +346,22 @@ out.finish()
 - `typ: pgsys.Oid`
 - `typmod: i32`
 
+## Settings
+
+**`pgood.Size`** An amount of memory or disk.
+
+- `bytes: i64`
+- `Size.kb(s: Size) -> i64`: Whole kilobytes. What is left over is cut off.
+- `Size.blocks(s: Size) -> i64`: Whole pages of a table or an index.
+- `kb(n: i64) -> Size`: For 64 kB: `pgood.kb(64)`.
+- `mb(n: i64) -> Size`: For 64 MB: `pgood.mb(64)`.
+- `gb(n: i64) -> Size`: For 2 GB: `pgood.gb(2)`.
+- `with_setting<V: IntoSetting, T>(name: view str, value: V, body: () -> T from { body } fails E) -> T` ?: Runs `body` with another value of one setting. The old value is back afterwards, also after an error or a trap.
+- `with_settings<T>(changes: [(view str, view str)], body: () -> T from { body } fails E) -> T` ?: The same for several, as text: `[("work_mem", "64MB"), ("jit", "off")]`.
+- `set_local<V: IntoSetting>(name: view str, value: V)` ?: Changes a setting until the end of the transaction, as `SET LOCAL` does.
+
+**`pgood.IntoSetting`** What a setting can be set to: a `bool`, a number, a text, a `std.time.Duration`, or a `Size`.
+
 ## Calling functions of SQL
 
 **`pgood.Function`** A function that is there, and which this context keeps.
@@ -494,7 +510,7 @@ What each goes on, and what can be in its parentheses. `cost=number` is written 
 | `@pg.hashed` | struct |  |
 | `@pg.aggregate` | struct | `name=text`, `schema=text`, `space=int`, `hypothetical`, `sort_operator=text`, `immutable`, `stable`, `volatile`, `parallel_safe`, `parallel_restricted`, `parallel_unsafe`, `requires=list` |
 | `@pg.series` | struct | `name=text`, `schema=text`, `immutable`, `stable`, `volatile`, `parallel_safe`, `parallel_restricted`, `parallel_unsafe`, `cost=number`, `rows=number`, `returns_table=text`, `requires=list` |
-| `@pg.label` | variant | `text` |
+| `@pg.label` | variant | `text`, `also=list` |
 | `@pg.other` | variant |  |
 | `@pg.sql` | alone | `text`, `name=text`, `requires=list`, `creates=list`, `position=text` |
 | `@pg.sql_file` | alone | `text`, `name=text`, `requires=list`, `creates=list`, `position=text` |
@@ -502,6 +518,8 @@ What each goes on, and what can be in its parentheses. `cost=number` is written 
 | `@pg.defaults` | namespace | `immutable`, `stable`, `volatile`, `parallel_safe`, `parallel_restricted`, `parallel_unsafe` |
 | `@pg.init` | function |  |
 | `@pg.export` | function | `name=text`, `type=text` |
+| `@pg.settings` | service | `prefix=text` |
+| `@pg.guc` | operation | `default=any`, `min=number/text`, `max=number/text`, `off=int`, `unit=name`, `fraction`, `check=name`, `name=text`, `userset`, `suset`, `sighup`, `backend`, `su_backend`, `postmaster`, `explain`, `report`, `superuser_only`, `no_show_all`, `disallow_in_file` |
 | `@pg.hook` | function | `name+` |
 | `@pg.callback` | function | `type=text` |
 | `@pg.callback_addresses` | service |  |

@@ -1,22 +1,18 @@
 /// Says which queries were slow, to whoever sent them: also those inside functions, which the time of the statement hides.
 namespace slow
 
-@pg.init
-pub fn start() needs { pgsys.Raw } fails { pgood.Error } {
-    // Postgres keeps the address of the value, so it is in memory that stays.
-    let value = pgsys.MemoryContextAllocZero(pgsys.Globals.TopMemoryContext().read(), 4)?
-    pgsys.DefineCustomIntVariable(text(c"slow.after"), text(c"How long a query may take before there is a notice. -1 is never."), std.ffi.MutPtr.null(), std.ffi.MutPtr.from_raw(value.raw()), 1000, -1, 2147483647, pgsys.PGC_USERSET, pgsys.GUC_UNIT_MS, std.ffi.CFn.null(), std.ffi.CFn.null(), std.ffi.CFn.null())?
+@pg.settings pub service Settings {
+    /// How long a query may take before there is a notice. -1 is never.
+    @pg.guc(default: "1s", off: -1) fn after() -> Option<std.time.Duration>;
 }
-fn text(s: std.ffi.CStr) -> std.ffi.MutPtr<u8> needs { std.Unsafe } { std.ffi.MutPtr.from_raw(s.as_ptr()) }
 
-pub layer Watch: pgapi.ExecutorRun_hook needs { pgapi.Chain, pgapi.Backend, pgapi.Fields, pgood.Log, pgsys.Raw } {
+pub layer Watch: pgapi.ExecutorRun_hook needs { Settings, pgapi.Chain, pgapi.Backend, pgapi.Fields, pgood.Log, pgsys.Raw } {
     fn call(move h: pgapi.ExecutorRun) -> pgapi.Chained fails { pgood.Error } {
-        let limit = std.num.parse_i64(pgood.c_text(pgsys.GetConfigOption(text(c"slow.after"), false, false)?.raw())) catch { _ => -1 }
         let query = h.queryDesc
         let start = pgapi.Backend.GetCurrentTimestamp()
         let done = h.next()?
-        let ms = (pgapi.Backend.GetCurrentTimestamp() - start) / 1000
-        if limit >= 0 && ms >= limit { if query is .Some(q) { pgood.notice("${ms} ms: ${statement(q)}")? } }
+        let us = pgapi.Backend.GetCurrentTimestamp() - start
+        if Settings.after() is .Some(limit) && us * 1000 >= limit.ns { if query is .Some(q) { pgood.notice("${us / 1000} ms: ${statement(q)}")? } }
         done
     }
 }

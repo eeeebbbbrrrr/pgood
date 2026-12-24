@@ -113,7 +113,7 @@ priv fn Names.given_away(x: Names, result: str) -> Vec<Given> {
     let out: Vec<Given> = []
     for p in all {
         let core = core_of(p)
-        if p.contains("view ") || core.is_empty() { continue }
+        if p.contains("view ") || core.len() < 2 { continue }      // `T` is whatever the caller has
         let name = if all.len() == 1 { "r" } else if core.starts_with("Held") { "held" } else { std.text.lower(core) }
         let g = Given { ends: x.enders(core, name), lent: if x.known("pgapi.$core.let_go") { "pgapi.$core.let_go(move $name)" } else { "" }, name, memory: (match x.find("pgapi.$core") { .Some(t) => t.kind == .Struct && !t.sig.contains("linear struct"), .None => false }) }
         if !g.ends.is_empty() || !g.lent.is_empty() { out.push(move g) }
