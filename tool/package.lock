@@ -4,8 +4,8 @@ Lock {
       name: "pg"
       url: "https://github.com/eeeebbbbrrrr/blood.git"
       version: "0.1.0"
-      commit: "e802aa780b0db0b761096c66302e1f6f0074d692"
-      hash: "blake3:9383bd3ee6f296b0e26c30dfc8fc4be3b29fee555c3923a4cf27a06f05ffc9d5"
+      commit: "d3aa21d4d290d8c8f67857baf1b0112d8d342cba"
+      hash: "blake3:568c969bb056ddaeb9901a0496c9a06cf9650f3bd04904c35b6c67b163cbe776"
       path: "pkg/pg"
       deps: ["tls", "tls.io"]
       caps: [.Clock, .Fs, .Net, .Random]
@@ -14,16 +14,16 @@ Lock {
       name: "tar"
       url: "https://github.com/eeeebbbbrrrr/blood.git"
       version: "0.1.0"
-      commit: "e802aa780b0db0b761096c66302e1f6f0074d692"
-      hash: "blake3:81d78e7e3fff268b96bdf0fd55a6330e417460156e7bc88c2439c5ab023e45a9"
+      commit: "d3aa21d4d290d8c8f67857baf1b0112d8d342cba"
+      hash: "blake3:0793dff2a856bc2dfbad3e01cb8819d193375964300d2e648b3b76d31800b588"
       path: "pkg/tar"
     }
     LockedDep {
       name: "tls"
       url: "https://github.com/eeeebbbbrrrr/blood.git"
       version: "0.1.0"
-      commit: "e802aa780b0db0b761096c66302e1f6f0074d692"
-      hash: "blake3:2197276542d1a673e59b91ff6c6868edadd8310c4cd2d654ce5e3e87b24f7def"
+      commit: "d3aa21d4d290d8c8f67857baf1b0112d8d342cba"
+      hash: "blake3:db457f8da8459849adaf68b9cf0b01a1ccba421094795c0dd6b8e22b614e0be9"
       path: "pkg/tls"
       caps: [.Fs]
     }
@@ -31,8 +31,8 @@ Lock {
       name: "tls.io"
       url: "https://github.com/eeeebbbbrrrr/blood.git"
       version: "0.1.0"
-      commit: "e802aa780b0db0b761096c66302e1f6f0074d692"
-      hash: "blake3:388f5e9fff997bec8a75a5bb8b56e900a03917fae84067d6526769357aa29368"
+      commit: "d3aa21d4d290d8c8f67857baf1b0112d8d342cba"
+      hash: "blake3:5b889cde0120ac9d0461bdd60bffd7ac3787cf22d3fb78521d266d775a959403"
       path: "pkg/tls/io"
       deps: ["tls"]
       caps: [.Fs, .Net]
@@ -41,16 +41,16 @@ Lock {
       name: "toml"
       url: "https://github.com/eeeebbbbrrrr/blood.git"
       version: "0.1.0"
-      commit: "e802aa780b0db0b761096c66302e1f6f0074d692"
-      hash: "blake3:f0aad1925d648c788bafea66f2ae4b56634b457c288f2f325191b99ee2632921"
+      commit: "d3aa21d4d290d8c8f67857baf1b0112d8d342cba"
+      hash: "blake3:8544f6e7adf1b4ea304352f605ac062907ce7dd3cbe77fc09ad2acaf732c179c"
       path: "pkg/toml"
     }
     LockedDep {
       name: "verify"
       url: "https://github.com/eeeebbbbrrrr/blood.git"
       version: "0.1.0"
-      commit: "e802aa780b0db0b761096c66302e1f6f0074d692"
-      hash: "blake3:c6472a8da5972d383222b7f12f8e59fcc897e4b55b2471972a4a8dd93931d2c7"
+      commit: "d3aa21d4d290d8c8f67857baf1b0112d8d342cba"
+      hash: "blake3:dc40d281d9ab28f910596b38fd177a0c8042bfa2a74fbcf88ef51d1455dc1e67"
       path: "pkg/verify"
     }
   ]

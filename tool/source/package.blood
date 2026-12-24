@@ -2,5 +2,5 @@
 Package {
     name: "source"
     src: "src"
-    test_deps: [Dep { name: "verify", source: .Git { url: "https://github.com/eeeebbbbrrrr/blood.git", rev: "e802aa780b0db0b761096c66302e1f6f0074d692", path: "pkg/verify" } }]
+    test_deps: [Dep { name: "verify", source: .Git { url: "https://github.com/eeeebbbbrrrr/blood.git", rev: "d3aa21d4d290d8c8f67857baf1b0112d8d342cba", path: "pkg/verify" } }]
 }

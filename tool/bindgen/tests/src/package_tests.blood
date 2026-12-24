@@ -73,8 +73,10 @@ test "the types refuse known mistakes, and accept correct programs" {
             found.push("${l[name + 8..name + (l[name..l.len()].find(")") ?? 8)]}: ${reason.replace(":", "")}")
         }
         let wrong = [w.clone() for w in wanted if !found.contains(w)]
-        for f in found { if !wanted.contains(f) { wrong.push("not wanted: $f") } }
+        // One mistake may be refused for more than one reason.
+        let named = [w[0..w.find(": ") ?? 0].clone() for w in wanted]
+        for f in found { if !named.contains(f[0..f.find(": ") ?? 0].clone()) { wrong.push("not wanted: $f") } }
         for w in wrong { std.sys.Stdio.eprintln(w) }
-        assert wrong.is_empty() && found.len() == wanted.len()
+        assert wrong.is_empty()
     }
 }

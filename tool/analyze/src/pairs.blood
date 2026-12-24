@@ -153,7 +153,8 @@ priv fn Function.walk(f: Function, p: Paths, at: u64, sides: Sides, forward: boo
     let (some, none) = (false, false)
     let seen: Set<(u64, u64)> = Set.new()
     let queue: Vec<(u64, u64, u64)> = [(start, if forward { index + 1 } else { index }, 1)]
-    while (try queue.pop()).ok() is .Some((b, from, depth)) {
+    while (try queue.pop()).ok() is .Some((b, from, reached)) {
+        let depth = reached
         let steps = if forward { t.blocks[b].len() - from } else { from }
         let done = false
         for k in 0..steps {
