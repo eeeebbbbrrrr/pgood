@@ -30,7 +30,7 @@ pub fn label_out(oid: u32, label: str) -> u64 needs { pgsys.Raw } fails { Error 
 pub struct Row { words: [u64], nulls: [bool] }
 /// Opens a composite. Fields are found by name, so that `ALTER TYPE ... ADD ATTRIBUTE` does not shift them.
 pub fn row_in(cx: Context, d: u64, names: [view str]) -> Row from { cx } needs { pgsys.Raw } fails { Error } {
-    let p = pgsys.pg_detoast_datum(varlena(d))?.raw()
+    let p = opened_row(d)?
     let t = std.ffi.MutPtr.from_raw<pgsys.HeapTupleHeaderData>(p).read().t_choice.t_datum
     let desc = pgsys.lookup_rowtype_tupdesc(t.datum_typeid, t.datum_typmod)?
     let n = desc.read().natts.to_u64()
@@ -46,6 +46,13 @@ pub fn row_in(cx: Context, d: u64, names: [view str]) -> Row from { cx } needs {
     }
     unpin(desc)?
     Row { words: lend_slice<Context, u64>(cx, words, m), nulls: lend_slice<Context, bool>(cx, nulls, m) }
+}
+/// The header of a row, detoasted. Since 15.20, 16.16, 17.12 and 18.7 a row carries the version of its type, and
+/// `heap_deform_tuple` refuses one that no longer fits its type, where older minors read garbage. See pgood_open_row.
+priv fn opened_row(d: u64) -> u64 needs { std.Unsafe, Core } fails { Error } {
+    let p: u64 = 0
+    ok(Core.open_row(d, mut p))?
+    p
 }
 /// Takes the row at `p` apart: each value goes to `words`, and whether it is NULL to `nulls`. `tuple` has room for a header.
 priv fn deform(tuple: u64, p: u64, desc: std.ffi.MutPtr<pgsys.TupleDescData>, words: u64, nulls: u64) needs { pgsys.Raw } fails { Error } {

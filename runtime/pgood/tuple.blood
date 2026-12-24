@@ -14,7 +14,7 @@ namespace pgood
 
 /// Opens a row. `row` must be the datum of one, and last as long as `cx`.
 pub fn Tuple.open(cx: Context, row: pgsys.Datum) -> Tuple from { cx } needs { pgsys.Raw } fails { Error } {
-    let p = pgsys.pg_detoast_datum(varlena(row.v))?.raw()
+    let p = opened_row(row.v)?
     let t = std.ffi.MutPtr.from_raw<pgsys.HeapTupleHeaderData>(p).read().t_choice.t_datum
     let out = nothing(cx, pgsys.lookup_rowtype_tupdesc_copy(t.datum_typeid, t.datum_typmod)?)?
     deform(pgsys.palloc0(std.mem.size_of<pgsys.HeapTupleData>())?.raw(), p, out.desc, out.words.raw(), out.nulls.raw())?

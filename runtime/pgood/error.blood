@@ -10,6 +10,7 @@ pub extern service Core {
     @c_symbol("pgood_said") fn said() -> std.ffi.MutPtr<std.ffi.MutPtr<u8>>;      // the same
     @c_symbol("pgsys_session") fn session() -> std.ffi.MutPtr<u64>;
     @c_symbol("pgood_slot") fn slot() -> std.ffi.MutPtr<u64>;
+    fn open_row(d: u64, mut to: u64) -> u64 = "pgood_open_row";
     fn throw(e: u64) -> u64 = "pgsys_ThrowErrorData";
     fn context_delete(c: u64) -> u64 = "pgsys_MemoryContextDelete";
     fn context_below(c: u64, parent: u64) -> u64 = "pgsys_MemoryContextSetParent";

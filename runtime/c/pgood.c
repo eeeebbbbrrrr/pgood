@@ -1,4 +1,6 @@
 #include "pgood.h"
+#include "access/htup_details.h"
+#include <dlfcn.h>
 
 PgoodCall  *pgood_call;
 uint64		pgood_slot[3];
@@ -59,4 +61,19 @@ pgood_raise(void)
 	if (e->assoc_context)		/* freed with the copy that ReThrowError makes */
 		MemoryContextSetParent(e->assoc_context, ErrorContext);
 	ReThrowError(e);
+}
+
+/* Opens a composite. From 15.20, 16.16, 17.12, 18.7 and 19.0 on, DatumGetHeapTupleHeader is a function, which also marks a row
+ * from before that release, so that heap_deform_tuple checks it against its type. A library that needed the function would not
+ * load on an older minor, so the server is asked for it. Without it, this does what the macro did. */
+ErrorData *
+pgood_open_row(Datum d, uint64 *r)
+{
+	static HeapTupleHeader (*open) (Datum) = NULL;
+	static bool asked = false;
+
+	if (!asked)
+		open = (HeapTupleHeader (*) (Datum)) dlsym(RTLD_DEFAULT, "DatumGetHeapTupleHeader");
+	asked = true;
+	PGOOD_WRAP(*r = open ? (uint64) open(d) : (uint64) PG_DETOAST_DATUM(d));
 }
