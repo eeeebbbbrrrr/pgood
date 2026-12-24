@@ -638,15 +638,15 @@ Blood promises no compatibility before 1.0, and PGOOD relies on details it does 
 6. **Cadence.** Try each Blood release; adopt one only when it brings a fix or feature we want.
 7. **Bugs in Blood are filed and fixed in the maintainer's fork**, [github.com/eeeebbbbrrrr/blood](https://github.com/eeeebbbbrrrr/blood), with the probe as the reproduction. Never file anything with the Blood project itself. Workarounds name the issue and the condition for removing them.
 
-Wanted in Blood, in order. These too are filed only in the fork:
+Wanted in Blood, in order. U3, U5 and U12 are filed, in the fork only. The others are wishes:
 
 | ID | Change | Removes |
 |---|---|---|
 | U1 | `Ptr.view(len)` under `std.Unsafe` | the `Lent` layout trick |
 | U2 | A root grant of `std.Unsafe` to a named dependency | tool-managed copies |
-| U3 | Contain traps in closures passed to C | D7 |
+| U3 | Contain traps in closures passed to C; [filed](https://github.com/eeeebbbbrrrr/blood/issues/1) | D7 |
 | U4 | Attributes with arguments on functions | most annotation blanking |
-| U5 | Stack-overflow trap in library builds | manual recursion checks |
+| U5 | Stack-overflow trap in library builds; [filed](https://github.com/eeeebbbbrrrr/blood/issues/2) | manual recursion checks |
 | U6 | `MutPtr.view_mut(len)` | positional writes (03) |
 | U7 | Atomics at an address | the shared-memory wrappers (05) |
 | U9 | Generic service operations | per-type helpers (05) |
@@ -716,7 +716,7 @@ Open:
 | A Blood release breaks the boundary | Pinned version, conformance suite, slow adoption |
 | The ownership checker has holes, so anchors overpromise. Two are known and read freed memory (4.3) | Lint for the known ones; rejection suite; describe anchors as "catches", not "guarantees"; U12 |
 | Trap leaks accumulate in pooled backends | No traps on user input; every trap is an ERROR in the server log; documentation |
-| A wrongly listed nothrow function throws | Small reviewed list; assert builds check `PG_exception_stack`; when unsure, guard |
+| A wrongly listed nothrow function throws | The list is 12 names in `rules/core.txt`; when unsure, guard |
 | Generated workspaces are large | Bindings are cached per install and linked in. Blood's own store is not shared: 127 MB for one major with all of `pgapi` (F8). 06 measures it and `pgood clean` removes it |
 | x86-64 builds use AVX2 by default and fail on older machines | The release and package profiles set a baseline CPU explicitly (06 section 12) |
 | Projection confuses authors | `pgood expand --pg 17` prints it; positions never move |
@@ -729,8 +729,8 @@ Open:
 | AR-2 | Run P1, P2 and A1 to A9 on Linux x86-64 and arm64, majors 15 to 19 | AR-1 | results recorded; A11 closed. **Done**: all suites pass on both, on 15 to 19 |
 | AR-3 | Close A13, A15 and A16 | AR-1 | **Done.** A13 and A16 have results; A15 found the holes in 4.3 |
 | AR-11 | The five programs of 4.3 | TOOLING-5 | **closed without a lint**: two are refused by now, three are not and are told to authors (4.3) |
-| AR-9 | Rejection suite | RUNTIME-W5 | every row of the 4.3 table, and every rejection in 07 section 6, is a test . The 4.3 table is ([`misuse`](../../tool/testing/live/misuse/)); 07's rows are open |
-| AR-10 | File the wanted changes of section 8 in the maintainer's fork of Blood, never with the Blood project, each with a reproduction | AR-1 | issues in the fork linked from section 8 |
-| AR-12 | Models with Blood's `verify` package for what PGOOD itself introduces: crossing between C and Blood with nested calls, errors and traps; server instances, ports and shared builds in the tool | RUNTIME-W2 | every reachable state is explored; each model has a broken variant that is caught; the real code is checked against the model where that is possible. **Crossing: done** (02 section 2.4, [`runtime/tests`](../../runtime/tests/)). The tool's models are open |
+| AR-9 | Rejection suite | RUNTIME-W5 | **done** for what a signature can say: the 4.3 table is [`misuse`](../../tool/testing/live/misuse/), and 07 section 6 says which of its rows are refused, and where. The other rows would need special knowledge of a subsystem, which the requirements exclude |
+| AR-10 | File the wanted changes of section 8 in the maintainer's fork of Blood, never with the Blood project, each with a reproduction | AR-1 | **dropped**: the three that matter are filed (U3, U5, U12), and the plan needs none of the others |
+| AR-12 | Models with Blood's `verify` package for crossing between C and Blood with nested calls, errors and traps; tests for server instances, ports and shared builds in the tool | RUNTIME-W2 | **done**: crossing by a model that the real code follows step by step (02 section 2.4, [`runtime/tests`](../../runtime/tests/)); the tool by live tests with two checkouts, a killed server and a stolen port, not by models |
 
 Four items moved to the spec that owns the work, so that each has one owner: AR-4 is RUNTIME-W2, AR-5 is TOOLING-5, AR-6 is RUNTIME-W4 to W6, AR-7 is TOOLING-6 and AR-8 is TOOLING-7.

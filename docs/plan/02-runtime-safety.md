@@ -604,7 +604,7 @@ Two rules follow. Blood code in the postmaster must not start threads, and it mu
 A backend is single-threaded. `elog` and `palloc` assume it.
 
 - `caps: []` keeps the author from holding `.Scheduler`, so `std.tasks` is unavailable. A root that provides `PoolTasks` under `caps: []` is refused with `service_wiring` (RAN, P11).
-- If an extension declares `.Scheduler`, `pgood check` refuses unless `pgood.toml` sets `allow_threads = true`. Even then only pure code may run on a worker: no service of `pgood` or `pgsys` is declared `shareable`, and Blood lets workers reach only `shareable` services.
+- No service of `pgood` or `pgsys` is declared `shareable`, and Blood lets workers reach only `shareable` services. So only pure code could run on a worker.
 - Threads started by a third-party C library must block all signals. Otherwise a Postgres handler runs on them.
 
 ### 10.3 Several PGOOD extensions in one backend
@@ -702,11 +702,11 @@ A guard costs four to five times a plain call. So:
 |---|---|---|
 | H1 | A trap leaks Blood memory and skips `defer` | `ERROR` cleans up what an abort releases. The rest is documented (4.3). |
 | H2 | A `defer` that restored something outside Postgres's knowledge (a C library's lock, a temporary file) is skipped by a trap | Documented. Bind such things to a context with `cx.bind`. |
-| H3 | A trap in a closure passed to C kills the backend | Forbidden and linted. |
-| H4 | A large single frame can skip the stack guard | Lint at 64 KiB. Upstream U5. |
-| H5 | Recursion without a stack check crashes | Documentation, and a lint for directly recursive functions. |
-| H6 | A function wrongly listed as nothrow jumps over Blood | Test builds detect it (06 section 10). The default is guarded. |
-| H7 | Raw code can call a Postgres function by address without a guard | Raw calls through `CFn` are refused by lint. `pgsys` has a guarded `call_function_pointer` for each signature used. |
+| H3 | A trap in a closure passed to C kills the backend | Documented: use a layer (07 section 5.4). Upstream U3. |
+| H4 | A large single frame can skip the stack guard | Not caught. Upstream U5. |
+| H5 | Recursion without a stack check crashes | Documented: call `check_stack_depth`. Upstream U5. |
+| H6 | A function wrongly listed as nothrow jumps over Blood | The default is guarded, and the list is 12 names (01 section 7.2). |
+| H7 | Code with `std.Unsafe` can call a Postgres function by address, through a `CFn`, without a guard | Not caught. Hooks have `h.next()`, and SQL functions `cx.function`, so nothing in an extension needs it. |
 | H8 | An author's own C source can throw through Blood | Include `pgood.h` and use `PGOOD_WRAP`. Documented, not enforced. |
 | H9 | Raw pointers can outlive their context | Inherent in R4. `CLOBBER_FREED_MEMORY` in assert builds finds many. |
 | H10 | Blood's ownership checker is documented as incomplete | The rejection suite pins what we rely on. |
@@ -768,7 +768,7 @@ Open:
 | RUNTIME-W5 | `Mem`, children, `scratch`, `keep`, anchors (replaces AR-6) | W2, BINDINGS-W6 | **done**: the rejection table is a test ([`misuse`](../../tool/testing/live/misuse/)), and leaked contexts are counted after every test. One kind of context |
 | RUNTIME-W6 | Take subtransactions out of the runtime | W1 | **done**: no file of the runtime names them, and `pgapi` has the three functions of 5.3 |
 | RUNTIME-W7 | `Held`, `Cache`, `Session` | W5 | **done**: glue adds the parameters and the dropper. 100,000 values are each dropped once, and a trap frees none twice. `Keep` is withdrawn: a state keeps the `str` |
-| RUNTIME-W8 | Stack lints: large local arrays, recursion without a check | W2 | **next version.** Neither lint exists. A lint for recursion has to follow calls and would often be wrong, and Blood's own stack check (U5) makes both needless. Until then `docs/` tells authors to call `check_stack_depth` |
+| RUNTIME-W8 | Stack lints: large local arrays, recursion without a check | W2 | **dropped**: a lint for recursion has to follow calls and would often be wrong, and the rest is Blood's own stack check (U5). `docs/server.md` tells authors to call `check_stack_depth` |
 | RUNTIME-W9 | No-throw entry point, `CallbackSafe` | W2 | **done** (`hooks`): P15 and P20 through the real entry points. What may run in a callback is a service of `pgapi`, so one that must not run SQL cannot (07) |
 | RUNTIME-W10 | `_PG_init` body with steps | W2, CODEGEN-W5 | the entry point, and hooks after all that can fail: **done**. **Next version:** steps that are not repeated when a failed load is tried again (9) |
 | RUNTIME-W11 | Soft errors from input functions | W4 | **done**: input functions fail softly from 16 on (P14) |

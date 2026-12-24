@@ -2,7 +2,7 @@
 
 This spec covers R1, R4, R8 (the `pgsys` part), R9 (the generator), R11 (raw hook and callback types), R13 and R15. It follows [00-architecture.md](00-architecture.md). The same run of the generator also writes `pgapi`; [07-rules-and-pgapi.md](07-rules-and-pgapi.md) owns its shape and the rules that drive it.
 
-**Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1, all built with assertions, ICU on in 16 to 19. macOS arm64, Apple clang 17. The same probes ran on Linux x86-64 (Debian 13, clang 19) against PGDG's 15.20, 16.16, 17.12, 18.7 and 19.0: packaged release builds, stripped, made with GCC. A RAN claim that a probe of [section 13](#13-probes) covers holds on both, unless it names a platform; other RAN claims are from macOS only. **Nothing here has run on Linux arm64.** Tables give the macOS numbers.
+**Evidence.** Blood 0.0.19, source at commit `ffbc467`; pgrx 0.20.1; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1, all built with assertions, ICU on in 16 to 19. macOS arm64, Apple clang 17. The same probes ran on Linux x86-64 (Debian 13, clang 19) against PGDG's 15.20, 16.16, 17.12, 18.7 and 19.0: packaged release builds, stripped, made with GCC. A RAN claim that a probe of [section 13](#13-probes) covers holds on both, unless it names a platform; other RAN claims are from macOS only. The suites that took over from the probes pass on Linux arm64 too. Tables give the macOS numbers.
 
 - **RAN**: compiled and executed. The checks worth keeping are tests in `tool/headers` and `tool/bindgen`.
 - **VERIFIED**: read in source, at the symbol cited.
@@ -15,14 +15,14 @@ To measure the design at full scale, a small generator in Blood ([`tool/bindgen`
 | # | Decision | Section |
 |---|---|---|
 | B1 | Extract declarations with `clang -Xclang -ast-dump=json`. Get every number (size, offset, mask, constant) from small C programs compiled by the same clang. | 2, 3 |
-| B2 | The generator runs on the user's machine, once per Postgres install (R15). Its output is cached, never committed or shipped. A compact API index per major is committed for review. | 9 |
+| B2 | The generator runs on the user's machine, once per Postgres install (R15). Its output is cached, never committed or shipped. | 9 |
 | B3 | Only scalars and `u64` addresses cross between Blood and C. Typed pointers exist on the Blood side only. | 4 |
 | B4 | Bind everything. Blood compiles only what an extension reaches, so completeness costs an extension about a second. | 8 |
 | B5 | One `extern service` per header, gathered in a bundle. | 5.1 |
 | B6 | C enums become plain integers. `Oid`, `Datum`, `TransactionId` and a few others become distinct types. | 6.3 |
 | B7 | Whole-struct reads for convenience; generated field pointers for writes and dev builds. Field offsets come from C. | 6.2 |
 | B8 | Function-like macros become C wrappers. We do not translate macros into Blood. | 7.3 |
-| B9 | Every wrapper is guarded unless a reviewed rule says otherwise. An analysis tool proposes candidates and rejects bad entries. | 7.2 |
+| B9 | Every wrapper is guarded, but for 12 names in `rules/core.txt`. | 7.2 |
 | B10 | Headers are discovered, not listed. | 3.2 |
 
 ## 1. What is in the headers
@@ -107,26 +107,7 @@ The whole generator (start clang, read, run the fact program, emit) takes 2.2 s 
 
 ### 3.1 Package
 
-Three packages in the tool workspace ([PACKAGES.md](PACKAGES.md)):
-
-```text
-tool/headers/                 Postgres headers to a model
-  src/install.blood           pg_config, flags, SDK, fingerprint
-  src/discover.blood          discovery and per-header trial compiles
-  src/clang.blood             running clang, reading diagnostics by line
-  src/ast.blood               JSON to declarations
-  src/ctype.blood             C type text to a type tree
-  src/macros.blood            definitions, classification
-  src/facts.blood             emit, run and read the fact programs
-  src/model.blood             the joined model; everything after this reads only the model
-tool/rules/                   load and check rules/ (07)
-tool/bindgen/                 model + rules to pgsys, pgapi and C wrappers
-  src/emit_sys.blood  src/emit_api.blood (07)  src/emit_c.blood  src/emit_index.blood
-  src/verify.blood            witnesses and tests
-  base/                       fixed parts: pgood.h, pgood.c, error.blood, base types
-```
-
-Below, "the policy" means the parts of `rules/` that this spec uses: wrapper classes, macro signatures and header exceptions. 07 section 2 defines the files.
+`tool/headers` makes a model of Postgres's headers, `tool/rules` loads `rules/`, and `tool/bindgen` makes `pgsys`, `pgapi` and the C wrappers from both ([PACKAGES.md](PACKAGES.md)).
 
 Its needs are met by std and pkg: `std.sys.Process`, `std.sys.Fs`, `std.json.Pull`, `std.crypto` hashes and `pkg/toml` (VERIFIED present; process, file and JSON use RAN).
 
@@ -165,7 +146,7 @@ pgrx keeps a list of about 500 `#include` lines per major. R13 asks for somethin
 4. Leave out the few that conflict with the rest: the regex library's private headers, `catalog/syscache_ids.h` (no include guard, already included by `utils/syscache.h`) and `postgres_fe.h`, which defines `FRONTEND`.
 5. Compile the rest together: 694 to 755 headers, one compile, 0.2 s. If something they include is not installed, leave out what needs it (3.3.1). If two headers conflict, drop the later one. `report.txt` has clang's reason for each.
 
-The patterns of 2 to 4 come from upstream's sources and are the same for every packager. What a particular machine lacks is found by step 5, never listed. `rules/headers.toml` holds the patterns.
+The patterns of 2 to 4 come from upstream's sources and are the same for every packager. What a particular machine lacks is found by step 5, never listed. They are in `tool/headers/src/server.blood`.
 
 Compiling every candidate alone gave the lists: one that fails is a fragment, or includes a header that is not installed (RAN, [`headers`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/headers), 7 to 15 s per major). The tests over real bindings fail if step 5 drops a header, which is how a new one that belongs on a list shows.
 
@@ -241,7 +222,7 @@ On Debian (RAN, all five majors) `gssapi/gssapi.h`, `gssapi/gssapi_ext.h` (from 
 - **Names can be hidden by macros.** `regex_t` is both a typedef and, after `regex/regex.h`, a macro. glibc does it to members: `si_pid` is a macro for `_sifields._kill.si_pid`. The fact program undefines a macro that hides the name of a record, or of a member of a system record.
 - **`noreturn` moves.** It is part of the type's text in 15 to 17 and an attribute from 18.
 - **Some types have no Blood form:** `__int128` and the SIMD vectors in `port/simd.h`. Functions that use them are reported, not bound.
-- **Schema changes.** A missing key that the reader depends on is an error naming the clang version, never a silently absent declaration. Section 10's witnesses catch a changed meaning.
+- **Schema changes.** A missing key that the reader depends on is an error naming the clang version, never a silently absent declaration. A changed meaning shows when C compiles the wrappers and `layout.h`.
 
 ```blood
 pub enum CType {
@@ -520,9 +501,9 @@ RAN, with `let v: Option<std.ffi.MutPtr<Var>> = pgsys.cast(p)` inferring both pa
 
 ### 7.2 Which functions need no guard
 
-Each function's rule may set `wrapper = "nothrow"`; without one it is guarded (07 section 3.2). A rule is data with a reason and evidence, not code.
+A function is guarded unless `rules/core.txt` says `nothrow`. Those are 12 names that the runtime itself needs, for each value or each call. An extension cannot add one.
 
-**A tool checks them.** [`nothrow`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/nothrow) disassembles each server, builds the call graph and asks whether a function can reach `errstart`, `errfinish`, `pg_re_throw`, `siglongjmp` or an indirect call. RAN:
+**How few are safe.** A probe, [`nothrow`](https://github.com/eeeebbbbrrrr/pgood/tree/99f253e3781ab74035c9e0742c20cf2f0ad619db/probes/bindings/nothrow), disassembled each server, built the call graph and asked whether a function can reach `errstart`, `errfinish`, `pg_re_throw`, `siglongjmp` or an indirect call. RAN:
 
 | | 15.19 | 16.15 | 17.11 | 18.6 | 19rc1 |
 |---|---|---|---|---|---|
@@ -531,11 +512,11 @@ Each function's rule may set `wrapper = "nothrow"`; without one it is guarded (0
 | Cannot throw directly, but reach an indirect call | 652 | 668 | 1,125 | 1,181 | 1,196 |
 
 - Only about one function in nine is provably safe. Guarding by default is right.
-- Intuition is unreliable. `bms_is_member`, `pg_mblen` and `RelationClose` look harmless, and the audit could prove none of them safe: each reaches a throw or an indirect call.
-- The proof covers one build. `BufferGetBlockNumber` is proved on a release server and not on an assert build, where its `Assert` calls other functions (RAN). And inline functions need the same check on the compiled wrappers. So the tool **vetoes and suggests**; a person adds the entry, with a reason. An entry the tool cannot prove needs a stated argument and a second reviewer.
+- Intuition is unreliable. `bms_is_member`, `pg_mblen` and `RelationClose` look harmless, and the probe could prove none of them safe: each reaches a throw or an indirect call.
+- The proof covers one build. `BufferGetBlockNumber` is proved on a release server and not on an assert build, where its `Assert` calls other functions (RAN). So the list stays short. No tool checks it.
 - A stripped server works too. Its local functions have no names, so their calls count for the exported function before them: less is proved, and what is proved holds. The PGDG servers give 783, 809, 858, 923 and 911 functions of 6,580 to 7,361 (RAN).
-- A wrong entry that both miss lets Postgres jump over Blood. Nothing catches that at run time.
-- `tool/analyze` will work from source instead (07 section 4). Clang over the whole 18.6 backend gave the same kind of graph in 16 s (F9), and source also shows null returns, allocation and assertions, which a disassembly does not.
+- A wrong entry lets Postgres jump over Blood. Nothing catches that at run time.
+- `tool/analyze` finds the same from the source (07 section 4), which also shows null returns, allocation and assertions.
 
 `palloc` and `MemoryContextSwitchTo` show both ends. `palloc` stays guarded, since it can fail. `MemoryContextSwitchTo` is an inline assignment and goes on the list.
 
@@ -551,23 +532,21 @@ pgrx-c-macros translates C macros into Rust. It is about 48,000 lines and refuse
 ErrorData *pgsys_PageGetItemId(uint64 a0, uint32 a1, uint64 *ret) { PGOOD_WRAP(*ret = (uint64) PageGetItemId((Page) a0, a1)); }
 ```
 
-The one missing fact is parameter types. Sources, in order:
+The one missing fact is parameter types. `rules/core.txt` gives them for the eight macros that the runtime needs, such as `macro size_t VARSIZE_ANY_EXHDR(struct varlena *a)`. If clang rejects the wrapper, the line is wrong: the wrapper holds the result in the type that the line gives, so C checks that too. Macros that are integer constants become constants.
 
-1. **Borrow them from a newer major.** 283 of 15's function-like macros are functions in a later one, including the whole `VARATT` family and `TupleDescAttr`; 102 of 16's, 101 of 17's, 41 of 18's (RAN). The signature comes from the committed index, and this gives the author one name across majors.
-2. **`rules/macros.toml`**, for the rest worth having: `ItemIdGetOffset = "unsigned (ItemId itemId)"`. If clang rejects the wrapper, the entry is wrong: the wrapper holds the result in the type the rule gives, so C checks that too. Our tests require each entry to compile on every major where the macro exists.
-3. **The author's own**, in `pgood.toml` under `[bindings] macros`, in the same form.
+**No other macro is bound yet** (W9). For most of those that extensions use, a newer major has the signature: 283 of 15's function-like macros are functions in a later one, including the whole `VARATT` family and `TupleDescAttr`; 102 of 16's, 101 of 17's, 41 of 18's (RAN). That also gives the author one name across majors.
 
 Thirteen common macros and macro-like calls, including `VARSIZE_ANY`, `GETSTRUCT`, `heap_getattr` and `PG_GETARG_TEXT_PP`, compiled this way from one source on all five majors (RAN). `__auto_type v = (0, MACRO(..))` finds the result type; the comma is needed because a bitfield cannot initialize `__auto_type` directly.
 
-Not bound: 104 statement macros such as `PG_TRY` and `foreach`, and those that paste tokens. The index lists each unbound macro with a reason.
+Not bound: 104 statement macros such as `PG_TRY` and `foreach`, and those that paste tokens.
 
 **Cost.** A call per `ItemIdGetOffset` is acceptable for raw code. Tight loops over varlena headers or page items should use a batched wrapper (02) or a field read. If profiles show a need, a macro can be written in Blood in `pgood` and tested against its wrapper. 03 does this for varlena headers.
 
 ### 7.4 Calling and supplying function pointers
 
-- **Calling one** (a hook's previous value, `amroutine->ambuild`) can throw, so it needs a guard. Bindgen emits `pgsys.call.<typedef>(f, args)`, a guarded wrapper per function-pointer type. 18.6 has 367 distinct types among record fields. A null pointer returns an error, not a crash.
-- **Supplying one** is 04 and 05's: glue generates a C entry point and hands its address over as a `CFn`. Bindgen gives them the C types (section 11).
-- **SQL-callable builtins** (`int4pl` and about 2,960 others) need no wrapper each. A `Builtins` service returns their addresses through `@c_symbol`, for use with `pgsys.DirectFunctionCall2Coll`. ASSUMED (BINDINGS-P5).
+- **Calling one** can throw, so it needs a guard. A hook's previous value is called by `h.next()` (07 section 5.4). For other pointers there is no guarded call.
+- **Supplying one**: an author writes a layer, and glue generates the C entry point (07 sections 5.4 and 5.5).
+- **SQL-callable builtins** (`int4pl` and about 2,960 others) have no wrapper. `cx.function("pg_catalog.int4pl(int4, int4)")` calls them by name (03).
 
 ## 8. Cost to an extension
 
@@ -592,87 +571,47 @@ One caution: a single generated `test` with 1,500 checks crashes the compiler wi
 | Commit generated bindings per major and ship them | Reviewable; no generator on the user's machine; same everywhere | **Wrong layouts** for some builds (1.2). About 6.5 MB per major per platform in the repository. Tied to the minor release and options we happened to use. | Rejected |
 | Ship them and refuse on a mismatch | Safe | Refuses assert builds, which are the normal development server | Rejected |
 | Commit names and signatures per major, ship layout facts for common builds, regenerate only the facts on a mismatch | Most of the output is reviewable; clang alone is needed on a mismatch | R15 rules out shipping. Two paths to the same output, and the rarely used one breaks first. Signatures vary by build too (`AssertTransactionIdInAllowableRange` exists only with assertions). | Rejected |
-| **Generate per install, commit an index** | Always matches the server; author headers and macros work the same way; no layout drift | The generator must work on users' machines | **Chosen** |
+| **Generate per install** | Always matches the server; no layout drift | The generator must work on users' machines | **Chosen** |
 
 The generator needs only clang, which Blood needs already. Expect a few seconds, mostly compiling wrappers, once per install.
 
 ```text
-<pgood home>/bindings/<fingerprint>/
-  pgsys/package.blood
-  pgsys/src/<header path>.blood      one file per header: types, constants, functions
-  pgsys/src/{services,globals,oid,nodes,call,selftest}.blood
-  c/<header path>.c                  wrappers
-  c/pgood.h  c/pgood.c               fixed
-  pgapi/                             package.blood and one file per header (07)
-  libpgsys_shims.a
-  model.json                         for 04 and 05
-  report.txt                         everything not bound, and why
+~/.pgood/bindings/<key>/
+  src/*.blood                 the package `pgsys`: raw Postgres, `pgapi` and `pgood`
+  shims.c  pgood.c  pgood.h   the wrappers, and the runtime's C, with their objects
+  layout.h                    what C must agree to (section 10)
+  callbacks.json              hooks, callback tables and parameters that are functions, for the layers of an author
+  index.txt                   every function, struct, field, hook variable and function type of the headers
+  typed.txt                   which functions `pgapi` has in full or in part, and why it leaves out the others
+  report.txt                  what is not in `pgsys` either, and why
 ```
 
-In the repository, `runtime/c` holds `pgood.h` and `pgood.c`, `runtime/pgood` the Blood side of errors, `tool/bindgen/base` the base types, and `rules/api/pg15.txt` to `pg19.txt` the index.
+In the repository, `runtime/c` holds `pgood.h` and `pgood.c`, `runtime/pgood` the Blood side of errors, and `tool/bindgen/base` the base types.
 
-### 9.1 The index
+### 9.1 What changes with a release of Postgres
 
-One sorted line per item, about 30,000 for 18.6, generated from a release-configuration build:
+No index of the API is committed. `rules/contracts.jsonl` has every function of the five majors with its C type and its contract, one on a line, so its diff is the review of a new release (07 section 2.3).
 
-```text
-fn    access/table.h  table_open(Oid relationId, LOCKMODE lockmode) -> Relation  guarded
-rec   utils/rel.h     RelationData.rd_refcnt: int
-macro storage/itemid.h  ItemIdGetOffset(ItemId) -> unsigned  policy
-none  utils/elog.h    errstart  omit: raise errors through pgood
-```
+### 9.2 The key
 
-Sizes and offsets are left out, because they depend on the build. The index has three uses:
-
-1. **Review.** A new minor or a generator change shows up as a readable diff.
-2. **Diagnostics.** When code for 17 names something that exists only in 18, the tool says so: `pgsys.foo was added in 18; gate this with @pg.only(min: 18)`. It can do the same for changed signatures. 06 owns the message.
-3. **Borrowed macro signatures** (7.3).
-
-### 9.2 Fingerprint and regeneration
-
-The key is a hash of: `pg_config` output, the contents of every header clang read, the clang version, the generator version, the rule files and the author's `[bindings]` section. For a quick check, store each header's size and modification time and hash only when one changes.
-
-A change regenerates everything, since extraction takes 2 to 7 s. Then only files whose bytes differ are written and only their wrappers recompiled. One Blood file per header keeps a change local, and Blood's own store handles the rest.
-
-Two projects using the same install share an entry. `[bindings]` options produce a separate one.
-
-```toml
-[bindings]
-headers = ["postgis/liblwgeom.h"]
-include_dirs = ["/usr/include/postgis"]
-macros = { MY_FLAG_IS_SET = "bool (int flags)" }
-```
-
-Symbols from added headers must come from `postgres` or a library the author links; pass 7 checks the first and reports the rest.
+A hash of the install (06, section 5.1), of the tool itself, the runtime and the rules. A change makes everything again, which takes seconds. Two projects that use the same install share an entry.
 
 ## 10. Verification
 
 | Check | When | Catches |
 |---|---|---|
 | `layout.h`: size, alignment, every offset and every bitfield, of C's record and of the struct declared in Blood (6.1) | whenever the wrappers compile | errors in the generator, stale bindings, wrong flags. RAN, all majors |
-| **Type witnesses**: for each function, `_Static_assert(__builtin_types_compatible_p(__typeof__(&table_open), Relation (*)(Oid, LOCKMODE)))`, with the right side printed from **our** type tree | every generation | errors in the type parser, changes in clang's JSON |
-| The same for every field | every generation | same |
 | Full `blood check` of `pgsys` | `tool/bindgen/tests`, all majors | anything unreached by examples. RAN. |
 | Live test: fields, a null, an error, globals, records by value, bitfields, nodes | `tool/bindgen/tests`, every major, dev and release | wire errors. RAN. |
-| Nothrow audit (7.2) | our tests, every major | bad policy entries |
 | Every kind of declaration, in a few lines of C, against the text it should become | `blood test` in `tool/` | mistakes in the generator. RAN. |
 | An invented library's headers, absent and present (3.3.1) | `blood test` in `tool/` | a guessed layout in use; too much or too little left out |
 | Two generations are byte-identical | `blood test` in `tool/` | nondeterminism. RAN. |
 
-The witness check is the answer to an unstable JSON schema: the parser's result is proved against the compiler by a route that does not use the JSON.
+## 11. What 04 and 05 read
 
-## 11. The model file
+They do not parse headers. `callbacks.json` has each hook variable, table of callbacks and parameter that is a function, with its C types and what is known of its contract; `index.txt` has the fields, structs and function types (9). C does not say whether a callback is required. That is inferred (07 section 4.4).
 
-04 and 05 must not parse headers. `model.json` holds, for one install:
-
-- every function-pointer typedef and hook variable with C and Blood parameter types (29, 30, 30, 33 and 37 hook variables in the five majors' server headers)
-- every record with function-pointer fields, in member order, marking which are optional where the rules say so: `IndexAmRoutine`, `TableAmRoutine`, `FdwRoutine`, `TsmRoutine`, `CustomScanMethods`, `OutputPluginCallbacks` and the rest
-- syscache identifiers and catalog struct columns
-- node tags with struct and base
-- wrapper class of every function
-- `DLSUFFIX`, which is `.so` in 15 and `.dylib` from 16 on macOS (RAN: 15 would not load a `.dylib` by base name)
-
-C does not say whether a callback is required. For 05's "missing required member" error, that fact comes from the rules (07 section 3.4).
+`DLSUFFIX` is `.so` in 15 and `.dylib` from 16 on macOS (RAN: 15 would not load a `.dylib` by base name).
 
 ## 12. Platforms
 
@@ -713,29 +652,26 @@ Open:
 | ID | Question | Smallest program | Expected | If not |
 |---|---|---|---|---|
 | BINDINGS-P1 | Does all of this hold on Linux arm64? **Yes**, as on x86-64 (RAN, `tool/linux/run`) | The generator and live test with distribution packages | same results | per-platform fixes in passes 1 and 7; `nm`; one wrapper object per function |
-| BINDINGS-P2 | Is the JSON usable from clang 16 to the newest release? | Pass 3 and the witnesses under each version | witnesses pass | per-version readers, or the parser over `clang -E` |
-| BINDINGS-P3 | Do type witnesses hold for all functions and fields? | Generate them for five majors | no failures | list exceptions; each is a parser bug or a documented C quirk |
-| BINDINGS-P5 | Can one service hold about 3,000 `@c_symbol` functions? | `Builtins` for 18.6; call `int4pl` | builds; unreached names not linked | C table from name to address |
-| BINDINGS-P6 | Do guarded function-pointer callers work? | Call a saved `planner_hook` and one that throws | value or `fails` | hand-written callers for hooks only |
 | BINDINGS-P7 | Does the generator handle flags from GCC-built servers? | `pg_config` from Debian's own, Ubuntu's and RPM packages (PGDG on Debian: yes, RAN) | parses with filtered flags | per-flag denylist |
-| BINDINGS-P9 | Is the C type parser fast and complete in Blood? | `ctype.blood` over all type strings of five majors | under 0.5 s, no failures | cache by string |
+
+P9 is answered: the parser reads all type strings of five majors, and the whole generator takes seconds. Dropped: P2, every version of clang (the reader stops at a key of clang's JSON that it misses, and names it); P3, type witnesses (`layout.h` and the compiler check the wrappers); P5 and P6, which belonged to W12.
 
 ## 14. Work items
 
 | ID | Work | Depends on | Accepted when |
 |---|---|---|---|
 | BINDINGS-W1 | Tests of the generator, in place of the probes | none | `blood test` in `tool/` and `pgood test` in `tool/bindgen/tests` pass on five majors. **Done** on macOS arm64 and Linux x86-64. |
-| BINDINGS-W2 | `install`, `headers`, `clang`, `ast`, `ctype` | none | all declarations of five majors parsed; P2, P3, P9 closed |
-| BINDINGS-W3 | `macros`, `facts` | W2 | classification counts match section 1 or the difference is explained |
-| BINDINGS-W4 | `model`, export check, `model.json` | W2, W3 | holds every item section 11 lists, for five majors |
+| BINDINGS-W2 | Reading headers: installs, discovery, clang, declarations, C types | none | **done**: `blood test` in `tool/headers` passes, and there are bindings of five majors |
+| BINDINGS-W3 | Integer macros, and numbers from C | W2 | **done**: C itself says which macros are integer constants, and those become constants. Other macros are W9 |
+| BINDINGS-W4 | The model, and the check of what the server exports | W2, W3 | **done**, as the files of section 9. `report.txt` names each function that the headers declare and the server does not have |
 | BINDINGS-W5 | Emit types, constants, fields, globals | W4 | `layout.h` compiles on five majors. Done |
-| BINDINGS-W6 | Emit services, Blood functions, C wrappers | W4, RUNTIME-W3 | live test passes on five majors; no unguarded function outside the policy |
-| BINDINGS-W7 | Nodes and casting | W5 | every tag with a struct casts; shared tags compare |
-| BINDINGS-W8 | Nothrow audit of the compiled server and wrappers | W6, RULES-W3 | a test rejects a deliberately wrong nothrow rule |
-| BINDINGS-W9 | Macro wrappers: borrowed, policy, author-supplied | W6, W10 | the `VARATT` family has one signature on all five majors |
-| BINDINGS-W10 | API index and its diff | W4 | adding a minor release yields a reviewable diff |
-| BINDINGS-W11 | Cache, fingerprint, `[bindings]` | W6, TOOLING-6 | changing one header recompiles only its wrappers; switching between assert and release servers never mixes bindings |
-| BINDINGS-W12 | Function-pointer callers, `Builtins` | W6 | P5, P6 closed |
+| BINDINGS-W6 | Emit services, Blood functions, C wrappers | W4, RUNTIME-W3 | **done**: `tool/bindgen/tests` pass on five majors; no function is unguarded but the 12 of 7.2 |
+| BINDINGS-W7 | Nodes and casting | W5 | **done**: every tag with a struct of its own casts; shared tags are compared. There is no `new_node`: set the tag of a zeroed struct |
+| BINDINGS-W8 | Nothrow audit of the compiled server and wrappers | W6, RULES-W3 | **dropped**: the list is 12 names that only the runtime uses. Needed again if authors may add to it |
+| BINDINGS-W9 | Macro wrappers | W6, W10 | **open**: the signature that a newer major has as an inline function serves the older ones, and the common macros without one are listed as in `core.txt`. The `VARATT` family has one signature on all five majors |
+| BINDINGS-W10 | What a new release of Postgres changes | W4 | **done** by the diff of `rules/contracts.jsonl`, which has every function of five majors (9.1) |
+| BINDINGS-W11 | Cache and key | W6, TOOLING-6 | **done**: servers with and without assertions never share bindings. An author's own headers and macros are for the next version |
+| BINDINGS-W12 | Function-pointer callers, `Builtins` | W6 | **dropped**: a previous hook is called by `h.next()`, and an SQL function by name with `cx.function` |
 | BINDINGS-W13 | Linux | W6 | P1, P7 closed on both architectures. x86-64 with PGDG packages passes by hand |
 | BINDINGS-W14 | What is not bound, and why | W10 | `pgood show NAME` knows every name of the headers: it prints the C definition, the reason, and what takes its place (`rules/instead.txt`). **Done** |
 
@@ -747,7 +683,7 @@ Open:
 | X2 | 00 put every bound function in one `Shim` service | There is no such service. Functions go in per-header services, gathered in `Headers` and `Raw`; `pgood.Core` holds the few names of `pgood.c`. |
 | X3 | `pgood check` checked a whole workspace | It names the author's package and glue. |
 | X4 | Some specs passed typed pointers | Section 4 is a rule for every wrapper: addresses cross as `u64`. |
-| X5 | 05 named a C typedef as a Blood type | Glue writes out the `CFn<fn(..)>` type from the model. |
+| X5 | 05 named a C typedef as a Blood type | A callback is a layer for a service (07 section 5.4), so an author does not name its type. |
 
 ### Needed from others
 
@@ -755,15 +691,15 @@ Open:
 |---|---|
 | 02 | The fixed `pgood.h` and `pgood.c` (RUNTIME-W3) |
 | 03 | The varlena operations it wants batched; typed lists |
-| 04 | Its use of `model.json`; `Ffi.symbols` in glue must list exported bodies, because an `@export` name not listed there is refused (RAN) |
+| 04 | `Ffi.symbols` in glue must list exported bodies, because an `@export` name not listed there is refused (RAN) |
 | 07 | Rules for every item; required members of each callback table |
-| 06 | Cache location, `[bindings]` in `pgood.toml`, link flags, version-gate messages built on the index |
+| 06 | Cache location, link flags, version-gate messages |
 
 ## 16. Risks
 
 | Risk | Response |
 |---|---|
-| Clang changes its JSON | Witnesses fail loudly; tests with several versions; the `clang -E` parser as fallback |
+| Clang changes its JSON | The reader stops at a key that it misses; C checks every layout and wrapper |
 | A Postgres minor breaks generation for users | A conflicting header is dropped with a warning; minors are tested as they appear |
 | Raw enums let authors mix them up | Documented; `pgood` uses real enums |
 | `MutPtr` drops `const` | Documented; writing through one is already raw code |
