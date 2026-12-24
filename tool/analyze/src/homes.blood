@@ -94,8 +94,41 @@ priv fn Graph.home_at(g: Graph, hs: Homes, id: u64, i: u64, mut seen: Set<(u64, 
     out
 }
 
-/// Where the new memory in each function's result is. Empty if it returns none.
-pub fn Graph.homes(g: Graph) -> Vec<Vec<Home>> {
+/// The parameters in which each function leaves new memory of the context that was current when it was called.
+priv fn Graph.left_in(g: Graph, hs: Homes) -> Vec<Set<u64>> {
+    let out: Vec<Set<u64>> = [Set.new() for _ in g.functions]
+    let callers: Vec<Vec<u64>> = [[] for _ in g.functions]
+    let queue: Vec<u64> = []
+    for id in 0..g.functions.len() {
+        let f = g.functions[id]
+        for s in f.sites { if !callers[s.to].contains(id) { callers[s.to].push(id) } }
+        for p in f.puts { for v in p.value {
+            if !(v.reach is .Itself | .Inside) { continue }
+            let .Value(at) = v.root else { continue }
+            let .Some(i) = f.site(at) else { continue }
+            let seen: Set<(u64, u64)> = Set.new()
+            if !g.home_at(hs, id, i, mut seen).contains(.Current) { continue }
+            for r in p.place { if r.root is .Param(q) && r.reach is .Itself | .Inside { let _ = out[id].insert(q) } }
+        } }
+        if !out[id].is_empty() { queue.push(id) }
+    }
+    while (try queue.pop()).ok() is .Some(to) {
+        for id in callers[to] {
+            let f = g.functions[id]
+            let news = false
+            for i in 0..f.sites.len() { if f.sites[i].to == to {
+                let seen: Set<(u64, u64)> = Set.new()
+                if !g.current_at(hs, id, i, mut seen).contains(.Current) { continue }
+                for a in f.sites[i].args { if out[to].contains(a.at) { for r in a.made_of { if r.root is .Param(q) && r.reach is .Itself | .Inside && out[id].insert(q) { news = true } } } }
+            } }
+            if news { queue.push(id) }
+        }
+    }
+    out
+}
+
+/// Where the new memory in each function's result is, and the parameters in which it leaves some of the current context. Empty if there is none.
+pub fn Graph.homes(g: Graph) -> (Vec<Vec<Home>>, Vec<Set<u64>>) {
     let hs = Homes { of: [[] for _ in g.functions], held: [f.held() for f in g.functions], before: [g.switches_before(id) for id in 0..g.functions.len()], emptied: Set.new(), given: Set.new(), under: Set.new(), stays: Set.new() }
     for n in IN_GIVEN.split_whitespace() { let _ = hs.given.insert(n.clone()) }
     for n in UNDER.split_whitespace() { let _ = hs.under.insert(n.clone()) }
@@ -134,5 +167,6 @@ pub fn Graph.homes(g: Graph) -> Vec<Vec<Home>> {
         }
         if grown { for c in callers[id] { if !waiting[c] && !fixed.contains(c) { waiting[c] = true; queue.push(c) } } }
     }
-    hs.of.clone()
+    let left = g.left_in(hs)
+    (hs.of.clone(), move left)
 }

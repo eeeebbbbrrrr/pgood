@@ -73,7 +73,13 @@ An answer cites the C files and symbols that were read, and names the C type of 
 ```
 
 - Every key and its values are documented where they are defined, at `Claim`, `ParamClaim`, `CallbackClaim` and `ArgumentClaim` in [`tool/rules/src/contract.blood`](../../tool/rules/src/contract.blood). An empty value is left out.
-- `open` lists what is not known. Such a function is left out of `pgapi`, and the end of `pgapi.blood` lists it with the reason: nothing unknown is passed as NULL without a word. Only how long an argument is kept can stay open, since `Lasting<X>` then asks for one that lasts as long as the process. `notes` lists what is not known but does no harm.
+- `open` lists what is not known. A function with a question about NULL, about what its result is part of, or about what it ends is left out of `pgapi`, and the end of `pgapi.blood` lists it with the reason: nothing unknown is passed as NULL without a word. Three kinds of question do not leave it out, since the types can take the closest form and the comment has an `OPEN` line:
+  - How long an argument is kept. `Lasting<X>` then asks for one that lasts as long as the process. If the function also changes the argument, it takes it as it is, and the line says that a pointer to it stays behind.
+  - What one argument keeps of another, if no loan can say it (3.3), as `CopyFrom` keeps memory of the current context in its `cstate`.
+  - A doubt, which starts with "nobody has read" (`rules.DOUBT`): the analysis found a contract, and also a sign that it may be too lax.
+
+  `notes` lists what is not known but does no harm.
+- **What `pgapi` offers does not go away in silence.** [`names.txt`](../../tool/bindgen/tests/names.txt) has every function and every service of `pgapi` with its majors, as of the last commit, and a test of `tool/bindgen/tests` lists what is gone and what is new. `WRITE_NAMES=1` brings the list up to date, so a name that goes is a line in the diff. Only a contract that is known to be false is a reason for one to go.
 - Reading five majors and holding every claim against every call (`--check`) took 185 s and 2.9 GB, and without the check 225 s on a busy machine (RAN, macOS arm64). It is 5 MB.
 
 ### 2.4 The file of answers
@@ -200,7 +206,16 @@ A callback table is a struct of function pointers that Postgres calls. What ther
 
 and for each member: `required` or `optional`, with evidence; every key of 3.1 and 3.3 with the roles reversed, since here Postgres is the caller; which services exist there (5.7); and `default`, what Postgres does when it is NULL.
 
-C does not mark required members. The evidence is a caller that tests for NULL or does not, or an `Assert` such as those in `GetTableAmRoutine` (VERIFIED, 18.6) and, from 19, `GetIndexAmRoutine` (VERIFIED, 19rc1).
+C does not mark required members. The evidence is a caller that tests for NULL or does not, or an `Assert` such as those in `GetTableAmRoutine` (VERIFIED, 18.6) and, from 19, `GetIndexAmRoutine` (VERIFIED, 19rc1). What a member is follows from four things:
+
+- **`required`**: an error or an `Assert` comes for it alone as soon as the table is loaded, or Postgres calls it without asking and no table in core or contrib leaves it out.
+- **`error`**: Postgres asks, and raises an error if a statement needs it, as for `ExecForeignInsert`.
+- **`optional`**: Postgres asks before each call, at the call or up to four calls further out.
+- **`optional` and open**: something asks for it or leaves it out, and still there is a call that nobody asks before. Most are members that go together: `make_modifytable` asks for `PlanDirectModify`, and `BeginDirectModify` is then called unasked. The comment names the call and the members that are asked for with it.
+
+Each major speaks for itself, with one exception: what is an `error` in one major and `required` in another is `required` in both, so that a layer implements the same service in all. 19 asks for `ambeginscan` when it loads an index, and 18 only when a query scans it. `PG0108` is only for `required`.
+
+A pointer that Postgres copies to another place and calls from there, as `ExecInitSubscriptingRef` does with `sbs_fetch`, is followed to that call. A test at the other place counts only if it comes before a call from there, because the place can be in a union. A parameter of a member or a hook is never NULL if the calls prove it, or if all that core and contrib have there read it without asking and no call is seen to pass NULL. For a `void *` the second does not count: it is what an author gave for later.
 
 ### 3.5 Required state
 
@@ -257,6 +272,7 @@ The claims for 18.6 now differ between the platforms for 22 of 11,019 functions,
 Without more it says that 676 functions of 18.6 change something, most of them true and useless: `index_beginscan` may free the cache that only `spgGetCache` lends. So core decides, as in 4.2:
 
 - **The two calls must be made on the same thing, one after the other, somewhere in core**, or the function changes its own earlier result. The others are listed by `--check` as `unmet` and are not claimed.
+- **Freeing or moving what a member points at always counts**, also where no function of Postgres gives that out: an author can read the member. It counts for the argument itself, and not for what lies further away. `enlargeStringInfo` changes its string by this rule.
 - **What core still uses after the call, or gives to it, is not changed by it.** `systable_recheck_tuple` takes the row. 8 claims fall by this, listed as `held`.
 - A write counts only if the function that returned the result fills that place anew each time. A free always counts. Filling a place that is still zero is not a change.
 
@@ -546,7 +562,7 @@ The C side, one wrapper and one saved pointer per hook an extension uses, is emi
 
 ### 5.5 Callback tables
 
-A table has the form of 5.4. Every such struct in the headers has it: 15 has about 20 and 19 about 25, among them `FdwRoutine`, `IndexAmRoutine`, `TableAmRoutine`, `TsmRoutine`, the custom-scan tables and `OutputPluginCallbacks`. `IndexAmRoutine` gives several services: `IndexAmRoutine_calls` has the members that Postgres calls unasked, and each optional member has its own, such as `IndexAmRoutine_amgettuple_calls`. A table whose members may run without a transaction has them in a service such as `_DestReceiver_calls_anytime`. A layer for one of them needs the others that are required. The author's handler then writes the plain members and has the functions filled in:
+A table has the form of 5.4. Every such struct in the headers has it: 15 has about 20 and 19 about 25, among them `FdwRoutine`, `IndexAmRoutine`, `TableAmRoutine`, `TsmRoutine`, the custom-scan tables and `OutputPluginCallbacks`. `IndexAmRoutine` gives several services: `IndexAmRoutine_calls` has the required members, and each other member has its own, such as `IndexAmRoutine_amgettuple_calls`. A table whose members may run without a transaction has them in a service such as `_DestReceiver_calls_anytime`. A layer for one of them needs the others that are required. The author's handler then writes the plain members and has the functions filled in:
 
 ```blood
 r.write(pgapi.IndexAmRoutine_table.fill(pgsys.IndexAmRoutine { type: pgsys.T_IndexAmRoutine, amstrategies: 1, ..r.read() }))

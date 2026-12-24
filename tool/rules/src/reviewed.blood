@@ -253,6 +253,8 @@ priv fn Answer.replace(a: Answer, mut c: Claim, who: str, mut j: Joined) {
         if s.result == "borrowed" || s.result == "same" { compare(mut j, "from", who, sorted(s.from), sorted(c.from)) }
         c.result = s.result.clone(); c.from = s.from.clone(); c.release = s.release.clone()
     }
+    compare(mut j, "context", who, sorted(s.kept.lookup("(the context)") ?? []), sorted(c.hold_context))
+    compare(mut j, "full", who, "full", if c.open.is_empty() { "full" } else { "partial" })
     c.hold_context = s.kept.lookup("(the context)") ?? []
     c.result_grade = "reviewed"
     let null = if s.result_null != "" { s.result_null.clone() } else { s.null.lookup("result") ?? "" }

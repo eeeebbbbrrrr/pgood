@@ -53,3 +53,6 @@ Rack *rack_copy(const Rack *rack) { Rack *new; if (rack == NULL) return NULL; ne
 Shop *shop_new(Rack *rack, const char *sign, Rack *spare) { Shop *shop = palloc(sizeof(Shop)); shop->rack = rack_copy(rack); shop->sign = sign; shop->spare = spare; return shop; }
 int shop_open(Shop *shop) { return shop->rack->length + (shop->sign ? elsewhere("sign") : 0) + shop->spare->length; }
 int shop_try(void) { Shop *shop = shop_new(NULL, NULL, NULL); return shop->sign != NULL; }
+void rack_more(Rack *rack, int size) { int *more = palloc((rack->length + 1) * sizeof(int)); memcpy(more, rack->sizes, rack->length * sizeof(int)); more[rack->length++] = size; pfree(rack->sizes); rack->sizes = more; }
+void rack_init(Rack *rack, int size) { rack->length = 1; rack->sizes = palloc(sizeof(int)); rack->sizes[0] = size; }
+int rack_make(int size, Rack **out) { Rack *rack; if (size < 0) return -1; rack = palloc(sizeof(Rack)); rack_init(rack, size); *out = rack; return 0; }

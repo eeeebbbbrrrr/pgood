@@ -37,7 +37,7 @@ pub layer SixSubscript: pgapi.SubscriptRoutines_calls needs { pgapi.SubscriptExe
     }
 }
 priv fn state_of(op: pgsys.ExprEvalStep) -> pgsys.SubscriptingRefState needs { pgsys.Raw } { op.d.sbsref.state.read() }
-pub layer SixCheck: pgapi.SubscriptExecSteps_calls needs { pgsys.Raw } {
+pub layer SixCheck: pgapi.SubscriptExecSteps_sbs_check_subscripts_calls needs { pgsys.Raw } {
     fn sbs_check_subscripts(state: pgapi.ExprState, op: pgapi.ExprEvalStep, econtext: pgapi.ExprContext) -> bool fails { pgood.Error } {
         let step = op.raw().read()
         let s = state_of(step)
@@ -46,8 +46,9 @@ pub layer SixCheck: pgapi.SubscriptExecSteps_calls needs { pgsys.Raw } {
         if i < 1 || i > 4 { fail pgood.Error.new(pgsys.ERRCODE_ARRAY_SUBSCRIPT_ERROR, "a six has no element $i") }
         true
     }
-    fn sbs_fetch(state: Option<view pgapi.ExprState>, op: Option<view pgapi.ExprEvalStep>, econtext: Option<view pgapi.ExprContext>) {
-        let .Some(op) = op else { return }
+}
+pub layer SixFetch: pgapi.SubscriptExecSteps_calls needs { pgsys.Raw } {
+    fn sbs_fetch(state: pgapi.ExprState, op: pgapi.ExprEvalStep, econtext: pgapi.ExprContext) {
         let step = op.raw().read()
         let i = state_of(step).upperindex.read().v
         let x = std.ffi.MutPtr.from_raw<i32>(step.resvalue.read().v).read_at(i - 1)

@@ -1,0 +1,21 @@
+/// Kinds of functions about which the code alone says too little. The answers of people show which: inference had no
+/// question about 71 functions of these kinds that people had read as well, and 28 of them were not as strict as they must be; of
+/// the others, one in eight. So whoever calls one is told what nobody has looked at.
+namespace analyze
+
+fn doubt(mut c: rules.Claim) {
+    if !c.open.is_empty() { return }
+    if c.c_type == "void (void)" { c.open.push("${rules.DOUBT}what it does to things that others hold: nothing in its signature shows that"); return }
+    let lasting = c.result != "value" && c.result != "void"
+    for i in 0..c.params.len() {
+        let p = c.params[i]
+        if p.ends != "" { continue }
+        if p.c_type.ends_with("**") { c.open.push("${rules.DOUBT}what ${p.name} leads to afterwards, and how long that lasts") }
+        else if p.c_type == "Datum" || p.c_type.ends_with("void *") {
+            // Somewhere it must have gone: into the result, or into something that the function writes.
+            let elsewhere = lasting
+            for j in 0..c.params.len() { if j != i && c.params[j].written.contains("written") { elsewhere = true } }
+            if elsewhere && p.kept.is_empty() { c.open.push("${rules.DOUBT}whether something keeps what ${p.name} points at") }
+        }
+    }
+}

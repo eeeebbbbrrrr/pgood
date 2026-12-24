@@ -7,17 +7,11 @@ namespace runtime_tests
 pub fn plugin(cb: std.ffi.MutPtr<pgsys.OutputPluginCallbacks>) needs { pgapi.OutputPluginCallbacks_table, pgsys.Raw } {
     cb.write(pgapi.OutputPluginCallbacks_table.fill(cb.read()))
 }
-pub layer Filters: pgapi.OutputPluginCallbacks_calls {
-    fn filter_by_origin_cb(ctx: pgapi.LogicalDecodingContext, origin_id: u16) -> bool { false }
-    fn filter_prepare_cb(ctx: pgapi.LogicalDecodingContext, xid: pgsys.TransactionId, gid: pgapi.CString) -> bool { false }
+pub layer Changes: pgapi.OutputPluginCallbacks_calls {
+    fn begin_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN) { }
+    fn change_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN, relation: pgapi.Relation, change: pgapi.ReorderBufferChange) { }
+    fn commit_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN, commit_lsn: pgsys.XLogRecPtr) { }
 }
-pub layer Ends: pgapi.OutputPluginCallbacks_calls_anytime {
-    fn shutdown_cb(ctx: pgapi.LogicalDecodingContext) { }
-    fn startup_cb(ctx: pgapi.LogicalDecodingContext, opt: pgapi.OutputPluginOptions, is_init: bool) { }
-}
-pub layer Begin: pgapi.OutputPluginCallbacks_begin_cb_calls { fn begin_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN) { } }
-pub layer Change: pgapi.OutputPluginCallbacks_change_cb_calls { fn change_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN, relation: pgapi.Relation, change: pgapi.ReorderBufferChange) { } }
-pub layer Commit: pgapi.OutputPluginCallbacks_commit_cb_calls { fn commit_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN, commit_lsn: pgsys.XLogRecPtr) { } }
 
 @pg.test(conf: "wal_level=logical, output_plugin_libraries=runtime_tests") pub fn decodes_with_a_plugin() needs { pgood.testing.Server } fails { pgood.Error } {
     pgood.testing.Server.run("SELECT pg_create_logical_replication_slot('named', 'runtime_tests', true)")?

@@ -51,8 +51,33 @@ fn Flow.places_of(f: Flow, m: Module, private: Map<str, u64>, mut g: Graph, id: 
 
 fn add_place(mut out: Vec<str>, place: str) { if !out.contains(place) { out.push(place.clone()) } }
 
-/// The places that `instruction`, a load or a store, may access at `address`.
+/// The places that `instruction`, a load or a store, may access at `address`. clang makes one access of two that differ only
+/// in the member, as for `x = assign ? t.set : t.get`, and chooses the address.
 fn Flow.place_at(f: Flow, m: Module, mut g: Graph, instruction: str, address: str) -> Vec<str> {
+    let known = f.one_place(m, mut g, instruction, address)
+    if known != [NOWHERE.clone()] { return known }
+    let ends = f.merged(address)
+    if ends.len() < 2 { return known }
+    let out: Vec<str> = []
+    for a in ends { for p in f.one_place(m, mut g, "", a) { add_place(mut out, p) } }
+    out
+}
+/// What `address` can be, through merges and selections.
+priv fn Flow.merged(f: Flow, address: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    let queue: Vec<str> = [address.clone()]
+    while (try queue.pop()).ok() is .Some(v) {
+        if !seen.insert(v.clone()) { continue }
+        let op = if f.body.definitions.lookup(v) is .Some(at) { op_of(f.body.instructions[at].text).to_owned() } else { "" }
+        if op.starts_with("phi ") { for (_, from) in phi_inputs(op) { queue.push(from.clone()) } }
+        else if op.starts_with("select ") { let args = rules.split_args(op); queue.push(arg_value(args[1])); queue.push(arg_value(args[2])) }
+        else { out.push(v) }
+    }
+    out.sort()
+    out
+}
+priv fn Flow.one_place(f: Flow, m: Module, mut g: Graph, instruction: str, address: str) -> Vec<str> {
     let from = f.body.definitions.lookup(address)
     let args: Vec<str> = if from is .Some(at) && op_of(f.body.instructions[at].text).starts_with("getelementptr ") { [a.clone() for a in rules.split_args(op_of(f.body.instructions[at].text)) if !a.starts_with("!")] } else { [] }
     let member: Option<(str, u64)> = if m.accessed_member(instruction) is .Some((of, offset)) && of != "" { .Some((of, offset)) } else if args.is_empty() { .None } else { m.member_at(args) }
@@ -86,7 +111,8 @@ fn Flow.place_at(f: Flow, m: Module, mut g: Graph, instruction: str, address: st
         else { return [NOWHERE.clone()] }
     }
     offsets.sort()
-    ["n $name $o" for o in offsets]
+    // Only one of them is where that name is, so each comes with the others, for `settled`.
+    ["n $name $o${std.text.join([" $x" for x in offsets if x != o], "")}" for o in offsets]
 }
 
 /// The member that clang names an address after: `%BeginForeignScan12` is `BeginForeignScan`.
@@ -107,12 +133,18 @@ pub struct Links {
     pub reaches: Map<str, Vec<str>> = Map.new()
 }
 
-/// A place in a struct without a tag, under the name of the only struct that has such a member, if there is one.
+/// A place in a struct without a tag, under the name of the only struct that has such a member, if there is one. If clang
+/// merged accesses of several members, the name is that of one, and the others are in the same struct.
 fn settled(place: str, members: Map<str, Vec<str>>) -> str {
     if !place.starts_with("n ") { return place.clone() }
-    let owners = members.lookup(place[2..place.len()].clone()) ?? []
     let words = place.split_whitespace()
-    if owners.len() == 1 { "m ${owners[0]} ${words[2]}" } else { place.clone() }
+    let owners = members.lookup("${words[1]} ${words[2]}") ?? []
+    if owners.len() == 1 { return "m ${owners[0]} ${words[2]}" }
+    if owners.is_empty() { for other in words[3..words.len()] {
+        let near = members.lookup("${words[1]} $other") ?? []
+        if near.len() == 1 { return "m ${near[0]} ${words[2]}" }
+    } }
+    "n ${words[1]} ${words[2]}"
 }
 
 /// Finds what every place that is called through can hold. `members` gives the structs that have a member, by name and
@@ -238,5 +270,6 @@ pub fn Graph.link(mut g: Graph, members: Map<str, Vec<str>>) {
         g.functions[id] = move f
     }
     // Now that every member has its functions, a pointer can be followed through a call through another.
+    for i in 0..g.functions.len() { if !g.functions[i].fills.is_empty() { g.functions[i].fills = [settled(p, members) for p in g.functions[i].fills] } }
     g.links_found = g.links(members)
 }

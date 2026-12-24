@@ -1,0 +1,80 @@
+/// Nothing leaves `pgapi` without a word. `names.txt` has the functions and the services of `pgapi` as they were at the last
+/// commit, each with its majors, and this compares them with what the generator makes now.
+namespace bindgen_tests
+
+/// The functions that an author calls and the services that a layer fulfills or a function needs. The parts of a long service
+/// have names of their own, which nobody writes.
+fn names_of(text: str) -> Vec<str> {
+    let out = [n.clone() for n in heads(text).keys_view()]
+    for l in text.lines() {
+        let start = if l.starts_with("pub service ") { 12 } else if l.starts_with("pub extern service ") { 19 } else { continue }
+        let name = l[start..l.find(" {") ?? l.len()].trim().clone()
+        let words = name.split("_")
+        if (std.num.parse_u64(words[words.len() - 1]) ?? 0) > 0 { continue }
+        out.push("service $name")
+    }
+    out.sort()
+    out
+}
+
+/// Whether Postgres has here what `name` is made from: a function, or for a service a hook, a struct or its member.
+fn is_bound(name: str, bound: Set<str>) -> bool {
+    if bound.contains(name) { return true }
+    let ends = if name.starts_with("service ") { "_calls _calls_anytime _table _hook" } else { "_from_none _any _or_back" }
+    ends.split_whitespace().any({ e => name.ends_with(e) && bound.contains(name[0..name.len() - e.len()].clone()) })
+}
+
+test "what pgapi offered at the last commit is still there" {
+    provide { std.sys.Host } {
+        let root = "../../../../../.."
+        let list = "$root/tool/bindgen/tests/names.txt"
+        let own = "${pgsys.PG_MAJORVERSION_NUM}"
+        let made_at = made("$root", pgsys.PG_MAJORVERSION_NUM.to_u64())?
+        let index = std.sys.Fs.read_text("$made_at/../index.txt")?
+        // What this machine does not have cannot be missed: some of it is only for one system, or only in a newer minor.
+        let bound: Set<str> = Set.new()
+        for l in index.lines() {
+            let f = l.split("\t")
+            if f.len() < 3 { continue }
+            if f[0] == "fn" { bound.insert(f[1].clone()) }
+            bound.insert("service ${if f[0] == "field" { f[1].replace(".", "_") } else { f[1].clone() }}")
+        }
+        // The headers here have another C type than the one whose contract is known.
+        for l in std.sys.Fs.read_text("$made_at/../report.txt")?.lines() {
+            if l.contains(": its contract is for ") && !l.contains("another major fits") { bound.remove(l[0..l.find(":") ?? 0].clone()) }
+        }
+        for l in std.sys.Fs.read_text("$made_at/../typed.txt")?.lines() {
+            if l.ends_with(": the server does not export it") { bound.remove("service ${l[0..l.find(":") ?? 0]}") }
+        }
+        let majors: Map<str, str> = Map.new()
+        for l in std.sys.Fs.read_text("$list")?.lines() { let at = l.find(": ") ?? continue; majors.insert(l[0..at].clone(), l[at + 1..l.len()].clone()) }
+        let here: Set<str> = Set.new()
+        let new: Vec<str> = []
+        for n in names_of(module(made_at)?) {
+            here.insert(n.clone())
+            if !(majors.lookup(n) ?? "").contains(" $own") { new.push(n.clone()) }
+        }
+        let gone: Vec<str> = []
+        for n in majors.keys_view() {
+            if (majors.lookup(n) ?? "").contains(" $own") && !here.contains(n) && is_bound(n, bound) { gone.push(n.clone()) }
+        }
+        gone.sort()
+        if std.sys.Env.var("WRITE_NAMES") is .Some(_) {
+            for n in gone { majors.insert(n.clone(), (majors.lookup(n) ?? "").replace(" $own", "")) }
+            for n in new {
+                let of = majors.lookup(n) ?? ""
+                let all = [m for m in 15u64..100 if "$m" == own || of.contains(" $m")]
+                majors.insert(n.clone(), std.text.join([" $m" for m in all], ""))
+            }
+            let lines = ["$n:${majors.lookup(n) ?? ""}\n" for n in majors.keys_view() if majors.lookup(n) != .Some("")]
+            lines.sort()
+            std.sys.write_text("$list", std.text.join(lines, ""))?
+            return
+        }
+        for n in gone { std.sys.Stdio.eprintln("no longer in pgapi: $n") }
+        for n in new { std.sys.Stdio.eprintln("not in names.txt: $n") }
+        assert here.len() > 5000
+        assert gone.is_empty()
+        assert new.is_empty()
+    }
+}

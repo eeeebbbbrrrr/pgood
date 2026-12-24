@@ -40,3 +40,7 @@ typedef struct Shop { Rack *rack; const char *sign; Rack *spare; } Shop;
 extern Shop *shop_new(Rack *rack, const char *sign, Rack *spare);
 extern int shop_open(Shop *shop);
 extern Rack *rack_copy(const Rack *rack);
+/* The first moves the sizes. The second leaves new ones in the rack, and the third leaves a new rack where it is told to. */
+extern void rack_more(Rack *rack, int size);
+extern void rack_init(Rack *rack, int size);
+extern int rack_make(int size, Rack **out);

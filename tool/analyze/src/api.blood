@@ -416,6 +416,10 @@ priv fn Graph.claim_param(g: Graph, c: Contracts, h: Habits, t: Ties, id: u64, p
         if null == "never" && grade != .Proved && kept_from == .Nobody && t.unsure[id][p] != "" && t.unsure[id][p] != REFUSED && f.uses[p].tested { grade = .Strict; out.null_grade = "strict"; claim.notes.push("whether ${out.name} can be NULL: it is tested on one path, and on another ${t.unsure[id][p]}") }
         if kept_from != .Nobody && null == "never" && grade != .Proved && (n.nulls[p] > 0 || f.uses[p].tested) { claim.notes.push("whether ${out.name} can be NULL: it is stored ${g.stored_in(t.later.because[id][p], kept_from)}${if n.nulls[p] > 0 { ", though Postgres itself passes NULL" } else { "" }}") }
         if n.unseen[p] && null == "never" && grade == .Strict { claim.notes.push("whether ${out.name} can be NULL: some callers always pass the same, and clang leaves that out") }
+        if c.left[id].contains(p) && out.ends == "" {
+            if c_type.ends_with("**") { claim.open.push("${rules.DOUBT}how long what it leaves in ${out.name} lasts: that is in the memory context that was current") } else { claim.hold_context.push(out.name.clone()) }
+        }
+        if f.puts.any({ x => x.place.any({ r => r.root == Root.Param(p) && r.reach == .Itself }) && x.value.any({ v => v.root is .Value(at) && v.reach == .Itself && f.site(at) is .Some(i) && c.acquires[f.sites[i].to] }) }) { claim.open.push("who gives back what it leaves in ${out.name}") }
         if c_type.contains("(*)") { claim.open.push("the callback ${out.name}") }
         out.written = if f.uses[p].written { if f.uses[p].read { "read and written" } else { "written" } } else { "" }
     }

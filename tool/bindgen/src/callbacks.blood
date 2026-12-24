@@ -234,6 +234,7 @@ fn Module.callback(mut m: Module, s: Install, h: headers.Model, f: headers.Facts
     let wire = if result == "" { "" } else { wire_of(result) }
     if result != "" && wire == "" { return "it gives a $c_result by value" }
     let back = if result == "" { "" } else { to_wire(result, "r_") }
+    if k.needed == "error" { notes.push("Without it, Postgres raises an error when it wants to call it.") }
     if k.result == "ignored" { notes.push("Postgres does not look at its result.") }
     o.core = result.clone()
     if result.starts_with("std.ffi.MutPtr<") && k.result != "value" {

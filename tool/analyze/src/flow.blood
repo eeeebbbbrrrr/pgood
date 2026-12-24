@@ -883,6 +883,18 @@ pub fn Flow.works_without(f: Flow, value: str) -> bool {
     false
 }
 
+/// Whether the object that `address` is in was given to a function of an extension before, or came out of one as a Datum.
+fn Flow.just_filled(f: Flow, before: u64, address: str) -> bool {
+    for r in f.roots(address) {
+        if r.root is .Value(at) && f.body.instructions[at].text.contains(" call i64 ") { return true }
+        for at in 0..before {
+            let .Some(call) = parse_call(f.body.instructions[at].text) else { continue }
+            if call.callee is .Indirect && call.args.any({ a => f.roots(arg_value(a)).any({ x => x.root == r.root && x.reach == .Itself && !(x.root is .Constant | .Static | .Null) }) }) { return true }
+        }
+    }
+    false
+}
+
 /// Whether `value` is compared with NULL.
 fn Flow.compared(f: Flow, value: str) -> bool {
     (f.users.lookup(value) ?? []).any({ at => let op = op_of(f.body.instructions[at].text); (op.starts_with("icmp eq ptr ") || op.starts_with("icmp ne ptr ")) && op.contains(", null") })

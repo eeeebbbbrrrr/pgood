@@ -61,6 +61,7 @@ pub fn settle(mut all: Vec<rules.Contracts>) -> Vec<(u64, u64)> {
         let n = agree(mut all[i].claims, claims, modes)
         out.push((n, agree_callbacks(mut all[i].callbacks, callbacks)))
     }
+    for i in 0..all.len() { for j in 0..all[i].claims.len() { doubt(mut all[i].claims[j]) } }
     out
 }
 

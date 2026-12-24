@@ -674,7 +674,7 @@ priv fn most_common(words: Vec<str>) -> str {
     best
 }
 
-priv fn Function.place(f: Function, line: u64) -> str { "${f.file}:$line ${f.name}" }
+priv fn Function.place(f: Function, line: u64) -> str { if line == 0 { "${f.file} ${f.name}" } else { "${f.file}:$line ${f.name}" } }
 
 /// Works out the contract of every callback.
 pub fn Graph.callback_claims(g: Graph, c: Contracts, h: Habits, v: Verdicts, callbacks: Vec<Callback>, structs: Set<str>) -> Vec<rules.CallbackClaim> {
@@ -685,10 +685,12 @@ pub fn Graph.callback_claims(g: Graph, c: Contracts, h: Habits, v: Verdicts, cal
         for p in g.functions[id].places_called { let known = nodes.remove(p) ?? []; known.push(id); nodes.insert(p.clone(), move known) }
         if !g.functions[id].outside { for i in 0..g.functions[id].asked.len() { let p = g.functions[id].asked[i].place.clone(); let known = asked.remove(p) ?? []; known.push((id, i)); asked.insert(p, move known) } }
     }
-    [g.callback_claim(c, h, v, sc, nodes, asked, x, structs) for x in callbacks]
+    let members: Map<str, str> = Map.new()
+    for x in callbacks { if x.kind == "member" { members.insert(x.place.clone(), x.member.clone()) } }
+    [g.callback_claim(c, h, v, sc, nodes, asked, members, x, structs) for x in callbacks]
 }
 
-priv fn Graph.callback_claim(g: Graph, c: Contracts, h: Habits, v: Verdicts, sc: Scene, nodes: Map<str, Vec<u64>>, asked: Map<str, Vec<(u64, u64)>>, x: Callback, structs: Set<str>) -> rules.CallbackClaim {
+priv fn Graph.callback_claim(g: Graph, c: Contracts, h: Habits, v: Verdicts, sc: Scene, nodes: Map<str, Vec<u64>>, asked: Map<str, Vec<(u64, u64)>>, members: Map<str, str>, x: Callback, structs: Set<str>) -> rules.CallbackClaim {
     let (result, types) = rules.split_type(x.c_type)
     let k = rules.CallbackClaim { callback: x.name.clone(), kind: x.kind.clone(), header: x.header.clone(), c_type: x.c_type.clone(), result: "open", state: "open", critical: "open", interrupts_held: "open", lwlocks_held: "open", error: "open" }
     // Everywhere that the callback gets to.
@@ -718,7 +720,7 @@ priv fn Graph.callback_claim(g: Graph, c: Contracts, h: Habits, v: Verdicts, sc:
         let name = most_common([if p < g.functions[id].params.len() && g.functions[id].params.len() == types.len() { g.functions[id].params[p].clone() } else { "" } for id in implementations])
         k.params.push(rules.ArgumentClaim { name: if name == "" { "arg$p" } else { name }, c_type: types[p].clone() })
     }
-    g.claim_needed(c, x, calls, asked, places, mut k)
+    g.claim_needed(sc, c, x, calls, asked, members, places, mut k)
     if x.kind == "hook" {
         for d in defaults.items_view() { k.default = g.functions[d].name.clone() }
         if defaults.is_empty() && (asked.lookup(x.place) ?? []).any({ a => g.functions[a.0].asked[a.1].works && calls.any({ s => s.0 == a.0 }) }) { k.without = "work" }
@@ -743,26 +745,69 @@ priv fn Graph.callback_claim(g: Graph, c: Contracts, h: Habits, v: Verdicts, sc:
 }
 
 /// Whether an extension must supply it.
-priv fn Graph.claim_needed(g: Graph, c: Contracts, x: Callback, calls: Vec<(u64, u64)>, asked: Map<str, Vec<(u64, u64)>>, places: Vec<str>, mut k: rules.CallbackClaim) {
+priv fn Graph.claim_needed(g: Graph, sc: Scene, c: Contracts, x: Callback, calls: Vec<(u64, u64)>, asked: Map<str, Vec<(u64, u64)>>, members: Map<str, str>, places: Vec<str>, mut k: rules.CallbackClaim) {
     if x.kind == "hook" { return }
-    let (goes, fails, asserts) = (false, false, false)
-    let left_out = (g.links_found.into.lookup(x.place) ?? []).contains(NOTHING)
+    let (goes, fails, asserts, at_once) = (false, false, false, false)
+    let left_out = (g.links_found.into.lookup(x.place) ?? []).contains(NOTHING) || g.omitted(x.place)
     for p in places {
+        // Where the pointer is only copied to, a test counts if it comes before a call from there. The place can be in a
+        // union, and the test about something else.
+        if p != x.place && !calls.any({ s => g.asked_before(sc, s.0, s.1, p, 0) }) { continue }
         for (id, i) in asked.lookup(p) ?? [] {
+            if g.functions[id].asked[i].loads && g.functions[id].asked[i].then is .Fails | .Asserts { at_once = true }
             match g.functions[id].asked[i].then { .Goes | .Instead(_) => goes = true, .Fails => fails = true, .Asserts => asserts = true, .Unasked => {} }
         }
     }
+    // A function that gets the pointer as an argument, and calls it, may ask first: `index_reloptions` asserts `amoptions`.
+    if x.kind == "member" { for (id, _) in calls { for p in places {
+        if !p.starts_with("p $id ") { continue }
+        let q = std.num.parse_u64(p.split_whitespace()[2]) ?? continue
+        if q >= g.functions[id].uses.len() { continue }
+        let u = g.functions[id].uses[q]
+        if u.asserted { asserts = true } else if u.refused { fails = true } else if u.tested && !u.needed { goes = true }
+    } } }
     if x.of is .Some(id) {
         let p = std.num.parse_u64(x.place.split_whitespace()[2]) ?? 0
         if c.counts[id].nulls[p] > 0 { left_out = true }
         if p < g.functions[id].uses.len() && g.functions[id].uses[p].tested { if g.functions[id].uses[p].needed { asserts = true } else { goes = true } }
     }
-    let unguarded = calls.any({ s => !g.functions[s.0].sites[s.1].guarded })
-    let answer = if goes && fails { ("error", "proved") } else if goes && unguarded { ("required", "strict") } else if goes { ("optional", "proved") } else if left_out && !fails { ("required", "strict") } else if asserts { ("required", "proved") } else if fails { ("error", "proved") }
-        else if calls.is_empty() { ("required", "strict") } else if unguarded { ("required", "proved") } else { ("required", "strict") }
+    let blind = [s for s in calls if !g.asked_before(sc, s.0, s.1, x.place, 0)]
+    let answer = if at_once { ("required", "proved") } else if fails && (goes || left_out || !asserts) { ("error", "proved") }
+        else if goes || left_out { ("optional", if blind.is_empty() && !calls.is_empty() { "proved" } else { "strict" }) }
+        else if calls.is_empty() { ("optional", "strict") } else if asserts { ("required", "proved") } else if !blind.is_empty() { ("required", "shown") } else { ("optional", "proved") }
     k.needed = answer.0.clone()
     k.needed_grade = answer.1.clone()
-    if k.needed_grade == "strict" { k.open.push(if left_out { "when it may be missing: core leaves it out somewhere, but no call asks whether it is there" } else if goes { "whether it may be missing: some calls ask, others do not" } else { "whether it may be missing" }) }
+    if k.needed_grade != "strict" { return }
+    k.open.push(if calls.is_empty() { "whether it may be missing: no call was found" } else { "when it may be missing: Postgres calls it without asking at ${g.functions[blind[0].0].place(g.functions[blind[0].0].sites[blind[0].1].line)}${g.asks_with(x, members)}" })
+}
+
+/// The other members of the table that a function asks for when it asks for this one, if they are few: they go together.
+priv fn Graph.asks_with(g: Graph, x: Callback, members: Map<str, str>) -> str {
+    let words = x.place.split_whitespace()
+    if words.len() != 3 { return "" }
+    let table = "m ${words[1]} "
+    for f in g.functions {
+        if !f.asked.any({ a => a.place == x.place && a.then is .Goes }) { continue }
+        let with: Vec<str> = []
+        for a in f.asked { if a.place != x.place && a.place.starts_with(table) && a.then is .Goes { if members.lookup(a.place) is .Some(n) { if !with.contains(n) { with.push(n) } } } }
+        if !with.is_empty() && with.len() < 5 { return ", and ${f.name} asks for it together with ${std.text.join(with, ", ")}" }
+    }
+    ""
+}
+
+/// Whether every way to this call asks whether there is something at `place`, a few calls further out at most.
+priv fn Graph.asked_before(g: Graph, sc: Scene, id: u64, at: u64, place: str, depth: u64) -> bool {
+    let s = g.functions[id].sites[at]
+    if s.guarded && depth == 0 || s.tested.contains(place) { return true }
+    let up: view Vec<(u64, u64)> = sc.callers[id]
+    depth < 3 && !up.is_empty() && up.all({ x => g.asked_before(sc, x.0, x.1, place, depth + 1) })
+}
+/// Whether some function that fills in such a table leaves this member out. It fills in several, or it would only be adding one.
+priv fn Graph.omitted(g: Graph, place: str) -> bool {
+    let words = place.split_whitespace()
+    if words.len() != 3 { return false }
+    let table = "m ${words[1]} "
+    g.functions.any({ f => f.fills.len() > 2 && !f.fills.contains(place) && [1u8 for p in f.fills if p.starts_with(table)].len() > 2 })
 }
 
 /// Whether a call is made inside a transaction, or while one is taken down. With `somehow` it is enough that it can be.
@@ -993,7 +1038,10 @@ priv fn Graph.claim_arguments(g: Graph, c: Contracts, h: Habits, sc: Scene, x: C
         for id in same { if c.needed[id][p] { relying += 1 } else if g.functions[id].uses[p].tested { testing += 1 } }
         // A NULL that comes from farther away may come on a path that never gets here.
         let here = lined.any({ l => l.2.find_index({ q => q == .Some(p) }) is .Some(a) && { let s = g.functions[l.0].sites[l.1]; s.args.any({ y => y.at == a && (y.constant == "null" || y.nulls.contains(.Constant)) }) } })
-        let (word, grade) = if null == .Maybe && !here && relying > 0 { ("maybe", "strict") } else if lined.is_empty() || null == .Unknown { if relying >= ENOUGH && testing == 0 { ("never", "shown") } else if testing > 0 && relying == 0 { ("maybe", "shown") } else { ("maybe", "strict") } } else if null == .Never { ("never", "proved") } else { ("maybe", if here { "proved" } else { "shown" }) }
+        // All that core and contrib have there would crash with NULL. A `void *` is what an author gave for later, and what is
+        // called through a parameter is for the caller to feed: there it says nothing about others.
+        let all_rely = relying > 0 && relying == same.len() && x.kind != "parameter" && !types[p].contains("void *")
+        let (word, grade) = if null != .Never && !here && all_rely { ("never", "shown") } else if null == .Maybe && !here && relying > 0 { ("maybe", "strict") } else if lined.is_empty() || null == .Unknown { if relying >= ENOUGH && testing == 0 { ("never", "shown") } else if testing > 0 && relying == 0 { ("maybe", "shown") } else { ("maybe", "strict") } } else if null == .Never { ("never", "proved") } else { ("maybe", if here { "proved" } else { "shown" }) }
         // What the author gave is the author's to know.
         if out.given_as != "" { k.params[p] = move out; continue }
         out.null = word.clone()

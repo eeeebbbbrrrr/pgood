@@ -49,8 +49,18 @@ pub fn agree_callbacks(mut claims: Vec<rules.CallbackClaim>, others: Vec<Vec<rul
         settle_open(mut k, "whether it may raise an error", k.error_grade == "strict")
         if k.needed != "" {
             let needs: Vec<(str, str)> = [(c.needed.clone(), c.needed_grade.clone()) for c in same]
-            for word in ["optional", "error", "required"] { if with_evidence(needs, word) > 0 && k.needed != word { k.needed = word.clone(); k.needed_grade = "shown" } }
-            if needs.any({ n => n.1 != "strict" }) { for about in ["whether it may be missing", "when it may be missing"] { settle_open(mut k, about, false) } }
+            // What a version shows for itself holds there. But a member without which a statement fails in one version and the
+            // table does not load in another is required in both, so that a layer has the same service everywhere.
+            if mine.needed == "error" && with_evidence(needs, "required") > 0 { k.needed = "required"; k.needed_grade = "shown" } else if mine.open.any({ o => o.starts_with("whether it may be missing") }) {
+                for word in ["optional", "error", "required"] { if with_evidence(needs, word) > 0 { k.needed = word.clone(); k.needed_grade = "shown" } }
+                if with_evidence(needs, k.needed) > 0 { settle_open(mut k, "whether it may be missing", false) }
+            } else if mine.needed == "required" && mine.needed_grade == "shown" {
+                // Called without asking, but some table does without it, or something asks further out.
+                for c in same { if k.needed == "required" && c.needed == "optional" && !c.open.any({ o => o.starts_with("whether it may be missing") }) {
+                    k.needed = "optional"; k.needed_grade = "strict"
+                    k.open.push("when it may be missing: another version shows that it can be, and this one calls it at ${if mine.called_at.is_empty() { "some place" } else { mine.called_at[0].clone() }}")
+                } }
+            }
         }
         for p in 0..k.params.len() {
             let a = k.params[p].clone()

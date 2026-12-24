@@ -6,21 +6,15 @@ namespace changes
 @pg.export(name: "_PG_output_plugin_init", type: "LogicalOutputPluginInit")
 pub fn plugin(table: std.ffi.MutPtr<pgsys.OutputPluginCallbacks>) needs { pgapi.OutputPluginCallbacks_table, pgsys.Raw } { table.write(pgapi.OutputPluginCallbacks_table.fill(table.read())) }
 
-pub layer Plugin: pgapi.OutputPluginCallbacks_calls_anytime needs { pgsys.Raw } {
+pub layer Start: pgapi.OutputPluginCallbacks_startup_cb_calls needs { pgsys.Raw } {
     fn startup_cb(ctx: pgapi.LogicalDecodingContext, opt: pgapi.OutputPluginOptions, is_init: bool) fails { pgood.Error } {
         opt.raw().write(pgsys.OutputPluginOptions { output_type: pgsys.OUTPUT_PLUGIN_TEXTUAL_OUTPUT, receive_rewrites: false })
     }
-    fn shutdown_cb(ctx: pgapi.LogicalDecodingContext) fails { pgood.Error } {}
-}
-pub layer Begin: pgapi.OutputPluginCallbacks_begin_cb_calls { fn begin_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN) fails { pgood.Error } {} }
-pub layer Commit: pgapi.OutputPluginCallbacks_commit_cb_calls { fn commit_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN, commit_lsn: pgsys.XLogRecPtr) fails { pgood.Error } {} }
-
-pub layer Filter: pgapi.OutputPluginCallbacks_calls {
-    fn filter_by_origin_cb(ctx: pgapi.LogicalDecodingContext, origin_id: u16) -> bool fails { pgood.Error } { false }
-    fn filter_prepare_cb(ctx: pgapi.LogicalDecodingContext, xid: pgsys.TransactionId, gid: pgapi.CString) -> bool fails { pgood.Error } { true }
 }
 
-pub layer Each: pgapi.OutputPluginCallbacks_change_cb_calls needs { pgapi.Transaction, pgapi.Backend, pgapi.Fields, pgood.Mem, pgsys.Raw } {
+pub layer Each: pgapi.OutputPluginCallbacks_calls needs { pgapi.Transaction, pgapi.Backend, pgapi.Fields, pgood.Mem, pgsys.Raw } {
+    fn begin_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN) fails { pgood.Error } {}
+    fn commit_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN, commit_lsn: pgsys.XLogRecPtr) fails { pgood.Error } {}
     fn change_cb(ctx: pgapi.LogicalDecodingContext, txn: pgapi.ReorderBufferTXN, relation: pgapi.Relation, change: pgapi.ReorderBufferChange) fails { pgood.Error } {
         let c = change.get()
         let (old, new) = (tuple(c.data.tp.oldtuple), tuple(c.data.tp.newtuple))

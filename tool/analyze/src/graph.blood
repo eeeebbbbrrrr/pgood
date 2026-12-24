@@ -92,12 +92,14 @@ pub struct CallSite {
     pub guarded: bool = false
     /// For a call through a pointer: it is read from a global variable, and not from an object that was handed in.
     pub from_global: bool = false
+    /// The places of function pointers that are known not to be NULL here.
+    pub tested: Vec<str> = []
     pub without: Without = .Unasked
 }
 
 /// Someone reads a function pointer from `place` and asks whether it is NULL. `instead` is the function that is called then.
-/// `works`: something is called only then.
-pub struct Asked { pub place: str, pub then: Without, pub instead: Option<u64>, pub works: bool, pub line: u64 }
+/// `works`: something is called only then. `loads`: every run asks, just after the object was filled in by an extension.
+pub struct Asked { pub place: str, pub then: Without, pub instead: Option<u64>, pub works: bool, pub loads: bool, pub line: u64 }
 
 /// Argument `at`: what it is made of. `constant` is its text if it is a constant.
 /// `gives` lists the places that a function pointer in it may come from, as in `linked.blood`.
@@ -389,6 +391,7 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
     let (idle, mistakes) = flow.refused(reports)
     f.refused = move idle
     f.mistakes = move mistakes
+    let tested: Vec<(str, str)> = []
     for at in 0..flow.body.instructions.len() {
         let step = flow.body.instructions[at]
         if flow.wrote(m, mut g, at, empties) is .Some(w) { f.wrote.push(w.clone()) }
@@ -403,12 +406,14 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
             }
             if arg_value(sides[0]) == "null" { for place in into { if place != NOWHERE { g.put_into(place, NOTHING) } } }
         } else if step.text.contains(" = load ptr, ") && defined_value(step.text) is .Some(name) && (flow.zero.contains(name) || flow.compared(name)) {
-            for place in flow.place_at(m, mut g, step.text, arg_value(rules.split_args(op_of(step.text).to_owned())[1])) {
+            let text_of_address = arg_value(rules.split_args(op_of(step.text).to_owned())[1])
+            for place in flow.place_at(m, mut g, step.text, text_of_address) {
                 if place == NOWHERE { continue }
+                tested.push((place.clone(), name.clone()))
                 // Whoever only keeps the answer goes on without the function.
                 let then = if flow.zero.contains(name) { flow.without(name, flow.called_shape(name)) } else { Without.Goes }
                 let instead: Option<u64> = if then is .Instead(at) && parse_call(flow.body.instructions[at].text) is .Some(call) && call.callee is .Named(callee) { .Some(g.resolve(private, callee)) } else { .None }
-                f.asked.push(Asked { place: place.clone(), then, instead, works: flow.works_without(name), line: m.line_of(step.text) })
+                f.asked.push(Asked { place: place.clone(), then, instead, works: flow.works_without(name), loads: always[flow.block_of[at]] && flow.just_filled(at, text_of_address), line: m.line_of(step.text) })
             }
         }
         if parse_call(step.text) is .Some(call) {
@@ -442,7 +447,7 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
                 let gives: Vec<str> = if call.args[i].starts_with("ptr ") { [p.clone() for p in flow.places_of(m, private, mut g, id, value) if p != NOWHERE && !p.starts_with("p ")] } else { [] }
                 if !made_of.is_empty() || !gives.is_empty() || !nulls.is_empty() || !numbers.is_empty() || local { args.push(SiteArg { given: i, at: i, numbers: move numbers, made_of: move made_of, constant: "", gives: move gives, nulls: move nulls, spots: if call.args[i].starts_with("ptr ") || call.args[i].starts_with("i64 ") { flow.spots(m, mut g, value) } else { [] }, fills: flow.fills(at, value, empties), local, is_not: flow.is_not(value, at), if_given: flow.is_if_given(value) }) }
             }
-            f.sites.push(CallSite { at, to, line: m.line_of(step.text), always: always[flow.block_of[at]], args: move args, fate: flow.fate(at), names: if call.callee is .Named(callee) { copies.lookup(callee) ?? [] } else { [] }, copy_nulls: if call.callee is .Named(callee) { nulls.lookup(callee) ?? 0 } else { 0 }, guarded: call.through != "" && flow.guarded(call.through, flow.block_of[at]), from_global: call.through != "" && { let from = flow.roots(call.through); from.any({ x => x.root is .Global | .Static }) && !from.any({ x => x.root is .Param(_) | .Local || x.root is .Value(_) && x.reach is .Inside | .Loaded }) }, without: if call.through != "" && defined_value(step.text) is .Some(name) { flow.without(name, "") } else { .Unasked } })
+            f.sites.push(CallSite { at, to, line: m.line_of(step.text), always: always[flow.block_of[at]], args: move args, fate: flow.fate(at), names: if call.callee is .Named(callee) { copies.lookup(callee) ?? [] } else { [] }, copy_nulls: if call.callee is .Named(callee) { nulls.lookup(callee) ?? 0 } else { 0 }, guarded: call.through != "" && (flow.guarded(call.through, flow.block_of[at]) || flow.nulls_at(call.through, at).is_empty()), from_global: call.through != "" && { let from = flow.roots(call.through); from.any({ x => x.root is .Global | .Static }) && !from.any({ x => x.root is .Param(_) | .Local || x.root is .Value(_) && x.reach is .Inside | .Loaded }) }, without: if call.through != "" && defined_value(step.text) is .Some(name) { flow.without(name, "") } else { .Unasked } })
         } else if step.text.starts_with("  store ptr %") || step.text.starts_with("  store i64 %") || step.text.starts_with("  store i32 %") {
             let args = rules.split_args(step.text)
             let value = flow.roots(arg_value(args[0]))
@@ -456,6 +461,11 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
         } else if step.text.starts_with("  ret ") && !step.text.starts_with("  ret void") {
             for r in flow.roots(arg_value(rules.split_args(step.text)[0])) { if !f.result.contains(r) { f.result.push(r) } }
         }
+    }
+    if tested.is_empty() { return }
+    for i in 0..f.sites.len() {
+        let block = flow.block_of[f.sites[i].at]
+        f.sites[i].tested = [place.clone() for (place, name) in tested if flow.guarded(name, block)]
     }
 }
 

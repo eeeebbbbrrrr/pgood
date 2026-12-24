@@ -25,6 +25,9 @@ pub struct ParamClaim {
     @std.Json(omit_empty: true) pub changes: Option<bool> = .None
 }
 
+/// An open question that starts so keeps nobody from calling the function: its comment asks it.
+pub const DOUBT: str = "nobody has read "
+
 @derive(std.Json)
 pub struct Claim {
     /// In a file: the majors that all of this holds for.

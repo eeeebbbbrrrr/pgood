@@ -30,3 +30,9 @@ extern void register_tidy(TidyCallback callback, void *arg);
 typedef void (*LastCallback) (int code);
 extern void at_last(LastCallback function);
 extern void last_words(void);
+/* A step holds one of a table's functions, or something else at the same place: a test of that is none of the function. */
+typedef struct Climber { int kind; int (*up) (Tree *tree); int (*down) (Tree *tree); int (*rest) (Tree *tree); } Climber;
+typedef struct Step { int what; union { int (*go) (Tree *tree); Tree *rest; } d; } Step;
+extern void step_choose(const Climber *climber, int up, Step *step);
+extern int step_take(Step *step, Tree *tree);
+extern int climber_rests(const Climber *climber, Tree *tree);

@@ -78,6 +78,8 @@ pub struct Contracts {
     pub snapshot_steps: Vec<Option<u64>>
     /// Where the new memory is that each function returns.
     pub homes: Vec<Vec<Home>>
+    /// The parameters in which it leaves new memory of the current context.
+    pub left: Vec<Set<u64>>
     /// Functions that may run code behind a pointer, so what they need is not known.
     pub open_ended: Vec<bool>
     pub uses: Map<(u64, u64), Use>
@@ -112,7 +114,8 @@ pub fn Graph.contracts(mut g: Graph) -> Contracts {
     let disposals = g.disposals()
     g.cancel(mut disposals)
     let (keeps, shared, linked, inside) = g.keeps()
-    let c = Contracts { keeps: move keeps, shared: move shared, linked: move linked, inside: move inside, acquires: g.acquires(disposals), nulls: g.null_results(), made: move made, disposals: move disposals, counts: [], transaction: g.need(["IsTransactionState()"], true), steps: g.steps_to_need("IsTransactionState()", true), snapshot: g.need(["ActiveSnapshotSet()", "HaveRegisteredOrActiveSnapshot()"], false), snapshot_steps: g.steps_to_need("Snapshot", false), open_ended: g.open_ended(), homes: g.homes(), uses: Map.new(), needed: g.needed() }
+    let (homes, left) = g.homes()
+    let c = Contracts { left: move left, keeps: move keeps, shared: move shared, linked: move linked, inside: move inside, acquires: g.acquires(disposals), nulls: g.null_results(), made: move made, disposals: move disposals, counts: [], transaction: g.need(["IsTransactionState()"], true), steps: g.steps_to_need("IsTransactionState()", true), snapshot: g.need(["ActiveSnapshotSet()", "HaveRegisteredOrActiveSnapshot()"], false), snapshot_steps: g.steps_to_need("Snapshot", false), open_ended: g.open_ended(), homes: move homes, uses: Map.new(), needed: g.needed() }
     c.uses = g.argument_uses()
     c.counts = g.count(c)
     c

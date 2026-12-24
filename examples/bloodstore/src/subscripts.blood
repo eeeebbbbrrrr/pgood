@@ -27,16 +27,7 @@ fn wrong_at(p: std.ffi.MutPtr<pgsys.ParseState>, e: std.ffi.MutPtr<pgsys.Node>, 
 }
 
 pub layer Steps: pgapi.SubscriptExecSteps_calls needs { pgsys.Raw, pgood.Mem } {
-    /// Whether there is anything to do.
-    fn sbs_check_subscripts(state: pgapi.ExprState, op: pgapi.ExprEvalStep, econtext: pgapi.ExprContext) -> bool fails { pgood.Error } {
-        let (step, s) = opened_step(op)
-        if !s.upperindexnull.read() { return true }
-        if s.isassignment { fail pgood.Error.new(pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, "bloodstore subscript in assignment must not be null") }
-        step.resnull.write(true)
-        false
-    }
-    fn sbs_fetch(state: Option<view pgapi.ExprState>, op: Option<view pgapi.ExprEvalStep>, econtext: Option<view pgapi.ExprContext>) fails { pgood.Error } {
-        let .Some(op) = op else { return }
+    fn sbs_fetch(state: pgapi.ExprState, op: pgapi.ExprEvalStep, econtext: pgapi.ExprContext) fails { pgood.Error } {
         let ((step, s), here) = (opened_step(op), pgood.here())
         let cx = here.cx()
         match value_of(cx, Store.stored_from_datum(cx, step.resvalue.read())?, pgood.Text.from_datum(cx, s.upperindex.read()).as_str()?)? {
@@ -45,10 +36,20 @@ pub layer Steps: pgapi.SubscriptExecSteps_calls needs { pgsys.Raw, pgood.Mem } {
         }
     }
 }
+/// Postgres does without this one if it is not there.
+pub layer Check: pgapi.SubscriptExecSteps_sbs_check_subscripts_calls needs { pgsys.Raw, pgood.Mem } {
+    /// Whether there is anything to do.
+    fn sbs_check_subscripts(state: pgapi.ExprState, op: pgapi.ExprEvalStep, econtext: pgapi.ExprContext) -> bool fails { pgood.Error } {
+        let (step, s) = opened_step(op)
+        if !s.upperindexnull.read() { return true }
+        if s.isassignment { fail pgood.Error.new(pgsys.ERRCODE_NULL_VALUE_NOT_ALLOWED, "bloodstore subscript in assignment must not be null") }
+        step.resnull.write(true)
+        false
+    }
+}
 pub layer Assign: pgapi.SubscriptExecSteps_sbs_assign_calls needs { pgsys.Raw, pgood.Mem } {
     /// A map that is NULL becomes one with this pair.
-    fn sbs_assign(state: Option<view pgapi.ExprState>, op: Option<view pgapi.ExprEvalStep>, econtext: Option<view pgapi.ExprContext>) fails { pgood.Error } {
-        let .Some(op) = op else { return }
+    fn sbs_assign(state: pgapi.ExprState, op: pgapi.ExprEvalStep, econtext: pgapi.ExprContext) fails { pgood.Error } {
         let ((step, s), here) = (opened_step(op), pgood.here())
         let cx = here.cx()
         let value: Option<view str> = if s.replacenull { .None } else { .Some(pgood.Text.from_datum(cx, s.replacevalue).as_str()?) }

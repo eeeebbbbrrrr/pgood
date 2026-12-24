@@ -107,12 +107,15 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
     if types.len() != below.params.len() || types.len() != c.params.len() { m.leave(c.function, "its parameters are not those of the headers"); return }
     // Nobody knows how long these are kept, so they have to last as long as the backend. A function does anyway.
     let lasting: Vec<str> = []
+    // Those that it also changes cannot be asked to last, so its comment says it.
+    let kept_open: Vec<str> = []
     for i in 0..types.len() {
         let a = c.params[i]
         if !c.open.contains("how long ${a.name} is kept") { continue }
-        if below.params[i].starts_with("std.ffi.CFn<") || s.is_thing(a, types[i], below.params[i]) && a.changes is .None && a.filled == "" && !s.plan.is_single(s.names.kind(types[i])) { lasting.push(a.name.clone()) }
+        if a.changes is .Some(true) && s.is_thing(a, types[i], below.params[i]) { kept_open.push(a.name.clone()) }
+        else if below.params[i].starts_with("std.ffi.CFn<") || s.is_thing(a, types[i], below.params[i]) && a.changes is .None && a.filled == "" && !s.plan.is_single(s.names.kind(types[i])) { lasting.push(a.name.clone()) }
     }
-    let problems = [o.clone() for o in c.open if !lasting.any({ m => o == "how long $m is kept" })]
+    let problems = [o.clone() for o in c.open if !o.starts_with(rules.DOUBT) && !lasting.any({ m => o == "how long $m is kept" }) && !kept_open.any({ m => o == "how long $m is kept" })]
     // What an object is filled with may live in the scan that it came from.
     let object = if c.params.find_index({ a => a.filled == "object" }) is .Some(i) { c.params[i].name.clone() } else { "result" }
     // Who keeps what from now on, and what of that no type can say.
@@ -289,6 +292,7 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
     if borrows && o.core.starts_with("view ") && o.lenders.is_empty() { m.leave(c.function, "nothing says what its result is part of"); return }
 
     for x in lasting { o.about.push("    /// OPEN: how long it keeps $x.\n") }
+    for x in kept_open { o.about.push("    /// OPEN: it keeps a pointer to $x, which it also changes, and nobody has read for how long.\n") }
     // Two things that point at each other, as the head of a list and what is in it, cannot both borrow. The first argument is the one that borrows then.
     let ordered: Vec<(str, str)> = [(a.clone(), b.clone()) for (a, b) in loans if o.place(a) < o.place(b)]
     for (a, b) in loans { if o.place(a) >= o.place(b) { ordered.push((a.clone(), b.clone())) } }
@@ -298,12 +302,16 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
         if line != "" && !moded && ends_moded == "" && !reaches(o.loans, b, a) { o.loans.push((a.clone(), b.clone())) }
         else if line != "" && reaches(o.loans, b, a) { unchecked.push("$a points at $b from now on, as $b does at $a") }
         else if o.arguments.any({ x => x.name == b && x.typ.contains("Lasting<") }) {}
-        else if c.read == .Some(true) { unchecked.push("$a points at ${if b == "cx" { "memory of cx" } else { b.clone() }} from now on") }
-        else { m.leave(c.function, "$b is kept in $a"); return }
+        else {
+            let what = if b == "cx" { "memory of cx" } else { b.clone() }
+            if c.read == .Some(true) { unchecked.push("$a points at $what from now on") }
+            else { o.about.push("    /// OPEN: $a keeps a pointer to $what for as long as $a lasts, and no type here says so. Nobody has read it.\n") }
+        }
     }
     if !o.loans.is_empty() && c.read != .Some(true) { o.is_bare = true; o.about.push("    /// Whoever calls it answers for this: nobody has read yet what its arguments keep after the call. What the types say of it was inferred.\n") }
     if is_raw { o.is_bare = true; if c.bare == "" { o.about.push("    /// Whoever calls it answers for this: ${known.raw}\n") } }
     for n in c.notes { o.about.push("    /// OPEN: $n.\n") }
+    for q in c.open { if q.starts_with(rules.DOUBT) { o.about.push("    /// OPEN: $q.\n") } }
     for u in unchecked { o.about.push("    /// Not checked: $u.\n") }
     if o.about == "" { m.full += 1 } else { m.partial += 1 }
     // Nobody owns such a thing, so no type can say that this is the only handle.

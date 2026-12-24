@@ -137,6 +137,9 @@ fn	coat_sizes	int (int, int *, int *)	extern	ties.h
 fn	shop_new	Shop *(Rack *, const char *, Rack *)	extern	ties.h
 fn	shop_open	int (Shop *)	extern	ties.h
 fn	rack_copy	Rack *(const Rack *)	extern	ties.h
+fn	rack_more	void (Rack *, int)	extern	ties.h
+fn	rack_init	void (Rack *, int)	extern	ties.h
+fn	rack_make	int (int, Rack **)	extern	ties.h
 fn	coat_run	int (const char *, int)	extern	ties.h
 fn	coat_kept	Rack *(Rack *)	extern	ties.h
 fn	coat_run_once	int (const char *)	extern	ties.h
@@ -146,3 +149,9 @@ fn	coat_as_number	int (const Coat *, const char *)	extern	ties.h
 field	Chain.length	0
 field	Coat.pockets	0
 field	Pocket.size	0
+field	Climber.up	8	int (*)(Tree *)
+field	Climber.down	16	int (*)(Tree *)
+fn	step_choose	void (const Climber *, int, Step *)	extern	callbacks.h
+fn	step_take	int (Step *, Tree *)	extern	callbacks.h
+field	Climber.rest	24	int (*)(Tree *)
+fn	climber_rests	int (const Climber *, Tree *)	extern	callbacks.h
