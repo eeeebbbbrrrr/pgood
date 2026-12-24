@@ -166,7 +166,7 @@ priv fn Glue.add(mut g: Glue, i: source.Export) fails { source.Problem } {
 /// Whether what a parameter of this type lends is still there when Blood has returned: it lies in Postgres's memory.
 priv fn Owns.outlasts(o: Owns, typ: str) -> bool {
     let t = unviewed(inside(typ, "Option<", ">") ?? typ)
-    t == "str" || t == "[u8]" || t == "pgood.Context" || by_value(t).is_some() || handle(t).is_some() || o.in_pieces(t).is_some() || o.form(t) is .Some(.Laid { .. })
+    t == "str" || t == "[u8]" || t == "pgood.Context" || t == COLLATION || by_value(t).is_some() || handle(t).is_some() || o.in_pieces(t).is_some() || o.form(t) is .Some(.Laid { .. })
 }
 /// The parameters of an author's function: `params` and `types` of the export, in Blood and in C, `gives` and `before` what C
 /// passes, `args` what Blood calls the function with, `setup` what it does before. `nulls`: the parameters that must not be
@@ -199,6 +199,11 @@ pub fn Glue.passed(mut g: Glue, space: str, all: Vec<source.Param>, from: u64, s
         if typ == CALL {
             out.params.push("f_: u64"); out.types.push("uint64"); out.gives.push("(uint64) fcinfo")
             out.args.push("std.ffi.MutPtr.from_raw(f_)")
+            continue
+        }
+        if typ == COLLATION {
+            if !out.params.contains("collation_: u32") { out.params.push("collation_: u32"); out.types.push("Oid"); out.gives.push("PG_GET_COLLATION()") }
+            out.args.push("pgood.Collation { oid: pgsys.Oid { v: collation_ } }")
             continue
         }
         if p.mode == .Mut { fail unfit(p.span, source.OWN_COPY) }

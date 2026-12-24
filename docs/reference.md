@@ -149,6 +149,12 @@ All that `pgood` itself offers. A `?` behind a signature says that the call can 
 - `ByteaBuilder.len(b: ByteaBuilder) -> u64`: Its length in bytes so far.
 - `ByteaBuilder.finish(move b: ByteaBuilder) -> Bytea`: The finished value, which is not copied again.
 
+**`pgood.Collation`** As a parameter of a function, a set or an aggregate it is no argument in SQL. `oid` is 0 if Postgres could not decide, or if no argument has a type with a collation. For a function of SQL: `f.collated(c.oid)`.
+
+- `oid: pgsys.Oid`
+- `Collation.database() -> Collation`: That of the database, for a place where Postgres gives none, such as a trigger.
+- `Collation.compare(move c: Collation, a: view str, b: view str) -> i32` ?: Below, equal to or above 0, as `<`, `=` and `>` of SQL have it. Texts with other bytes can be equal, if the collation is not deterministic. If Postgres could not decide on a collation, this is its error 42P22.
+
 ## Numbers
 
 **`pgood.Numeric`** A `numeric` as Postgres passed it: a handle, which costs nothing to pass on.

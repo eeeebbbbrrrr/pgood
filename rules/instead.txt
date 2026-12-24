@@ -48,8 +48,8 @@ unconstify unvolatize	Nothing: a pointer has no `const` in Blood.
 qsort	`v.sort_by { a, b => .. }`.
 MemSet MemSetAligned MemSetLoop MemSetTest	`cx.zeroed<T>()?` for memory that is 0 from the start.
 XL_ROUTINE	A layer for each function of the table. See docs/callbacks.md.
-PG_GET_COLLATION	Nothing yet: `f.collated(oid)` calls a function of SQL with a collation that you name.
-PG_GET_OPCLASS_OPTIONS PG_HAS_OPCLASS_OPTIONS	Nothing yet.
+PG_GET_COLLATION	A parameter `c: pgood.Collation`, which SQL does not see: `c.oid`, and `c.compare(a, b)?` for two texts.
+PG_GET_OPCLASS_OPTIONS PG_HAS_OPCLASS_OPTIONS	`pgsys.get_fn_opclass_options(f)?` and `pgsys.has_fn_opclass_options(f)?`, where `f` is `call.read().flinfo` of a parameter `call: std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>`. `siglen` in examples/bloodstore/src/gist.blood does it.
 TRACE_POSTGRESQL_*	Nothing: they are the marks of DTrace in Postgres itself.
 AssertPointerAlignment AssertVariableIsOfTypeMacro	Nothing: Blood checks types itself.
 PG_WINDOW_OBJECT	`@pg.fn(window)`.

@@ -7,7 +7,7 @@ priv const SECTIONS: str = """
     Memory, and values made in it: Context Child
     Errors: Error sqlstate bad_input recover discard c_text set_null
     Messages: notice warning info debug log logs Level
-    Text and bytes: Text Varchar BpChar Name Bytea TextBuilder ByteaBuilder
+    Text and bytes: Text Varchar BpChar Name Bytea TextBuilder ByteaBuilder Collation
     Numbers: Numeric Digits OwnedNumeric
     Dates and times: Date Time Timestamp TimestampTz Interval
     Arrays: Array NewArray Elements Extent

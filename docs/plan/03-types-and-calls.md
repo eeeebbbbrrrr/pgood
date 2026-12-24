@@ -719,7 +719,7 @@ A trait of our own with a hasher in Blood was planned, `StableHash`. Postgres's 
 
 Version 1 only. 04 owns the entry point. Two things here:
 
-- **Collation.** `pgood.CallSite` (02) exposes `collation() -> Oid`. A function with a text argument that compares or folds case should pass it to the function of Postgres's that does so, such as `varstr_cmp`. Blood's `str` order is by bytes, which is the `C` collation. `pgood check` warns when a non-`C`-safe operator class is built from `str` order.
+- **Collation.** A parameter `c: pgood.Collation` is no argument in SQL, like a `Context`. It holds `fncollation` of the call, for a function, a set, and each function of an aggregate. `c.compare(a, b)?` is `varstr_cmp`, so the order, equality under a collation that is not deterministic, and the error when Postgres could not decide are its own. `f.collated(c.oid)` passes it on. A trigger is called without one. Blood's `str` order is by bytes, which is the `C` collation.
 - **Context.** `cx` is the per-call context, short-lived. Do not free into it.
 
 ### 10.2 Defaults, named and variadic arguments
@@ -1076,7 +1076,7 @@ Order: W1, W2, W3, W4 first. They unblock 04's glue and 05's SPI.
 | From | What |
 |---|---|
 | 01 | `NullableDatum`; a generated include header that covers `varatt.h` and `tuplestore.h` per major; `typlen`, `typalign` and OIDs of built-in types as constants; the nothrow class for the varlena macros |
-| 02 | `Held<T>`, `Cache`, `Session`; the callback entry point; collation and expression types of a call, which are not built |
+| 02 | `Held<T>`, `Cache`, `Session`; the callback entry point; expression types of a call, which `pgood.Any` reads |
 | 04 | The extended `Pass` set; `@pg.series`, `@pg.type(flat \| packed)`, `trust_domain`, `space:`, `@pg.other`; generated impls of `Labels`, `FromRow` and `IntoRow`; the `<ext>_drop_state` export |
 | 05 | Syscache invalidation for enums and functions; SPI rows and slots use `FromCell` |
 | 06 | Copy counters in test builds; databases in three encodings; value generators for every type in 7.1 |

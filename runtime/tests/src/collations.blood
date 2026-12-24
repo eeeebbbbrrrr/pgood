@@ -1,0 +1,72 @@
+/// The collation of a call: what Postgres's own operators do with it is what these functions must do.
+namespace runtime_tests
+
+@pg.fn(immutable, parallel_safe) pub fn text_order(a: view str, c: pgood.Collation, b: view str) -> i32 needs { pgood.Mem } fails { pgood.Error } {
+    let n = c.compare(a, b)?
+    if n < 0 { -1 } else if n > 0 { 1 } else { 0 }
+}
+@pg.fn(immutable) pub fn collation_of(a: Option<view str>, c: pgood.Collation) -> pgsys.Oid { c.oid }
+@pg.fn pub fn collation_of_nothing(c: pgood.Collation) -> pgsys.Oid { c.oid }
+@pg.fn pub fn upper_by(cx: pgood.Context, s: view str, c: pgood.Collation) -> Option<pgood.Text> from { cx } needs { pgood.Mem } fails { pgood.Error } { cx.function("upper(text)")?.collated(c.oid).call((s,))? }
+/// The words of `s` in order.
+@pg.fn pub fn sorted_words(s: view str, c: pgood.Collation, row: str -> () fails E) needs { pgood.Mem } fails { pgood.Error, E } {
+    let words: Vec<str> = s.to_owned().split(" ")
+    for i in 1..words.len() {
+        let at = i
+        while at > 0 && c.compare(words[at - 1], words[at])? > 0 { words.swap(at - 1, at); at -= 1 }
+    }
+    for w in words { row(w)? }
+}
+
+@pg.aggregate(name: "last_text") pub struct LastText { best: Option<str> }
+pub fn LastText.start() -> LastText { LastText { best: .None } }
+pub fn LastText.step(mut s: LastText, x: view str, c: pgood.Collation) needs { pgood.Mem } fails { pgood.Error } {
+    let later = match s.best { .Some(b) => c.compare(x, b)? > 0, .None => true }
+    if later { s.best = .Some(x.to_owned()) }
+}
+pub fn LastText.finish(s: LastText, c: pgood.Collation) -> Option<str> { match s.best { .Some(b) => .Some("$b ${c.oid.v != 0}"), .None => .None } }
+
+/// A trigger is given no collation, and names one.
+@pg.trigger pub fn in_order(t: pgapi.TriggerData) needs { pgood.Mem } fails { pgood.Error } {
+    if pgood.Collation.database().compare("a", "b")? >= 0 { fail pgood.Error.new(pgsys.ERRCODE_INTERNAL_ERROR, "a comes after b") }
+}
+
+/// Two of ICU, the second of which is not deterministic. False if this Postgres was built without ICU, as 15 is by default.
+priv fn has_icu() -> bool needs { pgood.testing.Server } fails { pgood.Error } {
+    if pgood.testing.Server.value("select count(*) > 0 from pg_collation where collprovider = 'i'")? != "t" { return false }
+    pgood.testing.Server.run("create collation und (provider = icu, locale = 'und'); create collation no_case (provider = icu, locale = 'und-u-ks-level2', deterministic = false)")?
+    true
+}
+
+@pg.test pub fn texts_are_compared_as_in_sql() needs { pgood.testing.Server } fails { pgood.Error } {
+    let icu = has_icu()?
+    let words = "with w(x) as (select unnest(array['', 'a', 'A', 'b', 'B', 'ab', 'é', 'e', 'f', 'z', 'Z', 'straße', 'strasse', '日本', repeat('x', 3000), repeat('x', 3000) || 'y']))"
+    for c in ["\"C\"", "\"default\"", "und", "no_case"] {
+        if !icu && c.byte(0) != '"' { continue }
+        assert pgood.testing.Server.value("$words select count(*) from w v, w where text_order(v.x, w.x collate $c) is distinct from case when v.x < w.x collate $c then -1 when v.x > w.x collate $c then 1 else 0 end")? == "0"
+    }
+    // They differ, or the test above says little.
+    if icu { assert pgood.testing.Server.value("select concat(text_order('a', 'B' collate \"C\"), text_order('a', 'B' collate und), text_order('a', 'A' collate und), text_order('a', 'A' collate no_case))")? == "1-1-10" }
+}
+@pg.test pub fn a_call_has_the_collation_that_postgres_found() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("select collation_of('a' collate \"C\") = '\"C\"'::regcollation and collation_of(null) = '\"default\"'::regcollation and collation_of_nothing() = 0")? == "t"
+    assert pgood.testing.Server.value("select upper_by('straße é' collate \"C\") = upper('straße é' collate \"C\")")? == "t"
+    // An index calls with that of its column.
+    assert pgood.testing.Server.value("create temp table t (x text collate \"C\"); create index on t (collation_of(x)); insert into t values ('a'); set local enable_seqscan = off; select count(*) from t where collation_of(x) = '\"C\"'::regcollation")? == "1"
+}
+@pg.test pub fn sets_and_aggregates_have_it() needs { pgood.testing.Server } fails { pgood.Error } {
+    let both: Vec<(str, str, str)> = [("\"C\"", "B a c", "a true")]
+    if has_icu()? { both.push(("und", "a B c", "B true")) }
+    for (c, words, last) in both {
+        assert pgood.testing.Server.value("select string_agg(w, ' ') from sorted_words('c B a' collate $c) w")? == words
+        assert pgood.testing.Server.value("select last_text(x collate $c) from unnest(array['B', 'a']) x")? == last
+    }
+}
+@pg.test pub fn a_trigger_names_one() needs { pgood.testing.Server } fails { pgood.Error } {
+    assert pgood.testing.Server.value("create temp table t (x int); create trigger o before insert on t for each row execute function in_order(); insert into t values (1); select count(*) from t")? == "1"
+}
+@pg.test pub fn no_collation_is_the_error_of_postgres() needs { pgood.testing.Server } fails { pgood.Error } {
+    let from = "from (values ('a' collate \"C\", 'b' collate \"POSIX\")) v(x, y)"
+    let (ours, theirs) = (pgood.testing.Server.error("select text_order(x, y) $from")?, pgood.testing.Server.error("select x < y $from")?)
+    assert ours.sqlstate() == "42P22" && ours.sqlstate() == theirs.sqlstate() && ours.message == theirs.message && ours.hint == theirs.hint
+}

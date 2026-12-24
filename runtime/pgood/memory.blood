@@ -47,6 +47,8 @@ pub service Mem {
     fn kept_function(cx: Context, home: u64, name: view str) -> Function from { cx } fails { Error };
     fn passed(cx: Context, c: Cell) -> Option<u64> fails { Error };
     fn called(f: Function, types: [i32], words: [u64], nulls: [bool], returns: i32) -> Option<u64> fails { Error };
+    // What collation.blood uses.
+    fn text_order(a: view str, b: view str, collation: pgsys.Oid) -> i32 fails { Error };
     // What any.blood uses.
     fn type_name(oid: u32) -> str fails { Error };
     fn text_of_any(cx: Context, oid: u32, d: u64) -> view str from { cx } fails { Error };
@@ -302,6 +304,14 @@ pub layer Mem.Live: Mem needs { pgsys.Raw } {
         let was = entered(cx)
         defer left(was)
         Contents { d: sql2(pgsys.F_ROUND_NUMERIC_INT4, a.d, decimals.to_i64().to_u64())?, at: cx }
+    }
+    fn text_order(a: view str, b: view str, collation: pgsys.Oid) -> i32 fails { Error } {
+        let ((p, n), (q, m)) = (to_server(a)?, to_server(b)?)
+        let order = pgsys.varstr_cmp(std.ffi.MutPtr.from_raw(p), n.to_i32(), std.ffi.MutPtr.from_raw(q), m.to_i32(), collation)?
+        // What the conversion made, in a database that is not UTF-8. A sort compares often.
+        if p != address_of<u8>(a) { pgsys.pfree(std.ffi.MutPtr.from_raw(p))? }
+        if q != address_of<u8>(b) { pgsys.pfree(std.ffi.MutPtr.from_raw(q))? }
+        order
     }
     fn numeric_order(a: Contents, b: Contents) -> i32 fails { Error } { sql2(pgsys.F_NUMERIC_CMP, a.d, b.d)?.to_u32().to_i32() }
     fn bound(b: [u8], from: u64, s: Shape) -> (Word, u64) { bound_at(b, from, s) }

@@ -57,7 +57,7 @@ pub fn priced(cx: pgood.Context, amount: f64, currency: view str) -> Option<f64>
 - **The result** is an `Option`, because any function can return NULL. Its type says what you expect. If it, or an argument, is not of the type that the function has, that is an error which names both.
 - **Arrays** go in and out as `pgood.Array<T>`. One that you make is `a.finish()` of `cx.new_array`.
 - A `STRICT` function is not called for a NULL, as in SQL.
-- `f.collated(oid)` calls it with another collation than the database's.
+- `f.collated(oid)` calls it with another collation than the database's. That of the call you are in is `c.oid`, with a [`c: pgood.Collation`](functions.md#text-and-other-long-values).
 - Whether the user may call the function is not asked. Ask with `pgapi.Backend.object_aclcheck`, which is `pg_proc_aclcheck` on 15, if the name comes from the user.
 - Functions that return sets, aggregates, procedures, and arguments or results of types that you made need a query: `pgapi.Transaction.SPI_execute`.
 

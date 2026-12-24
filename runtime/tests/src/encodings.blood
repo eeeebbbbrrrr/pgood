@@ -26,6 +26,13 @@ pub fn text_is_converted_both_ways(cx: pgood.Context) needs { pgood.Mem, pgsys.R
     let (stored, back) = within_encoding(pgsys.PG_SQL_ASCII) { round_trip(cx, "é")? }?
     assert stored == [195u8, 169u8] && back == "é"
 }
+/// In Latin 2 the first of them is less, and in UTF-8 it is not.
+@pg.test(leaks: "a trap skips what puts the encoding back")
+pub fn texts_are_compared_in_the_encoding_of_the_server() needs { pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+    let c = pgood.Collation { oid: pgsys.Oid { v: pgsys.C_COLLATION_OID.to_u32() } }
+    assert within_encoding(pgsys.PG_LATIN2) { c.compare("Ą", "Á")? }? < 0
+    assert c.compare("Ą", "Á")? > 0
+}
 @pg.test(sqlstate: "22P05", error: "has no equivalent in encoding", leaks: "a trap skips what puts the encoding back")
 pub fn a_character_that_the_server_does_not_have(cx: pgood.Context) needs { pgood.Mem, pgsys.Raw } fails { pgood.Error } {
     let _ = within_encoding(pgsys.PG_LATIN1) { round_trip(cx, "漢")? }?

@@ -105,6 +105,9 @@ pub fn stored_alike(sql: Type, wanted: str) -> bool {
 /// The call itself, for what no parameter stands for. It is no argument in SQL.
 priv const CALL: str = "std.ffi.MutPtr<pgsys.FunctionCallInfoBaseData>"
 
+/// The collation of the call. It is no argument in SQL either.
+priv const COLLATION: str = "pgood.Collation"
+
 /// One parameter. `c` and `gives` are the types and the values of what C passes, `abi` the types that Blood sees.
 /// `sql` is `.None` for a context, which is no argument in SQL.
 pub struct Taken {
@@ -126,7 +129,7 @@ priv fn fixed_length(t: str) -> Option<(str, i32)> {
 pub fn Owns.taken(o: Owns, typ: str, n: u64, strict: bool, keep: bool) -> Option<Taken> {
     if typ == "pgood.Context" { return .Some(Taken { value: "cx_" }) }
     if typ == "pgapi.MemoryContext" { return .Some(Taken { value: "pgapi.MemoryContext.lent(cx_, cx_.raw())" }) }
-    if kept_type(typ).is_some() || typ == CALL { return .Some(Taken {}) }          // Glue.passed knows more
+    if kept_type(typ).is_some() || typ == CALL || typ == COLLATION { return .Some(Taken {}) }          // Glue.passed knows more
     let own = inside(typ, "Option<", ">")
     let t = unviewed(own ?? typ)
     if t.starts_with("Option<") { return .None }

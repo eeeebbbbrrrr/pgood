@@ -151,6 +151,22 @@ pub fn day_of(cx: pgood.Context, mut found: pgood.Cache<pgood.Functions>, t: pgo
 
 `pgood.Bytea`, `pgood.Varchar`, `pgood.BpChar` and `pgood.Name` are handles too. A function that uses a handle `needs { pgood.Mem }`.
 
+**The order of texts** depends on the collation. `<` in Blood compares bytes, which is the collation `"C"`. For the order that the caller of your function has, take a `pgood.Collation`. SQL does not see that parameter: Postgres finds the collation from the arguments, a `COLLATE` in the query, or the column of an index.
+
+```blood
+/// The one that comes later in the alphabet.
+@pg.fn(immutable, parallel_safe)
+pub fn later_word(a: view str, b: view str, c: pgood.Collation) -> str needs { pgood.Mem } fails { pgood.Error } {
+    if c.compare(a, b)? >= 0 { a.to_owned() } else { b.to_owned() }
+}
+```
+
+```sql
+select later_word('a', 'B' collate "C"), later_word('a', 'B' collate "en-x-icu");
+```
+
+`compare` agrees with `<`, `=` and `>` of SQL, also where a collation calls different texts equal. If two arguments have different collations and the query does not choose, it fails as they do, with 42P22. `c.oid` is for functions of Postgres, such as `f.collated(c.oid)`. The functions of a set and of an aggregate can take one too. A trigger is given none, so it names one: `pgood.Collation.database()`.
+
 ## A type of your own
 
 Write what a value looks like to a function that reads it: numbers, `view str` for text, and `[T]` for a list. Beside it, write the struct that owns the same fields, which is what a function makes. In SQL they are one type.

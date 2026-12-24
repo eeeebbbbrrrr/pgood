@@ -1,0 +1,18 @@
+/// The collation of a call: by which rules texts are compared and changed to upper case. Postgres finds it from the arguments, a
+/// `COLLATE` in the query, or the column of an index:
+///
+///     @pg.fn(immutable, parallel_safe)
+///     pub fn later(a: view str, b: view str, c: pgood.Collation) -> str needs { pgood.Mem } fails { pgood.Error } {
+///         if c.compare(a, b)? >= 0 { a.to_owned() } else { b.to_owned() }
+///     }
+namespace pgood
+
+/// As a parameter of a function, a set or an aggregate it is no argument in SQL. `oid` is 0 if Postgres could not decide, or if
+/// no argument has a type with a collation. For a function of SQL: `f.collated(c.oid)`.
+@derive(Copy) pub struct Collation { pub oid: pgsys.Oid }
+
+/// That of the database, for a place where Postgres gives none, such as a trigger.
+pub fn Collation.database() -> Collation { Collation { oid: pgsys.Oid { v: pgsys.DEFAULT_COLLATION_OID.to_u32() } } }
+/// Below, equal to or above 0, as `<`, `=` and `>` of SQL have it. Texts with other bytes can be equal, if the collation is not
+/// deterministic. If Postgres could not decide on a collation, this is its error 42P22.
+pub fn Collation.compare(move c: Collation, a: view str, b: view str) -> i32 needs { Mem } fails { Error } { Mem.text_order(a, b, c.oid)? }
