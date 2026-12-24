@@ -14,8 +14,12 @@ test "a test that this major does not have did not pass" {
     assert r.contains("server   1 passed, 1 not for pg16   0.0 s")
 }
 test "what blood test says about ordinary tests" {
-    let p = pure_of("{\"route\":\"q\",\"choices\":[{\"name\":\"a.good\",\"refusal\":\"\",\"observation\":{\"engine\":\"native\",\"stop\":\"Complete\",\"detail\":\"\"}},{\"name\":\"a.bad\",\"refusal\":\"\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"1 != 2\\n\"}},{\"name\":\"a.wrong\",\"refusal\":\"does not check\",\"observation\":null}],\"picked\":3,\"executed\":2,\"cached\":1,\"passed\":1,\"failed\":1,\"skipped\":0,\"refused\":1}")?
+    let p = pure_of("{\"route\":\"q\",\"choices\":[{\"name\":\"a.good\",\"refusal\":\"\",\"observation\":{\"engine\":\"native\",\"stop\":\"Complete\",\"detail\":\"\"}},{\"name\":\"a.bad\",\"refusal\":\"\",\"observation\":{\"stop\":\"Failed\",\"detail\":\"1 != 2\\n\"}},{\"name\":\"a.wrong\",\"refusal\":\"does not check\",\"observation\":null}],\"refusals\":[],\"cached\":1,\"passed\":1,\"skipped\":0,\"ok\":false}")?
     assert p == Pure { passed: 1, cached: 1, skipped: 0, failed: [("a.bad", "1 != 2"), ("a.wrong", "does not check")] }
+    let none = "\"choices\":[],\"cached\":0,\"passed\":0,\"skipped\":0"
+    assert pure_of("{$none,\"refusals\":[{\"name\":\"request\",\"why\":\"syntax_error\"}],\"ok\":false}")?.failed == [("all ordinary tests", "syntax_error")]
+    assert pure_of("{$none,\"refusals\":[{\"name\":\"greet\",\"why\":\"no matching tests\"}],\"ok\":false}")?.failed.is_empty()
+    assert pure_of("{$none,\"refusals\":[],\"ok\":false}")?.failed.len() == 1 && pure_of("{$none,\"refusals\":[],\"ok\":true}")?.failed.is_empty()
 }
 test "the source line of a failed assert" {
     let files: Vec<(str, str)> = [("src/a.blood", "one\n    assert x == 1\n")]

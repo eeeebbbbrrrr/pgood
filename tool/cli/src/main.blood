@@ -403,7 +403,9 @@ priv fn tested(p: project.Project, w: project.Projected, m: project.Plan, chosen
         // As its first tests have it: some extensions cannot be created without a setting.
         let groups = testing.groups(w.items, order, i.major)
         let upgraded = if s.filters.is_empty() { upgraded_well(p, m, paths, i, image, home, if groups.is_empty() { [] } else { groups[0].0.clone() })? } else { true }
-        let good = pure.failed.is_empty() && testing.counts(results).0 == chosen.len() && upgraded
+        let none = !s.filters.is_empty() && chosen.is_empty() && pure.passed + pure.skipped + pure.failed.len() == 0
+        if none { say("\nNo test has ${std.text.join(s.filters, " or ")} in its name.\n") }
+        let good = pure.failed.is_empty() && testing.counts(results).0 == chosen.len() && upgraded && !none
         if good && !o.keep { std.sys.Fs.remove_tree("$home/test") catch { _ => {} } } else if o.keep || testing.counts(results).0 != chosen.len() { say("\n  files   $home/test\n") }
         good
     }?

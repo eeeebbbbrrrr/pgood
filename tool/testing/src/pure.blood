@@ -3,11 +3,14 @@ namespace testing
 
 @derive(std.Json) priv struct Observation { stop: str, detail: str }
 @derive(std.Json) priv struct Choice { name: str, refusal: str, observation: Option<Observation> }
-@derive(std.Json) priv struct Answer { picked: u64, cached: u64, passed: u64, failed: u64, skipped: u64, refused: u64, choices: Vec<Choice> }
+@derive(std.Json) priv struct Refusal { name: str, why: str }
+@derive(std.Json) priv struct Answer { ok: bool, cached: u64, passed: u64, skipped: u64, choices: Vec<Choice>, refusals: Vec<Refusal> }
 
 @derive(Eq, Show) pub struct Pure { pub passed: u64, pub cached: u64, pub skipped: u64, pub failed: Vec<(str, str)> }
 
-/// Reads what `blood test --json` prints.
+/// Reads what `blood test --json` prints. A mistake outside of a test, such as a syntax error, stops them all: Blood then
+/// names no test, and only `refusals` has it. A filter may be meant for the server tests, so one that matches nothing here is
+/// not a failure.
 pub fn pure_of(json: str) -> Pure fails { std.json.Bad } {
     let a = std.json.decode<Answer>(json)?
     let out = Pure { passed: a.passed, cached: a.cached, skipped: a.skipped, failed: [] }
@@ -15,6 +18,9 @@ pub fn pure_of(json: str) -> Pure fails { std.json.Bad } {
         if !c.refusal.is_empty() { out.failed.push((c.name.clone(), c.refusal.clone())) }
         else if c.observation is .Some(o) { if o.stop != "Complete" { out.failed.push((c.name.clone(), o.detail.trim().clone())) } }
     }
+    for f in a.refusals { if f.why == "no matching tests" { continue }
+        out.failed.push((if f.name == "request" { "all ordinary tests" } else { f.name.clone() }, f.why.clone())) }
+    if !a.ok && a.refusals.is_empty() && out.failed.is_empty() { out.failed.push(("all ordinary tests", "blood test failed, and does not say why")) }
     out
 }
 
