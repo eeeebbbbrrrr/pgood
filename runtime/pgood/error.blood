@@ -10,7 +10,9 @@ pub extern service Core {
     @c_symbol("pgood_said") fn said() -> std.ffi.MutPtr<std.ffi.MutPtr<u8>>;      // the same
     @c_symbol("pgsys_session") fn session() -> std.ffi.MutPtr<u64>;
     @c_symbol("pgood_slot") fn slot() -> std.ffi.MutPtr<u64>;
+    fn throw(e: u64) -> u64 = "pgsys_ThrowErrorData";
     fn context_delete(c: u64) -> u64 = "pgsys_MemoryContextDelete";
+    fn context_below(c: u64, parent: u64) -> u64 = "pgsys_MemoryContextSetParent";
 }
 
 pub const QUERY_CANCELED: i32 = 67371461
@@ -111,19 +113,21 @@ pub fn pass_on(move e: Error) needs { std.Unsafe, Core } { let _ = move e
     let c = Core.current().read()
     c.write(Call { passed: true, ..c.read() }) }
 
-/// The first error waits; a cancel takes its place.
-pub fn keep(e: std.ffi.MutPtr<pgsys.ErrorData>) needs { std.Unsafe, Core } {
-    let now = waiting()
-    if now.is_null() { set_waiting(e) }
-    else if is_cancel(e) && !is_cancel(now) { release(now)
-        set_waiting(e) }
-    else { release(e) }
-}
-/// Turns the result of a wrapper into a failure.
+/// Turns the result of a wrapper into a failure. The first error waits, and a cancel takes its place.
 pub fn ok(e: u64) needs { std.Unsafe, Core } fails { Error } { if e != 0 { caught(e)? } }
+/// Reading it takes Blood's heap, which can trap. The report of a trap frees what waits: by then the error is there, or in a
+/// context below it.
 @cold priv fn caught(e: u64) needs { std.Unsafe, Core } fails { Error } {
     let p = std.ffi.MutPtr.from_raw<pgsys.ErrorData>(e)
+    let now = waiting()
+    if now.is_null() || is_cancel(p) && !is_cancel(now) {
+        set_waiting(p)
+        if !now.is_null() { release(now) }
+        fail read(p)
+    }
+    let (above, own) = (now.read().assoc_context.raw(), p.read().assoc_context.raw())
+    if above != 0 && own != 0 { let _ = Core.context_below(own, above) }
     let error = read(p)
-    keep(p)
+    release(p)
     fail move error
 }

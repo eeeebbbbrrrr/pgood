@@ -10,29 +10,35 @@ priv const WARNING: i32 = 19
 priv fn c_string_in(c: std.ffi.MutPtr<pgsys.MemoryContextData>, s: str) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error } {
     if s.is_empty() { return std.ffi.MutPtr.null() }
     let b: [u8] = s
-    if std.bytes.find_byte(b, 0, b.len(), 0) < b.len() { return c_string_in(c, s.replace("\0", "\\0"))? }
-    if std.bytes.find_non_ascii(b, 0, b.len()) < b.len() && pgsys.GetDatabaseEncoding() != pgsys.PG_UTF8.to_i32() { return converted(c, s)? }
-    copied_all(c, b)?
+    if std.bytes.find_non_ascii(b, 0, b.len()) == b.len() || pgsys.GetDatabaseEncoding() == pgsys.PG_UTF8.to_i32() { copied_all(c, b, false)? } else { converted(c, b)? }
 }
 /// An error about an error is worse than a lossy message: if it cannot be converted, `?` stands for what is not ASCII.
-priv fn converted(c: std.ffi.MutPtr<pgsys.MemoryContextData>, s: str) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error } {
+priv fn converted(c: std.ffi.MutPtr<pgsys.MemoryContextData>, b: [u8]) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error } {
     let before = waiting()
     try {
-        let (p, n) = to_server(s)?
-        copied(c, p, n)?
+        let p = copied_all(c, b, false)?.raw()
+        let (q, m) = converted_at(p, length_at(p))?
+        copied(c, q, m, false)?
     } catch { e => {
         if before.is_null() { discard(move e) }
-        let plain: Vec<u8> = [if x < 128 { x } else { '?' } for x in std.bytes.of_str(s)]
-        copied_all(c, plain)?
+        copied_all(c, b, true)?
     } }
 }
-/// The bytes are a parameter, so they live until they have been read.
-priv fn copied_all(c: std.ffi.MutPtr<pgsys.MemoryContextData>, b: [u8]) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error } { copied(c, address_of<u8>(b), b.len())? }
-priv fn copied(c: std.ffi.MutPtr<pgsys.MemoryContextData>, from: u64, n: u64) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error } {
-    let p = std.ffi.MutPtr.from_raw<u8>(pgsys.MemoryContextAlloc(c, n + 1)?.raw())
+/// The bytes are a parameter, so they live until they have been read. With `ascii`, `?` stands for every other byte.
+priv fn copied_all(c: std.ffi.MutPtr<pgsys.MemoryContextData>, b: [u8], ascii: bool) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error } { copied(c, address_of<u8>(b), b.len(), ascii)? }
+priv fn copied(c: std.ffi.MutPtr<pgsys.MemoryContextData>, from: u64, n: u64, ascii: bool) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error } {
     let at = std.ffi.Ptr.from_raw<u8>(from)
-    for i in 0..n { p.write_at(i, at.read_at(i)) }
-    p.write_at(n, 0u8)
+    let zeros: u64 = 0
+    for i in 0..n { if at.read_at(i) == 0u8 { zeros += 1 } }
+    let p = std.ffi.MutPtr.from_raw<u8>(pgsys.MemoryContextAlloc(c, n + zeros + 1)?.raw())
+    let to: u64 = 0
+    for i in 0..n {
+        let x = at.read_at(i)
+        if x == 0u8 { p.write_at(to, '\\'); to += 1 }
+        p.write_at(to, if x == 0u8 { '0' } else if ascii && x >= 128u8 { '?' } else { x })
+        to += 1
+    }
+    p.write_at(to, 0u8)
     p
 }
 /// A C string in the current memory context.
@@ -41,9 +47,10 @@ pub fn c_string(s: str) -> std.ffi.MutPtr<u8> needs { pgsys.Raw } fails { Error 
     c_string_in(pgsys.Globals.CurrentMemoryContext().read(), s)?
 }
 
-/// Builds an ErrorData in a context of its own, below `above`.
+/// Builds an ErrorData in a context of its own, below `above` when it is whole. Until then it goes with the current
+/// context, in case that a trap comes between. (ErrorContext would not do: a caught error of the conversion empties it.)
 priv fn build(e: Error, level: i32, above: std.ffi.MutPtr<pgsys.MemoryContextData>) -> std.ffi.MutPtr<pgsys.ErrorData> needs { pgsys.Raw } fails { Error } {
-    let c = pgsys.AllocSetContextCreateInternal(above, std.ffi.MutPtr.from_raw(c"pgood error".as_ptr()), 0, 1024, 8192)?
+    let c = pgsys.AllocSetContextCreateInternal(pgsys.Globals.CurrentMemoryContext().read(), std.ffi.MutPtr.from_raw(c"pgood error".as_ptr()), 0, 1024, 8192)?
     errdefer { let _ = try { pgsys.MemoryContextDelete(c)? } catch { _ => {} } }
     let d = std.ffi.MutPtr.from_raw<pgsys.ErrorData>(pgsys.MemoryContextAllocZero(c, std.mem.size_of<pgsys.ErrorData>())?.raw())
     d.write(pgsys.ErrorData {
@@ -54,6 +61,7 @@ priv fn build(e: Error, level: i32, above: std.ffi.MutPtr<pgsys.MemoryContextDat
         lineno: e.line, cursorpos: e.cursor, internalpos: e.position, hide_stmt: e.hide_stmt, hide_ctx: e.hide_ctx
         ..d.read()
     })
+    let _ = Core.context_below(c.raw(), above.raw())
     d
 }
 
@@ -74,6 +82,12 @@ priv fn annotate(d: std.ffi.MutPtr<pgsys.ErrorData>, added: str) needs { pgsys.R
     } catch { _ => {} }
 }
 
+/// Raises `d`, as any ereport, which adds CONTEXT, and catches that at once. Frees `d`, and gives what was caught: nobody has
+/// to read it, so this takes no heap.
+priv fn thrown(d: std.ffi.MutPtr<pgsys.ErrorData>) -> u64 needs { std.Unsafe, Core } { let e = Core.throw(d.raw())
+    release(d)
+    e }
+
 /// The end of every fallible entry point: decides which error C raises.
 pub fn hand_over(e: Error) needs { pgsys.Raw } {
     let now = waiting()
@@ -84,8 +98,7 @@ pub fn hand_over(e: Error) needs { pgsys.Raw } {
         release(now) }
     try {
         let d = build(e, ERROR, pgsys.Globals.TopMemoryContext().read())?
-        if e.raised { set_waiting(d) } else { defer release(d)
-            pgsys.ThrowErrorData(d)? }          // caught at once; adds CONTEXT, like any ereport
+        set_waiting(if e.raised { d } else { std.ffi.MutPtr.from_raw(thrown(d)) })
     } catch { _ => {} }                         // that error, or the lack of memory for it, is waiting now
 }
 
@@ -132,7 +145,8 @@ pub fn report() needs { pgsys.Raw } {
     set_waiting(std.ffi.MutPtr.null())
     if fault(.Warning) { let _ = [ERROR][e.raw()] }
     pgsys.ErrorData.elevel(e).write(WARNING)
-    try { pgsys.ThrowErrorData(e)? } catch { _ => {} }
+    let p = std.ffi.MutPtr.from_raw<pgsys.ErrorData>(Core.throw(e.raw()))
+    if !p.is_null() { release(p) }
     pgsys.ErrorData.elevel(e).write(ERROR)      // for the errors that are static in C
     release(e)
 }
