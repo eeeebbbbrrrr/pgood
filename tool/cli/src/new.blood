@@ -5,7 +5,7 @@ namespace pgood
 priv const TEMPLATE_NAME: str = "my_extension"
 priv const TEMPLATE: [str; 6] = ["package.blood", "pgood.toml", "src/my_extension.blood", "AGENTS.md", "README.md", ".gitignore"]
 /// Names that mean something else to Blood's compiler or to the workspace that pgood makes.
-priv const TAKEN: [str; 27] = ["pgood", "pgsys", "glue", "std", "testing", "fn", "let", "if", "else", "match", "for", "while", "loop", "pub", "priv", "struct", "enum", "type", "test", "const", "use", "service", "provide", "needs", "fails", "namespace", "linear"]
+priv const TAKEN: [str; 28] = ["pgood", "pgsys", "glue", "verify", "std", "testing", "fn", "let", "if", "else", "match", "for", "while", "loop", "pub", "priv", "struct", "enum", "type", "test", "const", "use", "service", "provide", "needs", "fails", "namespace", "linear"]
 
 /// None if the name is good, else why not.
 priv fn bad_name(name: str) -> Option<str> {

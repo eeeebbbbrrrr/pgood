@@ -54,7 +54,7 @@ fn works(project: str, names: [str]) needs { std.sys.Process, std.sys.Env, std.s
     assert !p.files.is_empty()
     write(".try/$project/src/$project.blood", "namespace $project\n")
     for (file, text) in p.files { write(".try/$project/src/$file.blood", text) }
-    write(".try/$project/package.blood", "Package {\n    name: \"$project\"\n    src: \"src\"\n    ffi: Ffi { symbols: [\"SignalHandlerForConfigReload\"] }\n    deps: [Dep { name: \"pgsys\", allow_ffi: true }]\n}\n")
+    write(".try/$project/package.blood", "Package {\n    name: \"$project\"\n    src: \"src\"\n    ffi: Ffi { symbols: [\"SignalHandlerForConfigReload\"] }\n    deps: [Dep { name: \"pgsys\", allow_ffi: true }]\n    test_deps: [Dep { name: \"verify\" }]\n}\n")
     for what in ["check", "test"] {
         let said = did([what.clone(), "18", "-C", ".try/$project"])
         if said.starts_with("code(") { std.test.expect(said, "") }

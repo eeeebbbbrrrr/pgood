@@ -19,6 +19,7 @@ files() { if [ -e "$root/.git" ]; then git -C "$root" ls-files "$@"; else (cd "$
 files runtime/c runtime/pgood runtime/testing rules templates tool/bindgen/base | (cd "$root" && tar cf - -T -) | tar xf - -C "$to"
 # The file times in Blood's store say that it has been checked, so they must stay as they are.
 mkdir "$to/blood"; cp -Rp "$blood/blood" "$blood/std-store" "$blood/share" "$blood/pin" "$to/blood"
+mkdir -p "$to/blood/src/pkg/verify"; cp "$blood"/src/pkg/verify/*.blood "$to/blood/src/pkg/verify"; rm "$to"/blood/src/pkg/verify/*_tests.blood
 cp "$root/LICENSE" "$to/licenses/PGOOD"; cp "$blood/LICENSE" "$blood/THIRD-PARTY-NOTICES.md" "$blood/UNICODE-LICENSE.txt" "$to/licenses/blood"
 echo "$version" > "$to/VERSION"
 

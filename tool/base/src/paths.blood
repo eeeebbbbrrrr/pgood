@@ -18,13 +18,26 @@ pub fn paths() -> Paths needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails
     Paths { root: at.clone(), fixed: ["$at/runtime/c", "$at/runtime/pgood", "$at/tool/bindgen/base"], rules: "$at/rules/core.txt", testing: "$at/runtime/testing", templates: "$at/templates", shared, blood: std.sys.Env.var("PGOOD_BLOOD") ?? blood }
 }
 
+/// The directory of the Blood that is used, whose source is in `src`.
+priv fn Paths.blood_home(p: Paths) -> str needs { std.sys.Fs, std.sys.Process } fails { Stop, std.sys.IoError } {
+    above(std.sys.Fs.resolve(output_of("finding blood", ["sh", "-c", "command -v \"$$1\"", "sh", p.blood.clone()], "")?.trim().clone())?)
+}
+
+/// Blood's `verify`, as a package without its own tests.
+pub fn Paths.verify(p: Paths) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Process } fails { Stop, std.sys.IoError } {
+    let dir = "${p.blood_home()?}/src/pkg/verify"
+    if !std.sys.Fs.exists(dir)? { fail Stop { code: 3, why: "$dir is not there. `verify` comes with the Blood that PGOOD needs: tool/blood/README.md says how to get it" } }
+    let out = [("package.blood", "Package { name: \"verify\", src: \"src\" }\n")]
+    for f in files_in(dir)? { if f.ends_with(".blood") && !f.ends_with("_tests.blood") && f != "package.blood" && f != "verify_walks.blood" { out.push(("src/$f", read("$dir/$f")?)) } }
+    out
+}
 
 /// The licenses of what is in every extension, PGOOD and Blood: names and files. A release has them in one place.
 pub fn Paths.licenses(p: Paths) -> Vec<(str, str)> needs { std.sys.Fs, std.sys.Process } fails { Stop, std.sys.IoError } {
     let all = "${p.root}/licenses"
     if std.sys.Fs.exists(all)? { return [(f.clone(), "$all/$f") for f in files_in(all)?] }
-    let blood = std.sys.Fs.resolve(output_of("finding blood", ["sh", "-c", "command -v \"$$1\"", "sh", p.blood.clone()], "")?.trim().clone())?
+    let blood = p.blood_home()?
     let out = [("PGOOD", "${p.root}/LICENSE")]
-    for f in ["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"] { out.push(("blood/$f", "${above(blood)}/$f")) }
+    for f in ["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"] { out.push(("blood/$f", "$blood/$f")) }
     out
 }

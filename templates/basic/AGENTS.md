@@ -49,6 +49,7 @@ makes for each major.
 ## Tests
 
 - `test "what is true" { assert .. }` for code that needs no Postgres. Prefer these: they are the fastest.
+  Blood's `verify` is there for them: `verify.property` for made-up values, and a model to try every order in which sessions can act.
 - `@pg.test pub fn what_is_true() { .. }` runs inside a server, in a transaction that is rolled back.
   `@pg.test(error: "message")` passes if an error with this text is raised.
 - `@pg.test(isolated)` is not rolled back and has a server of its own. Use it for a worker, `NOTIFY`, or what needs two sessions:

@@ -213,7 +213,9 @@ priv fn assemble_in(p: Project, m: Plan, paths: base.Paths, b: Bindings, ws: str
     sync("$ws/${p.name}", m.sources)?
     let manifest = "Package {\n    name: \"glue\"\n    src: \"src\"\n    deps: [Dep { name: \"pgsys\", allow_ffi: true }, Dep { name: \"${p.name}\", allow_ffi: true }]\n    ffi: Ffi { symbols: [\"pgood_*\", \"entry_*\"${std.text.join([", \"$s\"" for s in m.symbols], "")}] }\n}\n"
     sync("$ws/glue", [("package.blood", manifest), ("src/glue.blood", m.glue.blood.clone())])?
-    base.put("$ws/workspace.blood", "Workspace { members: [\"pgsys\", \"${p.name}\", \"glue\"] }\n")?
+    let verify = uses_verify(base.read("${p.root}/package.blood")?)
+    if verify { sync("$ws/verify", paths.verify()?)? }
+    base.put("$ws/workspace.blood", "Workspace { members: [\"pgsys\", \"${p.name}\", \"glue\"${if verify { ", \"verify\"" } else { "" }}] }\n")?
     dependencies(p, paths, ws)?
     ws.clone()
 }
@@ -392,12 +394,19 @@ priv fn sync(dir: str, files: Vec<(str, str)>) needs { std.sys.Fs } fails { base
     for f in base.files_in(dir)? { if !wanted.contains(f) { std.sys.Fs.remove("$dir/$f")? } }
 }
 
+/// Whether the author's package has `Dep { name: "verify" }`, without a source. As with `pgsys`, pgood has it.
+priv fn uses_verify(manifest: str) -> bool { manifest.replace(" ", "").replace("\n", "").contains("Dep{name:\"verify\"}") }
+
 /// Fetches the Blood packages that the author's package.lock names, and writes that file if the project has none yet.
 /// `blood pkg lock` cannot do it in the project itself, where there is no `pgsys`.
 priv fn dependencies(p: Project, paths: base.Paths, ws: str) needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
     let (own, used, done) = ("${p.root}/package.lock", "$ws/package.lock", "$ws/fetched.lock")
     if !std.sys.Fs.exists(own)? {
-        if !base.read("${p.root}/package.blood")?.contains("source:") { return }
+        if !base.read("${p.root}/package.blood")?.contains("source:") {
+            // It had one before.
+            for f in [used, done] { if std.sys.Fs.exists(f)? { std.sys.Fs.remove(f)? } }
+            return
+        }
         let _ = base.output_of("blood pkg lock", [paths.blood.clone(), "pkg", "lock"], ws)?
         base.put(own, base.read(used)?)?
     }
