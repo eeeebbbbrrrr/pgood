@@ -9,7 +9,7 @@ pub struct Sources { pub tree: str, pub index: str, pub macros: str = "", pub op
 pub struct Read { pub graph: Graph, pub verdicts: Verdicts, pub version: str, pub summary: str, pub whole: bool, pub tree: str, pub index: str, pub sources: Vec<str> }
 
 /// What the source of one version says, and what is needed to hold it against core.
-pub struct Studied { pub known: rules.Contracts, pub contracts: Contracts, pub habits: Habits, pub ids: Vec<Option<u64>>, pub found: Vec<Callback>, pub pairs: Vec<Pair>, pub changes: Staleness }
+pub struct Studied { pub known: rules.Contracts, pub contracts: Contracts, pub habits: Habits, pub ids: Vec<Option<u64>>, pub found: Vec<Callback>, pub pairs: Vec<Pair>, pub changes: Staleness, pub links: Linked }
 
 pub fn read_tree(s: Sources, clang: str, jobs: u64) -> Read needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc } fails { std.sys.IoError, std.Malformed, Unusable } {
     let t = Tree.open(s.tree)?
@@ -47,7 +47,7 @@ pub fn study(mut r: Read) -> Studied needs { std.sys.Fs } fails { std.sys.IoErro
     for i in 0..claims.len() { if ids[i] is .Some(id) && ties.lwlock[id] && claims[i].begins == "" && claims[i].finishes == "" { claims[i].open.push("how the LWLock is released that it returns with") } }
     let changes = r.graph.claim_changes(contracts, mut claims, ids)
     let known = rules.Contracts { version: r.version.clone(), claims, callbacks, modes: habits.mode_names.clone() }
-    Studied { known, contracts, habits, ids, found, pairs, changes }
+    Studied { known, contracts, habits, ids, found, pairs, changes, links: r.graph.linked(declarations) }
 }
 
 /// Settles the guesses about each version with the others, all from what each said alone. The answer is how many functions

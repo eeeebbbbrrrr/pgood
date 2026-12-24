@@ -37,3 +37,9 @@ test "majors with different answers differ, but not in what the answers cannot s
     assert a.result == "static" && b.result == "borrowed"
     assert a.throws == "error" && b.throws == "error"
 }
+test "each major says of itself since which minor it has the function" {
+    let (a, b) = agreed("$PLAIN,\"since\":\"17.4\"", PLAIN, "")?
+    assert a.since == "17.4" && b.since == ""
+    let (c, d) = agreed("$PLAIN,\"since\":\"17.4\"", "$PLAIN,\"since\":\"18.2\"", "")?
+    assert c.since == "17.4" && d.since == "18.2"
+}

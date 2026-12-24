@@ -75,6 +75,9 @@ priv fn level(mut all: Vec<Contracts>, list: Vec<Place>) {
         out.majors = own.majors.clone()
         out.header = own.header.clone()
         out.c_type = own.c_type.clone()
+        // Which minors have it is a matter of its own major.
+        out.since = own.since.clone()
+        out.until = own.until.clone()
         if own.locks != "" { out.locks = own.locks.clone() }
         for i in 0..out.params.len() {
             out.params[i].name = own.params[i].name.clone()

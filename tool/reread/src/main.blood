@@ -1,0 +1,68 @@
+/// The program that says which reviewed answers are older than the C code of a source tree.
+namespace reread
+
+@derive(cli.Command)
+priv struct Options {
+    @cli.Command(positional: true, value_name: "TREE", help: "source trees of Postgres; they need not be built") trees: Vec<str>,
+    @cli.Command(value_name: "FILE", default: "../rules/reviewed.jsonl", help: "the answers") answers: str,
+    @cli.Command(value_name: "FILE", default: "../rules/read.txt", help: "the code that they were read from") read: str,
+    @cli.Command(value_name: "FUNCTION", help: "somebody has read the code of FUNCTION in these trees, and its answer holds: write that down (repeatable; `all` for every function)") accept: Vec<str>,
+}
+
+/// `18.7`, as its configure says.
+priv fn version_of(tree: str) -> str needs { std.sys.Fs } fails { base.Stop } {
+    let text = base.read("$tree/configure")?
+    let at = text.find("PACKAGE_VERSION='") ?? fail base.Stop { code: 2, why: "$tree is no source tree of Postgres" }
+    text[at + 17..(std.text.find_from(text, "'", at + 17) ?? at + 17)].clone()
+}
+priv fn major_of(version: str) -> u32 {
+    let n: u32 = 0
+    for i in 0..version.len() { let b = version.byte(i)
+        if b < '0' || b > '9' { break }
+        n = n * 10 + (b - '0').to_u32() }
+    n
+}
+/// What stands for `code` in the file.
+priv fn digest(code: str) -> str { if code == "" { "-" } else { base.key_of([code.clone()])[0..12].clone() } }
+
+priv fn run(o: Options) -> bool needs { std.sys.Host } fails { std.sys.IoError, base.Stop } {
+    let text = base.read(o.answers)?
+    let answers = rules.read_answers(text) catch { rules.BadContracts { line, why } => fail base.Stop { code: 2, why: "${o.answers}:$line: $why" } }
+    let read = rules.ReadFrom.parse(if std.sys.Fs.exists(o.read)? { base.read(o.read)? } else { "" })
+    let left: u64 = 0
+    for tree in o.trees {
+        let version = version_of(tree)?
+        let major = major_of(version)
+        let files: Map<str, str> = Map.new()
+        let functions: Set<str> = Set.new()
+        let known: Map<str, str> = Map.new()
+        for a in answers {
+            if !a.majors.contains(major) { continue }
+            for e in a.evidence {
+                if !files.contains(e.file) { files.insert(e.file.clone(), if std.sys.Fs.exists("$tree/${e.file}")? { base.read("$tree/${e.file}")? } else { "" }) }
+                let key = "${e.file} ${e.symbol}"
+                if !known.contains(key) { if files.get_view(e.file) is .Some(text) { known.insert(key.clone(), digest(code_of(text, e.symbol))) } }
+                let d = known.lookup(key) ?? "-"
+                let place = rules.place_read(a.function, e)
+                if read.has(place, d, major) { continue }
+                if o.accept.contains(a.function) || o.accept.contains("all") { read.add(place, d, major); continue }
+                functions.insert(a.function.clone())
+                std.sys.Stdio.write_out("$version\t${a.function}\t${e.file}\t${e.symbol}\t${if d == "-" { "not there" } else if read.knows(place, major) { "changed" } else { "never read" }}\n")?
+            }
+        }
+        left += functions.len()
+        std.sys.Stdio.eprintln("$version: ${functions.len()} answers to read again")
+    }
+    if !o.accept.is_empty() { base.put(o.read, read.text(answers))? }
+    left == 0
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    try {
+        if run(cli.parse<Options>(std.os.args())?)? { 0 } else { 1 }
+    } catch {
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("reread: $path: $kind"); 2 },
+        base.Stop { why, .. } => { std.sys.Stdio.eprintln("reread: $why"); 2 },
+        usage => cli.report(usage),
+    }
+}

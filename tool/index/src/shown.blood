@@ -214,7 +214,7 @@ priv fn Names.rules_of(x: Names, n: Name, c: Option<rules.Claim>, typed: bool, m
     if c is .Some(k) {
         for a in k.hold_context { out.rules.push("$a points into the current memory context from now on, so it can be used as long as that.") }
         // The comment of a function in pgapi has these already, and why its result is a bare address.
-        if !typed { for d in k.documents { out.rules.push(d.clone()) } }
+        if !typed { for d in k.documents { out.rules.push(d.clone()) }; for d in k.where_it_loads() { out.rules.push(d.clone()) } }
         match k.read {
             .Some(true) => out.rules.push("These rules were read from the C code."),
             .Some(false) => out.unchecked.push("What was open in these rules was read from the C code. The rest was inferred."),

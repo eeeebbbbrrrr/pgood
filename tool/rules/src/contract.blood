@@ -69,6 +69,9 @@ pub struct Claim {
     @std.Json(omit_empty: true) pub after_error: str = ""
     /// If it fails, "back": callers then end the thing in another way, so the failure has to hand it back.
     @std.Json(omit_empty: true) pub if_it_fails: str = ""
+    /// The minor version that added what a caller links to, and the one that dropped it: "18.7".
+    @std.Json(omit_empty: true) pub since: str = ""
+    @std.Json(omit_empty: true) pub until: str = ""
     /// What is not known but does not keep the function from being used.
     @std.Json(omit_empty: true) pub notes: Vec<str> = []
     /// From an answer in rules/reviewed.jsonl, never in this file: what an author must know, and why it is not in `pgapi`.
@@ -84,6 +87,14 @@ pub struct Claim {
     @std.Json(omit_empty: true) pub open: Vec<str> = []
     /// Callers seen: calls, released, partly released, dropped, handed on, tested, read untested. Not in a file.
     @std.Json(omit_empty: true) pub callers: Vec<u64> = []
+}
+
+/// On which minor versions an extension that calls it does not load. An inline function of a header can need a new function too.
+pub fn Claim.where_it_loads(c: Claim) -> Vec<str> {
+    let out: Vec<str> = []
+    if c.since != "" { out.push("Built with the headers of Postgres ${c.since} or a later ${major_of(c.since)}, an extension that calls it does not load on an earlier one.") }
+    if c.until != "" { out.push("Built with the headers of a ${major_of(c.until)} before ${c.until}, an extension that calls it does not load on ${c.until} or later.") }
+    out
 }
 
 @derive(std.Json)

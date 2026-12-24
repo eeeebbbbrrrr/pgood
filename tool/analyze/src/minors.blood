@@ -1,0 +1,191 @@
+/// Joins what is known about two minor versions of one major. An extension that was built with one of them runs on the other,
+/// so what `rules/contracts.jsonl` says of a major has to hold on both. This is no vote, as between majors: where the two
+/// differ, the answer is the one that is safe on either.
+namespace analyze
+
+/// Which functions of the server an extension links to: those that the headers declare, and for each function, inline function
+/// and macro those that it means to its caller.
+pub struct Linked { pub exported: Set<str>, pub wants: Map<str, Vec<str>> }
+
+fn Graph.linked(g: Graph, declarations: Vec<Declaration>) -> Linked {
+    let out = Linked { exported: Set.new(), wants: Map.new() }
+    for d in declarations { if d.exported { let _ = out.exported.insert(d.name.clone()) } }
+    for d in declarations {
+        if d.exported { out.wants.insert(d.name.clone(), [d.name.clone()]); continue }
+        let .Some(first) = g.declared(d) else { continue }
+        let wants: Vec<str> = []
+        let seen: Set<u64> = Set.new()
+        let todo: Vec<u64> = [first]
+        let at: u64 = 0
+        while at < todo.len() {
+            let id = todo[at]
+            at += 1
+            if !seen.insert(id) { continue }
+            for c in g.functions[id].calls {
+                let f = g.functions[c.to]
+                if out.exported.contains(f.name) { if !wants.contains(f.name) { wants.push(f.name.clone()) } }
+                else if f.file.starts_with("src/include/") { todo.push(c.to) }
+            }
+        }
+        out.wants.insert(d.name.clone(), move wants)
+    }
+    out
+}
+
+/// One entry for each major, in the order of `all`, and a line for each function or callback about which its minors differ.
+/// `links` belong to `all`, or are empty.
+pub fn one_for_each_major(all: Vec<rules.Contracts>, links: Vec<Linked>) -> (Vec<rules.Contracts>, Vec<str>) {
+    let out: Vec<rules.Contracts> = []
+    let said: Vec<str> = []
+    for n in 0..all.len() {
+        let v = all[n].clone()
+        let major = rules.major_of(v.version)
+        if out.find_index({ o => rules.major_of(o.version) == major }) is .Some(i) {
+            let both = safe_on_both(out[i], v, mut said)
+            if n < links.len() { mark_missing(mut both.claims, links[n - 1], links[n], v.version, mut said) }
+            out[i] = move both
+        } else { out.push(v.clone()) }
+    }
+    (move out, move said)
+}
+
+/// Says of each function if it needs something that only one of the two versions exports.
+priv fn mark_missing(mut claims: Vec<rules.Claim>, old: Linked, new: Linked, version: str, mut said: Vec<str>) {
+    for i in 0..claims.len() {
+        let c = claims[i].clone()
+        if c.since == "" && (new.wants.lookup(c.function) ?? []).any({ w => !old.exported.contains(w) }) { c.since = version.clone(); said.push("$version: ${c.function}: new, or needs something new") }
+        if c.until == "" && (old.wants.lookup(c.function) ?? []).any({ w => !new.exported.contains(w) }) { c.until = version.clone(); said.push("$version: ${c.function}: gone, or needed something that is gone") }
+        claims[i] = move c
+    }
+}
+
+priv fn safe_on_both(old: rules.Contracts, new: rules.Contracts, mut said: Vec<str>) -> rules.Contracts {
+    let out = new.clone()
+    out.version = "${old.version} ${new.version}"
+    old.modes.for_each { n, name => out.modes.insert(n.clone(), name.clone()) }
+    let at: Map<str, u64> = Map.new()
+    for i in 0..out.claims.len() { at.insert("${out.claims[i].header} ${out.claims[i].function} ${out.claims[i].c_type}", i) }
+    for c in old.claims {
+        // Another signature is another contract, and bindgen takes the one that fits the headers. What only one of them has stays.
+        let .Some(i) = at.lookup("${c.header} ${c.function} ${c.c_type}") else { out.claims.push(c.clone()); continue }
+        let (k, differ) = safer(c, out.claims[i])
+        for d in differ { said.push("${out.version}: ${c.function}: $d") }
+        out.claims[i] = move k
+    }
+    let known: Map<str, u64> = Map.new()
+    for i in 0..out.callbacks.len() { known.insert("${out.callbacks[i].callback} ${out.callbacks[i].c_type}", i) }
+    for k in old.callbacks {
+        let .Some(i) = known.lookup("${k.callback} ${k.c_type}") else { out.callbacks.push(k.clone()); continue }
+        let one: Vec<rules.CallbackClaim> = [out.callbacks[i].clone()]
+        if agree_callbacks(mut one, [[k.clone()]]) > 0 { said.push("${out.version}: ${k.callback}: a guarantee that one of them lacks") }
+        out.callbacks[i] = one[0].clone()
+    }
+    out
+}
+
+/// The first of `order` that one of the two says; `b` if neither does.
+priv fn either(a: str, b: str, order: Vec<str>) -> str { for o in order { if a == o || b == o { return o.clone() } }; b.clone() }
+/// What holds only if both say so is no better known than the weaker of the two.
+priv fn weaker(a: str, b: str) -> str { if weight(a) < weight(b) { a.clone() } else { b.clone() } }
+priv fn with_all(mut into: Vec<str>, more: Vec<str>) { for m in more { if !into.contains(m) { into.push(m.clone()) } } }
+/// The number in `LockBuffer 2 BUFFER_LOCK_EXCLUSIVE`; 0 for no demand.
+priv fn how_much(needs: str) -> u64 { let w = needs.split_whitespace(); if w.len() == 3 { std.num.parse_u64(w[1]) ?? 0 } else { 0 } }
+
+/// What is true of a function whether it behaves as in `a` or as in `b`, which have the same signature, and what the two differ in.
+priv fn safer(a: rules.Claim, b: rules.Claim) -> (rules.Claim, Vec<str>) {
+    let k = b.clone()
+    let differ: Vec<str> = []
+    // What the caller must allow for: it raises, it answers NULL. What the caller must have: a transaction, a snapshot.
+    k.throws = either(a.throws, b.throws, ["error", "unknown", "indirect", "no"])
+    if a.throws == "no" && b.throws != "no" { differ.push("only the newer can raise") }
+    if a.throws != "no" && b.throws == "no" { differ.push("only the older can raise") }
+    if a.null != b.null { differ.push("NULL as its result: ${a.null}, ${b.null}"); k.null = either(a.null, b.null, ["maybe"]); k.null_grade = weaker(a.null_grade, b.null_grade) }
+    k.null_never_if = [f.clone() for f in b.null_never_if if a.null == "never" || a.null_never_if.contains(f)]
+    if a.null == "maybe" && b.null == "never" { k.null_never_if = a.null_never_if.clone() }
+    if a.state != b.state { differ.push("state: ${a.state}, ${b.state}"); k.state = either(a.state, b.state, ["transaction"]); k.state_grade = weaker(a.state_grade, b.state_grade) }
+    if k.snapshot == "" { k.snapshot = a.snapshot.clone() }
+    if a.result != b.result {
+        differ.push("its result: ${a.result}, ${b.result}")
+        k.open.push("where its result comes from")
+        k.notes.push("its result: ${a.result} in one minor version, ${b.result} in another")
+    } else {
+        k.result_grade = weaker(a.result_grade, b.result_grade)
+        if !same_list(a.from, b.from) { differ.push("what its result comes from") }
+        with_all(mut k.from, a.from)
+        with_all(mut k.release, a.release)
+    }
+    with_all(mut k.open, a.open)
+    with_all(mut k.notes, a.notes)
+    with_all(mut k.hold_context, a.hold_context)
+    for i in 0..k.params.len() {
+        if i >= a.params.len() { break }
+        let (x, p) = (a.params[i].clone(), k.params[i].clone())
+        if x.null != p.null { differ.push("NULL for ${p.name}: ${x.null}, ${p.null}"); p.null = either(x.null, p.null, ["never"]); p.null_grade = weaker(x.null_grade, p.null_grade) }
+        if !same_list(x.kept, p.kept) { differ.push("where ${p.name} is kept"); with_all(mut p.kept, x.kept) }
+        if (x.ends == "") != (p.ends == "") {
+            // Neither the caller nor the function is sure to free it then, so somebody has to read both.
+            differ.push("whether it ends ${p.name}")
+            k.open.push("whether it ends ${p.name}")
+        }
+        if x.needs != p.needs { differ.push("the lock on ${p.name}: ${x.needs}, ${p.needs}"); if how_much(x.needs) > how_much(p.needs) || p.needs == "" { p.needs = x.needs.clone(); p.needs_grade = x.needs_grade.clone() } }
+        if p.written == "" { p.written = x.written.clone() }
+        if p.filled == "" { p.filled = x.filled.clone() }
+        if x.changes is .Some(true) { p.changes = .Some(true) }
+        k.params[i] = move p
+    }
+    let duties = [("what it locks", a.locks.clone(), b.locks.clone()), ("what it begins", "${a.begins} ${a.begins_if}", "${b.begins} ${b.begins_if}"), ("what it finishes", "${a.finishes} ${a.if_it_fails}", "${b.finishes} ${b.if_it_fails}"), ("what must have begun", a.during.clone(), b.during.clone())]
+    for (what, x, y) in duties { if x != y { differ.push("$what: $x, $y"); k.open.push("$what: minor versions differ") } }
+    with_all(mut k.ended_by, a.ended_by)
+    (move k, move differ)
+}
+priv fn same_list(a: Vec<str>, b: Vec<str>) -> bool { a.all({ x => b.contains(x) }) && b.all({ x => a.contains(x) }) }
+
+priv fn only(version: str, c: rules.Claim) -> rules.Contracts { rules.Contracts { version: version.clone(), claims: [c.clone()], callbacks: [], modes: Map.new() } }
+
+test "what holds for a major is safe on both of its minors" {
+    let p = rules.ParamClaim { name: "a", c_type: "char *", null: "maybe", null_grade: "shown" }
+    let one = rules.Claim { function: "f", header: "h", c_type: "char * (char *)", result: "borrowed", from: ["a"], result_grade: "proved", null: "never", null_grade: "proved", state: "anytime", state_grade: "proved", throws: "no", params: [p] }
+    let two = one.clone()
+    two.from = ["(the context)"]
+    two.null = "maybe"
+    two.throws = "error"
+    two.state = "transaction"
+    two.params[0].null = "never"
+    two.params[0].kept = ["elsewhere"]
+    for newer_first in [false, true] {
+        let (all, said) = if newer_first { one_for_each_major([only("18.7", two), only("18.6", one)], []) } else { one_for_each_major([only("18.6", one), only("18.7", two)], []) }
+        assert all.len() == 1
+        assert rules.major_of(all[0].version) == 18
+        let c = all[0].claims[0].clone()
+        assert c.throws == "error" && c.null == "maybe" && c.state == "transaction"
+        assert c.from.contains("a") && c.from.contains("(the context)")
+        assert c.params[0].null == "never" && c.params[0].kept.contains("elsewhere")
+        assert said.len() == 6
+    }
+}
+
+test "a result that one minor gives away and the other keeps is a question, and another signature is another contract" {
+    let one = rules.Claim { function: "f", header: "h", c_type: "char * (void)", result: "owned", release: ["pfree"], state: "anytime", state_grade: "proved", throws: "no" }
+    let two = one.clone()
+    two.result = "static"
+    two.release = []
+    let three = one.clone()
+    three.c_type = "char * (int)"
+    let (all, _) = one_for_each_major([only("18.6", one), only("18.7", two)], [])
+    assert !all[0].claims[0].open.is_empty()
+    let (all, said) = one_for_each_major([only("18.6", one), only("18.7", three), only("19.0", one)], [])
+    assert all.len() == 2 && all[0].claims.len() == 2 && said.is_empty()
+}
+
+test "a function says since when it is there, and so does an inline one that needs it" {
+    let one = rules.Claim { function: "f", header: "h", c_type: "void (void)", result: "void", state: "anytime", state_grade: "proved", throws: "no" }
+    let old = Linked { exported: Set.new(), wants: Map.new() }
+    let new = Linked { exported: Set.new(), wants: Map.new() }
+    old.exported.insert("gone")
+    old.wants.insert("f", ["gone"])
+    new.exported.insert("check")
+    new.wants.insert("f", ["check"])
+    let (all, _) = one_for_each_major([only("18.6", one), only("18.7", one)], [move old, move new])
+    assert all[0].claims[0].since == "18.7" && all[0].claims[0].until == "18.7"
+    assert all[0].claims[0].where_it_loads().len() == 2
+}

@@ -346,6 +346,7 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
     if c_changes != "" { o.about.push("    /// What an earlier call returned from $c_changes is not valid any more after this one. The compiler does not check that.\n") }
     o.about.push(if c.read == .Some(true) { "    /// Its contract was read from the C code.\n" } else if c.read == .Some(false) { "    /// What was open in its contract was read from the C code. The rest was inferred.\n" } else { "    /// Its contract was inferred.\n" })
     for d in c.documents { o.about.push("    /// $d\n") }
+    for d in c.where_it_loads() { o.about.push("    /// $d\n") }
     if c.after_error != "" { o.about.push(if c.after_error == "runs" { "    /// It runs while an error waits.\n" } else { "    /// While an error waits it does nothing: the abort does it.\n" }) }
     if c.if_it_fails == "back" {
         let again = o.clone()

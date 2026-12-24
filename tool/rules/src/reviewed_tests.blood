@@ -79,3 +79,14 @@ test "a whole answer replaces what was inferred, and says where they differ" {
     let (_, none) = joined(look.replace("\"result\":\"allocated\",", ""))?
     assert none.wrong == ["look 17: a whole answer has to say what its result is"]
 }
+
+test "each answer says which C code it was read from, in rules/read.txt" {
+    provide { std.sys.Host } {
+        let answers = read_answers(std.sys.Fs.read_text("../rules/reviewed.jsonl")?)?
+        let read = ReadFrom.parse(std.sys.Fs.read_text("../rules/read.txt")?)
+        let missing: Vec<str> = []
+        for a in answers { for e in a.evidence { for m in a.majors { if !read.knows(place_read(a.function, e), m) { missing.push("${a.function} $m: ${e.symbol}") } } } }
+        // `reread TREE.. --accept FUNCTION` writes it down.
+        assert missing == []
+    }
+}

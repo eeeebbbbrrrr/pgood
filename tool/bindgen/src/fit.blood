@@ -17,12 +17,14 @@ pub fn fitting(m: headers.Model, f: headers.Facts, bound: Map<str, Below>, more:
     let elsewhere: Map<str, Vec<rules.Claim>> = Map.new()
     for i in order { for o in all[i].claims { let list = elsewhere.remove(o.function) ?? []; list.push(o.clone()); elsewhere.insert(o.function.clone(), move list) } }
     let known: Set<str> = Set.new()
+    // Two minor versions can have two signatures, and so two contracts. The first that fits counts.
+    let fits: Set<str> = Set.new()
+    for c in all[own].claims { if bound.get_view(c.function) is .Some(below) { if declared(m, more, c.function) is .Some(x) { if !fits.contains(c.function) && misfit(m, f, c, x, below) == "" { let _ = fits.insert(c.function.clone()); out.claims.push(c.clone()) } } } }
     for c in all[own].claims {
-        let _ = known.insert(c.function.clone())
+        if !known.insert(c.function.clone()) || fits.contains(c.function) { continue }
         let .Some(below) = bound.get_view(c.function) else { continue }
         let .Some(x) = declared(m, more, c.function) else { continue }
         let why = misfit(m, f, c, x, below)
-        if why == "" { out.claims.push(c.clone()); continue }
         let found = ""
         for o in elsewhere.lookup(c.function) ?? [] {
             if misfit(m, f, o, x, below) == "" { out.claims.push(o.clone()); found = "; the contract for `${o.c_type}` of another major fits"; break }
@@ -93,6 +95,7 @@ pub fn fitting_callbacks(m: headers.Model, f: headers.Facts, all: Vec<rules.Cont
         let .Some(here) = type_of_callback(m, k) else { continue }
         let want = shape_in(m, f, here)
         if fits(m, f, k, want) { out.push(k.clone()); continue }
+        if all[own].callbacks.any({ c => c.callback == k.callback && fits(m, f, c, want) }) { continue }   // the one for another minor version
         let found = false
         for v in all { for c in v.callbacks { if !found && c.callback == k.callback && fits(m, f, c, want) { out.push(c.clone()); found = true } } }
         report.push("${k.callback}: its contract is for `${k.c_type}` and does not fit the headers; ${if found { "the one of another major does" } else { "it is not in pgapi" }}")

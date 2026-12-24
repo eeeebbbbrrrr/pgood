@@ -9,7 +9,7 @@ A framework and toolchain for writing PostgreSQL extensions in the Blood languag
 - [`docs/README.md`](docs/README.md): every document, with what it answers. To write an extension, read the first part of it; to change PGOOD, the second.
 - `docs/plan/PACKAGES.md`: one-page outline of every part of the project. Start here to change PGOOD.
 - `docs/plan/REQUIREMENTS.md`: what the maintainer asked for. Only the maintainer changes it.
-- `tool/`: the command-line tools, in Blood. `tool/cli` is the command that authors use ([how to build and test it](tool/cli/README.md)); `tool/bindgen` generates bindings; `tool/macros` finds the types of its macros; `tool/analyze` infers how Postgres functions must be used.
+- `tool/`: the command-line tools, in Blood. `tool/cli` is the command that authors use ([how to build and test it](tool/cli/README.md)); `tool/bindgen` generates bindings; `tool/macros` finds the types of its macros; `tool/analyze` infers how Postgres functions must be used; `tool/reread` lists the reviewed rules whose C code a new minor version changed.
 - `runtime/pgood`: the handwritten part of every extension. `runtime/testing` is added to test builds only, and `runtime/tests` is the project that tests the runtime.
 - `templates/`: what `pgood new` writes, with an `AGENTS.md` for the author's project.
 - `docs/tutorial.md` is run from its text by `tool/tutorial/try`, on Linux from the archive. After a change to it or to what `pgood` prints, run `tool/tutorial/run` as well.

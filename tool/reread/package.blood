@@ -1,0 +1,11 @@
+/// Says which answers in rules/reviewed.jsonl have to be read again, because their C code has changed. See README.md.
+Package {
+    name: "reread"
+    src: "src"
+    entry: "reread.main"
+    deps: [
+        Dep { name: "base", caps: [.Clock, .Fs, .Net, .Random] }
+        Dep { name: "headers" }
+        Dep { name: "rules" }
+    ]
+}

@@ -554,6 +554,7 @@ ChangeVarNodesWalkExpression: 18
 CharGetDatum: 15 16 17 18 19
 CheckAttributeNamesTypes: 15 16 17 18 19
 CheckAttributeType: 15 16 17 18 19
+CheckAttributeVersions: 15 16 17 18 19
 CheckBufferIsPinnedOnce: 16 17 18 19
 CheckCmdReplicaIdentity: 15 16 17 18 19
 CheckDateTokenTables: 15 16 17 18 19
@@ -593,8 +594,11 @@ CheckSlotPermissions: 15 16 17 18 19
 CheckSlotRequirements: 15 16 17 18 19
 CheckSubDeadTupleRetention: 19
 CheckSubscriptionRelkind: 15 16 17 18 19
+CheckSubscriptionTargetRel: 15 16 17 18 19
 CheckTableForSerializableConflictIn: 15 16 17 18 19
 CheckTableNotInUse: 15 16 17 18 19
+CheckTypeDependencyInExpr: 15 16 17 18 19
+CheckTypeDependencyInSingleRelExpr: 15 16 17 18 19
 CheckUsageOnTypesInExpr: 15 16 17 18 19
 CheckUsageOnTypesInSingleRelExpr: 15 16 17 18 19
 CheckValidResultRel: 15 16 17 18 19
@@ -797,6 +801,8 @@ DatumGetFloat8: 15 16 17 18 19
 DatumGetFullTransactionId: 15 16 17 18 19
 DatumGetGinTernaryValue: 15 16 17 18 19
 DatumGetHeapTupleHeader: 15 16 17 18 19
+DatumGetHeapTupleHeaderCopy: 15 16 17 18 19
+DatumGetHeapTupleHeaderExt: 15 16 17 18 19
 DatumGetInetP: 15 16 17 18 19
 DatumGetInetPP: 15 16 17 18 19
 DatumGetInt16: 15 16 17 18 19
@@ -947,6 +953,7 @@ DropDatabase: 15 16 17 18 19
 DropDatabaseBuffers: 15 16 17 18 19
 DropOwnedObjects: 15 16 17 18 19
 DropPreparedStatement: 15 16 17 18 19
+DropQueryEnvPortals: 15 16 17 18 19
 DropRelFileNodeAllLocalBuffers: 15
 DropRelFileNodeBuffers: 15
 DropRelFileNodeLocalBuffers: 15
@@ -1143,6 +1150,7 @@ ExecCopySlot: 15 16 17 18 19
 ExecCopySlotHeapTuple: 15 16 17 18 19
 ExecCopySlotMinimalTuple: 15 16 17 18 19
 ExecCopySlotMinimalTupleExtra: 18 19
+ExecCreatePartitionPruneStates: 18 19
 ExecCreateScanSlotFromOuterPlan: 15 16 17 18 19
 ExecCreateTableAs: 15 16 17 18 19
 ExecCustomMarkPos: 15 16 17 18 19
@@ -1735,6 +1743,8 @@ GetAllTablesPublications: 15 16 17 18 19
 GetAnyGrantedHeavyweightLock: 19
 GetAttrDefaultColumnAddress: 15 16 17 18 19
 GetAttrDefaultOid: 15 16 17 18 19
+GetAttributeByName: 15 16 17 18 19
+GetAttributeByNum: 15 16 17 18 19
 GetAuthenticatedUserId: 15 16 17 18 19
 GetAuthenticatedUserIsSuperuser: 15 16
 GetBackendTypeDesc: 15 16 17 18 19
@@ -1843,6 +1853,7 @@ GetNewOidWithIndex: 15 16 17 18 19
 GetNewRelFileNode: 15
 GetNewRelFileNumber: 16 17 18 19
 GetNewTransactionId: 15 16 17 18 19
+GetNextAttributeVersion: 15 16 17 18 19
 GetNextLocalTransactionId: 15 16 17 18 19
 GetNextTempTableSpace: 15 16 17 18 19
 GetNumConfigOptions: 15
@@ -2080,6 +2091,7 @@ HasRelationExtStatistics: 19
 HasSubscriptionRelations: 15 16 17 18
 HasSubscriptionTables: 19
 HasSubscriptionTablesCached: 19
+HasVersionedAttributes: 15 16 17 18 19
 HashGetFillFactor: 15 16 17 18 19
 HashGetMaxBitmapSize: 15 16 17 18 19
 HashGetTargetPageUsage: 15 16 17 18 19
@@ -2090,6 +2102,7 @@ HashPageGetOpaque: 15 16 17 18 19
 HashScanPosInvalidate: 15 16 17 18 19
 HashScanPosIsPinned: 15 16 17 18 19
 HashScanPosIsValid: 15 16 17 18 19
+HaveCompleteError: 15 16 17 18 19
 HaveNFreeProcs: 15 16 17 18 19
 HaveRegisteredOrActiveSnapshot: 15 16 17 18 19
 HaveVirtualXIDsDelayingChkpt: 15 16 17 18 19
@@ -2106,6 +2119,7 @@ HeapTupleHasVarWidth: 15 16 17 18 19
 HeapTupleHeaderAdjustCmax: 15 16 17 18 19
 HeapTupleHeaderAdvanceConflictHorizon: 16 17 18 19
 HeapTupleHeaderAdvanceLatestRemovedXid: 15
+HeapTupleHeaderClearDatum: 15 16 17 18 19
 HeapTupleHeaderClearHeapOnly: 15 16 17 18 19
 HeapTupleHeaderClearHotUpdated: 15 16 17 18 19
 HeapTupleHeaderClearMatch: 15 16 17 18 19
@@ -2121,17 +2135,22 @@ HeapTupleHeaderGetSpeculativeToken: 15 16 17 18 19
 HeapTupleHeaderGetTypMod: 15 16 17 18 19
 HeapTupleHeaderGetTypeId: 15 16 17 18 19
 HeapTupleHeaderGetUpdateXid: 15 16 17 18 19
+HeapTupleHeaderGetVersion: 15 16 17 18 19
 HeapTupleHeaderGetXmin: 15 16 17 18 19
 HeapTupleHeaderGetXvac: 15 16 17 18 19
 HeapTupleHeaderHasExternal: 15 16 17 18 19
 HeapTupleHeaderHasMatch: 15 16 17 18 19
 HeapTupleHeaderIndicatesMovedPartitions: 15 16 17 18 19
+HeapTupleHeaderIsDatum: 15 16 17 18 19
 HeapTupleHeaderIsHeapOnly: 15 16 17 18 19
 HeapTupleHeaderIsHotUpdated: 15 16 17 18 19
 HeapTupleHeaderIsOnlyLocked: 15 16 17 18 19
 HeapTupleHeaderIsSpeculative: 15 16 17 18 19
+HeapTupleHeaderIsVersionedDatum: 15 16 17 18 19
+HeapTupleHeaderReallyIsDatum: 15 16 17 18 19
 HeapTupleHeaderSetCmax: 15 16 17 18 19
 HeapTupleHeaderSetCmin: 15 16 17 18 19
+HeapTupleHeaderSetDatum: 15 16 17 18 19
 HeapTupleHeaderSetDatumLength: 15 16 17 18 19
 HeapTupleHeaderSetHeapOnly: 15 16 17 18 19
 HeapTupleHeaderSetHotUpdated: 15 16 17 18 19
@@ -2141,6 +2160,7 @@ HeapTupleHeaderSetNatts: 15 16 17 18 19
 HeapTupleHeaderSetSpeculativeToken: 15 16 17 18 19
 HeapTupleHeaderSetTypMod: 15 16 17 18 19
 HeapTupleHeaderSetTypeId: 15 16 17 18 19
+HeapTupleHeaderSetVersion: 15 16 17 18 19
 HeapTupleHeaderSetXmax: 15 16 17 18 19
 HeapTupleHeaderSetXmin: 15 16 17 18 19
 HeapTupleHeaderSetXminCommitted: 15 16 17 18
@@ -3248,6 +3268,7 @@ RelationExtensionLockWaiterCount: 15 16 17 18 19
 RelationFindDeletedTupleInfoByIndex: 19
 RelationFindDeletedTupleInfoSeq: 19
 RelationFindReplTupleByIndex: 15 16 17 18 19
+RelationFindReplTupleByIndexExt: 16 17 18
 RelationFindReplTupleSeq: 15 16 17 18 19
 RelationForgetRelation: 15 16 17 18 19
 RelationGetDescr: 15 16 17 18 19
@@ -3409,6 +3430,7 @@ ReorderBufferAllocRelids: 18 19
 ReorderBufferAllocTupleBuf: 18 19
 ReorderBufferAllocate: 15 16 17 18 19
 ReorderBufferAssignChild: 15 16 17 18 19
+ReorderBufferCleanupAbortedTupleCids: 15 16 17 18 19
 ReorderBufferCommit: 15 16 17 18 19
 ReorderBufferCommitChild: 15 16 17 18 19
 ReorderBufferFinishPrepared: 15 16 17 18 19
@@ -3809,6 +3831,8 @@ SerializeSnapshot: 15 16 17 18 19
 SerializeTransactionState: 15 16 17 18 19
 SerializeUncommittedEnums: 15 16 17 18 19
 SetAttrMissing: 15 16 17 18 19
+SetAttributeVersionInTuple: 15 16 17 18 19
+SetAttributeVersions: 15 16 17 18 19
 SetAuthenticatedUserId: 15 16 17 18 19
 SetClientEncoding: 15 16 17 18 19
 SetCommitTsLimit: 15 16 17 18 19
@@ -4223,12 +4247,18 @@ TupleDescAttr: 15 16 17 18 19
 TupleDescCompactAttr: 18 19
 TupleDescCopy: 15 16 17 18 19
 TupleDescCopyEntry: 15 16 17 18 19
+TupleDescCopySize: 15 16 17 18 19
+TupleDescCopySized: 15 16 17 18 19
 TupleDescFinalize: 19
 TupleDescGetAttInMetadata: 15 16 17 18 19
+TupleDescGetAttrVersion: 15 16 17 18 19
 TupleDescGetDefault: 17 18 19
+TupleDescGetVersion: 15 16 17 18 19
 TupleDescInitBuiltinEntry: 15 16 17 18 19
 TupleDescInitEntry: 15 16 17 18 19
 TupleDescInitEntryCollation: 15 16 17 18 19
+TupleDescSetAttrVersion: 15 16 17 18 19
+TupleDescSetVersion: 15 16 17 18 19
 TupleDescSize: 15 16 17 18 19
 TupleHashEntryGetAdditional: 18 19
 TupleHashEntryGetTuple: 18 19
@@ -4290,6 +4320,7 @@ UpdateDecodingStats: 15 16 17 18 19
 UpdateDomainConstraintRef: 15 16 17 18 19
 UpdateFullPageWrites: 15 16 17 18 19
 UpdateLogicalDecodingStatusEndOfRecovery: 19
+UpdateOperatorLinks: 15 16 17 18 19
 UpdateSubscriptionRelState: 15 16 17 18 19
 UpdateSubscriptionRelStateEx: 15 16 17
 UpdateTwoPhaseState: 15 16 17 18 19
@@ -4861,6 +4892,7 @@ assign_xlog_sync_method: 15 16
 atooid: 15 16 17 18 19
 att_addlength_datum: 15 16 17 18 19
 att_addlength_pointer: 15 16 17 18 19
+att_addlength_pointer_overflow: 15 16 17 18 19
 att_align_datum: 15 16 17 18 19
 att_align_nominal: 15 16 17 18 19
 att_align_pointer: 15 16 17 18 19
@@ -4871,6 +4903,7 @@ att_pointer_alignby: 18 19
 attnameAttNum: 15 16 17 18 19
 attnumCollationId: 15 16 17 18 19
 attnumTypeId: 15 16 17 18 19
+attoptions_get_version: 15 16 17 18 19
 attribute_is_analyzable: 19
 attribute_reloptions: 15 16 17 18 19
 autovac_init: 15 16 17 18 19
@@ -5048,6 +5081,7 @@ build_reloptions: 15 16 17 18 19
 build_simple_rel: 15 16 17 18 19
 build_simple_rel_hook_next: 19
 build_sorted_items: 15 16 17 18 19
+build_statistic_tuple: 19
 buildint2vector: 15 16 17 18 19
 buildoidvector: 15 16 17 18 19
 builtin_locale_encoding: 17 18 19
@@ -5147,6 +5181,7 @@ check_oauth_validator: 18 19
 check_object_ownership: 15 16 17 18 19
 check_of_type: 15 16 17 18 19
 check_on_shmem_exit_lists_are_empty: 15 16 17 18 19
+check_output_plugin_libraries: 16 17 18 19
 check_password_hook_next: 15 16 17 18 19
 check_primary_slot_name: 16 17 18 19
 check_random_seed: 15 16 17 18 19
@@ -5272,6 +5307,7 @@ contain_nonstrict_functions: 15 16 17 18 19
 contain_placeholder_references_to: 16 17 18 19
 contain_subplans: 15 16 17 18 19
 contain_var_clause: 15 16 17 18 19
+contain_var_or_representative: 15 16 17 18 19
 contain_vars_of_level: 15 16 17 18 19
 contain_vars_returning_old_or_new: 18 19
 contain_volatile_functions: 15 16 17 18 19
@@ -5660,6 +5696,7 @@ expand_grouping_sets: 15 16 17 18 19
 expand_inherited_rtentry: 15 16 17 18 19
 expand_planner_arrays: 15 16 17 18 19
 expanded_record_fetch_field: 15 16 17 18 19
+expanded_record_fetch_tupdesc: 15 16 17 18 19
 expanded_record_get_field: 15 16 17 18 19
 expanded_record_get_tupdesc: 15 16 17 18 19
 expanded_record_get_tuple: 15 16 17 18 19
@@ -6206,6 +6243,7 @@ get_rte_attribute_name: 15 16 17 18 19
 get_share_path: 15 16 17 18 19
 get_shm_mq_iovec: 15 16 17 18 19
 get_shm_toc_estimator: 15 16 17 18 19
+get_sigset_t: 15
 get_slist_head: 15 16 17 18 19
 get_slist_mutable_iter: 15 16 17 18 19
 get_slist_node: 15 16 17 18 19
@@ -6283,6 +6321,7 @@ get_volatile_PageXLogRecPtr: 15 16 17 18 19
 get_volatile_pg_atomic_flag: 15 16 17 18 19
 get_volatile_pg_atomic_uint32: 15 16 17 18 19
 get_volatile_pg_atomic_uint64: 15 16 17 18 19
+get_wrapper_parampathinfo: 16 17 18 19
 get_xl_heap_freeze_tuple: 15
 get_xl_heap_new_cid: 15 16 17 18 19
 get_xl_running_xacts: 15 16 17 18 19
@@ -6530,6 +6569,7 @@ heap2_redo: 15 16 17 18 19
 heap_abort_speculative: 15 16 17 18 19
 heap_attisnull: 15 16 17 18 19
 heap_compute_data_size: 15 16 17 18 19
+heap_compute_data_size_ext: 15 16 17 18 19
 heap_copy_minimal_tuple: 15 16 17 18 19
 heap_copy_tuple_as_datum: 15 16 17 18 19
 heap_copytuple: 15 16 17 18 19
@@ -6537,6 +6577,8 @@ heap_copytuple_with_tuple: 15 16 17 18 19
 heap_create: 15 16 17 18 19
 heap_create_any: 15 16 17 18 19
 heap_create_with_catalog: 15 16 17 18 19
+heap_datum_check: 15 16 17 18 19
+heap_datum_update_type: 15 16 17 18 19
 heap_decode: 15 16 17 18 19
 heap_deform_tuple: 15 16 17 18 19
 heap_delete: 15 16 17 18 19
@@ -6590,6 +6632,7 @@ heap_truncate_find_FKs: 15 16 17 18 19
 heap_truncate_one_rel: 15 16 17 18 19
 heap_tuple_from_minimal_tuple: 15 16 17 18 19
 heap_tuple_needs_eventual_freeze: 15 16 17 18 19
+heap_tuple_set_datum: 15 16 17 18 19
 heap_tuple_should_freeze: 16 17 18 19
 heap_tuple_would_freeze: 15
 heap_update: 15 16 17 18 19
@@ -6955,6 +6998,7 @@ lent_shm_mq_iovec: 15 16 17 18 19
 lent_shm_toc: 15 16 17 18 19
 lent_shm_toc_estimator: 15 16 17 18 19
 lent_short_array: 15 16 17 18 19
+lent_sigset_t: 15
 lent_sigset_t_pointer: 15
 lent_size_t_pointer: 15 16 17 18 19
 lent_slist_head: 15 16 17 18 19
@@ -8610,6 +8654,7 @@ raw_shm_mq_iovec: 15 16 17 18 19
 raw_shm_toc: 15 16 17 18 19
 raw_shm_toc_estimator: 15 16 17 18 19
 raw_short_array: 15 16 17 18 19
+raw_sigset_t: 15
 raw_sigset_t_pointer: 15
 raw_size_t_pointer: 15 16 17 18 19
 raw_slist_head: 15 16 17 18 19

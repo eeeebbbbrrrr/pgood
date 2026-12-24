@@ -1,0 +1,71 @@
+/// Finds the C code of a name.
+namespace reread
+
+/// Every definition of `name` in `text`, as a function or a macro, without comments and with one space between words. If there
+/// is none, the lines that have the name, such as those of a table; "" if it is not there at all.
+pub fn code_of(text: str, name: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    loop {
+        let at = std.text.find_from(text, name, from) ?? break
+        from = at + name.len()
+        if from < text.len() && in_a_name(text.byte(from)) { continue }
+        let line = start_of_line(text, at)
+        let before = text[line..at].clone()
+        let end = if before == "" && std.text.trim(text[from..std.num.min(from + 40, text.len())]).starts_with("(") { end_of_function(text, from) }
+            else if before.starts_with("#") && std.text.trim(before).ends_with("define") { end_of_macro(text, from) }
+            else { continue }
+        if end == 0 { continue }
+        out.push(text[line..end])
+        out.push("\n")
+        from = end
+    }
+    if out == "" { for l in text.lines() { if has_word(l, name) { out.push(l); out.push("\n") } } }
+    std.text.join(headers.uncomment(out).split_whitespace(), " ")
+}
+priv fn in_a_name(b: u8) -> bool { b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_' }
+priv fn start_of_line(text: str, at: u64) -> u64 { let i = at
+    while i > 0 && text.byte(i - 1) != '\n' { i -= 1 }
+    i }
+/// After the brace in the first column that closes it. 0 for a declaration.
+priv fn end_of_function(text: str, from: u64) -> u64 {
+    let brace = std.text.find_from(text, "{", from) ?? return 0
+    if (std.text.find_from(text, ";", from) ?? text.len()) < brace { return 0 }
+    (std.text.find_from(text, "\n}", from) ?? return 0) + 2
+}
+priv fn end_of_macro(text: str, from: u64) -> u64 {
+    let i = from
+    loop {
+        let end = std.text.find_from(text, "\n", i) ?? return text.len()
+        if text.byte(end - 1) != '\\' { return end }
+        i = end + 1
+    }
+}
+priv fn has_word(line: str, name: str) -> bool {
+    let at = line.find(name) ?? return false
+    let end = at + name.len()
+    (at == 0 || !in_a_name(line.byte(at - 1))) && (end == line.len() || !in_a_name(line.byte(end)))
+}
+
+test "the code of a name, without what does not count" {
+    let c = """
+        static int small(int);
+        int
+        small(int a)
+        {
+        	/* say why */
+        	return a;
+        }
+        #define BIG(x) \\
+        	small(x)
+        int
+        smaller(void)
+        {
+        }
+        int table[] = {1};
+        """
+    assert code_of(c, "small") == "small(int a) { return a; }"
+    assert code_of(c, "BIG") == "#define BIG(x) \\ small(x)"
+    assert code_of(c, "table") == "int table[] = {1};"
+    assert code_of(c, "none") == ""
+}

@@ -1,0 +1,74 @@
+/// `rules/read.txt`: the C code that each answer in `rules/reviewed.jsonl` was read from. A line has the function of the answer,
+/// a file, a name in it, and digests with the majors where the code was that:
+///
+///     PortalDrop	src/backend/utils/mmgr/portalmem.c	PortalDrop	0c5e9a4417d2 15 16 17	9b1f02c6e3aa 17
+///
+/// Two digests for one major: the answer holds for both, so for the minors before the change and for those after it.
+namespace rules
+
+pub struct ReadFrom { priv lines: Map<str, Vec<(str, u32)>> }
+
+pub fn place_read(function: str, e: Evidence) -> str { "$function\t${e.file}\t${e.symbol}" }
+
+pub fn ReadFrom.parse(text: str) -> ReadFrom {
+    let out = ReadFrom { lines: Map.new() }
+    for l in text.lines() {
+        let p = l.split("\t")
+        if p.len() < 4 { continue }
+        let at = out.lines.remove("${p[0]}\t${p[1]}\t${p[2]}") ?? []
+        for part in p[3..p.len()] {
+            let words = part.split_whitespace()
+            for m in words[1..words.len()] { at.push((words[0].clone(), (std.num.parse_u64(m) ?? 0).to_u32())) }
+        }
+        out.lines.insert("${p[0]}\t${p[1]}\t${p[2]}", move at)
+    }
+    out
+}
+pub fn ReadFrom.has(r: ReadFrom, place: str, digest: str, major: u32) -> bool {
+    match r.lines.get_view(place) { .Some(at) => at.any({ x => x.0 == digest && x.1 == major }), .None => false }
+}
+/// Whether it says of any code of this major that somebody read it.
+pub fn ReadFrom.knows(r: ReadFrom, place: str, major: u32) -> bool {
+    match r.lines.get_view(place) { .Some(at) => at.any({ x => x.1 == major }), .None => false }
+}
+pub fn ReadFrom.add(mut r: ReadFrom, place: str, digest: str, major: u32) {
+    if r.has(place, digest, major) { return }
+    let at = r.lines.remove(place) ?? []
+    at.push((digest.clone(), major))
+    r.lines.insert(place.clone(), move at)
+}
+/// Only what the answers still name.
+pub fn ReadFrom.text(r: ReadFrom, answers: Vec<Answer>) -> str {
+    let named: Map<str, Vec<u32>> = Map.new()
+    for a in answers { for e in a.evidence {
+        let place = place_read(a.function, e)
+        let majors = named.remove(place) ?? []
+        for m in a.majors { if !majors.contains(m) { majors.push(m) } }
+        named.insert(place, move majors)
+    } }
+    let lines: Vec<str> = []
+    r.lines.for_each { place, at =>
+        let majors = named.lookup(place) ?? []
+        let digests: Vec<str> = []
+        for x in at { if majors.contains(x.1) && !digests.contains(x.0) { digests.push(x.0.clone()) } }
+        let parts: Vec<str> = []
+        for d in digests {
+            let its = [x.1 for x in at if x.0 == d && majors.contains(x.1)]
+            its.sort()
+            parts.push("$d ${std.text.join(["$m" for m in its], " ")}")
+        }
+        parts.sort()
+        if !parts.is_empty() { lines.push("$place\t${std.text.join(parts, "\t")}\n") }
+    }
+    lines.sort()
+    std.text.join(lines, "")
+}
+
+test "what was read is found by major, and what no answer names goes" {
+    let r = ReadFrom.parse("f\ta.c\tf\taa 15 16\tbb 16\nold\ta.c\told\tcc 15\n")
+    let of = "f\ta.c\tf"
+    assert r.has(of, "aa", 15) && r.has(of, "bb", 16) && !r.has(of, "bb", 15) && r.knows(of, 16) && !r.knows(of, 17)
+    r.add(of, "aa", 17)
+    let answers = read_answers("{\"function\":\"f\",\"majors\":[16,17],\"c_type\":\"void (void)\",\"set\":{\"result\":\"void\"},\"evidence\":[{\"file\":\"a.c\",\"symbol\":\"f\"}]}\n")?
+    assert r.text(answers) == "f\ta.c\tf\taa 16 17\tbb 16\n"
+}

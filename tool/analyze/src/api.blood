@@ -16,14 +16,14 @@ pub const ENOUGH: u64 = 3
 /// Evidence that is further away than this, in calls, says little: the way there may be one that this caller never takes.
 pub const NEAR: u64 = 4
 
-pub struct Declaration { pub name: str, pub c_type: str, pub inline: bool, pub sql: bool, pub header: str }
+pub struct Declaration { pub name: str, pub c_type: str, pub inline: bool, pub sql: bool, pub header: str, pub exported: bool = false }
 
 pub fn read_declarations(index: str) -> Vec<Declaration> {
     let out: Vec<Declaration> = []
     for line in index.lines() {
         let cells = line.split("\t")
         if cells.len() < 5 || cells[0] != "fn" && cells[0] != "sqlfn" { continue }
-        out.push(Declaration { name: cells[1].clone(), c_type: cells[2].clone(), inline: cells[3] == "inline", sql: cells[0] == "sqlfn", header: cells[4].clone() })
+        out.push(Declaration { name: cells[1].clone(), c_type: cells[2].clone(), inline: cells[3] == "inline", sql: cells[0] == "sqlfn", header: cells[4].clone(), exported: cells[3] == "extern" })
     }
     out
 }

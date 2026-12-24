@@ -4,7 +4,7 @@ How PGOOD learns the contracts of Postgres's internal API and generates Blood th
 
 [01-bindings.md](01-bindings.md) reads headers and emits `pgsys`. This document takes the same model, adds the contracts, and emits `pgapi`. [02](02-runtime-safety.md) owns the wrappers and `Held`; [05](05-postgres-api.md) owns the hand-written parts of the server API.
 
-**Evidence.** Blood 0.0.19; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1. **RAN**: compiled and executed, or for a tool, run over real source, on macOS arm64. **CHECKED**: accepted or rejected by `blood check`. **VERIFIED**: read at the symbol cited. **ASSUMED**: has a probe in section 9. F7 to F9 are in [PROBES.md](PROBES.md).
+**Evidence.** Blood 0.0.19; Postgres 15.19, 16.15, 17.11, 18.6 and 19rc1, and the contracts also hold on 15.20, 16.16, 17.12, 18.7 and 19.0 (8.4). **RAN**: compiled and executed, or for a tool, run over real source, on macOS arm64. **CHECKED**: accepted or rejected by `blood check`. **VERIFIED**: read at the symbol cited. **ASSUMED**: has a probe in section 9. F7 to F9 are in [PROBES.md](PROBES.md).
 
 ## 1. The problem and the answer
 
@@ -64,7 +64,7 @@ An answer cites the C files and symbols that were read, and names the C type of 
 `rules/contracts.jsonl` holds what the analyzer found out, for all five majors. `tool/analyze` writes it and `tool/bindgen` reads it, both through `tool/rules`. It has names and signatures from Postgres and nothing else of its source. One JSON object a line, always in the same order:
 
 1. **The header**: `format`, now 1; `read`, the versions whose source was read; `modes`, the relation lock modes with their numbers. A reader refuses a format that it does not know.
-2. **Functions**, by name. `majors` says for which majors the line holds. A function whose contract differs between majors has one line for each contract.
+2. **Functions**, by name. `majors` says for which majors the line holds. A function whose contract differs between majors has one line for each contract. `since` and `until` name a minor that an extension needs, or must not have, if it calls the function (8.4).
 3. **Callbacks**: hook variables, function pointers in structs, and parameters that are functions, in the same way.
 
 ```json
@@ -466,7 +466,7 @@ On 18.6 those are 17 functions of SPI, such as `SPI_execute` and `SPI_prepare`, 
 | Left out | 1,298 | 1,385 | 1,284 | 1,355 | 1,404 |
 | `blood check`, seconds | 7 | 8 | 9 | 11 | 12 |
 
-**A contract is used only for the signature that it was learned from.** Users have other minors than we read, and a fix can change a function: `remove_useless_self_joins` returns a list in 18.6 and a `bool` in 18.7. So `bindgen` compares `c_type` in each contract with the headers of the install: the result, and the number, order and types of the parameters. It also checks that the contract is possible for those types: a `bool` cannot be NULL. If the contract of this major does not fit, it takes that of the nearest major whose signature does, here 19's. If there is none, the function is only in `pgsys`. `report.txt` lists each case. A function that a major got in a minor version which we did not read has the contract of another major with the same signature, and its comment says so.
+**A contract is used only for the signature that it was learned from.** Users have other minors than we read, and a fix can change a function: `remove_useless_self_joins` returns a list in 18.6 and a `bool` in 18.7. The contracts have both, and a minor that comes later may have a third. So `bindgen` compares `c_type` in each contract with the headers of the install: the result, and the number, order and types of the parameters. It also checks that the contract is possible for those types: a `bool` cannot be NULL. If no contract of this major fits, it takes that of the nearest major whose signature does. If there is none, the function is only in `pgsys`. `report.txt` lists each case. A function that a major got in a minor version which we did not read has the contract of another major with the same signature, and its comment says so.
 
 `typed.txt` beside the package says why each function was left out. The same goes for callbacks. `callbacks.json` holds the text that the build of an extension needs for each (5.4).
 
@@ -639,7 +639,7 @@ The limits are those of 00 section 4.3: these are catches by an incomplete check
 
 - `typed.txt` beside the bindings counts what each major has in full, in part and not at all, with a reason for the last (2.1). `pgood show NAME` says the same of one function.
 - From M6 on, every function that `contrib`, `src/pl` and `src/test/modules` use must have a contract that was read from C. Every other one says that it is inferred, or is only in `pgsys` (R14).
-- **A new minor does not break a user's build.** It can change a function's body without changing its contract. An answer counts as long as the C type is the same.
+- **A new minor does not break a user's build.** An answer counts as long as the C type is the same. When the new minor was read, the contracts hold on both sides of the change (8.4).
 
 ## 8. How the rest gets written
 
@@ -727,6 +727,28 @@ These compile. Each is a sentence in the documentation of the functions it names
 
 Adding a major: run 01 and the analyzer over it, settle its claims with those of the others, extend ranges for everything unchanged, and review what is new, open or stale. From 18.6 to 19rc1, 23 of 6,275 settled signatures changed under an unchanged declaration. From P5, 145 to 432 declarations change with each major. Bodies change more often than declarations; the number has not been measured (RULES-P5).
 
+### 8.4 A new minor
+
+Postgres has new minors every three months. They change what functions do: 15.20, 16.16, 17.12, 18.7 and 19.0 changed the C code behind 117 of the functions that have a reviewed answer. For most of them the answer stayed the same. But `SPI_finish` drops some cursors now, and `heap_getattr` can raise an error for a row value whose type was altered.
+
+**A contract holds for the older and the newer minor of its major**, because an extension that was built with 18.6 also runs on 18.7:
+
+- `analyze` reads both source trees, and [`minors.blood`](../../tool/analyze/src/minors.blood) joins what it found. This is no vote, as between majors (4.2). Where the two differ, what is safe on both counts: the function can raise, its result can be NULL, an argument is kept, a transaction is needed. If one returns something else than the other, or ends an argument that the other leaves alone, that is an open question.
+- Two signatures in one major are two contracts, and `bindgen` takes the one that fits the headers (5).
+- An answer is written for both. Its documents say "newer minors" where the two differ.
+- `since` and `until` name the minor that added or dropped a function of the server that the caller links to. A macro or an inline function can need a new one too: `heap_getattr` calls `heap_datum_check` from 18.7 on. So an extension that uses it and was built with 18.7 does not load on 18.6, as any C extension. The comment and `pgood show` say so. `pgood package` says for a whole library on which minor it loads ([`since.txt`](../../rules/since.txt); 06, section 12). **Whoever wants one library for all minors of a major builds it with the oldest.**
+- A release candidate makes no promise about its binary interface. Contracts for 19 hold on 19rc1 and 19.0, but an extension has to be built again: `PlannerInfo` and `vac_estimate_reltuples` changed between the two.
+
+**No answer gets out of date in silence.** [`rules/read.txt`](../../rules/read.txt) has a digest of the C code that each answer was read from, for each major. The code counts without comments and white space. [`reread`](../../tool/reread/README.md) lists the answers whose code is different in a given source tree. It looks at the functions that the answer names as evidence, not at those that they call.
+
+For the next minor:
+
+1. Unpack the source of each new minor. `reread TREE..` lists what changed. It needs no build and takes a second.
+2. Read both versions of each function on the list. Change its answer so that it holds for both, let a second reader try to refute that, and then run `reread TREE.. --accept FUNCTION`.
+3. Configure each tree with assertions, build it, and install it into a directory inside the tree. Run `analyze` on the trees of the minors that the contracts name now and on the new ones, the older first ([how](../../tool/analyze/README.md)). It prints a line for each function about which two minors differ. Keep the trees of the earlier minors in the list, since the contracts are made anew from all of them.
+4. Add the symbols of the new minors to `rules/since.txt` with `tool/linux/since`.
+5. Compare the headers for changed signatures, and for macros that have become functions. Then run the tests of `tool/bindgen/tests` with the old installs and with the new ones, and the complete tests once with each.
+
 ## 9. Probes
 
 Done: F7 (shape), F8 (scale), F9 (analysis), P2 and P8 (section 4). P3 is answered in 9.1: the target was not met. **P7: do these misuses do damage without an error, and can types refuse them? Yes, and mostly (section 6, rows 9 to 18).** Four C programs in [`probes/rules/misuse`](https://github.com/eeeebbbbrrrr/pgood/tree/0493fb3abe7b674d8828195c834abd7abfedaf26/probes/rules/misuse) return a row that never existed, fetch `k=99` for `k=10`, put an index entry into the wrong index, and empty a page of a table under `AccessShareLock`. Each has the correct use as its control. The C programs RAN on 15 to 19, on macOS with assertions and on Linux x86-64 without. Open, with P3 kept for its repeat in RULES-W9:
@@ -736,7 +758,7 @@ Done: F7 (shape), F8 (scale), F9 (analysis), P2 and P8 (section 4). P3 is answer
 | RULES-P3 | How often is an agent's draft wrong? | 5 headers of different kinds, about 200 functions, drafted twice, refuted, and judged from the source | under 2% wrong after refutation. **RAN: 11.3% before, 3.1% after** (9.1) | taken: a stricter workflow (section 8) and more `raw` for scans, slots and buffers |
 | RULES-P8 | How much of each function's contract can be inferred, and how often is it right? | the analyzer over five majors; core as a test; a blind judge | **RAN**: 85% with nothing open; 68 of 74 claims of the new kinds right, and the 6 others only refuse good code; 7 of 14 silences right (4.3) | rules and agents for what is open |
 | RULES-P4 | Does the shape hold against the real server? | `access_table`, `lsyscache`, `ExecutorStart` and a five-member FDW, generated, on five majors with assertions | **RAN: yes**, but for the FDW ([`tool/bindgen/tests`](../../tool/bindgen/tests/)) | |
-| RULES-P5 | How many cited definitions change between two minors and between two majors? | hash every function body in 18.x and 19 | under 15% per major | hash the control-flow facts instead of the text |
+| RULES-P5 | How many cited definitions change between two minors and between two majors? Between minors 83 to 96 of the reviewed functions in each major, 117 in all, about 6% (RAN with `reread`, 18.6 to 18.7 and the like). Majors are open. | hash every function body in 18.x and 19 | under 15% per major | hash the control-flow facts instead of the text |
 | RULES-P6 | Does a callback table with every member present compile, and how large is it? | `TableAmRoutine` with stub companions on 15 and 19 | builds; only used wrappers are linked | emit wrappers only for companions that exist |
 
 ### 9.1 RULES-P3: how often a drafted rule is wrong

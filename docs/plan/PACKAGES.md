@@ -17,7 +17,7 @@ runtime/                 linked into every extension
   pgsys/                 raw Postgres: structs, constants, globals, functions
     src/pgapi.blood      the namespace `pgapi`: services, hooks and callback tables for all of Postgres
 
-rules/                   data: core.txt, what the runtime needs; contracts.jsonl, what `analyze` found out; reviewed.jsonl, answers to what it leaves open
+rules/                   data: core.txt, what the runtime needs; contracts.jsonl, what `analyze` found out; reviewed.jsonl, answers to what it leaves open; read.txt, digests of the C code that those were read from
 
 tool/                    the `pgood` command; package.lock pins the Blood packages it uses
   base/                  files, running programs, where things are
@@ -26,6 +26,7 @@ tool/                    the `pgood` command; package.lock pins the Blood packag
   postgres/              install, run and stop several Postgres versions
   headers/               read Postgres headers into a model
   analyze/               infer from Postgres's source how each function must be used: what it owns, borrows, needs and raises
+  reread/                list the reviewed answers that are older than the C code of a source tree
   rules/                 what a contract is, and reading and writing rules/, and joining contracts with answers
   bindgen/               model + inferred contracts + rules -> pgsys, pgapi and C wrappers; `base/` holds pgsys's few hand-written types, `tests/` a project that runs over real bindings
   source/                read the author's Blood source and its @pg annotations
@@ -51,10 +52,11 @@ docs/
 | `tool/headers`, `bindgen` | Complete `pgsys` for five majors, and `pgapi` for all functions with a full contract, and services for hooks, callback tables and callbacks that are arguments (07, section 5.4). Finds the layers of an extension and writes what joins them to Postgres |
 | `tool/macros` | A program that writes `rules/macros.txt`: the types of macros with arguments, as clang sees them in the source of five majors. `pgood` does not call it |
 | `tool/analyze` | A library, and a program that writes `rules/contracts.jsonl` for five majors. `pgood` does not call it |
+| `tool/reread` | A program that lists the answers in `rules/reviewed.jsonl` whose C code is different in a source tree. `pgood` does not call it |
 | `tool/rules` | Contracts, and joining them with reviewed answers |
 | `tool/release` | Not a package: scripts that make the archives which people install, the installer, and a trial of both in bare containers (06, section 12.4) |
 | `runtime/c`, `runtime/pgood` | Errors, traps, messages, memory contexts, and values: numbers, dates and times, uuid, text, bytes, names, arrays, NULL; addresses (`inet.blood`); settings (`settings.blood`); calls of SQL functions by name (`call.blood`); builders for text, bytea and arrays; soft errors; and state that outlives a call (`Cache`, `Session`). It is compiled into `pgsys`, because generated wrappers return `pgood.Error`. A file `x_from16.blood` is only for 16 and later, `x_to15.blood` only for 15 and earlier. A file here cannot have the name of a generated one, such as `types` or `calls`: making the bindings fails then. `any.blood` is a value whose type the caller decides. `tuple.blood` is a row whose type is known only when it comes. `custom.blood`, `rows.blood`, `totals.blood`, `series.blood` and `trigger.blood` are what the glue of those annotations calls |
-| `rules/` | `core.txt`: the macros and functions that the runtime itself needs. `contracts.jsonl`: the contracts of five majors. `reviewed.jsonl`: answers for 1,290 functions, read from the C code. `instead.txt`: what a macro that is not bound is in Blood. `since.txt`: what each minor release added to the symbols of the server |
+| `rules/` | `core.txt`: the macros and functions that the runtime itself needs. `contracts.jsonl`: the contracts of five majors, two minors of each. `reviewed.jsonl`: answers for 1,992 functions, read from the C code. `instead.txt`: what a macro that is not bound is in Blood. `since.txt`: what each minor release added to the symbols of the server |
 | `examples/` | One extension for each subject, each with tests: [the list](../../examples/README.md) |
 | `docs/functions.md`, `docs/callbacks.md` | For authors: functions and which type to write; hooks and callbacks |
 | `tool/index` | Reads the names of the bindings, line by line because they are generated, and joins them with the contracts: `pgood show`, and docs/reference.md. In 0.1 s, once the bindings are there |

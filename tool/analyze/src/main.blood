@@ -3,7 +3,7 @@ namespace analyze
 
 @derive(cli.Command)
 priv struct Options {
-    @cli.Command(positional: true, value_name: "TREE", help: "built Postgres source trees, each with an installed server in it (TREE/*/bin/pg_config)") trees: Vec<str>,
+    @cli.Command(positional: true, value_name: "TREE", help: "built Postgres source trees, older minor versions first, each with an installed server in it (TREE/*/bin/pg_config)") trees: Vec<str>,
     @cli.Command(short: "o", value_name: "FILE", default: "", help: "write what is known about all of them here") output: str,
     @cli.Command(value_name: "FILE", default: "", help: "compare these answers of people with what is known; without a TREE, with what -o FILE says already") reviewed: str,
     @cli.Command(value_name: "FILE", default: "", help: "the signatures of macros, rules/macros.txt: each macro is read like a function of the server") macros: str,
@@ -35,6 +35,7 @@ priv fn run(o: Options) -> bool needs { std.sys.Host, std.os.Libc } fails { std.
     let whole = true
     let all: Vec<rules.Contracts> = []
     let kept: Vec<(Read, Studied)> = []
+    let links: Vec<Linked> = []
     let macros = if o.macros == "" { "" } else { std.sys.Fs.read_text(o.macros)? }
     let bound = std.r#test.TempDir.with_prefix("declarations")?
     defer std.r#test.TempDir.close_quiet(move bound)
@@ -49,6 +50,7 @@ priv fn run(o: Options) -> bool needs { std.sys.Host, std.os.Libc } fails { std.
         for name in o.evidence { if r.graph.find(name) is .Some(id) { std.sys.Stdio.write_out(r.graph.evidence(s.contracts, id))? } }
         for name in o.why { std.sys.Stdio.write_out(if r.graph.find(name) is .Some(id) { r.graph.explain(r.verdicts, id) } else { "$name: no such function\n" })? }
         all.push(s.known.clone())
+        links.push(s.links.clone())
         if o.check { kept.push((move r, move s)) }
     }
     let changed = settle(mut all)
@@ -56,6 +58,9 @@ priv fn run(o: Options) -> bool needs { std.sys.Host, std.os.Libc } fails { std.
         std.sys.Stdio.write_out("${all[i].version}: ${changed[i].0} functions and ${changed[i].1} callbacks settled by other versions; ${how_many(all[i])}\n")?
         if o.check { std.sys.Stdio.write_out(breaches(kept[i].0, kept[i].1, all[i]))? }
     }
+    let (joined, differ) = one_for_each_major(all, links)
+    all = joined
+    for d in differ { std.sys.Stdio.write_out("minors differ: $d\n")? }
     if o.trees.is_empty() && o.output != "" { let text = std.sys.Fs.read_text(o.output)?
         all = rules.read_contracts(text) catch { rules.BadContracts { line, why } => fail base.Stop { code: 2, why: "${o.output}:$line: $why" } } }
     else if o.output != "" { std.sys.write_text(o.output, rules.write_contracts(all))? }

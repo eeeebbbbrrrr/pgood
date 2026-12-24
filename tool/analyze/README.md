@@ -4,11 +4,11 @@ Reads the source of Postgres with clang and works out how each function must be 
 
 ```sh
 cd tool && blood build analyze.main --release -o analyze.out
-./analyze.out ~/pg/15.19 ~/pg/16.15 ~/pg/17.11 ~/pg/18.6 ~/pg/19rc1 --macros ../rules/macros.txt -o ../rules/contracts.jsonl
+./analyze.out ~/pg/{15.19,15.20,16.15,16.16,17.11,17.12,18.6,18.7,19rc1,19.0} --macros ../rules/macros.txt -o ../rules/contracts.jsonl
 ./analyze.out ~/pg/18.6 --why table_open --evidence table_open
 ```
 
-Each `TREE` is a source tree in which `./configure --enable-cassert` and `make` have run, with the server installed in a directory of it (`TREE/*/bin/pg_config`). Give all majors at once, because they settle each other's guesses.
+Each `TREE` is a source tree in which `./configure --enable-cassert` and `make` have run, with the server installed in a directory of it (`TREE/*/bin/pg_config`). Give all majors at once, because they settle each other's guesses. Several minors of one major become one contract that is safe on all of them; give the older first ([a new minor](../../docs/plan/07-rules-and-pgapi.md#84-a-new-minor)). Each function about which two minors differ gets a line.
 
 | Option | Does |
 |---|---|
@@ -67,6 +67,7 @@ For a callback, `"not seen"` for a lock means that only the nearest callers were
 | `linked.blood` | Finds which functions a call through a pointer can reach, through members, globals and arguments. |
 | `callbacks.blood` | Works out the contract of each callback from its calls and its implementations. |
 | `agree.blood`, `agree_callbacks.blood` | Settle guesses between versions. |
+| `minors.blood` | Joins the minors of a major, and finds what an extension can link to in only one of them. |
 | `api.blood` | Joins that with the C declarations and grades it. |
 | `externals.blood` | What the C library and ICU can do. A function that is not listed counts as able to throw. |
 | `explain.blood` | Prints how a function can throw. |
