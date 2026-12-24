@@ -146,7 +146,7 @@ Updates work from either kind to the other, but only together with a new version
 
 An extension with settings, hooks or workers can be in a session only once. A session that has used 1.0 gets an error from the update to 1.1, which says to reconnect. If the server itself loads the library, `shared_preload_libraries` must name `geo-1.1`, and the server needs a restart, before any database can update. So for such an extension all databases of a server move at the same time. `pgood package` says when that is so. In your own code, `pgood.library()` is the name, such as for `bgw_library_name`.
 
-`install.sh --remove` leaves alone what another version has put there since.
+`install.sh --remove` leaves alone what another version has put there since. Postgres has one control file for an extension, that of the version installed last. After removing 1.1, run `install.sh` of 1.0 again to have its control file back; databases on 1.0 go on working meanwhile.
 
 ## When something is wrong
 
