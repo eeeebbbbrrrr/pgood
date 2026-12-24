@@ -1,0 +1,7 @@
+[extension]
+version = "0.1.0"
+comment = "Looks into large files in bytea, a piece at a time"
+
+[postgres]
+versions = [15, 16, 17, 18, 19]
+default = 18

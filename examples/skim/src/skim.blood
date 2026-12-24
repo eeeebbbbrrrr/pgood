@@ -1,0 +1,98 @@
+/// Looks into large files that are kept in a `bytea`, such as logs and exports: how many lines, some of them, those with a word.
+/// Postgres keeps a large value in pieces beside the table. This reads one piece at a time, in a memory context of its own that is
+/// emptied before the next. So a file of a gigabyte needs no more memory than a small one.
+namespace skim
+
+const PIECE: u64 = 1 << 16
+
+/// Gives each piece of the file to `body`, in their order, and whether it is the last, until that says false. A piece is gone when
+/// the next one comes.
+fn each_piece(cx: pgood.Context, file: pgood.Bytea, body: ([u8], bool) -> bool fails E) needs { pgood.Mem, pgsys.Raw } fails { pgood.Error, E } {
+    // Of a compressed value Postgres would decompress all that is before a piece, for each piece again.
+    let packed = pgsys.toast_get_compression_id(std.ffi.MutPtr.from_raw(file.datum().v))? != pgsys.TOAST_INVALID_COMPRESSION_ID
+    let file = if packed { file.inline(cx)? } else { file }
+    let scratch = cx.child()?
+    defer scratch.delete()
+    let (at, size): (u64, u64) = (0, file.size()?)
+    while at < size {
+        pgsys.CHECK_FOR_INTERRUPTS()?
+        let more = body(file.slice(scratch.cx(), at, PIECE)?.as_bytes()?, at + PIECE >= size)?
+        if !more { return }
+        scratch.reset()
+        at += PIECE
+    }
+}
+/// Gives each line and its number to `body`, until that says false. Only a line that goes on in the next piece is copied.
+fn each_line(cx: pgood.Context, file: pgood.Bytea, body: (i64, [u8]) -> bool fails E) needs { pgood.Mem, pgsys.Raw } fails { pgood.Error, E } {
+    let (n, begun, more): (i64, Vec<u8>, bool) = (0, [], true)
+    each_piece(cx, file) { piece, last =>
+        let from: u64 = 0
+        while more {
+            let end = std.bytes.find_byte(piece, from, piece.len(), '\n')
+            // The last line may have no end.
+            if end == piece.len() && !(last && begun.len() + end - from > 0) { break }
+            n += 1
+            if begun.is_empty() { more = body(n, piece[from..end])? } else { begun.push_bytes(piece[from..end])
+                more = body(n, begun)?
+                begun.clear() }
+            from = std.num.min(end + 1, piece.len())
+        }
+        if more { begun.push_bytes(piece[from..]) }
+        more
+    }?
+}
+
+/// How many lines a file has.
+@pg.fn(immutable, parallel_safe)
+pub fn line_count(cx: pgood.Context, file: pgood.Bytea) -> i64 needs { pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+    let n: i64 = 0
+    each_line(cx, file) { i, _ => n = i; true }?
+    n
+}
+/// Some lines of a file: `how_many` from number `first` on. It reads no further than that.
+@pg.fn(immutable, parallel_safe, returns_table: "line, text")
+pub fn lines(cx: pgood.Context, file: pgood.Bytea, first: i64, how_many: i64, row: (i64, str) -> () fails E) needs { pgood.Mem, pgsys.Raw } fails { pgood.Error, E } {
+    if how_many < 1 { return }
+    each_line(cx, file) { i, line =>
+        if i >= first { row(i, std.text.from_utf8_lossy(line))? }
+        i - first < how_many - 1
+    }?
+}
+/// The lines of a file in which a word occurs.
+@pg.fn(immutable, parallel_safe, returns_table: "line, text")
+pub fn lines_with(cx: pgood.Context, file: pgood.Bytea, word: str, row: (i64, str) -> () fails E) needs { pgood.Mem, pgsys.Raw } fails { pgood.Error, E } {
+    each_line(cx, file) { i, line => if word.is_empty() || std.bytes.find(line, 0, line.len(), std.bytes.of_str(word)) < line.len() { row(i, std.text.from_utf8_lossy(line))? }; true }?
+}
+
+// ---- tests
+
+/// Whatever its size, a file needs the memory of a piece or two.
+@pg.test pub fn little_memory(cx: pgood.Context) needs { pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+    let file = cx.bytes("0123456789\n".repeat(1000000))?
+    let (before, most, read) = (cx.used(), 0u64, 0u64)
+    each_piece(cx, file) { piece, _ => most = std.num.max(most, cx.used() - before)
+        read += piece.len()
+        true }?
+    assert read == 11000000 && most > PIECE && most < 4 * PIECE && cx.used() == before
+}
+@pg.test pub fn lines_of_small_files() needs { pgood.testing.Server } fails { pgood.Error } {
+    for (file, want) in [("", "0"), ("a", "1"), ("a\n", "1"), ("a\n\n", "2"), ("\n", "1"), ("a\nb", "2")] {
+        assert "$file: ${pgood.testing.Server.value("select line_count('$file')")?}" == "$file: $want"
+    }
+    assert pgood.testing.Server.rows("select * from lines(E'one\\ntwo\\n\\nfour', 2, 3)")? == [["2", "two"], ["3", ""], ["4", "four"]]
+    assert pgood.testing.Server.rows("select * from lines_with(E'one\\ntwo\\nfour', 'o')")? == [["1", "one"], ["2", "two"], ["3", "four"]]
+    assert pgood.testing.Server.value("select count(*) from lines('a', 1, 0)")? == "0"
+    assert pgood.testing.Server.value("select text from lines('\\xff61', 1, 1)")? == "\u{fffd}a"
+}
+/// Files of many pieces, in each way that Postgres keeps them, against what SQL finds. Some lines are longer than a piece.
+@pg.test pub fn lines_of_large_files() needs { pgood.testing.Server } fails { pgood.Error } {
+    pgood.testing.Server.run("create temp table line as select n, case when n % 5000 = 7 then repeat(n || ' long ', 20000) else 'line ' || n || repeat(' é', n % 40) end t from generate_series(1, 20000) n")?
+    pgood.testing.Server.run("create temp table file (f bytea)")?
+    for how in ["external", "extended"] {
+        pgood.testing.Server.run("alter table file alter f set storage $how")?
+        pgood.testing.Server.run("insert into file select convert_to(string_agg(t, E'\\n' order by n), 'UTF8') from line")?
+    }
+    assert pgood.testing.Server.value("select string_agg(line_count(f)::text, ' ') from file")? == "20000 20000"
+    assert pgood.testing.Server.value("select bool_and(l.text = t) and count(*) = 40000 from file, lines(f, 1, 1000000) l full join line on n = l.line")? == "t"
+    assert pgood.testing.Server.value("select array_agg(l.line) from (select f from file limit 1) x, lines_with(f, 'long') l")? == "{7,5007,10007,15007}"
+}

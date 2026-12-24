@@ -1,0 +1,7 @@
+/// Looks into large files in bytea, a piece at a time.
+Package {
+    name: "skim"
+    src: "src"
+    ffi: Ffi {}
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+}
