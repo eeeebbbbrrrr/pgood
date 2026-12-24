@@ -6,25 +6,23 @@ impl pgood.Print for Store {
     fn print(s: Store) -> str {
         // Quotes, an arrow, a comma and perhaps NULL: at most 10 bytes for a pair, if nothing needs a backslash.
         let out = std.text.with_capacity(s.text.len() + 10 * s.len())
-        let plain = !(s.text.contains("\"") || s.text.contains("\\"))
+        let plain = std.bytes.find_byte2(s.text, 0, s.text.len(), '"', '\\') == s.text.len()
         for i in 0..s.len() {
-            if i > 0 { out.push(", ") }
-            push_quoted(mut out, s.key(i), plain)
-            out.push("=>")
-            match s.value(i) { .Some(v) => push_quoted(mut out, v, plain), .None => out.push("NULL") }
+            out.push(if i > 0 { ", \"" } else { "\"" })
+            push_word(mut out, s.key(i), plain)
+            match s.value(i) { .Some(v) => { out.push("\"=>\""); push_word(mut out, v, plain); out.push("\"") }, .None => out.push("\"=>NULL") }
         }
         out
     }
 }
-/// `plain`: there is nothing in it that needs a backslash.
-fn push_quoted(mut out: str, word: str, plain: bool) {
-    out.push("\"")
+/// What stands between two quotes. `plain`: there is nothing in it that needs a backslash.
+fn push_word(mut out: str, word: view str, plain: bool) {
     let from: u64 = 0
     if !plain { for i in 0..word.len() { if word.byte(i) == '"' || word.byte(i) == '\\' {
         out.push(word[from..i]); out.push("\\")
         from = i
     } } }
-    out.push(word[from..]); out.push("\"")
+    out.push(word[from..])
 }
 
 /// `a=>1, "b c"=>"say \"x\"", d=>NULL`. A word needs quotes for spaces, commas and `=`, for no characters at all, and for the

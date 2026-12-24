@@ -51,13 +51,13 @@ pub fn Held.at<T>(p: u64) -> Held<T> needs { std.Unsafe } { Held { p } }
 pub fn Held.address<T>(h: Held<T>) -> u64 { h.p }
 /// `.None` if it is empty, or already taken.
 pub fn Held.take<T: std.Storable>(h: Held<T>) -> Option<T> needs { pgsys.Raw } {
-    let v: Vec<Option<T>> = [.None]
+    let v: [Option<T>; 1] = [.None]
     swapped(mut v, h.bytes())
-    v.pop() ?? .None
+    std.mem.replace(mut v[0], .None)
 }
 /// What was there is dropped.
 pub fn Held.put<T: std.Storable>(h: Held<T>, move x: Option<T>) needs { pgsys.Raw } {
-    let v: Vec<Option<T>> = [move x]
+    let v: [Option<T>; 1] = [move x]
     swapped(mut v, h.bytes())
 }
 pub fn Held.drop<T: std.Storable>(h: Held<T>) needs { pgsys.Raw } { let _ = h.take() }
@@ -92,6 +92,6 @@ priv fn found<T: std.Storable>(first: u64, cx: std.ffi.MutPtr<pgsys.MemoryContex
 }
 
 priv fn Held.bytes<T>(h: Held<T>) -> u64 { h.p + std.mem.size_of<Block>() }
-// The `Vec` is a parameter in both, so it lives until its bytes have moved. A `.None` owns nothing, so it may be doubled.
-priv fn started<T>(nothing: Vec<Option<T>>, p: u64) needs { std.Unsafe, Core } { copy_words(p, address_in(nothing), std.mem.size_of<Option<T>>()) }
-priv fn swapped<T>(mut v: Vec<Option<T>>, p: u64) needs { std.Unsafe, Core } { swap_words(p, address_in(v), std.mem.size_of<Option<T>>()) }
+// The list is a parameter in both, so it lives until its bytes have moved. A `.None` owns nothing, so it may be doubled.
+priv fn started<T>(nothing: [Option<T>], p: u64) needs { std.Unsafe, Core } { copy_words(p, address_in(nothing), std.mem.size_of<Option<T>>()) }
+priv fn swapped<T>(mut v: [Option<T>], p: u64) needs { std.Unsafe, Core } { swap_words(p, address_in(v), std.mem.size_of<Option<T>>()) }
