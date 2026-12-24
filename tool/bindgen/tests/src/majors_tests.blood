@@ -21,24 +21,20 @@ fn placed(head: str) -> str {
     }
     out
 }
-/// Each function of a module by its name. With the operations of the services that authors need.
+/// Each function of a module by its name, those of a service without its name.
 fn heads(text: str) -> Map<str, str> {
     let out: Map<str, str> = Map.new()
-    let service = ""
     for l in text.lines() {
-        if l.starts_with("pub service ") { service = l[12..l.find(" {") ?? l.len()].clone(); if !(["Backend", "Transaction", "Chain"].any { s => s == service }) { service = "" } }
-        let own = service != "" && l.starts_with("    fn ") && l.ends_with(";")
-        if l.starts_with("}") { service = "" }
-        if !own && !l.starts_with("pub fn ") { continue }
+        if !l.starts_with("pub fn ") { continue }
         let rest = l[7..l.len()].clone()
         let open = rest.find("(") ?? continue
         let name = rest[0..std.num.min(rest.find("<") ?? open, open)].clone()
-        let space = if own { "$service." } else if (try name.rfind(".")).ok() is .Some(dot) { name[0..dot + 1].clone() } else { "" }
-        if !own && space != "" && space != "Backend." && space != "Transaction." && space != "Chain." { continue }
-        let short = if own { name.clone() } else { name[space.len()..name.len()].clone() }
-        let head = rest[name.len()..(rest.rfind(if own { ";" } else { " {" }) ?? rest.len())].clone()
+        let space = if (try name.rfind(".")).ok() is .Some(dot) { name[0..dot + 1].clone() } else { "" }
+        if space != "" && space != "Backend." && space != "Transaction." && space != "Chain." { continue }
+        let short = name[space.len()..name.len()].clone()
+        let head = rest[name.len()..(rest.rfind(" {") ?? rest.len())].clone()
         // A plain function has its body behind it.
-        if !own { head = head[0..(head.find(" {\n") ?? head.len())].clone() }
+        head = head[0..(head.find(" {\n") ?? head.len())].clone()
         out.insert(short, "$space${placed(head)}")
     }
     out
@@ -51,6 +47,13 @@ fn c_types(index: str, calls: str) -> Map<str, str> {
     for l in index.lines() { let f = l.split("\t"); if f.len() > 2 && f[0] == "fn" { out.insert(f[1].clone(), "${f[2].replace("struct ", "")} ${out.lookup(f[1]) ?? ""}") } }
     out
 }
+/// All files of `pgapi` in `dir`.
+fn module(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let text = std.sys.Fs.read_text("$dir/pgapi.blood")?
+    let n: u64 = 2
+    while std.sys.Fs.exists("$dir/pgapi_$n.blood")? { text.push(std.sys.Fs.read_text("$dir/pgapi_$n.blood")?); n += 1 }
+    text
+}
 /// Where the bindings of a major are, or nothing for one that is not set up.
 fn made(root: str, major: u64) -> str needs { std.sys.Process } fails { std.sys.IoError } {
     let c = std.sys.argv_command(["$root/.dev/bin/pgood", "show", "table_open", "$major", "-C", "$root/tool/bindgen/tests"])
@@ -60,7 +63,7 @@ fn made(root: str, major: u64) -> str needs { std.sys.Process } fails { std.sys.
     if !(r.status is .Code(0)) { return "" }
     let said = r.stdout.trim().lines()
     let path = said[said.len() - 1]
-    path[0..path.find("/pgapi.blood") ?? 0].clone()
+    path[0..path.find("/pgapi") ?? 0].clone()
 }
 @derive(std.Json) struct Read { function: str, majors: Vec<u32> }
 
@@ -70,16 +73,14 @@ test "a function whose C types stay the same is the same in every major" {
         let own = pgsys.PG_MAJORVERSION_NUM.to_u64()
         let own_at = made("$root", own)?
         let answers: Vec<Read> = [std.json.decode<Read>(l)? for l in std.sys.Fs.read_text("$root/rules/reviewed.jsonl")?.lines() if l != ""]
-        let (here, below) = (heads(std.sys.Fs.read_text("$own_at/pgapi.blood")?), c_types(std.sys.Fs.read_text("$own_at/../index.txt")?, std.sys.Fs.read_text("$own_at/calls.blood")?))
+        let (here, below) = (heads(module(own_at)?), c_types(std.sys.Fs.read_text("$own_at/../index.txt")?, std.sys.Fs.read_text("$own_at/calls.blood")?))
         let bad: Vec<str> = []
         for major in 15u64..own {
             // Nobody has to have all majors.
             let dir = made("$root", major)?
             if dir == "" { std.sys.Stdio.eprintln("not compared with $major"); continue }
-            let (there, under) = (heads(std.sys.Fs.read_text("$dir/pgapi.blood")?), c_types(std.sys.Fs.read_text("$dir/../index.txt")?, std.sys.Fs.read_text("$dir/calls.blood")?))
+            let (there, under) = (heads(module(dir)?), c_types(std.sys.Fs.read_text("$dir/../index.txt")?, std.sys.Fs.read_text("$dir/calls.blood")?))
             for name in under.keys_view() {
-                // A free function, and in 19 the arguments of a hook have its name.
-                if name == "build_simple_rel" { continue }
                 if below.lookup(name) != under.lookup(name) || here.lookup(name) == there.lookup(name) { continue }
                 let these = [a.clone() for a in answers if a.function == name]
                 if these.any({ a => a.majors.any({ m => m.to_u64() == major }) && !a.majors.any({ m => m.to_u64() == own }) }) { continue }

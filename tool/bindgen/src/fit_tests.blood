@@ -109,14 +109,14 @@ test "a contract that does not fit the headers is not used" {
         let typed: Vec<str> = []
         for l in api.lines() { if l.starts_with("    fn ") && l.ends_with(";") { typed.push(l[7..l.find("(") ?? 7].clone()) } }
         typed.sort()
-        assert typed == ["MemoryContext", "Thing", "backported", "backported_hook_next", "call", "call", "holds_unlent", "keeper", "newcomer", "renamed", "same", "same_hook_next"]
+        assert typed == ["MemoryContext", "Thing", "backported", "backported_hook_next", "call", "call", "holds", "keeper", "newcomer", "renamed", "same", "same_hook_next"]
         assert api.contains("pub service same_hook {") && api.contains("pub service backported_hook {") && api.contains("pub struct same { pub a: view Thing, priv before_: Before }")
         assert api.contains("fn backported(a: Thing) -> bool")
         assert api.contains("What is said of it was read in Postgres 19.\n") && api.contains("fn newcomer(a: Thing)")
-        assert api.contains("    /// It never forgets.\n    fn keeper(a: Lasting<Thing>, b: Option<Lasting<Thing>>);")
-        assert api.contains("/// The result is a bare address, and may be null: it depends on the weather.\n/// Its contract was read from the C code.\npub fn depends(a: Thing) -> std.ffi.MutPtr<pgsys.Thing> needs { Backend, pgsys.Raw }")
+        assert api.contains("/// It never forgets.\npub fn Backend.keeper(a: Lasting<Thing>, b: Option<Lasting<Thing>>) needs { Backend } {")
+        assert api.contains("/// The result is a bare address, and may be null: it depends on the weather.\n/// Its contract was read from the C code.\npub fn Backend.depends(a: Thing) -> std.ffi.MutPtr<pgsys.Thing> needs { Backend, pgsys.Raw }")
         // `a` borrows from what it keeps, and from the memory context that is current.
-        assert api.contains("pub fn holds(mut a: view Thing, b: Thing, cx: MemoryContext) needs { Backend } fails { pgood.Error }")
+        assert api.contains("pub fn Backend.holds(mut a: view Thing, b: Thing, cx: MemoryContext) needs { Backend } fails { pgood.Error }")
         assert compile_wrappers(t.path(), s)? == ""
         let report = std.sys.Fs.read_text("${t.path()}/out/report.txt")?
         for (name, why) in [

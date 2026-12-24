@@ -59,6 +59,8 @@ pub struct Flow {
     zero: Map<str, Vec<(u64, u64)>>
     nonzero: Map<str, Vec<(u64, u64)>>
     echoes: Set<str>
+    /// Edges on which two pointers are known to differ.
+    differ: Vec<(str, str, u64, u64)>
 }
 
 /// The operation of an instruction, without the name of its result.
@@ -81,7 +83,7 @@ priv fn used_names(text: str) -> Vec<str> {
 
 /// `tests` names the functions that say whether their argument is valid, that is, not zero, and `echoes` those that return it.
 pub fn Flow.new(move body: Body, tests: Set<str>, echoes: Set<str>, constants: Set<str>) -> Flow {
-    let f = Flow { body: move body, constants: constants.clone(), echoes: echoes.clone(), names: Map.new(), first: [], next: [], block_of: [], ends: [], users: Map.new(), zero: Map.new(), nonzero: Map.new() }
+    let f = Flow { body: move body, constants: constants.clone(), echoes: echoes.clone(), names: Map.new(), first: [], next: [], block_of: [], ends: [], users: Map.new(), zero: Map.new(), nonzero: Map.new(), differ: [] }
     let block = ""
     for i in 0..f.body.instructions.len() {
         if i == 0 || f.body.instructions[i].block != block {
@@ -131,6 +133,7 @@ priv fn Flow.learn(mut f: Flow, condition: str, truth: bool, edge: (u64, u64), t
     if op.starts_with("icmp eq ") || op.starts_with("icmp ne ") {
         let against = arg_value(args[1])
         if against == "null" || against == "0" { f.note(arg_value(args[0]), op.starts_with("icmp eq ") == truth, edge) }
+        else if op.starts_with("icmp eq ptr ") != truth && op[7..11] == " ptr" { f.differ.push((arg_value(args[0]), against, edge.0, edge.1)) }
     } else if op.starts_with("xor i1 ") && arg_value(args[1]) == "true" {
         f.learn(arg_value(args[0]), !truth, edge, tests, depth + 1)
     } else if op.starts_with("select ") && args.len() > 2 && arg_value(args[1]) == "true" && !truth || op.starts_with("select ") && args.len() > 2 && arg_value(args[2]) == "false" && truth {
@@ -718,6 +721,37 @@ priv fn Flow.may_be_zero_at(f: Flow, value: str, home: str, edge: Edge) -> bool 
     false
 }
 
+/// Whether the function does nothing in the blocks `open` but return a negative number: it calls that a mistake, as
+/// `SPI_execute` does if there is no command.
+priv fn Flow.only_complains(f: Flow, open: Set<u64>) -> bool {
+    let told = false
+    for b in open.items_view() {
+        for i in f.first[b]..f.first[b + 1] {
+            let text = f.body.instructions[i].text
+            if parse_call(text) is .Some(call) && !(call.callee is .Named(n) && n.starts_with("llvm.")) { return false }
+            let op = op_of(text)
+            if op.starts_with("store ") { return false }
+            if !op.starts_with("ret ") { continue }
+            let words = op.split_whitespace()
+            if words.len() < 3 { return false }
+            let answer = words[2].replace(",", "")
+            if !answer.starts_with("-") {
+                let .Some(at) = f.body.definitions.lookup(answer) else { return false }
+                let from = op_of(f.body.instructions[at].text).to_owned()
+                if !from.starts_with("phi ") { return false }
+                for part in from.split("[") {
+                    let sides = part.replace(",", " ").split_whitespace()
+                    if sides.len() < 2 || !sides[1].starts_with("%") || part.starts_with("phi ") { continue }
+                    let .Some(before) = f.names.lookup(sides[1]) else { return false }
+                    if open.contains(before) && !sides[0].starts_with("-") { return false }
+                }
+            }
+            told = true
+        }
+    }
+    told
+}
+
 /// What the function does with each of its parameters before anything else is known.
 pub struct ParamUse {
     /// It is compared with NULL or zero.
@@ -743,7 +777,7 @@ pub fn Flow.param_uses(f: Flow, unavoidable: Vec<bool>) -> Vec<ParamUse> {
         if use.tested && f.names.len() > 0 {
             // A test that only an assertion or an error follows is a demand.
             let open = f.reachable_if(out.len(), false)
-            use.needed = !open.items_view().any({ b => f.returns(b) })
+            use.needed = !open.items_view().any({ b => f.returns(b) }) || f.only_complains(open)
         }
         let (same, inside) = f.aliases(name)
         let direct = f.addresses_in(name)
@@ -869,6 +903,89 @@ pub fn Flow.guarded(f: Flow, value: str, block: u64) -> bool {
         for n in f.next[b] { if !open.contains((b, n)) { queue.push(n) } }
     }
     true
+}
+
+/// Whether block `block` can be reached without going over one of these edges.
+priv fn Flow.reached_without(f: Flow, block: u64, closed: Vec<(u64, u64)>) -> bool {
+    let seen: Set<u64> = Set.new()
+    let queue: Vec<u64> = [0]
+    while (try queue.pop()).ok() is .Some(b) {
+        if b == block { return true }
+        if !seen.insert(b) { continue }
+        for n in f.next[b] { if !closed.contains((b, n)) { queue.push(n) } }
+    }
+    false
+}
+/// Whether `value` is a negative constant, or one of several values with such a one among them.
+priv fn Flow.can_be_negative(f: Flow, value: str, depth: u64) -> bool {
+    if value.starts_with("-") { return true }
+    let .Some(at) = f.body.definitions.lookup(value) else { return false }
+    let op = op_of(f.body.instructions[at].text).to_owned()
+    if depth == 0 || !op.starts_with("phi ") && !op.starts_with("select ") { return false }
+    for word in op.replace(",", " ").split_whitespace() { if word.starts_with("-") || word.starts_with("%") && f.can_be_negative(word, depth - 1) { return true } }
+    false
+}
+
+/// The global variables without which the function does nothing: it asks before any call, and returns or raises an error if
+/// they are zero, as `_SPI_begin_call` does with `_SPI_current`. `reports` are the functions for errors. The second list has
+/// those where it says that this is a mistake: it raises an error or returns a negative number.
+pub fn Flow.refused(f: Flow, reports: Vec<str>) -> (Vec<str>, Vec<str>) {
+    let (out, mistakes): (Vec<str>, Vec<str>) = ([], [])
+    for i in 0..f.body.instructions.len() {
+        let text = f.body.instructions[i].text.clone()
+        if !text.contains(" = load ") { continue }
+        let address = arg_value(rules.split_args(op_of(text).to_owned())[1])
+        let name = defined_value(text) ?? continue
+        let closed = f.nonzero.lookup(name) ?? []
+        if !address.starts_with("@") || closed.is_empty() || out.contains(address) { continue }
+        let queue: Vec<u64> = [0]
+        let (seen, idle, asked, told) = (Set.new<u64>(), true, false, false)
+        while (try queue.pop()).ok() is .Some(b) {
+            if !seen.insert(b) { continue }
+            for k in f.first[b]..f.first[b + 1] {
+                if parse_call(f.body.instructions[k].text) is .Some(call) { if call.callee is .Named(n) && (n.starts_with("llvm.") || reports.contains(n)) { if reports.contains(n) && n != "ExceptionalCondition" { told = true }; continue }; idle = false }
+            }
+            for n in f.next[b] { if closed.contains((b, n)) { asked = true } else { queue.push(n) } }
+        }
+        if !idle || !asked { continue }
+        for b in seen.items_view() {
+            for k in f.first[b]..f.first[b + 1] {
+                let op = f.body.instructions[k].text.trim()
+                if !op.starts_with("ret i") { continue }
+                let answer = op.split_whitespace()[2].replace(",", "")
+                if f.can_be_negative(answer, 3) { told = true }
+            }
+        }
+        if told { mistakes.push(address.clone()) }
+        out.push(address)
+    }
+    (move out, move mistakes)
+}
+
+/// The parameters that `value` is not, at the call at `at`: `if (p != str) pfree(p)` does not free `str`.
+pub fn Flow.is_not(f: Flow, value: str, at: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for p in 0..f.body.params.len() {
+        let name = f.body.params[p].clone()
+        let edges = [(from, to) for (a, b, from, to) in f.differ if a == value && b == name || a == name && b == value]
+        if !edges.is_empty() && !f.reached_without(f.block_of[at], edges) { out.push(p) }
+    }
+    out
+}
+/// The parameters that `value` is unless the caller gave NULL: `if (!scan) scan = begin(); ... end(scan)`.
+pub fn Flow.is_if_given(f: Flow, value: str) -> Vec<u64> {
+    let .Some(i) = f.body.definitions.lookup(value) else { return [] }
+    let op = op_of(f.body.instructions[i].text).to_owned()
+    if !op.starts_with("phi ") { return [] }
+    let inputs = phi_inputs(op)
+    let out: Vec<u64> = []
+    for p in 0..f.body.params.len() {
+        let name = f.body.params[p].clone()
+        let .Some(empty) = f.zero.lookup(name) else { continue }
+        if !inputs.any({ x => x.1 == name }) { continue }
+        if inputs.all({ x => x.1 == name || f.names.lookup(x.0) is .Some(b) && !f.reached_without(b, empty) }) { out.push(p) }
+    }
+    out
 }
 
 /// How `value` can be NULL at the call at `at`; empty if it cannot.

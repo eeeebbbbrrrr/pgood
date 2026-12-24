@@ -34,7 +34,7 @@ About PGOOD:
 
 - **Errors of Postgres are values.** `try { .. } catch { e => .. }` gets the error of any statement, with its SQLSTATE and its message.
 - **An error is over only when you say so.** After `catch`, Postgres still raises the original at the end of the function. `pgood.recover` says that it has been dealt with. If the user cancelled the statement, it refuses, and everything ends as it should.
-- **Subtransactions.** Only one that is rolled back leaves the session as it was before the error, so never recover without. `BeginInternalSubTransaction` gives a `part`, which has to go to the function that keeps it or to the one that undoes it. Forgetting both does not compile, nor does calling both.
+- **Subtransactions.** Only one that is rolled back leaves the session as it was before the error, so never recover without. `BeginInternalSubTransaction` gives a `part`, which has to go to the function that keeps it or to the one that undoes it. Forgetting both does not compile, nor does calling both. The two need `pgsys.Raw`, because the end of a part also ends what was opened in it and is still open, such as a table, and no type says what that is. Here nothing is: `run` closes all that it opens.
 - **What the types do not say.** A subtransaction changes the current memory context and the resource owner, and leaves it to its caller to put them back. `failure` does.
 
 About [Blood](https://blood-lang.org):

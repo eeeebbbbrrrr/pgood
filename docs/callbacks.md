@@ -59,7 +59,7 @@ fn look_around() fails { pgood.Error } { }
 
 `x.get()` copies the C struct behind `x`. It needs `pgapi.Fields`, and is safe. Pointers inside the copy are raw, because nothing says how long they last: following one needs `pgsys.Raw`, and `ffi: Ffi {}` in `package.blood`. A parameter that may be NULL is an `Option`, so the compiler asks you to test it.
 
-A function that wants a C string gets one from a context: `pgapi.Transaction.SPI_execute(cx.c_string(sql)?, true, 0)?`. In a hook, `pgood.here().cx()` is the current one.
+A function that wants a C string gets one from a context: `pgapi.Transaction.SPI_execute(cx.c_string(sql)?, true, 0, spi)?`, where `spi` is what `SPI_connect` gave. In a hook, `pgood.here().cx()` is the current one.
 
 To return a struct, put it where Postgres can keep it:
 
@@ -89,7 +89,8 @@ pub fn work(arg: pgsys.Datum) needs { pgapi.Backend, pgsys.Raw } fails { pgood.E
 - **`name:`** is the name in the library. Without it, that is the name of your function.
 - **`type:`** is the function type in Postgres's headers. `pgood check` compares your parameters and result with it, and says what to write if they differ. A pointer to a struct is a `std.ffi.MutPtr<pgsys.X>`, or a `pgapi.X` where `pgapi` has that type. A `pgood.Context` may be one more parameter, for what you make.
 - **An error** that leaves the function is raised as Postgres expects it. It ends a worker, and Postgres starts that again after `bgw_restart_time`.
-- **A worker starts without a transaction**, although `needs { pgapi.Transaction }` compiles there: `StartTransactionCommand` is in that service. Call it before anything else of the service.
+- **A worker starts without a transaction**, although `needs { pgapi.Transaction }` compiles there. `BackgroundWorkerInitializeConnection` and `StartTransactionCommand` are in `pgapi.Backend`. The start gives a value that has to go to `pgapi.Backend.CommitTransactionCommand` or `pgapi.Backend.AbortCurrentTransaction`, so a forgotten end does not compile. Both need `pgsys.Raw`: they end whatever is still open. The compiler does not see whether a transaction is open: nothing of `pgapi.Transaction` may be called before the start or after the end. To have it checked, leave `pgapi.Transaction` out of what the worker `needs`, and write `provide { pgapi.Transaction } { .. }` around what runs between the two, as `examples/expire` does.
+- **To wait**, `pgapi.Backend.WaitLatch` takes a latch that lasts as long as the process, since Postgres keeps it: `pgapi.lasting(..)` says so, and needs `pgsys.Raw`.
 
 A module gives Postgres a table of functions. Write a layer for each function that it has, and return the whole table:
 

@@ -73,7 +73,7 @@ An answer cites the C files and symbols that were read, and names the C type of 
 ```
 
 - Every key and its values are documented where they are defined, at `Claim`, `ParamClaim`, `CallbackClaim` and `ArgumentClaim` in [`tool/rules/src/contract.blood`](../../tool/rules/src/contract.blood). An empty value is left out.
-- `open` lists what is not known. Such a function is left out of `pgapi`. `notes` lists what is not known but does no harm.
+- `open` lists what is not known. Such a function is left out of `pgapi`, and the end of `pgapi.blood` lists it with the reason: nothing unknown is passed as NULL without a word. Only how long an argument is kept can stay open, since `Lasting<X>` then asks for one that lasts as long as the process. `notes` lists what is not known but does no harm.
 - Reading five majors and holding every claim against every call (`--check`) took 185 s and 2.9 GB, and without the check 225 s on a busy machine (RAN, macOS arm64). It is 5 MB.
 
 ### 2.4 The file of answers
@@ -86,7 +86,7 @@ An answer cites the C files and symbols that were read, and names the C type of 
  "documents":["One short sentence that no type says."],"evidence":[{"file":"src/backend/..","symbol":"make_thing"}]}
 ```
 
-- **An answer with `whole` replaces everything that was inferred about its function**, except locks, `needs`, `filled` and `begins`, for which it has no words. Someone read the C code and all callers for it. The functions that extensions use most have such answers. The analysis with `--reviewed` prints where inference says something else; that count tells what to repair in the analyzer.
+- **An answer with `whole` replaces everything that was inferred about its function**. About locks and what a call begins, what was inferred stays unless the answer says something. Its words there are those of the contracts: `needs`, `locks`, `switches`, `begins`, `ended_by`, `finishes`, `during`, `after_error` and `if_it_fails`. Someone read the C code and all callers for it. The functions that extensions use most have such answers. The analysis with `--reviewed` prints where inference says something else; that count tells what to repair in the analyzer.
 - **Of the other answers, what is inferred beats what is reviewed.** Such an answer fills only what is open, for its majors, and only while `c_type` is the signature that was read.
 - An answer against a proved claim is a mistake: a test of `tool/rules` fails, and no bindings are made. A line with `disputes` overrules the claim and says why. It is meant to be short-lived, until the analyzer is right.
 - **`raw` stays in `pgapi`**, since a function that everybody uses must not be missing: it needs `pgsys.Raw`, gives bare addresses, and its comment has the reason. All else that is known holds: NULL, names, errors, the transaction.
@@ -155,7 +155,7 @@ A nullable result that no rule or fact has marked is the most likely wrong wrapp
 **`changes` is how scans work.** `systable_getnext` overwrites or frees the row that it returned before:
 
 ```blood
-let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None)?
+let s = pgapi.Transaction.systable_beginscan(r.rel(), oid, true, .None, 0, .None, cx)?
 defer pgapi.Transaction.systable_endscan(move s)
 while pgapi.Transaction.systable_getnext(mut s.sysscan, cx)? is .Some(row) { .. }    // holding `row` over the next step: live_view
 ```
@@ -166,14 +166,14 @@ while pgapi.Transaction.systable_getnext(mut s.sysscan, cx)? is .Some(row) { .. 
 - What goes away with its memory context, such as a `StringInfo`, has a field of type `Handle<StringInfo>` instead: nobody has to end it. Blood can copy such a handle with `let b = a`, and then the two do not know of each other. `pgapi.handle(x)` makes one as `exclusive` does.
 - **Not checked:** a type that no function hands out, such as an executor node, has no owner to hold the field. There the generated comment says that the earlier result is gone.
 
-**An argument that keeps another borrows from it.** After `pgapi.heap_deform_tuple(row, desc, mut values, nulls)?` the compiler refuses to free `row` as long as `values` is used. The memory context is an argument too, so after `initStringInfo(mut s, cx)` the string cannot outlive `cx`.
+**An argument that keeps another borrows from it.** After `pgapi.Transaction.heap_deform_tuple(row, desc, mut values, nulls)?` the compiler refuses to free `row` as long as `values` is used. The memory context is an argument too, so after `initStringInfo(mut s, cx)` the string cannot outlive `cx`.
 
-An operation of a service cannot say this in Blood 0.0.19, so the generator writes a plain function around it:
+An operation of a service cannot say this in Blood 0.0.19. But authors never call one: each function of `pgapi` is a plain function around a private operation, and that one can:
 
 ```blood
-pub fn heap_deform_tuple(tuple: HeapTuple, desc: TupleDesc, mut values: view Datum_pointer, isnull: bool_pointer) needs { Transaction } fails { pgood.Error } {
+pub fn Transaction.heap_deform_tuple(tuple: HeapTuple, desc: TupleDesc, mut values: view Datum_pointer, isnull: bool_pointer) needs { Transaction } fails { pgood.Error } {
     if false { values = no_such<HeapTuple, Datum_pointer>(tuple) }
-    Transaction.heap_deform_tuple_unlent(tuple, desc, values, isnull)?
+    Transaction_2.heap_deform_tuple(tuple, desc, values, isnull)?
 }
 ```
 
@@ -413,9 +413,26 @@ Seven more pairs have one caller each, such as `InitWalRecovery`; those are ques
 
 **What runs after an error, and what does not** (02, section 2.5). An ending *runs* if core calls it in the branch after a caught error, as PL/pgSQL calls `RollbackAndReleaseCurrentSubTransaction`. It *does nothing* while an error waits if such a function also changes its memory back: then the abort does its work. `ReleaseCurrentSubTransaction`, `SPI_finish`, `LWLockRelease` and `PopActiveSnapshot` are of this kind. If neither shows, the function says so as `OPEN`.
 
-**If the ending itself fails**, its handle is gone. Where core then ends the same thing in another way, a second function hands it back: `ReleaseCurrentSubTransaction_or_back(move s) -> Option<SubTransaction>`. The ordinary function does not change, so the ordinary caller pays nothing.
+**If the ending itself fails**, its handle is gone. Where core then ends the same thing in another way, a second function hands it back: `ReleaseCurrentSubTransaction_or_back(move s) -> Option<(SubTransaction, pgood.Error)>`. The ordinary function does not change, so the ordinary caller pays nothing.
 
-**What it misses**: a duty that is not in global memory, such as `LockRelationForExtension`; a function that needs the thing begun, such as `XLogRegisterData`; and which lock `LWLockRelease` is given.
+**What else needs the thing.** Some functions do nothing unless it was begun. Before any call they ask for its global memory, and return if it is zero, as `_SPI_begin_call` does with `_SPI_current`. Such a function takes a view of the thing, `during` in the claims, in two cases:
+
+- It calls that a mistake: it raises an error or returns a negative number. The callers of one such function must show that the thing was begun, and then all of them need it.
+- It only asserts it, and nine of ten callers have begun the thing.
+
+On 18.6 those are 17 functions of SPI, such as `SPI_execute` and `SPI_prepare`, five of `XLogRegister..` and `XLogSetRecordFlags`, and two more. So neither a query without a connection nor data for a record that was written already compiles.
+
+**Which one it is.** If all that begin a thing take an argument of the kind that its end takes, the thing remembers that argument, and the end does not ask for it: `LWLockRelease(move held)`. A function that begins one without a word of which is left out. The thing does not borrow the lock (5.1), so nothing says that the lock's memory must last as long.
+
+**A transaction that the function starts itself.** What `StartTransactionCommand` does after its start says nothing about its caller, so it needs no `Transaction`. The same goes for what calls it before anything that needs one, such as `BackgroundWorkerInitializeConnection`. What ends a transaction does not ask for the service either. That one is open only between the two is not in the types: Blood cannot take a service back, and a value that stands for the transaction would have to be an argument of all 4,000 operations that need one.
+
+**What ends more than it is given.** `CommitTransactionCommand` and the two ends of a subtransaction also give back what is still open: relations, buffers, locks. No argument stands for that, so they need `pgsys.Raw`. The linear value stays: `raw` takes away the claims about owners, not what a function begins or ends. So a transaction that is started and never ended does not compile.
+
+**What the thing keeps.** `XLogRegisterBuffer` hands a buffer to the record that is being built, and `XLogRegisterData` hands over data. In an answer the thing is a place like any other: `"kept": {"buffer": ["XLogInsert"]}`. The function then takes the thing by `mut`, and it borrows the argument until its end. So a buffer cannot be unlocked before `XLogInsert`.
+
+**A lock only if the answer is true.** `"locks": "buffer LockBuffer 2 BUFFER_LOCK_EXCLUSIVE"` in an answer says how the argument is locked after the call. For a function that returns a truth value the operation gives an `Option` of the guard, as `ConditionalLockBuffer` does. Give the whole answer to a function of yours and match on it there: Blood 0.0.19 refuses to end a borrowing value that a pattern took out in the function that made the call.
+
+**What it misses**: a duty that is not in global memory, such as `LockRelationForExtension`. Nor one that is only a convention: `SetUserIdAndSecContext` has to be called again with the old user, and only its comment says so.
 
 ## 5. Generated shapes
 
@@ -469,7 +486,7 @@ pub fn grow(oid: pgsys.Oid, s: SysScanDesc, f: i32) -> u32 needs { Transaction }
 
 - **Services are `Transaction` and `Backend` in the inferred module.** `Fields` reads structs.
 - **An `assert` cannot stand while something is open**: it ends the process, and Blood refuses to lose a linear value that way. Return what was found and assert outside.
-- What is begun does not borrow an argument that its end takes again: `LWLockRelease` asks for the lock. Blood 0.0.19 also refuses to pass a borrowing value that came out of a pattern to a call that can fail, and that would make `LWLockConditionalAcquire` useless.
+- What is begun does not borrow the argument that it remembers for its end. Blood 0.0.19 also refuses to pass a borrowing value that came out of a pattern to a call that can fail, and that would make `LWLockConditionalAcquire` useless.
 - Functions generic over a lock mode are plain functions, because a service operation cannot be generic (CHECKED). Each calls an operation whose name ends in `_any` and takes the mode as a number.
 - **A context is an argument**, `cx: MemoryContext`, of each function whose result lives in one. The call makes it the current context and puts the old one back. `pgapi.here().cx()` is the current one.
 - **Header moves.** A service is named after the header that declares the function in the newest supported major. 96 functions have moved at least once (P5). Author code does not change.
@@ -627,7 +644,12 @@ They also write what no type can say: the sentences in `documents` (3.5), and th
 
 `reviewed` records who did which. The order of work follows value: what `pgood` uses, hooks and callback tables, the headers that extensions include most, then the rest.
 
-**A service has room for some 4,100 operations.** Blood 0.0.19 fails with "inconsistent access input" beyond that, and 19rc1 has 4,076 in `Backend`. So what needs `pgsys.Raw` is a plain function, and no operation.
+**A service has room for some 4,080 operations**, and `Backend` needs more. Blood 0.0.19 fails with "inconsistent access input" beyond that. No single constant sets the limit, so there is nothing small to change in Blood. So for authors `pgapi.Backend` is a bundle of private services, `Backend_1`, `Backend_2` and so on, with up to 1,000 operations each:
+
+- **Authors do not see the parts.** They write `needs { pgapi.Backend }`, `provide { pgapi.Backend }` and `pgapi.Backend.table_open(..)`, whatever part an operation is in. So a minor release, an extension's own headers or a new contract can move operations between the parts, and no source changes.
+- **A function of `pgapi` is a plain function** around the operation. It holds what an operation cannot say, such as a loan. One that needs `pgsys.Raw` has no operation at all.
+- **An operation that lends through a `mut` argument gives the bare address of what it lends**, and the function around it makes a view of it. Else Blood would hold the argument for as long as the result of the inner call.
+- The module is cut into files of some 2 MB, `pgapi.blood`, `pgapi_2.blood` and so on. If a file is over 4 MB, Blood may check everything again after each edit.
 
 **What audits found.** Auditors read functions in every major and looked for a program that the contract accepts and that breaks memory. A sample says nothing about functions outside its kind.
 

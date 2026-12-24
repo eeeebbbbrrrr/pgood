@@ -51,6 +51,8 @@ pub struct Claim {
     /// For a function such as `LockBuffer`, which turns something on or off by a constant: the argument, the
     /// constant's argument, and the constants from off to most on.
     @std.Json(omit_empty: true) pub switches: Vec<str> = []
+    /// The argument that is locked after the call, or only if the answer is true, and how: `buffer LockBuffer 2 BUFFER_LOCK_EXCLUSIVE`.
+    @std.Json(omit_empty: true) pub locks: str = ""
     /// The thing that a call begins, though C does not say so, and the functions that end it. With `begins_if`, only if the
     /// answer is that.
     @std.Json(omit_empty: true) pub begins: str = ""
@@ -59,6 +61,8 @@ pub struct Claim {
     @std.Json(omit_empty: true) pub ended_by: Vec<str> = []
     /// The thing that a call ends. While an error waits, "runs": it is what callers do then; "skipped": the abort does it.
     @std.Json(omit_empty: true) pub finishes: str = ""
+    /// The thing that must have been begun, and not ended: it does nothing without, and its callers begin it.
+    @std.Json(omit_empty: true) pub during: str = ""
     @std.Json(omit_empty: true) pub after_error: str = ""
     /// If it fails, "back": callers then end the thing in another way, so the failure has to hand it back.
     @std.Json(omit_empty: true) pub if_it_fails: str = ""

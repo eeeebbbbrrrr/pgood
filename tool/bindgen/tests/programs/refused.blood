@@ -22,24 +22,61 @@ pub fn leaked_by_return(n: i32, key: pgsys.Datum) needs { pgapi.Transaction } fa
 // a subtransaction left open: linear_not_consumed
 pub fn left_open() needs { pgapi.Transaction } fails { pgood.Error } { let s = pgapi.Transaction.BeginInternalSubTransaction(.None)? }
 // a subtransaction that is ended only if nothing fails: linear_not_consumed
-pub fn ended_if_all_is_well() needs { pgapi.Transaction } fails { pgood.Error } {
+pub fn ended_if_all_is_well() needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error } {
     let s = pgapi.Transaction.BeginInternalSubTransaction(.None)?
     pgapi.Transaction.CommandCounterIncrement()?
     pgapi.Transaction.ReleaseCurrentSubTransaction(move s)?
 }
 // a subtransaction ended twice: use_after_move
-pub fn ended_twice() needs { pgapi.Transaction } fails { pgood.Error } {
+pub fn ended_twice() needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error } {
     let s = pgapi.Transaction.BeginInternalSubTransaction(.None)?
     pgapi.Transaction.ReleaseCurrentSubTransaction(move s)?
     pgapi.Transaction.RollbackAndReleaseCurrentSubTransaction(move s)?
 }
 // a release whose failure nobody looks at: linear_not_consumed
-pub fn failure_ignored() needs { pgapi.Transaction } fails { pgood.Error } {
+pub fn failure_ignored() needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error } {
     let s = pgapi.Transaction.BeginInternalSubTransaction(.None)?
     let _ = pgapi.Transaction.ReleaseCurrentSubTransaction_or_back(move s)
 }
 // an SPI connection never finished: linear_not_consumed
-pub fn never_finished() needs { pgapi.Backend } fails { pgood.Error } { let (_, _) = pgapi.Backend.SPI_connect()? }
+pub fn never_finished() needs { pgapi.Transaction } fails { pgood.Error } { let (_, _) = pgapi.Transaction.SPI_connect()? }
+// a query after its SPI connection was finished: use_after_move
+pub fn query_after_the_end(sql: view pgapi.CString) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
+    let (_, spi) = pgapi.Transaction.SPI_connect()?
+    let _ = pgapi.Backend.SPI_finish(move spi)?
+    let _ = pgapi.Transaction.SPI_execute(sql, true, 0, spi)?
+}
+// a query without an SPI connection: argument_arity_mismatch
+pub fn query_without_a_connection(sql: view pgapi.CString) needs { pgapi.Transaction } fails { pgood.Error } { let _ = pgapi.Transaction.SPI_execute(sql, true, 0)? }
+// more data for a WAL record that was written already: use_after_move
+pub fn data_after_the_record() needs { pgapi.Backend } fails { pgood.Error } {
+    let record = pgapi.Backend.XLogBeginInsert()?
+    let _ = pgapi.Backend.XLogInsert(1, 0, move record)?
+    pgapi.Backend.XLogSetRecordFlags(1, record)
+}
+// a WAL record whose buffer was unlocked before it was written: live_view
+pub fn unlocked_before_the_record(mut b: pgapi.Buffer) needs { pgapi.Backend } fails { pgood.Error } {
+    let locked = pgapi.Backend.LockBufferExclusive(mut b)?
+    let record = pgapi.Backend.XLogBeginInsert()?
+    pgapi.Backend.XLogRegisterBuffer(0, locked, 0, mut record)?
+    pgapi.Backend.LockBufferUnlockExclusive(move locked)
+    let _ = pgapi.Backend.XLogInsert(1, 0, move record)?
+}
+// a buffer without a lock in a WAL record: type_mismatch
+pub fn unlocked_in_a_record(b: view pgapi.Buffer, mut record: pgapi.XLogInsert) needs { pgapi.Backend } fails { pgood.Error } { pgapi.Backend.XLogRegisterBuffer(0, b, 0, mut record)? }
+// a lock used without asking whether it was free: type_mismatch
+pub fn lock_untested(mut b: pgapi.Buffer) needs { pgapi.Backend } fails { pgood.Error } { pgapi.Backend.LockBufferUnlockExclusive(move pgapi.Backend.ConditionalLockBuffer(mut b)?) }
+// a transaction never ended: linear_not_consumed
+pub fn never_committed() needs { pgapi.Backend } fails { pgood.Error } { let t = pgapi.Backend.StartTransactionCommand()? }
+// settings changed for a while, and never put back: linear_not_consumed
+pub fn settings_left() -> i32 needs { pgapi.Transaction } { let (level, _) = pgapi.Transaction.NewGUCNestLevel(); level }
+// one lock taken, and another given back: argument_arity_mismatch
+pub fn another_lock(one: view pgapi.LWLock, other: view pgapi.LWLock) needs { pgapi.Backend } fails { pgood.Error } {
+    let (_, held) = pgapi.Backend.LWLockAcquire(one, 0)?
+    pgapi.Backend.LWLockRelease(other, move held)?
+}
+// a wait for a latch that may be gone before the wait is over: type_mismatch
+pub fn short_latch(latch: view pgapi.Latch) needs { pgapi.Backend } fails { pgood.Error } { let _ = pgapi.Backend.WaitLatch(.Some(latch), 1, 0, 0)? }
 // 3. what an index lent, returned after index_close: live_view
 pub fn lent_then_closed(oid: pgsys.Oid, a: view pgapi.Relation) -> view pgapi.FmgrInfo from { a } needs { pgapi.Transaction } fails { pgood.Error } {
     let r = pgapi.index_open(oid, pgapi.AccessShareLock {})?
@@ -191,10 +228,10 @@ pub fn file_without_its_context(set: view pgapi.FileSet, name: view pgapi.CStrin
 pub fn slot_without_its_estate(estate: view pgapi.EState, desc: view pgapi.TupleDesc, ops: view pgapi.TupleTableSlotOps, cx: view pgapi.MemoryContext) -> view pgapi.TupleTableSlot from { cx, ops, desc } needs { pgapi.Transaction } fails { pgood.Error } { pgapi.Transaction.ExecInitExtraTupleSlot(estate, desc, ops, cx)? }
 // an index scan ended by a function that also closes what this one never opened: type_mismatch
 pub fn ended_by_too_much(index: view pgapi.Relation, cx: view pgapi.MemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } { pgapi.Transaction.index_endscan(move pgapi.Backend.RelationGetIndexScan(index, 1, 0, cx)?) }
-// a page that comes back locked, which no type says: dot_call
+// a page that comes back locked, which no type says, so pgapi has no such name: closure
 pub fn comes_back_locked(r: view pgapi.Relation) needs { pgapi.Transaction } fails { pgood.Error } { let _ = pgapi.Transaction._bt_getbuf(r, 0, 1)? }
 // a portal, which SQL can close by its name: type_mismatch
-pub fn known_by_name(plan: view pgapi.SPIPlanPtr) needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error } { let _: view pgapi.Portal = pgapi.SPI_cursor_open(.None, plan, .None, .None, true)? }
+pub fn known_by_name(plan: view pgapi.SPIPlanPtr) needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error } { let _: view pgapi.Portal = pgapi.Transaction.SPI_cursor_open(.None, plan, .None, .None, true)? }
 // a page used after the record that it is for was written: live_view
 pub fn page_after_the_record(r: view pgapi.Relation, b: view pgapi.BufferExclusive, cx: view pgapi.MemoryContext) -> u64 needs { pgapi.Backend } fails { pgood.Error } {
     let state = pgapi.Backend.GenericXLogStart(r, cx)?
@@ -222,21 +259,21 @@ pub fn added_to_itself(mut s: pgapi.OwnedStringInfo, cx: view pgapi.MemoryContex
 }
 // a string that outlives the context of its characters: view_escapes
 pub fn string_without_its_context(mut s: pgapi.Handle<pgapi.StringInfo>, cx: view pgapi.MemoryContext) -> pgapi.Handle<pgapi.StringInfo> from { s } needs { pgapi.Backend } fails { pgood.Error } {
-    pgapi.initStringInfo(mut s, cx)?
+    pgapi.Backend.initStringInfo(mut s, cx)?
     s
 }
 // planner state used after the context where it keeps its hash table: live_view
 pub fn planner_state_without_its_context(root: view pgapi.PlannerInfo, ids: view pgapi.Relids, move c: pgapi.OwnedMemoryContext, cx: view pgapi.MemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
     let mine = root
-    let _ = pgapi.find_join_rel(mut mine, ids, c.context())?
+    let _ = pgapi.Transaction.find_join_rel(mut mine, ids, c.context())?
     pgapi.Backend.MemoryContextDelete(move c)
-    let _ = pgapi.find_join_rel(mut mine, ids, cx)?
+    let _ = pgapi.Transaction.find_join_rel(mut mine, ids, cx)?
 }
 // the state of an index that was closed: live_view
 pub fn state_of_a_closed_index(oid: pgsys.Oid, state: view pgapi.GinState, cx: view pgapi.MemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
     let r = pgapi.index_open(oid, pgapi.AccessShareLock {})?
     let mine = state
-    pgapi.initGinState(mut mine, r.rel(), cx)?
+    pgapi.Transaction.initGinState(mut mine, r.rel(), cx)?
     pgapi.index_close(move r, pgapi.AccessShareLock {})
     let _ = pgapi.Transaction.ginCompareEntries(mine, 1, pgsys.Datum { v: 0 }, 0, pgsys.Datum { v: 0 }, 0)?
 }
@@ -244,7 +281,7 @@ pub fn state_of_a_closed_index(oid: pgsys.Oid, state: view pgapi.GinState, cx: v
 pub fn values_of_a_freed_row(t: view pgapi.HeapTuple, d: view pgapi.TupleDesc, values: view pgapi.Datum_pointer, nulls: view pgapi.bool_pointer, cx: view pgapi.MemoryContext) needs { pgapi.Transaction, pgapi.Backend } fails { pgood.Error } {
     let .Some(copy) = pgapi.Backend.heap_copytuple(.Some(t), cx)? else { return }
     let mine = values
-    pgapi.heap_deform_tuple(copy.tuple(), d, mut mine, nulls)?
+    pgapi.Transaction.heap_deform_tuple(copy.tuple(), d, mut mine, nulls)?
     pgapi.Backend.heap_freetuple(move copy)
     let _ = pgapi.Transaction.heap_form_tuple(d, mine, nulls, cx)?
 }
@@ -254,7 +291,7 @@ pub fn row_before_the_next_was_stored(mut store: pgapi.Tuplestorestate, mut slot
     pgapi.Transaction.tuplestore_putvalues(mut store, d, values, nulls)?
     let _ = pgapi.Backend.slot_getattr(row, 1, null)?
 }
-// statistics whose write is ended without having begun: argument_arity_mismatch
+// statistics whose write is ended without having begun: convention_mismatch
 pub fn ends_what_never_began(count: view pgapi.uint32_pointer) needs { pgapi.Backend } { pgapi.Backend.pgstat_end_changecount_write(count) }
 
 // Callbacks: the contract is a service, and what an author writes is a layer for it.

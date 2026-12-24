@@ -53,9 +53,9 @@ Postgres runs queries for an extension through SPI. This one has two parameters,
 /// The dearest things of a kind.
 @pg.fn(returns_table: "name, price", stable)
 pub fn dearest(cx: pgood.Context, kind: view str, n: i32, row: (view str, Option<f64>) -> () fails E) needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error, E } {
-    let (_, spi) = pgapi.Backend.SPI_connect()?
+    let (_, spi) = pgapi.Transaction.SPI_connect()?
     defer pgapi.Backend.SPI_finish(move spi)?
-    let found = query(cx, "select name, price from thing where kind = $$1 order by price desc nulls last limit $$2",
+    let found = query(cx, spi, "select name, price from thing where kind = $$1 order by price desc nulls last limit $$2",
         [pgsys.TEXTOID, pgsys.INT4OID], [cx.text(kind)?.datum(), pgsys.Int32GetDatum(n)?])?
     for r in 0..found.rows {
         let name: Option<pgood.Text> = found.at(cx, r, 1)?.get()?
@@ -68,11 +68,11 @@ pub fn dearest(cx: pgood.Context, kind: view str, n: i32, row: (view str, Option
 @derive(Copy) struct Found { table: std.ffi.MutPtr<pgsys.SPITupleTable>, rows: u64 }
 
 /// `$1`, `$2` and so on in `sql` have these types and values. Never put a value into the text of a query.
-fn query(cx: pgood.Context, sql: str, types: Vec<i32>, values: Vec<pgsys.Datum>) -> Found needs { pgapi.Transaction, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+fn query(cx: pgood.Context, spi: view pgapi.Spi, sql: str, types: Vec<i32>, values: Vec<pgsys.Datum>) -> Found needs { pgapi.Transaction, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
     let oids = cx.place_all([pgsys.Oid { v: t.to_u32() } for t in types])?
     // `true` is for a query that only reads, and 0 for all rows.
     let _ = pgapi.Transaction.SPI_execute_with_args(cx.c_string(sql)?, types.len().to_i32(),
-        pgapi.Oid_pointer.lent(cx, oids), pgapi.Datum_pointer.lent(cx, cx.place_all(values)?), .None, true, 0)?
+        .Some(pgapi.Oid_pointer.lent(cx, oids)), .Some(pgapi.Datum_pointer.lent(cx, cx.place_all(values)?)), .None, true, 0, spi)?
     Found { table: pgsys.Globals.SPI_tuptable().read(), rows: pgsys.Globals.SPI_processed().read() }
 }
 /// Column `c`, from 1, of row `r`, from 0. `get` gives its value, and is an error if the column is of another type.

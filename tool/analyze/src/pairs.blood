@@ -391,6 +391,82 @@ pub fn Graph.pairs(g: Graph, mut unclear: Set<u64>) -> Vec<Pair> {
     out
 }
 
+/// For each function, whether all that call it have begun the thing, or are called by such alone.
+priv fn Graph.within(g: Graph, mut s: Search, sides: Sides) -> (Set<(u64, u64)>, Vec<bool>) {
+    let out = [!list.is_empty() for list in s.calls]
+    // The calls that come after a beginning in the same function.
+    let begun: Set<(u64, u64)> = Set.new()
+    for b in sides.begins.items_view() { for (caller, _) in s.calls[b].clone() {
+        let f = g.functions[caller]
+        if !s.paths.contains(caller) { s.paths.insert(caller, f.trace.paths()) }
+        let .Some(p) = s.paths.get_view(caller) else { continue }
+        for i in 0..f.sites.len() { if f.walk(p, f.sites[i].at, sides, false, .None) == (true, false) { begun.insert((caller, i)) } }
+    } }
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..out.len() { if out[id] && s.calls[id].any({ c => c.0 != id && !out[c.0] && !begun.contains(c) }) { out[id] = false; changed = true } }
+    }
+    (move begun, move out)
+}
+
+/// Whether a call to one of `these` comes before any other call.
+priv fn Function.first_calls(f: Function, these: Set<u64>) -> bool {
+    let queue: Vec<u64> = [0]
+    let (seen, found) = (Set.new<u64>(), false)
+    while (try queue.pop()).ok() is .Some(b) {
+        if b >= f.trace.blocks.len() || !seen.insert(b) { continue }
+        let stops = false
+        for s in f.trace.blocks[b] {
+            let .Call { at, .. } = s else { continue }
+            let .Some(i) = f.site(at) else { continue }
+            if !these.contains(f.sites[i].to) { return false }
+            stops = true
+            break
+        }
+        if stops { found = true } else { for n in f.trace.next[b] { queue.push(n) } }
+    }
+    found
+}
+
+/// The functions that do nothing unless the thing was begun, and that call this a mistake, or whose callers
+/// begin it: `SPI_execute` needs what `SPI_connect` began.
+pub fn Graph.dependents(g: Graph, pairs: Vec<Pair>) -> Vec<Vec<u64>> {
+    let s = Search { calls: [[] for _ in g.functions], paths: Map.new() }
+    for id in 0..g.functions.len() { for i in 0..g.functions[id].sites.len() { s.calls[g.functions[id].sites[i].to].push((id, i)) } }
+    let out: Vec<Vec<u64>> = []
+    for p in pairs {
+        let sides = Sides { begins: Set.new(), ends: Set.new() }
+        for b in p.begins { sides.begins.insert(b.function) }
+        for e in p.endings { sides.ends.insert(e.function) }
+        let (these, told) = (Set.new<u64>(), Set.new<u64>())
+        for id in 0..g.functions.len() {
+            if g.functions[id].refused.any({ m => p.memory.contains(m) || p.memory.any({ x => x.starts_with("*$m+") }) }) { these.insert(id) }
+            if g.functions[id].mistakes.any({ m => p.memory.contains(m) || p.memory.any({ x => x.starts_with("*$m+") }) }) { told.insert(id) }
+        }
+        if these.is_empty() { out.push([]); continue }
+        for _ in 0..NEAR { for id in 0..g.functions.len() { if !these.contains(id) && !sides.begins.contains(id) && g.functions[id].readable() && g.functions[id].first_calls(these) { these.insert(id) } } }
+        for _ in 0..NEAR { for id in 0..g.functions.len() { if !told.contains(id) && !sides.begins.contains(id) && g.functions[id].readable() && g.functions[id].first_calls(told) { told.insert(id) } } }
+        let found: Vec<u64> = []
+        let none = Sides { begins: Set.new(), ends: Set.new() }
+        let (begun, within) = g.within(mut s, sides)
+        // All that call it a mistake ask for the same, so what the callers of one show holds for each.
+        let shown = false
+        for id in told.items_view() {
+            if sides.begins.contains(id) || sides.ends.contains(id) || !g.functions[id].public { continue }
+            if [1u8 for c in s.calls[id] if begun.contains(c) || within[c.0]].len() * 2 > s.calls[id].len() { shown = true }
+        }
+        for id in these.items_view() {
+            if !g.functions[id].public || g.functions[id].outside || sides.begins.contains(id) || sides.ends.contains(id) { continue }
+            if shown && told.contains(id) { found.push(id); continue }
+            let n = g.witnesses(mut s, id, sides, none, false, .None, 0)
+            if n.yes >= 3 && n.holds() { found.push(id) }
+        }
+        out.push(move found)
+    }
+    out
+}
+
 /// One line for each pair, for whoever has to judge it.
 pub fn Pair.text(p: Pair, g: Graph) -> str {
     let begins = ["${g.functions[b.function].name}${if b.when == "" { "" } else { " if ${b.when}" }} ${b.ended}/${b.left}" for b in p.begins]
@@ -406,7 +482,7 @@ fn thing_name(begin: str, ending: str) -> str {
 }
 
 /// Writes the pairs into the claims of their functions. A pair that one caller alone shows is left to a person.
-pub fn Graph.claim_pairs(g: Graph, pairs: Vec<Pair>, unclear: Set<u64>, mut claims: Vec<rules.Claim>, ids: Vec<Option<u64>>) {
+pub fn Graph.claim_pairs(g: Graph, pairs: Vec<Pair>, needing: Vec<Vec<u64>>, unclear: Set<u64>, mut claims: Vec<rules.Claim>, ids: Vec<Option<u64>>) {
     let of: Map<u64, u64> = Map.new()
     let types: Set<str> = Set.new()
     for i in 0..claims.len() {
@@ -418,7 +494,8 @@ pub fn Graph.claim_pairs(g: Graph, pairs: Vec<Pair>, unclear: Set<u64>, mut clai
     for id in unclear.items_view() {
         if of.lookup(id) is .Some(i) && !pairs.any({ p => p.begins.any({ b => b.function == id }) }) { claims[i].notes.push("whether it begins something that must be ended: some callers end it and some do not") }
     }
-    for p in pairs {
+    for n in 0..pairs.len() {
+        let p = pairs[n]
         let endings = [e for e in p.endings if of.contains(e.function)]
         if endings.is_empty() { continue }
         endings.sort_by { a, b => b.held.cmp(a.held) }
@@ -449,6 +526,7 @@ pub fn Graph.claim_pairs(g: Graph, pairs: Vec<Pair>, unclear: Set<u64>, mut clai
                 claims[i].notes.push("whether ${a.name} is kept for longer than the $name")
             }
         }
+        for id in needing[n] { if of.lookup(id) is .Some(i) { claims[i].during = name.clone() } }
         for e in endings {
             let i = of.lookup(e.function) ?? 0
             claims[i].finishes = name.clone()

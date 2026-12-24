@@ -57,6 +57,13 @@ priv fn Install.is_thing(s: Install, a: rules.ParamClaim, c_type: str, below: st
     if below.starts_with("std.ffi.") || rules.scalar(c_type) is .Some(_) { return false }
     a.null != "" || s.plan.is_single(s.names.kind(c_type))
 }
+/// The function would end this argument, and the one who may give that away has it from another function, for another end. It
+/// can also be NULL, and then the function does without: that is what it gets.
+priv fn Install.gives_null(s: Install, c: rules.Claim, a: rules.ParamClaim, replaced: str) -> bool {
+    if a.ends == "" || a.null != "maybe" || c.result == "void" || a.name == replaced { return false }
+    let .Some(k) = s.plan.shapes.get_view(s.names.kind(a.c_type)) else { return false }
+    !k.enders.is_empty() && !k.enders.contains(c.function) && !k.single() && k.frees != c.function
+}
 fn Plan.is_single(p: Plan, kind: str) -> bool { if p.shapes.get_view(kind) is .Some(s) { s.single() } else { false } }
 fn Plan.changing(p: Plan, kind: str) -> bool { if p.shapes.get_view(kind) is .Some(s) { s.changing && !(s.groups.is_empty() && s.frees == "") && !s.single() } else { false } }
 fn Plan.field(p: Plan, kind: str) -> str { if p.shapes.get_view(kind) is .Some(s) { s.field() } else { "" } }
@@ -68,13 +75,13 @@ priv fn Plan.is_plain(p: Plan, kind: str) -> bool { if p.shapes.get_view(kind) i
 
 fn Module.leave(mut m: Module, name: str, why: str) { m.left_out.push("$name: $why") }
 
-/// What is left of a contract if nobody can say who owns what: names, NULL, errors and state.
+/// What is left of a contract if nobody can say who owns what: names, NULL, errors, state, and what it begins and ends.
 priv fn unowned(known: rules.Claim, pointer: bool) -> rules.Claim {
     let c = known.clone()
     for i in 0..c.params.len() { let p = c.params[i].clone(); c.params[i] = rules.ParamClaim { name: p.name.clone(), c_type: p.c_type.clone(), null: p.null.clone(), null_grade: p.null_grade.clone() } }
     c.result = if known.c_type.starts_with("void (") { "void" } else { "value" }
     if pointer { c.bare = known.raw.clone() }
-    c.open = []; c.switches = []; c.begins = ""; c.ended_by = []; c.finishes = ""; c.after_error = ""; c.if_it_fails = ""; c.release = []; c.from = []; c.hold_context = []
+    c.open = []; c.switches = []; c.release = []; c.from = []; c.hold_context = []
     c
 }
 
@@ -98,19 +105,26 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
     let c = if is_raw { unowned(known, below.result.starts_with("std.ffi.MutPtr<")) } else { known.clone() }
     let (result, types) = rules.split_type(c.c_type)
     if types.len() != below.params.len() || types.len() != c.params.len() { m.leave(c.function, "its parameters are not those of the headers"); return }
-    // What is open about an argument that may be missing is no question as long as nobody gives it.
-    let missing: Vec<str> = []
-    for a in c.params { if a.null == "maybe" && !c.from.contains(a.name) && (c.open.contains("whether it ends ${a.name}") || c.open.contains("how long ${a.name} is kept")) { missing.push(a.name.clone()) } }
-    let problems = [o.clone() for o in c.open if !missing.any({ m => o == "whether it ends $m" || o == "how long $m is kept" })]
+    // Nobody knows how long these are kept, so they have to last as long as the backend. A function does anyway.
+    let lasting: Vec<str> = []
+    for i in 0..types.len() {
+        let a = c.params[i]
+        if !c.open.contains("how long ${a.name} is kept") { continue }
+        if below.params[i].starts_with("std.ffi.CFn<") || s.is_thing(a, types[i], below.params[i]) && a.changes is .None && a.filled == "" && !s.plan.is_single(s.names.kind(types[i])) { lasting.push(a.name.clone()) }
+    }
+    let problems = [o.clone() for o in c.open if !lasting.any({ m => o == "how long $m is kept" })]
     // What an object is filled with may live in the scan that it came from.
     let object = if c.params.find_index({ a => a.filled == "object" }) is .Some(i) { c.params[i].name.clone() } else { "result" }
     // Who keeps what from now on, and what of that no type can say.
     let loans: Vec<(str, str)> = [(rules.argument_name(h), "cx") for h in c.hold_context]
     let unchecked: Vec<str> = []
+    let held_by: Vec<str> = []
     for a in c.params {
-        if missing.contains(a.name) { continue }
+        if lasting.contains(a.name) { continue }
         for k in a.kept {
-            if k == "result" || k == "session" || k == object && is_true_or_false(c) || missing.contains(k) { continue }
+            if k == "result" || k == "session" || k == object && is_true_or_false(c) || lasting.contains(k) { continue }
+            // Until the begun thing ends: the function borrows it anew.
+            if c.during != "" && k == c.during { held_by.push(rules.argument_name(a.name)); continue }
             if k == "elsewhere" { if c.read == .Some(true) { unchecked.push("${a.name} is kept, and no type says for how long") } }
             else if k == "(the context)" { unchecked.push("${a.name} is kept in the memory context that is current") }
             else { loans.push((rules.argument_name(k), rules.argument_name(a.name))) }
@@ -128,17 +142,22 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
     let replaced = if is_pointer && shape.frees != "" && (c.result == "same" || c.result == "borrowed") && c.params.find_index({ a => a.ends == "memory" && c.from.contains(a.name) && s.names.kind(a.c_type) == base }) is .Some(i) { c.params[i].name.clone() } else { "" }
     let ender = s.plan.ends_with.lookup(c.function) ?? ""
     let moded = ender != "" && shape.moded.contains(ender)
-    let o = Operation { service: if c.state == "anytime" { 0 } else { 1 }, name: c.function.clone(), function: c.function.clone(), throws: c.throws != "no" && (replaced != "" || !c.params.any({ a => a.ends != "" })), runs: c.after_error == "runs", ends: c.finishes != "" }
+    let o = Operation { service: if c.state == "anytime" { 0 } else { 1 }, name: c.function.clone(), function: c.function.clone(), throws: c.throws != "no" && (replaced != "" || !c.params.any({ a => a.ends != "" && !s.gives_null(c, a, replaced) })), runs: c.after_error == "runs", ends: c.finishes != "" }
     let bounds: Vec<str> = []
     let c_changes = ""
     let ends_moded = ""
     let from_none: Option<u64> = .None
+    let about = if c.finishes != "" { s.plan.about.lookup(c.finishes) ?? "" } else { "" }
+    let things = std.text.join(rules.name_words(if c.finishes != "" { c.finishes } else { c.during }), "_")
+    if c.params.any({ a => rules.argument_name(a.name) == things }) { things = "held_$things" }
+    // Where the C function wants to hear again what the thing is about.
+    let again_at: Option<u64> = .None
     let kept = c.result != "value" && c.result != "void"
     for i in 0..types.len() {
         let a = c.params[i]
         let name = rules.argument_name(a.name)
+        if about != "" && s.names.kind(types[i]) == about { again_at = .Some(i); o.gives.push(.Null); continue }
         let below_type = below.params[i].clone()
-        if missing.contains(a.name) { o.gives.push(.Null); continue }
         if a.filled == "output" && is_true_or_false(c) && below_type.starts_with("std.ffi.MutPtr<") {
             let t = below_type[15..below_type.len() - 1].clone()
             if zero_of(t) != "" && !t.starts_with("std.") { o.gives.push(.Out(o.outputs.len())); o.outputs.push(t); continue }
@@ -164,7 +183,11 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
                 // It does something with the memory before it frees that, as `GenericXLogFinish` does. Whoever read the C code knows that this is all
                 // that it frees; what only frees may free more than another, as `list_free_deep` does.
                 else if k.frees != "" && c.read == .Some(true) && (c.result == "value" || types.len() > 1) { t = s.plan.owned(kind, k.frees); o.throws = c.throws != "no"; o.ends = false; m.kinds.insert(t.clone(), Held.Owner { inner: kind.clone(), modes: [], linear: false, only: s.plan.handle(kind) }) }
-                else if a.null == "maybe" { o.gives.push(.Null); o.throws = c.throws != "no"; o.about.push("    /// C takes a $name too, and ends it. Nothing gives such a thing, so this passes none.\n"); continue }
+                else if s.gives_null(c, a, replaced) {
+                    o.gives.push(.Null)
+                    o.about.push("    /// It gives NULL for $name, which it would end: no type here says who may give that away.\n")
+                    continue
+                }
                 else { m.leave(c.function, "it ends $name, and nothing says who gives such a thing"); return }
             } else {
                 let words = a.needs.split_whitespace()
@@ -180,7 +203,7 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
             let plainly = how == "move " && m.kinds.lookup(t) is .Some(.Owner { linear: false, .. })
             if plainly && a.null == "maybe" && a.name == replaced && c.from.contains("(the context)") { from_none = .Some(o.arguments.len()) }
             if a.null == "maybe" && !plainly && !t.starts_with("Exclusive<") && !t.starts_with("Handle<") { t = if how == "" && !k.single() { "Option<view $t>" } else { "Option<$t>" } }
-            if a.kept.contains("session") && how != "move " {
+            if (a.kept.contains("session") || lasting.contains(a.name)) && how != "move " {
                 let inner = if t.starts_with("Option<") { t[7..t.len() - 1].clone().replace("view ", "") } else { "" }
                 if inner != "" { t = "Option<Lasting<$inner>>" } else { t = "Lasting<$t>" }
                 how = ""
@@ -195,16 +218,28 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
 
     if c.finishes != "" {
         m.begun.insert(c.finishes.clone())
-        let things = std.text.join(rules.name_words(c.finishes), "_")
-        if o.arguments.any({ a => a.name == things }) { things = "held_$things" }
-        o.arguments.push(Argument { name: things, how: "move", typ: c.finishes.clone() })
+        if again_at is .Some(i) { o.gives[i] = .Given(o.arguments.len()); o.back_about = things.clone() } else if about != "" { m.leave(c.function, "it ends a ${c.finishes} without a word of which"); return }
+        o.arguments.push(Argument { name: things.clone(), how: "move", typ: c.finishes.clone() })
     }
-    let borrows = kept && c.bare == ""
+    if c.during != "" { m.begun.insert(c.during.clone()); o.arguments.push(Argument { name: things.clone(), how: if held_by.is_empty() { "" } else { "mut" }, typ: c.during.clone() }); o.during = things.clone() }
+    for x in held_by { loans.push((things.clone(), x.clone())) }
+    let borrows = kept && c.bare == "" || c.locks != ""
     match c.result {
         _ if c.bare != "" => {
             o.core = below.result.clone()
             o.is_bare = true
             o.about.push("    /// The result is a bare address${if c.null == "never" { "" } else { ", and may be null" }}: ${c.bare.strip_suffix(".") ?? c.bare}.\n")
+        }
+        _ if c.locks != "" => {
+            let words = c.locks.split_whitespace()
+            let of = c.params.find_index({ a => a.name == words[0] }) ?? 0
+            let kind = s.names.kind(types[of])
+            let guards = if s.plan.shapes.get_view(kind) is .Some(k) { k.guards.clone() } else { [] }
+            let .Some(g) = guards.find_index({ g => g.constant == words[2] }) else { m.leave(c.function, "nothing says how ${words[0]} is unlocked"); return }
+            o.guard = "$kind${guards[g].suffix}"
+            o.guard_if = c.result != "void"
+            for i in 0..o.arguments.len() { if o.arguments[i].name == rules.argument_name(words[0]) { o.arguments[i].how = "mut"; o.arguments[i].typ = kind.clone(); o.guarded = i } }
+            o.lenders = [rules.argument_name(words[0])]
         }
         "void" => {}
         "value" => o.core = below.result.clone()
@@ -234,11 +269,16 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
         m.begun.insert(c.begins.clone())
         o.begins = c.begins.clone()
         o.begins_if = c.begins_if == "true"
-        // It may keep what it was begun with. But what has to be given again to end it is alive until then anyway.
+        if s.plan.about.lookup(c.begins) is .Some(kind) {
+            o.remembers = types.find_index({ t => s.names.kind(t) == kind })
+            if o.remembers is .None { m.leave(c.function, "it begins a ${c.begins} and does not say of which $kind"); return }
+        }
+        // It may keep what it was begun with. But what it remembers for its end is not lent:
+        // Blood 0.0.19 refuses a call that can fail with a borrowing value from a pattern.
         let handed_back = [a.name.clone() for a in c.params if s.plan.end_takes.contains("${c.begins} ${s.names.kind(a.c_type)}")]
         if c.params.any({ a => a.kept.contains("elsewhere") && !handed_back.contains(a.name) }) {
             borrows = true
-            for a in c.params { if a.kept.contains("elsewhere") && !missing.contains(a.name) && !handed_back.contains(a.name) { o.lenders.push(rules.argument_name(a.name)) } }
+            for a in c.params { if a.kept.contains("elsewhere") && !handed_back.contains(a.name) { o.lenders.push(rules.argument_name(a.name)) } }
             if o.lenders.is_empty() { o.in_context = true }
         }
     }
@@ -248,6 +288,7 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
     if !borrows { o.lenders = [] }
     if borrows && o.core.starts_with("view ") && o.lenders.is_empty() { m.leave(c.function, "nothing says what its result is part of"); return }
 
+    for x in lasting { o.about.push("    /// OPEN: how long it keeps $x.\n") }
     // Two things that point at each other, as the head of a list and what is in it, cannot both borrow. The first argument is the one that borrows then.
     let ordered: Vec<(str, str)> = [(a.clone(), b.clone()) for (a, b) in loans if o.place(a) < o.place(b)]
     for (a, b) in loans { if o.place(a) >= o.place(b) { ordered.push((a.clone(), b.clone())) } }
@@ -262,7 +303,6 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
     }
     if !o.loans.is_empty() && c.read != .Some(true) { o.is_bare = true; o.about.push("    /// Whoever calls it answers for this: nobody has read yet what its arguments keep after the call. What the types say of it was inferred.\n") }
     if is_raw { o.is_bare = true; if c.bare == "" { o.about.push("    /// Whoever calls it answers for this: ${known.raw}\n") } }
-    for x in missing { o.about.push("    /// OPEN: whether it ends or keeps $x, so it gets NULL there.\n") }
     for n in c.notes { o.about.push("    /// OPEN: $n.\n") }
     for u in unchecked { o.about.push("    /// Not checked: $u.\n") }
     if o.about == "" { m.full += 1 } else { m.partial += 1 }
@@ -277,7 +317,7 @@ priv fn Module.function(mut m: Module, s: Install, known: rules.Claim) {
         again.back = c.finishes.clone()
         again.throws = false
         again.lenders = []
-        again.about = "    /// For a caller that can end it in another way: if this fails, the error waits and the answer is what was to be ended.\n"
+        again.about = "    /// For a caller that can end it in another way: if this fails, the answer is what was to be ended, and the error, which waits.\n"
         m.operations.push(again)
     }
     if from_none is .Some(at) {
@@ -369,6 +409,57 @@ priv fn Module.with_modes(mut m: Module, mut o: Operation, bounds: Vec<str>, giv
     m.generic.push("${o.about.replace("    ///", "///")}pub fn ${head.name}${if params.is_empty() { "" } else { "<${std.text.join(params, ", ")}>" }}${head.signature(" needs { $service }", false)} {\n$before$body}\n")
 }
 
+/// In `Backend.XLogInsert` that name means the function, so the type of the same name is `pgapi.XLogInsert` there.
+fn spelled_out(code: str, name: str) -> str {
+    let (out, from): (str, u64) = ("", 0)
+    loop {
+        let rest = code[from..code.len()]
+        let n = rest.find(name) ?? break
+        let (at, end) = (from + n, from + n + name.len())
+        let whole = (at == 0 || !(source.word_byte(code.byte(at - 1)) || code.byte(at - 1) == '.')) && (end == code.len() || !(source.word_byte(code.byte(end)) || code.byte(end) == ':'))
+        out.push("${code[from..at]}${if whole { "pgapi." } else { "" }}$name")
+        from = end
+    }
+    "$out${code[from..code.len()]}"
+}
+
+/// The first lines of each file of the module. Not "do not edit": when a name of an author changes, Blood looks for files with that word in them.
+const HEAD: str = "/// Made by pgood from rules/contracts.jsonl and the headers of this install; do not change.\nnamespace pgapi\n"
+/// A file of the module gets no longer than this. Blood 0.0.19 checks everything again after an edit if a file of more than 4 MB may have to do with it.
+const FILE: u64 = 2_000_000
+/// Cuts the module between two of its items.
+fn in_files(text: str) -> Vec<str> {
+    let (out, now, was): (Vec<str>, str, str) = ([], "", "")
+    for l in text.lines() {
+        let begins = ["///", "pub ", "priv ", "fn ", "const "].any { s => l.starts_with(s) } && !was.starts_with("//") && !was.starts_with("@")
+        if begins && now.len() > FILE { out.push(now.clone()); now = HEAD.clone() }
+        now.push(l)
+        now.push("\n")
+        was = l.clone()
+    }
+    out.push(move now)
+    out
+}
+
+/// How many operations one service gets. Blood 0.0.19 refuses one with more than some 4,080 ("inconsistent access input").
+const ROOM: u64 = 1000
+/// The service that has operation number `n` of `name`.
+fn part(name: str, n: u64) -> str { "${name}_${n / ROOM + 1}" }
+/// `name` for authors, in `needs` and in `provide`: a bundle, so it has room for any number of operations. Its parts are not for authors, but what is private is so in one file, and these are used in several. `inside` has the
+/// head of each and what it does.
+fn in_parts(name: str, inside: Vec<(str, str)>) -> str {
+    let (text, parts): (str, Vec<str>) = ("", [])
+    for from in 0..(inside.len() + ROOM - 1) / ROOM {
+        let (heads, bodies) = ("", "")
+        for (h, b) in inside[from * ROOM..std.num.min(inside.len(), (from + 1) * ROOM)] { heads.push(h); bodies.push(b) }
+        let own = part(name, from * ROOM)
+        text.push("pub service $own {\n$heads}\npub layer $own.Live: $own needs { pgsys.Raw } {\n$bodies}\n")
+        parts.push("$own.Live")
+    }
+    if parts.is_empty() { return "pub service ${name}_1 { }\npub layer ${name}_1.Live: ${name}_1 { }\npub bundle $name = { ${name}_1.Live }\n" }
+    "$text/// What needs it says `needs { pgapi.$name }`.\npub bundle $name = { ${std.text.join(parts, ", ")} }\n"
+}
+
 /// `all` is what is known of every major, and `major` the one to write the module for.
 pub fn emit(headers_: headers.Model, facts: headers.Facts, bound: Map<str, bool>, all: Vec<rules.Contracts>, major: u32, more: Vec<headers.Function>, callbacks: Vec<rules.CallbackClaim>) -> Typed {
     let .Some(own) = all.find_index({ v => rules.major_of(v.version) == major }) else { return Typed { text: "", left_out: ["pgapi: nothing is known about Postgres $major"], full: 0, partial: 0, callbacks: [], misfits: [] } }
@@ -382,45 +473,41 @@ pub fn emit(headers_: headers.Model, facts: headers.Facts, bound: Map<str, bool>
     let (called, pieces) = m.callbacks(s, headers_, facts, callbacks)
     let types = m.types(s, all[own].modes)
 
-    // A type and a function of this module cannot have the same name.
-    let taken: Set<str> = Set.new()
-    for text in [types.clone(), called.clone()] { for l in text.lines() { for start in ["pub struct ", "pub linear struct "] { if l.starts_with(start) { let rest = l[start.len()..l.len()].clone(); let name = rest.split(" ")[0].clone(); taken.insert(plain(name)) } } } }
     let direct = ""
     let services = ""
-    // Only code with `pgsys.Raw` can use a bare address, so these need it. They are functions, since Blood takes no service
-    // with more than some 4200 operations.
-    let bare = ""
     let names_ = SERVICES.split_whitespace()
     for at in 0..names_.len() {
-        let (heads, bodies) = ("", "")
+        let state = names_[at].clone()
+        let inside: Vec<(str, str)> = []
         for o in m.operations {
             if o.service != at { continue }
             let why = ""
-            let body = o.body(m.kinds, s.bound.get_view(o.function) ?? continue, mut direct, mut why)
-            if body == "" { m.left_out.push("${o.name}: $why"); heads.push("    // Left out: ${o.name}: $why\n"); continue }
+            let behind = if o.is_bare { o.clone() } else { o.unlent() }
+            let body = behind.body(m.kinds, s.bound.get_view(o.function) ?? continue, mut direct, mut why)
+            if body == "" { m.left_out.push("${o.name}: $why"); services.push("// Left out: ${o.name}: $why\n"); continue }
             let (head, before) = if o.loans.is_empty() { (o.clone(), "") } else { o.lending() }
-            let free = if taken.contains(o.name) { "${o.name}_" } else { o.name.clone() }
-            if o.is_bare { bare.push("${o.about.replace("    ///", "///")}pub fn ${free}${head.signature(" needs { ${names_[at]}, pgsys.Raw }", false)} {\n$before${body.replace("\n    ", "\n")[4..body.replace("\n    ", "\n").len()]}}\n"); continue }
-            if !o.loans.is_empty() {
-                let passed = [if a.how == "" { a.name.clone() } else { "${a.how} ${a.name}" } for a in o.arguments]
-                bare.push("${o.about.replace("    ///", "///")}pub fn ${free}${head.signature(" needs { ${names_[at]} }", false)} {\n$before    ${names_[at]}.${o.name}_unlent(${std.text.join(passed, ", ")})${if o.throws { "?" } else { "" }}\n}\n")
-                heads.push("    /// Without what `${o.name}` says of who keeps what.\n    fn ${o.name}_unlent${o.signature("", false)};\n")
-                bodies.push("    fn ${o.name}_unlent${o.signature("", true)} {\n$body    }\n")
-                continue
-            }
-            heads.push("${o.about}    fn ${o.name}${o.signature("", false)};\n")
-            bodies.push("    fn ${o.name}${o.signature("", true)} {\n$body    }\n")
+            let about = o.about.replace("    ///", "///")
+            let start = "pub fn $state.${o.name}"
+            // Only code with `pgsys.Raw` can use a bare address, so it calls C itself.
+            if o.is_bare { services.push("$about$start${spelled_out("${head.signature(" needs { $state, pgsys.Raw }", false)} {\n$before${body.replace("\n    ", "\n")[4..body.replace("\n    ", "\n").len()]}}\n", o.name)}"); continue }
+            let passed = [if a.how == "" { a.name.clone() } else { "${a.how} ${a.name}" } for a in o.arguments]
+            services.push("$about$start${spelled_out("${head.signature(" needs { $state }", false)} {\n$before    ${o.opened("${part(state, inside.len())}.${o.name}(${std.text.join(passed, ", ")})${if o.throws { "?" } else { "" }}")}\n}\n", o.name)}")
+            inside.push(("    fn ${o.name}${behind.signature("", false)};\n", "    fn ${o.name}${behind.signature("", true)} {\n$body    }\n"))
         }
-        if at == 2 && heads == "" { continue }
-        services.push("pub service ${names_[at]} {\n$heads}\npub layer ${names_[at]}.Live: ${names_[at]} needs { pgsys.Raw } {\n$bodies}\n")
+        if at == 2 && inside.is_empty() { continue }
+        services.push(in_parts(state, inside))
     }
     services.push(m.getting(headers_))
-    let text = "/// Made by pgood from rules/contracts.jsonl and the headers of this install; do not edit.\nnamespace pgapi\n$SUPPORT$types"
+    let text = "${HEAD}$SUPPORT$types"
     if direct != "" { text.push("/// Calls that write into Blood variables.\npub extern service Direct {\n$direct}\n") }
     text.push(called)
     text.push(services)
     text.push(m.generic)
-    text.push(bare)
+    // An author looks for a function here first.
+    let absent = m.left_out.clone()
+    absent.sort()
+    text.push("\n// Not here, and why. `pgsys` has them, without a contract.\n")
+    for a in absent { text.push("//   ${a.replace("\n", " ")}\n") }
     Typed { text: move text, left_out: m.left_out.clone(), full: m.full, partial: m.partial, callbacks: move pieces, misfits: move report }
 }
 
@@ -430,7 +517,7 @@ const BEHIND: str = "{ priv first: std.cell.Cell<u8> }"
 /// `x.get()` for all that points at a struct: a copy of the struct. That `x` is still there is all it takes, so it is safe.
 /// Pointers in the copy are as C has them, since no contract says how long they last.
 priv fn Module.getting(m: Module, h: headers.Model) -> str {
-    let (heads, bodies, functions) = ("", "", "")
+    let (inside, functions): (Vec<(str, str)>, str) = ([], "")
     let names: Vec<str> = [n.clone() for n in m.used.items_view()]
     names.sort()
     for name in names {
@@ -438,11 +525,10 @@ priv fn Module.getting(m: Module, h: headers.Model) -> str {
         if !c.starts_with("std.ffi.MutPtr<pgsys.") { continue }
         let of = c[21..c.len() - 1].clone()
         if h.records.get_view(of) is .Some(r) { if !r.defined { continue } } else { continue }
-        heads.push("    fn $name(x: $name) -> pgsys.$of;\n")
-        bodies.push("    fn $name(x: $name) -> pgsys.$of { ${method(name, "raw")}(x).read() }\n")
-        functions.push("pub fn ${method(name, "get")}(x: $name) -> pgsys.$of needs { Fields } { Fields.$name(x) }\n")
+        functions.push("pub fn ${method(name, "get")}(x: $name) -> pgsys.$of needs { Fields } { ${part("Fields", inside.len())}.$name(x) }\n")
+        inside.push(("    fn $name(x: $name) -> pgsys.$of;\n", "    fn $name(x: $name) -> pgsys.$of { ${method(name, "raw")}(x).read() }\n"))
     }
-    "pub service Fields {\n$heads}\npub layer Fields.Live: Fields needs { pgsys.Raw } {\n$bodies}\n$functions"
+    "${in_parts("Fields", inside)}$functions"
 }
 
 /// Blood has methods only on types whose names begin with a capital letter.
@@ -486,9 +572,17 @@ priv fn Module.types(mut m: Module, s: Install, modes: Map<str, str>) -> str {
         }
         for i in 0..k.guards.len() {
             let own = "$name${k.guards[i].suffix}"
-            let (field, inner) = if i == 0 { (k.field(), name.clone()) } else { (std.text.join(rules.name_words(k.guards[i - 1].suffix), "_"), "$name${k.guards[i - 1].suffix}") }
-            text.push("pub linear struct $own { pub $field: ${if i == 0 { "view " } else { "" }}$inner }\n")
-            m.kinds.insert(own, Held.Within { field, inner, owned: i > 0 })
+            let inner = if i == 0 { name.clone() } else { "$name${k.guards[i - 1].suffix}" }
+            text.push("pub linear struct $own { priv within: ${if i == 0 { "view " } else { "" }}$inner }\n")
+            // Who holds a lock holds the weaker ones. A method for each, since not every major has the same ones between.
+            let path = "x.within"
+            for down in 0..=i {
+                let at = i - down
+                let (called, weaker) = if at == 0 { (k.field(), name.clone()) } else { (std.text.join(rules.name_words(k.guards[at - 1].suffix), "_"), "$name${k.guards[at - 1].suffix}") }
+                text.push("pub fn $own.$called(x: $own) -> view $weaker from { x } { $path }\n")
+                path.push(".within")
+            }
+            m.kinds.insert(own, Held.Within { field: "within", inner, owned: i > 0 })
         }
         if k.filled {
             text.push("pub linear struct ${name}Filled { pub ${k.field()}: $name }\n")
@@ -499,8 +593,9 @@ priv fn Module.types(mut m: Module, s: Install, modes: Map<str, str>) -> str {
     let begun: Vec<str> = [n.clone() for n in m.begun.items_view()]
     begun.sort()
     for name in begun {
-        m.kinds.insert(name.clone(), Held.Whole("()"))
-        text.push("/// Something begun, which must be ended.\npub linear struct $name { priv begun: bool, priv lease: view Anchor }\n")
+        let about = s.plan.about.contains(name)
+        m.kinds.insert(name.clone(), Held.Whole(if about { "address" } else { "()" }))
+        text.push("/// Something begun, which must be ended.\npub linear struct $name { ${if about { "priv p: u64" } else { "priv begun: bool" }}, priv lease: view Anchor }\n")
     }
     let owners: Vec<str> = []
     m.kinds.for_each { n, h => if h is .Owner { .. } { owners.push(n.clone()) } }
@@ -526,12 +621,13 @@ priv fn Module.types(mut m: Module, s: Install, modes: Map<str, str>) -> str {
     text
 }
 
-/// Adds `src/pgapi.blood` to a package that `bind` has made, from rules/contracts.jsonl, and `callbacks.json` beside it: a
+/// Adds `src/pgapi.blood`, `src/pgapi_2.blood` and so on to a package that `bind` has made, from rules/contracts.jsonl, and `callbacks.json` beside it: a
 /// `Piece` a line. The result is
 /// whether it has `Direct`, which the bundle `pgsys.Headers` must then name, and lines for report.txt.
 pub fn write_typed(out: str, m: headers.Model, f: headers.Facts, bound: Map<str, bool>, contracts: Vec<rules.Contracts>, major: u32, more: Vec<headers.Function>, callbacks: Vec<rules.CallbackClaim>) -> (bool, Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, headers.Stuck } {
     let t = emit(m, f, bound, contracts, major, more, callbacks)
-    written(out, "pgapi", t.text)?
+    let files = in_files(t.text)
+    for i in 0..files.len() { written(out, if i == 0 { "pgapi" } else { "pgapi_${i + 1}" }, files[i])? }
     std.sys.write_text("$out/typed.txt", "full\t${t.full}\npartial\t${t.partial}\nleft out\t${t.left_out.len()}\n${std.text.join(t.left_out, "\n")}\n")?
     std.sys.write_text("$out/callbacks.json", std.text.join([std.json.encode(p) for p in t.callbacks], "\n"))?
     (t.text.contains("extern service Direct"), t.misfits.clone())

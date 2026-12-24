@@ -67,6 +67,10 @@ pub struct Function {
     pub asked: Vec<Asked> = []
     /// The members and variables that it puts functions into.
     pub fills: Vec<str> = []
+    /// The global variables without which it does nothing.
+    pub refused: Vec<str> = []
+    /// Of these, those where it says that this is a mistake.
+    pub mistakes: Vec<str> = []
 }
 
 /// A call as seen from inside its function. `at` is the instruction, by which a `Root` refers to it.
@@ -98,7 +102,7 @@ pub struct Asked { pub place: str, pub then: Without, pub instead: Option<u64>, 
 /// Argument `at`: what it is made of. `constant` is its text if it is a constant.
 /// `gives` lists the places that a function pointer in it may come from, as in `linked.blood`.
 /// `given` is where the argument stands in the call, and stays that when `at` becomes the parameter of the full definition.
-pub struct SiteArg { pub given: u64 = 0, pub at: u64, pub made_of: Vec<Rooted>, pub constant: str, pub gives: Vec<str> = [], pub spots: Vec<Spot> = [], pub fills: bool = false
+pub struct SiteArg { pub given: u64 = 0, pub at: u64, pub made_of: Vec<Rooted>, pub constant: str, pub gives: Vec<str> = [], pub spots: Vec<Spot> = [], pub fills: bool = false, pub is_not: Vec<u64> = [], pub if_given: Vec<u64> = []
     /// The numbers that it can be, if it is one of a few constants. Empty if nobody knows.
     pub numbers: Vec<i64> = []
     /// How a pointer can be NULL here, and whether it is the address of a local variable of the caller. An argument that is
@@ -382,6 +386,9 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
     f.nulls = flow.null_points()
     let reports = REPORTS.split_whitespace()
     f.trace = flow.trace()
+    let (idle, mistakes) = flow.refused(reports)
+    f.refused = move idle
+    f.mistakes = move mistakes
     for at in 0..flow.body.instructions.len() {
         let step = flow.body.instructions[at]
         if flow.wrote(m, mut g, at, empties) is .Some(w) { f.wrote.push(w.clone()) }
@@ -433,7 +440,7 @@ priv fn Graph.note_flow(mut g: Graph, m: Module, private: Map<str, u64>, copies:
                 made_of.retain({ r => !(r.root is .Constant | .Static | .Local || r.root is .Global && r.reach != .Loaded) })
                 // Which parameter it is, `made_of` says.
                 let gives: Vec<str> = if call.args[i].starts_with("ptr ") { [p.clone() for p in flow.places_of(m, private, mut g, id, value) if p != NOWHERE && !p.starts_with("p ")] } else { [] }
-                if !made_of.is_empty() || !gives.is_empty() || !nulls.is_empty() || !numbers.is_empty() || local { args.push(SiteArg { given: i, at: i, numbers: move numbers, made_of: move made_of, constant: "", gives: move gives, nulls: move nulls, spots: if call.args[i].starts_with("ptr ") || call.args[i].starts_with("i64 ") { flow.spots(m, mut g, value) } else { [] }, fills: flow.fills(at, value, empties), local }) }
+                if !made_of.is_empty() || !gives.is_empty() || !nulls.is_empty() || !numbers.is_empty() || local { args.push(SiteArg { given: i, at: i, numbers: move numbers, made_of: move made_of, constant: "", gives: move gives, nulls: move nulls, spots: if call.args[i].starts_with("ptr ") || call.args[i].starts_with("i64 ") { flow.spots(m, mut g, value) } else { [] }, fills: flow.fills(at, value, empties), local, is_not: flow.is_not(value, at), if_given: flow.is_if_given(value) }) }
             }
             f.sites.push(CallSite { at, to, line: m.line_of(step.text), always: always[flow.block_of[at]], args: move args, fate: flow.fate(at), names: if call.callee is .Named(callee) { copies.lookup(callee) ?? [] } else { [] }, copy_nulls: if call.callee is .Named(callee) { nulls.lookup(callee) ?? 0 } else { 0 }, guarded: call.through != "" && flow.guarded(call.through, flow.block_of[at]), from_global: call.through != "" && { let from = flow.roots(call.through); from.any({ x => x.root is .Global | .Static }) && !from.any({ x => x.root is .Param(_) | .Local || x.root is .Value(_) && x.reach is .Inside | .Loaded }) }, without: if call.through != "" && defined_value(step.text) is .Some(name) { flow.without(name, "") } else { .Unasked } })
         } else if step.text.starts_with("  store ptr %") || step.text.starts_with("  store i64 %") || step.text.starts_with("  store i32 %") {

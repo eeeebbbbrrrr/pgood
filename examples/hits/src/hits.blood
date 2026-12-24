@@ -67,7 +67,7 @@ pub fn hit(mut place: pgood.Session<Place>, name: view str) -> i64 needs { pgapi
 fn known(p: Place, key: std.ffi.MutPtr<()>) -> Option<i64> needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
     let lock = pgapi.LWLock.lent(p, p.lock)
     let (_, held) = pgapi.Backend.LWLockAcquire(lock, pgsys.LW_SHARED)?
-    defer pgapi.Backend.LWLockRelease(lock, move held)?
+    defer pgapi.Backend.LWLockRelease(move held)?
     let c = pgsys.hash_search(p.table, key, pgsys.HASH_FIND, std.ffi.MutPtr.null())?
     if c.is_null() { .None } else { .Some(pgsys.pg_atomic_add_fetch_u64(count_of(c), 1)?.to_i64()) }
 }
@@ -75,7 +75,7 @@ fn known(p: Place, key: std.ffi.MutPtr<()>) -> Option<i64> needs { pgapi.Backend
 fn made(p: Place, key: std.ffi.MutPtr<()>) -> i64 needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
     let lock = pgapi.LWLock.lent(p, p.lock)
     let (_, held) = pgapi.Backend.LWLockAcquire(lock, pgsys.LW_EXCLUSIVE)?
-    defer pgapi.Backend.LWLockRelease(lock, move held)?
+    defer pgapi.Backend.LWLockRelease(move held)?
     let c = pgsys.hash_search(p.table, key, pgsys.HASH_FIND, std.ffi.MutPtr.null())?
     if c.is_null() {
         if pgsys.hash_get_num_entries(p.table)? >= most()? { fail pgood.Error { state: pgsys.ERRCODE_CONFIGURATION_LIMIT_EXCEEDED, message: "there are as many counters as fit", hint: "Raise hits.max and start the server again." } }
@@ -95,7 +95,7 @@ pub fn hits(mut place: pgood.Session<Place>, row: (str, i64) -> () fails E) need
 fn all(p: Place) -> Vec<(str, i64)> needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
     let lock = pgapi.LWLock.lent(p, p.lock)
     let (_, held) = pgapi.Backend.LWLockAcquire(lock, pgsys.LW_SHARED)?
-    defer pgapi.Backend.LWLockRelease(lock, move held)?
+    defer pgapi.Backend.LWLockRelease(move held)?
     let out: Vec<(str, i64)> = []
     let here = pgood.here()
     let walk: std.ffi.MutPtr<pgsys.HASH_SEQ_STATUS> = here.cx().zeroed()?

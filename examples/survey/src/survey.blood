@@ -5,33 +5,33 @@ namespace survey
 /// How many rows each table has: counted, not estimated.
 @pg.fn(returns_table: "name, rows", stable)
 pub fn row_counts(cx: pgood.Context, schema: view str, row: (view str, i64) -> () fails E) needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error, E } {
-    let (_, spi) = pgapi.Backend.SPI_connect()?
+    let (_, spi) = pgapi.Transaction.SPI_connect()?
     defer pgapi.Backend.SPI_finish(move spi)?
-    for t in ask(cx, "select oid::regclass::text from pg_class where relkind = 'r' and relnamespace = $$1::regnamespace order by relname", [schema])? {
-        row(t[0], count(cx, "only ${t[0]}", [])?)?
+    for t in ask(cx, spi, "select oid::regclass::text from pg_class where relkind = 'r' and relnamespace = $$1::regnamespace order by relname", [schema])? {
+        row(t[0], count(cx, spi, "only ${t[0]}", [])?)?
     }
 }
 
 /// The columns in which some row has this value, as text, and how many rows do.
 @pg.fn(returns_table: "name, col, rows", stable)
 pub fn where_is(cx: pgood.Context, schema: view str, value: view str, row: (view str, view str, i64) -> () fails E) needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error, E } {
-    let (_, spi) = pgapi.Backend.SPI_connect()?
+    let (_, spi) = pgapi.Transaction.SPI_connect()?
     defer pgapi.Backend.SPI_finish(move spi)?
     let columns = "select c.oid::regclass::text, quote_ident(attname) from pg_class c join pg_attribute on attrelid = c.oid and attnum > 0 and not attisdropped where relkind = 'r' and relnamespace = $$1::regnamespace order by relname, attnum"
-    for c in ask(cx, columns, [schema])? {
-        let n = count(cx, "only ${c[0]} where ${c[1]}::text = $$1", [value])?
+    for c in ask(cx, spi, columns, [schema])? {
+        let n = count(cx, spi, "only ${c[0]} where ${c[1]}::text = $$1", [value])?
         if n > 0 { row(c[0], c[1], n)? }
     }
 }
 
-fn count(cx: pgood.Context, from: str, args: Vec<view str>) -> i64 needs { pgapi.Transaction, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
-    std.num.parse_i64(ask(cx, "select count(*) from $from", args)?[0][0]) catch { _ => 0 }
+fn count(cx: pgood.Context, spi: view pgapi.Spi, from: str, args: Vec<view str>) -> i64 needs { pgapi.Transaction, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+    std.num.parse_i64(ask(cx, spi, "select count(*) from $from", args)?[0][0]) catch { _ => 0 }
 }
 /// What a query finds, as text. `args` are its `$1`, `$2` and so on.
-fn ask(cx: pgood.Context, sql: str, args: Vec<view str>) -> Vec<Vec<str>> needs { pgapi.Transaction, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
+fn ask(cx: pgood.Context, spi: view pgapi.Spi, sql: str, args: Vec<view str>) -> Vec<Vec<str>> needs { pgapi.Transaction, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
     let types = cx.place_all([pgsys.Oid { v: pgsys.TEXTOID.to_u32() } for _ in args])?
     let values = cx.place_all([cx.text(a)?.datum() for a in args])?
-    let _ = pgapi.Transaction.SPI_execute_with_args(cx.c_string(sql)?, args.len().to_i32(), pgapi.Oid_pointer.lent(cx, types), pgapi.Datum_pointer.lent(cx, values), .Some(cx.c_string(" ".repeat(args.len()))?), true, 0)?
+    let _ = pgapi.Transaction.SPI_execute_with_args(cx.c_string(sql)?, args.len().to_i32(), .Some(pgapi.Oid_pointer.lent(cx, types)), .Some(pgapi.Datum_pointer.lent(cx, values)), .Some(cx.c_string(" ".repeat(args.len()))?), true, 0, spi)?
     let found = pgsys.Globals.SPI_tuptable().read().read()
     let columns = found.tupdesc.read().natts
     [[pgood.c_text(pgsys.SPI_getvalue(found.vals.read_at(n), found.tupdesc, c)?.raw()) for c in 1..=columns] for n in 0..pgsys.Globals.SPI_processed().read()]

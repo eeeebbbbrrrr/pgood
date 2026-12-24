@@ -602,7 +602,7 @@ Cache.regions().update(rebuild) { mut r => .. }?
 @pg.trigger(name: "places_touch")
 pub fn touch(cx: pgood.Context, t: pgood.Trigger) -> pgood.TriggerResult from { cx, t } needs { pgood.Mem } fails { pgood.Error } {
     let .Some(row) = t.new_row() else { return .Keep }
-    .Replace(row.with(cx, "changed_at", pgapi.GetCurrentTransactionStartTimestamp())?)
+    .Replace(row.with(cx, "changed_at", pgapi.Backend.GetCurrentTransactionStartTimestamp())?)
 }
 ```
 

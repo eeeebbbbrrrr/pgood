@@ -20,7 +20,7 @@ test "no header is dropped, and every record has a form in Blood" {
 /// A hook without a function of Postgres behind it has nothing to run if it was the first. It crashed for want of this test.
 test "each hook can be the first one, and hooks.blood has one of each" {
     provide { std.sys.Host } {
-        let text = std.sys.Fs.read_text("pgsys/src/pgapi.blood")?
+        let text = module("pgsys/src")?
         let ours = std.sys.Fs.read_text("bindgen_tests/src/hooks.blood")?
         let bad: Vec<str> = []
         for piece in text.split("\n/// The parameters of a hook, and what ran here before")[1..].to_vec() {
@@ -66,10 +66,10 @@ test "the types refuse known mistakes, and accept correct programs" {
         }
         let found: Vec<str> = []
         for l in said.lines() {
-            let at = l.find("] rejected ") ?? continue
+            let at = l.find("] rejected ") ?? l.find("] unsupported ") ?? continue
             // `[check] rejected type_mismatch ... (refused.NAME) at refused/src/refused.blood:9:1 (expr 5)`
             let name = l.find("refused.") ?? continue
-            let reason = l[at + 11..l.len()].split_whitespace()[0].clone()
+            let reason = l[at + 2..l.len()].split_whitespace()[1].clone()
             found.push("${l[name + 8..name + (l[name..l.len()].find(")") ?? 8)]}: ${reason.replace(":", "")}")
         }
         let wrong = [w.clone() for w in wanted if !found.contains(w)]

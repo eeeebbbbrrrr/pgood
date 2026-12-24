@@ -12,10 +12,10 @@ fn blocks(id: pgsys.Oid) -> u32 needs { pgapi.Transaction } fails { pgood.Error 
 }
 @pg.test
 pub fn typed_open_use_close() needs { pgsys.Raw } fails { pgood.Error } {
-    provide { pgapi.Transaction.Live } { assert blocks(pg_class())? > 0 }
+    provide { pgapi.Transaction } { assert blocks(pg_class())? > 0 }
 }
 @pg.test(sqlstate: "XX000", error: "could not open relation with OID 1")
-pub fn typed_error() needs { pgsys.Raw } fails { pgood.Error } { provide { pgapi.Transaction.Live } { let _ = blocks(pgsys.Oid { v: 1 })? } }
+pub fn typed_error() needs { pgsys.Raw } fails { pgood.Error } { provide { pgapi.Transaction } { let _ = blocks(pgsys.Oid { v: 1 })? } }
 
 fn is_there(id: u32) -> bool needs { pgapi.Transaction } fails { pgood.Error } {
     let .Some(r) = pgapi.try_table_open(pgsys.Oid { v: id }, pgapi.AnyLock { mode: 1 })? else { return false }
@@ -23,7 +23,7 @@ fn is_there(id: u32) -> bool needs { pgapi.Transaction } fails { pgood.Error } {
     true
 }
 @pg.test
-pub fn typed_nothing_there() needs { pgsys.Raw } fails { pgood.Error } { provide { pgapi.Transaction.Live } { assert is_there(PG_CLASS)? && !is_there(1)? } }
+pub fn typed_nothing_there() needs { pgsys.Raw } fails { pgood.Error } { provide { pgapi.Transaction } { assert is_there(PG_CLASS)? && !is_there(1)? } }
 
 /// How many rows a scan of `r` finds, and whether one is `wanted`.
 fn rows(r: view pgapi.Relation, wanted: view pgapi.HeapTuple, cx: view pgapi.MemoryContext) -> (i32, bool) needs { pgsys.Raw, pgapi.Transaction } fails { pgood.Error } {
@@ -63,7 +63,7 @@ fn look(cx: view pgapi.MemoryContext) -> Option<Seen> needs { pgsys.Raw, pgapi.T
 }
 @pg.test
 pub fn typed_a_cached_row_is_in_its_table() needs { pgsys.Raw } fails { pgood.Error } {
-    provide { pgapi.Transaction.Live, pgapi.Backend.Live } {
+    provide { pgapi.Transaction, pgapi.Backend } {
         let here = pgapi.here()
         let .Some(s) = look(here.cx())? else { assert false; return }
         assert s.rows > 300 && s.in_table && s.copied
@@ -89,14 +89,14 @@ fn lsn(mut b: pgapi.Buffer) -> u64 needs { pgapi.Backend } fails { pgood.Error }
 }
 @pg.test
 pub fn typed_pin_lock_unlock_release() needs { pgsys.Raw } fails { pgood.Error } {
-    provide { pgapi.Transaction.Live, pgapi.Backend.Live } {
+    provide { pgapi.Transaction, pgapi.Backend } {
         let (at, block) = first_page()?
         assert at > 0 && block == 0
     }
 }
 
 /// Fails inside a subtransaction, which is rolled back on the way out.
-fn fail_inside() needs { pgapi.Transaction } fails { pgood.Error } {
+fn fail_inside() needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error } {
     let s = pgapi.Transaction.BeginInternalSubTransaction(.None)?
     { errdefer { try { pgapi.Transaction.RollbackAndReleaseCurrentSubTransaction(move s)? } catch { _ => {} } }
         let _ = blocks(pgsys.Oid { v: 1 })? }
@@ -104,7 +104,7 @@ fn fail_inside() needs { pgapi.Transaction } fails { pgood.Error } {
 }
 @pg.test
 pub fn typed_subtransactions() needs { pgsys.Raw } fails { pgood.Error } {
-    provide { pgapi.Transaction.Live } {
+    provide { pgapi.Transaction } {
         let depth = pgsys.GetCurrentTransactionNestLevel()
         let s = pgapi.Transaction.BeginInternalSubTransaction(.None)?
         let inside = pgsys.GetCurrentTransactionNestLevel()

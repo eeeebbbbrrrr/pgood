@@ -39,6 +39,8 @@ priv fn operations(pgapi: str) -> Vec<Op> {
     let service = ""
     for l in pgapi.lines() {
         if l.starts_with("pub service ") { service = "${names_in(l[12..l.len()].clone())[0]}."; continue }
+        // What a bundle is made of, which authors do not name.
+        if l.starts_with("priv service ") { service = ""; continue }
         let inside = l.starts_with("    fn ") && !l.ends_with("{") && !service.is_empty()
         if !inside && !l.starts_with("pub fn ") { continue }
         let rest = l[7..l.len()].clone()

@@ -33,9 +33,9 @@ fn failure(cx: pgood.Context, statement: view str) -> Option<pgood.Error> needs 
     failed
 }
 fn run(cx: pgood.Context, statement: view str) needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
-    let (_, spi) = pgapi.Backend.SPI_connect()?
+    let (_, spi) = pgapi.Transaction.SPI_connect()?
     defer pgapi.Backend.SPI_finish(move spi)?
-    let code = pgapi.Transaction.SPI_execute(cx.c_string(statement)?, false, 0)?
+    let code = pgapi.Transaction.SPI_execute(cx.c_string(statement)?, false, 0, spi)?
     if code < 0 { fail pgood.Error.new(pgsys.ERRCODE_FEATURE_NOT_SUPPORTED, "this cannot run inside a function: $statement") }
 }
 

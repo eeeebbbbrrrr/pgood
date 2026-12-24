@@ -97,6 +97,9 @@ struct Plan {
     shapes: Map<str, Shape>, c_types: Set<str>, ends_with: Map<str, str>
     /// What the functions that end a begun thing take: `HeldLwLock LWLock`.
     end_takes: Set<str>
+    /// The kind of what a begun thing is about, if whoever ends it has to name it again: the lock of a `HeldLwLock`. The
+    /// thing remembers it, so nobody can name another.
+    about: Map<str, str>
 }
 
 /// The ending function that names the duty of an owned result: the most used one that asks for nothing else.
@@ -108,8 +111,9 @@ fn main_ender(c: rules.Claim, compound: Set<str>) -> str {
 /// One source has to compile with every major, so the types come from what is known about all of them. `own` are the claims for
 /// this install.
 fn plan(names: Names, all: Vec<rules.Contracts>, own: Vec<rules.Claim>) -> Plan {
-    let out = Plan { shapes: Map.new(), c_types: Set.new(), ends_with: Map.new(), end_takes: Set.new() }
+    let out = Plan { shapes: Map.new(), c_types: Set.new(), ends_with: Map.new(), end_takes: Set.new(), about: Map.new() }
     let compound: Set<str> = Set.new()
+    let begin_takes: Set<str> = Set.new()
     for v in all { for c in v.claims { if c.params.any({ p => p.ends != "" && p.needs != "" }) || c.params.len() == 0 { compound.insert(c.function.clone()) } } }
     for v in all { for c in v.claims {
         if c.result == "builtin" { continue }
@@ -120,6 +124,7 @@ fn plan(names: Names, all: Vec<rules.Contracts>, own: Vec<rules.Claim>) -> Plan 
             let p = c.params[i]
             let base = names.kind(p.c_type)
             out.c_types.insert(base.clone())
+            if c.begins != "" && p.c_type.ends_with("*") { begin_takes.insert("${c.begins} $base") }
             if c.finishes != "" { out.end_takes.insert("${c.finishes} $base") }
             let s = out.shapes.remove(base) ?? Shape {}
             s.names.insert(rules.argument_name(p.name), (s.names.lookup(rules.argument_name(p.name)) ?? 0) + 1)
@@ -168,6 +173,7 @@ fn plan(names: Names, all: Vec<rules.Contracts>, own: Vec<rules.Claim>) -> Plan 
         }
         out.shapes.insert(name.clone(), move s)
     }
+    for x in begin_takes.items_view() { if out.end_takes.contains(x) { let words = x.split_whitespace(); out.about.insert(words[0].clone(), words[1].clone()) } }
     out
 }
 

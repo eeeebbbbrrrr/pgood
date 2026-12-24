@@ -176,6 +176,7 @@ pgsys.Globals.CurrentMemoryContext().write(cx.raw())     // Postgres leaves its 
 pgsys.Globals.CurrentResourceOwner().write(owner)
 ```
 
+- **The two ends need `pgsys.Raw`.** They also end what was opened inside and is still open, such as a table, while your handle still counts it as open. Close all of it inside, and there is nothing more to know.
 - **`pgood.recover(e)?`** drops the error, but not a cancel: Ctrl-C and `statement_timeout` come back as the failure of `recover`, so a loop over bad rows still ends.
 - **`pgood.discard(e)`** drops any error. It is for the top of a worker's loop, after `AbortCurrentTransaction`.
 - An error that you made yourself with `pgood.Error.new` needs neither: it is only raised if you `fail` with it.

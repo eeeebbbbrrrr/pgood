@@ -257,7 +257,8 @@ priv fn Graph.disposals(g: Graph) -> Vec<Vec<Disposal>> {
                 for a in s.args {
                     for r in a.made_of {
                         let .Param(param) = r.root else { continue }
-                        let only = a.made_of.all({ x => x.root == r.root || x.root == .Null || x.root is .Value(at) && f_reads(g.functions[id], at) })
+                        if a.is_not.contains(param) { continue }
+                        let only = a.if_given.contains(param) || a.made_of.all({ x => x.root == r.root || x.root == .Null || x.root is .Value(at) && f_reads(g.functions[id], at) })
                         if s.to == INDIRECT {
                             if r.reach == .Itself && param < g.functions[id].pointers.len() && g.functions[id].pointers[param] && add_disposal(mut out[id], Disposal { param, whole: true, how: .Pointer, sure: true }) { changed = true }
                             continue
@@ -515,26 +516,114 @@ fn Function.is_detour(f: Function) -> bool { f.name == "ProcessInterrupts" || f.
 
 /// The memory allocator calls through pointers too, but only its own methods.
 priv fn Graph.open_ended(g: Graph) -> Vec<bool> {
+    // Whoever starts a transaction runs such code in its own.
+    let own = g.starts()
     let out: Vec<bool> = [false for _ in g.functions]
     let changed = true
     while changed {
         changed = false
         for id in 0..out.len() {
             let f = g.functions[id]
-            if out[id] || f.is_detour() || f.file.contains("/utils/mmgr/") || f.name == "(function pointer)" { continue }
+            if out[id] || own.starts[id] || f.is_detour() || f.file.contains("/utils/mmgr/") || f.name == "(function pointer)" { continue }
             for s in f.sites { if s.to == INDIRECT || out[s.to] { out[id] = true; changed = true; break } }
         }
     }
     out
 }
 
+/// For each function that starts a transaction itself, whether a call says something about the state in which the function is
+/// called. One after the start does not: every way there goes through the start, or none goes back.
+/// `StartTransaction` itself needs none.
+struct Starts {
+    own: Set<(u64, u64)>
+    /// What starts one. Its callers have none, so what they do before that may need one only in a case that is not theirs.
+    starts: Vec<bool>
+    /// What ends one, at most two calls away, and does not always start the next, as `BeginInternalSubTransaction` does.
+    closes: Vec<bool>
+}
+fn Graph.starts(g: Graph) -> Starts {
+    let out: Set<(u64, u64)> = Set.new()
+    let starting = [false for _ in g.functions]
+    let .Some(start) = g.find("StartTransaction") else { return Starts { own: move out, starts: move starting, closes: [false for _ in g.functions] } }
+    starting[start] = true
+    let (opens, closes) = ([false for _ in g.functions], [false for _ in g.functions])
+    for name in ["CommitTransaction", "PrepareTransaction", "AbortTransaction"] { if g.find(name) is .Some(id) { closes[id] = true } }
+    opens[start] = true
+    for i in 0..g.functions[start].sites.len() { out.insert((start, i)) }
+    let near = closes.clone()
+    let changed = true
+    while changed {
+        changed = false
+        for id in 0..g.functions.len() {
+            let f = g.functions[id]
+            if f.is_detour() || f.trace.blocks.is_empty() { continue }
+            if id != start && !closes[id] && f.sites.any({ s => closes[s.to] }) { closes[id] = true; changed = true }
+        }
+    }
+    // Whoever starts one and never ends any leaves it open.
+    changed = true
+    while changed {
+        changed = false
+        for id in 0..g.functions.len() {
+            let f = g.functions[id]
+            if f.is_detour() || f.trace.blocks.is_empty() || opens[id] || closes[id] || !f.sites.any({ s => opens[s.to] }) { continue }
+            opens[id] = true
+            changed = true
+        }
+    }
+    for _ in 0..2 { near = [near[id] || !g.functions[id].is_detour() && g.functions[id].sites.any({ s => near[s.to] && g.functions[id].goes_on(s.at, { to => opens[to] }).1 }) for id in 0..near.len()] }
+    for id in 0..g.functions.len() {
+        let f = g.functions[id]
+        if id == start || f.is_detour() || f.trace.blocks.is_empty() { continue }
+        let starts = [s.at for s in f.sites if opens[s.to]]
+        if starts.is_empty() { continue }
+        starting[id] = true
+        let (before, _) = f.goes_from(0, 0, { to => opens[to] })
+        for at in starts {
+            let (after, _) = f.goes_on(at, { _ => false })
+            for i in 0..f.sites.len() {
+                let there = f.sites[i].at
+                if starts.contains(there) { continue }
+                if !before.contains(there) { out.insert((id, i)); continue }
+                if after.contains(there) && !f.goes_on(there, { _ => false }).0.contains(at) { out.insert((id, i)) }
+            }
+        }
+    }
+    Starts { own: move out, starts: move starting, closes: move near }
+}
+/// The calls that can come after the one at `at`, as far as the first that `stops`, and whether a return can.
+priv fn Function.goes_on(f: Function, at: u64, stops: (u64) -> bool) -> (Set<u64>, bool) {
+    for b in 0..f.trace.blocks.len() { for i in 0..f.trace.blocks[b].len() { if f.trace.blocks[b][i] is .Call { at: here, .. } && here == at { return f.goes_from(b, i + 1, stops) } } }
+    (Set.new(), false)
+}
+priv fn Function.goes_from(f: Function, block: u64, step: u64, stops: (u64) -> bool) -> (Set<u64>, bool) {
+    let (seen, calls, returns) = (Set.new<u64>(), Set.new<u64>(), false)
+    let queue: Vec<(u64, u64)> = [(block, step)]
+    while (try queue.pop()).ok() is .Some((b, from)) {
+        if from == 0 && !seen.insert(b) { continue }
+        let stopped = false
+        for i in from..f.trace.blocks[b].len() {
+            let .Call { at, .. } = f.trace.blocks[b][i] else { continue }
+            calls.insert(at)
+            if f.site(at) is .Some(n) && stops(f.sites[n].to) { stopped = true; break }
+        }
+        if stopped { continue }
+        if f.trace.ends[b] { returns = true }
+        for n in f.trace.next[b] { queue.push((n, 0)) }
+    }
+    (calls, returns)
+}
+
 /// Who needs the state that one of `conditions` asserts. With `owner`, using `CurrentResourceOwner` counts too.
 fn Graph.need(g: Graph, conditions: Vec<str>, owner: bool) -> Vec<Need> {
     let out: Vec<Need> = [.Nothing for _ in g.functions]
+    let own = g.starts()
     for id in 0..out.len() {
         let f = g.functions[id]
         let asserted = f.asserts.any({ a => conditions.any({ c => a.contains(c) && !a.contains("!$c") }) })
-        for s in f.sites {
+        for i in 0..f.sites.len() {
+            if own.own.contains((id, i)) { continue }
+            let s = f.sites[i]
             let asserts = asserted && conditions.any({ c => c.starts_with(g.functions[s.to].name) && c.len() == g.functions[s.to].name.len() + 2 })
             let uses_owner = owner && g.functions[s.to].name.starts_with("ResourceOwner") && s.args.any({ a => a.made_of.any({ r => r.root == .Owner }) })
             if asserts || uses_owner { out[id] = if s.always || out[id] == .Always { .Always } else { .Sometimes } }
@@ -545,8 +634,10 @@ fn Graph.need(g: Graph, conditions: Vec<str>, owner: bool) -> Vec<Need> {
         changed = false
         for id in 0..out.len() {
             if out[id] == .Always || g.functions[id].is_detour() { continue }
-            for s in g.functions[id].sites {
-                if out[s.to] == .Nothing || g.functions[s.to].is_detour() { continue }
+            for i in 0..g.functions[id].sites.len() {
+                let s = g.functions[id].sites[i]
+                if own.own.contains((id, i)) || out[s.to] == .Nothing || g.functions[s.to].is_detour() { continue }
+                if own.starts[id] && out[s.to] != .Always && !own.closes[s.to] { continue }
                 let next = if s.always && out[s.to] == .Always { Need.Always } else { Need.Sometimes }
                 if next != out[id] && out[id] != .Always { out[id] = next; changed = true }
             }

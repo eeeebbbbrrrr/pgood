@@ -75,6 +75,7 @@ priv fn level(mut all: Vec<Contracts>, list: Vec<Place>) {
         out.majors = own.majors.clone()
         out.header = own.header.clone()
         out.c_type = own.c_type.clone()
+        if own.locks != "" { out.locks = own.locks.clone() }
         for i in 0..out.params.len() {
             out.params[i].name = own.params[i].name.clone()
             out.params[i].c_type = own.params[i].c_type.clone()
@@ -90,6 +91,9 @@ priv fn level(mut all: Vec<Contracts>, list: Vec<Place>) {
 priv fn Claim.with(mut c: Claim, o: Claim, read: bool) {
     if o.throws != "no" && c.throws == "no" { c.throws = o.throws.clone() }
     if c.snapshot == "" || o.snapshot == "always" { c.snapshot = o.snapshot.clone() }
+    if c.begins == "" { c.begins = o.begins.clone(); c.begins_if = o.begins_if.clone() }
+    if c.finishes == "" { c.finishes = o.finishes.clone(); c.after_error = o.after_error.clone(); c.if_it_fails = o.if_it_fails.clone() }
+    if c.during == "" { c.during = o.during.clone() }
     for e in o.ended_by { if !c.ended_by.contains(e) { c.ended_by.push(e.clone()) } }
     if read { return }
     for n in o.notes { if !c.notes.contains(n) { c.notes.push(n.clone()) } }

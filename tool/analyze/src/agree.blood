@@ -87,6 +87,7 @@ pub fn agree(mut claims: Vec<rules.Claim>, others: Vec<Vec<rules.Claim>>, modes:
         // What the source proves here stays, or its ending would ask for something that nobody can have.
         if mine.begins_grade == "proved" { k.begins = mine.begins.clone() }
         k.finishes = decide([Vote { said: c.finishes.clone(), sure: 1 } for c in same], mine.finishes)
+        k.during = decide([Vote { said: c.during.clone(), sure: 1 } for c in same], mine.during)
         for c in same {
             if k.begins != "" && mine.begins == "" && c.begins == k.begins { k.begins_if = c.begins_if.clone(); k.begins_grade = "shown" }
             if k.finishes != "" && k.after_error == "" && c.finishes == k.finishes { k.after_error = c.after_error.clone(); k.if_it_fails = c.if_it_fails.clone() }
@@ -103,6 +104,7 @@ priv fn match_ends(mut claims: Vec<rules.Claim>) {
     let (begun, ended) = (Set.new<str>(), Map.new<str, Vec<str>>())
     for c in claims { if c.begins != "" { begun.insert(c.begins.clone()) }; if c.finishes != "" { let known = ended.remove(c.finishes) ?? []; known.push(c.function.clone()); ended.insert(c.finishes.clone(), move known) } }
     for i in 0..claims.len() {
+        if claims[i].during != "" && !begun.contains(claims[i].during) { let c = claims[i].clone(); c.during = ""; claims[i] = move c }
         if claims[i].begins == "" && claims[i].finishes == "" && claims[i].ended_by.is_empty() { continue }
         let c = claims[i].clone()
         c.ended_by = if c.begins == "" { [] } else { ended.lookup(c.begins) ?? [] }

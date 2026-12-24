@@ -3,8 +3,8 @@
 ///
 /// What is inferred beats what is reviewed. An answer counts for its majors, for the signature that it was given for, and only
 /// for what the contract has in `open`, or where it allows less. Everything else that it says is compared, and `Joined` says how that went.
-/// An answer that is `whole` was read from the C code for all of the function: it replaces what was inferred, except about locks and
-/// what a call begins, for which it has no words.
+/// An answer that is `whole` was read from the C code for all of the function: it replaces what was inferred. About locks and what a
+/// call begins it has words too, but there what was inferred stays unless the answer says something.
 namespace rules
 
 @derive(std.Json) pub struct Evidence { pub file: str, pub symbol: str }
@@ -27,6 +27,17 @@ pub struct Said {
     @std.Json(omit_empty: true) pub state: str = ""
     /// "never" or "maybe" for a parameter or the "result", where C hides what the contract has.
     @std.Json(omit_empty: true) pub null: Map<str, str> = Map.new()
+    /// Of locks and of what a call begins, ends or needs begun, in the words of a `Claim`. `needs` is by parameter, and "no" for no lock.
+    @std.Json(omit_empty: true) pub needs: Map<str, str> = Map.new()
+    @std.Json(omit_empty: true) pub locks: str = ""
+    @std.Json(omit_empty: true) pub switches: Vec<str> = []
+    @std.Json(omit_empty: true) pub begins: str = ""
+    @std.Json(omit_empty: true) pub begins_if: str = ""
+    @std.Json(omit_empty: true) pub ended_by: Vec<str> = []
+    @std.Json(omit_empty: true) pub finishes: str = ""
+    @std.Json(omit_empty: true) pub during: str = ""
+    @std.Json(omit_empty: true) pub after_error: str = ""
+    @std.Json(omit_empty: true) pub if_it_fails: str = ""
     /// Why no statement about the result is right, though the call itself is fine: `pgapi` gives a bare address then.
     @std.Json(omit_empty: true) pub bare: str = ""
     /// Why no single statement is right, so that the function stays out of `pgapi`.
@@ -144,11 +155,21 @@ priv fn Answer.fill(a: Answer, mut c: Claim, who: str, mut j: Joined) {
     for n in s.changes { told.push(n.clone()) }
     if a.whole == .Some(true) { for n in s.null.keys_view() { if n != "result" { told.push(n.clone()) } } }
     for n in told { if n != "(the context)" && !names.contains(n) { j.wrong.push("$who: it speaks of $n, which is no parameter"); return } }
-    s.kept.for_each { what, places => for p in places { if !names.contains(p) && !(what != "(the context)" && is_place(p)) { j.wrong.push("$who: $what is kept in $p, which is no parameter and no word for a place") } } }
+    s.kept.for_each { what, places => for p in places { if !names.contains(p) && !(what != "(the context)" && (is_place(p) || p == s.during || p == c.during)) { j.wrong.push("$who: $what is kept in $p, which is no parameter and no word for a place") } } }
     c.documents = a.documents.clone()
+    for n in s.needs.keys_view() { if !names.contains(n) { j.wrong.push("$who: it speaks of $n, which is no parameter"); return } }
+    for i in 0..c.params.len() { if s.needs.lookup(names[i]) is .Some(lock) { c.params[i].needs = if lock == "no" { "" } else { lock.clone() }; c.params[i].needs_grade = "reviewed" } }
+    if s.locks != "" { c.locks = s.locks.clone() }
+    if !s.switches.is_empty() { c.switches = s.switches.clone() }
+    if s.begins != "" { c.begins = s.begins.clone(); c.begins_if = s.begins_if.clone(); c.begins_grade = "reviewed" }
+    if !s.ended_by.is_empty() { c.ended_by = s.ended_by.clone() }
+    if s.finishes != "" { c.finishes = s.finishes.clone() }
+    if s.during != "" { c.during = s.during.clone() }
+    if s.if_it_fails != "" { c.if_it_fails = s.if_it_fails.clone() }
+    if s.after_error != "" { c.after_error = s.after_error.clone() }
     if c.read is .None { c.read = .Some(false) }
     if s.raw != "" {
-        if a.whole == .Some(true) { compare(mut j, "raw", who, "raw", if c.open.is_empty() { "known" } else { "open" }); c.read = .Some(true); c.raw = s.raw.clone(); return }
+        if a.whole == .Some(true) { compare(mut j, "raw", who, "raw", if c.open.is_empty() { "known" } else { "open" }); c.read = .Some(true); c.raw = s.raw.clone(); if s.state != "" { c.state = if s.state == "snapshot" { "transaction" } else { s.state.clone() } }; return }
         if c.open.is_empty() && a.disputes == "" { j.unasked.push("$who: raw, and nothing is open") } else { c.raw = s.raw.clone(); c.read = .Some(true) }
         return
     }
@@ -225,7 +246,7 @@ priv fn Answer.replace(a: Answer, mut c: Claim, who: str, mut j: Joined) {
     let gone = s.result == "" && s.bare == "" && c.result != "void" && c.result != "value"
     if gone { j.wrong.push("$who: a whole answer has to say what its result is"); return }
     // Questions about locks and `...` have no words in an answer, unless it gives the result bare.
-    let left = [q.clone() for q in c.open if q == "variadic" || q.contains("LockBuffer") && (s.bare == "" || !q.contains("its result")) || is_about_lock(q) && s.bare == ""]
+    let left = [q.clone() for q in c.open if q == "variadic" || q.contains("LockBuffer") && s.locks == "" && (s.bare == "" || !q.contains("its result")) || is_about_lock(q) && s.bare == ""]
     if s.bare != "" { compare(mut j, "result", who, "bare", if c.open.is_empty() { c.result.clone() } else { "open" }); c.bare = s.bare.clone(); c.from = []; c.release = [] }
     else if s.result != "" {
         compare(mut j, "result", who, s.result, if c.open.any({ q => is_about_result(q) }) { "open" } else { c.result.clone() })

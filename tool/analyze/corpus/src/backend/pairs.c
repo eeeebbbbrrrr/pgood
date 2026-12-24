@@ -25,6 +25,11 @@ int gate_one(int x) { if (!gate_try(1)) return 0; x = work(x); gate_leave(); ret
 int gate_two(int x) { if (gate_try(2)) { x = work(x); gate_leave(); } return x; }
 int gate_three(int x) { x += gate_enter(3); gate_leave(); return x; }
 
+/* Nothing to do outside of a dive, and it says so. It asks before anything else. */
+int dive_look(int x) { if (dive_depth == 0) return -1; return work(x); }
+int dive_look_twice(int x) { if (x < 0) return -2; return dive_look(x) + work(x); }
+int dive_with_looks(int x) { dive_begin(1); x = dive_look(x) + dive_look_twice(x); dive_commit(1); return x; }
+
 /* A lock that the rollback gives back as well. */
 void lock_valve(void) { valve = 1; }
 void unlock_valve(void) { valve = 0; }

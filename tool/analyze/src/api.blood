@@ -72,6 +72,7 @@ pub fn Graph.claims(g: Graph, c: Contracts, h: Habits, t: Ties, v: Verdicts, dec
         let (result, types) = rules.split_type(d.c_type)
         if result == "void" && types.len() == 1 && g.declared(d) is .Some(id) && c.ends(id, 0) == .Some(.Memory) { freed.insert(rules.base_type(types[0])) }
     }
+    let own = g.starts()
     let out: Vec<rules.Claim> = []
     for d in declarations {
         let (result, types) = rules.split_type(d.c_type)
@@ -89,6 +90,8 @@ pub fn Graph.claims(g: Graph, c: Contracts, h: Habits, t: Ties, v: Verdicts, dec
         else { for p in 0..types.len() { g.claim_param(c, h, t, id, p, types, handles, structs, mut claim) } }
         let (need, grade) = match c.transaction[id] { .Always => ("transaction", Grade.Proved), .Sometimes => ("transaction", if c.steps[id] is .Some(n) && n <= NEAR { Grade.Shown } else { Grade.Strict }), .Nothing => if c.open_ended[id] { ("transaction", Grade.Strict) } else { ("anytime", Grade.Shown) } }
         if grade == .Strict && h.outside[id] { need = "anytime"; grade = .Shown }
+        // What ends the transaction cannot ask for the service that says there is one.
+        if own.closes[id] && grade != .Proved { need = "anytime"; grade = .Shown }
         claim.state = need.clone()
         claim.state_grade = grade.text()
         for i in 0..h.switches.len() {

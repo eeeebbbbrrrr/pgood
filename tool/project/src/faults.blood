@@ -99,7 +99,7 @@ priv fn place(s: str) -> Option<(str, u64, u64)> {
 ///     and its excerpt; then other places, ` at path:3:1 (expr 0): borrowed here`, and `  hint: ..`
 /// Also whether Blood found it in the author's package, not in the glue.
 priv fn fault_in(d: str, package: str, glue: str, w: Projected) -> (Fault, bool) {
-    let lines = d.split("\n")
+    let lines = whole_names(d).split("\n")
     let head = lines[0].clone()
     let at: (str, u64, u64) = ("", 0, 0)
     let more: Vec<str> = []
@@ -145,6 +145,20 @@ priv fn fault_in(d: str, package: str, glue: str, w: Projected) -> (Fault, bool)
     }
     // A number inside Blood. The place where it was moved is told behind the line.
     if head.contains(" (moved at expr ") { let at = head.find(" (moved at expr ") ?? 0; head = "${head[0..at]}${head[at + (head[at..head.len()].find(")") ?? 0) + 1..head.len()]}" }
+    // Blood reads an unknown name of a bundle as a closure that somebody keeps.
+    if head.contains("a closure is second-class") && at.0.starts_with("$package/") {
+        let lines = w.text(at.0[package.len() + 1..at.0.len()].clone()).split("\n")
+        let line = if at.1 > 0 && at.1 <= lines.len() { lines[at.1 - 1].clone() } else { "" }
+        for s in BUNDLES.split(" ") {
+            let start = "pgapi.$s."
+            if at.2 == 0 || at.2 > line.len() || !line[at.2 - 1..line.len()].starts_with(start) { continue }
+            let rest = line[at.2 - 1 + start.len()..line.len()].clone()
+            let name = rest[0..rest.find("(") ?? continue].clone()
+            code = "dot_call"
+            head = "pgapi.$s has no `$name`: `pgood show $name` lists the names like it"
+            more = []
+        }
+    }
     if !head.contains(" ") { head = "${code.replace("_", " ")}: $head" }
     if at.0.starts_with("$package/") {
         let file = at.0[package.len() + 1..at.0.len()].clone()
@@ -163,6 +177,24 @@ priv fn fault_in(d: str, package: str, glue: str, w: Projected) -> (Fault, bool)
     // A generic function of Blood's library is compiled with what the author gave it, and refused there.
     if at.0.starts_with("std/") { return (Fault { file: "blood", line: at.1, col: at.2, code, why: "Blood's own library cannot be compiled with what a call gives it, most likely one of yours. It says of ${at.0}: $head", more }, false) }
     (Fault { file: "pgood", line: at.1, col: at.2, code, why: "this is a bug in PGOOD, not in your code: ${at.0}: $head", more }, false)
+}
+
+/// Those of `pgapi` that are made of several services.
+priv const BUNDLES: str = "Backend Transaction Chain Fields"
+/// Without the numbers of those services: an author knows `pgapi.Backend`, not `pgapi.Backend_2`.
+priv fn whole_names(text: str) -> str {
+    let out = text.clone()
+    for s in BUNDLES.split(" ") {
+        let from: u64 = 0
+        while (try std.text.find_from(out, "pgapi.${s}_", from)).ok() is .Some(at) {
+            let cut = at + s.len() + 6
+            let end = cut + 1
+            while end < out.len() && base.digit(out.byte(end)) { end += 1 }
+            if end > cut + 1 { out = "${out[0..cut]}${out[end..out.len()]}" }
+            from = cut
+        }
+    }
+    out
 }
 
 /// Where line `n` of a script is from: the last remark above it that names a place, `-- src/geo.blood:12 geo.f`.

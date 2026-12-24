@@ -30,7 +30,7 @@ About PGOOD:
 
 - **Two hooks for shared memory.** `Ask` says how much is needed, `Make` creates the table in it. Each calls `h.next()`, so other extensions get their turn.
 - **A struct in shared memory.** `Counter` is `@repr(C)`, so it lies there as C would lay it out, and Postgres's own hash table finds it by its name.
-- **Locks that cannot be left locked.** `LWLockAcquire` gives a `held` that has to go to `LWLockRelease`. Without that the code does not compile. `defer` does it, also after an error.
+- **Locks that cannot be left locked.** `LWLockAcquire` gives a `held` that has to go to `LWLockRelease`, and that knows its lock. Without that the code does not compile. `defer` does it, also after an error.
 - **Atomics.** A counter that exists needs only the shared lock, so sessions count at the same time.
 - **`pgood.Session<Place>`.** What a function found is kept for its next call in the session.
 - **A setting that is fixed at the start**, and `@pg.only` for a function that has other parameters in 19.

@@ -37,7 +37,7 @@ pub fn Names.find(x: Names, full: str) -> Option<Name> { match x.by.get_cloned(f
 pub fn Names.known(x: Names, full: str) -> bool { x.by.contains(full) }
 pub fn Names.below(x: Names, full: str) -> Vec<str> { x.under.get_cloned(full) ?? [] }
 
-priv const WORDS: str = "fn struct enum const service layer trait type union test"
+priv const WORDS: str = "fn struct enum const service bundle layer trait type union test"
 /// The names that a file declares. `own`: also what is private, for the author's files.
 pub fn Names.read(mut x: Names, file: str, text: str, own: bool) {
     let space = ""
@@ -112,7 +112,7 @@ priv fn declared(line: str, own: bool) -> Option<(Kind, str)> {
         let end = at
         while end < line.len() && (source.word_byte(line.byte(end)) || line.byte(end) == '.') { end += 1 }
         if end == at { return .None }
-        return .Some((match words[i] { "fn" => .Fn, "enum" => .Enum, "const" => .Const, "service" | "trait" => .Service, "layer" => .Layer, _ => .Struct }, line[at..end].clone()))
+        return .Some((match words[i] { "fn" => .Fn, "enum" => .Enum, "const" => .Const, "service" | "bundle" | "trait" => .Service, "layer" => .Layer, _ => .Struct }, line[at..end].clone()))
     }
     .None
 }

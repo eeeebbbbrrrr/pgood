@@ -29,7 +29,7 @@ pub fn glue(items: Vec<source.Export>, all: Vec<source.Item>, testing: bool, mor
     for i in items { if i.role == .Addresses { g.services.push(", ${i.full_name()}") } }
     if parks(items, all) { g.services.push(", Parked"); g.add_dropper() }
     // The typed bindings are there for those who say that they need them.
-    for s in ["pgapi.Transaction", "pgapi.Backend", "pgapi.Fields"] { if all.any({ i => signature(i).needs.contains(s) }) { g.typed.push(", $s.Live") } }
+    for s in ["pgapi.Transaction", "pgapi.Backend", "pgapi.Fields"] { if all.any({ i => signature(i).needs.contains(s) }) { g.typed.push(", $s") } }
     let hook = items.any { i => i.role == .LogHook }
     if !more.entries.is_empty() { g.services.push(", Joined"); g.blood.push(more.blood); g.c.push(more.c); g.layers = more.layers.clone() }
     for (head, around, body) in more.entries {

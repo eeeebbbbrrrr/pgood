@@ -60,6 +60,8 @@ fn	tree_mark	void (Tree *, int *)	inline	callbacks.h
 fn	dive_begin	void (int)	extern	pairs.h
 fn	dive_commit	void (int)	extern	pairs.h
 fn	dive_rollback	void (void)	extern	pairs.h
+fn	dive_look	int (int)	extern	pairs.h
+fn	dive_look_twice	int (int)	extern	pairs.h
 fn	gate_try	bool (int)	extern	pairs.h
 fn	gate_enter	int (int)	extern	pairs.h
 fn	gate_leave	void (void)	extern	pairs.h

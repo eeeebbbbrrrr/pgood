@@ -44,20 +44,24 @@ pub extern service Handlers {
 
 /// What the worker runs. Postgres looks for it in the library by its name. An error that leaves it ends the worker, and Postgres starts it again after ten seconds.
 @pg.export(name: "expire_main", type: "bgworker_main_type")
-pub fn work(arg: pgsys.Datum) needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgood.Log, pgsys.Raw, Handlers } fails { pgood.Error } {
+pub fn work(arg: pgsys.Datum) needs { pgapi.Backend, pgood.Mem, pgood.Log, pgsys.Raw, Handlers } fails { pgood.Error } {
     let reload = std.ffi.CFn.from_raw(Handlers.reload().raw())
     @pg.only(max: 17) let _ = pgsys.pqsignal(1, reload)?
     @pg.only(min: 18) pgsys.pqsignal_be(1, reload)?
     pgapi.Backend.BackgroundWorkerUnblockSignals()
     pgsys.BackgroundWorkerInitializeConnection(pgsys.GetConfigOption(text(c"expire.database"), true, false)?, std.ffi.MutPtr.null(), 0)?
     loop {
-        let all = in_transaction() { rules()? }?
+        let begun = begin()?
+        let all: Vec<Rule> = []
+        let failed: Option<pgood.Error> = try { provide { pgapi.Transaction } { all = rules()? }; .None } catch { e => .Some(e) }
+        end(move begun, move failed)?
         for r in all {
+            let begun = begin()?
+            let failed: Option<pgood.Error> = try { provide { pgapi.Transaction } { let _ = delete(r)? }; .None } catch { e => .Some(e) }
             // One rule that fails keeps none of the others from its work.
-            try { let _ = in_transaction() { delete(r)? }? } catch { e => {
+            try { end(move begun, move failed)? } catch { e => {
                 pgood.warning("expire: ${r.name}: ${e.message}")?
                 pgood.recover(move e)?
-                pgapi.Transaction.AbortCurrentTransaction()?
             } }
         }
         let seconds = std.num.parse_i64(setting(c"expire.every")?) catch { _ => 60 }
@@ -70,13 +74,26 @@ pub fn work(arg: pgsys.Datum) needs { pgapi.Transaction, pgapi.Backend, pgood.Me
         if woken & pgsys.WL_LATCH_SET != 0 { pgapi.Backend.ProcessConfigFile(pgsys.PGC_SIGHUP)? }
     }
 }
-fn in_transaction<T>(f: () -> T fails E) -> T needs { pgapi.Transaction, pgsys.Raw } fails { pgood.Error, E } {
-    pgapi.Transaction.StartTransactionCommand()?
+/// Begins a transaction with a snapshot, which a query needs.
+fn begin() -> pgapi.StartedTransaction needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+    let begun = pgapi.Backend.StartTransactionCommand()?
+    errdefer { try { pgapi.Backend.AbortCurrentTransaction(move begun)? } catch { _ => {} } }
     pgsys.PushActiveSnapshot(pgsys.GetTransactionSnapshot()?)?
-    let out = f()?
-    pgsys.PopActiveSnapshot()?
-    pgapi.Transaction.CommitTransactionCommand()?
-    out
+    begun
+}
+/// Commits, or undoes all if something failed, and fails with that.
+fn end(move begun: pgapi.StartedTransaction, move failed: Option<pgood.Error>) needs { pgapi.Backend, pgsys.Raw } fails { pgood.Error } {
+    if failed is .Some(e) {
+        pgapi.Backend.AbortCurrentTransaction(move begun)?
+        fail e
+    }
+    { errdefer { try { pgapi.Backend.AbortCurrentTransaction(move begun)? } catch { _ => {} } }
+        pgsys.PopActiveSnapshot()? }
+    // A commit can fail too, by a deferred constraint for one, and then the transaction is still open.
+    if pgapi.Backend.CommitTransactionCommand_or_back(move begun) is .Some((begun, e)) {
+        pgapi.Backend.AbortCurrentTransaction(move begun)?
+        fail e
+    }
 }
 
 // ---- the rules
@@ -96,18 +113,18 @@ fn delete(r: Rule) -> i64 needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, p
     let (user, context) = (here.cx().place(pgsys.Oid { v: 0 })?, here.cx().place(0i32)?)
     pgsys.GetUserIdAndSecContext(user, context)?
     pgapi.Backend.SetUserIdAndSecContext(r.owner, context.read() | pgsys.SECURITY_RESTRICTED_OPERATION)
-    let (_, spi) = pgapi.Backend.SPI_connect()?
+    let (_, spi) = pgapi.Transaction.SPI_connect()?
     defer pgapi.Backend.SPI_finish(move spi)?
-    let _ = pgapi.Transaction.SPI_execute(here.cx().c_string(r.delete)?, false, 0)?
+    let _ = pgapi.Transaction.SPI_execute(here.cx().c_string(r.delete)?, false, 0, spi)?
     // After an error, the end of the transaction does this.
     pgapi.Backend.SetUserIdAndSecContext(user.read(), context.read())
     pgsys.Globals.SPI_processed().read().to_i64()
 }
 fn ask(sql: str) -> Vec<Vec<str>> needs { pgapi.Transaction, pgapi.Backend, pgood.Mem, pgsys.Raw } fails { pgood.Error } {
     let here = pgood.here()
-    let (_, spi) = pgapi.Backend.SPI_connect()?
+    let (_, spi) = pgapi.Transaction.SPI_connect()?
     defer pgapi.Backend.SPI_finish(move spi)?
-    let _ = pgapi.Transaction.SPI_execute(here.cx().c_string(sql)?, true, 0)?
+    let _ = pgapi.Transaction.SPI_execute(here.cx().c_string(sql)?, true, 0, spi)?
     let found = pgsys.Globals.SPI_tuptable().read().read()
     [[pgood.c_text(pgsys.SPI_getvalue(found.vals.read_at(n), found.tupdesc, c)?.raw()) for c in 1..=found.tupdesc.read().natts] for n in 0..pgsys.Globals.SPI_processed().read()]
 }
