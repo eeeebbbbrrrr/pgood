@@ -4,7 +4,7 @@ Lock {
       name: "pg"
       url: "https://github.com/eeeebbbbrrrr/blood.git"
       version: "0.1.0"
-      commit: "d3aa21d4d290d8c8f67857baf1b0112d8d342cba"
+      commit: "253ea98afe9865c79a106ed6a88edb619614cf32"
       hash: "blake3:568c969bb056ddaeb9901a0496c9a06cf9650f3bd04904c35b6c67b163cbe776"
       path: "pkg/pg"
       deps: ["tls", "tls.io"]
@@ -14,7 +14,7 @@ Lock {
       name: "tar"
       url: "https://github.com/eeeebbbbrrrr/blood.git"
       version: "0.1.0"
-      commit: "d3aa21d4d290d8c8f67857baf1b0112d8d342cba"
+      commit: "253ea98afe9865c79a106ed6a88edb619614cf32"
       hash: "blake3:0793dff2a856bc2dfbad3e01cb8819d193375964300d2e648b3b76d31800b588"
       path: "pkg/tar"
     }
@@ -22,7 +22,7 @@ Lock {
       name: "tls"
       url: "https://github.com/eeeebbbbrrrr/blood.git"
       version: "0.1.0"
-      commit: "d3aa21d4d290d8c8f67857baf1b0112d8d342cba"
+      commit: "253ea98afe9865c79a106ed6a88edb619614cf32"
       hash: "blake3:db457f8da8459849adaf68b9cf0b01a1ccba421094795c0dd6b8e22b614e0be9"
       path: "pkg/tls"
       caps: [.Fs]
@@ -31,7 +31,7 @@ Lock {
       name: "tls.io"
       url: "https://github.com/eeeebbbbrrrr/blood.git"
       version: "0.1.0"
-      commit: "d3aa21d4d290d8c8f67857baf1b0112d8d342cba"
+      commit: "253ea98afe9865c79a106ed6a88edb619614cf32"
       hash: "blake3:5b889cde0120ac9d0461bdd60bffd7ac3787cf22d3fb78521d266d775a959403"
       path: "pkg/tls/io"
       deps: ["tls"]
@@ -41,7 +41,7 @@ Lock {
       name: "toml"
       url: "https://github.com/eeeebbbbrrrr/blood.git"
       version: "0.1.0"
-      commit: "d3aa21d4d290d8c8f67857baf1b0112d8d342cba"
+      commit: "253ea98afe9865c79a106ed6a88edb619614cf32"
       hash: "blake3:8544f6e7adf1b4ea304352f605ac062907ce7dd3cbe77fc09ad2acaf732c179c"
       path: "pkg/toml"
     }
@@ -49,7 +49,7 @@ Lock {
       name: "verify"
       url: "https://github.com/eeeebbbbrrrr/blood.git"
       version: "0.1.0"
-      commit: "d3aa21d4d290d8c8f67857baf1b0112d8d342cba"
+      commit: "253ea98afe9865c79a106ed6a88edb619614cf32"
       hash: "blake3:dc40d281d9ab28f910596b38fd177a0c8042bfa2a74fbcf88ef51d1455dc1e67"
       path: "pkg/verify"
     }

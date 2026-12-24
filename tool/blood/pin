@@ -1,6 +1,6 @@
 # The Blood that Aorta needs, sourced by build.sh. README.md says what else to change with it.
 BLOOD_REPOSITORY=https://github.com/eeeebbbbrrrr/blood
-BLOOD_COMMIT=d3aa21d4d290d8c8f67857baf1b0112d8d342cba
+BLOOD_COMMIT=253ea98afe9865c79a106ed6a88edb619614cf32
 BLOOD_SEED=0.0.22      # the release that compiles it
 # Where that release is, and the SHA-256 of blood-<release>-<system>.tar.gz. install.sh gets it.
 BLOOD_SEED_FROM=https://github.com/anomalyco/blood/releases/download

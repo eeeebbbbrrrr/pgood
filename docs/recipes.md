@@ -195,6 +195,8 @@ A test can look at each of them:
 
 By custom a message is one phrase without a full stop, and detail and hint are sentences. For a condition that Postgres does not know, take an SQLSTATE of your own: `state: aorta.sqlstate("SH001")`.
 
+**Do not leave a mistake of the user to a trap.** Blood traps when the program itself is wrong: an index past the end, a number that overflows, a failed `assert`. Postgres then reports an `ERROR` that begins with `Blood trap:`, with the file and line, and the transaction ends as after any error. But a trap skips `defer`, and what your code held in Blood's own memory at that moment stays allocated until the session ends. `fail` cleans up. So test what comes from outside, as above, and treat each trap in the server's log as a bug to fix.
+
 ## A lookup that is made once
 
 A query calls a function for every row, often with the same few values. An `aorta.Cache` keeps what it found for the rest of the query:
