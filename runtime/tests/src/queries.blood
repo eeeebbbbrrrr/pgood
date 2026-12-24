@@ -98,7 +98,7 @@ priv fn counted(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgoo
         }
         pgood.testing.Server.run("insert into asked values ($n)")?
     }
-    pgood.testing.Server.run("truncate asked")?
+    pgood.testing.Server.run("delete from asked")?
     assert pgood.testing.Server.value("select runs('insert into asked values (1), (2)')")? == "2"
     assert pgood.testing.Server.value("select finds('insert into asked values (3) returning id')")? == "1"
     assert pgood.testing.Server.value("select finds('select id from asked for update')")? == "3"
@@ -118,6 +118,8 @@ priv fn counted(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgoo
 }
 
 // ---- trap 1: what a statement sees
+// Tests run side by side, and these use one table. One that has written to it must not `truncate` it: that needs a stronger lock,
+// and two that want it wait for each other.
 
 /// The same statements in PL/pgSQL and here: what each of them counts.
 @pg.sql(name: "to_compare", """
@@ -144,7 +146,7 @@ priv fn counted(cx: pgood.Context, sql: view str) -> i64 needs { pgood.Spi, pgoo
 }
 @pg.test pub fn a_function_sees_what_it_wrote() needs { pgood.testing.Server } fails { pgood.Error } {
     let ours = pgood.testing.Server.value("select ours_mixed()")?
-    pgood.testing.Server.run("truncate seen")?
+    pgood.testing.Server.run("delete from seen")?
     assert pgood.testing.Server.value("select theirs_mixed()")? == ours && ours == "0 2 2 3 3"
 }
 /// A command that inserts, and asks for each of its rows how many there are.
@@ -184,7 +186,7 @@ priv fn each(f: str) -> Vec<Vec<str>> needs { pgood.testing.Server } fails { pgo
 }
 @pg.test pub fn after_an_error_that_was_caught() needs { pgood.testing.Server } fails { pgood.Error } {
     let ours = pgood.testing.Server.value("select ours_after_an_error()")?
-    pgood.testing.Server.run("truncate seen")?
+    pgood.testing.Server.run("delete from seen")?
     assert pgood.testing.Server.value("select theirs_after_an_error()")? == ours && ours == "2 1 2"
 }
 @pg.test pub fn a_query_in_a_trigger() needs { pgood.testing.Server } fails { pgood.Error } {
