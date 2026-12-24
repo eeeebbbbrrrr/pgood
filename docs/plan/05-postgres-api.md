@@ -290,7 +290,7 @@ Every function of `spi.h` and `spi_priv.h`, in 15 to 19:
 | `SPI_prepare_cursor`, `SPI_prepare_extended`, `SPI_is_cursor_plan` | `cx.prepared` uses the first, to allow parallel plans. The others: not needed so far |
 | `SPI_prepare_params`, `SPI_execute_plan_with_paramlist`, `SPI_cursor_open_with_paramlist`, `SPI_cursor_parse_open` | not planned: for languages that look up names of variables in a query while it is parsed |
 | `SPI_plan_get_plan_sources`, `SPI_plan_get_cached_plan` | not planned: the inside of a plan, for PL/pgSQL's short cuts |
-| `SPI_cursor_open`, `SPI_cursor_open_with_args`, `SPI_cursor_find`, `SPI_cursor_fetch`, `SPI_cursor_move`, `SPI_scroll_cursor_fetch`, `SPI_scroll_cursor_move`, `SPI_cursor_close` | `cx.cursor`, `cx.scroll_cursor`, `cx.find_cursor` |
+| `SPI_cursor_open`, `SPI_cursor_open_with_args`, `SPI_cursor_find`, `SPI_cursor_fetch`, `SPI_cursor_move`, `SPI_scroll_cursor_fetch`, `SPI_scroll_cursor_move`, `SPI_cursor_close` | `cx.cursor`, `cx.scroll_cursor`, `cx.find_cursor`. **From 15.20, 16.16, 17.12, 18.7 and 19.0 on, `SPI_finish` closes every cursor of a connection that has transition tables** (`DropQueryEnvPortals`); with older ones it stays open and points at tables that are gone. So a cursor never sees them, in any version |
 | `SPI_register_trigger_data`, `SPI_register_relation`, `SPI_unregister_relation` | `Spi.InTrigger` uses the first, which calls the second. The third: not needed, the connection ends with the call |
 | `SPI_connect_ext`, `SPI_commit`, `SPI_commit_and_chain`, `SPI_rollback`, `SPI_rollback_and_chain`, `SPI_inside_nonatomic_context` | API-4b: procedures |
 | `SPI_start_transaction` | not needed: it has been empty since 11 |
