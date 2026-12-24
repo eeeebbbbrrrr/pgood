@@ -7,5 +7,5 @@ pub const INSTALLER: str = "https://github.com/eeeebbbbrrrr/aorta/releases/lates
 
 /// What to tell someone whose project is for another release.
 pub fn other_version(wanted: str) -> str {
-    "this project is for aorta $wanted, and this is $VERSION.\n  Get that one: curl -fsSL $INSTALLER | sh -s -- $wanted\n  Or move the project to this one: aorta = \"$VERSION\""
+    "this project is for aorta $wanted, and this is $VERSION.\n  Get that one: aorta self-update $wanted\n  Or move the project to this one: aorta = \"$VERSION\""
 }

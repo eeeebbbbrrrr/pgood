@@ -220,11 +220,11 @@ pub fn names_in(dir: str, paths: base.Paths, library: bool) -> Names needs { std
 }
 /// What Blood's own library declares. `dir` is in some package, which Blood wants.
 pub fn library_map(dir: str, paths: base.Paths) -> str needs { std.sys.Fs, std.sys.Process } fails { base.Stop, std.sys.IoError } {
-    let version = base.output_of("blood --version", [paths.blood.clone(), "--version"], "")?
+    let version = base.output_of("blood --version", paths.run_blood(["--version"]), "")?
     let kept = "${paths.shared}/names/${base.key_of([version])}.txt"
     if !std.sys.Fs.exists(kept)? {
         std.sys.Fs.make_dir_all(base.above(kept))?
-        base.put(kept, base.output_of("blood map std", [paths.blood.clone(), "map", "--sig", "std"], base.above(dir))?)?
+        base.put(kept, base.output_of("blood map std", paths.run_blood(["map", "--sig", "std"]), base.above(dir))?)?
     }
     base.read(kept)?
 }

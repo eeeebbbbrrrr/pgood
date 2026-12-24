@@ -238,6 +238,11 @@ pub enum Cmd {
         dry_run: bool
         project: InProject
     }
+    /// Get the latest release of aorta itself, or the one that is named. Older ones stay in ~/.aorta/releases.
+    SelfUpdate {
+        /// The release, such as 0.1.0.
+        @cli.Command(positional: true) version: Option<str>
+    }
 }
 
 pub fn main() -> u8 {
@@ -290,6 +295,7 @@ priv fn dispatch(cmd: Cmd) -> u8 needs { std.sys.Host, std.sys.ProcSys, std.task
         .Bench { words, compare, save, seconds, list, json, directory } => bench_command(words, BenchOptions { compare: compare.clone(), save: save.clone(), seconds: (seconds ?? 1).to_u64(), list, json }, directory)?
         .Lsp { major } => lsp.serve(match major { .Some(m) => .Some((std.num.parse_u64(m.strip_prefix("pg") ?? m) catch { _ => fail base.Stop { code: 2, why: "`$m` is not a major version" } }).to_u32()), .None => .None })?
         .Doctor { json } => doctor_command(json)?
+        .SelfUpdate { version } => self_update_command(version)?
         .Clean { shared, dry_run, project: j } => clean_command(shared, dry_run, j)?
         .Env { major, at } => env_command(major, at)?
         .Test { words, list, jobs, first, seed, timeout, release, keep, pg_config, directory } => {

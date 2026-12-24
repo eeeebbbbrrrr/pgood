@@ -327,6 +327,7 @@ What was asked, and what is still open. Most were answered by building the thing
 | R18 Linux and macOS | 06, PROBES P7 | AR-2, TOOLING-1 | M0, then every milestone |
 | R19 proving ground | 08 | STORE-W1 to STORE-W7 | M5 |
 | R20 upgrade scripts | 04 §11 | CODEGEN-W12 to W14 | M7 |
+| R21 one-command install | 06 §2.2, §3.1, §12.4 | TOOLING-14 | M7 |
 | R16 parallel work | 06 §3.1, §5.4, §5.5, §8.4 | TOOLING-4, TOOLING-6, TOOLING-11 | M1, M3 |
 
 ## 8. What we would ask Blood for

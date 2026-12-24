@@ -30,6 +30,19 @@ pub fn line_for(c: Check) -> str {
     let sign = match c.state { "ok" => "ok     ", "note" => "note   ", _ => "MISSING" }
     "$sign  ${c.what}${" ".repeat(if c.what.len() < 9 { 9 - c.what.len() } else { 0 })}  ${c.found}\n${if c.fix.is_empty() { "" } else { "                    ${c.fix.replace("\n", "\n                    ")}\n" }}"
 }
+/// Runs the installer, as whoever has no aorta yet does. All of it is there before any of it runs.
+priv fn self_update_command(version: Option<str>) -> u8 needs { std.sys.Host, std.sys.ProcSys } fails { base.Stop, std.sys.IoError } {
+    let p = base.paths()?
+    if !std.sys.Fs.exists("${p.shared}/bin/aorta")? { fail base.Stop { code: 3, why: "this aorta was built from its source, in ${short(p.root)}: update that with git, and build it again" } }
+    // Our tests have the installer beside the archives.
+    let get: Vec<str> = if std.sys.Env.var("AORTA_FROM") is .Some(from) { ["cat", "$from/install.sh"] } else { ["curl", "-q", "-fsSL", "--proto", "=https", "--tlsv1.2", base.INSTALLER.clone()] }
+    let script = base.output_of("getting ${base.INSTALLER}", get, "")?
+    let argv: Vec<str> = ["env", "sh", "-c", script, "install.sh"]
+    if version is .Some(v) { argv.push(v.clone()) }
+    std.sys.exec_replace("/usr/bin/env", argv, std.sys.Env.snapshot()) catch { e => fail base.Stop { code: 3, why: "cannot run sh: ${std.text.show(e)}" } }
+    0
+}
+
 /// For what goes into bug reports.
 priv fn short(path: str) -> str needs { std.sys.Env } {
     let home = std.sys.Env.var("HOME") ?? ""
@@ -37,7 +50,7 @@ priv fn short(path: str) -> str needs { std.sys.Env } {
 }
 
 priv fn blood_check(p: base.Paths) -> Check needs { std.sys.Process, std.sys.Env } {
-    let version = (base.output_of("", [p.blood.clone(), "--version"], "") catch { _ => "" }).trim().clone()
+    let version = (base.output_of("", p.run_blood(["--version"]), "") catch { _ => "" }).trim().clone()
     if version.is_empty() { seen("missing", "blood", "${short(p.blood)} does not run", "Install aorta again; Blood comes with it.") } else { seen("ok", "blood", version.replace("blood ", ""), "") }
 }
 priv fn clang_check() -> Check needs { std.sys.Process, std.sys.Env } {
@@ -109,7 +122,7 @@ priv fn trial(p: base.Paths) -> Check needs { std.sys.Host } fails { base.Stop, 
     std.sys.write_text("$dir/package.blood", "Package {\n    name: \"trial\"\n    src: \"src\"\n}\n")?
     std.sys.write_text("$dir/src/trial.blood", "namespace trial\npub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out(\"it works\")? }\n")?
     let r = try {
-        let _ = base.output_of("compiling a small program", ["env", "BLOOD_CC=$clang", p.blood.clone(), "build", "trial.main", "--dev", "-o", "$dir/trial"], dir)?
+        let _ = base.output_of("compiling a small program", p.run_blood_with(clang, ["build", "trial.main", "--dev", "-o", "$dir/trial"]), dir)?
         let said = base.output_of("running a small program", ["$dir/trial"], "")?
         if said.trim() == "it works" { seen("ok", "trial", "a small program compiles and runs", "") } else { seen("missing", "trial", "a small program says `${said.trim()}`", "") }
     } catch { base.Stop { why, .. } => seen("missing", "trial", why.trim(), "") }

@@ -30,7 +30,7 @@ pub fn bindings(p: base.Paths, i: postgres.Install, more: bindgen.More) -> Bindi
     }
     let dir = "${p.shared}/bindings/${base.key_of(parts)}"
     let r = bindgen.Request { major: i.major.to_u64(), out: dir.clone(), include_dir: i.include_dir.clone(), postgres: "${i.bin}/postgres", cppflags: i.cppflags.clone(), fixed: p.fixed.clone(), rules: base.read(p.rules)?, clang: clang.clone(), macros, contracts, reviewed, more: more.clone() }
-    let b = Bindings { dir: dir.clone(), flags: r.flags(), blood: if clang == "clang" { [p.blood.clone()] } else { ["env", "BLOOD_CC=$clang", p.blood.clone()] } }
+    let b = Bindings { dir: dir.clone(), flags: r.flags(), blood: p.run_blood_with(clang, []) }
     if asan { for f in ASAN { b.flags.push(f.clone()) } }
     let _ = base.once(dir) {
         std.sys.Stdio.eprintln("making bindings for ${i.version}")
@@ -486,13 +486,13 @@ priv fn dependencies(p: Project, paths: base.Paths, ws: str) needs { std.sys.Fs,
             for f in [used, done] { if std.sys.Fs.exists(f)? { std.sys.Fs.remove(f)? } }
             return
         }
-        let _ = base.output_of("blood pkg lock", [paths.blood.clone(), "pkg", "lock"], ws)?
+        let _ = base.output_of("blood pkg lock", paths.run_blood(["pkg", "lock"]), ws)?
         base.put(own, base.read(used)?)?
     }
     let locked = base.read(own)?
     if std.sys.Fs.exists(done)? && base.read(done)? == locked { return }
     base.put(used, locked)?
-    let _ = base.output_of("blood pkg fetch", [paths.blood.clone(), "pkg", "fetch"], ws)?
+    let _ = base.output_of("blood pkg fetch", paths.run_blood(["pkg", "fetch"]), ws)?
     base.put(done, locked)?
 }
 

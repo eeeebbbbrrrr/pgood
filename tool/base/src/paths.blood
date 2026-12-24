@@ -18,6 +18,19 @@ pub fn paths() -> Paths needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails
     Paths { root: at.clone(), fixed: ["$at/runtime/c", "$at/runtime/aorta", "$at/tool/bindgen/base"], rules: "$at/rules/core.txt", testing: "$at/runtime/testing", templates: "$at/templates", shared, blood: std.sys.Env.var("AORTA_BLOOD") ?? blood }
 }
 
+/// How to run Blood: what it keeps for itself goes below ~/.aorta too, and a developer's own Blood is not disturbed.
+pub fn Paths.run_blood(p: Paths, arguments: Vec<str>) -> Vec<str> { p.run_blood_with("clang", arguments) }
+/// The same with this clang.
+pub fn Paths.run_blood_with(p: Paths, clang: str, arguments: Vec<str>) -> Vec<str> {
+    let argv = ["env", "XDG_CACHE_HOME=${p.shared}/cache/.cache", "XDG_STATE_HOME=${p.shared}/cache/.cache"]
+    // Blood's cache of object files looks only at HOME. To fetch packages, git needs the author's.
+    if arguments.is_empty() || arguments[0] != "pkg" { argv.push("HOME=${p.shared}/cache") }
+    if clang != "clang" { argv.push("BLOOD_CC=$clang") }
+    argv.push(p.blood.clone())
+    for a in arguments { argv.push(a.clone()) }
+    argv
+}
+
 /// The directory of the Blood that is used, whose source is in `src`.
 priv fn Paths.blood_home(p: Paths) -> str needs { std.sys.Fs, std.sys.Process } fails { Stop, std.sys.IoError } {
     above(std.sys.Fs.resolve(output_of("finding blood", ["sh", "-c", "command -v \"$$1\"", "sh", p.blood.clone()], "")?.trim().clone())?)

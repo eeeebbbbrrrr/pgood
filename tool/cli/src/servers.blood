@@ -170,7 +170,7 @@ priv fn open_psql(i: postgres.Install, d: postgres.Dev, database: str, psql: Opt
     let program = psql.clone() ?? "${i.bin}/psql"
     if program.contains("/") && !std.sys.Fs.exists(program)? { program = "psql" }
     let argv: Vec<str> = ["env"]
-    for (k, _) in std.sys.Env.vars() { if k.starts_with("PG") && !k.starts_with("Aorta") && k != "PGPASSFILE" { argv.push("-u"); argv.push(k.clone()) } }
+    for (k, _) in std.sys.Env.vars() { if k.starts_with("PG") && k != "PGPASSFILE" { argv.push("-u"); argv.push(k.clone()) } }
     for x in [program, "-h", d.host(), "-p", "${d.record.port}", "-U", d.record.user.clone(), "-d", database.clone()] { argv.push(x.clone()) }
     for q in sql { argv.push("-c"); argv.push(q.clone()) }
     for x in more { argv.push(x.clone()) }

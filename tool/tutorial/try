@@ -19,7 +19,7 @@ exec 3>&1 >&2; . /try/common
 su you -c 'sh -c "$(cat /try/needs)"' > /tmp/log 2>&1 || { cat /tmp/log; exit 1; }
 # There is no release to download yet, so install.sh gets the archive from here.
 su you -c 'AORTA_FROM=/try sh /try/install.sh "$(ls /try/aorta-*.tar.gz | sed "s/.*aorta-\([0-9.]*\)-linux.*/\1/")"'
-su you -c 'cd; PATH=$HOME/.local/bin:$PATH /try/run /try/tutorial.md'
+su you -c 'cd; PATH=$HOME/.aorta/bin:$PATH /try/run /try/tutorial.md'
 tar cf - -C /home/you/contacts/dist . >&3
 IN
 cat > "$work/server" <<'IN'

@@ -56,7 +56,7 @@ priv fn package_command(words: Vec<str>, pg_config: Option<str>, versioned: Opti
         for (at, text) in licenses(j, m)? { files.push(Packed { path: at.clone(), bytes: std.bytes.of_str(text) }) }
         files.sort_by_key { f => f.path.clone() }
         let manifest = Manifest { format: 1, name: c.name.clone(), version: c.version.clone(), postgres: m.install.release(), oldest: oldest.clone(), system: "$system-$machine", cpu: if machine == "x86_64" { "any x86-64" } else { machine.clone() }
-            glibc: glibc.clone(), libraries: libraries.clone(), aorta: base.VERSION.clone(), blood: base.output_of("blood", [j.paths.blood.clone(), "--version"], "")?.trim().clone()
+            glibc: glibc.clone(), libraries: libraries.clone(), aorta: base.VERSION.clone(), blood: base.output_of("blood", j.paths.run_blood(["--version"]), "")?.trim().clone()
             files: [PackedFile { path: f.path.clone(), sha256: postgres.hex_sum(f.bytes) } for f in files] }
         files.push(Packed { path: "manifest.json", bytes: std.bytes.of_str("${std.json.encode(manifest)}\n") })
         no_local_paths(j, files)?

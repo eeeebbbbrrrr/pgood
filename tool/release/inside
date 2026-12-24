@@ -28,7 +28,7 @@ author)
   system ca-certificates curl $clang binutils make perl bison flex libreadline-dev zlib1g-dev libc6-dev -- ca-certificates curl clang binutils make perl bison flex readline-devel zlib-devel glibc-devel tar gzip
   useradd -m author; chmod -R a+rX /try
   cat > /try/author.sh <<'IN'
-set -eu; cd; export PATH="$HOME/.local/bin:$PATH"
+set -eu; cd; export PATH="$HOME/.aorta/bin:$PATH"
 AORTA_FROM=/try sh /try/install.sh "$(ls /try/aorta-*.tar.gz | sed 's/.*aorta-\([0-9.]*\)-linux.*/\1/')"
 aorta --version; aorta init 18
 aorta new geo; cd geo
@@ -37,12 +37,12 @@ aorta check; aorta test; aorta stop
 IN
   su author -c 'sh /try/author.sh'
   postgres_18 dev
-  su author -c "cd ~/geo && ~/.local/bin/aorta package --pg-config $bin/pg_config && mv dist one && rm -rf .aorta && ~/.local/bin/aorta package --pg-config $bin/pg_config >/dev/null && diff -r one dist && echo 'Two packages are identical'"
+  su author -c "cd ~/geo && ~/.aorta/bin/aorta package --pg-config $bin/pg_config && mv dist one && rm -rf .aorta && ~/.aorta/bin/aorta package --pg-config $bin/pg_config >/dev/null && diff -r one dist && echo 'Two packages are identical'"
   tar cf - -C /home/author/geo/dist . >&3 ;;
 offline)
   # On the author's machine, which now has no network.
   cat > /try/offline.sh <<'IN'
-set -eu; cd; export PATH="$HOME/.local/bin:$PATH"
+set -eu; cd; export PATH="$HOME/.aorta/bin:$PATH"
 ! curl -s -m 5 https://www.postgresql.org >/dev/null || { echo 'there is a network'; exit 1; }
 cd geo; echo '// changed' >> src/geo.blood; rm -rf .aorta ~/.aorta/bindings; aorta check; aorta test; aorta package --pg-config "$(ls /usr/lib/postgresql/18/bin/pg_config /usr/pgsql-18/bin/pg_config 2>/dev/null)" >/dev/null; cd ..
 aorta new other; cd other; aorta test; aorta run -c "select greet('you')" | grep 'Hello, you!'; aorta stop

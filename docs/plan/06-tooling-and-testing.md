@@ -70,6 +70,7 @@ Most commands take `-C DIR` (project directory) and `--json`. A **selector** is 
 | `show NAME.. [MAJOR]` | `--json` | The signature of a function, type or constant of `pgapi`, `pgsys`, `aorta` or `std`, its rules in words, what nobody checks, and a call. A part of a name lists. |
 | `lsp` | | Section 7. |
 | `clean` | `--shared`, `--dry-run` | Removes the project's `.aorta`. `--shared`: section 5.5. |
+| `self-update [VERSION]` | | Runs the installer (12.4). |
 | `--completions SHELL` | | For bash, zsh or fish, from `std.cli`. |
 
 **Left out, because nobody would miss them:** `info` and `get` (`doctor`, `env` and `--json` say the same), `explain` for a longer form of a mistake (the message has to be enough), flags for `blood` (one such as `--emit` would break the build), `vendor` (each release stays in `~/.aorta/releases`, so a project builds as it did), cargo-pgrx's `upgrade` (one line in `aorta.toml`), `doctor --fix` (it prints the command, and most need root).
@@ -89,6 +90,7 @@ After 1.0, `aorta` on `PATH` can be a launcher that starts the release which the
 
 ```text
 ~/.aorta/
+  bin/aorta                   the command, a link into releases/
   config.toml                 registered installs and user preferences
   releases/0.1.0/             what the archive holds (12.4), Blood included
   pg/17/17.11/                bin, lib, share, include       built by us
@@ -97,11 +99,11 @@ After 1.0, `aorta` on `PATH` can be a launcher that starts the release which the
   run/                        sockets of the development servers
   cache/downloads/            verified archives
   cache/initdb/<key>/         template data directories
-  cache/blood/                Blood's own user cache
+  cache/.cache/blood/         Blood's own user cache
   locks/
 ```
 
-- Blood's user cache follows `XDG_CACHE_HOME` (`host_user_cache_dir` in `compiler/drive_core/host_path.blood`, VERIFIED). The tool sets it for child processes, so a developer's own Blood is undisturbed.
+- Blood's user cache follows `XDG_CACHE_HOME` (`host_user_cache_dir` in `compiler/drive_core/host_path.blood`, VERIFIED). Its cache of object files looks only at `HOME`. The tool sets both for Blood, so everything stays in `~/.aorta` and a developer's own Blood is undisturbed.
 - A release runs its own `blood` by absolute path. Only a build from the repository takes the one on `PATH`. `AORTA_BLOOD` wins over both. Nothing edits a shell profile.
 - `~/.pgrx` is not read automatically. `aorta init ~/.pgrx/17.5/pgrx-install/bin/pg_config` registers that install read-only. Because of T4, using it cannot change it.
 - Existing data directories are never adopted. Aorta only starts data directories it created. Each has a `server.json` beside it, written before the data.
@@ -739,7 +741,7 @@ One archive for each host, macOS arm64, Linux x86-64 and arm64, about 120 MB: `b
 
 [`tool/release`](../../tool/release/) has it all: `archive.sh` makes the archive, `linux` does so in AlmaLinux 9, `install.sh` is what people run, and `try` uses an archive as they will, in bare containers with only the documented packages: install, build a Postgres, `new`, `run`, `test`, `package`, and then installs that package in a second container that has only Postgres. A person runs these on their own machines, one for each host, and publishes the result; nothing runs on GitHub.
 
-`install.sh` checks the archive's SHA-256, writes to `~/.aorta/releases` and makes one link, `~/.local/bin/aorta`. The sum comes from the same place as the archive, so it finds damage, not a forged release; signing is worth doing before 1.0.
+`install.sh` checks the archive's SHA-256, writes only to `~/.aorta`: the release to `releases/`, and `bin/aorta`, which is a link to it. It prints the line for the `PATH` and leaves the files of the shell alone. `aorta self-update [VERSION]` runs the same script. The sum comes from the same place as the archive, so it finds damage, not a forged release; signing is worth doing before 1.0.
 
 The tool sends no telemetry and checks for updates only when asked.
 

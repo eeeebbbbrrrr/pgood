@@ -22,7 +22,7 @@ test "what the extension is, and how its development server runs" {
 test "a project for another release says how to get that one" {
     assert told("aorta = \"${base.VERSION}\"\n[postgres]\nversions = [18]\n") == "1 18 30 0"
     let other = told("# mine\naorta = \"9.9.9\"\n[postgres]\nversions = [18]\n")
-    assert other.starts_with("aorta.toml:2: this project is for aorta 9.9.9, and this is ${base.VERSION}.") && other.contains("sh -s -- 9.9.9")
+    assert other.starts_with("aorta.toml:2: this project is for aorta 9.9.9, and this is ${base.VERSION}.") && other.contains("aorta self-update 9.9.9")
 }
 test "the name of a package" { assert package_name("Package {\n    name: \"geo\"\n    src: \"src\" }") == .Some("geo") }
 test "the major of every kind of version" {

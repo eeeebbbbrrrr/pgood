@@ -24,7 +24,7 @@ priv fn show_command(words: Vec<str>, o: InProject) -> u8 needs { std.sys.Host }
     for a in asked {
         if a == "aorta" { say(x.reference()); continue }
         if index.annotation(a) is .Some(text) { say(text); continue }
-        if a == "std" { say("${base.output_of("blood guide", [paths.blood.clone(), "guide", "std"], "")?}\n$OF_BLOOD\n"); continue }
+        if a == "std" { say("${base.output_of("blood guide", paths.run_blood(["guide", "std"]), "")?}\n$OF_BLOOD\n"); continue }
         let these = x.named(a)
         // `Vec`, `sort_by` or `std.text.join`: Blood's own library, read only for what neither Postgres nor aorta has.
         if these.is_empty() {

@@ -24,6 +24,7 @@ Set by the maintainer. Every other document serves these; `PLAN.md` traces each 
 | R18 | **Linux and macOS** are both proven, not assumed. |
 | R19 | **A real extension as the proving ground:** an equivalent of contrib `hstore`, with its own storage format, functions, operators and index support, better than the original where we can manage it. pgrx's examples serve as smaller cases. |
 | R20 | **Upgrade scripts are generated from version to version**, and proven equal to a fresh install. What would lose data or break what users built on is never done in silence: the author decides. |
+| R21 | **Installing is one command.** A script on GitHub, run through curl, puts everything into `~/.aorta`: the `aorta` command, our build of Blood, and whatever else is needed. It says how to get `aorta` onto the `PATH`. Nothing else on the machine changes. |
 
 Work follows the milestones of [PLAN.md](PLAN.md), starting with M0.
 
