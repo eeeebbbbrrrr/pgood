@@ -1,0 +1,209 @@
+/// Mistakes in what a query is given, and in what is read from its rows. Blood says at the start of a call that a type has no
+/// impl of a trait. The author wants to know which value it is, and what to write. Which functions take values and which read
+/// them is in the sources of `pgood`, so there is no list here.
+namespace project
+
+/// One function of `pgood`: `Context.value`. `asks`: it takes the values of a query, as a tuple. `reads`: it gives a column.
+priv struct Known { typ: str, name: str, asks: bool, reads: bool }
+priv fn known_in(pgood: str) -> Vec<Known> {
+    let out: Vec<Known> = []
+    for l in pgood.lines() {
+        if !l.starts_with("pub fn ") { continue }
+        let sig = l[7..l.find("(") ?? continue].clone()
+        let path = sig[0..sig.find("<") ?? sig.len()].clone()
+        let dot = path.find(".") ?? continue
+        out.push(Known { typ: path[0..dot].clone(), name: path[dot + 1..path.len()].clone(), asks: sig.contains(": Arguments"), reads: sig.contains(": Element + Shaped") })
+    }
+    out
+}
+/// An argument of a call, or a value of a tuple, and where it stands in the text.
+priv struct Part { text: str, at: u64 }
+
+/// `text` is the author's file, and `f` is in it. `pgood`: its sources.
+pub fn with_query(f: Fault, text: str, pgood: str) -> Fault {
+    let at = offset(text, f.line, f.col) ?? return f.clone()
+    let all = known_in(pgood)
+    let quoted = f.why.split("`")
+    let typ = if quoted.len() > 1 { quoted[1].clone() } else { "" }
+    match f.code {
+        "trait_impl" => with_type(f, all, text, at, typ),
+        "type_argument" => if f.why.starts_with("a heap owner") { with_type(f, all, text, at, "str") } else { f.clone() },
+        "view_escapes" => lent_to_a_tuple(f, all, text, at),
+        "ownership" => lent_to_a_tuple(f, all, text, at),
+        "dot_call" => with_method(f, all, typ, quoted),
+        "type_mismatch" => with_name(f, all, text, at),
+        _ => f.clone()
+    }
+}
+/// The fault at another place of its file, in other words.
+priv fn retold(f: Fault, text: str, at: u64, why: str, hint: str) -> Fault {
+    let before = text[0..at].clone()
+    let lines = before.split("\n")
+    Fault { more: ["hint: $hint"], majors: f.majors.clone(), ..fault(f.file, lines.len(), lines[lines.len() - 1].len() + 1, f.code, why, text) }
+}
+
+/// `typ` stands for no type of SQL, or what is read cannot be of that type.
+priv fn with_type(f: Fault, all: Vec<Known>, text: str, at: u64, typ: str) -> Fault {
+    let .Some((name, open)) = call_from(text, at, all) else { return f.clone() }
+    let short = last_name(typ)
+    let whole = match typ { "u64" => "i64", "u32" => "i64", "u16" => "i32", "u8" => "i32", _ => "" }
+    let given = arguments_at(text, open)
+    let reads = all.any { k => k.name == name && k.reads }
+    let asks = all.any { k => k.name == name && k.asks }
+    let line = text[at - f.col + 1..at].clone()
+    if reads && (!asks || given.is_empty() || given[given.len() - 1].text == "()" || line.contains("<$short>") || line.contains("<view $short>")) {
+        let hint = if typ == "str" || typ == "view str" { "read a `pgood.Text`, which is not copied, and then `t.as_str()?`" }
+            else if !whole.is_empty() { "read an `$whole`, and make it one with `.to_$short()`" }
+            else { "for a type of your own, write `x::text` in the query and read a `pgood.Text`" }
+        return retold(f, text, at, "a column cannot be read as `$short`${if whole.is_empty() { "" } else { ": SQL has no unsigned numbers" }}", hint)
+    }
+    if !asks || given.is_empty() { return f.clone() }
+    let last = given[given.len() - 1].clone()
+    let values: Vec<Part> = if last.text.starts_with("(") { arguments_at(text, last.at) } else { [last.clone()] }
+    if !last.text.starts_with("(") || values.len() == 1 && !last.text.contains(",") { return retold(f, text, last.at, "the values of a query are a tuple, also if there is only one", "write `(${values[0].text},)`") }
+    let own = values.filter { v => values.len() == 1 || is_of(v.text, short, text[0..at].clone()) }
+    let v = if own.len() == 1 { own[0].clone() } else { Part { text: "x", at: last.at } }
+    if whole.is_empty() { return retold(f, text, v.at, "`$short` cannot be an argument of a query: SQL has no type for it", "pass its text, and name the type of SQL in the query, as in `$$1::mood`") }
+    retold(f, text, v.at, "`$short` cannot be an argument of a query: SQL has no unsigned numbers", "pass an `$whole`: `${v.text}.to_$whole()`")
+}
+/// Whether a value looks like one of this type. `before`: the text above it, which may say what a name is.
+priv fn is_of(value: str, typ: str, before: str) -> bool {
+    if value.ends_with(".to_$typ()") || value.ends_with(typ) || value.starts_with("$typ {") || typ == "u64" && value.ends_with(".len()") { return true }
+    let own = before[before.rfind("fn ") ?? 0..before.len()].clone()
+    if own.contains("$value: $typ") { return true }
+    let at = own.rfind("let $value = ") ?? return false
+    let rest = own[at + value.len() + 7..own.len()].clone()
+    let bound = rest[0..rest.find("\n") ?? rest.len()].trim().clone()
+    bound != value && !bound.is_empty() && is_of(bound, typ, "")
+}
+
+/// A tuple takes what is put into it, also what is only lent to the function.
+priv fn lent_to_a_tuple(f: Fault, all: Vec<Known>, text: str, at: u64) -> Fault {
+    // The place can be the tuple itself. Then the name of what is lent is behind the message: `name` borrows `names` here.
+    let whole = text.byte(at) == '('
+    let tuple = if whole { at } else { opening(text, at) ?? return f.clone() }
+    let call = opening(text, tuple) ?? return f.clone()
+    let name = name_before(text, call)
+    if !(all.any { k => k.asks && k.name == name }) { return f.clone() }
+    let .Some(v) = arguments_at(text, tuple).find({ v => if whole { f.more.any { m => m.contains("`${v.text}` borrows ") } } else { v.at <= at && at < v.at + v.text.len() } }) else { return f.clone() }
+    if v.text.is_empty() || !(std.bytes.of_str(v.text).all { c => source.word_byte(c) || c == '.' }) { return f.clone() }
+    let short = last_name(v.text)
+    let named = if short == v.text { "its_$short" } else { short }
+    retold(f, text, v.at, "the tuple would take `${v.text}` away from where it is lent from", "lend it: `let $named: view str = ${v.text}` before the call, and `$named` here. Nothing is copied. Or give it a copy: `${v.text}.clone()`")
+}
+
+/// `get` with a name, and `named` with a number.
+priv fn with_name(f: Fault, all: Vec<Known>, text: str, at: u64) -> Fault {
+    let name = name_before(text, opening(text, at) ?? return f.clone())
+    if !(all.any { k => k.reads && k.name == name }) { return f.clone() }
+    let out = f.clone()
+    if name == "get" && f.why.contains("found `str`") { out.more.push("hint: `get` takes the number of a column, from 1. By its name: `named`") }
+    if name == "named" && f.why.contains("expected `view str`") { out.more.push("hint: `named` takes the name of a column. By its number, from 1: `get`") }
+    out
+}
+
+/// A method that is not there: those with a name like it. Blood does not always say of what type the value is. Then it is most
+/// likely the one with the most of them.
+priv fn with_method(f: Fault, all: Vec<Known>, first: str, quoted: Vec<str>) -> Fault {
+    let sure = f.why.starts_with("no method `.")
+    let typ = if sure && quoted.len() > 3 && quoted[3].starts_with("pgood.") { names_in(quoted[3][6..quoted[3].len()].clone())[0].clone() } else { "" }
+    let wanted = if sure && !typ.is_empty() { first[1..first.len()].clone() } else if f.why.starts_with("dot call: ") { f.why[10..f.why.len()].clone() } else { return f.clone() }
+    let best = (typ.clone(), 0u64)
+    let types: Vec<str> = []
+    for k in all { if !types.contains(k.typ) && (typ.is_empty() || typ == k.typ) { types.push(k.typ.clone()) } }
+    for t in types {
+        let n = all.filter({ k => k.typ == t && alike(k.name, wanted) }).len()
+        if n > best.1 { best = (t.clone(), n) }
+    }
+    let out = f.clone()
+    if typ.is_empty() { out.why = "there is no method `.$wanted`" }
+    if best.0.is_empty() { return out }
+    let names: Vec<str> = []
+    for k in all { if k.typ == best.0 && alike(k.name, wanted) && !names.contains(k.name) { names.push(k.name.clone()) } }
+    if names.is_empty() { out.more.push("hint: `pgood show pgood.${best.0}` lists what it has"); return out }
+    out.more.push("hint: `pgood.${best.0}` has `${std.text.join(names[0..std.num.min(names.len(), 4)].to_vec(), "`, `")}`")
+    out
+}
+/// Whether two names share a word, or the start of one: `open_cursor` and `scroll_cursor`, `get_by_name` and `named`.
+priv fn alike(a: str, b: str) -> bool { a.split("_").any { x => b.split("_").any { y => x.len() > 2 && y.len() > 2 && (x.starts_with(y) || y.starts_with(x)) } } }
+
+// ---- places in a text
+
+priv fn offset(text: str, line: u64, col: u64) -> Option<u64> {
+    let at: u64 = 0
+    for n in 1..line { at += (text[at..text.len()].find("\n") ?? return .None) + 1 }
+    if col == 0 || at + col > text.len() { .None } else { .Some(at + col - 1) }
+}
+/// The first call of one of these functions in the chain that begins at `at`, `cx.prepared(..).run(..)`, and its bracket.
+priv fn call_from(text: str, at: u64, all: Vec<Known>) -> Option<(str, u64)> {
+    let i = at
+    while i < text.len() {
+        while i < text.len() && (source.word_byte(text.byte(i)) || text.byte(i) == '.' || text.byte(i) == '?') { i += 1 }
+        if i < text.len() && text.byte(i) == '<' { i = (std.text.find_from(text, "(", i)) ?? return .None }
+        if i >= text.len() || text.byte(i) != '(' && text.byte(i) != '[' { return .None }
+        let name = name_before(text, i)
+        if (all.any { k => (k.asks || k.reads) && k.name == name }) { return .Some((name, i)) }
+        i = after_bracket(text, i)
+    }
+    .None
+}
+/// What is called with the bracket at `open`: `run` of `cx.run(` and of `r.get<i32>(`.
+priv fn name_before(text: str, open: u64) -> str {
+    let end = open
+    if end > 0 && text.byte(end - 1) == '>' { end = text[0..end].rfind("<") ?? return "" }
+    let from = end
+    while from > 0 && source.word_byte(text.byte(from - 1)) { from -= 1 }
+    text[from..end].clone()
+}
+/// Behind the bracket that closes the one at `open`. A text in quotes is passed over.
+priv fn after_bracket(text: str, open: u64) -> u64 {
+    let depth: u64 = 0
+    let quoted = false
+    let i = open
+    while i < text.len() {
+        let c = text.byte(i)
+        i += 1
+        if c == '\\' { i += 1; continue }
+        if c == '"' { quoted = !quoted }
+        if quoted { continue }
+        if c == '(' || c == '[' || c == '{' { depth += 1 }
+        if c == ')' || c == ']' || c == '}' { depth -= 1; if depth == 0 { return i } }
+    }
+    text.len()
+}
+/// What stands between the bracket at `open` and its end, at the commas.
+priv fn arguments_at(text: str, open: u64) -> Vec<Part> {
+    let out: Vec<Part> = []
+    let end = after_bracket(text, open)
+    let from = open + 1
+    while from + 1 <= end {
+        while from < end && (text.byte(from) == ' ' || text.byte(from) == '\n') { from += 1 }
+        let i = from
+        let quoted = false
+        while i < end - 1 && (quoted || text.byte(i) != ',') {
+            if text.byte(i) == '\\' { i += 2; continue }
+            if text.byte(i) == '"' { quoted = !quoted }
+            i = if !quoted && (text.byte(i) == '(' || text.byte(i) == '[' || text.byte(i) == '{') { after_bracket(text, i) } else { i + 1 }
+        }
+        if i > from && i < end { out.push(Part { text: text[from..i].trim_end().clone(), at: from }) }
+        from = i + 1
+    }
+    out
+}
+/// The bracket that is open at `at`, if it is a round one.
+priv fn opening(text: str, at: u64) -> Option<u64> {
+    let depth: u64 = 0
+    let quoted = false
+    let i = at
+    while i > 0 {
+        i -= 1
+        let c = text.byte(i)
+        if c == '"' && (i == 0 || text.byte(i - 1) != '\\') { quoted = !quoted }
+        if quoted { continue }
+        if c == ')' || c == ']' || c == '}' { depth += 1; continue }
+        if c != '(' && c != '[' && c != '{' { continue }
+        if depth == 0 { return if c == '(' { .Some(i) } else { .None } }
+        depth -= 1
+    }
+    .None
+}

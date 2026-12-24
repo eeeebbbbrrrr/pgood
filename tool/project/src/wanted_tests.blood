@@ -14,3 +14,9 @@ test "the call around a place" {
     assert call_at("f(a, g(1, 2), .Some(x))", 1, 21) == .Some(("f", 2)) && call_at("f(a, g(1, 2))", 1, 11) == .Some(("g", 1))
     assert call_at("f(\n  a,\n  b)", 3, 3) == .Some(("f", 1)) && call_at("f { x }", 1, 5) == .None && call_at("x", 2, 1) == .None
 }
+test "a field and what lends it have one name" {
+    let api = "pub service Backend {\n    fn blocks(reln: Relation) -> u32;\n}\npub fn Table.rel<L>(o: Table<L>) -> view Relation from { o } { o.rel.v }\n"
+    let line = "pgapi.Backend.blocks(r.rel)"
+    let f = with_wanted(Fault { col: 22, ..fault("a", 1, 1, "type_mismatch", "expected `pgapi.Relation`, found `pgapi.Exclusive<pgapi.Relation>`", line) }, api, line)
+    assert f.more[1] == "hint: `r.rel()` lends it, with the brackets"
+}

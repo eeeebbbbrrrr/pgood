@@ -1,0 +1,30 @@
+namespace project
+
+priv const PGOOD: str = "pub fn Context.value<A: Arguments, T: Element + Shaped + Copy>(cx: Context, sql: view str, args: A) -> Option<T> { }\npub fn Context.run<A: Arguments>(cx: Context, sql: view str, args: A) -> u64 { }\npub fn Context.scroll_cursor<A: Arguments>(cx: Context) { }\npub fn Context.prepared(cx: Context, sql: view str) -> Prepared { }\npub fn Row.get<T: Element + Shaped + Copy>(move r: Row, n: u64) -> Option<T> { }\npub fn Row.named<T: Element + Shaped + Copy>(move r: Row, name: view str) -> Option<T> { }\npub fn Tuple.get(t: Tuple) { }\n"
+/// The fault at `mark` in a line, as column, message and hint.
+fn asked_told(code: str, why: str, line: str, mark: str) -> str {
+    let text = "fn f(many: u64) {\n$line\n}\n"
+    let f = with_query(Fault { ..fault("a", 2, (line.find(mark) ?? 0) + 1, code, why, text) }, text, PGOOD)
+    "${f.line}:${f.col}: ${f.why}; ${std.text.join(f.more, "; ")}"
+}
+test "which value of a query has no type in SQL" {
+    let no = "no impl of the required trait for `u64`"
+    assert asked_told("trait_impl", no, "cx.value(\"a (,\", (name, name.len()))?", "cx") == "2:25: `u64` cannot be an argument of a query: SQL has no unsigned numbers; hint: pass an `i64`: `name.len().to_i64()`"
+    assert asked_told("trait_impl", no, "cx.prepared(\"a\").run((name, many))?", "cx").starts_with("2:29: `u64`")
+    // It cannot tell which of them. Then it is the tuple.
+    assert asked_told("trait_impl", no, "cx.run(\"a\", (one(), two()))?", "cx") == "2:13: `u64` cannot be an argument of a query: SQL has no unsigned numbers; hint: pass an `i64`: `x.to_i64()`"
+    assert asked_told("trait_impl", no, "cx.run(\"a\", many)?", "cx") == "2:13: the values of a query are a tuple, also if there is only one; hint: write `(many,)`"
+    assert asked_told("trait_impl", no, "let n: Option<u64> = cx.value(\"a\", (1i32,))?", "cx").starts_with("2:22: a column cannot be read as `u64`")
+    assert asked_told("trait_impl", no, "r.get<u64>(1)?", "r") == "2:1: a column cannot be read as `u64`: SQL has no unsigned numbers; hint: read an `i64`, and make it one with `.to_u64()`"
+    assert asked_told("trait_impl", no, "other(many)", "other") == "2:1: $no; "
+}
+test "what is lent does not go into a tuple" {
+    assert asked_told("ownership", "BIR", "cx.run(\"a\", (l.name, l.n))?", "l.name").starts_with("2:14: the tuple would take `l.name` away from where it is lent from; hint: lend it: `let name: view str = l.name` before the call")
+    assert asked_told("ownership", "BIR", "other((l.name, l.n))", "l.name") == "2:8: BIR; "
+}
+test "a method that is not there" {
+    assert asked_told("dot_call", "no method `.open_cursor` on `pgood.Context`", "cx.open_cursor()", "cx").ends_with("; hint: `pgood.Context` has `scroll_cursor`")
+    assert asked_told("dot_call", "no method `.query` on `pgood.Context`", "cx.query()", "cx").ends_with("; hint: `pgood show pgood.Context` lists what it has")
+    assert asked_told("dot_call", "dot call: get_by_name", "r.get_by_name(1)", "r") == "2:1: there is no method `.get_by_name`; hint: `pgood.Row` has `get`, `named`"
+    assert asked_told("dot_call", "no method `.a` on `str`", "s.a()", "s") == "2:1: no method `.a` on `str`; "
+}

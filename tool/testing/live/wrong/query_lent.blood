@@ -1,0 +1,10 @@
+namespace wrong
+
+struct Entry { account: str, amount: i64 }
+fn entries() -> Vec<Entry> { [Entry { account: "a", amount: 1 }] }
+@pg.fn pub fn write_all(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
+    for e in entries() { let _ = cx.run("select $1, $2", (e.account, e.amount))? }
+}
+
+// check src/wrong.blood:6:59: the tuple would take `e.account` away from where it is lent from [ownership]
+// also hint: lend it: `let account: view str = e.account` before the call
