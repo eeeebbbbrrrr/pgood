@@ -65,7 +65,7 @@ fetchatt	`pgsys.fetch_att` with `attbyval` and `attlen` of the column.
 INJECTION_POINT INJECTION_POINT_LOAD INJECTION_POINT_CACHED	`pgsys.InjectionPointRun`, in a server that was built with injection points.
 ShmemRequestStruct ShmemRequestHash SimpleLruRequest	docs/server.md has shared memory. In C: the function with the same name and `WithOpts`, which takes a struct.
 pg_malloc_array pg_malloc0_array pg_malloc_object pg_malloc0_object pg_realloc_array	A `Vec<T>`: they are for programs outside the server.
-SPI_copytuple	`pgapi.Backend.heap_copytuple(tuple, cx)`: a copy in `cx`, which is still there after `SPI_finish`.
-SPI_modifytuple	`pgapi.Transaction.heap_modify_tuple_by_cols(.., cx)`: a new tuple in `cx`, which is still there after `SPI_finish`.
-SPI_returntuple	A result of the function: a struct with `@pg.composite`, or a `pgood.Tuple`. See docs/functions.md.
-SPI_palloc	A value of Blood, or memory of a context: `cx.text(s)`, `cx.place_all(v)`. Both are still there after `SPI_finish`. See "A query" in docs/recipes.md.
+SPI_copytuple	The rows of `cx.rows(sql, args)`, which stay as long as `cx`. For a tuple from elsewhere, `pgapi.Backend.heap_copytuple(tuple, cx)`.
+SPI_modifytuple	`pgapi.Transaction.heap_modify_tuple_by_cols(.., cx)`: a new tuple in `cx`.
+SPI_returntuple	A result of the function: a struct with `@pg.composite`, or a `pgood.Tuple`, which `r.tuple()` makes of a row of a query. See docs/functions.md.
+SPI_palloc	What a query gives stays as long as `cx` anyway. For a value of your own, `cx.text(s)` or `cx.place_all(v)`. See docs/queries.md.

@@ -209,7 +209,7 @@ test "show says how to use a name, and lists for a part of one" {
         assert min.contains("It raises no error.") && !min.contains("pgapi.")
         // What Blood does better comes before what the C function wants.
         let copy = did(["show", "18", "SPI_copytuple"])
-        assert copy.contains("In Blood: `pgapi.Backend.heap_copytuple(tuple, cx)`") && (copy.find("In Blood") ?? 0) < (copy.find("In C") ?? 0)
+        assert copy.contains("In Blood: The rows of `cx.rows(sql, args)`") && (copy.find("In Blood") ?? 0) < (copy.find("In C") ?? 0)
         // What is not bound has a reason, and what takes its place is there.
         assert did(["show", "18", "PG_GETARG_INT32"]).contains("In Blood: An argument of the function")
         assert did(["show", "18", "errmsg"]).contains("not bound") && did(["show", "18", "errmsg"]).contains("pgood.Error {")
