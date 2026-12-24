@@ -86,7 +86,7 @@ test "a quoted text comes back" {
 ```
 
 - **A property** gets values that are made up, and when one fails, `verify` looks for the smallest that does. It samples and proves nothing.
-- **A model** is for what happens at the same time, such as two sessions that lock and write. You write down the steps that each can take and what must always be true, and `verify` tries every order. That proves the model, not that your code does the same steps.
+- **A model** is for what happens at the same time, such as two sessions that lock and write. You write down the steps that each can take and what must always be true, and `verify` tries every order. That proves the model, not that your code does the same steps. [`bank`](../examples/bank) proves the order of locks in a transfer of money this way.
 
 A proof is a test: `pgood test NAME` runs it, without a server. `pgood build` and `pgood run` do not run it, and nothing of `verify` is in your library.
 

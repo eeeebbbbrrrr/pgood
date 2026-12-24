@@ -18,6 +18,7 @@ Each is a complete extension with its tests. Its README says what it does, what 
 | [`squeeze`](squeeze) | `bytea`, and a function of Postgres that wants a pointer |
 | [`skim`](skim) | a memory context of your own, and large values a piece at a time |
 | [`survey`](survey) | queries from a function |
+| [`bank`](bank) | a proof that two transactions at once do no harm, and the race itself as a test |
 | [`attempt`](attempt) | errors that are caught, and subtransactions |
 | [`hidden`](hidden) | rewriting a query, and walking its tree |
 | [`announce`](announce) | what happens when a transaction ends, and `NOTIFY` |

@@ -1,0 +1,91 @@
+/// A model of two transfers of 100 at the same time, between two accounts that have 100 each. Blood tries every order in which
+/// their steps can happen, and looks at three rules after each step.
+namespace bank
+
+/// `Low` and `High` lock the account with the lower and the higher number. `Take` and `Give` add to the balance that is in the
+/// row; `WriteFrom` and `WriteTo` write one that was computed from what `Look` saw.
+@derive(Eq, Hash, Show, Copy) enum Step { LockFrom, LockLow, LockHigh, Look, Take, Give, WriteFrom, WriteTo, Commit }
+/// `at`: how many steps are done.
+@derive(Eq, Hash, Show, Copy) struct Transfer { from: u64, to: u64, at: u64 = 0, saw_from: i64 = 0, saw_to: i64 = 0 }
+/// As in Postgres, everybody sees `balance`, what was committed. Who has the lock of a row can write its next version, `new`.
+@derive(Eq, Hash, Show, Copy) struct Account { balance: i64 = 100, holder: Option<u64> = .None, new: i64 = 0 }
+@derive(Eq, Hash, Show, Copy) struct World { accounts: [Account; 2] = [Account {}, Account {}], transfers: [Transfer; 2] }
+/// What every transfer does, and what the second one is. The first is from account 0 to 1.
+struct Bank { plan: Vec<Step>, second: Vec<Transfer> }
+
+/// The world after the next step of one transfer. `.None` if it is finished, or has to wait for a lock.
+fn next(m: Bank, now: World, who: u64) -> Option<World> {
+    let w = now
+    let t = w.transfers[who]
+    if t.at == m.plan.len() { return .None }
+    let step = m.plan[t.at]
+    let row: Option<u64> = match step {
+        .LockFrom | .Take | .WriteFrom => .Some(t.from)
+        .Give | .WriteTo => .Some(t.to)
+        .LockLow => .Some(if t.from < t.to { t.from } else { t.to })
+        .LockHigh => .Some(if t.from < t.to { t.to } else { t.from })
+        .Look | .Commit => .None
+    }
+    // An update locks its row too, so each of these steps needs the lock.
+    if row is .Some(r) {
+        match w.accounts[r].holder {
+            .None => { w.accounts[r].holder = .Some(who); w.accounts[r].new = w.accounts[r].balance }
+            .Some(h) => { if h != who { return .None } }
+        }
+    }
+    t.at += 1
+    match step {
+        .Look => {
+            t.saw_from = w.accounts[t.from].balance
+            t.saw_to = w.accounts[t.to].balance
+            if t.saw_from < 100 { t.at = m.plan.len() - 1 } // too little money: only the end is left
+        }
+        .Take => { w.accounts[t.from].new -= 100 }
+        .Give => { w.accounts[t.to].new += 100 }
+        .WriteFrom => { w.accounts[t.from].new = t.saw_from - 100 }
+        .WriteTo => { w.accounts[t.to].new = t.saw_to + 100 }
+        .Commit => { for r in 0u64..2u64 { if w.accounts[r].holder == .Some(who) { w.accounts[r] = Account { balance: w.accounts[r].new } } } }
+        .LockFrom | .LockLow | .LockHigh => { }
+    }
+    w.transfers[who] = t
+    .Some(w)
+}
+
+const OVERDRAWN: str = "no account is overdrawn"
+const SUM: str = "no money appears or disappears"
+const STUCK: str = "nobody waits for ever"
+
+impl verify.Model<World, u64> for Bank {
+    fn init(m: Self, mut out: Vec<World>) { for t in m.second { out.push(World { transfers: [Transfer { from: 0, to: 1 }, t] }) } }
+    fn actions(m: Self, w: World, mut out: Vec<u64>) { for who in 0u64..2u64 { if next(m, w, who) is .Some(_) { out.push(who) } } }
+    fn step(m: Self, w: World, who: u64) -> Option<World> { next(m, w, who) }
+    fn check(m: Self, w: World, mut broken: Vec<verify.FailureId>) {
+        let (a, b) = (w.accounts[0].balance, w.accounts[1].balance)
+        if a < 0 || b < 0 { broken.push(verify.FailureId.invariant("bank", .Custom(OVERDRAWN))) }
+        if a + b != 200 { broken.push(verify.FailureId.invariant("bank", .Custom(SUM))) }
+        let finished = w.transfers[0].at == m.plan.len() && w.transfers[1].at == m.plan.len()
+        if !finished && next(m, w, 0) is .None && next(m, w, 1) is .None { broken.push(verify.FailureId.invariant("bank", .Custom(STUCK))) }
+    }
+}
+
+fn same_way() -> Transfer { Transfer { from: 0, to: 1 } }
+fn opposite() -> Transfer { Transfer { from: 1, to: 0 } }
+fn to_itself() -> Transfer { Transfer { from: 0, to: 0 } }
+fn tried(move plan: Vec<Step>, move second: Vec<Transfer>) -> verify.Proof<u64> {
+    verify.spec<Bank, World, u64>(Bank { plan, second }).try_explore(.{ name: "bank" }).verdict
+}
+/// Fails if the plan does not break this rule: a model that finds nothing wrong may be blind.
+fn breaks(name: str, move plan: Vec<Step>, second: Transfer, rule: str) {
+    let v = verify.breaks(name, tried(move plan, [second]), kind: .Some(.Custom(rule.clone())))
+    assert v is .Caught { .. }
+}
+
+/// The plan of `transfer`.
+test "lock both accounts, the lower number first: proved" {
+    tried([.LockLow, .LockHigh, .Look, .Take, .Give, .Commit], [same_way(), opposite(), to_itself()]).assert_proved()
+}
+test "no lock before the look: both see the same money" { breaks("no lock", [.Look, .Take, .Give, .Commit], same_way(), OVERDRAWN) }
+test "lock only the payer: each waits for the other" { breaks("one lock", [.LockFrom, .Look, .Take, .Give, .Commit], opposite(), STUCK) }
+test "write computed balances: a transfer to oneself makes money" {
+    breaks("computed", [.LockLow, .LockHigh, .Look, .WriteFrom, .WriteTo, .Commit], to_itself(), SUM)
+}

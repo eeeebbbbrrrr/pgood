@@ -1,0 +1,8 @@
+/// Transfers between accounts, and a proof that two at once do no harm.
+Package {
+    name: "bank"
+    src: "src"
+    ffi: Ffi {}
+    deps: [Dep { name: "pgsys", allow_ffi: true }]
+    test_deps: [Dep { name: "verify" }]
+}
