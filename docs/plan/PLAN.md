@@ -223,7 +223,7 @@ What SQL can hand to a function and take back: arrays, rows, sets, custom types 
 
 Upgrades, packaging and proof on machines that are not ours.
 
-**Items:** CODEGEN-W11, 12, 13, 14, 15; TOOLING-13, 18, 19, 20, 21, 22; API-4, 5, 22.
+**Items:** CODEGEN-W11, 12, 13, 14, 15; TOOLING-13, 18, 19, 20, 21, 22; API-4, 4b, 5, 22.
 
 **Exit:** the pgrx examples that 05 §14 wants pass on every major. A tar package built in Debian, Ubuntu and RHEL-family containers installs, loads, upgrades and is removed. `ALTER EXTENSION UPDATE` from each earlier version equals a fresh install. A clean machine follows the tutorial with only the documented prerequisites.
 
@@ -235,7 +235,7 @@ The checklists are [06, section 2.1](06-tooling-and-testing.md#21-coming-from-ca
 
 Designed by hand on top of a boundary that works. Until then, extensions reach all of this through generated bindings.
 
-**Items:** API-4b, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20; CODEGEN-W10; TOOLING-8b, 14, 15, 16b, 18b, 23; AR-10; TOOLING-2; RUNTIME-W8; BINDINGS-W8, 12; RULES-W11.
+**Items:** API-7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20; CODEGEN-W10; TOOLING-8b, 14, 15, 16b, 18b, 23; AR-10; TOOLING-2; RUNTIME-W8; BINDINGS-W8, 12; RULES-W11.
 
 The last six, from AR-10 on, are dropped or closed. They are here so that no milestone waits for them; their rows say why.
 
