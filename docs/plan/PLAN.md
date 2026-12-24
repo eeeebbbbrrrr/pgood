@@ -227,7 +227,7 @@ Upgrades, packaging and proof on machines that are not ours.
 
 **Exit:** the pgrx examples that 05 §14 wants pass on every major. A tar package built in Debian, Ubuntu and RHEL-family containers installs, loads, upgrades and is removed. `ALTER EXTENSION UPDATE` from each earlier version equals a fresh install. A clean machine follows the tutorial with only the documented prerequisites.
 
-**State: upgrades, archives, `package`, the tutorial and `doctor` are done**, and so are `pgood regress` (TOOLING-13) and a test that compiles every block of the documentation (TOOLING-20). `pgood upgrade` writes the script from one version to the next and proves it (R20, CODEGEN-W13; it was planned for M8). An upgrade from each released version is compared with a new extension, and archives were tried in bare Debian, Ubuntu and AlmaLinux on x86-64 and arm64. `tool/linux/strict` runs the tests with AddressSanitizer, without Postgres's caches, or with each allocation failing once, and `tool/release/try` builds without a network (TOOLING-21). Not done: comparing the SQL of majors (CODEGEN-W11). There is no release: making one is the maintainer's decision.
+**State: upgrades, archives, `package`, the tutorial and `doctor` are done**, and so are `pgood regress` (TOOLING-13) and a test that compiles every block of the documentation (TOOLING-20). `pgood upgrade` writes the script from one version to the next and proves it (R20, CODEGEN-W13; it was planned for M8). **The safe APIs of this version are done too**: queries with cursors and kept plans, procedures that commit (API-4, 4b), and settings (API-5). See [Queries](../queries.md). An upgrade from each released version is compared with a new extension, and archives were tried in bare Debian, Ubuntu and AlmaLinux on x86-64 and arm64. `tool/linux/strict` runs the tests with AddressSanitizer, without Postgres's caches, or with each allocation failing once, and `tool/release/try` builds without a network (TOOLING-21). Not done: comparing the SQL of majors (CODEGEN-W11). There is no release: making one is the maintainer's decision.
 
 The checklists are [06, section 2.1](06-tooling-and-testing.md#21-coming-from-cargo-pgrx) and the parts of [05, section 14](05-postgres-api.md#14-parity-with-pgrx) that need no safe API.
 
@@ -239,7 +239,7 @@ Designed by hand on top of a boundary that works. Until then, extensions reach a
 
 The last six, from AR-10 on, are dropped or closed. They are here so that no milestone waits for them; their rows say why.
 
-**State: not begun as safe APIs.** Triggers came early, as `@pg.trigger`, and queries (API-4, 4b) and settings (API-5) are done. The others are used through `pgapi` and `pgsys`, and the examples show how: subtransactions, a worker, shared memory, transaction callbacks, logical decoding, planner trees.
+**State: not begun as safe APIs.** Triggers came early, as `@pg.trigger`. The others are used through `pgapi` and `pgsys`, and the examples show how: subtransactions, a worker, shared memory, transaction callbacks, logical decoding, planner trees.
 
 That is: triggers, workers, shared memory, WAL and row writes, caches, planner trees, foreign data wrappers, custom scans, access methods, decoding and parallel scans. Also postponed: a launcher that picks the pinned release, editor extensions, `.deb`, `.rpm` and PGXN output, `[[library]]`, headers and macros of an author's own (`[bindings]` in `pgood.toml`), a fixed port for a development server, and `pgood install --remove`, `run --wait-debugger` and `symbolize`.
 
