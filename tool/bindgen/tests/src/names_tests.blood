@@ -72,6 +72,8 @@ test "what pgapi offered at the last commit is still there" {
             return
         }
         for n in gone { std.sys.Stdio.eprintln("no longer in pgapi: $n") }
+        // A minor release can bring what a later major has.
+        new.retain(|n| majors.lookup(n) is .None)
         for n in new { std.sys.Stdio.eprintln("not in names.txt: $n") }
         assert here.len() > 5000
         assert gone.is_empty()

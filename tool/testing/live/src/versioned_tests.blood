@@ -12,9 +12,12 @@ fn shell(line: str) -> str needs { std.sys.Process, std.sys.Env } {
 /// next run. Returns the directory of its programs.
 fn copied(major: u32) -> str needs { std.test.Asserts, std.sys.Process, std.sys.Env, std.sys.Fs } {
     let own = ""
-    for l in did(["pg", "list", "--json"]).lines() {
-        if l.contains("\"major\":$major,") && l.split("\"pg_config\":\"").len() > 1 { own = l.split("\"pg_config\":\"")[1].split("\"")[0].clone() }
+    for c in (std.sys.Env.var("AORTA_PG_CONFIG") ?? "").split(":") {
+        if c != "" && shell("$c --version").starts_with("PostgreSQL $major") { own = c.clone() }
     }
+    if own == "" { for l in did(["pg", "list", "--json"]).lines() {
+        if l.contains("\"major\":$major,") && l.split("\"pg_config\":\"").len() > 1 { own = l.split("\"pg_config\":\"")[1].split("\"")[0].clone() }
+    } }
     std.sys.Fs.make_dir_all(".try") catch { _ => {} }
     let files = "${shell("pwd")}/.try/pg$major"
     for d in ["bindir", "pkglibdir", "sharedir", "includedir-server"] {
