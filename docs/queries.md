@@ -1,6 +1,6 @@
 # Queries
 
-A function gets a memory context, `cx: pgood.Context`, and asks it:
+A function that asks queries takes a context, `cx: pgood.Context`, and says so with `needs { pgood.Spi, pgood.Mem }`. These work on a table `thing (id, name, kind, price)`:
 
 ```blood
 /// The of_a_kind things of a kind.
@@ -36,22 +36,19 @@ pub fn add(cx: pgood.Context, name: view str, kind: view str) -> Option<i32> nee
 
 | | For | Gives |
 |---|---|---|
-| `cx.value(sql, args)?` | one value: of a query, or of `insert .. returning id` | `Option<T>`: `.None` for NULL, and also for no row |
+| `cx.value(sql, args)?` | one value: of a query, or of `insert .. returning id` | `Option<T>`: `.None` for NULL and for no row |
 | `cx.rows(sql, args)?` | any statement that gives rows, also `insert .. returning` and `select .. for update` | `[pgood.Row]` |
 | `cx.run(sql, args)?` | a statement of which you need no rows | how many rows it wrote, deleted or found |
 
-- **Values are arguments, not text.** `$1` to `$8` are the values of the tuple: `(a, b)`, `(a,)` for one, `()` for none. Their types come from Blood, so a number needs one: `7i32`. NULL is a `.None` that says of what: `Option<i64>.None`.
+- **Values are arguments, not text.** `$1` to `$8` are the values of the tuple: `(a, b)`, `(a,)` for one, `()` for none. Their types come from Blood, so write `7i32`, and `Option<i64>.None` for a NULL.
 - **The name of a table cannot be an argument.** Put it into the text with `cx.quote_ident(name)?`. For a statement that takes no arguments, such as `create role`, there is `cx.quote_literal(text)?`.
-- **`cx.value` takes the first row** of a query that finds several. A statement that writes, such as `insert .. returning id`, must give one row or none. More are an error (P0003), because stopping at the first would leave the rest unwritten. If you catch it, see [Going on after an error](server.md#going-on-after-an-error): without a subtransaction, what was written stays.
-- **Columns** are read with `r.get<i64>(1)?`, from 1, or `r.named<i64>("price")?`. If the column has another type, that is an error which names both. `numeric` is not `float8`: ask for a `pgood.Numeric`, or write `price::float8`. For a type that you made, ask for `x::text`.
-- **A query that is only known when it runs:** `r.columns()?` has the names and types, and `r.any(n)?` a value of any type.
-- **What comes out can be out of reach.** A query runs with the rights and the `search_path` of whoever calls your function. For a `SECURITY DEFINER` function that is your extension's owner, but still the caller's `search_path`: set one for the function, or write the schema of every table, function and operator.
-
-Postgres runs all this through SPI, its interface for queries. PGOOD opens and closes it for you, within each call.
+- **`cx.value` takes the first row** that a query finds. A statement that writes must give one row or none: more are an error, P0003.
+- **Columns** are read by number, from 1, or by name: `r.get<i64>(1)?`, `r.named<i64>("id")?`. A column of another type is an error that names both. `numeric` is not `float8`: ask for a `pgood.Numeric`, or write `price::float8`. For a type of your own, ask for `x::text`.
+- **Whose rights?** Those of the caller, and the caller's `search_path`. A `SECURITY DEFINER` function has its owner's rights but still the caller's `search_path`: set one for the function, or write the schema of every table, function and operator.
 
 ## For each row: plans that are kept
 
-Postgres parses and plans the text of a query in each call. For a function that is called for each row, keep the plan:
+Postgres plans the text of a query in each call. For a function that is called for each row, keep the plan:
 
 ```blood
 /// The name of a thing.
@@ -68,13 +65,12 @@ pub fn name_of(cx: pgood.Context, id: i32) -> Option<pgood.Text> from { cx } nee
 }
 -->
 
-- `cx.prepared(sql)` has `value`, `rows` and `run`, with the same meaning. The first call makes the plan, and it stays until the session ends.
-- A plan is found by its text and the types of the values. Postgres makes it anew when a table, a type or the `search_path` changes.
-- About 250 plans are kept. After that, the one that was used longest ago makes room. So use it for a text that is the same each time, and not for one that is put together from values.
+- `cx.prepared(sql)` has `value`, `rows` and `run`. The first call makes the plan, and it stays until the session ends. Postgres makes it anew when a table changes.
+- About 250 plans are kept, by text and types, and the one that was used longest ago makes room. So use it for a text that is always the same, not for one that you put together.
 
 ## Many rows: cursors
 
-`cx.rows` has all rows in memory at once. A cursor has some at a time and uses the same memory again, which is also faster when there are many: 100,000 small rows took 9.4 ms in place of 12.5.
+`cx.rows` has all rows in memory at once. A cursor has some at a time, and is faster when there are many: 100,000 small rows took 9.4 ms in place of 12.5.
 
 ```blood
 /// The bytes of all names.
@@ -104,15 +100,14 @@ pub fn after_the_first(cx: pgood.Context) -> str needs { pgood.Spi, pgood.Mem } 
 -->
 
 - **`cx.each`** calls your block with each row. The row ends with the block, so `copy_to` what you keep.
-- **`cx.cursor(sql, args)?`** gives a cursor to work with: `c.fetch(1000)?` gives the next rows, and none at the end. They are there until the next call for the cursor, and the compiler refuses to read older ones.
-- **End it** with `defer c.close()`. The compiler asks for it. `c.keep()` leaves it open and gives its name, for a function that returns a `refcursor` as text. Whoever gets the name closes it, or the end of the transaction does.
+- **`cx.cursor`** is for all else: `c.fetch(1000)?` gives the next rows, and none at the end. They are there until the next `fetch`, and the compiler refuses to read them later.
+- **End it** with `defer c.close()`, which the compiler asks for. Or `c.keep()` leaves it open until the transaction ends, and gives its name, for a function that returns a `refcursor` as text.
 - **Back and forth:** `cx.scroll_cursor` opens one for `fetch_back`, `move_by` with less than 0, and `move_to`.
 - **One that SQL opened** is found by its name: `cx.find_cursor(name)?`.
-- A cursor sees what was there when it was opened, whatever you write meanwhile.
 
 ## In a trigger
 
-A statement trigger can name the tables of the rows that changed, with `referencing new table as ..`. A query in the trigger function sees them by these names, as in PL/pgSQL:
+A statement trigger can name the tables of the rows that changed, with `referencing new table as ..`. Queries in the trigger function see them by these names:
 
 ```blood
 /// `create trigger .. after insert on t referencing new table as added for each statement execute function count_added()`
@@ -131,11 +126,11 @@ pub fn count_added(cx: pgood.Context) needs { pgood.Spi, pgood.Mem } fails { pgo
 }
 -->
 
-A function that the trigger calls with SQL does not see them. Neither does a cursor: Postgres closes one over such a table before you could read from it, so take `cx.rows`.
+Cursors do not see them, and neither does a function that the trigger calls with SQL.
 
 ## A statement that you do not know
 
-`cx.execute(sql, args)?` runs any statement and tells what came of it: `rows`, the `count`, and the `code` that says what it was, such as `pgsys.SPI_OK_INSERT`. `columns()?` gives the names and types of the columns, also if there are no rows. `r.tuple()?` gives a row whole, as a `pgood.Tuple`, whose `text(c)?` prints a value of any type. The last two need `pgsys.Raw`.
+`cx.execute(sql, args)?` runs anything and tells what came of it: the `rows`, the `count`, and a `code` such as `pgsys.SPI_OK_INSERT`. `r.columns()?` has the names and types of a row, and `r.any(n)?` a value of any type. With `pgsys.Raw`, the result's `columns()?` works without rows too, and `r.tuple()?` is the row as a `pgood.Tuple`, whose `text(c)?` prints any value.
 
 ## Procedures that commit
 
@@ -177,35 +172,35 @@ pub fn copy_names(mut p: pgood.Procedure) needs { pgood.Commit, pgood.Spi, pgood
 }
 -->
 
-- **`mut p: pgood.Procedure` is only for a procedure that commits**, and `pgood check` refuses it elsewhere. A procedure that does not takes a `pgood.Context`, as a function does. Both are made with `@pg.fn(procedure)`, return nothing, and are called with `call expire(30)`.
-- **`p.cx()`** is the context to ask queries in. All that you read there ends with the transaction, and the compiler refuses to use it later. What you need longer, own: numbers, `t.as_str()?.to_owned()`, a `Vec`. The arguments stay.
+- **Only a procedure that commits takes `mut p: pgood.Procedure`.** Any other takes a `pgood.Context`, as a function does. Both are made with `@pg.fn(procedure)`, return nothing, and are called with `call expire(30)`.
+- **`p.cx()`** is the context to ask queries in. What you read there ends with the transaction, and the compiler refuses to use it later. For longer, keep a number, a `Vec`, or `t.as_str()?.to_owned()`. The arguments stay.
 - **`p.commit()?` and `p.rollback()?`** begin the next transaction at once. `p.commit_and_chain()?` and `p.rollback_and_chain()?` give it the same isolation level.
-- **`p.cursor(sql, args)?`** lives past a commit, as `for r in select ..` does in PL/pgSQL. One from `p.cx().cursor` does not. The first commit reads all rows that are left, and Postgres keeps them, on disk if they are many.
-- **`p.call(sql, args)?`** is for a `call` or `do` that may commit itself, and for what must come first in a transaction: `p.call("set transaction isolation level serializable", ())?`. What a procedure gives back in `inout` parameters is not read.
-- **Where a procedure may commit** is up to its caller: when `call` is a statement of its own, or in a procedure or `do` block for which the same holds. Within `begin`, from a function, in a block with `exception`, or in the block of `with_setting`, `p.commit()` is an error (2D000).
-- **A commit can fail**, as with a deferred constraint. Then all since the last commit is undone. If you catch the error and hand it to `pgood.recover`, the procedure goes on in a new transaction, and its cursors do too. Without that the error ends the procedure. After any other error of Postgres, go on only [in a subtransaction](server.md#going-on-after-an-error), which must be over when you commit.
-- **What you opened with `pgapi`**, such as a table, must be closed before a commit. Postgres closes it, and the compiler does not see that. After a commit, ask for `p.cx()` before you call a function of `pgapi`: many need the snapshot that it takes.
+- **`p.cursor`** lives past a commit, and `p.cx().cursor` does not. The first commit reads all rows that are left, and Postgres keeps them, on disk if they are many.
+- **`p.call(sql, args)?`** is for a `call` or `do` that may commit itself, and for what must come first in a transaction, such as `set transaction isolation level serializable`. What a procedure gives back in `inout` parameters is not read.
+- **The caller decides whether a procedure may commit.** It may if `call` is a statement of its own, or in a procedure or `do` block that may. Within `begin`, from a function, in a block with `exception`, or in the block of `with_setting`, `p.commit()` is an error, 2D000.
+- **A commit can fail**, as with a deferred constraint. Then all since the last commit is undone. To go on in a new transaction, catch the error and hand it to `pgood.recover`. After any other error, go on only [in a subtransaction](server.md#going-on-after-an-error), which must be over when you commit.
+- **Close what you opened with `pgapi`**, such as a table, before a commit: the compiler does not see that Postgres closes it. After a commit, ask for `p.cx()` before you call `pgapi`: it takes the snapshot that many functions need.
 
 ## What a query sees
 
 It depends on how you declare your function, as in PL/pgSQL:
 
-- **`volatile`**, which is the default: each query sees everything that was written before it, by your function, by the command that called it, and by other transactions that have committed since. Nothing sees what it writes itself.
-- **`stable`** and **`immutable`**: all queries see the same, which is what the calling command sees. In `insert .. returning f()`, a `stable` function `f` sees none of the new rows. Its queries cannot write or lock: SPI refuses with "is not allowed in a non-volatile function". They cost a little less.
-- A trigger, a procedure, a worker and a callback are like a `volatile` function.
+- **`volatile`**, the default: each query sees what was written before it, by your function, by the command that called it, and by transactions that have committed since.
+- **`stable`** and **`immutable`**: all queries see what the calling command sees. In `insert .. returning f()`, a `stable` `f` sees none of the new rows. Its queries cannot write or lock, and cost a little less.
+
+A trigger, a procedure, a worker and a callback are like a `volatile` function. A cursor sees what was there when it was opened.
 
 ## Errors, and going on after one
 
-- An error in a query is an error of your function, and ends the statement that called it. To go on, wrap the query in a subtransaction: [Going on after an error](server.md#going-on-after-an-error), and the example [`attempt`](../examples/attempt). What the query wrote is undone, what was before it stays. This is what `begin .. exception` does in PL/pgSQL.
-- Rows that you read before or in the subtransaction can still be used after it was rolled back.
-- `commit` and `rollback` are refused as text of a query: see [Procedures that commit](#procedures-that-commit). So is `copy` to or from the client.
-- A long query can be cancelled, and that ends your function whatever it does with the error.
+An error in a query ends your function and the statement that called it. To go on, wrap the query in a subtransaction, as `begin .. exception` does in PL/pgSQL: [Going on after an error](server.md#going-on-after-an-error), and the example [`attempt`](../examples/attempt). Then what the query wrote is undone. If you only catch the error, it can stay. Rows that you have read can still be used.
+
+`commit` and `rollback` are refused as the text of a query, and so is `copy` to or from the client.
 
 ## How long a value is there
 
-- **As long as `cx`**: until your function returns, and for its result as long as Postgres needs that. A text is read where Postgres put it, without a copy, and it can be returned. The compiler refuses to keep a row or a text any longer.
-- **Nothing gets lost in between.** SPI has memory of its own, which it frees at its end. In C, a value that was unpacked while SPI was open goes with it. Here nothing of yours runs while it is open.
-- **In a long loop**, `value` and `run` leave nothing behind but the value. The rows of `rows` stay until `cx` ends, so ask in a context that ends each time, and copy what you keep:
+As long as `cx`: until your function returns, and for its result as long as Postgres needs that. A text is read where Postgres put it, without a copy, and can be returned. The compiler refuses to keep it any longer.
+
+In a long loop, `value` and `run` leave nothing behind but the value. The rows of `rows` stay until `cx` ends, so ask in a context that ends each time, and copy what you keep:
 
 <!-- in:
 @pg.fn pub fn longest(cx: pgood.Context, tables: [str]) -> Option<pgood.Text> from { cx } needs { pgood.Spi, pgood.Mem } fails { pgood.Error } {
